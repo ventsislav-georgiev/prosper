@@ -1246,66 +1246,126 @@ struct AgentSidebarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            AgentSidebarTitleRow(model: model)
-            // #897 (G9): the store's own list-wide question (the island's line), answered through its confirm call.
-            if let store = model.store { AgentStoreQuestionStrip(store: store) { model.answerStoreQuestion($0) } }
-            AgentAlwaysAllowStrip(model: model)
-            AgentNewGroupStrip(model: model)   // #2062
-            if !model.hasStore {
-                AgentEmptyState(icon: "rectangle.dashed", title: "Agent Island is off",
-                                detail: "Turn on Agent Island in Settings › Extensions to list your dch sessions here.")
-            } else if model.sections.isEmpty, let store = model.store {
-                AgentNoSessionsState(store: store)
-            } else {
-                ScrollViewReader { proxy in
-                    let drawn = model.drawnItems   // #1785: cached on the model
-                    let numbers = model.numbers
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: sz(2)) {
-                            // #901 B3 step 4a (8.1): the first section; nil (gate off, one layout of one pane): no view.
-                            // #1379 Mini: the rail lists the rows alone (no Layouts section, no headers, nothing folded).
-                            let mini = model.sidebarMode == .mini
-                            if !mini, let rows = model.layoutRows { AgentLayoutsSection(model: model, rows: rows, show: details) }
-                            ForEach(model.sections) { section in
-                                // #828: Sessions, Sidekicks and History fold on a header click
-                                // (remembered per Mac); a folded section keeps its selection.
-                                let folded = !mini && model.isCollapsed(section.id), inView = model.inViewRows
-                                let items = drawn[section.id] ?? []
-                                if !mini && AgentSidebar.drawsHeader(section, items: items.count) {   // #2106
-                                    AgentSectionHeader(title: section.title, count: items.reduce(0) { $0 + $1.rows.count },
-                                                       collapsed: folded,
-                                                       toggle: AgentSidebar.folds(section.id)
-                                                           ? { model.toggleCollapsed(section.id) } : nil,
-                                                       group: AgentSidebar.groupSessions(section).flatMap { rows in
-                                                           model.store.map { (store: $0, rows: rows) } },
-                                                       runGroup: { model.runGroup($0, name: section.title, rows: $1) },
-                                                       color: AgentSidebar.groupColor(section, model.groupColors))
-                                }
-                                if !folded {
-                                    ForEach(items) { item in
-                                        Group {
-                                            if let row = item.rows.first {
-                                                line(row, number: numbers[row.id], mini: mini, inView: inView)
-                                            }
-                                        }
-                                        .id(ItemID(section: section.id, row: item.id))
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, sz(8)).padding(.bottom, sz(12))
-                    }
-                    .onChange(of: model.selection) { _, id in if let id, let item = item(id, drawn) { proxy.scrollTo(item) } }
+        // #2094: the reader moved up from the list, so the scroll follows `selection` here (this shell re-runs on every
+        // publish anyway) and the list never reads it. An .onReceive of the rows' flags fired inside select() (mid-change)
+        // and its scrollTo forced a whole synchronous SwiftUI update there (action 0.3 -> 7 ms, report.txt).
+        ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 0) {
+                AgentSidebarTitleRow(model: model)
+                // #897 (G9): the store's own list-wide question (the island's line), answered through its confirm call.
+                if let store = model.store { AgentStoreQuestionStrip(store: store) { model.answerStoreQuestion($0) } }
+                AgentAlwaysAllowStrip(model: model)
+                AgentNewGroupStrip(model: model)   // #2062
+                if !model.hasStore {
+                    AgentEmptyState(icon: "rectangle.dashed", title: "Agent Island is off",
+                                    detail: "Turn on Agent Island in Settings › Extensions to list your dch sessions here.")
+                } else if model.sections.isEmpty, let store = model.store {
+                    AgentNoSessionsState(store: store)
+                } else {
+                    // #2094: the list compares equal on a publish that changes nothing it draws (a session switch, a pane
+                    // focus switch), so SwiftUI never re-walks it; the rows' flags reach the two rows through their own objects.
+                    AgentSidebarList(model: model, list: AgentSidebarList.Inputs(model, show: details)).equatable()
+                }
+                Spacer(minLength: 0)
+                // #829 G0: the dir strip's fixed slot under the list (QA #665 INFO-4/5: the list ends above it).
+                if let store = model.store { AgentDirStatusStrip(store: store) }
+                AgentSidebarModeSwitch(model: model)   // #1474: at the very bottom, in every mode
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .onChange(of: model.selection) { _, id in
+                guard id != nil else { return }
+                // #2094 round 5: on the next main turn, once this update has laid the list out. Issued from this shell in
+                // the update that also moved the row to another section, the scroll to its new item moved nothing (CI red:
+                // AgentWindowSidebarRedrawTests :249); inside the list (the base) it ran after the list's own update.
+                DispatchQueue.main.async { [weak model] in
+                    guard let model, let id, model.selection == id, let item = AgentSidebarList.item(id, model) else { return }
+                    AgentSidebarList.scrollProbe?(item)
+                    proxy.scrollTo(item)
                 }
             }
-            Spacer(minLength: 0)
-            // #829 G0: the dir strip's fixed slot under the list (QA #665 INFO-4/5: the list ends above it).
-            if let store = model.store { AgentDirStatusStrip(store: store) }
-            AgentSidebarModeSwitch(model: model)   // #1474: at the very bottom, in every mode
         }
-        .frame(maxHeight: .infinity, alignment: .top)
         .onReceive(model.store.map { $0.$details.eraseToAnyPublisher() } ?? Just(.all).eraseToAnyPublisher()) { details = $0 }
+    }
+
+    /// #1103: a live row's Open in terminal: that row selected first (as ask does), then the header's action.
+    func open(_ s: AgentSession) {
+        model.select(.live(s.key))
+        model.openSelected()
+    }
+}
+
+/// #2094: the sidebar's scrolling list (the Layouts section, the section headers, the rows), Equatable on everything it
+/// draws but the rows' selected and in-view flags: a publish that changes none of `Inputs` (a session switch, a pane focus
+/// switch) never re-walks ScrollViewReader > ScrollView > LazyVStack > ForEach, the bulk of a switch's update (#2094 round 1).
+/// The flags reach the old and the new row through AgentSidebarRowFlags; the scroll to the selection is AgentSidebarView's.
+struct AgentSidebarList: View, Equatable {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews); not in ==
+    let model: AgentWindowModel
+    let list: Inputs
+    /// Tests: called on every body evaluation (nil in the product).
+    static var bodyProbe: (() -> Void)?
+    /// Tests: each scroll-to-selection's target (nil in the product).
+    static var scrollProbe: ((ItemID) -> Void)?
+
+    /// Every model value the list body reads. A new read in the body must be added here (else a stale list).
+    struct Inputs: Equatable {
+        let sections: [AgentSidebar.Section]
+        let collapsed: Set<String>
+        let mini: Bool
+        let numbers: [AgentSidebar.RowID: Int]
+        let layoutRows: [AgentWindowModel.LayoutRow]?
+        let groupColors: [String: String]
+        let store: ObjectIdentifier?
+        let show: AgentIslandRowDetails
+        @MainActor init(_ m: AgentWindowModel, show: AgentIslandRowDetails) {
+            sections = m.sections; collapsed = m.collapsed; mini = m.sidebarMode == .mini; numbers = m.numbers
+            layoutRows = mini ? nil : m.layoutRows; groupColors = m.groupColors; store = m.store.map(ObjectIdentifier.init)
+            self.show = show
+        }
+    }
+
+    nonisolated static func == (l: Self, r: Self) -> Bool { l.list == r.list && l.model === r.model }
+
+    var body: some View {
+        let _ = Self.bodyProbe?()
+        let drawn = model.drawnItems   // #1785: cached on the model
+        let mini = list.mini
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: sz(2)) {
+                // #901 B3 step 4a (8.1): the first section; nil (gate off, one layout of one pane): no view.
+                // #1379 Mini: the rail lists the rows alone (no Layouts section, no headers, nothing folded).
+                if let rows = list.layoutRows { AgentLayoutsSection(model: model, rows: rows, show: list.show) }
+                ForEach(list.sections) { section in
+                    // #828: Sessions, Sidekicks and History fold on a header click
+                    // (remembered per Mac); a folded section keeps its selection.
+                    let folded = !mini && model.isCollapsed(section.id)
+                    let items = drawn[section.id] ?? []
+                    if !mini && AgentSidebar.drawsHeader(section, items: items.count) {   // #2106
+                        AgentSectionHeader(title: section.title, count: items.reduce(0) { $0 + $1.rows.count },
+                                           collapsed: folded,
+                                           toggle: AgentSidebar.folds(section.id)
+                                               ? { model.toggleCollapsed(section.id) } : nil,
+                                           group: AgentSidebar.groupSessions(section).flatMap { rows in
+                                               model.store.map { (store: $0, rows: rows) } },
+                                           runGroup: { model.runGroup($0, name: section.title, rows: $1) },
+                                           color: AgentSidebar.groupColor(section, list.groupColors))
+                    }
+                    if !folded {
+                        ForEach(items) { item in
+                            Group {
+                                if let row = item.rows.first {
+                                    AgentSidebarRowSlot(flag: model.rowFlags.flag(row.id), row: row,
+                                                        number: list.numbers[row.id], mini: mini, show: list.show,
+                                                        model: model)
+                                }
+                            }
+                            .id(ItemID(section: section.id, row: item.id))
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, sz(8)).padding(.bottom, sz(12))
+        }
     }
 
     /// #1373: a row's identity in the one lazy list is its section and its row. With the row's id alone, a session that
@@ -1317,20 +1377,40 @@ struct AgentSidebarView: View {
     }
 
     /// The selection's scroll target: its row in the section that holds it now (nil: not listed).
-    func item(_ id: AgentSidebar.RowID, _ drawn: [String: [AgentSidebar.Item]]) -> ItemID? {
+    @MainActor static func item(_ id: AgentSidebar.RowID, _ model: AgentWindowModel) -> ItemID? {
+        let drawn = model.drawnItems
         for s in model.sections {
             if let i = drawn[s.id]?.first(where: { $0.rows.contains { $0.id == id } }) { return ItemID(section: s.id, row: i.id) }
         }
         return nil
     }
+}
 
-    /// One session's row: its click, its number and its context menu, as before.
-    @ViewBuilder
-    func line(_ row: AgentSidebar.Row, number: Int?, mini: Bool, inView: Set<AgentSidebar.RowID>) -> some View {
+/// #2094: one session's row in the list: its click, its number and its context menu, as before; its selected and
+/// in-view flags from its own observed object, so a switch evaluates this body for the old and the new row only.
+struct AgentSidebarRowSlot: View, Equatable {
+    @ObservedObject var flag: AgentSidebarRowFlags.Flag
+    let row: AgentSidebar.Row
+    let number: Int?
+    let mini: Bool
+    let show: AgentIslandRowDetails
+    let model: AgentWindowModel
+    /// Tests: called with the row's title on every body evaluation (nil in the product).
+    static var bodyProbe: ((String) -> Void)?
+
+    /// #2094 round 4: every stored input the body draws, so a list walk that changes the row, its number or Row details
+    /// re-runs this body (the flag's own changes reach it through @ObservedObject; one flag per row id, so an equal row
+    /// has the same flag). A new input must be added here.
+    nonisolated static func == (l: Self, r: Self) -> Bool {
+        l.row == r.row && l.number == r.number && l.mini == r.mini && l.show == r.show && l.model === r.model
+    }
+
+    var body: some View {
+        let _ = Self.bodyProbe?(row.title)
         Button { model.click(row.id, flags: AgentWindowModel.clickFlags(NSApp.currentEvent)) } label: {   // #900 B2 step 6b1: read with the gate on only
-            AgentSidebarRowView(row: row, selected: model.selection == row.id,
-                                number: number, inView: inView.contains(row.id),
-                                model: model, mini: mini, show: details,   // #1455
+            AgentSidebarRowView(row: row, selected: flag.selected,
+                                number: number, inView: flag.inView,
+                                model: model, mini: mini, show: show,   // #1455
                                 tip: mini ? model.miniTip : nil)   // #1457
             .equatable()   // #1786: redrawn only when one of its inputs changed (a switch: the two rows whose selection did)
         }
@@ -1339,11 +1419,41 @@ struct AgentSidebarView: View {
         // #829, #1103, #2062: a live row's or a History row's right-click menu; #2104: built on the right-click only.
         .contextMenu { AgentRowMenu(id: row.id, model: model) }
     }
+}
 
-    /// #1103: a live row's Open in terminal: that row selected first (as ask does), then the header's action.
-    func open(_ s: AgentSession) {
-        model.select(.live(s.key))
-        model.openSelected()
+/// #2094: the sidebar rows' selected and in-view flags, one small observed object per drawn row, mirrored from the
+/// model's `selection` and `inViewRows` (AgentWindowModel.syncRowFlags); a change sets only the rows whose flag changed.
+@MainActor
+final class AgentSidebarRowFlags {
+    @MainActor
+    final class Flag: ObservableObject {
+        @Published fileprivate(set) var selected: Bool
+        @Published fileprivate(set) var inView: Bool
+        init(selected: Bool, inView: Bool) { self.selected = selected; self.inView = inView }
+    }
+    private(set) var selection: AgentSidebar.RowID?
+    private(set) var inView: Set<AgentSidebar.RowID> = []
+    // shortcut: a flag is kept for every row ever drawn in this window (live rows and History records, small); prune on a
+    // list change if a window ever draws thousands.
+    private var flags: [AgentSidebar.RowID: Flag] = [:]
+
+    func flag(_ id: AgentSidebar.RowID) -> Flag {
+        if let f = flags[id] { return f }
+        let f = Flag(selected: id == selection, inView: inView.contains(id))
+        flags[id] = f
+        return f
+    }
+
+    func sync(selection s: AgentSidebar.RowID?, inView v: Set<AgentSidebar.RowID>) {
+        guard s != selection || v != inView else { return }
+        let changed = Set([selection, s].compactMap { $0 }).union(inView.symmetricDifference(v))
+        selection = s
+        inView = v
+        for id in changed {
+            guard let f = flags[id] else { continue }
+            if f.selected != (id == s) { f.selected = id == s }
+            if f.inView != v.contains(id) { f.inView = v.contains(id) }
+        }
     }
 }
 

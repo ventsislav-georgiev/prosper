@@ -19,7 +19,7 @@
   {
    "name": "details-not-passed",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "AgentLayoutsSection(model: model, rows: rows, show: details)",
+   "old": "AgentLayoutsSection(model: model, rows: rows, show: list.show)",
    "new": "AgentLayoutsSection(model: model, rows: rows)",
    "expect": "killed"
   },
