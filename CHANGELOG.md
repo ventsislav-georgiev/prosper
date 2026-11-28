@@ -50,6 +50,8 @@ tag from the now-released section and put it on the new top draft.
   Prosper, so Repair is a visible choice. (#2099)
 - X-ray: a task's detail shows its full description, not only the first line. (#2129)
 - Agent Sessions: switching sessions is faster. (#2094)
+- Agent Sessions: a History row opens its X-ray drawer, read only (needs dch 1.174.0 or later).
+  (#2073)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
