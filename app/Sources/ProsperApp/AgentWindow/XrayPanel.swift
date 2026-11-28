@@ -756,10 +756,10 @@ final class XrayPanelModel: ObservableObject {
             : tab == .tasks || tab == .questions ? "\(tab.rawValue), \(count(tab)) open" : title(tab).replacingOccurrences(of: " ", with: ", ")
     }
 
-    /// Design 3.2: case-insensitive, over id, title, note and label.
+    /// Design 3.2: case-insensitive, over id, title, note, description (#2129) and label.
     static func matches(_ t: XrayTasks.Task, _ filter: String) -> Bool {
         let q = filter.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty || [t.id, t.title, t.note ?? "", t.label].contains { $0.localizedCaseInsensitiveContains(q) }
+        return q.isEmpty || [t.id, t.title, t.note ?? "", t.description ?? "", t.label].contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
     /// The groups with the filter applied; an empty group goes, with or without a filter (#1381, as Memory's).
@@ -2349,7 +2349,7 @@ struct XrayMemoryCard: View {
     }
 }
 
-/// The task card (design 3.2): title in full, status and label, doing, note, times, blocked by, group, URL; Open
+/// The task card (design 3.2): title in full, status and label, doing, the description (#2129; else the note), times, blocked by, group, URL; Open
 /// (http/https only, the raw url, and only when it is the shown one) and Copy (Pasteboard.swift).
 struct XrayTaskCard: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
@@ -2360,12 +2360,15 @@ struct XrayTaskCard: View {
     var note: String?
 
     static let size = CGSize(width: 360, height: 320)
+    static let cutMark = "(cut at 16 KB)"
 
     /// The labelled fields, in order; a field with no value is left out.
     static func fields(_ t: XrayTasks.Task, now: Date) -> [(label: String, value: String)] {
         let status = XrayTaskRow.statusName(t.status) + (XrayTaskRow.label(t).map { " (\($0))" } ?? "")
+        // #2129: a cut description says so, as the memory card's "cut at 16 KB" note; Copy reuses these fields
+        let desc = t.description.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 + (t.descriptionCut ? "\n" + Self.cutMark : "") }
         let pairs: [(String, String?)] = [
-            ("Title", t.title), ("Status", status), ("Doing", t.status == .active ? t.active : nil), ("Note", t.note),
+            ("Title", t.title), ("Status", status), ("Doing", t.status == .active ? t.active : nil), desc != nil ? ("Description", desc) : ("Note", t.note),
             ("Created", XrayTaskRow.age(t.created, now: now)?.spoken), ("Updated", XrayTaskRow.age(t.updated, now: now)?.spoken),
             ("Blocked by", t.blockedBy.isEmpty ? nil : t.blockedBy.joined(separator: ", ")), ("Group", t.group), ("URL", t.url),
         ]

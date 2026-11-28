@@ -22,6 +22,10 @@ struct XrayTasks: Equatable {
         var label: String
         var active: String?
         var note: String?
+        /// #2129 (dch 1.211.0): the whole description (cleaned, newlines kept, 16 KB); nil: null or no key (older dch).
+        var description: String?
+        /// dch cut the description (its text ends with an ellipsis), or the 16 KB cap here did.
+        var descriptionCut = false
         var created: Date?
         var updated: Date?
         var chapter: String?          // an anchor: checked by DchCtl.anchorOK before any use, never shown
@@ -108,6 +112,8 @@ struct XrayTasks: Equatable {
             let label: String?
             let active: String?
             let note: String?
+            let description: String?   // #2129
+            let cut: Bool?
             let created: String?
             let updated: String?
             let chapter: String?
@@ -151,9 +157,12 @@ struct XrayTasks: Equatable {
 
     private static func task(_ t: Row.T) -> Task {
         let label = OutsideText.shown(t.label ?? "", max: 40)
+        // a blank description (spaces, newlines only) is none: the card shows the note
+        let desc = t.description.map(XrayMemory.cleanBody).flatMap { $0.text.allSatisfy(\.isWhitespace) ? nil : $0 }
         return Task(id: OutsideText.shown(t.id ?? "", max: 32), title: OutsideText.shown(t.title ?? "", max: 120),
                     status: Status(rawValue: t.status ?? "") ?? .pending, label: label,
                     active: t.active.map { OutsideText.shown($0, max: 120) }, note: t.note.map { OutsideText.shown($0, max: 120) },
+                    description: desc?.text, descriptionCut: (t.cut ?? false) || (desc?.cut ?? false),
                     created: date(t.created), updated: date(t.updated), chapter: t.chapter, createdChapter: t.created_chapter,
                     blockedBy: (t.blocked_by ?? []).map { OutsideText.shown($0, max: 32) },
                     url: t.url.map { OutsideText.shown($0, max: 2048) }, rawURL: t.url, group: t.group.map { OutsideText.shown($0, max: 120) },

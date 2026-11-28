@@ -68,6 +68,16 @@ final class XrayRefContextTests: XCTestCase {
         XCTAssertEqual(lower.memory.map(\.id), ["m2"])
     }
 
+    /// #2129: a ref only in a task's description matches, as a memory's body does. Red at round 1: XrayRefCard.swift
+    /// task filter read title, note and label.
+    func testATaskMatchesARefOnlyInItsDescription() {
+        var hit = Self.task("4", title: "Retry policy", note: "first line")
+        hit.description = "first line\nsee #12 for the backoff"
+        let tasks = XrayTasks(schema: 1, source: "claude", sessionTitle: nil, partial: false, headerWarn: nil, doneWarn: nil,
+                              droppedCount: 0, skippedLines: 0, tasks: [hit, Self.task("5", title: "Other", note: "first line")])
+        XCTAssertEqual(XrayRefContext(T.parse(T.golden), ref: "#12", tasks: tasks, memory: nil).tasks.map(\.id), ["4"])
+    }
+
     func testMentionsThisSessionInFileOrderThenOtherSessionsNewestFirst() {
         let lines = [T.first, Self.mention("api", at: 50, offset: 900, chapter: "f12:900"), Self.mention("api-qa", at: 10, offset: 1),
                      Self.mention("api", at: 40, offset: 100, chapter: "f12:100"), Self.mention("web", at: 30, offset: 1),
