@@ -2819,6 +2819,24 @@ extension AgentEmptyState where Extra == EmptyView {
     init(icon: String, title: String, detail: String) { self.init(icon: icon, title: title, detail: detail) { EmptyView() } }
 }
 
+/// #2073: a History row's X-ray button and dock. Its target reads the probed dch version, so it is computed here, where
+/// XrayPanels.shared is observed (the probe landing redraws this, not the whole pane: AgentDetailView does not observe it).
+struct XrayRecordDock: ViewModifier {
+    @ObservedObject var panels = XrayPanels.shared
+    let row: AgentSidebar.Row
+    let pane: UUID
+    let compact: Bool
+
+    func body(content: Content) -> some View {
+        let target = XrayTarget.of(row)
+        content
+            .overlay(alignment: .topTrailing) {
+                if let target { AgentXrayButton(pane: pane, target: target).padding(sz(10)) }
+            }
+            .modifier(XrayDock(pane: pane, target: target) { _ in !compact })
+    }
+}
+
 struct AgentDetailView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
@@ -2893,10 +2911,7 @@ struct AgentDetailView: View {
                     // #900 6b2d: the refusal line waits while a question is open; #1930: the question is the pane area's card.
                     .overlay(alignment: .top) { if model.confirming == nil { paneRefusalLine } }
                     // #2073: the record's X-ray (read only), past dch 1.174.0; the card itself is as before
-                    .overlay(alignment: .topTrailing) {
-                        if let t = XrayTarget.of(row) { AgentXrayButton(pane: model.layout.focused, target: t).padding(sz(10)) }
-                    }
-                    .modifier(XrayDock(pane: model.layout.focused, target: XrayTarget.of(row)) { _ in !compact })
+                    .modifier(XrayRecordDock(row: row, pane: model.layout.focused, compact: compact))
             }
         } else if let title = AgentPanePlaceholder.title(model.content) {
             // 4.2 (QA 956 R1217-a): a pane that holds a target whose session is gone says so by name; the list (and Pick
