@@ -199,11 +199,11 @@ final class XrayPanels: ObservableObject {
     let requests = XrayRequests()
 
     /// #1471: the session's cwd, from the row that shows `target` (AgentSession.cwd from dch's list, a remote row's
-    /// cwd); "" (dch did not say) is none, and then the cwd the session's transcript file names, as before #1471.
+    /// cwd, #2073: a History record's); "" (dch did not say) is none, and then the cwd the session's transcript file names, as before #1471.
     static func cwd(_ pane: UUID, _ target: XrayTarget) -> String? {
         guard let m = model(pane) else { return nil }
         if let r = m.selectedRow, XrayTarget.of(r) == target,
-           let c = [r.session?.cwd, r.remote?.cwd ?? nil].compactMap({ $0 }).first(where: { !$0.isEmpty }) { return c }
+           let c = [r.session?.cwd, r.remote?.cwd ?? nil, r.record?.cwd].compactMap({ $0 }).first(where: { !$0.isEmpty }) { return c }
         return m.focusedRuntime?.transcript.cwd
     }
 

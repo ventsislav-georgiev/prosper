@@ -9,6 +9,7 @@
     {"name": "record-remote-allowed", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "row.host == nil, !AgentWindowModel.isRemote(r), !r.file.isEmpty,", "new": "!r.file.isEmpty,", "expect": "killed"},
     {"name": "record-empty-file", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "row.host == nil, !AgentWindowModel.isRemote(r), !r.file.isEmpty,", "new": "row.host == nil, !AgentWindowModel.isRemote(r),", "expect": "killed"},
     {"name": "record-branch-gone", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "            ?? row.flatMap { recordTarget($0, version: version) }\n", "new": "", "expect": "killed"},
-    {"name": "record-answer-shown", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "old": "!target.record && questions?.answerable == true", "new": "questions?.answerable == true", "expect": "killed"}
+    {"name": "record-answer-shown", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "old": "!target.record && questions?.answerable == true", "new": "questions?.answerable == true", "expect": "killed"},
+    {"name": "record-cwd-dropped", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "[r.session?.cwd, r.remote?.cwd ?? nil, r.record?.cwd].compactMap", "new": "[r.session?.cwd, r.remote?.cwd ?? nil].compactMap", "expect": "killed"}
   ]
 }
