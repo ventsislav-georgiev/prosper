@@ -1,0 +1,62 @@
+{
+ "entry": "2129",
+ "filter": "XrayTasksParseTests|XrayPanelTasksTests|XrayRefContextTests",
+ "mutants": [
+  {
+   "name": "card-always-note",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "desc != nil ? (\"Description\", desc) : (\"Note\", t.note),",
+   "new": "(\"Note\", t.note),",
+   "expect": "killed"
+  },
+  {
+   "name": "search-skips-description",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "t.note ?? \"\", t.description ?? \"\", t.label]",
+   "new": "t.note ?? \"\", t.label]",
+   "expect": "killed"
+  },
+  {
+   "name": "cut-flag-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "descriptionCut: (t.cut ?? false) || (desc?.cut ?? false)",
+   "new": "descriptionCut: (desc?.cut ?? false)",
+   "expect": "killed"
+  },
+  {
+   "name": "local-cap-unflagged",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "descriptionCut: (t.cut ?? false) || (desc?.cut ?? false)",
+   "new": "descriptionCut: (t.cut ?? false)",
+   "expect": "killed"
+  },
+  {
+   "name": "description-uncleaned",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "t.description.map(XrayMemory.cleanBody)",
+   "new": "t.description.map { (text: $0, cut: false) }",
+   "expect": "killed"
+  },
+  {
+   "name": "cut-mark-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "$0 + (t.descriptionCut ? \"\\n\" + Self.cutMark : \"\")",
+   "new": "$0",
+   "expect": "killed"
+  },
+  {
+   "name": "cut-mark-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "$0 + (t.descriptionCut ? \"\\n\" + Self.cutMark : \"\")",
+   "new": "$0 + \"\\n\" + Self.cutMark",
+   "expect": "killed"
+  },
+  {
+   "name": "ref-skips-description",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "old": "[t.title, t.note ?? \"\", t.description ?? \"\", t.label]",
+   "new": "[t.title, t.note ?? \"\", t.label]",
+   "expect": "killed"
+  }
+ ]
+}
