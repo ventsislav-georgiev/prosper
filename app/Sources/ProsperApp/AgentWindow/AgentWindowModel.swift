@@ -574,8 +574,13 @@ final class AgentWindowModel: ObservableObject {
     /// The pane area's size: written by the view (AgentPaneArea, R1193-4) and by tests. `.zero`: the focused pane alone.
     /// Not @Published (the view draws from its own size); the same size again follows nothing.
     var paneArea: CGRect = .zero {
-        didSet { if paneArea != oldValue { paneAreaChanges += 1; follow(); syncTier() } }
+        didSet { if paneArea != oldValue { paneAreaChanges += 1; follow(); syncTier(); syncRowFlags() } }
     }
+    /// #2094: the sidebar rows' selected and in-view flags (AgentSidebarRowFlags), a mirror of `selection` and
+    /// `inViewRows` synced where they change: settle() (every selection write, every layout change, every store refresh)
+    /// and paneArea (the too-small fallback). The model stays the source of truth.
+    let rowFlags = AgentSidebarRowFlags()
+    private func syncRowFlags() { rowFlags.sync(selection: selection, inView: inViewRows) }
     /// #900 B2 step 6b2e (R900-4b-1, 3.4): the too-small tier of `paneArea` for the active layout, published so a resize
     /// that only crosses the line redraws the sidebar's glyphs and the band's chip. Gate on only; written only on a
     /// change, from paneArea's didSet (the view's onAppear/onChange actions, after the body pass) and the layout's.
@@ -2270,6 +2275,7 @@ final class AgentWindowModel: ObservableObject {
     /// True when it published (a change of row, or of focusedEnded).
     @discardableResult
     private func settle() -> Bool {
+        defer { syncRowFlags() }   // #2094: after the row is written, so a flag never runs ahead of `selection`
         let wasEnded = focusedEnded
         for p in layout.panes { if let r = runtimes[p.id] { settle(r, target: p.target) } }
         // #836: a remote pane resolves to no content (AgentPaneLayout.resolve); its row is the selection while listed.

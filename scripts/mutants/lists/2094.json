@@ -1,0 +1,58 @@
+{
+ "entry": "2094",
+ "filter": "AgentWindowD1Tests/testSidebarList|AgentWindowD1Tests/testSessionSwitchRedrawsOnlyTheTwoRowsWhoseSelectionChanged|AgentWindowD1Tests/testEveryDrawnChangeStillRedrawsItsRow|AgentWindowD1Tests/testAgentWindowKeysKeepTheSelectedRowAboveTheDirStrip|AgentWindowSidebarRedrawTests/testTheSelectionStillScrollsToItsRowAfterARowMovesSections",
+ "mutants": [
+  {
+   "name": "list-observes-model",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    let model: AgentWindowModel\n    let list: Inputs\n",
+   "new": "    @ObservedObject var model: AgentWindowModel\n    let list: Inputs\n",
+   "expect": "killed"
+  },
+  {
+   "name": "drop-scroll-onchange",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".onChange(of: model.selection) { _, id in\n",
+   "new": ".onChange(of: Optional<AgentSidebar.RowID>.none) { _, id in\n",
+   "expect": "killed",
+   "note": "also fails the existing testAgentWindowKeysKeepTheSelectedRowAboveTheDirStrip"
+  },
+  {
+   "name": "no-sync-on-paneArea",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "syncTier(); syncRowFlags() } }",
+   "new": "syncTier() } }",
+   "expect": "killed"
+  },
+  {
+   "name": "slot-eq-ignores-show",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "l.row == r.row && l.number == r.number && l.mini == r.mini && l.show == r.show && l.model === r.model\n    }",
+   "new": "l.row == r.row && l.number == r.number && l.mini == r.mini && l.model === r.model\n    }",
+   "expect": "killed"
+  },
+  {
+   "name": "slot-eq-ignores-row",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "l.row == r.row && l.number == r.number && l.mini == r.mini && l.show == r.show && l.model === r.model\n    }",
+   "new": "l.row.id == r.row.id && l.number == r.number && l.mini == r.mini && l.show == r.show && l.model === r.model\n    }",
+   "expect": "killed",
+   "note": "killed by the in-place s3 age step (QA r2094r4 n1; supervisor run: :86 fails)"
+  },
+  {
+   "name": "no-sync-in-settle",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        defer { syncRowFlags() }   // #2094",
+   "new": "        // #2094",
+   "expect": "killed"
+  },
+  {
+   "name": "scroll-in-the-same-update",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "                DispatchQueue.main.async { [weak model] in\n                    guard let model, let id, model.selection == id, let item = AgentSidebarList.item(id, model) else { return }\n                    AgentSidebarList.scrollProbe?(item)\n                    proxy.scrollTo(item)\n                }\n",
+   "new": "                guard let id, let item = AgentSidebarList.item(id, model) else { return }\n                AgentSidebarList.scrollProbe?(item)\n                proxy.scrollTo(item)\n",
+   "expect": "killed",
+   "note": "round 4's synchronous scroll from the shell; CI red at AgentWindowSidebarRedrawTests :249 (sw2094e debug1)"
+  }
+ ]
+}

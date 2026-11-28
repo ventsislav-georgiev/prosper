@@ -79,6 +79,12 @@ extension AgentWindowD1Tests {
                     spin()
                     XCTAssertTrue(take().contains("s2"), "s2's state change redraws s2")
 
+                    // #2094 (QA r2094r4 n1): a change in place (s3 stays in Sessions, oldest, same number) redraws it:
+                    // its row slot is the same view, so only the slot's `l.row == r.row` lets the new row through.
+                    st.sessions = st.sessions.map { $0.key.name == "s3" ? session("s3", .idle, ago: 300) : $0 }
+                    spin()
+                    XCTAssertTrue(take().contains("s3"), "s3's age change in place redraws s3")
+
                     st.sessions = [session("s0", .idle, ago: 1)] + st.sessions   // numbers shift by one
                     spin()
                     // s2 (Needs you, number 1) keeps its number; s1 and s3 move down one.

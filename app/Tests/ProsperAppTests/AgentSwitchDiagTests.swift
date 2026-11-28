@@ -1,0 +1,112 @@
+import AppKit
+import ObjectiveC
+import SwiftUI
+import XCTest
+@testable import ProsperApp
+
+/// #2094 step 1 (diagnosis, heavy only): where a session switch's main-thread time goes. Prints, per op, the harness's
+/// split (AgentPanePerfTests.measure) and, untimed, per run: the model's objectWillChange sends, the NSView layout() and
+/// real frame-size changes by class (a counting IMP over NSView's own, put back after), and the pane parts whose frame
+/// changed (AgentPaneArea.probe). Two controls: a bare objectWillChange (every observer re-runs, nothing changed) and a
+/// select of the row already selected (select's writes, the same values).
+@MainActor
+final class AgentSwitchDiagTests: XCTestCase {
+    private let perf = AgentPanePerfTests()
+
+    nonisolated(unsafe) static var layouts: [String: Int] = [:], sizes: [String: Int] = [:]
+
+    /// Counts NSView.layout and setFrameSize (size changed only) by class while `body` runs; the IMPs are put back after.
+    func counting(_ body: () throws -> Void) rethrows {
+        let lm = class_getInstanceMethod(NSView.self, #selector(NSView.layout))!
+        let sm = class_getInstanceMethod(NSView.self, #selector(NSView.setFrameSize(_:)))!
+        let lo = method_getImplementation(lm), so = method_getImplementation(sm)
+        typealias L = @convention(c) (AnyObject, Selector) -> Void
+        typealias S = @convention(c) (AnyObject, Selector, NSSize) -> Void
+        let lf = unsafeBitCast(lo, to: L.self), sf = unsafeBitCast(so, to: S.self)
+        let lb: @convention(block) (AnyObject) -> Void = { v in
+            AgentSwitchDiagTests.layouts[String(describing: type(of: v)), default: 0] += 1
+            lf(v, #selector(NSView.layout))
+        }
+        let sb: @convention(block) (AnyObject, NSSize) -> Void = { v, s in
+            if let nv = v as? NSView, nv.frame.size != s { AgentSwitchDiagTests.sizes[String(describing: type(of: v)), default: 0] += 1 }
+            sf(v, #selector(NSView.setFrameSize(_:)), s)
+        }
+        method_setImplementation(lm, imp_implementationWithBlock(lb))
+        method_setImplementation(sm, imp_implementationWithBlock(sb))
+        defer { method_setImplementation(lm, lo); method_setImplementation(sm, so) }
+        try body()
+    }
+
+    /// `op` 10 times after the timed runs, with every counter; prints per-run averages.
+    func census(_ name: String, _ m: AgentWindowModel, _ v: NSView, _ op: (Int) -> Void) {
+        perf.measure(name, v, op)
+        var sends = 0, parts: [String: Int] = [:]
+        let sub = m.objectWillChange.sink { _ in sends += 1 }
+        defer { sub.cancel(); AgentPaneArea.probe = nil }
+        AgentPaneArea.probe = { k, _, _ in parts[k, default: 0] += 1 }
+        perf.settle(v)
+        parts = [:]
+        Self.layouts = [:]; Self.sizes = [:]
+        counting {
+            for i in 0..<10 { op(i); v.layoutSubtreeIfNeeded(); v.displayIfNeeded(); perf.settle(v) }
+        }
+        let fmt = { (d: [String: Int]) in d.sorted { $0.value > $1.value }.prefix(14).map { "\($0.key)=\(Double($0.value) / 10)" }.joined(separator: " ") }
+        print("DIAG \(name): willChange/run \(Double(sends) / 10) | layout() total/run \(Double(Self.layouts.values.reduce(0, +)) / 10): \(fmt(Self.layouts))")
+        print("DIAG \(name): frame-size changes/run \(Double(Self.sizes.values.reduce(0, +)) / 10): \(fmt(Self.sizes))")
+        print("DIAG \(name): pane parts moved/run: \(fmt(parts))")
+    }
+
+    /// `view` alone in its own never-shown window at `size`: a bare publish and a focus switch, timed on its host only.
+    func alone<V: View>(_ name: String, _ size: CGSize, _ m: AgentWindowModel, _ shown: [AgentSidebar.RowID], _ view: V) {
+        let w = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+        w.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: Themed(keepsViews: true) { view })
+        host.frame = CGRect(origin: .zero, size: size)
+        w.contentView = host
+        defer { w.contentView = nil; w.close() }
+        perf.settle(host)
+        perf.measure("diag.alone \(name) willChange only", host) { _ in m.objectWillChange.send() }
+        perf.measure("diag.alone \(name) focus pane", host) { i in m.select(shown[(i + 1) % shown.count]) }
+        XCTAssertFalse(w.isVisible)
+    }
+
+    func testDiagnoseSwitch() throws {
+        try perf.rig(panes: 1) { m, _, v in
+            let ids = perf.ids(m)
+            census("diag.1pane willChange only", m, v) { _ in m.objectWillChange.send() }
+            census("diag.1pane select same row", m, v) { _ in m.select(m.selection) }
+            census("diag.1pane switch click", m, v) { i in m.select(ids[(i + 1) % ids.count]) }
+        }
+        try perf.rig(panes: 3) { m, _, v in
+            let shown = AgentPanePerfTests.names.prefix(3).map { AgentSidebar.RowID.live(perf.key($0)) }
+            census("diag.3pane willChange only", m, v) { _ in m.objectWillChange.send() }
+            census("diag.3pane select same row", m, v) { _ in m.select(m.selection) }
+            census("diag.3pane focus pane", m, v) { i in m.select(shown[(i + 1) % 3]) }
+        }
+        // Each subtree alone in its own never-shown window (the main window's content dropped first, so a terminal view is
+        // held by one slot only): a bare publish and a focus switch, per subtree.
+        try perf.rig(panes: 3) { m, win, _ in
+            win.contentViewController = nil
+            let shown = AgentPanePerfTests.names.prefix(3).map { AgentSidebar.RowID.live(perf.key($0)) }
+            alone("root", CGSize(width: 1600, height: 900), m, shown, AgentWindowRootView(model: m))
+            alone("sidebar column", CGSize(width: 290, height: 900), m, shown, AgentSidebarColumn(model: m, width: m.sidebarWidth))
+            alone("sidebar view", CGSize(width: 290, height: 900), m, shown, AgentSidebarView(model: m))
+            alone("sidebar title row", CGSize(width: 290, height: 60), m, shown, AgentSidebarTitleRow(model: m))
+            alone("pane area", CGSize(width: 1309, height: 900), m, shown, AgentPaneArea(model: m))
+            // The model helpers the bodies call on every publish, timed bare (our Swift, not SwiftUI's diff).
+            let panes = m.layout.order
+            let t = (0..<200).map { _ in AgentPanePerfTests.ms {
+                _ = m.drawnItems; _ = m.numbers; _ = m.layoutRows; _ = m.inViewRows; _ = m.selectedRow
+            } }
+            let u = (0..<200).map { _ in AgentPanePerfTests.ms {
+                for p in panes {
+                    _ = AgentWindowControls.paneMenu(m, pane: p); _ = AgentWindowControls.swapMenu(m, pane: p)
+                    _ = m.paneDragToken(p)
+                }
+                _ = AgentsNSWindow.xrayItem(m)
+            } }
+            print(String(format: "DIAG helpers: sidebar (drawnItems, numbers, layoutRows, inViewRows, selectedRow) p50 %.3f ms; pane menus x%d p50 %.3f ms",
+                         AgentPanePerfTests.Samples.pct(t, 0.5), panes.count, AgentPanePerfTests.Samples.pct(u, 0.5)))
+        }
+    }
+}

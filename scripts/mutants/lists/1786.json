@@ -55,8 +55,8 @@
   {
    "name": "eq-drops-show",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "&& l.show == r.show &&",
-   "new": "&& true &&",
+   "old": "&& l.inks == r.inks && l.show == r.show && l.tip",
+   "new": "&& l.inks == r.inks && true && l.tip",
    "expect": "killed"
   },
   {
@@ -69,8 +69,8 @@
   {
    "name": "eq-drops-model",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "&& l.model === r.model\n",
-   "new": "&& true\n",
+   "old": "&& l.tip === r.tip && l.model === r.model\n",
+   "new": "&& l.tip === r.tip && true\n",
    "expect": "killed"
   },
   {
@@ -90,8 +90,8 @@
   {
    "name": "callsite-no-model",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "model: model, mini: mini, show: details,",
-   "new": "mini: mini, show: details,",
+   "old": "model: model, mini: mini, show: show,",
+   "new": "mini: mini, show: show,",
    "expect": "killed"
   }
  ]
