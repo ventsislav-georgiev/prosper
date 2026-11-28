@@ -93,4 +93,25 @@ final class XrayHistoryRecordTests: XCTestCase {
         XCTAssertFalse(p.canSend)
         XCTAssertEqual(rec.count("--answer"), 0, "no write ran for the record")
     }
+
+    /// The Refs rows resolve relative paths against XrayPanels.cwd: on a History record that is the record's own cwd, not
+    /// the focused runtime's transcript's. Mutant record-cwd-dropped.
+    func testARecordTargetsCwdIsTheRecordsOwn() throws {
+        let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+        store.history = [Self.record()]
+        let m = AgentWindowModel(lastLive: AgentLastLiveHome(), layouts: nil)
+        m.now = { AgentWindowD1Tests.now }
+        m.bind(store)
+        m.setVisible(true)
+        defer { m.close() }
+        m.select(.history(AgentSessionKey(dir: Self.dir, name: "api")))
+        let (model, probed) = (XrayPanels.model, XrayPanels.probed)
+        defer { XrayPanels.model = model; XrayPanels.probed = probed }
+        XrayPanels.model = { [weak m] _ in m }
+        XrayPanels.probed = DchCommand.Binary(path: "/fake/dch", version: Self.gate)
+        let row = try XCTUnwrap(m.selectedRow)
+        let target = try XCTUnwrap(XrayTarget.of(row))
+        XCTAssertTrue(target.record)
+        XCTAssertEqual(XrayPanels.cwd(m.layout.focused, target), "/Users/example/api")
+    }
 }
