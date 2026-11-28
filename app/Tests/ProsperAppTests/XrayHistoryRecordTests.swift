@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import ProsperApp
 
 /// #2073 (OQ-208): a local History row opens X-ray on its ended record, read only. dch README "X-ray queries": `<n>` may
@@ -113,5 +114,43 @@ final class XrayHistoryRecordTests: XCTestCase {
         let target = try XCTUnwrap(XrayTarget.of(row))
         XCTAssertTrue(target.record)
         XCTAssertEqual(XrayPanels.cwd(m.layout.focused, target), "/Users/example/api")
+    }
+
+    /// F1: a History pane drawn before the dch probe lands gets its X-ray button when it lands. The target is computed in
+    /// XrayRecordDock (observes XrayPanels.shared), not in AgentDetailView (does not). Red with the target computed in
+    /// the parent again: the hosted pane is not redrawn by the publish, so the button never appears. Mutant record-target-in-parent.
+    func testAHistoryPaneGetsItsXrayButtonWhenTheProbeLandsAfterTheFirstDraw() throws {
+        _ = ThemeStore.shared
+        let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+        store.history = [Self.record()]
+        let m = AgentWindowModel(lastLive: AgentLastLiveHome(), layouts: nil)
+        m.now = { AgentWindowD1Tests.now }
+        m.bind(store)
+        m.setVisible(true)
+        defer { m.close() }
+        m.select(.history(AgentSessionKey(dir: Self.dir, name: "api")))
+        let (model, probe) = (XrayPanels.model, XrayPanels.probed)
+        defer { XrayPanels.model = model; XrayPanels.probed = probe }
+        XrayPanels.model = { [weak m] _ in m }
+        XrayPanels.probed = nil
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let size = CGSize(width: 800, height: 500)
+        let host = NSHostingView(rootView: AgentDetailView(model: m, transcript: m.transcript, scrolls: false)
+            .environment(\.agentPaneID, m.layout.focused).frame(width: size.width, height: size.height))
+        host.frame = CGRect(origin: .zero, size: size)
+        let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false
+        defer { win.contentView = nil; win.close() }
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func button(_ present: Bool) -> Bool {
+            let tree = AXTreeSupport.poll(host) { ($0.contains { $0.named(AgentXrayButton.label) }) == present }
+            return tree.contains { $0.named(AgentXrayButton.label) && !$0.ignored }
+        }
+        XCTAssertFalse(button(false), "no probe yet: no X-ray button on the record")
+        XrayPanels.publish(DchCommand.Binary(path: "/fake/dch", version: Self.gate))   // what warm's Task does
+        XCTAssertTrue(button(true), "the probe landed: the same pane gets the button")
+        XCTAssertFalse(win.isVisible, "never on screen")
     }
 }
