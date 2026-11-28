@@ -320,7 +320,7 @@ struct XrayRefContext: Equatable {
         (rawCounts, done, partial) = (s.counts, s.done, s.partial)
         let q = ref
         self.tasks = (tasks?.tasks ?? []).filter { t in
-            [t.title, t.note ?? "", t.label].contains { $0.localizedCaseInsensitiveContains(q) }
+            [t.title, t.note ?? "", t.description ?? "", t.label].contains { $0.localizedCaseInsensitiveContains(q) }
         }
         self.memory = (memory?.items ?? []).filter { m in
             [m.title, m.note ?? "", m.body ?? ""].contains { $0.localizedCaseInsensitiveContains(q) }

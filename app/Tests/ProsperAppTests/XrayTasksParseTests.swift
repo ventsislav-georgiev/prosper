@@ -153,4 +153,85 @@ final class XrayTasksParseTests: XCTestCase {
         XCTAssertEqual(parse([#"{"schema":2,"source":"claude","partial":false}"#, done]).schema, 2)
         XCTAssertTrue(parse([row("1", "pending"), done]).schema == nil, "no header: nil")
     }
+
+    // MARK: #2129 the description (dch 1.211.0)
+
+    private func card(_ extra: String) -> XrayTasks.Task? { parse([header, row("1", "pending", extra: extra), done]).tasks.first }
+    private func cardFields(_ t: XrayTasks.Task) -> [String: String] {
+        Dictionary(XrayTaskCard.fields(t, now: Date()).map { ($0.label, $0.value) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Red at base: Task has no description (the card showed the note, capped at 120).
+    func testDescriptionIsKeptInFullWithItsNewlinesAndReplacesTheNote() throws {
+        let long = String(repeating: "word ", count: 60)   // 300 characters: past the note's 120
+        let t = try XCTUnwrap(card(#","note":"first line","description":"first line\n\#(long)\nlast","cut":null"#))
+        XCTAssertEqual(t.description, "first line\n\(long)\nlast")
+        XCTAssertFalse(t.descriptionCut)
+        XCTAssertEqual(t.note, "first line")
+        let f = cardFields(t)
+        XCTAssertEqual(f["Description"], t.description)
+        XCTAssertTrue(f["Note"] == nil, "the note is not repeated")
+    }
+
+    func testCutDescriptionKeepsItsEllipsisAndFlag() throws {
+        let t = try XCTUnwrap(card(#","description":"the start of it…","cut":true"#))
+        XCTAssertEqual(t.description, "the start of it\u{2026}")
+        XCTAssertTrue(t.descriptionCut)
+    }
+
+    func testNullAndMissingDescriptionKeepTheNote() throws {
+        for extra in [#","note":"flaky","description":null"#, #","note":"flaky""#, #","note":"flaky","description":"""#,
+                      #","note":"flaky","description":"  \n\n \t""#] {   // last: whitespace only (dch QA)
+            let t = try XCTUnwrap(card(extra))
+            XCTAssertTrue(t.description == nil || t.description == "", extra)
+            let f = cardFields(t)
+            XCTAssertEqual(f["Note"], "flaky", extra)
+            XCTAssertTrue(f["Description"] == nil, extra)
+        }
+    }
+
+    func testDescriptionIsCleanedAndCappedAt16KB() throws {
+        let t = try XCTUnwrap(card(#","description":"a‮b\u0000c\n\#(String(repeating: "x", count: 20_000))""#))
+        XCTAssertTrue(t.description?.hasPrefix("abc\nx") == true, "bidi and NUL dropped, the line break kept")
+        XCTAssertEqual(t.description?.utf8.count, XrayMemory.maxBody)
+        XCTAssertTrue(t.descriptionCut)
+    }
+
+    /// #2129 r2: a cut description says so on the card and in Copy, even when dch's text has no ellipsis.
+    /// Red at round 1: the card showed the text alone (descriptionCut never shown).
+    func testACutDescriptionIsMarkedOnTheCardAndInCopy() throws {
+        let t = try XCTUnwrap(card(#","description":"the start of it","cut":true"#))
+        XCTAssertEqual(cardFields(t)["Description"], "the start of it\n(cut at 16 KB)")
+        XCTAssertTrue(XrayTaskCard.copyText(t, now: Date()).contains("Description: the start of it\n(cut at 16 KB)"))
+    }
+
+    /// cut:false (and no key) shows no mark. Red if the mark were added unconditionally.
+    func testAWholeDescriptionHasNoCutMark() throws {
+        for extra in [#","description":"all of it","cut":false"#, #","description":"all of it""#] {
+            let t = try XCTUnwrap(card(extra))
+            XCTAssertEqual(cardFields(t)["Description"], "all of it", extra)
+            XCTAssertFalse(XrayTaskCard.copyText(t, now: Date()).contains(XrayTaskCard.cutMark), extra)
+        }
+    }
+
+    /// The 16 KB cap here (dch sent no cut) marks it too. Red at round 1: no mark.
+    func testTheLocalCapIsMarkedOnTheCard() throws {
+        let t = try XCTUnwrap(card(#","description":"\#(String(repeating: "x", count: 20_000))""#))
+        let shown = try XCTUnwrap(cardFields(t)["Description"])
+        XCTAssertTrue(shown.hasSuffix("x\n" + XrayTaskCard.cutMark))
+        XCTAssertEqual(shown.utf8.count, XrayMemory.maxBody + 1 + XrayTaskCard.cutMark.utf8.count)
+        XCTAssertTrue(XrayTaskCard.copyText(t, now: Date()).hasSuffix("x\n" + XrayTaskCard.cutMark), "the description is the last field")
+    }
+
+    /// A follow delta that changes only the description is a changed line: it is decoded again, the rest is not.
+    func testADeltaChangingOnlyTheDescriptionIsReparsed() {
+        let a = row("1", "pending", extra: #","description":"one""#), b = row("1", "pending", extra: #","description":"two""#)
+        var cache = XrayTasks.Cache()
+        let lines = { (ls: [String]) in ls.map { Data($0.utf8) } }
+        XCTAssertEqual(XrayTasks.parse(lines([header, a, row("2", "done"), done]), reusing: &cache).tasks.first?.description, "one")
+        XCTAssertEqual(cache.parses, 2)
+        let r = XrayTasks.parse(lines([header, b, row("2", "done"), done]), reusing: &cache)
+        XCTAssertEqual(r.tasks.first?.description, "two")
+        XCTAssertEqual(cache.parses, 3, "only the changed row")
+    }
 }

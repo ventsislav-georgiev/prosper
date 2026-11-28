@@ -165,6 +165,14 @@ final class XrayPanelTasksTests: XCTestCase {
         XCTAssertEqual(p.shownGroups.map(\.title), ["Pending", "Done"])
     }
 
+    /// #2129: a word only in the description matches. Red at base: matches() read id, title, note and label.
+    func testFilterMatchesAWordOnlyInTheDescription() {
+        let p = panel((0, Self.ndjson([Self.header, Self.rows[1],
+            #"{"task":{"id":"14","title":"Cache","status":"pending","label":"pending","description":"line one\nretry with Backoff"}}"#, Self.done])))
+        p.filter = "backoff"
+        XCTAssertEqual(p.shownGroups.flatMap(\.tasks).map(\.id), ["14"])
+    }
+
     func testFilterIsCaseInsensitiveOverIdTitleNoteAndLabel() {
         let p = panel()
         func ids(_ q: String) -> [String] { p.filter = q; return p.shownGroups.flatMap(\.tasks).map(\.id) }
