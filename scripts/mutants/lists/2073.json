@@ -1,0 +1,14 @@
+{
+  "entry": "2073",
+  "filter": "XrayHistoryRecordTests",
+  "mutants": [
+    {"name": "record-flag-off", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "XrayTarget(name: r.file + \".json\", dir: r.key.dir, record: true)", "new": "XrayTarget(name: r.file + \".json\", dir: r.key.dir, record: false)", "expect": "killed"},
+    {"name": "record-target-bare-name", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "XrayTarget(name: r.file + \".json\", dir: r.key.dir, record: true)", "new": "XrayTarget(name: r.key.name, dir: r.key.dir, record: true)", "expect": "killed"},
+    {"name": "record-gate-off", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "version.map({ DchCommand.isAtLeast($0, recordMinimum) }) == true else", "new": "true else", "expect": "killed"},
+    {"name": "record-gate-1173", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "static let recordMinimum = [1, 174, 0]", "new": "static let recordMinimum = [1, 173, 0]", "expect": "killed"},
+    {"name": "record-remote-allowed", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "row.host == nil, !AgentWindowModel.isRemote(r), !r.file.isEmpty,", "new": "!r.file.isEmpty,", "expect": "killed"},
+    {"name": "record-empty-file", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "row.host == nil, !AgentWindowModel.isRemote(r), !r.file.isEmpty,", "new": "row.host == nil, !AgentWindowModel.isRemote(r),", "expect": "killed"},
+    {"name": "record-branch-gone", "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift", "old": "            ?? row.flatMap { recordTarget($0, version: version) }\n", "new": "", "expect": "killed"},
+    {"name": "record-answer-shown", "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift", "old": "!target.record && questions?.answerable == true", "new": "questions?.answerable == true", "expect": "killed"}
+  ]
+}

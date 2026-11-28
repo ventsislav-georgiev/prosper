@@ -25,13 +25,30 @@ struct XrayTarget: Hashable {
     /// The local session's socket dir; nil for a remote row (the default dir's dch dials the host).
     let dir: String?
 
-    /// The selected row's session; nil for History, the empty pane, or a name dch would read as a flag.
-    static func of(_ row: AgentSidebar.Row?) -> XrayTarget? {
+    /// #2073: an ended History record (`<file>.json`), read only: no answer or other write ever runs for it.
+    var record = false
+
+    /// The selected row's session; nil for the empty pane, or a name dch would read as a flag. #2073: a local History
+    /// row's record when this Mac's probed dch reads ended records (recordMinimum); a remote History row: nil.
+    @MainActor static func of(_ row: AgentSidebar.Row?) -> XrayTarget? { of(row, version: XrayPanels.probed?.version) }
+
+    static func of(_ row: AgentSidebar.Row?, version: [Int]?) -> XrayTarget? {
         let t = row?.session.map { XrayTarget(name: $0.key.name, dir: $0.key.dir) }
             ?? row?.remote.map { XrayTarget(name: "\($0.host):\($0.name)", dir: nil) }
+            ?? row.flatMap { recordTarget($0, version: version) }
         guard let t, !t.name.isEmpty, !t.name.hasPrefix("-") else { return nil }
         return t
     }
+
+    /// #2073: dch README "X-ray queries": "a History record name, `<file>.json`: that ended record ... answered from History
+    /// only and never reads a live ring" (dch 1.174.0 adds ended Codex records; ended Claude ones read their transcript). A
+    /// bare name would read a live session of that name first, so a record with no `file` (dch before 1.28.1) gets none.
+    static func recordTarget(_ row: AgentSidebar.Row, version: [Int]?) -> XrayTarget? {
+        guard let r = row.record, row.host == nil, !AgentWindowModel.isRemote(r), !r.file.isEmpty,
+              version.map({ DchCommand.isAtLeast($0, recordMinimum) }) == true else { return nil }
+        return XrayTarget(name: r.file + ".json", dir: r.key.dir, record: true)
+    }
+    static let recordMinimum = [1, 174, 0]
 
     func args(_ form: String) -> [String] { ["--xray", name, "--\(form)", "--json"] }
     /// #1389: dch README "dch --xray <n> --json  # a session's chapters (prompts / commands) as one JSON object".

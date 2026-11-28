@@ -63,8 +63,8 @@ extension XrayPanelModel {
     static let answerLineLife: TimeInterval = 6
 
     /// The Answer button shows only when both say so: this Mac's dch knows the verb and the header offers it.
-    var answerShown: Bool {
-        questions?.answerable == true && XrayPanels.probed.map { DchCommand.isAtLeast($0.version, Self.answerDch) } == true
+    var answerShown: Bool {   // #2073: never for an ended History record (read only)
+        !target.record && questions?.answerable == true && XrayPanels.probed.map { DchCommand.isAtLeast($0.version, Self.answerDch) } == true
     }
 
     static func isOpen(_ t: XrayTasks.Task) -> Bool { t.status == .active || t.status == .pending }

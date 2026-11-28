@@ -2892,6 +2892,11 @@ struct AgentDetailView: View {
                                    close: AgentPanePlaceholder.close(model, pane: model.layout.focused))   // #1906
                     // #900 6b2d: the refusal line waits while a question is open; #1930: the question is the pane area's card.
                     .overlay(alignment: .top) { if model.confirming == nil { paneRefusalLine } }
+                    // #2073: the record's X-ray (read only), past dch 1.174.0; the card itself is as before
+                    .overlay(alignment: .topTrailing) {
+                        if let t = XrayTarget.of(row) { AgentXrayButton(pane: model.layout.focused, target: t).padding(sz(10)) }
+                    }
+                    .modifier(XrayDock(pane: model.layout.focused, target: XrayTarget.of(row)) { _ in !compact })
             }
         } else if let title = AgentPanePlaceholder.title(model.content) {
             // 4.2 (QA 956 R1217-a): a pane that holds a target whose session is gone says so by name; the list (and Pick
