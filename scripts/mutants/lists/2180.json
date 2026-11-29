@@ -1,0 +1,38 @@
+{
+ "entry": "2180",
+ "filter": "XrayFollowSchedulesTests",
+ "mutants": [
+  {
+   "name": "2180-no-filter",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
+   "old": "schedules.filter { XrayScheduleRow($0, now: now).status == \"pending\" }",
+   "new": "schedules",
+   "expect": "killed",
+   "note": "#2180: the row that must fail is XrayFollowSchedulesTests/testOnlyPendingRowsAreListedInOrder"
+  },
+  {
+   "name": "2180-raw-status",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
+   "old": "schedules.filter { XrayScheduleRow($0, now: now).status == \"pending\" }",
+   "new": "schedules.filter(\\.pending)",
+   "expect": "killed",
+   "note": "#2180: the row that must fail is XrayFollowSchedulesTests/testADerivedExpiredRowIsNotListed"
+  },
+  {
+   "name": "2180-count-raw",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "schedules?.shown(now: now()).count ?? 0",
+   "new": "schedules?.pendingCount ?? 0",
+   "expect": "killed",
+   "note": "#2180: the row that must fail is XrayFollowSchedulesTests/testADerivedExpiredRowIsNotListed (count 2 at base, want 1)"
+  },
+  {
+   "name": "2180-no-placeholder",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
+   "old": "schedules.map { $0.shown(now: now).isEmpty ? XraySchedules.empty : nil } ?? nil",
+   "new": "nil",
+   "expect": "killed",
+   "note": "#2180: the row that must fail is XrayFollowSchedulesTests/testAllInactiveBlockShowsTheTabWithThePlaceholder"
+  }
+ ]
+}
