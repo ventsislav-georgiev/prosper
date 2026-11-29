@@ -656,6 +656,8 @@ final class DchCtlJob: @unchecked Sendable {
             // A partial write goes on from where it stopped; non-blocking, so a text the pipe cannot hold fails (EAGAIN)
             // and runs nothing, never a hang.
             let pin = Pipe(), w = pin.fileHandleForWriting.fileDescriptor
+            // No forkpty child between here and the close inherits the write end (dch would never see EOF); Process dup2s the read end onto fd 0.
+            for fd in [pin.fileHandleForReading.fileDescriptor, w] { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
             var n = fcntl(w, F_SETFL, O_NONBLOCK) == 0 ? 0 : -1
             while n >= 0, n < stdin.count {
                 let k = stdin.withUnsafeBytes { Darwin.write(w, $0.baseAddress! + n, $0.count - n) }
