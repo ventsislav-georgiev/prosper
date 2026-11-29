@@ -1,0 +1,70 @@
+{
+ "entry": "2182",
+ "filter": "XrayTabsStayTests",
+ "mutants": [
+  {
+   "name": "2182-tabs-data-driven",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayTab.allCases.filter { $0.top && ($0 != .refs || XrayPanels.refsTab()) && ($0 != .search || searchable || searchGone != nil) }",
+   "new": "XrayTab.allCases.filter { $0.top && has($0) }",
+   "expect": "killed",
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testTasksAndMemoryEmptiedByAFollowBlockStayPicked (p.tabs == [.tasks,.memory,.prompts] after the empty block; the mutant drops .tasks), also testRefsEmptyOrFailedStays, testPromptsWithNoChaptersStaysAndSaysWhy"
+  },
+  {
+   "name": "2182-follow-autoswitch",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard !loaded else { return }\n        if answered { finishOpen() } else if fallback == nil { loaded = true }   // the chip's list waits for its Tasks",
+   "new": "        if loaded, s.tasks != nil || s.memory != nil || s.schedules != nil, !has(tab), let first = tabs.first(where: has) { tab = first }\n        guard !loaded else { return }\n        if answered { finishOpen() } else if fallback == nil { loaded = true }   // the chip's list waits for its Tasks",
+   "expect": "killed",
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testTasksAndMemoryEmptiedByAFollowBlockStayPicked (p.tab == .tasks after Tasks emptied; mutant: .memory)"
+  },
+  {
+   "name": "2182-landed-autoswitch",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "    func landed() {\n        guard pendingMemory else { return }",
+   "new": "    func landed() {\n        if !has(tab), let first = tabs.first(where: has) { tab = first }\n        guard pendingMemory else { return }",
+   "expect": "killed",
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testPromptsWithNoChaptersStaysAndSaysWhy (p.tab == .prompts after the refused poll), XrayPollTests/testExitSixOrDoesNotKnowRemovesTheTab (p.tab == .tasks)"
+  },
+  {
+   "name": "2182-empty-label-gone",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "? [Self.noRows[t] ?? \"\"] : [\"\\(t.rawValue) unavailable\"]",
+   "new": "? [] : [\"\\(t.rawValue) unavailable\"]",
+   "expect": "killed",
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testTasksAndMemoryEmptiedByAFollowBlockStayPicked (emptyLines(.tasks) == [\"No tasks for this session\"])"
+  },
+  {
+   "name": "2182-unavailable-label-gone",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "? [Self.noRows[t] ?? \"\"] : [\"\\(t.rawValue) unavailable\"]",
+   "new": "? [Self.noRows[t] ?? \"\"] : [Self.noRows[t] ?? \"\"]",
+   "expect": "killed",
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testFailedOneShotReadsSayUnavailableAndKeepTheTab ([\"Tasks unavailable\"])"
+  },
+  {
+   "name": "2182-no-before-answer",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if loading(t) { return [Self.reading] }   // \"No …\" only after an answer with none",
+   "new": "        if loading(t) { return [Self.noRows[t] ?? \"\"] }",
+   "expect": "killed",
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testLoadingUntilTheSourceAnswersThenNo (emptyLines(.tasks) == [Reading…] before Tasks answered)"
+  },
+  {
+   "name": "2182-unreached-no-mark",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "            for t in tabs where !has(t) { mark(t, true) }",
+   "new": "            _ = tabs",
+   "expect": "killed",
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testLoadingUntilTheSourceAnswersThenNo (remote exit 4 with no rows: [\"Tasks unavailable\"]; mutant: Reading… for good)"
+  },
+  {
+   "name": "2182-schedules-tick-shown-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "        else if schedules != nil { schedulesExpiryTick() }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testSchedulesTitleDropsAtExpiryOffItsTab (one redraw at the expiry, title \"Schedules 1\"; mutant: 0 redraws, title stays \"Schedules 2\"... title() itself reads now(): the redraw count is the killing assert)"
+  }
+ ]
+}

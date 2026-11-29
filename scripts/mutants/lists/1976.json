@@ -5,14 +5,14 @@
   {
    "name": "early-draw-off",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "else if tabs.contains(tab) { loaded = true }",
-   "new": "else if false && tabs.contains(tab) { loaded = true }",
+   "old": "else if has(tab) { loaded = true }",
+   "new": "else if false && has(tab) { loaded = true }",
    "expect": "killed"
   },
   {
    "name": "draw-any-tab",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "else if tabs.contains(tab) { loaded = true }",
+   "old": "else if has(tab) { loaded = true }",
    "new": "else if true { loaded = true }",
    "expect": "killed"
   },

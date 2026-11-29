@@ -47,8 +47,8 @@
   {
    "name": "q-unreached-clears",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "if p.kind != .memory, unreached(p.status) { unreachable = true; return }",
-   "new": "if p.kind != .memory, p.kind != .questions, unreached(p.status) { unreachable = true; return }",
+   "old": "if p.kind != .memory, unreached(p.status) {   // Memory's caller decides (readMemory)",
+   "new": "if p.kind != .memory, p.kind != .questions, unreached(p.status) {   // Memory's caller decides (readMemory)",
    "expect": "killed"
   },
   {
@@ -108,13 +108,6 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "if let c = questionColsMemo, c.minute == m { return c.cols }",
    "new": "if false, let c = questionColsMemo, c.minute == m { return c.cols }",
-   "expect": "killed"
-  },
-  {
-   "name": "n1-no-tab-fix",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        else if loaded, !tabs.contains(tab), let first = tabs.first { tab = first }\n",
-   "new": "",
    "expect": "killed"
   },
   {
