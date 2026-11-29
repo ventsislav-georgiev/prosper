@@ -42,7 +42,7 @@ final class XrayPanelMemoryTests: XCTestCase {
     /// Red at TIP: no shownMemory / XrayMemoryRow (the tab drew one faint count line).
     func testGroupsOrderAndCounts() {
         let p = panel()
-        XCTAssertEqual(p.tabs, [.tasks, .memory])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
         XCTAssertEqual(p.title(.memory), "Memory 5", "every row")
         XCTAssertEqual(p.shownMemory.map { "\($0.title) \($0.items.count)" }, ["This session 2", "Memories 1", "Instructions 2"])
         XCTAssertEqual(p.shownMemory.map { $0.items.map(\.id) }, [["m1", "m2"], ["m3"], ["i1", "i2"]], "this session newest first")

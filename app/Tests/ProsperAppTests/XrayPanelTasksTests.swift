@@ -128,7 +128,7 @@ final class XrayPanelTasksTests: XCTestCase {
 
     func testGroupsRowsCountAndFooter() {
         let p = panel()
-        XCTAssertEqual(p.tabs, [.tasks, .memory], "dch's order; only the tabs that exist")
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory], "dch's order; only the tabs that exist")
         XCTAssertEqual(p.title(.tasks), "Tasks 3", "open = active + pending")
         XCTAssertEqual(p.title(.memory), "Memory 1")
         XCTAssertEqual(p.shownGroups.map(\.title), ["In progress", "Pending", "Done"], "no Dropped group without one")
@@ -285,7 +285,8 @@ final class XrayPanelTasksTests: XCTestCase {
         XCTAssertTrue(XrayPanelModel.tasksTab((0, two)) == nil, "schema 2: no Tasks tab")
         XCTAssertTrue(XrayPanelModel.tasksTab((0, Self.ndjson(Self.rows + [Self.done]))) == nil, "no header: no tab")
         XCTAssertEqual(XrayPanelModel.tasksTab((0, Self.tasksOut))?.open, 3, "schema 1: the tab")
-        XCTAssertEqual(panel((0, two)).tabs, [.memory])
+        let p = panel((0, two))
+        XCTAssertEqual(p.tabs.filter(p.has), [.memory])
     }
 
     func testShellEmptyListAndExitTwoMeanNoTab() {
@@ -297,7 +298,7 @@ final class XrayPanelTasksTests: XCTestCase {
         XCTAssertTrue(XrayPanelModel.tasksTab((2, Self.tasksOut)) == nil, "exit 2 (an older dch's bad flag)")
         XCTAssertTrue(XrayPanelModel.tasksTab((1, Data("dch: no x-ray corpus\n".utf8))) == nil, "exit 1")
         let none = panel((0, shell), memory: (2, Data()))
-        XCTAssertEqual(none.tabs, [], "neither tab")
+        XCTAssertEqual(none.tabs.filter(none.has), [], "neither tab")
         XCTAssertTrue(none.loaded)
     }
 
@@ -348,7 +349,7 @@ final class XrayPanelTasksTests: XCTestCase {
                 XCTAssertEqual(Set(fake.calls), [["/fake/dch", "--xray", "api", "--tasks", "--json"],
                                                  ["/fake/dch", "--xray", "api", "--memory", "--json"]])
                 XCTAssertEqual(fake.calls.count, 2, "read once, both forms")
-                XCTAssertEqual(p.tabs, [.tasks, .memory])
+                XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
                 XCTAssertEqual(p.tab, .tasks)
                 let task = try XCTUnwrap(p.shownGroups.first?.tasks.first)
                 p.openCard(task)

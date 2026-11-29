@@ -223,9 +223,10 @@ final class XrayFollowSchedulesTests: XCTestCase {
             send(fake, [XrayFollowTests.snapshot()] + T.blocks(tasks: ["1"], memories: ["m1"]))
             XCTAssertEqual(p.dchChapters?.count, 6)
             XCTAssertFalse(p.has(.schedules))
-            XCTAssertTrue(p.tabs.contains(.prompts) && p.tabs.contains(.tasks))
+            XCTAssertTrue(p.has(.prompts) && p.has(.tasks))
             send(fake, [Self.header(source: "none"), Self.done])
-            XCTAssertFalse(p.has(.schedules), "a shell has no Schedules tab")
+            XCTAssertFalse(p.has(.schedules), "a shell has no Schedules rows")
+            XCTAssertEqual(p.emptyLines(.schedules), ["No schedules in this session."], "#2182: the tab stays and says so")
             fake.send(1, XrayFollowTests.chapter7)
             XCTAssertEqual(p.dchChapters?.count, 7)
             p.stop()
@@ -244,7 +245,7 @@ final class XrayFollowSchedulesTests: XCTestCase {
             send(fake, [XrayFollowTests.snapshot()] + T.blocks(tasks: ["1"], memories: ["m1"]), to: 2)
             XCTAssertEqual(p.dchChapters?.count, 6)
             XCTAssertEqual(p.schedulesNote, "needs dch 1.188.0")
-            XCTAssertTrue(p.has(.schedules) && p.tabs.contains(.prompts))
+            XCTAssertTrue(p.has(.schedules) && p.has(.prompts))
             XCTAssertEqual(p.count(.schedules), 0)
             fake.end(2, 2)
             XCTAssertEqual(fake.args.count, 2, "once: a second exit 2 after a snapshot starts nothing")
@@ -279,7 +280,8 @@ final class XrayFollowSchedulesTests: XCTestCase {
             send(fake, Self.schedules([Self.cron("c1")]))
             XCTAssertTrue(p.has(.schedules))
             fake.send(1, #"{"schedule":{"id":"c1","gone":true}}"#)
-            XCTAssertFalse(p.has(.schedules), "the last row gone: the tab goes")
+            XCTAssertFalse(p.has(.schedules), "the last row gone: no rows")
+            XCTAssertEqual(p.emptyLines(.schedules), ["No schedules in this session."], "#2182: the tab stays and says so")
             p.stop()
         }
     }
@@ -329,7 +331,8 @@ final class XrayFollowSchedulesTests: XCTestCase {
     func testAllInactiveBlockShowsTheTabWithThePlaceholder() async throws {
         await withFollow { fake, panels in
             let p = await panel(panels)
-            XCTAssertTrue(p.schedulesEmptyText(now: Self.base) == nil && !p.has(.schedules), "no block: no tab, no placeholder")
+            XCTAssertTrue(p.schedulesEmptyText(now: Self.base) == nil && !p.has(.schedules), "no block: no rows, no block placeholder")
+            XCTAssertEqual(p.emptyLines(.schedules), [XrayPanelModel.reading], "#2182: before the block: loading, never No …")
             send(fake, [XrayFollowTests.snapshot()] + Self.schedules([Self.cron("f", status: "fired"), Self.cron("d", status: "deleted")]))
             XCTAssertTrue(p.has(.schedules))
             XCTAssertEqual(p.count(.schedules), 0)

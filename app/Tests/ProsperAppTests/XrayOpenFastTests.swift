@@ -75,12 +75,12 @@ final class XrayOpenFastTests: XCTestCase {
         XCTAssertTrue(p.loaded, "Tasks answered: the drawer draws its rows")
         XCTAssertEqual(p.tasks?.tasks.count, 4)
         XCTAssertTrue(p.dchChapters == nil, "the chapters read is still out")
-        XCTAssertEqual(p.tabs, [.tasks, .memory])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
         XCTAssertTrue(p.reading != nil, "the open read is still in flight: no poll beside it")
         gate.release()
         await p.reading?.value
         XCTAssertEqual(p.dchChapters?.count, 6, "the chapters fill in when they answer")
-        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .prompts])
         XCTAssertEqual(p.tab, .tasks, "the shown tab does not move")
         XCTAssertTrue(p.answered)
         p.stop()
@@ -228,8 +228,9 @@ final class XrayOpenFastTests: XCTestCase {
             await p.reading?.value
             XCTAssertTrue(p.answered)
             XCTAssertTrue(p.tasks == nil, "the answer has no tasks")
-            XCTAssertEqual(p.tabs, [.memory])
-            XCTAssertEqual(p.tab, .memory, "the strip left the missing Tasks tab")
+            XCTAssertEqual(p.tabs.filter(p.has), [.memory])
+            XCTAssertEqual(p.tab, .tasks, "#2182: the shown tab stays, with no rows")
+            XCTAssertEqual(p.emptyLines(.tasks), ["No tasks for this session"])
             p.follow = nil
             p.stop()
         }

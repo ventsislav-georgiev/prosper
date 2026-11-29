@@ -74,7 +74,7 @@ final class XrayFollowTasksTests: XCTestCase {
             XCTAssertEqual(p.tasks?.partial, false, "the done line closed the block")
             XCTAssertEqual(p.memory?.items.map(\.id), ["m1", "m2"])
             XCTAssertEqual(p.dchChapters?.count, 6)
-            XCTAssertTrue(p.tabs.contains(.tasks) && p.tabs.contains(.memory))
+            XCTAssertTrue(p.has(.tasks) && p.has(.memory))
             p.stop()
         }
     }

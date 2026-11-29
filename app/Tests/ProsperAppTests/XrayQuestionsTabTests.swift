@@ -57,7 +57,7 @@ final class XrayQuestionsTabTests: XCTestCase {
         let p = panel()
         p.apply(tasks: (0, XrayPanelTasksTests.tasksOut), memory: (0, XrayPanelTasksTests.ndjson(XrayPanelTasksTests.memory)))
         p.takeQuestions((0, Self.out))
-        XCTAssertEqual(p.tabs, [.tasks, .memory], "#2145: Questions is the bottom pane's, not the top strip's")
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory], "#2145: Questions is the bottom pane's, not the top strip's")
         XCTAssertTrue(p.has(.questions))
         XCTAssertEqual(p.title(.questions), "Questions 2")
         XCTAssertEqual(p.spoken(.questions), "Questions, 2 open")
@@ -169,7 +169,7 @@ final class XrayQuestionsTabTests: XCTestCase {
             p.read(dch: "/fake/dch", run: rec.run)
             await p.reading?.value
             XCTAssertEqual(rec.count("questions"), 1, "the open reads it once")
-            XCTAssertEqual(p.tabs, [.tasks, .memory])
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
             XCTAssertTrue(p.has(.questions))
             p.below = { nil }   // #2145: the bottom pane on another tab
             for s in 1...40 {   // Tasks shown: its 5 s poll, no questions read
@@ -206,8 +206,9 @@ final class XrayQuestionsTabTests: XCTestCase {
             p.read(dch: "/fake/dch", run: rec.run)
             await p.reading?.value
             XCTAssertTrue(p.questions == nil)
-            XCTAssertEqual(p.tabs, [.tasks, .memory])
-            XCTAssertEqual(p.tab, .tasks, "a session without questions falls back as for Tasks")
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
+            XCTAssertEqual(p.tab, .tasks, "the remembered Questions tab opens the top on Tasks (#2145)")
+            XCTAssertEqual(p.emptyLines(.questions), ["Questions unavailable"], "#2182: the refusal says so")
             XCTAssertEqual(p.footer.filter { $0.contains("question") }, [])
             for s in 1...100 {
                 clock.t = XrayChaptersTests.base + Double(s)

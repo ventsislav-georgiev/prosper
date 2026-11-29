@@ -101,7 +101,7 @@ final class XrayPanelPromptMemoTests: XCTestCase {
         XCTAssertTrue(p.topRow == nil)
         p.apply(tasks: (1, Data()), memory: (1, Data()))
         p.apply(tasks: AgentPanePerfTests.tasks, memory: AgentPanePerfTests.memory)
-        XCTAssertEqual(p.keptTabs, [.prompts], "tabs that went are built again only when shown (not all at once on their return)")
+        XCTAssertEqual(p.keptTabs, [.tasks, .prompts], "#2182: the shown Tasks stays; Memory, which went empty, is built again only when shown (not all at once on its return)")
     }
 
     /// #2124: an open draws "Reading..." with no tab strip: none of its three ViewThatFits copies (nor the scroll view) is

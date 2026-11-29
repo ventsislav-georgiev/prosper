@@ -61,6 +61,7 @@ extension XrayPanelModel {
         let below = self.below()   // #2145: the bottom pane's Questions or Schedules
         if s.visible, tab == .tasks || below == .questions || tab == .memory { agesTick() }   // #1972 (QA f2): ages move on a quiet ledger
         if s.visible, below == .schedules { schedulesTick() }   // #2014: the countdowns, on this ticker (no timer of their own)
+        else if schedules != nil { schedulesExpiryTick() }   // #2182: the always-drawn "Schedules N" title drops at an expiry
         guard s.visible, reading == nil, let dch, let run else { return }
         // ended: the open read was its one read; a Memory tab gone (a failed read) is not polled again
         // #1389: Prompts polls dch only on a dch-chapters pane whose read answered (a Transcript pane never)
@@ -151,15 +152,14 @@ extension XrayPanelModel {
             self.reading = nil
             self.quiet.note("m", r)
             self.put(\.unreachable, self.unreached(r.status))
-            if !self.unreachable { self.take(p) }
+            if !self.unreachable { self.take(p) } else if self.memory == nil { self.mark(.memory, true) }   // #2182
             self.pendingMemory = false   // this read answered the switch
             self.landed()
         }
     }
 
-    /// After a read: the strip moves to the tab left when its tab went; then R1352-i1's pending Memory read, once.
+    /// After a read: R1352-i1's pending Memory read, once. #2182: the shown tab stays (it always is in the strip).
     func landed() {
-        if !tabs.contains(tab), let first = tabs.first { tab = first }
         guard pendingMemory else { return }
         pendingMemory = false
         if tab == .memory, !stopped { readMemory() }
@@ -176,29 +176,46 @@ extension XrayPanelModel {
     /// #2091: an answer parsed (XrayPanelModel.parse, off main in the reads) by its kind's rules above; only put() and
     /// the published writes run here, on main.
     func take(_ p: XrayParsed) {
-        if p.kind != .memory, unreached(p.status) { unreachable = true; return }   // Memory's caller decides (readMemory)
+        if p.kind != .memory, unreached(p.status) {   // Memory's caller decides (readMemory)
+            unreachable = true
+            // #2182: no rows to keep: the tab says unavailable, not loading for good
+            let tabs: [XrayTab] = switch p.kind {
+            case .tasks: [.tasks]
+            case .questions: [.questions]
+            case .refs: [.refs]
+            case .memory: []
+            case .chapters: p.refsRead ? [.prompts, .refs] : [.prompts]
+            }
+            for t in tabs where !has(t) { mark(t, true) }
+            return
+        }
         switch p.kind {
         case .tasks:
             put(\.unreachable, false)
             put(\.tasks, p.tasks)   // #1972: an unchanged poll publishes nothing
             failed = p.status != 0
+            mark(.tasks, failed)   // #2182
             if p.status == XrayPanels.overCap { tasksRefused = true }   // #1407: no Tasks read again until the panel is reopened
             if failed { failedMtime = dch.flatMap(mtime) }
         case .questions:
             put(\.unreachable, false)
             put(\.questions, p.tasks)
+            mark(.questions, p.status != 0)   // #2182: an older dch's refusal of the form says unavailable
         case .memory:
             takeMemory(p.memory)
+            mark(.memory, p.status != 0)
         case .chapters:
             put(\.unreachable, false)
             // #1972: each through put: a poll's unchanged answer publishes nothing (no redraw, nothing moves)
             put(\.dchChapters, p.chapters)
+            mark(.prompts, p.chapters == nil)   // #2182: exit not 0, bad JSON or over the cap (parse leaves it nil)
             chapterAnchors = p.anchors   // #1472, #1475: every read's, not the open's alone
-            if p.refsRead { put(\.refs, p.refs) }   // #1415: the same bytes
+            if p.refsRead { put(\.refs, p.refs); mark(.refs, p.refs == nil) }   // #1415: the same bytes
             put(\.corpus, p.corpus)   // #1566: the header's label, from the same bytes
         case .refs:
             put(\.unreachable, false)
             put(\.refs, p.refs)
+            mark(.refs, p.refs == nil)
         }
     }
 

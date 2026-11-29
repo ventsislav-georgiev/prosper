@@ -90,7 +90,7 @@ final class XraySearchTabTests: XCTestCase {
             (Self.remote, ["--xray", "example-host:api", "--search", "login test", "--json"], nil)]
         for (target, argv, input) in cases {
             let run = Run(), p = await opened(target, Clock(), run)
-            XCTAssertEqual(p.tabs, [.tasks, .memory, .search], "\(target.name)")
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .search], "\(target.name)")
             XCTAssertEqual(p.title(.search), "Search", "no count before a search")
             await search(p, "login test")
             XCTAssertEqual(run.searches, [argv], "\(target.name): one read")
@@ -146,8 +146,9 @@ final class XraySearchTabTests: XCTestCase {
             let run = Run(), p = await opened(Self.remote, Clock(), run)
             run.answer("login", (status, Data("dch: example-host: the host's dch does not know --search\n".utf8)))
             await search(p, "login")
-            XCTAssertEqual(p.tabs, [.tasks, .memory], "exit \(status)")
-            XCTAssertEqual(p.tab, .tasks)
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory], "exit \(status)")
+            XCTAssertEqual(p.tab, .search, "#2182: the shown tab stays")
+            XCTAssertTrue(p.tabs.contains(.search), "#2182: the Search tab stays in the strip")
             XCTAssertTrue(p.search == nil)
             XCTAssertEqual(p.searchFooter, [])
             let word = status == 1 ? "This host\u{2019}s dch cannot search" : "Search was refused"
@@ -177,12 +178,14 @@ final class XraySearchTabTests: XCTestCase {
         let run = Run(), p = await opened(Self.remote, Clock(), run)
         p.tasks = nil
         p.takeMemory((2, Data()))
-        XCTAssertEqual(p.tabs, [.search])
+        XCTAssertEqual(p.tabs.filter(p.has), [.search])
         run.answer("login", (1, Data()))
         await search(p, "login")
-        XCTAssertEqual(p.tabs, [])
+        XCTAssertEqual(p.tabs.filter(p.has), [])
         XCTAssertEqual(p.searchGone, XraySearch.cannotSearch)
-        XCTAssertEqual(p.emptyLines, ["No tasks or memory for this session", XraySearch.cannotSearch])
+        XCTAssertEqual(p.emptyLines(.search), ["Search unavailable", XraySearch.cannotSearch], "#2182: the Search tab says why")
+        XCTAssertEqual(p.emptyLines(.tasks), ["No tasks for this session"])
+        XCTAssertEqual(p.emptyLines(.memory), ["Memory unavailable"])
     }
 
     /// R1355-s1: a tool name with a bidi override, a newline and 150 more scalars, and a snippet with a bidi override, ESC
@@ -214,7 +217,7 @@ final class XraySearchTabTests: XCTestCase {
             await search(p, "again")
             XCTAssertEqual(p.search?.hits.count, 3, "exit \(status) keeps the hits")
             XCTAssertEqual(p.searchFooter, ["host unreachable"])
-            XCTAssertTrue(p.tabs.contains(.search))
+            XCTAssertTrue(p.has(.search))
         }
         await search(p, "login")
         XCTAssertEqual(p.searchFooter, [])
@@ -237,7 +240,7 @@ final class XraySearchTabTests: XCTestCase {
             await search(p, "login")
             XCTAssertEqual(p.searchNote, "The search answer was too large", "\(target.name)")
             XCTAssertTrue(p.search == nil, "the hits are empty")
-            XCTAssertTrue(p.tabs.contains(.search))
+            XCTAssertTrue(p.has(.search))
             XCTAssertFalse(p.unreachable)
             XCTAssertEqual(p.searchFooter, [])
             await search(p, "again")

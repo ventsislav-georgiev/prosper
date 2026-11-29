@@ -334,7 +334,9 @@ final class XrayPanelModel: ObservableObject {
         didSet { if memory != oldValue { memoryColsMemo = nil } }
     }
     /// #2014: the follow's schedules block (XraySchedules.swift); nil: no block (or a shell's). Never read on its own.
-    @Published var schedules: XraySchedules?
+    @Published var schedules: XraySchedules? { didSet { if schedules != oldValue { schedulesExpiry = nil } } }
+    /// #2182: when the Schedules count next drops (schedulesExpiryTick); nil: not worked out for this block yet.
+    var schedulesExpiry: Date?
     /// #2014: why the Schedules tab has no rows (the host refused `--follow --schedules`); nil: none.
     @Published var schedulesNote: String?
     /// #2014: the countdowns' clock last sent (schedulesTick) and the redraws it sent (the cost row counts them).
@@ -372,6 +374,12 @@ final class XrayPanelModel: ObservableObject {
     /// #1355 (R1355-i1): why the Search tab went (exit 1 or 6), said where the strip lands; a new panel has none.
     @Published var searchGone: String?
     @Published private(set) var loaded = false
+    /// #2182 (operator 2026-11-29, "never lie the user that there is not data"): the tabs whose source answered at least
+    /// once (before: loading, never "No …" or a count), and those whose last answer failed or was refused (a non-zero
+    /// exit, bad JSON, over the cap, an unreached host with no rows kept): "… unavailable". Set through mark(_:_:); not
+    /// published: a change redraws only while the tab has no rows (the rows' own put publishes the rest).
+    private(set) var heard: Set<XrayTab> = []
+    private(set) var unavailable: Set<XrayTab> = []
     @Published var tab: XrayTab {
         // #1972: another tab's list starts at its top; #2090: a kept list (keptTabs) is told so by listGen
         didSet { if tab != oldValue { topRow = nil; listGen &+= 1; visitedTabs.insert(tab) } }
@@ -578,17 +586,18 @@ final class XrayPanelModel: ObservableObject {
 
     /// The open's reads all answered.
     func answeredAll() {
+        let drawn = loaded
         answered = true
         if follow == nil || follow?.state != nil { finishOpen() }   // #1475: else the first snapshot finishes it
-        // #1974 n1: an open drawn early whose answers removed the shown tab moves now, not at a snapshot that may not come
-        else if loaded, !tabs.contains(tab), let first = tabs.first { tab = first }
+        // #2182: a shown tab with no source said "Reading…" while the reads ran (answered is not published): unavailable now
+        if drawn, !has(tab) || below().map(has) == false { objectWillChange.send() }
     }
 
     /// #1976: one open read answered (or the kept rows were drawn): the shown tab draws once its rows are in, before
     /// the other reads; the Todos chip's list decides at the Tasks answer (never on kept rows or another read).
     func openStep(tasksIn: Bool) {
         guard !loaded else { return }
-        if fallback != nil { if tasksIn { finishOpen() } } else if tabs.contains(tab) { loaded = true }
+        if fallback != nil { if tasksIn { finishOpen() } } else if has(tab) { loaded = true }
     }
 
     /// The open is done: the strip draws; the Todos chip's fallback when there is no Tasks tab.
@@ -599,8 +608,7 @@ final class XrayPanelModel: ObservableObject {
             if isCurrent() { close(); fallback() }   // another session now shown: the list never opens over it
             return
         }
-        if !tabs.contains(tab), let first = tabs.first { tab = first }
-        visitedTabs = visitedTabs.filter(tabs.contains).union([tab])   // #2090: a tab that went is built again only when shown
+        visitedTabs = visitedTabs.filter(has).union([tab])   // #2090: a tab that went (#2182: empty) is built again only when shown
     }
 
     /// #1976: the rows a closed panel for this target had; the fresh reads replace them through put (changes only).
@@ -631,18 +639,17 @@ final class XrayPanelModel: ObservableObject {
     /// the open when Tasks and Memory answered; before them it draws the cached rows at once (no "Reading").
     func takeFollow(_ s: XrayFollow.State?) {
         guard let s, !stopped else { return }
-        if fromDch() { put(\.dchChapters, s.chapters); chapterAnchors = s.anchors; put(\.corpus, s.corpus) }   // #1972: changes only
-        if XrayPanels.refsTab() { put(\.refs, s.refs) }
+        if fromDch() { put(\.dchChapters, s.chapters); chapterAnchors = s.anchors; put(\.corpus, s.corpus); mark(.prompts, false) }   // #1972: changes only
+        if XrayPanels.refsTab() { put(\.refs, s.refs); mark(.refs, false) }
         // #1475 c: the stream's Tasks and Memory replace the reads' (a reset keeps the rows until its blocks come)
         // #1972: the same rows as the open's reads publish nothing: the drawer does not redraw under the reader
-        if let t = s.tasks { put(\.tasks, Self.tasksTab(t)) }
-        if let m = s.memory { put(\.memory, m.count == 0 ? nil : m) }
-        if let sc = s.schedules { put(\.schedules, Self.schedulesTab(sc)) }   // #2014
+        if let t = s.tasks { put(\.tasks, Self.tasksTab(t)); mark(.tasks, false) }
+        if let m = s.memory { put(\.memory, m.count == 0 ? nil : m); mark(.memory, false) }
+        if let sc = s.schedules { put(\.schedules, Self.schedulesTab(sc)); mark(.schedules, false) }   // #2014
         // #2035: the note only for an agent session (the snapshot's corpus), never a shell
         if follow?.schedulesRefused == true, let c = s.corpus?.corpus, c == "claude" || c == "codex" {
             put(\.schedulesNote, "needs dch \(DchCommand.versionString(XrayFollow.schedulesDch))")   // #2014: the host's older dch
         }
-        if loaded, s.tasks != nil || s.memory != nil || s.schedules != nil, !tabs.contains(tab), let first = tabs.first { tab = first }
         guard !loaded else { return }
         if answered { finishOpen() } else if fallback == nil { loaded = true }   // the chip's list waits for its Tasks
     }
@@ -675,6 +682,28 @@ final class XrayPanelModel: ObservableObject {
     /// #2091: Memory's parsed rows (its setter is this file's): take(_ p:) in XrayPoller.swift.
     func takeMemory(_ m: XrayMemory?) {
         put(\.memory, m)   // #1972: one publish at most (it was two for an empty list), none when unchanged
+    }
+
+    /// #2182: `t`'s source answered: failed (true) or with its rows or none (false); one redraw when that changes what a
+    /// tab with no rows says.
+    func mark(_ t: XrayTab, _ failed: Bool) {
+        let first = heard.insert(t).inserted
+        let moved = unavailable.contains(t) != failed
+        if moved { if failed { unavailable.insert(t) } else { unavailable.remove(t) } }
+        if first || moved, !has(t) { objectWillChange.send() }
+    }
+
+    /// #2182: a source this panel reads for `t` (a tab with none says unavailable once the open's reads answered, never
+    /// loading for good): Prompts from dch's chapters, Refs behind their gate, Questions behind theirs, Schedules from a
+    /// follow that carries `--schedules`.
+    func sourced(_ t: XrayTab) -> Bool {
+        switch t {
+        case .tasks, .memory, .search: true
+        case .prompts: fromDch()
+        case .refs: XrayPanels.refsTab()
+        case .questions: XrayPanels.questionsTab()
+        case .schedules: follow?.withSchedules == true
+        }
     }
 
     /// #1972: sets a published value only when it changed (@Published sends on every set, an equal one too).
@@ -746,10 +775,15 @@ final class XrayPanelModel: ObservableObject {
     /// #1475 c: the same rule for a parse in hand (a follow's tasks block).
     nonisolated static func tasksTab(_ t: XrayTasks) -> XrayTasks? { t.schema == 1 && !t.tasks.isEmpty ? t : nil }
 
-    /// #1354, #1389: Prompts while dch's chapters read answered. #2145: the top strip's alone (has(_:) for every tab).
-    var tabs: [XrayTab] { XrayTab.allCases.filter { $0.top && has($0) } }
+    /// #2145: the top strip's tabs. #2182 (operator 2026-11-29, "all tabs to be always visible ... never dynamic hiding"):
+    /// every one, always; only what is fixed at open decides the set (Refs: the refsTab gate; Search: the searchTab gate
+    /// the panel opened with, kept once a refusal made it unsearchable: searchGone), never a read, a follow block or a
+    /// failure. A tab with no rows says so when shown (emptyLines).
+    var tabs: [XrayTab] {
+        XrayTab.allCases.filter { $0.top && ($0 != .refs || XrayPanels.refsTab()) && ($0 != .search || searchable || searchGone != nil) }
+    }
 
-    /// #2145: the tab has rows to show (the bottom pane's Questions and Schedules say so when they have none).
+    /// #2145: the tab has rows to show; #2182: the shown tab draws its list then, else its emptyLines.
     func has(_ tab: XrayTab) -> Bool {
         switch tab {
         case .prompts: dchChapters != nil
@@ -778,16 +812,23 @@ final class XrayPanelModel: ObservableObject {
         case .schedules: schedules?.shown(now: now()).count ?? 0   // #2014: pending rows; #2180: the rows the tab lists (a derived expired one is no count)
         }
     }
+    /// #2182: `tab` has no rows and its source has not answered yet (its title has no count, its list says "Reading…").
+    func loading(_ tab: XrayTab) -> Bool {
+        !has(tab) && tab != .search && !heard.contains(tab) && !unavailable.contains(tab) && !(answered && !sourced(tab))
+    }
+
     /// "Tasks 3" (open tasks), "Memory 2" (every row); #1355: "Search" before a search, "Search 50+" past dch's cap;
     /// #1415: "Refs \u{2265}3" while dch says its list is not complete.
     func title(_ tab: XrayTab) -> String {
-        tab == .schedules && schedules?.loopActive == true ? "\(tab.rawValue) \(count(tab)) \u{21BB}"   // #2014: the /loop marker
+        loading(tab) ? tab.rawValue   // #2182: no count before its source answered
+            : tab == .schedules && schedules?.loopActive == true ? "\(tab.rawValue) \(count(tab)) \u{21BB}"   // #2014: the /loop marker
             : tab == .search && search == nil ? tab.rawValue
             : "\(tab.rawValue) \(tab == .refs && refs?.complete == false ? "\u{2265}" : "")\(count(tab))\(tab == .search && search?.more == true ? "+" : "")"
     }
     /// VoiceOver: "Tasks, 3 open"; #1974 "Questions, 2 open"; "Memory, 2".
     func spoken(_ tab: XrayTab) -> String {
-        tab == .schedules ? "Schedules, \(count(tab)) pending" + (schedules?.loopActive == true ? ", loop active" : "")
+        loading(tab) ? "\(tab.rawValue), loading"
+            : tab == .schedules ? "Schedules, \(count(tab)) pending" + (schedules?.loopActive == true ? ", loop active" : "")
             : tab == .tasks || tab == .questions ? "\(tab.rawValue), \(count(tab)) open" : title(tab).replacingOccurrences(of: " ", with: ", ")
     }
 
@@ -929,8 +970,19 @@ final class XrayPanelModel: ObservableObject {
     /// Prompts' too.
     var memoryFooter: [String] { unreachable ? ["host unreachable"] : [] }
 
-    /// R1355-i1: what the empty state draws: its text, then why Search went (an older dch usually lacks Tasks too).
-    var emptyLines: [String] { ["No tasks or memory for this session"] + (searchGone.map { [$0] } ?? []) }
+    /// #2182: what tab `t` draws while it has no rows (has(_:) false): "Reading…" until the open's reads answered (no "No …"
+    /// before the data), then "… unavailable" after a failed or refused read (Search: dch answered exit 1 or 6, then
+    /// R1355-i1's why), else its "No …" line.
+    func emptyLines(_ t: XrayTab) -> [String] {
+        if t == .search { return ["Search unavailable"] + (searchGone.map { [$0] } ?? []) }   // has(.search) is searchable
+        if loading(t) { return [Self.reading] }   // "No …" only after an answer with none
+        return heard.contains(t) && !unavailable.contains(t) ? [Self.noRows[t] ?? ""] : ["\(t.rawValue) unavailable"]
+    }
+    static let reading = "Reading\u{2026}"
+    static let noRows: [XrayTab: String] = [
+        .tasks: "No tasks for this session", .memory: "No memory for this session", .prompts: "No prompts for this session",
+        .refs: "No refs for this session", .questions: "No questions in this session.", .schedules: "No schedules in this session.",
+    ]
 
     /// R1355-i1: the footer of the tabs the strip lands on: memoryFooter, then why Search went.
     var goneFooter: [String] { memoryFooter + (searchGone.map { [$0] } ?? []) }
@@ -1892,8 +1944,8 @@ struct XrayPanelView: View {
         if let only {
             // kept rows draw at once, as a kept top tab does (#1976)
             if panel.has(only) { list(only) }
-            else if !panel.loaded { faint("Reading\u{2026}").padding(sz(10)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
-            else { XrayBottomEmpty(text: XrayBottomTab(only).map(Self.none) ?? "") }
+            else if !panel.loaded || panel.loading(only) { faint(XrayPanelModel.reading).padding(sz(10)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }   // #2182
+            else { XrayBottomEmpty(text: panel.emptyLines(only).joined(separator: " \u{00B7} ")) }
         } else {
             drawer
         }
@@ -1901,7 +1953,7 @@ struct XrayPanelView: View {
 
     @ViewBuilder var drawer: some View {
         // #2090: the titles once per body (they were counted in each strip copy); a copy redraws only when they change
-        let strip = XrayTabStrip.items(panel)
+        let strip = panel.loaded ? XrayTabStrip.items(panel) : []   // #2182: tabs are always there; #2124: none built while Reading…
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: sz(6)) {
                 // Narrow: the counts go first, then the names scroll (design 3.1); capsule buttons ignore no UI scale.
@@ -1943,21 +1995,25 @@ struct XrayPanelView: View {
     @ViewBuilder var content: some View {
         if !panel.loaded {
             faint("Reading\u{2026}").padding(sz(10))
-        } else if panel.tabs.isEmpty {
-            VStack(alignment: .leading, spacing: sz(4)) {
-                ForEach(panel.emptyLines, id: \.self) { faint($0) }
-            }.padding(sz(10))
         } else {
             // #2090 (#2077 hotspot 7): every kept tab's list stays built, so a switch shows one that is there; the hidden
             // ones are invisible, take no click, no focus (disabled) and are not read by VoiceOver
             ZStack(alignment: .topLeading) {
                 ForEach(panel.keptTabs, id: \.self) { t in
                     let on = t == panel.tab
-                    XrayKeptList(on: on) { list(t) }.equatable()
+                    XrayKeptList(on: on) { if panel.has(t) { list(t) } else { empty(t) } }.equatable()
                         .opacity(on ? 1 : 0).allowsHitTesting(on).disabled(!on).accessibilityHidden(!on)
                 }
             }
         }
+    }
+
+    /// #2182: a top tab with no rows: "Reading…" until the open's reads answered, then its "No …" or "… unavailable".
+    func empty(_ t: XrayTab) -> some View {
+        VStack(alignment: .leading, spacing: sz(4)) {
+            ForEach(panel.emptyLines(t), id: \.self) { faint($0) }
+        }
+        .padding(sz(10)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder func list(_ t: XrayTab) -> some View {

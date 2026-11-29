@@ -98,6 +98,9 @@ tag from the now-released section and put it on the new top draft.
   list. (#2173)
 - X-ray: the Schedules tab lists only schedules that will still run; fired, deleted, expired and
   ended ones are hidden, and an empty tab says "No scheduled runs". (#2180)
+- X-ray: every drawer tab stays in place and keeps your choice; a tab still loading says so, an
+  empty one says "No …", and one whose read failed says unavailable, instead of tabs appearing and
+  disappearing as updates arrive. (#2182)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

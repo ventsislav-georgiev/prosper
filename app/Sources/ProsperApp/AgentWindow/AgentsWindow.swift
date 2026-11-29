@@ -714,6 +714,7 @@ final class AgentsNSWindow: NSWindow {
         let route = (tab ?? Preferences.xrayLastTab).route
         if let b = route.bottom { XrayBottomPane.shared.show(b) }
         let p = XrayPanelModel(target: target, tab: route.top)
+        if !p.tabs.contains(p.tab) { p.tab = .tasks }   // #2182: a stored tab whose gate is off: decided here at open, never by a read
         p.close = { panels.remembered[target] = false; panels.close(pane) }   // #2055: the panel's own close is the person's too
         p.fallback = fallback
         p.isCurrent = { [weak model, weak p] in

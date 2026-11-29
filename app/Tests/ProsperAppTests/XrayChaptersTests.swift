@@ -96,7 +96,7 @@ final class XrayChaptersTests: XCTestCase {
         await open(p, run)
         XCTAssertEqual(p.shownPrompts.map(\.title), ["Continue the api work", "Fix the login test"], "#1815: hidden by default")
         p.hidePeer = false
-        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .prompts])
         XCTAssertEqual(p.chapters.map(\.from), [.own, .auto, .peer, .auto, .auto, .own])
         XCTAssertEqual(p.shownPrompts.map(\.title), ["Continue the api work", "Please rerun the api suite", "Fix the login test"],
                        "newest first, the 3 automatic rows hidden")
@@ -227,7 +227,7 @@ final class XrayChaptersTests: XCTestCase {
             let p = try XCTUnwrap(XrayPanels.shared.open[pane])
             await p.reading?.value
             XCTAssertEqual(run.chapterReads, 1, "the chapters read ran")
-            XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .prompts])
             XCTAssertTrue(win.toggleXray(), "closes")
         }
     }
@@ -240,18 +240,20 @@ final class XrayChaptersTests: XCTestCase {
             let clock = Clock(), run = Run(), p = panel(remote, clock)
             run.chapters = (code, Data("dch: example-host: does not support --xray\n".utf8))
             await open(p, run)
-            XCTAssertEqual(p.tabs, [.tasks, .memory], "exit \(code) on open")
-            XCTAssertEqual(p.tab, .tasks, "exit \(code): the strip moves to the tab left")
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory], "exit \(code) on open")
+            XCTAssertEqual(p.tab, .prompts, "exit \(code): the shown tab stays")
+            XCTAssertEqual(p.emptyLines(.prompts), ["Prompts unavailable"], "#2182: exit \(code)")
+            XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts], "#2182: the Prompts tab stays in the strip")
             XCTAssertFalse(p.unreachable)
 
             let c2 = Clock(), r2 = Run(), q = panel(remote, c2)
             await open(q, r2)
-            XCTAssertEqual(q.tabs, [.tasks, .memory, .prompts])
+            XCTAssertEqual(q.tabs.filter(q.has), [.tasks, .memory, .prompts])
             r2.chapters = (code, Data())
             await tick(q, c2, at: 15)
             XCTAssertTrue(q.dchChapters == nil, "exit \(code) on a poll: the tabs go")
-            XCTAssertEqual(q.tabs, [.tasks, .memory])
-            XCTAssertEqual(q.tab, .tasks)
+            XCTAssertEqual(q.tabs.filter(q.has), [.tasks, .memory])
+            XCTAssertEqual(q.tab, .prompts, "#2182: the shown tab stays")
             XCTAssertFalse(q.memoryFooter.contains(Self.label))
             q.select(.prompts)
             for s in [30.0, 45] { await tick(q, c2, at: s) }
@@ -263,7 +265,7 @@ final class XrayChaptersTests: XCTestCase {
             run.chapters = (code, Data())
             await tick(p, clock, at: 15)
             XCTAssertEqual(p.chapters.count, 6, "exit \(code): the rows are kept")
-            XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .prompts])
             XCTAssertTrue(p.memoryFooter.contains(Self.label), "exit \(code): \(p.memoryFooter)")
         }
     }
@@ -317,7 +319,7 @@ final class XrayChaptersTests: XCTestCase {
         XCTAssertTrue(win.toggleXray(on: tab))
         let p = try XCTUnwrap(XrayPanels.shared.open[pane])
         await p.reading?.value
-        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .prompts])
         XCTAssertTrue(win.toggleXray(), "closes")
         XCTAssertTrue(XrayPanels.shared.open[pane] == nil)
         return p
