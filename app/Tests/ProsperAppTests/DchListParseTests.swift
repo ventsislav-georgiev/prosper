@@ -91,6 +91,25 @@ final class DchListParseTests: XCTestCase {
         XCTAssertEqual(rows.map(\.agents), [DchListRow.maxAgents])
     }
 
+    /// #2130: dch 1.218.0's "background" (turn ended, a background shell still runs) is live like "running"; done, failed
+    /// and an unknown state are not.
+    func testSubagentsBackgroundCountsAsLive() {
+        let json = """
+        [{"name":"a","agents":0,"subagents":[{"state":"background"}]},
+         {"name":"b","agents":9,"subagents":[{"state":"running"},{"state":"background"},{"state":"done"},{"state":"failed"}]},
+         {"name":"c","agents":3,"subagents":[{"state":"paused"},{"state":"Background"},{"state":"done"}]}]
+        """
+        let rows = DchCommand.parseListJSON(Data(json.utf8))
+        XCTAssertEqual(rows.map(\.agents), [1, 2, 0])
+    }
+
+    /// #2130: background entries are kept to DchListRow.maxAgents too.
+    func testSubagentsBackgroundCountIsCapped() {
+        let entries = Array(repeating: #"{"state":"background"}"#, count: DchListRow.maxAgents + 1).joined(separator: ",")
+        let rows = DchCommand.parseListJSON(Data(#"[{"name":"a","agents":0,"subagents":[\#(entries)]}]"#.utf8))
+        XCTAssertEqual(rows.map(\.agents), [DchListRow.maxAgents])
+    }
+
     /// An older dch prints nothing for `--ls-json` — the caller must see "no rows"
     /// and fall back to the TSV list, not a half-built row.
     func testEmptyAndGarbageJsonYieldNoRows() {

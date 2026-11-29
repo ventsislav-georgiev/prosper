@@ -2173,11 +2173,11 @@ struct DchListRow: Equatable, Sendable {
     /// #1467 m1: the sub-agent count kept from dch's unbounded `agents`, so a sum over every session cannot overflow.
     static let maxAgents = 9_999
     /// #2087: dch 1.195's `subagents` (files-based, so it holds while Claude Code's agent panel is hidden or covered,
-    /// unlike the panel-scraped `agents`): the entries whose state is "running"; nil when the key is not an array (an
+    /// unlike the panel-scraped `agents`): the entries whose state is "running" or, #2130 (dch 1.218.0), "background" (the turn ended but a background shell still runs); nil when the key is not an array (an
     /// older dch, a non-Claude or --remote row), so the caller falls back to `agents`. A non-object entry or a
-    /// non-string state is not running.
+    /// non-string state, or any other state, is not live.
     static func runningSubagents(_ v: Any?) -> Int? {
-        (v as? [Any]).map { $0.lazy.filter { ($0 as? [String: Any])?["state"] as? String == "running" }.count }
+        (v as? [Any]).map { $0.lazy.filter { let s = ($0 as? [String: Any])?["state"] as? String; return s == "running" || s == "background" }.count }
     }
     /// #1558: dch 1.101's `shells` (DchShell.list), newest first; nil when the key is left out (an older dch, no Claude,
     /// a --remote row): the row stays as before.
