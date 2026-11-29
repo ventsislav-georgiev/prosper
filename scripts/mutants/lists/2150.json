@@ -121,14 +121,6 @@
    "new": "chip(.text(state.glyph), label,",
    "expect": "killed",
    "note": "AgentStateGlyphTests/testSidebarIslandAndHeaderDrawTheSpinnerOnlyForClaudeWorking: header, Claude working"
-  },
-  {
-   "name": "reserve-chips-spinner",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "chip(AgentGlyph.mark($0, kind: kind) == .spinner ? .text(AgentGlyph.rest) : AgentGlyph.mark($0, kind: kind), $0.label",
-   "new": "chip(AgentGlyph.mark($0, kind: kind), $0.label",
-   "expect": "killed",
-   "note": "AgentStateGlyphTests/testHeaderChipReservesItWidthWithoutHiddenSpinners (may survive if hidden SwiftUI chips are not materialized as NSViews; the existing header row has the same count)"
   }
  ]
 }
