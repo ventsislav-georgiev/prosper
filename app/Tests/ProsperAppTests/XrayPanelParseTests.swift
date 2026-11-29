@@ -70,7 +70,7 @@ final class XrayPanelParseTests: XCTestCase {
         XCTAssertEqual(a.chapterAnchors, b.chapterAnchors)
         XCTAssertTrue(a.corpus == b.corpus && a.refs == b.refs)
         XCTAssertEqual(a.tabs, b.tabs)
-        XCTAssertEqual(b.tabs, [.prompts, .tasks, .memory])
+        XCTAssertEqual(b.tabs, [.tasks, .memory, .prompts])
         XCTAssertTrue(a.loaded && b.loaded)
     }
 

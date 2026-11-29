@@ -211,42 +211,18 @@
    "note": "AgentRowDetailsTests/testSettingsAndSidebarMenuListTheSameParts: the lists lack Questions"
   },
   {
-   "name": "q-click-no-tab",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        } else { win.toggleXray(on: .questions) }",
-   "new": "        } else { win.toggleXray() }",
-   "expect": "killed",
-   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab: opens at the last tab, not Questions"
-  },
-  {
-   "name": "q-click-toggles",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "if let open = XrayPanels.shared.open[pane], open.target == target {\n            open.tab = .questions",
-   "new": "if let open = XrayPanels.shared.open[pane], open.target == target {\n            win.toggleXray()",
-   "expect": "killed",
-   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab: an open drawer closes"
-  },
-  {
-   "name": "q-click-no-focus",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        if pane != m.layout.focused { m.focusPane(pane) }\n        guard m.newSession == nil, let target = XrayTarget.of(m.selectedRow) else { return }\n        if let open",
-   "new": "        guard m.newSession == nil, let target = XrayTarget.of(m.selectedRow) else { return }\n        if let open",
-   "expect": "killed",
-   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab: focus stays on api"
-  },
-  {
    "name": "q-header-unwired",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "AgentXrayButton.offReason(XrayTarget.of(row)) == nil\n                                    ? { AgentsNSWindow.xrayQuestionsClicked(pane: p, in: AgentsNSWindow.window(of: p)) } : nil",
-   "new": "false\n                                    ? { AgentsNSWindow.xrayQuestionsClicked(pane: p, in: AgentsNSWindow.window(of: p)) } : nil",
+   "old": "guard let pane, AgentXrayButton.offReason(XrayTarget.of(row)) == nil else { return nil }",
+   "new": "guard let pane, false else { return nil }",
    "expect": "killed",
    "note": "AgentWindowD1Tests/testHeaderQuestionsGroupIsAButtonOnlyWithTheGateOpen: no button with the gate open"
   },
   {
    "name": "q-header-gate-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "AgentXrayButton.offReason(XrayTarget.of(row)) == nil\n                                    ?",
-   "new": "true\n                                    ?",
+   "old": "guard let pane, AgentXrayButton.offReason(XrayTarget.of(row)) == nil else { return nil }\n        return {",
+   "new": "guard let pane else { return nil }\n        return {",
    "expect": "killed",
    "note": "AgentWindowD1Tests/testHeaderQuestionsGroupIsAButtonOnlyWithTheGateOpen: a button with the gate closed"
   },

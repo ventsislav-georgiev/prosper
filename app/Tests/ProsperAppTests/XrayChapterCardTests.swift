@@ -63,7 +63,7 @@ final class XrayChapterCardTests: XCTestCase {
         let p = try XCTUnwrap(XrayPanels.shared.open[m.layout.focused])
         await p.reading?.value
         p.apply(tasks: XrayChaptersTests.ok, memory: (0, Self.memory), chapters: XrayChaptersTests.chapters)
-        XCTAssertEqual(p.tabs, [.prompts, .tasks, .memory], "dch's chapters")
+        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts], "dch's chapters")
         try await body(p, cards)
         XCTAssertEqual(spawns.count, 0, "no terminal spawned")
         XCTAssertFalse(win.isVisible, "never shown")

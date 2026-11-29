@@ -1561,10 +1561,19 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.agentTerminalColours) }
     }
 
-    /// #1463: the X-ray tab the person chose last; unset or unknown reads as Prompts, the first tab.
+    /// #1463: the X-ray tab the person chose last; unset or unknown reads as Tasks (#2145: the first tab, was Prompts).
+    /// #2145: a top tab only (migrateXrayTabs moves a stored Questions or Schedules to the bottom pane).
     static var xrayLastTab: XrayTab {
-        get { XrayTab(rawValue: defaults.string(forKey: Keys.xrayLastTab) ?? "") ?? .prompts }
-        set { defaults.set(newValue.rawValue, forKey: Keys.xrayLastTab) }
+        get { migrateXrayTabs(); return XrayTab(rawValue: defaults.string(forKey: Keys.xrayLastTab) ?? "")?.route.top ?? .tasks }
+        set { defaults.set(newValue.route.top.rawValue, forKey: Keys.xrayLastTab) }
+    }
+
+    /// #2145: a last tab of Questions or Schedules (stored before they moved down) becomes the bottom pane's tab, and the
+    /// top's Tasks; once, as the value is rewritten.
+    static func migrateXrayTabs() {
+        guard let raw = defaults.string(forKey: Keys.xrayLastTab), let t = XrayTab(rawValue: raw), let b = XrayBottomTab(t) else { return }
+        defaults.set(b.rawValue, forKey: Keys.xrayBottomTab)
+        defaults.set(XrayTab.tasks.rawValue, forKey: Keys.xrayLastTab)
     }
 
     /// #1815: X-ray's Prompts hides other agent sessions' messages; on unless set off.
@@ -1634,9 +1643,9 @@ enum Preferences {
         }
     }
 
-    /// #2066: the bottom pane's chosen tab (Agents unless set, also for any other value).
+    /// #2066: the bottom pane's chosen tab (#2145: PRs unless set, also for any other value).
     static var xrayBottomTab: XrayBottomTab {
-        get { XrayBottomTab(rawValue: defaults.string(forKey: Keys.xrayBottomTab) ?? "") ?? .agents }
+        get { migrateXrayTabs(); return XrayBottomTab(rawValue: defaults.string(forKey: Keys.xrayBottomTab) ?? "") ?? .prs }
         set { defaults.set(newValue.rawValue, forKey: Keys.xrayBottomTab) }
     }
 

@@ -111,16 +111,16 @@ final class XrayBottomPaneTests: XCTestCase {
     }
 
     /// Red at TIP. Mutant bottom-tab-not-stored (the didSet's write dropped) fails the read-back line: the tab is stored
-    /// once chosen and read back by a new drawer; unset or unknown reads Agents.
+    /// once chosen and read back by a new drawer; unset or unknown reads PRs (#2145).
     func testSelectedTabIsRememberedPerMac() {
         withClearedKeys {
-            XCTAssertEqual(XrayBottomPane().tab, .agents, "default")
+            XCTAssertEqual(XrayBottomPane().tab, .prs, "default (#2145: PRs, the first tab)")
             let b = XrayBottomPane()
             b.tab = .shells
             XCTAssertEqual(Preferences.defaults.string(forKey: "xrayBottomTab"), "Shells")
             XCTAssertEqual(XrayBottomPane().tab, .shells, "read back on a new drawer")
             Preferences.defaults.set("Nope", forKey: "xrayBottomTab")
-            XCTAssertEqual(XrayBottomPane().tab, .agents, "unknown: Agents")
+            XCTAssertEqual(XrayBottomPane().tab, .prs, "unknown: PRs (#2145)")
         }
     }
 

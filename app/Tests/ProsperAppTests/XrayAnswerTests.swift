@@ -152,7 +152,7 @@ final class XrayAnswerTests: XCTestCase {
         let p = panel(rec: rec, live: ["api-qa"])
         await send(p)
         XCTAssertEqual(rec.count("--questions"), 1, "the re-read, at once")
-        XCTAssertEqual(p.lastRead, XrayChaptersTests.base, "it stands in for the next poll")
+        XCTAssertEqual(p.lastQuestions, XrayChaptersTests.base, "it stands in for the next poll")   // #2145: the Questions poll's own clock
         XCTAssertTrue(p.answerQuestion == nil)
         XCTAssertEqual(p.answerText, "")
         XCTAssertEqual(p.answerLine, "Told api-qa")

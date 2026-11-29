@@ -12,11 +12,21 @@ import SwiftUI
 // hidden until shown, other sessions' messages marked and hideable (dch 1.78.0+, operator ruling Q1).
 // #1389 (P6 step B): the same tabs for a Terminal-mode pane and a remote session, from `dch --xray <n> --json`'s chapters.
 
-/// The tabs in dch's order (xview.c xv_ord); #1415: Refs before Search. #1815 (operator 11-21): no Responses tab, a
-/// prompt's card shows its answer. #1974: Questions (dch 1.171.0's `--questions`) after Tasks. #2014: Schedules last, as dch.
+/// The tabs (#1815 (operator 11-21): no Responses tab, a prompt's card shows its answer; #1974: Questions, dch 1.171.0's
+/// `--questions`; #2014: Schedules). #2145 (operator 2026-11-29, "by priority of the user"): the top strip is Tasks, Memory,
+/// Prompts, Search, Refs; Questions and Schedules are the panel's too but drawn in the bottom pane (XrayBottomTab).
 enum XrayTab: String, CaseIterable {
-    case prompts = "Prompts", refs = "Refs", search = "Search", tasks = "Tasks", questions = "Questions", memory = "Memory"
-    case schedules = "Schedules"
+    case tasks = "Tasks", memory = "Memory", prompts = "Prompts", search = "Search", refs = "Refs"
+    case questions = "Questions", schedules = "Schedules"
+
+    /// #2145: drawn in the top strip (Questions and Schedules: the bottom pane's).
+    var top: Bool { XrayBottomTab(self) == nil }
+
+    /// #2145: where a tab asked for by name opens: a bottom one opens the top on Tasks and the bottom pane at it.
+    var route: (top: XrayTab, bottom: XrayBottomTab?) {
+        if let b = XrayBottomTab(self) { return (.tasks, b) }
+        return (self, nil)
+    }
 }
 
 /// The session a read names: a local one by name in its socket dir, a remote one as "host:name" (design 3.5).
@@ -408,6 +418,8 @@ final class XrayPanelModel: ObservableObject {
     var dch: String?
     var run: XrayPanels.Run?
     var lastRead = Date.distantPast
+    /// #2145: when the last `--questions` read started (the open's or the bottom pane's poll).
+    var lastQuestions = Date.distantPast
     var quiet = XrayQuiet()   // #1636: the poller's idle backoff (XrayPoller.swift)
     var failed = false
     var failedMtime: Date?
@@ -455,8 +467,9 @@ final class XrayPanelModel: ObservableObject {
 
     init(target: XrayTarget, tab: XrayTab) {
         self.target = target
-        self.tab = tab
-        visitedTabs = [tab]
+        let top = tab.route.top   // #2145: never a bottom tab on top
+        self.tab = top
+        visitedTabs = [top]
         searchable = XrayPanels.searchTab()
         panels = XrayPanels.shared
     }
@@ -476,6 +489,7 @@ final class XrayPanelModel: ObservableObject {
     func readBoth() {
         guard let dch, let run else { return }
         lastRead = now()
+        lastQuestions = lastRead   // #2145: the open's --questions read
         let env = target.env, a = target.args("tasks"), b = target.args("memory")
         let q = XrayPanels.questionsTab() ? target.args("questions") : nil   // #1974
         // #1389: the third read only for a dch-chapters pane; #1415: or, gate A on, for a Transcript pane's refs alone
@@ -732,21 +746,25 @@ final class XrayPanelModel: ObservableObject {
     /// #1475 c: the same rule for a parse in hand (a follow's tasks block).
     nonisolated static func tasksTab(_ t: XrayTasks) -> XrayTasks? { t.schema == 1 && !t.tasks.isEmpty ? t : nil }
 
-    /// #1354, #1389: Prompts while dch's chapters read answered.
-    var tabs: [XrayTab] {
-        let prose = dchChapters != nil
-        return XrayTab.allCases.filter {
-            switch $0 {
-            case .prompts: prose
-            case .refs: XrayPanels.refsTab() && refs?.entries.isEmpty == false
-            case .search: searchable
-            case .tasks: tasks != nil
-            case .questions: questions != nil
-            case .memory: memory != nil
-            case .schedules: schedules != nil || schedulesNote != nil   // #2014: from the follow only
-            }
+    /// #1354, #1389: Prompts while dch's chapters read answered. #2145: the top strip's alone (has(_:) for every tab).
+    var tabs: [XrayTab] { XrayTab.allCases.filter { $0.top && has($0) } }
+
+    /// #2145: the tab has rows to show (the bottom pane's Questions and Schedules say so when they have none).
+    func has(_ tab: XrayTab) -> Bool {
+        switch tab {
+        case .prompts: dchChapters != nil
+        case .refs: XrayPanels.refsTab() && refs?.entries.isEmpty == false
+        case .search: searchable
+        case .tasks: tasks != nil
+        case .questions: questions != nil
+        case .memory: memory != nil
+        case .schedules: schedules != nil || schedulesNote != nil   // #2014: from the follow only
         }
     }
+
+    /// #2145: the bottom pane's tab while it is unfolded, as an X-ray tab (Questions, Schedules); nil: none of the panel's
+    /// shows there. A seam: rows put the tab they show.
+    var below: () -> XrayTab? = { XrayBottomPane.shared.shown?.xray }
 
     /// Design 3.1: Prompts = rows listed.
     func count(_ tab: XrayTab) -> Int {
@@ -1316,8 +1334,28 @@ final class XrayDrawerWidth: ObservableObject {
 }
 
 /// #2066: the drawer's bottom pane tabs (#2051-#2053 fill their bodies). The raw value is the drawn name and the stored one.
+/// #2145 (operator 2026-11-29, "prs, questions, schedules, agents, shells"): in that order; Questions and Schedules are the
+/// panel's own lists (XrayTab), moved down from the top strip.
 enum XrayBottomTab: String, CaseIterable {
-    case agents = "Agents", shells = "Shells", prs = "PRs"
+    case prs = "PRs", questions = "Questions", schedules = "Schedules", agents = "Agents", shells = "Shells"
+
+    /// #2145: the panel's tab drawn here; nil for a top one.
+    init?(_ t: XrayTab) {
+        switch t {
+        case .questions: self = .questions
+        case .schedules: self = .schedules
+        default: return nil
+        }
+    }
+
+    /// #2145: the X-ray tab this one draws (Questions, Schedules); nil for the others.
+    var xray: XrayTab? {
+        switch self {
+        case .questions: .questions
+        case .schedules: .schedules
+        default: nil
+        }
+    }
 
     /// The tab a header count group opens; nil: the group is not clickable.
     init?(_ c: AgentSidebar.Count) {
@@ -1325,7 +1363,8 @@ enum XrayBottomTab: String, CaseIterable {
         case .agents: self = .agents
         case .shells: self = .shells
         case .open: self = .prs
-        case .merged, .questions: return nil   // #2138: questions opens the top Questions tab (AgentCountGroups.questions)
+        case .questions: self = .questions   // #2145: the header's questions group opens the bottom pane at Questions (#2138)
+        case .merged: return nil
         }
     }
 
@@ -1335,6 +1374,8 @@ enum XrayBottomTab: String, CaseIterable {
         case .agents: "Show subagents"
         case .shells: "Show shells"
         case .prs: "Show pull requests"
+        case .questions: "Show questions"
+        case .schedules: "Show schedules"
         }
     }
 
@@ -1361,6 +1402,8 @@ final class XrayBottomPane: ObservableObject {
     }
     var dragging: Bool { start != nil }
     var collapsed: Bool { fraction == 0 }
+    /// #2145: the tab shown (nil: folded), which the panel's Questions and Schedules polls follow (XrayPanelModel.below).
+    var shown: XrayBottomTab? { collapsed ? nil : tab }
     /// The fraction the content above makes room for: the one before the drag, so the X-ray lists relayout once, at its end.
     var settled: CGFloat { start?.fraction ?? fraction }
 
@@ -1404,6 +1447,8 @@ final class XrayBottomPane: ObservableObject {
 struct XrayBottomView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var bottom = XrayBottomPane.shared
+    /// #2145: the drawer's panel, whose Questions and Schedules draw here (nil: their tabs say there is none).
+    var panel: XrayPanelModel?
     /// The drawer's height.
     let total: CGFloat
 
@@ -1418,6 +1463,8 @@ struct XrayBottomView: View {
                     case .agents: XrayBottomAgents()
                     case .shells: XrayBottomShells()
                     case .prs: XrayBottomPRs()
+                    case .questions, .schedules:
+                        if let panel, let t = bottom.tab.xray { XrayPanelView(panel: panel, only: t) } else { XrayBottomEmpty(text: XrayPanelView.none(bottom.tab)) }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1433,18 +1480,12 @@ struct XrayBottomView: View {
     var strip: some View {
         HStack(spacing: 0) {
             ForEach(XrayBottomTab.allCases, id: \.self) { t in
-                Button { bottom.show(t) } label: {
-                    Text(verbatim: t.rawValue)
-                        .font(Neon.font(10.5, weight: .medium))
-                        .foregroundStyle(t == bottom.tab ? XrayInk.textPrimary : XrayInk.textSecondary)
-                        .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
-                        .background(Capsule().fill(t == bottom.tab ? XrayInk.accentRing.opacity(0.2) : .clear))
-                        .contentShape(Capsule())
-                        .fixedSize()
+                // #2145: Questions and Schedules carry the panel's count, redrawn by its own observer
+                if let panel, t.xray != nil {
+                    XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1) }
+                } else {
+                    button(t, title: t.rawValue, spoken: t.spoken)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(t.spoken)
-                .accessibilityAddTraits(t == bottom.tab ? .isSelected : [])
             }
         }
         .padding(sz(2))
@@ -1454,6 +1495,21 @@ struct XrayBottomView: View {
         .accessibilityLabel("X-Ray bottom tabs")
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, sz(10))
+    }
+
+    func button(_ t: XrayBottomTab, title: String, spoken: String) -> some View {
+        Button { bottom.show(t) } label: {
+            Text(verbatim: title)
+                .font(Neon.font(10.5, weight: .medium))
+                .foregroundStyle(t == bottom.tab ? XrayInk.textPrimary : XrayInk.textSecondary)
+                .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
+                .background(Capsule().fill(t == bottom.tab ? XrayInk.accentRing.opacity(0.2) : .clear))
+                .contentShape(Capsule())
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(spoken)
+        .accessibilityAddTraits(t == bottom.tab ? .isSelected : [])
     }
 
     /// XrayDrawer's width handle, turned: the top few points of the pane, the 1 pt divider at its top edge.
@@ -1477,6 +1533,30 @@ struct XrayBottomView: View {
                 bottom.dragged(by: d == .increment ? -sz(20) : sz(20), in: total)
                 bottom.ended()
             }
+    }
+}
+
+/// #2145: a bottom tab's name; Questions and Schedules with the panel's count ("Questions 2", "Schedules 1 \u{21BB}") while
+/// it has them. Its own view so a poll redraws the title, not the strip's owner.
+struct XrayBottomTitle<Content: View>: View {
+    @ObservedObject var panel: XrayPanelModel
+    let tab: XrayBottomTab
+    /// The title and the VoiceOver label.
+    @ViewBuilder let content: (String, String) -> Content
+
+    var body: some View { content(XrayBottomTitles.title(panel, tab), XrayBottomTitles.spoken(panel, tab)) }
+}
+
+enum XrayBottomTitles {
+    @MainActor static func title(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> String {
+        guard let p, let x = t.xray, p.has(x) else { return t.rawValue }
+        return p.title(x)
+    }
+
+    /// VoiceOver: "Questions, 2 open", "Schedules, 1 pending"; the name alone while there is none.
+    @MainActor static func spoken(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> String {
+        guard let p, let x = t.xray, p.has(x) else { return t.spoken }
+        return p.spoken(x)
     }
 }
 
@@ -1530,7 +1610,7 @@ struct XrayDrawer: View {
                 XrayPanelView(panel: p)
                     // #2066: the content makes room for the settled pane; a drag's preview draws over it
                     .padding(.bottom, XrayBottomPane.height(bottom.settled, in: g.size.height))
-                    .overlay(alignment: .bottom) { XrayBottomView(total: g.size.height) }
+                    .overlay(alignment: .bottom) { XrayBottomView(panel: p, total: g.size.height) }
                     .modifier(XrayIslandScheme())   // #2041: off, the dark scheme for its native controls
                     .frame(width: XrayDrawerWidth.width(stored: width.points, offered: g.size.width))
                     .frame(maxHeight: .infinity)
@@ -1645,9 +1725,25 @@ struct XrayDockGeometry<Content: View>: View {
 struct XrayPanelView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var panel: XrayPanelModel
+    /// #2145: the bottom pane's Questions or Schedules list alone (no strip, no keys: the drawer's own view has them).
+    var only: XrayTab?
     @FocusState private var filterFocus: XrayTab?   // #2090: the shown tab's field (kept tabs each have one)
 
-    var body: some View {
+    /// #2145: a bottom tab's line while the panel has none of its rows (or no panel).
+    static func none(_ t: XrayBottomTab) -> String { t == .schedules ? "No schedules in this session." : "No questions in this session." }
+
+    @ViewBuilder var body: some View {
+        if let only {
+            // kept rows draw at once, as a kept top tab does (#1976)
+            if panel.has(only) { list(only) }
+            else if !panel.loaded { faint("Reading\u{2026}").padding(sz(10)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }
+            else { XrayBottomEmpty(text: XrayBottomTab(only).map(Self.none) ?? "") }
+        } else {
+            drawer
+        }
+    }
+
+    @ViewBuilder var drawer: some View {
         // #2090: the titles once per body (they were counted in each strip copy); a copy redraws only when they change
         let strip = XrayTabStrip.items(panel)
         VStack(alignment: .leading, spacing: 0) {

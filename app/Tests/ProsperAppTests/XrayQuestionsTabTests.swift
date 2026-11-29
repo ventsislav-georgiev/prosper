@@ -57,7 +57,8 @@ final class XrayQuestionsTabTests: XCTestCase {
         let p = panel()
         p.apply(tasks: (0, XrayPanelTasksTests.tasksOut), memory: (0, XrayPanelTasksTests.ndjson(XrayPanelTasksTests.memory)))
         p.takeQuestions((0, Self.out))
-        XCTAssertEqual(p.tabs, [.tasks, .questions, .memory])
+        XCTAssertEqual(p.tabs, [.tasks, .memory], "#2145: Questions is the bottom pane's, not the top strip's")
+        XCTAssertTrue(p.has(.questions))
         XCTAssertEqual(p.title(.questions), "Questions 2")
         XCTAssertEqual(p.spoken(.questions), "Questions, 2 open")
     }
@@ -70,7 +71,7 @@ final class XrayQuestionsTabTests: XCTestCase {
         XCTAssertTrue(p.questions != nil)
         p.takeQuestions((1, Data("dch: unknown option --questions\n".utf8)))
         XCTAssertTrue(p.questions == nil, "an older dch")
-        XCTAssertFalse(p.tabs.contains(.questions))
+        XCTAssertFalse(p.has(.questions))
         XCTAssertEqual(p.goneFooter, [], "no error line for the refusal")
         XCTAssertFalse(p.unreachable)
         let none = XrayPanelTasksTests.ndjson([#"{"schema":1,"session":"api","source":"none","partial":false}"#, Self.done])
@@ -120,7 +121,7 @@ final class XrayQuestionsTabTests: XCTestCase {
         let p2 = panel(tab: .questions)
         p2.seed(k)
         XCTAssertEqual(p2.questions, p.questions)
-        XCTAssertTrue(p2.loaded, "the kept Questions tab draws on the first frame")
+        XCTAssertTrue(p2.has(.questions), "the kept Questions tab draws on the first frame (#2145: the bottom pane's, by has)")
     }
 
     // MARK: reads and polls
@@ -168,7 +169,9 @@ final class XrayQuestionsTabTests: XCTestCase {
             p.read(dch: "/fake/dch", run: rec.run)
             await p.reading?.value
             XCTAssertEqual(rec.count("questions"), 1, "the open reads it once")
-            XCTAssertEqual(p.tabs, [.tasks, .questions, .memory])
+            XCTAssertEqual(p.tabs, [.tasks, .memory])
+            XCTAssertTrue(p.has(.questions))
+            p.below = { nil }   // #2145: the bottom pane on another tab
             for s in 1...40 {   // Tasks shown: its 5 s poll, no questions read
                 clock.t = XrayChaptersTests.base + Double(s)
                 p.tick()
@@ -176,15 +179,20 @@ final class XrayQuestionsTabTests: XCTestCase {
             }
             XCTAssertEqual(rec.count("questions"), 1, "not polled while Tasks shows")
             XCTAssertGreaterThan(rec.count("tasks"), 1)
-            p.select(.questions)
-            let tasksBefore = rec.count("tasks")
+            p.below = { .questions }   // #2145: the bottom pane shows Questions (Tasks stays on top)
             for s in 41...100 {
                 clock.t = XrayChaptersTests.base + Double(s)
                 p.tick()
                 await p.reading?.value
             }
             XCTAssertEqual(rec.count("questions"), 3, "every 30 s while Questions shows (and the answer changes nothing: 30 then 60)")
-            XCTAssertEqual(rec.count("tasks"), tasksBefore, "no Tasks poll while Questions shows")
+            p.below = { nil }   // #2145: folded or another bottom tab: no more reads
+            for s in 101...200 {
+                clock.t = XrayChaptersTests.base + Double(s)
+                p.tick()
+                await p.reading?.value
+            }
+            XCTAssertEqual(rec.count("questions"), 3, "not polled once Questions no longer shows")
             p.stop()
         }
     }
@@ -194,6 +202,7 @@ final class XrayQuestionsTabTests: XCTestCase {
     func testAnOlderDchsRefusalHidesTheTab() async {
         await withQuestions {
             let clock = Clock(), rec = Recorder(questions: (1, Data())), p = live(clock, tab: .questions)
+            p.below = { .questions }   // #2145: the remembered Questions tab is the bottom pane's
             p.read(dch: "/fake/dch", run: rec.run)
             await p.reading?.value
             XCTAssertTrue(p.questions == nil)

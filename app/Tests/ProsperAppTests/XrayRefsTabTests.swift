@@ -70,11 +70,11 @@ final class XrayRefsTabTests: XCTestCase {
         defer { XrayPanels.refsTab = gate }
         XCTAssertTrue(XrayPanels.refsTabShips, "#1417: gate A is on in the product")
         XCTAssertFalse(XrayPanels.refsTab(), "gate A is off under XCTest")
-        XCTAssertEqual(applied().tabs, [.prompts, .tasks, .memory], "gate off: the tab set is unchanged")
+        XCTAssertEqual(applied().tabs, [.tasks, .memory, .prompts], "gate off: the tab set is unchanged")
         XCTAssertTrue(applied().refs == nil, "gate off: no refs kept")
         XrayPanels.refsTab = { true }
-        XCTAssertEqual(applied().tabs, [.prompts, .refs, .tasks, .memory], "after Prompts, before Search")
-        XCTAssertEqual(applied("[]").tabs, [.prompts, .tasks, .memory], "an empty list: no tab")
+        XCTAssertEqual(applied().tabs, [.tasks, .memory, .prompts, .refs], "last (#2145: Tasks, Memory, Prompts, Search, Refs)")
+        XCTAssertEqual(applied("[]").tabs, [.tasks, .memory, .prompts], "an empty list: no tab")
     }
 
     func testCountIsEveryRefHiddenKindsIncluded() {
@@ -191,7 +191,7 @@ final class XrayRefsTabTests: XCTestCase {
         XCTAssertEqual(run.jsonReads, 1, "the read on open")
         XCTAssertEqual(run.calls.filter { $0.count == 3 }.last, ["--xray", "api", "--json"])
         XCTAssertTrue(p.dchChapters == nil, "the pane keeps its own chapters")
-        XCTAssertEqual(p.tabs, [.refs, .tasks, .memory])
+        XCTAssertEqual(p.tabs, [.tasks, .memory, .refs])
         for s in [5.0, 10, 30, 60] { await tick(p, clock, at: s) }
         XCTAssertEqual(run.jsonReads, 1, "Tasks shown: no --json poll")
         XCTAssertEqual(run.tasksReads, 5, "Tasks polls every 5 s")

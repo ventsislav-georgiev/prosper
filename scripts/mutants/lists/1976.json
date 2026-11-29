@@ -68,9 +68,10 @@
   {
    "name": "tick-guard-loaded-only",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "guard !loaded || !answered || s.live",
-   "new": "guard !loaded || s.live",
-   "expect": "killed"
+   "old": "        guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil) || asked || prose || refsShown) else { return }\n        // #2145: the bottom pane's Questions, on its own clock, before the top tab's read\n        if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }\n        guard !loaded || !answered || s.live && (!streamed",
+   "new": "        guard !loaded || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil) || asked || prose || refsShown) else { return }\n        // #2145: the bottom pane's Questions, on its own clock, before the top tab's read\n        if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }\n        guard !loaded || s.live && (!streamed",
+   "expect": "killed",
+   "note": "#2145: anchor moved (Questions polls on below, its own clock)."
   },
   {
    "name": "kept-unbounded",
