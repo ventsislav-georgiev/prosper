@@ -47,8 +47,8 @@
   {
    "name": "cache-drops-agent",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "effort: me.effort ?? \"\", agent: s.agent)",
-   "new": "effort: me.effort ?? \"\")",
+   "old": "shells: s.shells.isEmpty ? nil : s.shells, agent: s.agent,",
+   "new": "shells: s.shells.isEmpty ? nil : s.shells,",
    "expect": "killed"
   },
   {

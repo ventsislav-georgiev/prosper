@@ -45,8 +45,8 @@
   {
    "name": "header-wired",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp)\n",
-   "new": "AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, show: { _ in })\n",
+   "old": "AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, questions:",
+   "new": "AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, show: { _ in }, questions:",
    "expect": "killed",
    "filter": "AgentWindowD1Tests/testHeaderCountGroupsArePlainWithTheGateOpen"
   },
