@@ -5,8 +5,8 @@
   {
    "name": "drop-prompt-clean",
    "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
-   "old": "s.prompt.map { OutsideText.shown($0, max: 400) }",
-   "new": "s.prompt",
+   "old": "(\"Prompt\", s.prompt.map { OutsideText.shown($0, max: 400) })",
+   "new": "(\"Prompt\", s.prompt)",
    "expect": "killed",
    "note": "XrayFollowSchedulesTests/testCardPromptIsCleanedAndCapped"
   },
