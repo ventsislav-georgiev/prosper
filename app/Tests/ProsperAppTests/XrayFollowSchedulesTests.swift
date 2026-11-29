@@ -324,4 +324,43 @@ final class XrayFollowSchedulesTests: XCTestCase {
             p.stop()
         }
     }
+
+    // MARK: #2167 the schedule card
+
+    private func sched(prompt: String? = "check CI", human: String? = "every 10 minutes", next: TimeInterval? = 600, expires: TimeInterval? = 7 * 86400) -> XraySchedules.Schedule {
+        XraySchedules.Schedule(id: "c1", kind: .cron, status: "pending", recurring: true, durable: false, cron: "*/10 * * * *", human: human,
+                               prompt: prompt, next: next.map { Self.base + $0 }, expires: expires.map { Self.base + $0 }, fires: 3)
+    }
+
+    /// Red at base: no XrayScheduleCard. Red if a field is dropped, or an empty one kept.
+    func testCardFieldsAreAllThereAndEmptyOnesDropped() {
+        let f = XrayScheduleCard.fields(sched(), now: Self.base).map { "\($0.label): \($0.value)" }
+        XCTAssertEqual(f.map { $0.prefix { $0 != ":" } }, ["Prompt", "Kind", "Status", "Schedule", "Recurring", "Durable", "Next", "Expires", "Fires"])
+        XCTAssertEqual(f.first, "Prompt: check CI")
+        XCTAssertTrue(f.contains("Kind: cron") && f.contains("Status: pending") && f.contains("Schedule: every 10 minutes"))
+        XCTAssertTrue(f.contains("Recurring: yes") && f.contains("Durable: no") && f.contains("Fires: 3"))
+        XCTAssertTrue(f.contains { $0.hasPrefix("Next: ") && $0.hasSuffix("(in 10m)") }, "absolute time and the row's countdown")
+        let bare = XrayScheduleCard.fields(sched(prompt: "", human: nil, next: nil, expires: nil), now: Self.base).map(\.label)
+        XCTAssertEqual(bare, ["Kind", "Status", "Schedule", "Recurring", "Durable", "Fires"], "empty prompt, no next, expires; cron stands in for human")
+        XCTAssertEqual(XrayScheduleCard.fields(sched(human: nil), now: Self.base).first { $0.label == "Schedule" }?.value, "*/10 * * * *")
+    }
+
+    /// Red if the prompt skipped OutsideText.shown: a zero-width space and an RTL override would show.
+    func testCardPromptIsCleanedAndCapped() {
+        let dirty = "ab\u{200B}c\u{202E}d" + String(repeating: "x", count: 500)
+        let v = XrayScheduleCard.fields(sched(prompt: dirty), now: Self.base).first?.value ?? ""
+        XCTAssertTrue(v.hasPrefix("abcdxx") && v.count == 400 && v.hasSuffix("…"))
+    }
+
+    /// Red if the row has no click action or the panel does not go through its presenter.
+    func testActivatingARowPresentsTheCard() {
+        let shown = XrayPanelMemoryTests.Shown()
+        let p = XrayPanelModel(target: XrayFollowTests.target("api"), tab: .schedules)
+        p.present = { v, s in shown.views.append(v); shown.cards.append(s) }
+        var opened = 0
+        let row = XrayScheduleRowView(row: XrayScheduleRow(sched(), now: Self.base)) { opened += 1; p.openScheduleCard(self.sched()) }
+        row.open()
+        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(shown.cards, [XrayScheduleCard.size])
+    }
 }
