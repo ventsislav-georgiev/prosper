@@ -13,16 +13,16 @@
   {
    "name": "2166-rename-no-reason",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if ask.kind != .delete, let why = editor.reason(",
-   "new": "if ask.kind == .pattern, let why = editor.reason(",
+   "old": "let why = editor.reason(editor.rows[i], stored: stored) {",
+   "new": "let why = ask.kind == .pattern ? editor.reason(editor.rows[i], stored: stored) : nil {",
    "expect": "killed",
    "note": "AgentSidebarGroupEditTests/testRenameRefusalsShowSettingsWordsAndKeepTheName"
   },
   {
    "name": "2166-pattern-no-reason",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if ask.kind != .delete, let why = editor.reason(",
-   "new": "if ask.kind == .rename, let why = editor.reason(",
+   "old": "let why = editor.reason(editor.rows[i], stored: stored) {",
+   "new": "let why = ask.kind == .rename ? editor.reason(editor.rows[i], stored: stored) : nil {",
    "expect": "killed",
    "note": "AgentSidebarGroupEditTests/testPatternIsStoredAndAnInvalidOneRefused"
   },
@@ -37,8 +37,8 @@
   {
    "name": "2166-delete-no-ask",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "case .deleteGroup: return beginGroupEdit(.delete, name: name)",
-   "new": "case .deleteGroup: beginGroupEdit(.delete, name: name); if let e = groupEdit { answerGroupEdit(e, name) }; return",
+   "old": "groupEdit = GroupEdit(id: g.id, kind: kind, name: g.name, text: kind == .pattern ? g.pattern : g.name)",
+   "new": "groupEdit = GroupEdit(id: g.id, kind: kind, name: g.name, text: kind == .pattern ? g.pattern : g.name)\n        if kind != .rename, kind != .pattern, let e = groupEdit { answerGroupEdit(e, g.name) }",
    "expect": "killed",
    "note": "AgentSidebarGroupEditTests/testDeleteAsksCancelKeepsConfirmRemoves"
   },
