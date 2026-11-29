@@ -208,6 +208,7 @@ final class AgentSwitchDiagTests: XCTestCase {
         try perf.rig(panes: 1) { m, _, v in
             let ids = perf.ids(m)
             sampleLoop("1pane-click", v) { i in m.select(ids[(i + 1) % ids.count]) }
+            sampleLoop("1pane-warm", v) { i in m.select(ids[(i + 1) % 4]) }   // #2135: within shown + 3 kept
         }
         try perf.rig(panes: 3) { m, _, v in
             let shown = AgentPanePerfTests.names.prefix(3).map { AgentSidebar.RowID.live(perf.key($0)) }
