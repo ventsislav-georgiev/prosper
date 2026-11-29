@@ -78,6 +78,8 @@ tag from the now-released section and put it on the new top draft.
   still recorded). (#2165)
 - Agent Sessions: the session list follows dch's live list instead of asking every second, so dch
   does less work while agents run. (#2163)
+- X-ray: a Schedules row opens a details card on click or Return: prompt, kind, status, schedule,
+  recurrence, next run, expiry and fire count. (#2167)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

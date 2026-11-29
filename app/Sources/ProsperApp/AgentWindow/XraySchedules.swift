@@ -169,13 +169,13 @@ extension XrayPanelModel {
 extension XrayPanelView {
     /// #2014: the Schedules list, in dch's order; a delta replaces its row in place.
     var schedulesTab: some View {
-        let now = panel.now(), rows = (panel.schedules?.schedules ?? []).map { XrayScheduleRow($0, now: now) }
+        let now = panel.now(), all = panel.schedules?.schedules ?? [], rows = all.map { XrayScheduleRow($0, now: now) }
         return VStack(alignment: .leading, spacing: sz(4)) {
             if let n = panel.schedulesNote { faint(n) }   // #2035: a block with no rows has no tab, so no empty text
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(zip(XrayScrollAnchor.unique(rows.map { "s:" + $0.id }), rows).map { ($0, $1) }, id: \.0) { id, r in
-                        XrayScheduleRowView(row: r).modifier(XrayScrollRow(panel: panel, id: id, tab: .schedules))
+                    ForEach(zip(XrayScrollAnchor.unique(rows.map { "s:" + $0.id }), rows.indices).map { ($0, $1) }, id: \.0) { id, i in
+                        XrayScheduleRowView(row: rows[i]) { panel.openScheduleCard(all[i]) }.modifier(XrayScrollRow(panel: panel, id: id, tab: .schedules))
                     }
                 }
                 .scrollTargetLayout()
@@ -189,8 +189,10 @@ extension XrayPanelView {
 struct XrayScheduleRowView: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let row: XrayScheduleRow
+    let open: () -> Void
 
     var body: some View {
+        Button(action: open) {
         HStack(spacing: sz(6)) {
             Image(systemName: row.mark).foregroundStyle(XrayInk.textSecondary)
             Text(verbatim: row.what).foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize()
@@ -202,7 +204,62 @@ struct XrayScheduleRowView: View {
         }
         .font(Neon.font(XrayText.row))
         .frame(height: sz(XrayText.rowHeight))
-        .accessibilityElement(children: .ignore)
+        .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
         .accessibilityLabel(row.spoken)
+    }
+}
+
+extension XrayPanelModel {
+    /// #2167: Return or a click on a schedule row: its card.
+    func openScheduleCard(_ s: XraySchedules.Schedule) {
+        present(AnyView(XrayScheduleCard(schedule: s, now: now())), XrayScheduleCard.size)
+    }
+}
+
+/// #2167: the schedule card: the row's facts in full, as the memory card lists its fields.
+struct XrayScheduleCard: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let schedule: XraySchedules.Schedule
+    let now: Date
+
+    static let size = CGSize(width: 380, height: 300)
+
+    /// A moment as "2026-01-02 15:04" (local time), with the row's countdown when it has one.
+    static func when(_ d: Date?, countdown: String? = nil) -> String? {
+        guard let d else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f.string(from: d) + (countdown.map { " (\($0))" } ?? "")
+    }
+
+    /// The labelled fields, in order; a field with no value is left out.
+    static func fields(_ s: XraySchedules.Schedule, now: Date) -> [(label: String, value: String)] {
+        let r = XrayScheduleRow(s, now: now)
+        let pairs: [(String, String?)] = [
+            ("Prompt", s.prompt.map { OutsideText.shown($0, max: 400) }), ("Kind", r.kind), ("Status", r.status),
+            ("Schedule", s.human ?? s.cron), ("Recurring", s.recurring ? "yes" : "no"), ("Durable", s.durable ? "yes" : "no"),
+            ("Next", when(s.next, countdown: r.countdown)), ("Expires", when(s.expires)), ("Fires", String(s.fires)),
+        ]
+        return pairs.compactMap { p -> (label: String, value: String)? in
+            guard let v = p.1, !v.isEmpty else { return nil }
+            return (p.0, v)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sz(8)) {
+            ForEach(Array(Self.fields(schedule, now: now).enumerated()), id: \.offset) { _, f in
+                HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
+                    Text(verbatim: f.label).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                    Text(verbatim: f.value).font(Neon.font(11)).foregroundStyle(XrayInk.textPrimary).lineLimit(f.label == "Prompt" ? 6 : 1).truncationMode(.middle)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(f.label): \(f.value)")
+            }
+        }
+        .padding(sz(12))
+        .accessibilityLabel("Schedule: \(XrayScheduleRow(schedule, now: now).spoken)")
     }
 }
