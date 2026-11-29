@@ -14,7 +14,7 @@ enum XrayInk {
     static var textPrimary: Color { follows ? Neon.textPrimary : AgentIslandInk.white(1) }
     static var textSecondary: Color { follows ? Neon.textSecondary : AgentIslandInk.white(0.7) }
     /// A divider or a chip's ring inside the drawer or a card.
-    static var stroke: Color { follows ? Neon.stroke : AgentIslandInk.white(0.14) }
+    static var stroke: Color { follows ? Neon.stroke : AgentIslandInk.white(0.18) }   // #2144: 0.18 keeps 1.54:1 on the island black (0.14 drew 1.53:1 on the lifted fill, 1.35:1 on black)
     /// The outline round the drawer and each card, top-leading end first: the island's hairline; on, the card stroke's
     /// ends (Neon.cardStroke, 0.38 accent against Neon.stroke's 0.16, which the drawer's edge drew before #2041).
     static var edgeColors: [Color] { follows ? Neon.cardStrokeColors : [AgentIslandInk.hairline, AgentIslandInk.hairline] }
