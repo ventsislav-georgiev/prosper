@@ -104,7 +104,7 @@ final class AgentPoolUsageStatsTests: XCTestCase {
         XCTAssertEqual(m.shown, empty)
         XCTAssertTrue(walked(m).contains("No usage recorded in this range."))
         XCTAssertFalse(walked(m).contains(M.Shown.titles[0]), "no chart without rows")
-        XCTAssertEqual(m.shown?.charts(.account).map(\.summary), Array(repeating: "Nothing in this range.", count: 5))
+        XCTAssertEqual(m.shown?.charts(.account).map(\.summary), Array(repeating: "Nothing in this range.", count: 4))   // #2165: four charts since Top sessions went
     }
 
     func testOneRowRendersEveryChartModel() async throws {
