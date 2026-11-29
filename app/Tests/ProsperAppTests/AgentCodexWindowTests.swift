@@ -25,7 +25,8 @@ final class AgentCodexWindowTests: XCTestCase {
         XCTAssertTrue(AgentSidebar.row(session(""), details: .all, now: 2).agentKind == nil, "a shell: no marker")
         XCTAssertEqual(AgentSidebar.row(session(nil, claudeID: "0b7c2f3e"), details: .all, now: 2).agentKind, .claude)
         XCTAssertTrue(AgentSidebar.row(session(nil), details: .all, now: 2).agentKind == nil, "an older dch, no Claude id")
-        XCTAssertNotEqual(AgentSidebar.AgentKind.codex.symbol, AgentSidebar.AgentKind.claude.symbol)
+        // #2150 (operator 2026-11-29: "no need to indicate that via separate icon"): the state glyph tells them apart.
+        XCTAssertNotEqual(AgentGlyph.mark(.idle, kind: .codex), AgentGlyph.mark(.idle, kind: .claude))
         XCTAssertEqual(AgentIslandRow.sidebarRow(session("codex"), show: .all, now: 2, notice: "Attach command copied").agentKind,
                        .codex, "the island's row with a notice keeps the marker")
         XCTAssertTrue(AgentSidebarRowView(row: codex, selected: false).accessibilityWords.contains("Codex"))
