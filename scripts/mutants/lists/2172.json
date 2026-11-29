@@ -1,0 +1,182 @@
+{
+ "entry": "2172",
+ "filter": "DchXrayFlagParityTests|DchCtlTests",
+ "mutants": [
+  {
+   "name": "2172-gate-open",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "let gated = xrayGated[w].map { first in dch.map { DchCommand.isAtLeast($0, first) } ?? false } ?? false",
+   "new": "let gated = xrayGated[w] != nil",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewFlagsFollowTheirFirstDch"
+  },
+  {
+   "name": "2172-gate-questions-low",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static let xrayQuestionsMinDch = [1, 171, 0]",
+   "new": "static let xrayQuestionsMinDch = [1, 170, 0]",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewFlagsFollowTheirFirstDch"
+  },
+  {
+   "name": "2172-gate-schedules-low",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static let xraySchedulesMinDch = [1, 187, 0]",
+   "new": "static let xraySchedulesMinDch = [1, 186, 0]",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewFlagsFollowTheirFirstDch"
+  },
+  {
+   "name": "2172-gate-answer-low",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static let xrayAnswerMinDch = [1, 189, 0]",
+   "new": "static let xrayAnswerMinDch = [1, 188, 0]",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewFlagsFollowTheirFirstDch"
+  },
+  {
+   "name": "2172-gate-since-low",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static let xraySinceMinDch = [1, 113, 0]",
+   "new": "static let xraySinceMinDch = [1, 112, 0]",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewFlagsFollowTheirFirstDch"
+  },
+  {
+   "name": "2172-notify-unvalued",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static let xrayGatedValued: Set<String> = [\"--since\", \"--notify\", \"--limit\"]",
+   "new": "static let xrayGatedValued: Set<String> = [\"--since\", \"--limit\"]",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testPhoneArgvFormsAreAccepted"
+  },
+  {
+   "name": "2172-answer-words",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "guard i + 2 < after.count else { return (seen, text, xrayAnswerNeedsTwo) }",
+   "new": "guard i + 2 < after.count else { return (seen, text, \"--answer needs a value\") }",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewFlagsNeedTheirValuesAndComeOnce"
+  },
+  {
+   "name": "2172-follow-keeps-schedules",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "one.removeAll { $0 == \"--tasks\" || $0 == \"--memory\" || $0 == \"--schedules\" }",
+   "new": "one.removeAll { $0 == \"--tasks\" || $0 == \"--memory\" }",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testFollowTakesSchedules"
+  },
+  {
+   "name": "2172-questions-not-one",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "\"--memory\", \"--since\", \"--questions\",",
+   "new": "\"--memory\", \"--since\",",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewFlagsJoinTheExclusionWithDchsWords"
+  },
+  {
+   "name": "2172-since-alone-gone",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if seen[\"--since\"] != nil, one.count > 1 ||",
+   "new": "if seen[\"--since\"] != nil, one.count > 9 ||",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testSinceTakesJSONOnlyAndTheWithRefRules"
+  },
+  {
+   "name": "2172-nogh-check-gone",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if seen[\"--ref\"] == nil, seen[\"--no-github\"] != nil { return xrayNoGitHubWithRef }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testSinceTakesJSONOnlyAndTheWithRefRules"
+  },
+  {
+   "name": "2172-scope-search-refused",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if seen[\"--ref\"] == nil, seen[\"--search\"] == nil, seen[\"--scope\"] != nil { return xrayWithRef }",
+   "new": "if seen[\"--ref\"] == nil, seen[\"--scope\"] != nil { return xrayWithRef }",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testPhoneArgvFormsAreAccepted"
+  },
+  {
+   "name": "2172-since-value-unchecked",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if let v = seen[\"--since\"], !sinceOK(v) { return sinceShape }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewValuesAsDchChecksThem"
+  },
+  {
+   "name": "2172-since-leap-gone",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if v[1] == 2, v[2] == 29, v[0] % 4 != 0 || (v[0] % 100 == 0 && v[0] % 400 != 0) { return false }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewValuesAsDchChecksThem"
+  },
+  {
+   "name": "2172-qid-unchecked",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if let v = seen[\"--answer\"], !idOK(v, max: 32) { return qidShape }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewValuesAsDchChecksThem"
+  },
+  {
+   "name": "2172-qid-dash-ok",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "(1...max).contains(s.utf8.count) && s.utf8.first != 0x2d &&",
+   "new": "(1...max).contains(s.utf8.count) &&",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewValuesAsDchChecksThem"
+  },
+  {
+   "name": "2172-answer-blank-ok",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "&& !t.unicodeScalars.allSatisfy { $0 == \" \" || $0 == \"\\n\" || $0 == \"\\t\" }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewValuesAsDchChecksThem"
+  },
+  {
+   "name": "2172-answer-cr-ok",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "(c.value < 0x20 && c != \"\\n\" && c != \"\\t\")",
+   "new": "(c.value < 0x20 && c != \"\\n\" && c != \"\\t\" && c != \"\\r\")",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewValuesAsDchChecksThem"
+  },
+  {
+   "name": "2172-notify-without-answer",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if seen[\"--notify\"] != nil, seen[\"--answer\"] == nil { return xrayNotifyWithAnswer }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testSinceTakesJSONOnlyAndTheWithRefRules"
+  },
+  {
+   "name": "2172-notify-max-32",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if let v = seen[\"--notify\"], !idOK(v, max: 64) { return notifyShape }",
+   "new": "if let v = seen[\"--notify\"], !idOK(v, max: 32) { return notifyShape }",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testNewValuesAsDchChecksThem"
+  },
+  {
+   "name": "2172-old-exclusion-words",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "\"--ref, --search, --tasks, --memory, --questions, --follow, --chapter and --clear exclude each other\"",
+   "new": "\"--ref, --search, --tasks, --memory, --follow, --chapter and --clear exclude each other\"",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchXrayFlagParityTests/testExcludedPairs"
+  },
+  {
+   "name": "2172-conn-no-version",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "xrayDch: argv.first == \"--xray\" ? ctl.xrayDch() : nil)",
+   "new": "xrayDch: nil)",
+   "expect": "killed",
+   "note": "#2172: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion"
+  }
+ ]
+}

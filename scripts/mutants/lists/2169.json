@@ -5,8 +5,8 @@
   {
    "name": "2169-limit-not-valued",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "xrayValued.contains(w) || w == \"--limit\"",
-   "new": "xrayValued.contains(w)",
+   "old": "static let xrayGatedValued: Set<String> = [\"--since\", \"--notify\", \"--limit\"]",
+   "new": "static let xrayGatedValued: Set<String> = [\"--since\", \"--notify\"]",
    "expect": "killed",
    "note": "#2169: the row that must fail is DchXrayFlagParityTests/testLimitNeedsAValue"
   },
@@ -29,26 +29,18 @@
   {
    "name": "2169-prompts-out-of-exclusion",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "\"--memory\", \"--prompts\", \"--refs\"].filter",
-   "new": "\"--memory\", \"--refs\"].filter",
+   "old": "\"--schedules\", \"--answer\", \"--prompts\", \"--refs\"].filter",
+   "new": "\"--schedules\", \"--answer\", \"--refs\"].filter",
    "expect": "killed",
    "note": "#2169: the row that must fail is DchXrayFlagParityTests/testPromptsAndRefsJoinTheExclusion"
   },
   {
    "name": "2169-refs-out-of-exclusion",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "\"--memory\", \"--prompts\", \"--refs\"].filter",
-   "new": "\"--memory\", \"--prompts\"].filter",
+   "old": "\"--schedules\", \"--answer\", \"--prompts\", \"--refs\"].filter",
+   "new": "\"--schedules\", \"--answer\", \"--prompts\"].filter",
    "expect": "killed",
    "note": "#2169: the row that must fail is DchXrayFlagParityTests/testPromptsAndRefsJoinTheExclusion"
-  },
-  {
-   "name": "2169-gate-ignored",
-   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "xrayFlags.contains(w) || new && xrayNewFlags.contains(w)",
-   "new": "xrayFlags.contains(w) || xrayNewFlags.contains(w)",
-   "expect": "killed",
-   "note": "#2169: the row that must fail is DchXrayFlagParityTests/testNewFlagsAreUnlistedBelow1_223"
   },
   {
    "name": "2169-gate-floor-raised",
@@ -65,14 +57,6 @@
    "new": "xrayPromptsMinDch = [1, 99, 0]",
    "expect": "killed",
    "note": "#2169: the row that must fail is DchXrayFlagParityTests/testNewFlagsAreUnlistedBelow1_223"
-  },
-  {
-   "name": "2169-connection-gate-dropped",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "newXray: argv.first == \"--xray\" && ctl.xrayPrompts()",
-   "new": "newXray: true",
-   "expect": "killed",
-   "note": "#2169: the row that must fail is DchCtlTests/testXrayPromptsFlagsFollowTheDchVersion"
   }
  ]
 }
