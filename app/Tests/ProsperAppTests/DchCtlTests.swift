@@ -521,6 +521,48 @@ final class DchCtlTests: XCTestCase {
         }
     }
 
+    /// #2173: an --xray --search or --ref text reaches dch through the real DchConnection -> DchCtlJob path as dch serve hands
+    /// it (ctl_secret, serve.c:1611-1700@v1.225.0): "-" in argv and the text's bytes on stdin, no LF, once the host dch is
+    /// 1.65.0 or later (dch.c:14663-14674@v1.65.0); below it, and for an unknown dch, in argv with stdin /dev/null. The fake
+    /// refuses a text in argv (exit 2) and records argv and stdin. Red on #2172, which ran the text in argv at every version.
+    func testXraySearchAndRefTextGoOnStdinFromDch165() throws {
+        let f = try fake("""
+            printf '%s\\n' "$@" > "$D/argv"; /bin/cat > "$D/stdin"
+            while [ $# -gt 0 ]; do
+              if { [ "$1" = --search ] || [ "$1" = --ref ]; } && [ "$2" != - ]; then echo 'dch: text in argv' >&2; exit 2; fi
+              shift
+            done
+            printf '[]\\n'
+            """)
+        let read = { (n: String) in try String(contentsOf: f.dir.appendingPathComponent(n), encoding: .utf8) }
+        for (argv, run, text) in [
+            (["--xray", "alpha", "--search", "push retry", "--json"], "--xray\nalpha\n--search\n-\n--json\n", "push retry"),
+            (["--xray", "alpha", "--json", "--ref", "src/a.swift:12", "--scope", "project"],
+             "--xray\nalpha\n--json\n--ref\n-\n--scope\nproject\n", "src/a.swift:12"),
+        ] {
+            for v in [[1, 65, 0], [1, 224, 0]] {
+                let on = rig(f.path)
+                on.conn.ctl.xray = { true }
+                on.conn.ctl.xrayDch = { v }
+                send(on, Self.ctl(argv))
+                XCTAssertTrue(wait(5) { finals(on).count == 1 }, "\(text) at \(v)")
+                XCTAssertEqual(Self.object(finals(on).last) as NSDictionary, ["exit": 0] as NSDictionary, "\(text) at \(v)")
+                XCTAssertEqual(bytes(on, DchFrame.ctlStderr), Data(), "\(text) at \(v): not in argv")
+                XCTAssertEqual(try read("argv"), run, "\(text) at \(v)")
+                XCTAssertEqual(try read("stdin"), text, "\(text) at \(v): the bytes, no LF")
+            }
+            for v in [nil, [1, 64, 0]] as [[Int]?] {
+                let old = rig(f.path)
+                old.conn.ctl.xray = { true }
+                old.conn.ctl.xrayDch = { v }
+                send(old, Self.ctl(argv))
+                XCTAssertTrue(wait(5) { finals(old).count == 1 }, "\(text) at \(String(describing: v))")
+                XCTAssertEqual(try read("argv"), argv.map { $0 + "\n" }.joined(), "\(text) at \(String(describing: v)): argv as sent")
+                XCTAssertEqual(try read("stdin"), "", "\(text) at \(String(describing: v)): stdin /dev/null")
+            }
+        }
+    }
+
     /// #2172 r2: an --answer text the stdin pipe cannot take whole (a short write) ends the request with an error and runs
     /// nothing, as serve's on_ctl (serve.c:1673-1680@v1.224.0). 1 MiB: past any empty pipe, so the write is short.
     func testAStdinTheRunCannotWriteRunsNothing() throws {
