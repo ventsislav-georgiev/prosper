@@ -1,6 +1,6 @@
 {
  "entry": "2142",
- "filter": "AgentWindowD1Tests/testNewShell|AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade|AgentIslandControlsTests/testSpawnAnswerListsTheNewSessionAtOnce",
+ "filter": "AgentWindowD1Tests/testNewShell|AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade|AgentIslandControlsTests/testSpawnAnswerListsTheNewSessionAtOnce|AgentWindowD1Tests/testInViewGateOffPickAndSidebarTogglePublishAsBefore|AgentWindowD1Tests/testAgentWindowLayoutMarkAlignsTheNameWithTheSessionNamesAtTwoScales",
  "mutants": [
   {
    "name": "click-sets-no-loader",
@@ -23,7 +23,7 @@
   {
    "name": "failure-keeps-loader",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "            shellLoading = nil   // #2142: the pills again, the line below says why\n",
+   "old": "            if shellLoading != nil { shellLoading = nil }   // #2142: the pills again, the line below says why\n",
    "new": "",
    "expect": "killed",
    "filter": "AgentWindowD1Tests/testNewShell",
@@ -32,7 +32,7 @@
   {
    "name": "pending-nil-keeps-loader",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "            if pendingSpawn == nil { shellLoading = nil }   // #2142: landed, expired or dropped: the card's loader goes\n",
+   "old": "            if pendingSpawn == nil, shellLoading != nil { shellLoading = nil }\n",
    "new": "",
    "expect": "killed",
    "filter": "AgentWindowD1Tests/testNewShell",
@@ -59,7 +59,7 @@
   {
    "name": "begin-keeps-other-loader",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        if loading != key { loading = nil }   // #2142: the loader is its own shell's only\n",
+   "old": "        if loading != nil, loading != key { loading = nil }   // #2142: the loader is its own shell's only (no publish when none)\n",
    "new": "",
    "expect": "killed",
    "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
@@ -136,6 +136,14 @@
    "expect": "killed",
    "filter": "AgentWindowD1Tests/testNewShellAnswerUnderAFormOpenedSinceLeavesNoLoaderAfterCancel",
    "note": "R1b F1: the form's open no longer drops the pending start, so the answer's early return under the form leaves shellLoading set; testNewShellAnswerUnderAFormOpenedSinceLeavesNoLoaderAfterCancel sees the loader after Cancel"
+  },
+  {
+   "name": "pending-nil-publishes-again",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if pendingSpawn == nil, shellLoading != nil { shellLoading = nil }",
+   "new": "if pendingSpawn == nil { shellLoading = nil }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testInViewGateOffPickAndSidebarTogglePublishAsBefore: a pick publishes nil over nil (6 vs 5); also the layout-mark row (CI red at fb63fdad)"
   }
  ]
 }
