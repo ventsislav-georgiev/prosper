@@ -1,0 +1,22 @@
+{
+ "entry": "1804",
+ "filter": "PtyChildTests",
+ "mutants": [
+  {
+   "name": "1804-no-held-slave",
+   "file": "app/Sources/ProsperApp/Server/PtyChild.swift",
+   "old": "        slaveFD = aslave\n",
+   "new": "        close(aslave)\n",
+   "expect": "killed",
+   "note": "#1804: the row that must fail is PtyChildTests/testOutputSurvivesAReaderThatStartsLate (forkpty's parent-side slave close: Darwin flushes the unread line ~0.6 s after exit; probe late.c lost 20/20 at 0.9 s)"
+  },
+  {
+   "name": "1804-no-login-tty",
+   "file": "app/Sources/ProsperApp/Server/PtyChild.swift",
+   "old": "            _ = login_tty(aslave)\n",
+   "new": "\n",
+   "expect": "killed",
+   "note": "#1804: the rows that must fail are the PtyChildTests pwd rows (testExplicitDirIsTheChildsCwd and the others): pwd writes to the inherited stdout, the master reads nothing"
+  }
+ ]
+}
