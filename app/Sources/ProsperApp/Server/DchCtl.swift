@@ -115,23 +115,26 @@ enum DchCtl {
     }
 
     /// What each allowlisted verb takes after itself. Anything else is refused before dch runs.
-    enum Rule {
+    enum Rule: Equatable {
         case name            // <name>
         case alias           // -m <name> <alias>
         case text            // <name> [--] <words...>: no flag before the words
         case read            // <name> [--ansi] [--cursor] [--recent [N]]
         case history         // --json, no name
+        case bare            // nothing: the verb alone (--ls-json)
         case revive          // <name> [--as <new>] [--no-message] --json
         case names(all: Bool)  // <name>... --json; --forget: or --all
         case say             // <name> --json -- <text...>
         case xray            // <name> --json | --ref <text> [--scope s] [--full] [--budget-ms n] --json | --follow --json | --chapter <anchor> --json
     }
 
+    /// dch serve's ctl_verbs (rframe.c:470-490@v1.225.0) plus one row serve lacks: #2176, --ls-json alone (the phone's
+    /// Agents and Shells tabs; read-only, the list this Mac's own island reads). dch is asked to add the same row to serve.
     static let rules: [String: Rule] = [
         "--read": .read, "--send": .text, "--run": .text, "--keys": .text, "--follow": .name, "--status": .name,
         "-k": .name, "-m": .alias, "-d": .name, "--spawn": .text, "--history": .history, "--revive": .revive,
         "--pin": .names(all: false), "--unpin": .names(all: false), "--forget": .names(all: true),
-        "--stop": .names(all: false), "--say": .say, "--xray": .xray,
+        "--stop": .names(all: false), "--say": .say, "--xray": .xray, "--ls-json": .bare,
     ]
 
     /// The verbs that start a process: the create gate (0x02's) decides them.
@@ -194,7 +197,7 @@ enum DchCtl {
 
     /// nil when `argv` may run, else 0x13's reason. `create`: the create gate.
     static func refusal(_ argv: [String], create: Bool, xrayDch: [Int]? = nil) -> String? {
-        guard argv.count >= 2 else { return "ctl needs a verb and its arguments" }
+        guard argv.count >= 2 || argv.first.flatMap({ rules[$0] }) == .bare else { return "ctl needs a verb and its arguments" }
         guard argv.count <= argvMax else { return "too many arguments" }
         let verb = argv[0], rest = Array(argv.dropFirst())
         guard let rule = rules[verb] else { return "ctl does not run \(shown(verb))" }
@@ -202,6 +205,8 @@ enum DchCtl {
         switch rule {
         case .history:
             return rest == ["--json"] ? nil : "--history takes only --json"
+        case .bare:
+            return rest.first.map { unlisted($0, verb) }   // #2176: no name, no flag, no tail
         case .names(let all):
             var named = false, everything = false
             for w in rest {
@@ -263,7 +268,7 @@ enum DchCtl {
             return after.first == "--json" ? nil : "--say needs --json"
         case .xray:
             return xrayRefusal(after, dch: xrayDch)
-        case .history, .names:
+        case .history, .bare, .names:
             return nil
         }
     }

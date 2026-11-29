@@ -91,6 +91,8 @@ tag from the now-released section and put it on the new top draft.
   1.223.0 or later. (#2169)
 - iPhone app: a Mac session's Questions and Schedules tabs list their items again, and answering a
   question from the phone works (the Mac no longer refuses those reads). (#2172)
+- iPhone app: a Mac session's Agents and Shells tabs list its subagents and shells again (the Mac no
+  longer refuses that read). (#2176)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
