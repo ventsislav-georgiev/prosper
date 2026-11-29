@@ -2481,6 +2481,61 @@ final class AgentWindowModel: ObservableObject {
     /// #2148: a row's drag from its start to its end (AgentRowDragSourceView) and the zone under it.
     let dragHints = AgentDragHints()
 
+    /// #2149: a sidebar section a drag moves a session's group onto: a group's (its fold id) or the plain Sessions
+    /// section (no group); nil for any other (Needs you, Other machines, History).
+    static func groupDropTarget(_ section: AgentSidebar.Section) -> String? {
+        section.id == "Sessions" || AgentSidebar.groupSessions(section) != nil ? section.id : nil
+    }
+    /// #2149: a folded group unfolds after this long under a drag.
+    static let groupUnfoldDelay: TimeInterval = 0.6
+    /// #2149 seam: runs the unfold after its delay (tests fire it by hand).
+    var groupUnfoldAfter: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(work) }
+    }
+    /// #2149: bumped on each new hovered target, so an older target's unfold timer does nothing.
+    private var groupUnfoldTicket = 0
+
+    /// #2149: a drag over sidebar target `section`: it lights (dragHints.group) and, folded, unfolds after
+    /// groupUnfoldDelay unless the drag left it or ended first. The same target again changes nothing.
+    func groupDropOver(_ section: String) {
+        guard dragHints.group != section else { return }
+        dragHints.group = section
+        groupUnfoldTicket &+= 1
+        guard isCollapsed(section) else { return }
+        let ticket = groupUnfoldTicket
+        groupUnfoldAfter(Self.groupUnfoldDelay) { [weak self] in
+            guard let self, self.groupUnfoldTicket == ticket, self.dragHints.active, self.dragHints.group == section else { return }
+            self.setCollapsed(section, false)
+        }
+    }
+
+    /// #2149: the drag left sidebar target `section`: its light goes; another's stays.
+    func groupDropExit(_ section: String) {
+        if dragHints.group == section { dragHints.group = nil }
+    }
+
+    /// #2149: `token` (a row's, or a session pane header's: the same row token) dropped on sidebar target `section`: the
+    /// Move to group menu's move for that session, through the same setGroup (a group: that group; Sessions:
+    /// Automatic). Only a row the menu offers Move to group for (a live local row on a dch that sets groups), onto a
+    /// group the menu enables. Its own group, Sessions for a row already Automatic, an empty pane's token, a History or
+    /// remote row or any other text: false, nothing moves. The selection and the panes are left as they are.
+    @discardableResult
+    func groupDrop(_ token: String, onto section: String) -> Bool {
+        groupDropExit(section)
+        guard !closed, let store, let row = rows.first(where: { Self.dragToken($0.id) == token }), row.host == nil,
+              let s = row.session, !AgentWindowControls.moveToGroupMenu(s, store: store).isEmpty,
+              let target = sections.first(where: { $0.id == section }), Self.groupDropTarget(target) != nil else { return false }
+        if AgentSidebar.groupSessions(target) == nil {
+            guard !(s.groupManual ?? "").isEmpty else { return false }   // already Automatic: nothing to clear
+            setGroup(s, nil, false)
+            return true
+        }
+        guard AgentIsland.passable(target.title),
+              SessionGroup.nameKey(s.group ?? "") != SessionGroup.nameKey(target.title) else { return false }
+        setGroup(s, target.title, false)
+        return true
+    }
+
     /// #1492: a row's drag payload: a live or remote row's id as text; a History row has none (not draggable).
     static func dragToken(_ id: AgentSidebar.RowID) -> String? {
         if case .history = id { return nil }

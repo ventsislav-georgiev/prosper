@@ -1445,6 +1445,7 @@ struct AgentSidebarList: View, Equatable {
                     // (remembered per Mac); a folded section keeps its selection.
                     let folded = !mini && model.isCollapsed(section.id)
                     let items = drawn[section.id] ?? []
+                    let target = mini ? nil : AgentWindowModel.groupDropTarget(section)   // #2149
                     if !mini && AgentSidebar.drawsHeader(section, items: items.count) {   // #2106
                         AgentSectionHeader(title: section.title, count: items.reduce(0) { $0 + $1.rows.count },
                                            collapsed: folded,
@@ -1455,6 +1456,7 @@ struct AgentSidebarList: View, Equatable {
                                            runGroup: { model.runGroup($0, name: section.title, rows: $1) },
                                            color: AgentSidebar.groupColor(section, list.groupColors),
                                            dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints)   // #2148
+                        .modifier(AgentGroupDropTarget(model: model, section: target))   // #2149
                     }
                     if !folded {
                         ForEach(items) { item in
@@ -1465,6 +1467,7 @@ struct AgentSidebarList: View, Equatable {
                                                         model: model)
                                 }
                             }
+                            .modifier(AgentGroupDropTarget(model: model, section: target))   // #2149
                             .id(ItemID(section: section.id, row: item.id))
                         }
                     }
@@ -1472,6 +1475,7 @@ struct AgentSidebarList: View, Equatable {
             }
             .scrollTargetLayout()   // #2131: the rows are the targets whose visibility is tracked below
             .padding(.horizontal, sz(8)).padding(.bottom, sz(12))
+            .background(AgentSidebarScrollAnchor())   // #2149: the drag's auto-scroll finds this list
         }
         // #2131: SwiftUI calls this only when the set of wholly visible rows changes (a scroll, a list change), not on a
         // switch; a row built by the lazy stack's prefetch or cut by an edge is not in it, so it is still scrolled to.
@@ -3636,11 +3640,6 @@ struct AgentRowDrag: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if let token { content.background(AgentRowDragSource(token: token)) } else { content }
     }
-
-    /// QA m1, i1: the token as Prosper's own row type only, never text.
-    static func item(_ token: String) -> NSItemProvider {
-        NSItemProvider(item: Data(token.utf8) as NSData, typeIdentifier: UTType.agentRow.identifier)
-    }
 }
 
 /// #2148: a row's (or a pane header's) drag in this window, from its start to its end: while `active` every pane draws
@@ -3650,12 +3649,15 @@ struct AgentRowDrag: ViewModifier {
 final class AgentDragHints: ObservableObject {
     @Published private(set) var active = false
     @Published var hover: (pane: UUID, zone: PaneDropZone)?
+    /// #2149: the sidebar drop target under the drag (AgentWindowModel.groupDropTarget's id); nil, none.
+    @Published var group: String?
 
     func begin() { if !active { active = true } }
     /// Every end of the drag: dropped anywhere, cancelled (Esc), dropped outside the window or on another app.
     func end() {
         if active { active = false }
         if hover != nil { hover = nil }
+        if group != nil { group = nil }
     }
 }
 
@@ -3793,12 +3795,23 @@ final class AgentRowDragSourceView: NSView, NSDraggingSource {
         return item
     }
 
+    /// #2149 seam: AppKit's session start (tests: a recorder); nil or a throw is a refused session.
+    static var beginSession: (AgentRowDragSourceView, [NSDraggingItem], NSEvent) throws -> NSDraggingSession? = {
+        $0.beginDraggingSession(with: $1, event: $2, source: $0)
+    }
+    /// #2149: the window the drag started in (its sidebar scrolls under the drag even if this row goes mid-drag).
+    private(set) weak var dragWindow: NSWindow?
+    /// #2149: the sidebar's scroll near its edges while this drag is held there.
+    let autoScroll = AgentSidebarAutoScroll()
+
     /// The drag from `event` (the left drag past the slop), with the row's look as its image.
     func begin(_ event: NSEvent, hints: AgentDragHints?) {
         let d = NSDraggingItem(pasteboardWriter: Self.pasteboardItem(token))
         d.setDraggingFrame(bounds, contents: snapshot())
         started(hints)
-        beginDraggingSession(with: [d], event: event, source: self)
+        dragWindow = window
+        // QA #2148 n3: a refused session never calls its end, so its hints end here.
+        if (try? Self.beginSession(self, [d], event)) == nil { ended() }
     }
 
     func started(_ hints: AgentDragHints?) {
@@ -3809,6 +3822,7 @@ final class AgentRowDragSourceView: NSView, NSDraggingSource {
     }
 
     func ended() {
+        autoScroll.stop()
         hints?.end()
         hints = nil
         if Self.live === self { Self.live = nil }
@@ -3831,6 +3845,162 @@ final class AgentRowDragSourceView: NSView, NSDraggingSource {
     }
 
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { ended() }
+
+    /// #2149: each move of the drag: the sidebar under it scrolls while it is near the list's top or bottom edge.
+    func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+        guard let w = dragWindow ?? window else { return autoScroll.stop() }
+        autoScroll.update(at: w.convertPoint(fromScreen: screenPoint), in: w)
+    }
+}
+
+/// #2149: the sidebar list's scroll while a drag is held near its top or bottom edge: `speed` points a second times the
+/// time between steps (frame-rate independent), stopped at the list's end, out of the edge band and at the drag's end.
+/// Its timer runs only while it scrolls (no idle tick).
+@MainActor
+final class AgentSidebarAutoScroll {
+    static let speed: CGFloat = 480
+    static var band: CGFloat { sz(36) }
+    /// Every sidebar list's anchor (weak); the list is its enclosing scroll view.
+    static let anchors = NSHashTable<NSView>.weakObjects()
+    /// Tests: false makes no timer (steps come from step(now:)).
+    static var ticks = true
+    private(set) weak var scrollView: NSScrollView?
+    /// -1 up, 1 down, 0 still.
+    private(set) var direction: CGFloat = 0
+    /// Steps that scrolled (tests count the work).
+    private(set) var steps = 0
+    private var last: TimeInterval?
+    private var timer: Timer?
+
+    /// The sidebar list of `w` holding window point `p`; nil, none.
+    static func list(at p: NSPoint, in w: NSWindow) -> NSScrollView? {
+        anchors.allObjects.lazy.compactMap { $0.window === w ? $0.enclosingScrollView : nil }
+            .first { $0.convert($0.bounds, to: nil).contains(p) }
+    }
+
+    /// Up in the list's top band, down in its bottom band (window coordinates: y grows up), else 0.
+    static func direction(at p: NSPoint, in sv: NSScrollView) -> CGFloat {
+        let r = sv.convert(sv.bounds, to: nil)
+        guard r.contains(p) else { return 0 }
+        let b = min(band, r.height / 3)
+        return p.y >= r.maxY - b ? -1 : p.y <= r.minY + b ? 1 : 0
+    }
+
+    /// The drag at window point `p` of `w`: scrolls in an edge band, stops out of it.
+    func update(at p: NSPoint, in w: NSWindow) {
+        guard let sv = Self.list(at: p, in: w) else { return stop() }
+        let d = Self.direction(at: p, in: sv)
+        guard d != 0 else { return stop() }
+        scrollView = sv
+        direction = d
+        guard last == nil else { return }
+        step(now: ProcessInfo.processInfo.systemUptime)   // stamps the start
+        guard Self.ticks, timer == nil else { return }
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.step(now: ProcessInfo.processInfo.systemUptime) }
+        }
+        RunLoop.main.add(t, forMode: .common)   // .common holds the drag's event tracking mode
+        timer = t
+    }
+
+    /// One step at `now` (seconds): `speed` times the time since the last step (the first only stamps it; a stall
+    /// counts 0.1 s at most); clamped by the clip view, and a clamped step is the end: it stops.
+    func step(now: TimeInterval) {
+        guard direction != 0, let sv = scrollView, let doc = sv.documentView else { return stop() }
+        defer { last = now }
+        guard let t = last else { return }
+        let clip = sv.contentView, old = clip.bounds.origin
+        var want = old
+        want.y += (doc.isFlipped ? direction : -direction) * Self.speed * min(max(now - t, 0), 0.1)
+        let o = clip.constrainBoundsRect(NSRect(origin: want, size: clip.bounds.size)).origin
+        if o.y != old.y {
+            steps += 1
+            clip.scroll(to: o)
+            sv.reflectScrolledClipView(clip)
+        }
+        if o.y != want.y { stop() }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        last = nil
+        direction = 0
+        scrollView = nil
+    }
+}
+
+/// #2149: marks the sidebar list for AgentSidebarAutoScroll (its enclosing scroll view); draws nothing, takes no hits.
+struct AgentSidebarScrollAnchor: NSViewRepresentable {
+    final class Anchor: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { AgentSidebarAutoScroll.anchors.add(self) } else { AgentSidebarAutoScroll.anchors.remove(self) }
+        }
+    }
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ v: Anchor, context: Context) {}
+}
+
+/// #2149: a sidebar drop target (a group's header or row, the Sessions section's): its drop and its light.
+struct AgentGroupDropTarget: ViewModifier {
+    let model: AgentWindowModel
+    /// AgentWindowModel.groupDropTarget's id; nil, not a target (content as is).
+    let section: String?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let section {
+            content
+                .overlay { AgentGroupDropLight(hints: model.dragHints, section: section) }
+                .onDrop(of: [.agentRow], delegate: AgentGroupDropDelegate(model: model, section: section))
+        } else {
+            content
+        }
+    }
+}
+
+/// #2149: a sidebar target lit while the drag is over its section (the header and every row light as one); its own
+/// observer of the hints, so a hover change re-runs these overlays only, never the list.
+struct AgentGroupDropLight: View {
+    @ObservedObject var hints: AgentDragHints
+    let section: String
+    /// Tests: (section, lit) on every body evaluation (nil in the product).
+    static var probe: ((String, Bool) -> Void)?
+
+    var body: some View {
+        let lit = hints.group == section
+        let _ = Self.probe?(section, lit)
+        RoundedRectangle(cornerRadius: sz(5))
+            .fill(Neon.blue.opacity(0.18))
+            .overlay(RoundedRectangle(cornerRadius: sz(5)).strokeBorder(Neon.blue.opacity(0.7), lineWidth: sz(1)))
+            .opacity(lit ? 1 : 0)
+            .animation(AgentWindowModel.reduceMotion() ? nil : .easeOut(duration: 0.12), value: lit)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// #2149: a sidebar target as a drop target for a row's (or a pane header's) drag; every call goes to the model. The
+/// token loads off the main thread, so its closure is @Sendable and hops to the main actor (AgentPaneDropDelegate's).
+struct AgentGroupDropDelegate: DropDelegate {
+    let model: AgentWindowModel, section: String
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.agentRow]) }
+    func dropEntered(info: DropInfo) { model.groupDropOver(section) }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        model.groupDropOver(section)
+        return AgentPaneDropDelegate.proposal
+    }
+    func dropExited(info: DropInfo) { model.groupDropExit(section) }
+    func performDrop(info: DropInfo) -> Bool {
+        let (model, section) = (model, section)
+        model.groupDropExit(section)
+        guard let p = info.itemProviders(for: [.agentRow]).first else { return false }
+        _ = p.loadDataRepresentation(forTypeIdentifier: UTType.agentRow.identifier) { @Sendable data, _ in
+            let token = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            Task { @MainActor in model.groupDrop(token, onto: section) }
+        }
+        return true
+    }
 }
 
 /// 7.6: an unfocused pane's dim. It takes no hits (the window's first-click rule decides) and is hidden from

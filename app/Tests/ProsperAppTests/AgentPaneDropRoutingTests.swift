@@ -107,10 +107,11 @@ extension AgentWindowD1Tests {
     /// proposal-move fail their lines.
     @MainActor
     func testPaneDropRoutingRowItemIsTheRowTypeOnlyAndTheProposalIsACopy() throws {
-        let item = AgentRowDrag.item(try dropToken("api"))
-        XCTAssertEqual(item.registeredTypeIdentifiers, [UTType.agentRow.identifier], "Prosper's own type only")
-        XCTAssertFalse(item.hasItemConformingToTypeIdentifier(UTType.plainText.identifier), "no text: no text field takes it")
-        XCTAssertFalse(item.canLoadObject(ofClass: NSString.self), "nothing another app reads as text")
+        // #2149 (QA #2148 n1): the drag's own payload (AgentRowDragSourceView), AgentRowDrag.item retired.
+        let item = AgentRowDragSourceView.pasteboardItem(try dropToken("api"))
+        XCTAssertEqual(item.types, [.agentRow], "Prosper's own type only")
+        XCTAssertTrue(item.string(forType: .string) == nil, "no text: no text field takes it")
+        XCTAssertFalse(item.types.contains { UTType($0.rawValue)?.conforms(to: .text) == true }, "nothing another app reads as text")
         XCTAssertEqual(AgentPaneDropDelegate.proposal.operation, .copy, "a copy, never a move (QA s1)")
         XCTAssertNotEqual(UTType.agentRow, .plainText)
         XCTAssertFalse(UTType.agentRow.conforms(to: .text), "not a kind of text")
