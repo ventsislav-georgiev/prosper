@@ -1,0 +1,110 @@
+{
+ "entry": "2173",
+ "filter": "DchXrayFlagParityTests|DchCtlTests",
+ "mutants": [
+  {
+   "name": "2173-gate-always",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "let piped = xrayDch.map { DchCommand.isAtLeast($0, xrayStdinMinDch) } ?? false",
+   "new": "let piped = true",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (below-gate rows keep argv)"
+  },
+  {
+   "name": "2173-gate-never",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "let piped = xrayDch.map { DchCommand.isAtLeast($0, xrayStdinMinDch) } ?? false",
+   "new": "let piped = false",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 and DchCtlTests/testXraySearchAndRefTextGoOnStdinFromDch165 (fake exit 2)"
+  },
+  {
+   "name": "2173-gate-nil-true",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "let piped = xrayDch.map { DchCommand.isAtLeast($0, xrayStdinMinDch) } ?? false",
+   "new": "let piped = xrayDch.map { DchCommand.isAtLeast($0, xrayStdinMinDch) } ?? true",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (nil keeps argv)"
+  },
+  {
+   "name": "2173-gate-min-164",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static let xrayStdinMinDch = [1, 65, 0]",
+   "new": "static let xrayStdinMinDch = [1, 64, 0]",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 ([1,64,0] and [1,64,9] keep argv)"
+  },
+  {
+   "name": "2173-gate-min-166",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "static let xrayStdinMinDch = [1, 65, 0]",
+   "new": "static let xrayStdinMinDch = [1, 66, 0]",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 ([1,65,0] moves)"
+  },
+  {
+   "name": "2173-search-only",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if piped, argv[i] == \"--search\" || argv[i] == \"--ref\" {",
+   "new": "if piped, argv[i] == \"--search\" {",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (--ref rows)"
+  },
+  {
+   "name": "2173-ref-only",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "if piped, argv[i] == \"--search\" || argv[i] == \"--ref\" {",
+   "new": "if piped, argv[i] == \"--ref\" {",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (--search rows)"
+  },
+  {
+   "name": "2173-pipe-no-dash",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "                run[i + 1] = \"-\"\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (argv keeps the text)"
+  },
+  {
+   "name": "2173-pipe-adds-lf",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "return (run, Data(argv[i + 1].utf8))",
+   "new": "return (run, Data((argv[i + 1] + \"\\n\").utf8))",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (stdin has no LF)"
+  },
+  {
+   "name": "2173-pipe-no-stdin",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "return (run, Data(argv[i + 1].utf8))",
+   "new": "return (run, nil)",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (stdin nil)"
+  },
+  {
+   "name": "2173-step-one",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "i += xrayValued.contains(argv[i]) || xrayGatedValued.contains(argv[i]) ? 2 : 1",
+   "new": "i += 1",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (a value spelled --search is stepped over)"
+  },
+  {
+   "name": "2173-loop-old-bound",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "while i + 1 < argv.count {",
+   "new": "while i + 2 < argv.count {",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchXrayFlagParityTests/testSearchAndRefTextGoOnStdinFromDch165 (--search as the last pair)"
+  },
+  {
+   "name": "2173-conn-no-version",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let run = DchCtl.secret(argv, xrayDch: argv.first == \"--xray\" ? ctl.xrayDch() : nil)",
+   "new": "let run = DchCtl.secret(argv)",
+   "expect": "killed",
+   "note": "#2173: the row that must fail is DchCtlTests/testXraySearchAndRefTextGoOnStdinFromDch165 (fake exit 2)"
+  }
+ ]
+}

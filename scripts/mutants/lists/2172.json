@@ -173,8 +173,8 @@
   {
    "name": "2172-conn-no-version",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "xrayDch: argv.first == \"--xray\" ? ctl.xrayDch() : nil)",
-   "new": "xrayDch: nil)",
+   "old": "DchCtl.refusal(argv, create: create, xrayDch: argv.first == \"--xray\" ? ctl.xrayDch() : nil)",
+   "new": "DchCtl.refusal(argv, create: create, xrayDch: nil)",
    "expect": "killed",
    "note": "#2172: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion"
   },
@@ -197,8 +197,8 @@
   {
    "name": "2172-secret-any-verb",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "guard argv.first == \"--xray\" else { return (argv, nil) }\n        var i = 2",
-   "new": "guard !argv.isEmpty else { return (argv, nil) }\n        var i = 2",
+   "old": "guard argv.first == \"--xray\" else { return (argv, nil) }\n        let piped",
+   "new": "guard !argv.isEmpty else { return (argv, nil) }\n        let piped",
    "expect": "killed",
    "note": "#2172 r2: the row that must fail is DchXrayFlagParityTests/testAnswerTextGoesOnStdinAsServesCtlSecret (a --send argv is rewritten)"
   },
