@@ -1,0 +1,38 @@
+{
+ "entry": "2170",
+ "filter": "AgentTerminalTests/testAttachWithTheVersionAlreadyKnownStartsWithoutTheScreenWait|AgentIslandControlsTests/testCachedVersionReadsTheProbesAnswerWithoutRunningIt",
+ "mutants": [
+  {
+   "name": "2170-no-fast-path",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "if let v = knownVersion(path) {",
+   "new": "if false, let v = knownVersion(path) {",
+   "expect": "killed",
+   "note": "#2170: the row that must fail is AgentTerminalTests/testAttachWithTheVersionAlreadyKnownStartsWithoutTheScreenWait"
+  },
+  {
+   "name": "2170-fast-path-skips-probe-answer",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "versionProbed(v, generation: gen)   // #2170",
+   "new": "_ = v   // #2170",
+   "expect": "killed",
+   "note": "#2170: the row that must fail is AgentTerminalTests/testAttachWithTheVersionAlreadyKnownStartsWithoutTheScreenWait"
+  },
+  {
+   "name": "2170-cache-ignores-mtime",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "hit.mtime == m, hit.until == nil else { return nil }",
+   "new": "hit.until == nil else { return nil }",
+   "expect": "killed",
+   "note": "#2170: the row that must fail is AgentIslandControlsTests/testCachedVersionReadsTheProbesAnswerWithoutRunningIt"
+  },
+  {
+   "name": "2170-cache-read-probes",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "    static func cachedVersion(_ path: String) -> [Int]? {\n        let real",
+   "new": "    static func cachedVersion(_ path: String) -> [Int]? {\n        if Bool(true) { return probedVersion(path) }\n        let real",
+   "expect": "killed",
+   "note": "#2170: the row that must fail is AgentIslandControlsTests/testCachedVersionReadsTheProbesAnswerWithoutRunningIt"
+  }
+ ]
+}
