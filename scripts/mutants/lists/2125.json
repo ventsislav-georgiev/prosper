@@ -1,6 +1,6 @@
 {
  "entry": "2125",
- "filter": "AgentWindowD1Tests/testSessionSwitchEvaluatesNoCutSidebarBody|AgentWindowD1Tests/testEveryDrawnValueStillRedrawsItsCutView|AgentWindowD1Tests/testEveryCutViewInputBreaksEquality|AgentWindowHeaderCount",
+ "filter": "AgentWindowD1Tests/testSessionSwitchEvaluatesNoCutSidebarBody|AgentWindowD1Tests/testEveryDrawnValueStillRedrawsItsCutView|AgentWindowD1Tests/testEveryCutViewInputBreaksEquality|AgentWindowHeaderCount|AgentWindowD1Tests/testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes|AgentWindowD1Tests/testEveryDrawnPaneValueStillRedrawsItsPane|AgentWindowD1Tests/testEveryPaneViewInputBreaksEquality",
  "mutants": [
   {
    "name": "content-eq-false",
@@ -105,6 +105,86 @@
    "new": "    @ObservedObject var model: AgentWindowModel\n    @ObservedObject var store: AgentIslandStore\n\n    var body: some View {\n        let _ = AgentSidebarContent.bodyProbe?(\"new session buttons\")",
    "expect": "killed",
    "note": "testSessionSwitchEvaluatesNoCutSidebarBody (the pair re-runs on every publish: the base's behaviour)"
+  },
+  {
+   "name": "pane-column-observes-model",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    let model: AgentWindowModel\n    @ObservedObject var runtime: AgentPaneRuntime\n    @ObservedObject var transcript: AgentTranscriptModel\n    let shown: Shown",
+   "new": "    @ObservedObject var model: AgentWindowModel\n    @ObservedObject var runtime: AgentPaneRuntime\n    @ObservedObject var transcript: AgentTranscriptModel\n    let shown: Shown",
+   "expect": "killed",
+   "note": "testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes: the bare publish and the unshown-session step evaluate the other column (the base's behaviour)"
+  },
+  {
+   "name": "pane-unfocused-observes-model",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    let model: AgentWindowModel\n    @ObservedObject var runtime: AgentPaneRuntime\n    @ObservedObject var transcript: AgentTranscriptModel\n    /// #2125: not observed",
+   "new": "    @ObservedObject var model: AgentWindowModel\n    @ObservedObject var runtime: AgentPaneRuntime\n    @ObservedObject var transcript: AgentTranscriptModel\n    /// #2125: not observed",
+   "expect": "killed",
+   "note": "testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes: the empty unfocused pane re-runs on every switch and the bare publish"
+  },
+  {
+   "name": "pane-column-eq-true",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs }\n\n    /// What pane `r` draws here",
+   "new": "    nonisolated static func == (l: Self, r: Self) -> Bool { true }\n\n    /// What pane `r` draws here",
+   "expect": "killed",
+   "note": "testEveryDrawnPaneValueStillRedrawsItsPane (web's state change, the rename, the zoom never redraw) and testEveryPaneViewInputBreaksEquality (a focus change compares equal)"
+  },
+  {
+   "name": "pane-unfocused-eq-true",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs }\n\n    /// The session it draws:",
+   "new": "    nonisolated static func == (l: Self, r: Self) -> Bool { true }\n\n    /// The session it draws:",
+   "expect": "killed",
+   "note": "testEveryPaneViewInputBreaksEquality (the empty pane's focus compares equal)"
+  },
+  {
+   "name": "pane-column-eq-false",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs }\n\n    /// What pane `r` draws here",
+   "new": "    nonisolated static func == (l: Self, r: Self) -> Bool { false }\n\n    /// What pane `r` draws here",
+   "expect": "killed",
+   "note": "testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes (every column re-runs with the area) and testEveryPaneViewInputBreaksEquality (built twice: unequal)"
+  },
+  {
+   "name": "pane-unfocused-eq-false",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs }\n\n    /// The session it draws:",
+   "new": "    nonisolated static func == (l: Self, r: Self) -> Bool { false }\n\n    /// The session it draws:",
+   "expect": "killed",
+   "note": "testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes (the empty pane re-runs with the area) and testEveryPaneViewInputBreaksEquality"
+  },
+  {
+   "name": "pane-column-ignores-rename",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            rename = focused ? m.renameEdit.map(ObjectIdentifier.init) : nil",
+   "new": "            rename = nil",
+   "expect": "killed",
+   "note": "testEveryDrawnPaneValueStillRedrawsItsPane (the rename field never reaches the focused pane) and testEveryPaneViewInputBreaksEquality"
+  },
+  {
+   "name": "pane-unfocused-ignores-keypanes",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            keyPanes = pane == m.layout.focused ? m.layout.panes.count : nil",
+   "new": "            keyPanes = nil",
+   "expect": "killed",
+   "note": "testEveryPaneViewInputBreaksEquality (the empty pane's focus compares equal)"
+  },
+  {
+   "name": "pane-column-ignores-state",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            xray = XrayTarget.of(row)\n            notice =",
+   "new": "            xray = XrayTarget.of(row)\n            self.shown = .remote(row, AgentSidebar.Remote(host: \"\", name: \"\", alias: \"\", stale: false, cwd: nil))\n            notice =",
+   "expect": "killed",
+   "note": "testEveryDrawnPaneValueStillRedrawsItsPane and testEveryPaneViewInputBreaksEquality (the session's state no longer breaks equality: shown is pinned)"
+  },
+  {
+   "name": "pane-unfocused-observes-interaction",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    let interaction: AgentWindowInteraction\n    var scrolls = true\n    let inputs: Inputs",
+   "new": "    @ObservedObject var interaction: AgentWindowInteraction\n    var scrolls = true\n    let inputs: Inputs",
+   "expect": "killed",
+   "note": "testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes: the empty pane re-runs on every session switch (the interaction publishes its panel; seen red in debug1 before the fix)"
   }
  ]
 }

@@ -3326,6 +3326,8 @@ struct AgentPaneArea: View {
     var scrolls = true
     /// Tests only: (part, pane, frame in the area) as "pane", "header" and "composer" are laid out.
     static var probe: ((String, UUID, CGRect) -> Void)?
+    /// #2125, tests only: the pane whose AgentPaneTerminalColumn or AgentUnfocusedPane body is evaluated.
+    static var bodyProbe: ((UUID) -> Void)?
     /// R900-5a-2, pure: the resize cursor of a divider: left-right for columns (a vertical line), up-down for rows.
     static func cursor(_ axis: PaneNode.Axis) -> NSCursor { axis == .columns ? .resizeLeftRight : .resizeUpDown }
     /// #2055: more than one pane in the whole area (the drawer's room included, so docking never flips it).
@@ -3476,12 +3478,12 @@ struct AgentPaneArea: View {
         if AgentPaneLayout.splitsEnabled, let r = model.runtimes[id],
            let shown = AgentPaneTerminalColumn.shown(model, r, focused: focused) {
             AgentPaneTerminalColumn(model: model, runtime: r, transcript: r.transcript, shown: shown, focused: focused,
-                                    scrolls: scrolls, compact: compact)
+                                    scrolls: scrolls, compact: compact).equatable()   // #2125
         } else if focused {
             AgentDetailView(model: model, transcript: model.transcript, scrolls: scrolls, compact: compact)
         } else if let r = model.runtimes[id] {
             AgentUnfocusedPane(model: model, runtime: r, transcript: r.transcript, interaction: model.interaction,
-                               scrolls: scrolls)
+                               scrolls: scrolls).equatable()   // #2125
         }
     }
 
@@ -3643,20 +3645,75 @@ struct AgentPaneContainer: ViewModifier {
 /// AgentUnfocusedPane's, the terminal at the same place in both. A focus switch changes only the header and the
 /// overlays: the pane's AgentTerminalHostView, its libghostty surface and its dch client stay (no new view, no #1615
 /// remount, no resize), and libghostty's own focus state moves the cursor (the window's first responder).
-struct AgentPaneTerminalColumn: View {
+/// #2125: the model is not observed. AgentPaneArea (an observer) builds this view on every publish with `inputs`, every
+/// value of the model the body reads, and draws it with .equatable(), so a publish that changes none of them (another
+/// pane's focus or session, a sidebar change) skips this body. The runtime, the transcript and the theme stay observed.
+struct AgentPaneTerminalColumn: View, Equatable {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
-    @ObservedObject var model: AgentWindowModel
+    let model: AgentWindowModel
     @ObservedObject var runtime: AgentPaneRuntime
     @ObservedObject var transcript: AgentTranscriptModel
     let shown: Shown
     let focused: Bool
     var scrolls = true
     var compact = false
+    let inputs: Inputs
 
-    enum Shown {
+    enum Shown: Equatable {
         case local(AgentSidebar.Row, AgentSession, ended: Bool)
         case remote(AgentSidebar.Row, AgentSidebar.Remote)
     }
+
+    init(model: AgentWindowModel, runtime: AgentPaneRuntime, transcript: AgentTranscriptModel, shown: Shown, focused: Bool,
+         scrolls: Bool = true, compact: Bool = false) {
+        self.model = model
+        self.runtime = runtime
+        self.transcript = transcript
+        self.shown = shown
+        self.focused = focused
+        self.scrolls = scrolls
+        self.compact = compact
+        inputs = Inputs(model, runtime: runtime, transcript: transcript, shown: shown, focused: focused, scrolls: scrolls,
+                        compact: compact)
+    }
+
+    /// #2125: what the body reads from the model (and the objects it draws), read in the same update as the body would.
+    /// The focused pane's header and overlays (AgentDetailView's parts) read the rest: none for an unfocused pane.
+    struct Inputs: Equatable {
+        var shown: Shown, focused: Bool, scrolls: Bool, compact: Bool
+        var objects: [ObjectIdentifier]   // the model, the runtime, the transcript, the store
+        var menu: [AgentWindowMenuEntry]   // the header's "⋯" items (the X-ray item, the pane and swap items)
+        var keyPanes: Int?
+        var drag: String?
+        var kept: Bool   // an Ended pane's kept frame (terminalShown)
+        var connect: Bool
+        var xray: XrayTarget?
+        var notice: String?   // focused: the notice line's refusal (the pane's, else the row's)
+        var rename: ObjectIdentifier?   // focused, full header: the rename field
+        var unsent: AgentWindowModel.UnsentFirst?   // focused: the unsent first message
+        var store: Bool   // the notice line is drawn only with a store
+
+        @MainActor init(_ m: AgentWindowModel, runtime r: AgentPaneRuntime, transcript t: AgentTranscriptModel,
+                        shown: Shown, focused: Bool, scrolls: Bool, compact: Bool) {
+            (self.shown, self.focused, self.scrolls, self.compact) = (shown, focused, scrolls, compact)
+            let pane = r.pane, row: AgentSidebar.Row
+            switch shown { case let .local(x, _, _), let .remote(x, _): row = x }
+            objects = [ObjectIdentifier(m), ObjectIdentifier(r), ObjectIdentifier(t)] + [m.store.map(ObjectIdentifier.init)].compactMap { $0 }
+            menu = (focused ? [AgentWindowMenuEntry.divider] + [AgentsNSWindow.xrayItem(m)].compactMap { $0 } : [])
+                + AgentWindowControls.paneMenu(m, pane: pane) + AgentWindowControls.swapMenu(m, pane: pane)
+            keyPanes = focused ? m.layout.panes.count : nil
+            drag = m.paneDragToken(pane)
+            kept = m.keptFrame(pane) != nil
+            connect = m.connectPanes.contains(pane)
+            xray = XrayTarget.of(row)
+            notice = focused ? (AgentPaneLayout.splitsEnabled ? m.paneRefusal?.notice : nil) ?? m.refusalText(row.id) : nil
+            rename = focused ? m.renameEdit.map(ObjectIdentifier.init) : nil
+            unsent = focused ? m.unsentFirst : nil
+            store = m.store != nil
+        }
+    }
+
+    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs }
 
     /// What pane `r` draws here; nil: no terminal pane (the New session form, History, a placeholder, empty), drawn by
     /// AgentDetailView or AgentUnfocusedPane as before. Focused: AgentDetailView's rule (the selected row); unfocused:
@@ -3687,6 +3744,7 @@ struct AgentPaneTerminalColumn: View {
     }
 
     var body: some View {
+        let _ = AgentPaneArea.bodyProbe?(runtime.pane)
         VStack(spacing: 0) {
             header.modifier(AgentRowDrag(token: model.paneDragToken(runtime.pane)))   // #1895: drag the pane to move it
             Rectangle().fill(Neon.stroke).frame(height: 1)
@@ -3768,13 +3826,66 @@ struct AgentPaneTerminalColumn: View {
 /// #831 B1 step 4: a pane that does not hold the input (reachable only with the split gate set, 15.0): the compact
 /// header, the pane's own transcript and the inert composer slot (5.1); its History card without buttons (a press on
 /// an unfocused pane focuses it first: step 5); the 4.2 placeholders.
-struct AgentUnfocusedPane: View {
+/// #2125: the model is not observed, as AgentPaneTerminalColumn: AgentPaneArea builds it with `inputs` on every publish
+/// and draws it with .equatable().
+struct AgentUnfocusedPane: View, Equatable {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
-    @ObservedObject var model: AgentWindowModel
+    let model: AgentWindowModel
     @ObservedObject var runtime: AgentPaneRuntime
     @ObservedObject var transcript: AgentTranscriptModel
-    @ObservedObject var interaction: AgentWindowInteraction
+    /// #2125: not observed: the body draws nothing of it (its panel and notice publish on every session switch).
+    let interaction: AgentWindowInteraction
     var scrolls = true
+    let inputs: Inputs
+
+    init(model: AgentWindowModel, runtime: AgentPaneRuntime, transcript: AgentTranscriptModel,
+         interaction: AgentWindowInteraction, scrolls: Bool = true) {
+        self.model = model
+        self.runtime = runtime
+        self.transcript = transcript
+        self.interaction = interaction
+        self.scrolls = scrolls
+        inputs = Inputs(model, runtime: runtime, transcript: transcript, interaction: interaction, scrolls: scrolls)
+    }
+
+    /// #2125: every value of the model the body reads, read in the same update as the body would.
+    struct Inputs: Equatable {
+        var scrolls: Bool
+        var objects: [ObjectIdentifier]   // the model, the runtime, the transcript, the interaction, the store
+        var live: AgentSidebar.Row?   // a live session's row (shown)
+        var remote: AgentSidebar.Remote?, remoteRow: AgentSidebar.Row?
+        var history: AgentSidebar.Row?   // a History record's row (its title and card)
+        var menu: [AgentWindowMenuEntry]   // the header's "⋯" pane and swap items
+        var keyPanes: Int?
+        var drag: String?
+        var kept: ObjectIdentifier?   // an Ended pane's kept frame (its terminal)
+        var connect: Bool
+        var xray: XrayTarget?
+        var many: Bool   // Close Pane on the placeholder and the empty card
+        var gate: DchCommand.Gate?   // the empty card's pills
+
+        @MainActor init(_ m: AgentWindowModel, runtime r: AgentPaneRuntime, transcript t: AgentTranscriptModel,
+                        interaction i: AgentWindowInteraction, scrolls: Bool) {
+            let pane = r.pane
+            self.scrolls = scrolls
+            objects = [ObjectIdentifier(m), ObjectIdentifier(r), ObjectIdentifier(t), ObjectIdentifier(i)]
+                + [m.store.map(ObjectIdentifier.init)].compactMap { $0 }
+            if case .live(let s)? = r.content { live = m.row(.live(s.key)) } else { live = nil }
+            remote = m.paneRemote(pane)
+            remoteRow = remote.flatMap { m.row(.remote(host: $0.host, name: $0.name)) }
+            if case .history(let x)? = r.content { history = m.row(.history(x.id)) } else { history = nil }
+            menu = AgentWindowControls.paneMenu(m, pane: pane) + AgentWindowControls.swapMenu(m, pane: pane)
+            keyPanes = pane == m.layout.focused ? m.layout.panes.count : nil
+            drag = m.paneDragToken(pane)
+            kept = m.keptFrame(pane).map(ObjectIdentifier.init)
+            connect = m.connectPanes.contains(pane)
+            xray = XrayTarget.of(r.ended?.row ?? live ?? remoteRow)
+            many = m.layout.panes.count > 1
+            gate = r.content == nil ? m.store?.resumeGate : nil
+        }
+    }
+
+    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs }
 
     /// The session it draws: Ended's kept row (4.4), else the live session's row.
     var shown: (row: AgentSidebar.Row, session: AgentSession)? {
@@ -3784,6 +3895,7 @@ struct AgentUnfocusedPane: View {
     }
 
     var body: some View {
+        let _ = AgentPaneArea.bodyProbe?(runtime.pane)
         VStack(spacing: 0) {
             if let p = shown {
                 let ended = runtime.ended != nil
