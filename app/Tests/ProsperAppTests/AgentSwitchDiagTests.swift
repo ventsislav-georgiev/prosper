@@ -203,6 +203,8 @@ final class AgentSwitchDiagTests: XCTestCase {
     /// #2131 r1 (heavy only, run by the sampling ticket): the 1-pane click switch, then the 3-pane focus switch, each in a
     /// sampleLoop. Run alone: `--filter AgentSwitchDiagTests/testSampleSwitchLoops`.
     func testSampleSwitchLoops() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["PROSPER_SAMPLE_MARKS"] == nil,
+                      "a sampling diagnostic (2 x 10 s busy loops): runs only when PROSPER_SAMPLE_MARKS names the sampler's marker file")
         try perf.rig(panes: 1) { m, _, v in
             let ids = perf.ids(m)
             sampleLoop("1pane-click", v) { i in m.select(ids[(i + 1) % ids.count]) }

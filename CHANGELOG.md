@@ -21,9 +21,11 @@ tag from the now-released section and put it on the new top draft.
 ## v2.182.0 *(unreleased)*
 - Updating a kit whose new version renames a piece (like the Agent Kit's status line) no longer
   fails at the approval step; the approval sheet now lists the old piece's removal. (#2101)
-- Ships dch 1.215.0: the iPhone app can start a session on this Mac in one of its groups
-  (dch serve --allow-create), its shell counts include Claude Code monitors, and a finished
-  subagent no longer shows as running.
+- Ships dch 1.217.0: the iPhone app can start a session on this Mac in one of its groups
+  (dch serve --allow-create), its shell counts include Claude Code monitors, a finished
+  subagent no longer shows as running, X-ray's tasks carry their descriptions, and each
+  session's open questions are read in the background about once a minute (one at a time
+  across the Mac, at low priority).
 - Moving a session to a group now shows it under the new group at once, instead of after a few
   seconds; if the move fails, it goes back and says why.
 - Agent Sessions: right-click menus on session rows (and their Model, Effort and Move to group
