@@ -116,7 +116,7 @@ final class XrayLookTests: XCTestCase {
         try onTwoThemes { name, _ in
             XCTAssertTrue(same(XrayInk.textPrimary, AgentIslandInk.white(1)), "\(name): primary")
             XCTAssertTrue(same(XrayInk.textSecondary, AgentIslandInk.white(0.7)), "\(name): secondary")
-            XCTAssertTrue(same(XrayInk.stroke, AgentIslandInk.white(0.14)), "\(name): divider")
+            XCTAssertTrue(same(XrayInk.stroke, AgentIslandInk.white(0.18)), "\(name): divider")
             XCTAssertTrue(same(XrayInk.card, AgentIslandInk.cardFill(selected: false)), "\(name): inner card")
             XCTAssertTrue(same(AgentIslandInk.cardFill(selected: false), AgentIslandHistoryRow.ownCardFill(selected: false)),
                           "the island's own card is the shared one")
