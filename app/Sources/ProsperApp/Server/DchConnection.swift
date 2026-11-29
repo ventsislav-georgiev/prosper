@@ -764,7 +764,7 @@ final class DchConnection: @unchecked Sendable {
         // may take seconds, so an --xray is vetted off this queue, every other 0x30 here.
         let vet: @Sendable () -> (String?, String?) = {
             if argv.first == "--xray", !ctl.xray() { return (nil, DchCtl.xrayOff) }
-            if let why = DchCtl.refusal(argv, create: create) ?? cwdWhy { return (nil, why) }
+            if let why = DchCtl.refusal(argv, create: create, newXray: argv.first == "--xray" && ctl.xrayPrompts()) ?? cwdWhy { return (nil, why) }
             return ctl.path().map { ($0, nil) } ?? (nil, "dch is not available on this Mac")
         }
         let vetted = argv.first == "--xray" ? nil : vet()

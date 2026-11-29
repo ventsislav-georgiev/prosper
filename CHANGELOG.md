@@ -86,6 +86,8 @@ tag from the now-released section and put it on the new top draft.
   numbers. (#2151)
 - The iPhone app gets each session's scheduled-task count from the session list (dch 1.223.0).
   (#2159)
+- The iPhone app's X-ray Prompts and Refs tabs read only what they show when the Mac runs dch
+  1.223.0 or later. (#2169)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
