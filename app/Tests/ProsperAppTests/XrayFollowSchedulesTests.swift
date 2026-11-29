@@ -284,6 +284,62 @@ final class XrayFollowSchedulesTests: XCTestCase {
         }
     }
 
+    // MARK: #2180: the tab lists only schedules that will still run
+
+    func parsed(_ rows: [String], live: Bool = true) -> XraySchedules {
+        XraySchedules.parse(Self.schedules(rows, live: live).map { Data($0.utf8) })
+    }
+
+    /// A block mixing pending, fired and deleted lists only the pending rows, in dch's order; count unchanged.
+    /// Red with the filter dropped (XraySchedules.shown): all five ids list.
+    func testOnlyPendingRowsAreListedInOrder() {
+        let s = parsed([Self.cron("a"), Self.cron("f", status: "fired"), Self.cron("b"), Self.cron("d", status: "deleted"), Self.wakeup()])
+        XCTAssertEqual(s.shown(now: Self.base).map(\.id), ["a", "b", "wakeup"])
+        XCTAssertEqual(s.pendingCount, 3)
+        XCTAssertTrue(s.loopActive)
+    }
+
+    /// A recurring pending row past its expires draws "expired" and is not listed; a dch "expired" row neither.
+    /// Red with the filter on the raw status (`$0.pending`): the derived expired row lists.
+    func testADerivedExpiredRowIsNotListed() throws {
+        let past = #"{"schedule":{"id":"x1","kind":"cron","status":"pending","recurring":true,"cron":"* * * * *","human":"every minute","durable":false,"prompt":"p","next":null,"expires":""# + Self.iso(-60) + #"","fires":1}}"#
+        let s = parsed([past, Self.cron("c1"), Self.cron("e1", status: "expired")])
+        XCTAssertEqual(s.schedules.map(\.pending), [true, true, false])
+        XCTAssertEqual(s.shown(now: Self.base).map(\.id), ["c1"])
+        XCTAssertEqual(s.shown(now: Self.base - 120).map(\.id), ["x1", "c1"], "before its expires it is still running")
+        // the tab's number is the list's length at the panel's now (red with count(.schedules) back on raw pendingCount)
+        let p = XrayPanelModel(target: XrayFollowTests.target("api"), tab: .schedules)
+        p.schedules = s
+        p.now = { Self.base }
+        XCTAssertEqual(p.count(.schedules), 1)
+        p.now = { Self.base - 120 }
+        XCTAssertEqual(p.count(.schedules), 2)
+    }
+
+    /// live:false: the non-durable pending row reads ended and is not listed; the durable pending cron is.
+    /// Red with the filter on the raw status of a copy without the live:false mapping, or dropped.
+    func testLiveFalseListsOnlyTheDurablePendingCron() {
+        let s = parsed([Self.cron("c1"), Self.cron("d1", durable: true), Self.wakeup()], live: false)
+        XCTAssertEqual(s.shown(now: Self.base).map(\.id), ["d1"])
+        XCTAssertEqual(s.pendingCount, 1)
+    }
+
+    /// A block of only inactive rows keeps the tab (count 0) with the placeholder; no block: no tab, no placeholder; a
+    /// pending row: no placeholder. Red with the placeholder gone (schedulesEmptyText nil), or the tab hidden for all-inactive.
+    func testAllInactiveBlockShowsTheTabWithThePlaceholder() async throws {
+        await withFollow { fake, panels in
+            let p = await panel(panels)
+            XCTAssertTrue(p.schedulesEmptyText(now: Self.base) == nil && !p.has(.schedules), "no block: no tab, no placeholder")
+            send(fake, [XrayFollowTests.snapshot()] + Self.schedules([Self.cron("f", status: "fired"), Self.cron("d", status: "deleted")]))
+            XCTAssertTrue(p.has(.schedules))
+            XCTAssertEqual(p.count(.schedules), 0)
+            XCTAssertEqual(p.schedulesEmptyText(now: Self.base), "No scheduled runs")
+            send(fake, Self.schedules([Self.cron("f", status: "fired"), Self.cron("c1")]))
+            XCTAssertTrue(p.schedulesEmptyText(now: Self.base) == nil, "a pending row: no placeholder")
+            p.stop()
+        }
+    }
+
     static let shellSnapshot = XrayFollowTests.snapshot(
         XrayChaptersTests.json.replacingOccurrences(of: #""corpus":"claude""#, with: #""corpus":"shell""#))
 

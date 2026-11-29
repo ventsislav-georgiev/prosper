@@ -26,6 +26,7 @@ struct XraySchedules: Equatable {
         var pending: Bool { status == "pending" }
     }
 
+    static let empty = "No scheduled runs"
     var schema: Int?
     /// "claude", "codex", or "none" (a shell: no tab).
     var source: String?
@@ -38,6 +39,10 @@ struct XraySchedules: Equatable {
     var pendingCount: Int { schedules.filter(\.pending).count }
     /// The /loop marker: a pending wake-up.
     var loopActive: Bool { schedules.contains { $0.kind == .wakeup && $0.pending } }
+
+    /// #2180 (operator: "show only the ones that are still running and will execute again"): the rows the tab lists, dch's order,
+    /// by the status as DRAWN at `now` (pending after both Mac derivations: ended, expired). The one filter; the tab count reads it too, /loop stays raw.
+    func shown(now: Date) -> [Schedule] { schedules.filter { XrayScheduleRow($0, now: now).status == "pending" } }
 
     // MARK: wire
 
@@ -150,6 +155,9 @@ extension XrayPanelModel {
     /// #2035: and at least one row (dch hides the tab for none, as tasksTab does for no tasks).
     static func schedulesTab(_ s: XraySchedules) -> XraySchedules? { s.schema == 1 && s.source != "none" && !s.schedules.isEmpty ? s : nil }
 
+    /// #2180: the placeholder while a block is held (schedulesTab keeps one with rows) and none of its rows is pending now.
+    func schedulesEmptyText(now: Date) -> String? { schedules.map { $0.shown(now: now).isEmpty ? XraySchedules.empty : nil } ?? nil }
+
     /// #2014: the countdowns' clock: the second while a pending row is due within the hour, else the minute.
     func scheduleClock() -> Int {
         let t = now().timeIntervalSince1970
@@ -169,9 +177,10 @@ extension XrayPanelModel {
 extension XrayPanelView {
     /// #2014: the Schedules list, in dch's order; a delta replaces its row in place.
     var schedulesTab: some View {
-        let now = panel.now(), all = panel.schedules?.schedules ?? [], rows = all.map { XrayScheduleRow($0, now: now) }
+        let now = panel.now(), all = panel.schedules?.shown(now: now) ?? [], rows = all.map { XrayScheduleRow($0, now: now) }
         return VStack(alignment: .leading, spacing: sz(4)) {
             if let n = panel.schedulesNote { faint(n) }   // #2035: a block with no rows has no tab, so no empty text
+            if let e = panel.schedulesEmptyText(now: now) { XrayBottomEmpty(text: e) }   // #2180: every row inactive
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(zip(XrayScrollAnchor.unique(rows.map { "s:" + $0.id }), rows.indices).map { ($0, $1) }, id: \.0) { id, i in
