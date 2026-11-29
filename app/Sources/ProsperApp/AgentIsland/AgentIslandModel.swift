@@ -130,6 +130,8 @@ struct AgentSession: Equatable, Identifiable {
     var groupManual: String? = nil
     /// #2138: DchListRow.questions, the open questions count; nil when dch did not say (the phone gets no key).
     var questions: Int? = nil
+    /// #2159: DchListRow.schedules, for the phone's cached list only (no Mac UI); nil when dch did not say.
+    var schedules: Int? = nil
 
     var id: AgentSessionKey { key }
     var name: String { key.name }
@@ -884,7 +886,7 @@ enum AgentIsland {
                              wireState: edit ? "idle" : row.state, pty: ptys[row.name],
                              subagents: edit ? nil : row.subagents,
                              shells: edit ? [] : row.shells ?? [], agent: row.agent,
-                             group: row.group, groupManual: row.groupManual, questions: edit ? nil : row.questions)
+                             group: row.group, groupManual: row.groupManual, questions: edit ? nil : row.questions, schedules: edit ? nil : row.schedules)
                 return AgentModelEffort.carry(AgentModelEffort.resolve(s, previous: before[s.key], io: modelIO),
                                               previous: before[s.key])
             }

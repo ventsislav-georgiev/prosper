@@ -84,6 +84,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: a group's ⋯ menu can rename it, change its pattern and delete it. (#2166)
 - Agent Sessions: the count icons (subagents, shells, pull requests, questions) line up with their
   numbers. (#2151)
+- The iPhone app gets each session's scheduled-task count from the session list (dch 1.223.0).
+  (#2159)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
