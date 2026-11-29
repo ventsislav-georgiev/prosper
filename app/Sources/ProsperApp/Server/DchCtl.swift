@@ -44,9 +44,9 @@ struct DchCtlOps: Sendable {
     var xray: @Sendable () -> Bool = {
         NSClassFromString("XCTestCase") == nil && DchCtl.hasXray(DchCommand.probedVersion(DchCommand.dchPath))
     }
-    /// #2169: --xray's --prompts, --refs and --limit allowed: the same cached probe is at least DchCtl.xrayPromptsMinDch.
-    var xrayPrompts: @Sendable () -> Bool = {
-        NSClassFromString("XCTestCase") == nil && DchCtl.hasXrayPrompts(DchCommand.probedVersion(DchCommand.dchPath))
+    /// #2169, #2172: the host dch's version for --xray's gated flags (DchCtl.xrayGated), the same cached probe. Under XCTest nil.
+    var xrayDch: @Sendable () -> [Int]? = {
+        NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion(DchCommand.dchPath) : nil
     }
 }
 
@@ -91,6 +91,20 @@ enum DchCtl {
     /// they are refused here as an old dch serve words them; it gates only these three, not --xray (xrayMinDch).
     static let xrayPromptsMinDch = [1, 223, 0]
     static func hasXrayPrompts(_ version: [Int]?) -> Bool { version.map { DchCommand.isAtLeast($0, xrayPromptsMinDch) } ?? false }
+    /// #2172: the first dch whose ctl_xray lists each flag the phone sends (rframe.c, `git log -S'"--flag"'`, its first tag):
+    /// --since and --no-github v1.113.0 (#88), --questions v1.171.0 (#147), --schedules v1.187.0 (#165), --answer and --notify
+    /// v1.189.0 (#167). Above a gate the checks are v1.224.0's; the host dch refuses what its own release words otherwise
+    /// (--since beside another one-of flag 1.113-1.115, --follow with --schedules at 1.187).
+    static let xraySinceMinDch = [1, 113, 0]
+    static let xrayQuestionsMinDch = [1, 171, 0]
+    static let xraySchedulesMinDch = [1, 187, 0]
+    static let xrayAnswerMinDch = [1, 189, 0]
+    /// The flags past xrayFlags, each with its first dch; below it a flag is unlisted, as that dch's serve words it.
+    static let xrayGated: [String: [Int]] = [
+        "--since": xraySinceMinDch, "--no-github": xraySinceMinDch, "--questions": xrayQuestionsMinDch,
+        "--schedules": xraySchedulesMinDch, "--answer": xrayAnswerMinDch, "--notify": xrayAnswerMinDch,
+        "--prompts": xrayPromptsMinDch, "--refs": xrayPromptsMinDch, "--limit": xrayPromptsMinDch,
+    ]
 
     /// The timeout's timer (DchCtlOps.after's default).
     @Sendable static func after(_ delay: TimeInterval, _ fire: @escaping @Sendable () -> Void) {
@@ -123,7 +137,7 @@ enum DchCtl {
     /// --follow, and --xray --follow: no cap, no timeout. Read from --xray's parse, so a --ref
     /// whose text is "--follow" is not one.
     static func follows(_ argv: [String]) -> Bool {
-        argv.first == "--follow" || argv.first == "--xray" && xrayScan(Array(argv.dropFirst(2))).seen["--follow"] != nil
+        argv.first == "--follow" || argv.first == "--xray" && xrayScan(Array(argv.dropFirst(2)), dch: [Int.max]).seen["--follow"] != nil
     }
 
     /// dch's flag test (dch.c main): "-" alone is a word, not a flag.
@@ -158,7 +172,7 @@ enum DchCtl {
     private static func unlisted(_ w: String, _ verb: String) -> String { "ctl does not allow \(shown(w)) with \(verb)" }
 
     /// nil when `argv` may run, else 0x13's reason. `create`: the create gate.
-    static func refusal(_ argv: [String], create: Bool, newXray: Bool = false) -> String? {
+    static func refusal(_ argv: [String], create: Bool, xrayDch: [Int]? = nil) -> String? {
         guard argv.count >= 2 else { return "ctl needs a verb and its arguments" }
         guard argv.count <= argvMax else { return "too many arguments" }
         let verb = argv[0], rest = Array(argv.dropFirst())
@@ -227,7 +241,7 @@ enum DchCtl {
             guard text.first == "--" else { return "--say needs -- before its text" }
             return after.first == "--json" ? nil : "--say needs --json"
         case .xray:
-            return xrayRefusal(after, new: newXray)
+            return xrayRefusal(after, dch: xrayDch)
         case .history, .names:
             return nil
         }
@@ -263,11 +277,20 @@ enum DchCtl {
     static let xrayFlags: Set<String> = ["--json", "--follow", "--clear", "--full", "--ref", "--chapter", "--scope", "--budget-ms",
                                          "--search", "--tasks", "--memory"]
     static let xrayValued: Set<String> = ["--ref", "--chapter", "--scope", "--budget-ms", "--search"]
-    /// #2169: rframe.c's k 17...19@v1.223.0; --limit takes a value (CK_VALUE, the host dch checks the number).
-    static let xrayNewFlags: Set<String> = ["--prompts", "--refs", "--limit"]
+    /// xrayGated's flags that take a value (rframe.c:766-797@v1.224.0, k 11, 16, 19): --limit's and --notify's CK_VALUE,
+    /// --since's CK_TEXT. --answer takes two (k 15).
+    static let xrayGatedValued: Set<String> = ["--since", "--notify", "--limit"]
     static let xrayLimitNeedsList = "--limit comes with --prompts or --refs"
     static let xrayNeedsJSON = "--xray needs --json (the view is client-side only)"   // rframe.c:679-680
-    static let xrayExclusion = "--ref, --search, --tasks, --memory, --follow, --chapter and --clear exclude each other"   // :682-683
+    static let xrayExclusion = "--ref, --search, --tasks, --memory, --questions, --follow, --chapter and --clear exclude each other"   // :830-833@v1.224.0
+    static let xraySinceAlone = "--since takes --json only"   // :826-829@v1.224.0
+    static let xrayNoGitHubWithRef = "--no-github comes with --ref"   // :840-841
+    static let xrayAnswerNeedsTwo = "--answer needs a qid and a text"   // :798-799
+    static let xrayNotifyWithAnswer = "--notify comes with --answer"   // :861-862
+    static let sinceShape = "bad since: epoch seconds, 2026-11-19T10:00:00Z (UTC) or <N>m, <N>h, <N>d"   // rframe.h XRAY_SINCE_BAD
+    static let qidShape = "bad qid: 1 to 32 of A-Z a-z 0-9 . _ -, not starting with -"   // XRAY_QID_BAD
+    static let answerShape = "bad answer: 1 to 4000 bytes of UTF-8, no control character but LF and tab"   // XRAY_ANSWER_BAD
+    static let notifyShape = "bad notify: 1 to 64 of A-Z a-z 0-9 . _ -, not starting with -"   // XRAY_NOTIFY_BAD
     static let xrayWithRef = "--scope, --full and --budget-ms come with --ref"   // :685-686
     static let searchShape = "bad search: 2 to 200 bytes, no control character"   // :694-695
 
@@ -305,41 +328,100 @@ enum DchCtl {
         return w.hasPrefix("-") ? "\(s) is not allowed with --xray" : "unexpected \(s) after --xray"
     }
 
-    /// --xray after its name: each flag once, in any order, a value taken as the next element. `seen`: flag to value.
-    private static func xrayScan(_ after: [String], new: Bool = true) -> (seen: [String: String], why: String?) {
-        var seen: [String: String] = [:], i = 0
+    /// dch's xray_since (rframe.c:688-726@v1.224.0), its shape only: 1-12 ASCII digits, 1-6 digits and one of m h d, or
+    /// YYYY-MM-DDTHH:MM:SSZ naming a real UTC second from 1970 on.
+    static func sinceOK(_ s: String) -> Bool {
+        let b = Array(s.utf8)
+        var k = 0
+        while k < b.count, k < 13, (0x30...0x39).contains(b[k]) { k += 1 }
+        if k >= 1, k <= 12, k == b.count { return true }
+        if k >= 1, k <= 6, b.count == k + 1, [0x6d, 0x68, 0x64].contains(b[k]) { return true }
+        let iso = Array("9999-99-99T99:99:99Z".utf8)
+        guard b.count == iso.count else { return false }
+        var v = [0, 0, 0, 0, 0, 0], j = 0
+        for (i, p) in iso.enumerated() {
+            if p == 0x39, (0x30...0x39).contains(b[i]) {
+                v[j] = v[j] * 10 + Int(b[i] - 0x30)   // at most 4 digits per field (the shape): no overflow
+            } else if p == 0x39 || b[i] != p {
+                return false
+            } else if j < 5 {
+                j += 1
+            }
+        }
+        let mdays = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        guard v[0] >= 1970, (1...12).contains(v[1]), v[2] >= 1, v[2] <= mdays[v[1] - 1] else { return false }
+        if v[1] == 2, v[2] == 29, v[0] % 4 != 0 || (v[0] % 100 == 0 && v[0] % 400 != 0) { return false }
+        return v[3] <= 23 && v[4] <= 59 && v[5] <= 59
+    }
+
+    /// dch's xray_qid_ok (1-32, #692) and xray_notify_ok (1-64, #693): [A-Za-z0-9._-], no leading "-".
+    static func idOK(_ s: String, max: Int) -> Bool {
+        (1...max).contains(s.utf8.count) && s.utf8.first != 0x2d && s.utf8.allSatisfy { b in
+            (0x30...0x39).contains(b) || (0x41...0x5a).contains(b) || (0x61...0x7a).contains(b) || [0x2e, 0x5f, 0x2d].contains(b)
+        }
+    }
+
+    /// dch's xray_answer_ok (#692): 1-4000 bytes of UTF-8, no C0 but LF and tab, no DEL or C1, not all space, LF and tab.
+    static func answerOK(_ t: String) -> Bool {
+        (1...4000).contains(t.utf8.count)
+            && !t.unicodeScalars.contains { c in (c.value < 0x20 && c != "\n" && c != "\t") || (0x7f..<0xa0).contains(c.value) }
+            && !t.unicodeScalars.allSatisfy { $0 == " " || $0 == "\n" || $0 == "\t" }
+    }
+
+    /// --xray after its name: each flag once, in any order, a value taken as the next element (--answer: two). `seen`: flag
+    /// to value (--answer's qid; `text` its text). A flag of xrayGated is unlisted below its dch (`dch`, nil: below all).
+    private static func xrayScan(_ after: [String], dch: [Int]?) -> (seen: [String: String], text: String?, why: String?) {
+        var seen: [String: String] = [:], text: String?, i = 0
         while i < after.count {
             let w = after[i]
-            guard xrayFlags.contains(w) || new && xrayNewFlags.contains(w) else { return (seen, xrayUnlisted(w)) }
-            guard seen[w] == nil else { return (seen, "\(w) twice") }
+            let gated = xrayGated[w].map { first in dch.map { DchCommand.isAtLeast($0, first) } ?? false } ?? false
+            guard xrayFlags.contains(w) || gated else { return (seen, text, xrayUnlisted(w)) }
+            guard seen[w] == nil else { return (seen, text, "\(w) twice") }
             var value = ""
-            if xrayValued.contains(w) || w == "--limit" {
-                guard i + 1 < after.count else { return (seen, "\(w) needs a value") }
+            if xrayValued.contains(w) || xrayGatedValued.contains(w) {
+                guard i + 1 < after.count else { return (seen, text, "\(w) needs a value") }
                 value = after[i + 1]
                 i += 1
+            } else if w == "--answer" {
+                guard i + 2 < after.count else { return (seen, text, xrayAnswerNeedsTwo) }
+                value = after[i + 1]
+                text = after[i + 2]
+                i += 2
             }
             seen[w] = value
             i += 1
         }
-        return (seen, nil)
+        return (seen, text, nil)
     }
 
-    /// --xray after its name, in rframe.c's order (ctl_xray :631-697, then ctl_request's --ref check): the scan (unknown, twice,
-    /// needs a value), --json, the exclusion (--follow takes --tasks and --memory, #446), --scope/--full/--budget-ms
-    /// with --ref, then the values (anchor, scope, budget, search), then --ref's bytes and shape.
-    private static func xrayRefusal(_ after: [String], new: Bool) -> String? {
-        let (seen, why) = xrayScan(after, new: new)
+    /// --xray after its name, in rframe.c's order (ctl_xray :747-866@v1.224.0, then ctl_request's --ref check): the scan
+    /// (unknown, twice, needs a value), --json, --since alone, the exclusion (--follow takes --tasks, --memory and
+    /// --schedules, #446, #686), --limit with a list, --full/--budget-ms with --ref, --no-github with --ref, --scope with
+    /// --ref or --search, then the values (anchor, scope, budget, search, since, qid, answer, notify), then --ref's bytes and shape.
+    private static func xrayRefusal(_ after: [String], dch: [Int]?) -> String? {
+        let (seen, text, why) = xrayScan(after, dch: dch)
         if let why { return why }
         guard seen["--json"] != nil else { return xrayNeedsJSON }
-        var one = ["--follow", "--clear", "--ref", "--chapter", "--search", "--tasks", "--memory", "--prompts", "--refs"].filter { seen[$0] != nil }
-        if seen["--follow"] != nil { one.removeAll { $0 == "--tasks" || $0 == "--memory" } }
+        var one = ["--follow", "--clear", "--ref", "--chapter", "--search", "--tasks", "--memory", "--since", "--questions",
+                   "--schedules", "--answer", "--prompts", "--refs"].filter { seen[$0] != nil }
+        if seen["--follow"] != nil { one.removeAll { $0 == "--tasks" || $0 == "--memory" || $0 == "--schedules" } }
+        if seen["--since"] != nil, one.count > 1 || ["--scope", "--full", "--budget-ms"].contains(where: { seen[$0] != nil }) {
+            return xraySinceAlone
+        }
         guard one.count <= 1 else { return xrayExclusion }
         if seen["--limit"] != nil, seen["--prompts"] == nil, seen["--refs"] == nil { return xrayLimitNeedsList }
-        if seen["--ref"] == nil, ["--scope", "--full", "--budget-ms"].contains(where: { seen[$0] != nil }) { return xrayWithRef }
+        if seen["--ref"] == nil, seen["--full"] != nil || seen["--budget-ms"] != nil { return xrayWithRef }
+        if seen["--ref"] == nil, seen["--no-github"] != nil { return xrayNoGitHubWithRef }
+        if seen["--ref"] == nil, seen["--search"] == nil, seen["--scope"] != nil { return xrayWithRef }
         if let v = seen["--chapter"], !anchorOK(v) { return anchorShape }
         if let v = seen["--scope"], !["session", "project", "all"].contains(v) { return scopeShape }
         if let v = seen["--budget-ms"], !budgetOK(v) { return budgetRange }
         if let v = seen["--search"], !searchOK(v) { return searchShape }
+        if let v = seen["--since"], !sinceOK(v) { return sinceShape }
+        if let v = seen["--answer"], !idOK(v, max: 32) { return qidShape }
+        if let text, !answerOK(text) { return answerShape }
+        if seen["--notify"] != nil, seen["--answer"] == nil { return xrayNotifyWithAnswer }
+        if let v = seen["--notify"], !idOK(v, max: 64) { return notifyShape }
         if let v = seen["--ref"] {
             if !refOK(v) { return refText }
             // R1348-i1: a leading "-" as runRef refuses it (dch 1.83.0 reads "--ref -" from stdin, here /dev/null: exit 2);
