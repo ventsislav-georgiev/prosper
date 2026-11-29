@@ -701,7 +701,7 @@ final class AgentTerminalController: ObservableObject {
             })
         screen = makeScreen(events)
         phase = .attaching
-        if loading != key { loading = nil }   // #2142: the loader is its own shell's only
+        if loading != nil, loading != key { loading = nil }   // #2142: the loader is its own shell's only (no publish when none)
         revealed = false
         after(loading == nil ? Self.revealAfter : Self.loadingRevealAfter) { [weak self] in
             if self?.generation == gen { self?.revealed = true }
