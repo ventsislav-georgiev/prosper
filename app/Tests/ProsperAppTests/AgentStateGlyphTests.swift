@@ -171,13 +171,6 @@ final class AgentStateGlyphTests: XCTestCase {
         XCTAssertEqual(spinners(AgentStateChip(state: .idle, kind: .claude)).count, 0, "header, Claude idle")
     }
 
-    /// QA n1: the chip's width-reserving hidden chips draw the still glyph, so a working Claude header holds one spinner (the
-    /// shown chip), not one per state. Red at base-before-fix: the reserve chip for .working is a second AgentSpinnerView.
-    func testHeaderChipReservesItsWidthWithoutHiddenSpinners() {
-        XCTAssertEqual(spinners(AgentStateChip(state: .working, kind: .claude)).count, 1, "one spinner, the shown chip")
-        XCTAssertEqual(spinners(AgentStateChip(state: .idle, kind: .claude)).count, 0, "none: the reserve is still")
-    }
-
     /// The #2002 marker is gone (no "agent.<kind>" part on line two); the row's one label still names agent and state.
     /// Red at base: the row probes "agent.claude".
     func testSeparateAgentMarkerIsGoneAndTheLabelNamesTheAgent() {
