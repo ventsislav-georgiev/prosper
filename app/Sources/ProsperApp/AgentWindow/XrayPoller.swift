@@ -194,16 +194,16 @@ extension XrayPanelModel {
             put(\.unreachable, false)
             put(\.tasks, p.tasks)   // #1972: an unchanged poll publishes nothing
             failed = p.status != 0
-            mark(.tasks, failed)   // #2182
+            mark(.tasks, failed, final: p.final)   // #2182; #2183: a partial or cut read keeps it Reading… / Updating…
             if p.status == XrayPanels.overCap { tasksRefused = true }   // #1407: no Tasks read again until the panel is reopened
             if failed { failedMtime = dch.flatMap(mtime) }
         case .questions:
             put(\.unreachable, false)
             put(\.questions, p.tasks)
-            mark(.questions, p.status != 0)   // #2182: an older dch's refusal of the form says unavailable
+            mark(.questions, p.status != 0, final: p.final)   // #2182: an older dch's refusal of the form says unavailable
         case .memory:
             takeMemory(p.memory)
-            mark(.memory, p.status != 0)
+            mark(.memory, p.status != 0, final: p.final)
         case .chapters:
             put(\.unreachable, false)
             // #1972: each through put: a poll's unchanged answer publishes nothing (no redraw, nothing moves)

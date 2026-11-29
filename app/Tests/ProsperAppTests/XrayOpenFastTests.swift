@@ -119,13 +119,15 @@ final class XrayOpenFastTests: XCTestCase {
             XCTAssertEqual(p2.memory?.count, 1)
             XCTAssertEqual(p2.dchChapters?.count, 6)
             XCTAssertEqual(p2.tab, .tasks)
+            XCTAssertTrue(p2.updating(.tasks) && p2.updating(.memory) && p2.updating(.prompts), "#2183: kept rows are not final yet")
             await until { gate.parkedCount == 3 }
             XCTAssertEqual(gate.parkedCount, 3, "the fresh reads still run")
             let before = sent
             gate.release()
             await p2.reading?.value
             XCTAssertTrue(p2.answered)
-            XCTAssertEqual(sent, before, "unchanged answers publish nothing")
+            XCTAssertLessThanOrEqual(sent - before, 3, "#2183: unchanged rows publish nothing; only each kept tab's Updating row goes")
+            XCTAssertFalse(p2.updating(.tasks) || p2.updating(.memory) || p2.updating(.prompts), "#2183: the fresh final answers")
             sink.cancel()
             p2.stop()
         }

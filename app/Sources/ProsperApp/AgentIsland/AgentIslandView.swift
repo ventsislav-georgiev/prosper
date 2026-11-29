@@ -264,7 +264,10 @@ struct AgentIslandGeometry: Equatable {
 final class AgentIslandStore: ObservableObject {
     /// Every session, in the poller's order: the collapsed island and the
     /// header summarize these; the list draws `visible`.
-    @Published var sessions: [AgentSession] = [] { didSet { resetTab(); dropStaleQuestions() } }
+    @Published var sessions: [AgentSession] = [] { didSet { listed = true; resetTab(); dropStaleQuestions() } }
+    /// #2183: the poller's first `--ls-json` listing came (the X-ray bottom pane's PRs, Agents and Shells say "Reading…"
+    /// before it, never "not known here"). Not published: set inside the sessions publish.
+    private(set) var listed = false
     @Published var expanded = false
     @Published var geometry: AgentIslandGeometry
     /// Inline row notes: "Attach command copied", "Attached in tmux/ssh …".
