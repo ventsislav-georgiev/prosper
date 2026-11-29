@@ -126,6 +126,8 @@ struct AgentSession: Equatable, Identifiable {
     /// nil from a dch before 1.196 (the pattern places the row, and the row has no Move to group).
     var group: String? = nil
     var groupManual: String? = nil
+    /// #2138: DchListRow.questions, the open questions count; nil when dch did not say (the phone gets no key).
+    var questions: Int? = nil
 
     var id: AgentSessionKey { key }
     var name: String { key.name }
@@ -165,6 +167,8 @@ struct AgentIslandRowDetails: Equatable {
     var shortcut = true
     /// #1558/#1583: the running shells' count (its help the commands) in Agent Sessions and on the island card.
     var shells = true
+    /// #2138: the open questions count in Agent Sessions and on the island card.
+    var questions = true
     var defaultModel = ""
     var defaultEffort = ""
 
@@ -657,7 +661,8 @@ enum AgentIsland {
         let agents: String? = agentsCount(s, show: d).map { AgentSidebar.Count.agents.words($0) }
         let merged: String? = mergedCount(s.meta, show: d).map { AgentSidebar.Count.merged.words($0) }
         let shells: String? = d.shells && !s.shells.isEmpty ? AgentSidebar.Count.shells.words(s.shells.count) : nil   // #1583
-        return [s.title, s.state.label, d.age ? ago(age) : nil, agents, shells, merged,
+        let questions: String? = d.questions && (s.questions ?? 0) > 0 ? AgentSidebar.Count.questions.words(s.questions ?? 0) : nil   // #2138
+        return [s.title, s.state.label, d.age ? ago(age) : nil, agents, shells, questions, merged,
                 chips.isEmpty ? nil : "open pull requests " + prs]
             .compactMap { $0 }.joined(separator: ", ")
     }
@@ -857,7 +862,7 @@ enum AgentIsland {
                              claudeForeground: foreground[row.name], cwd: row.cwd, harness: row.harness,
                              wireState: edit ? "idle" : row.state, pty: ptys[row.name],
                              shells: edit ? [] : row.shells ?? [], agent: row.agent,
-                             group: row.group, groupManual: row.groupManual)
+                             group: row.group, groupManual: row.groupManual, questions: edit ? nil : row.questions)
                 return AgentModelEffort.carry(AgentModelEffort.resolve(s, previous: before[s.key], io: modelIO),
                                               previous: before[s.key])
             }

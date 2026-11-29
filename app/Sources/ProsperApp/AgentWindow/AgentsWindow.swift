@@ -762,6 +762,18 @@ final class AgentsNSWindow: NSWindow {
         XrayBottomPane.shared.show(tab)
     }
 
+    /// #2138: the header's open questions group: that pane takes the focus and its drawer shows the session's Questions tab
+    /// (opened at it, or an open one switched to it; never toggled shut). Below the gate or with no session: nothing.
+    @MainActor static func xrayQuestionsClicked(pane: UUID, in win: AgentsNSWindow?) {
+        guard let win, let m = win.model else { return }
+        if pane != m.layout.focused { m.focusPane(pane) }
+        guard m.newSession == nil, let target = XrayTarget.of(m.selectedRow) else { return }
+        if let open = XrayPanels.shared.open[pane], open.target == target {
+            open.tab = .questions
+            open.quiet.reset()   // as select(_:) does; a jump, so Preferences.xrayLastTab stays the person's pick
+        } else { win.toggleXray(on: .questions) }
+    }
+
     /// #1476 (operator: "One for the window"): focus moved from `old` while its drawer was open: the drawer follows to the
     /// focused pane on the same tab (closed when that pane shows no session X-ray can read).
     func xrayFollow(from old: UUID) {
@@ -2517,6 +2529,10 @@ extension AgentSidebarRowView {
         ThemeRuntime.contrastRatio(purpleLight, Neon.sidebar) >= ThemeRuntime.contrastRatio(purpleDark, Neon.sidebar) ? purpleLight : purpleDark
     }
     static var shellsInk: Color { ThemeRuntime.contrastRatio(.white, Neon.sidebar) >= 3 ? .white : Neon.textPrimary }
+    /// #2138 (supervisor pin, shared with the phone): the open questions' orange, or textPrimary where it misses 3:1 over the
+    /// sidebar, as shellsInk; the island's own dark card draws the orange itself.
+    static let orange = Color(red: 1.0, green: 0.58, blue: 0.20)
+    static var questionsInk: Color { ThemeRuntime.contrastRatio(orange, Neon.sidebar) >= 3 ? orange : Neon.textPrimary }
 
     /// #1203: the model slot's width. #1268: the widest known short name and the widest effort word, each in its badge
     /// (not a model id); a longer name is cut in the middle inside its badge.
@@ -2795,12 +2811,16 @@ struct AgentCountGroups: View {
     /// #2066: the pane header's: a click on the agents, shells or open PRs group (a button) opens the drawer at that tab;
     /// nil (the sidebar rows, or the X-ray gate closed): no group is clickable.
     var show: (@MainActor (XrayBottomTab) -> Void)? = nil
+    /// #2138: the pane header's: a click on the open questions group (a "Show questions" button) opens the drawer at the
+    /// top Questions tab (XrayTab.questions); nil (the sidebar rows, the island, the X-ray gate closed): a plain count.
+    var questions: (@MainActor () -> Void)? = nil
 
     /// #1739, #1776: the ink of a group's glyph and number (nil: the caller's), chosen against the surface the row draws on.
     static func tint(_ c: AgentSidebar.Count, ownCard: Bool) -> Color? {
         switch c {
         case .agents: return ownCard ? AgentSidebarRowView.purpleLight : AgentSidebarRowView.agentsInk
         case .shells: return ownCard ? .white : AgentSidebarRowView.shellsInk
+        case .questions: return ownCard ? AgentSidebarRowView.orange : AgentSidebarRowView.questionsInk
         default: return nil
         }
     }
@@ -2841,6 +2861,9 @@ struct AgentCountGroups: View {
     /// #1745: test-only hook, nil in the product (one nil check per group): reports the tint each group draws, so a row proves the wiring from the caller's `ownCard`.
     @MainActor static var tintProbe: ((AgentSidebar.Count, Color?) -> Void)?
 
+    /// #2138: the open questions group's VoiceOver label in the pane header.
+    static let showQuestions = "Show questions"
+
     var body: some View {
         if !counts.isEmpty {   // no empty slot in the caller's HStack (it would add a spacing)
             HStack(spacing: sz(6)) {
@@ -2858,7 +2881,13 @@ struct AgentCountGroups: View {
                     .modifier(AgentSidebarRowProbe(kind: "count.\(g.0)", title: g.0.words(g.1)))
                     .foregroundStyle(g.0 == .open ? open : tint ?? quiet)
                     .fixedSize()
-                    if let show, let tab = XrayBottomTab(g.0) {   // #2066: a button, its count words the value
+                    if g.0 == .questions, let questions {   // #2138: a button, its count words the value
+                        Button { questions() } label: { group.contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Self.showQuestions)
+                            .accessibilityValue(g.0.words(g.1))
+                            .help(g.0.words(g.1))
+                    } else if let show, let tab = XrayBottomTab(g.0) {   // #2066: a button, its count words the value
                         Button { show(tab) } label: { group.contentShape(Rectangle()) }
                             .buttonStyle(.plain)
                             .accessibilityLabel(tab.showLabel)
@@ -4451,7 +4480,11 @@ struct AgentSessionHeader: View {
                         HStack(spacing: sz(6)) {
                             Text("\u{00B7}").accessibilityHidden(true)   // after the chip
                             // #1239: under the Rename field.
-                            AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp)
+                            // #2138: the open questions group opens Questions while X-ray can read this pane's session.
+                            AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, questions: xrayPane.flatMap { p in
+                                AgentXrayButton.offReason(XrayTarget.of(row)) == nil
+                                    ? { AgentsNSWindow.xrayQuestionsClicked(pane: p, in: AgentsNSWindow.window(of: p)) } : nil
+                            })
                                 .modifier(AgentHeaderRenameHidden(renaming: renaming))
                             if let ago {
                                 if !row.counts.isEmpty { Text("·").accessibilityHidden(true) }   // a count never runs into "4m ago"

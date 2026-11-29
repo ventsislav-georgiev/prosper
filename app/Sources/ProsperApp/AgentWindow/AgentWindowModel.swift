@@ -130,6 +130,8 @@ enum AgentSidebar {
         var merged = 0
         /// #1558: the session's Claude's running shells (dch's `shells`, newest first); [] draws nothing.
         var shells: [DchShell] = []
+        /// #2138: the session's open questions (dch's `questions`); 0 (none, unknown, or the detail is off) draws nothing.
+        var questions = 0
         var session: AgentSession?
         var record: DchHistoryRecord?
         /// #836: a row from another machine; nil for local and History rows.
@@ -150,8 +152,10 @@ enum AgentSidebar {
         /// #1203: "model Opus 4.7, effort high", "model Opus 4.7", or nil when unknown.
         var modelWords: String? { model.map { m in "model \(m)" + (effort.map { ", effort \($0)" } ?? "") } }
 
-        /// #1115: the groups beside the state text, agents, shells (#1558) then merged; a count of 0 is left out.
-        var counts: [(Count, Int)] { [(Count.agents, agents), (Count.shells, shells.count), (Count.merged, merged)].filter { $0.1 > 0 } }
+        /// #1115: the groups beside the state text, agents, shells (#1558), open questions (#2138) then merged; a count of 0 is left out.
+        var counts: [(Count, Int)] {
+            [(Count.agents, agents), (Count.shells, shells.count), (Count.questions, questions), (Count.merged, merged)].filter { $0.1 > 0 }
+        }
         /// #1558: the shells group's help, the list itself (AgentSidebar.shellList); the others read their words.
         var countHelp: [Count: String] { shells.isEmpty ? [:] : [.shells: AgentSidebar.shellList(shells)] }
         /// The counts in words for VoiceOver, the open PRs too (whether their chips or their count shows).
@@ -161,7 +165,7 @@ enum AgentSidebar {
     /// #1115: a count drawn as an SF Symbol plus a number (they follow the theme colour and the UI scale; an
     /// emoji does not); VoiceOver and the help read the words.
     enum Count: CaseIterable {
-        case agents, merged, open, shells
+        case agents, merged, open, shells, questions
 
         var symbol: String {
             switch self {
@@ -169,6 +173,7 @@ enum AgentSidebar {
             case .merged: "arrow.triangle.merge"
             case .open: "arrow.triangle.pull"
             case .shells: "terminal"
+            case .questions: "questionmark.bubble"   // #2138
             }
         }
 
@@ -179,6 +184,7 @@ enum AgentSidebar {
             case .merged: "merged pull request"
             case .open: "open pull request"
             case .shells: "running shell"
+            case .questions: "open question"
             }
             return "\(AgentIsland.count(n)) \(noun)\(n == 1 ? "" : "s")"
         }
@@ -347,7 +353,7 @@ enum AgentSidebar {
         return Row(id: .live(s.key), title: s.title, state: s.state, detail: AgentWindowControls.lock(action) ?? s.state.label,
                    age: AgentIsland.age(of: s, now: now), prs: prs, prCount: chips.count + more, prLinks: Array(chips.prefix(2)),
                    agents: details.agents ? max(0, s.agents) : 0, merged: details.merged ? max(0, s.meta?.merged ?? 0) : 0,
-                   shells: details.shells ? s.shells : [], session: s, modelSlot: claude, model: model, effort: model == nil ? nil : s.effort,
+                   shells: details.shells ? s.shells : [], questions: details.questions ? s.questions ?? 0 : 0, session: s, modelSlot: claude, model: model, effort: model == nil ? nil : s.effort,
                    agentKind: AgentKind.of(s))
     }
 
