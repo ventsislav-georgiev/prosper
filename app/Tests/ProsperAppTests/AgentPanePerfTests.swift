@@ -344,6 +344,29 @@ final class AgentPanePerfTests: XCTestCase {
             row("XrayPanelView (\(k))", kept: kept) { XrayPanelView(panel: $0).frame(width: w) }
             row("XrayBottomView (\(k))", kept: kept) { XrayBottomView(panel: $0, target: target, store: AgentIslandController.shared.store, total: size.height).frame(width: w) }
             row("XrayDrawer (\(k))", kept: kept) { _ in XrayDrawer(pane: pane, target: target) }
+            // #2124 r4: XrayBottomView's parts alone: the 5-button strip, the handle, the default tab's list
+            let bottom = { (p: XrayPanelModel) in
+                XrayBottomView(panel: p, target: target, store: AgentIslandController.shared.store, total: size.height)
+            }
+            row("XrayBottomView strip (\(k))", kept: kept) { bottom($0).strip.frame(width: w) }
+            if !kept {   // what the 5 Buttons cost over their labels: the same capsule strip of 5 plain Texts
+                row("XrayBottomView strip as 5 Texts, no Buttons (\(k))") { _ in
+                    HStack(spacing: 0) {
+                        ForEach(XrayBottomTab.allCases, id: \.self) {
+                            Text(verbatim: $0.rawValue).font(Neon.font(10.5, weight: .medium)).padding(.horizontal, sz(8)).padding(.vertical, sz(3))
+                        }
+                    }
+                    .padding(sz(2)).overlay(Capsule().stroke(XrayInk.stroke, lineWidth: 1)).fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, sz(10)).frame(width: w)
+                }
+            }
+            row("XrayBottomView handle (\(k))", kept: kept) { bottom($0).handle.frame(width: w) }
+            let store = AgentIslandController.shared.store, tab = XrayBottomPane.shared.tab
+            row("XrayBottomView list \(tab.rawValue), store \(store == nil ? "nil" : "set") (\(k))", kept: kept) { _ in
+                Group {   // XrayBottomView's own branch for the Agents/Shells/PRs tabs
+                    if let store { XrayBottomSession(store: store, target: target, tab: tab) } else { XrayBottomLists.body(tab, nil, now: 0) }
+                }.frame(width: w)
+            }
         }
         for help in [false, true] {
             row("40 button rows\(help ? " + .help(\"\")" : "")") { _ in
