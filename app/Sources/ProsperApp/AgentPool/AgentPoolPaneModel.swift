@@ -602,6 +602,7 @@ final class AgentPoolPaneModel: ObservableObject {
         codexLoginRunning = false
         switch outcome {
         case .added(let label):
+            codexLines = []   // #2164: the card goes back to its plain form
             codexLabelDraft = ""
             codexImportedFolder = imported
             notice = "Added \(label)."
@@ -610,6 +611,7 @@ final class AgentPoolPaneModel: ObservableObject {
             notice = why
         case .cancelled:
             notice = "Codex login cancelled; nothing added."
+            codexLines = []
         }
     }
 

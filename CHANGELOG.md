@@ -73,6 +73,7 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: New shell answers at once: the pane shows the loading hand while the shell starts
   and the terminal fades in as soon as it draws. (#2142)
 - X-ray: opening and closing the drawer in a split window is quicker. (#2124)
+- Accounts: after a Codex account is added, its card goes back to its plain form. (#2164)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
