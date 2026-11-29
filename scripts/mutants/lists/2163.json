@@ -1,0 +1,62 @@
+{
+ "entry": "2163",
+ "filter": "AgentIslandFollowTests",
+ "mutants": [
+  {
+   "name": "cut-line-kept",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        f.lines = AgentRemoteFollowLines()   // a line the exit cut short is dropped, never completed by a late chunk\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentIslandFollowTests/testACutFinalLineAndABadLineAreDropped"
+  },
+  {
+   "name": "no-backoff",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        f.retryAt = t + f.delay\n",
+   "new": "        f.retryAt = t\n",
+   "expect": "killed",
+   "note": "AgentIslandFollowTests/testAnExitRestartsWithBackoffAndThePollCoversTheGap"
+  },
+  {
+   "name": "no-poll-fallback",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        if streamed.remove(dir) != nil { gate = AgentPollGate() }\n        let t = now()\n",
+   "new": "        let t = now()\n",
+   "expect": "killed",
+   "note": "AgentIslandFollowTests/testAnExitRestartsWithBackoffAndThePollCoversTheGap"
+  },
+  {
+   "name": "poll-never-stops",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "(force || !streamed.contains($0))",
+   "new": "(force || true)",
+   "expect": "killed",
+   "note": "AgentIslandFollowTests/testStreamLinesApplyInOrderAndThePollStopsWhileTheStreamIsLive"
+  },
+  {
+   "name": "force-skips-stream",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "(force || !streamed.contains($0))",
+   "new": "(!streamed.contains($0))",
+   "expect": "killed",
+   "note": "AgentIslandFollowTests/testAForcedTickListsAStreamedDirAtOnce"
+  },
+  {
+   "name": "no-kill-on-off",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        if let poller { queue.async { poller.stopFollows() } }",
+   "new": "        if let poller { _ = poller }",
+   "expect": "killed",
+   "note": "AgentIslandFollowTests/testIslandOffStopsTheFollowChild"
+  },
+  {
+   "name": "no-kill-on-binary",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": " || f.binary != binary { endFollow(dir) }",
+   "new": " { endFollow(dir) }",
+   "expect": "killed",
+   "note": "AgentIslandFollowTests/testBinaryChangeHiddenAndStopEndEachChild"
+  }
+ ]
+}

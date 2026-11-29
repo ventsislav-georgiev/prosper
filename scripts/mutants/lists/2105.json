@@ -47,8 +47,8 @@
   {
    "name": "force-keeps-gate",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "} else if force || gate.shouldFetch(",
-   "new": "} else if gate.shouldFetch(",
+   "old": "if !polled.isEmpty, force || gate.shouldFetch(",
+   "new": "if !polled.isEmpty, gate.shouldFetch(",
    "expect": "killed"
   },
   {
