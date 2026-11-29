@@ -119,6 +119,54 @@ final class AgentSwitchDiagTests: XCTestCase {
         XCTAssertFalse(w.isVisible)
     }
 
+    /// #2125 r4: the sidebar view alone on a session switch, part by part: as shipped, with the scroll to the selection
+    /// off (AgentSidebarList.scrollsToSelection), the selection's two row flags flipped alone (no model publish), the
+    /// bodies a switch evaluates and which of the content's Inputs a switch changes.
+    func testDiagnoseSidebarSelection() throws {
+        for panes in [1, 3] {
+            try perf.rig(panes: panes) { m, win, _ in
+                win.contentViewController = nil
+                let shown = panes == 1 ? perf.ids(m) : AgentPanePerfTests.names.prefix(3).map { AgentSidebar.RowID.live(perf.key($0)) }
+                let size = CGSize(width: 290, height: 900)
+                let w = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+                w.isReleasedWhenClosed = false
+                let host = NSHostingView(rootView: Themed(keepsViews: true) { AgentSidebarView(model: m) })
+                host.frame = CGRect(origin: .zero, size: size)
+                w.contentView = host
+                defer { w.contentView = nil; w.close(); AgentSidebarList.scrollsToSelection = true }
+                perf.settle(host)
+                let n = "diag.sidebar \(panes)pane"
+                let next = { (i: Int) in shown[(i + 1) % shown.count] }
+                perf.measure("\(n) willChange only", host) { _ in m.objectWillChange.send() }
+                perf.measure("\(n) switch", host) { i in m.select(next(i)) }
+                AgentSidebarList.scrollsToSelection = false
+                perf.measure("\(n) switch, no scroll", host) { i in m.select(next(i)) }
+                AgentSidebarList.scrollsToSelection = true
+                perf.measure("\(n) row flags only", host) { i in m.rowFlags.sync(selection: next(i), inView: m.rowFlags.inView) }
+                m.select(shown[0]); perf.settle(host)
+                var bodies: [String: Int] = [:], scrolls = 0
+                AgentSidebarContent.bodyProbe = { bodies[$0, default: 0] += 1 }
+                AgentSidebarList.bodyProbe = { bodies["list", default: 0] += 1 }
+                AgentSidebarRowSlot.bodyProbe = { _ in bodies["row slot", default: 0] += 1 }
+                AgentSidebarList.scrollProbe = { _ in scrolls += 1 }
+                defer { AgentSidebarContent.bodyProbe = nil; AgentSidebarList.bodyProbe = nil; AgentSidebarRowSlot.bodyProbe = nil; AgentSidebarList.scrollProbe = nil }
+                var changed: [String: Int] = [:]
+                for i in 0..<10 {
+                    let a = AgentSidebarContent.Inputs(m, show: m.store?.details ?? .all)
+                    m.select(next(i)); host.layoutSubtreeIfNeeded(); perf.settle(host)
+                    let b = AgentSidebarContent.Inputs(m, show: m.store?.details ?? .all)
+                    for (k, d) in [("title", a.title != b.title), ("alwaysAllow", a.askingAlwaysAllow != b.askingAlwaysAllow),
+                                   ("newGroup", a.newGroup != b.newGroup), ("mode", a.mode != b.mode),
+                                   ("list.sections", a.list.sections != b.list.sections), ("list.numbers", a.list.numbers != b.list.numbers),
+                                   ("list.layoutRows", a.list.layoutRows != b.list.layoutRows), ("list.collapsed", a.list.collapsed != b.list.collapsed),
+                                   ("list.groupColors", a.list.groupColors != b.list.groupColors)] where d { changed[k, default: 0] += 1 }
+                }
+                print("DIAG \(n) switch x10: bodies \(bodies.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")) scrolls \(scrolls) | Inputs changed: \(changed.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
+                XCTAssertFalse(w.isVisible)
+            }
+        }
+    }
+
     func testDiagnoseSwitch() throws {
         try perf.rig(panes: 1) { m, _, v in
             let ids = perf.ids(m)
