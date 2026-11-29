@@ -2971,6 +2971,62 @@ struct AgentCountGroups: View {
     /// #2138: the open questions group's VoiceOver label in the pane header.
     static let showQuestions = "Show questions"
 
+    /// #2151 (operator 2026-11-29, "these icons seem misaligned, different line height"): every group's glyph (the robot, the SF
+    /// symbols) has its ink's vertical centre put on its digits' ink centre. Both are read from SwiftUI's own drawing of the same views
+    /// (ImageRenderer at 4x), never from a font or symbol metric of the OS release: round 1's firstTextBaseline missed by 0.5-0.75 pt
+    /// on macOS 27.0, a cap-height target by 0.125-0.375 pt. Measured once per (view, size, UI scale), so a body only looks it up.
+    nonisolated(unsafe) static var inkMids: [String: CGFloat] = [:]
+    /// #2151: test-only counter of real ink measurements (a plain increment in the product).
+    nonisolated(unsafe) static var glyphMeasures = 0
+
+    /// #2151: the vertical centre of `v`'s ink in points from its top (rows with a pixel whose alpha passes 0.1, drawn at 4x); nil: no ink.
+    @MainActor static func inkMid(_ v: some View) -> CGFloat? {
+        glyphMeasures += 1
+        let r = ImageRenderer(content: v.fixedSize())
+        r.scale = 4
+        guard let cg = r.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+        let (w, h) = (cg.width, cg.height)
+        var px = [UInt8](repeating: 0, count: w * h * 4)   // 8-bit RGBA whatever the renderer's depth; row 0 is the top
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+        let rows = (0..<h).filter { y in (0..<w).contains { x in px[(y * w + x) * 4 + 3] > 25 } }
+        guard let top = rows.first, let bottom = rows.last else { return nil }
+        return CGFloat(top + bottom + 1) / 2 / 4
+    }
+
+    /// #2151: `inkMid` of `v` under `key` at the current UI scale, measured once (no ink: 0, nothing is drawn to place).
+    @MainActor static func cachedInkMid<V: View>(_ key: String, _ v: () -> V) -> CGFloat {
+        let k = "\(key)|\(ThemeRuntime.scale)"
+        if let hit = inkMids[k] { return hit }
+        let mid = inkMid(v()) ?? 0
+        inkMids[k] = mid
+        return mid
+    }
+
+    /// #2151: a group's bare glyph. #1453, #1546: the sub-agents count is the drawn robot, not .agents' people symbol; the words stay the label.
+    @ViewBuilder static func glyph(_ c: AgentSidebar.Count, _ size: CGFloat) -> some View {
+        if c == .agents { RobotGlyph(size: size - 1) } else { Image(systemName: c.symbol).font(Neon.font(size - 1)) }
+    }
+
+    /// #2151: `glyph` (its ink's centre `mid` from its top) lifted so that centre is the ink centre of `text` in digits of `digits` pt
+    /// (the count it stands beside: round figures' overshoot lands on whole pixels differently from flat ones), in a zero-tall frame:
+    /// in the group's top-aligned HStack it starts where the digits' Text starts, and the group stays the digits' line.
+    @MainActor static func placed(_ glyph: some View, mid: CGFloat, digits: CGFloat, text: String) -> some View {
+        let digitsMid = cachedInkMid("digits|\(digits)|\(text)") { Text(text).font(Neon.font(digits).monospacedDigit()) }
+        return glyph.offset(y: digitsMid - mid)   // unrounded: SwiftUI puts it on the pixel grid (r2c diag: same as rounding to 4x pixels)
+            .frame(height: 0, alignment: .top)
+    }
+
+    /// #2151: a group's glyph placed beside its count `text` in digits of `size` pt.
+    @MainActor static func glyphView(_ c: AgentSidebar.Count, _ size: CGFloat, _ text: String) -> some View {
+        placed(glyph(c, size), mid: cachedInkMid("\(c)|\(size)") { glyph(c, size) }, digits: size, text: text)
+    }
+
     var body: some View {
         if !counts.isEmpty {   // no empty slot in the caller's HStack (it would add a spacing)
             HStack(spacing: sz(6)) {
@@ -2979,9 +3035,8 @@ struct AgentCountGroups: View {
                     let _ = Self.tintProbe?(g.0, tint)
                     let digits = g.0 == .open ? open : Self.cachedDigitInk(g.0, tint: tint, selected: selected, ownCard: ownCard) ?? quiet
                     let _ = Self.digitProbe?(g.0, digits)
-                    let group = HStack(spacing: sz(2)) {
-                        // #1453, #1546: the sub-agents count is the drawn robot, not .agents' people symbol; the words stay the label below.
-                        if g.0 == .agents { RobotGlyph(size: size - 1) } else { Image(systemName: g.0.symbol).font(Neon.font(size - 1)) }
+                    let group = HStack(alignment: .top, spacing: sz(2)) {   // #2151: the glyph and the digits start at one top (glyphView)
+                        Self.glyphView(g.0, size, AgentIsland.count(g.1))
                         Text(AgentIsland.count(g.1)).font(Neon.font(size).monospacedDigit())
                             .foregroundStyle(digits)
                     }

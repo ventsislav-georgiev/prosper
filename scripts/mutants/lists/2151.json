@@ -1,0 +1,54 @@
+{
+ "entry": "2151",
+ "filter": "AgentCountAlignTests",
+ "mutants": [
+  {
+   "name": "ink-offset-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return glyph.offset(y: digitsMid - mid)",
+   "new": "return glyph.offset(y: 0)",
+   "expect": "killed",
+   "note": "AgentCountAlignTests/testAGlyphInkedLowInItsBoxStillCentresOnTheDigits: the fake's top, not its ink centre, is placed: its ink (15 pt down) lands far below the digits' centre; the 45 cases miss too"
+  },
+  {
+   "name": "ink-mid-is-box-centre",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return CGFloat(top + bottom + 1) / 2 / 4",
+   "new": "return CGFloat(h) / 2 / 4",
+   "expect": "killed",
+   "note": "AgentCountAlignTests/testAGlyphInkedLowInItsBoxStillCentresOnTheDigits: inkMid returns the box centre (10), not the ink's (15)"
+  },
+  {
+   "name": "zero-frame-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".frame(height: 0, alignment: .top)",
+   "new": ".frame(alignment: .top)",
+   "expect": "killed",
+   "note": "AgentCountAlignTests/testAGlyphInkedLowInItsBoxStillCentresOnTheDigits: the 20 pt fake box makes the group taller than the digits' line"
+  },
+  {
+   "name": "group-top-to-centre",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let group = HStack(alignment: .top, spacing: sz(2)) {",
+   "new": "let group = HStack(spacing: sz(2)) {",
+   "expect": "killed",
+   "note": "AgentCountAlignTests/testEveryGlyphAndItsDigitShareAVerticalCentreOnEverySurfaceAndScale: the zero-tall glyph frame sits at the line's centre, so every glyph starts half a line low"
+  },
+  {
+   "name": "measure-bypassed",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let mid = inkMid(v()) ?? 0",
+   "new": "let mid: CGFloat = 0",
+   "expect": "killed",
+   "note": "AgentCountAlignTests/testTheInkIsMeasuredOncePerGlyphSizeAndScale (first == before, want before + 6); the 45 cases miss too"
+  },
+  {
+   "name": "cache-key-drops-scale",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let k = \"\\(key)|\\(ThemeRuntime.scale)\"",
+   "new": "let k = key",
+   "expect": "killed",
+   "note": "AgentCountAlignTests/testTheInkIsMeasuredOncePerGlyphSizeAndScale: the new scale hits the 1.0 entries and measures nothing"
+  }
+ ]
+}

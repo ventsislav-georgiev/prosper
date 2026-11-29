@@ -19,7 +19,7 @@ extension AgentRowModelEffortTests {
     /// The agents group as AgentCountGroups draws it, with `lead` in front of the number (#1776: no stroke, no fill, no padding;
     /// the glyph and the number in the agents purple).
     func group1453<L: View>(_ n: Int, _ lead: L) -> some View {
-        HStack(spacing: sz(2)) {
+        HStack(alignment: .top, spacing: sz(2)) {
             lead.font(Neon.font(10.5 - 1))
             Text(AgentIsland.count(n)).font(Neon.font(10.5).monospacedDigit())
         }
@@ -41,7 +41,7 @@ extension AgentRowModelEffortTests {
         try atScales { scale in
             for n in [3, 128] {
                 let got = try pixels1453(AgentCountGroups(counts: [(.agents, n)], size: 10.5, tinted: true))
-                let robot = try pixels1453(group1453(n, RobotGlyph(size: 10.5 - 1)))
+                let robot = try pixels1453(group1453(n, AgentCountGroups.glyphView(.agents, 10.5, AgentIsland.count(n))))
                 let people = try pixels1453(group1453(n, Image(systemName: "person.2")))
                 XCTAssertTrue(got.0 == robot.0 && got.1 == robot.1 && got.2 == robot.2, "the robot and the number: \(n) agents (\(scale))")
                 XCTAssertTrue(got.2 != people.2, "not the people symbol: \(n) agents (\(scale))")
@@ -54,8 +54,8 @@ extension AgentRowModelEffortTests {
     @MainActor
     func testShellsCountDrawsItsGlyphAndNumberInWhiteBorderless() throws {
         func ref(_ ink: Color, outline: Bool = false) -> some View {
-            HStack(spacing: sz(2)) {
-                Image(systemName: AgentSidebar.Count.shells.symbol).font(Neon.font(10.5 - 1))
+            HStack(alignment: .top, spacing: sz(2)) {
+                AgentCountGroups.glyphView(.shells, 10.5, AgentIsland.count(2))
                 Text(AgentIsland.count(2)).font(Neon.font(10.5).monospacedDigit())
             }
             .padding(.horizontal, outline ? sz(4) : 0)
