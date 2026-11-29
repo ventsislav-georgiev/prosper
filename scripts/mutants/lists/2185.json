@@ -5,18 +5,18 @@
   {
    "name": "2185-swap-branches",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "isFlag($0) ? \"\\(shown($0)) is not allowed",
-   "new": "!isFlag($0) ? \"\\(shown($0)) is not allowed",
+   "old": "return w.utf8.first == 0x2d ?",
+   "new": "return w.utf8.first != 0x2d ?",
    "expect": "killed",
-   "note": "#2185: the row that must fail is DchCtlTests/testLsJsonAloneIsAllowedAndNothingAfterIt"
+   "note": "#2185: the row that must fail is DchCtlTests/testLsJsonAloneIsAllowedAndNothingAfterIt (re-anchored past #2186: the flag/word test now in xrayUnlisted)"
   },
   {
    "name": "2185-bare-unlisted",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "return rest.first.map { isFlag($0) ? \"\\(shown($0)) is not allowed with \\(verb)\" : \"unexpected \\(shown($0)) after \\(verb)\" }",
+   "old": "return rest.first.map { xrayUnlisted($0, verb) }",
    "new": "return rest.first.map { unlisted($0, verb) }",
    "expect": "killed",
-   "note": "#2185: the row that must fail is DchCtlTests/testLsJsonAloneIsAllowedAndNothingAfterIt (the #2176 wording)"
+   "note": "#2185: the row that must fail is DchCtlTests/testLsJsonAloneIsAllowedAndNothingAfterIt (the #2176 wording; re-anchored past #2186)"
   }
  ]
 }

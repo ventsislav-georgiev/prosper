@@ -40,8 +40,8 @@
   {
    "name": "M6-unknown-old-words",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "return w.hasPrefix(\"-\") ? \"\\(s) is not allowed with --xray\" : \"unexpected \\(s) after --xray\"",
-   "new": "return \"ctl does not allow \\(s) with --xray\"",
+   "old": "return w.utf8.first == 0x2d ? \"\\(s) is not allowed with \\(verb)\" : \"unexpected \\(s) after \\(verb)\"",
+   "new": "return \"ctl does not allow \\(s) with \\(verb)\"",
    "expect": "killed"
   },
   {
