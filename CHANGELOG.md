@@ -57,8 +57,6 @@ tag from the now-released section and put it on the new top draft.
   (#2073)
 - Agent Sessions: each session row shows its open questions count (with dch 1.217 or newer). (#2138)
 - X-ray: the drawer opens with every session by default and uses the Agent Island's black. (#2144)
-- Agent Sessions: the count icons (subagents, shells, pull requests, questions) line up with their
-  numbers. (#2151)
 - Agent Sessions: switching sessions is faster. (#2131)
 
 ## v2.181.0
