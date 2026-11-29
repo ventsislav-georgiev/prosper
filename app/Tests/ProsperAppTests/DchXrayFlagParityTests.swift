@@ -471,4 +471,26 @@ final class DchXrayFlagParityTests: XCTestCase {
             XCTAssertTrue(s.stdin == nil, argv.joined(separator: " "))
         }
     }
+
+    /// #2171: dch 1.225.0 words the exclusion with all twelve flags; below it and unknown keep the old words. Red on a gate
+    /// that always returns the old text (the [1,225,0] rows) or the new one (the [1,224,0] and nil rows).
+    func testExclusionWordsFollowTheHostDch() {
+        let full = "--ref, --search, --tasks, --memory, --questions, --follow, --chapter, --clear, --prompts, --refs, --schedules and --since exclude each other"
+        XCTAssertEqual(DchCtl.xrayExclusionMinDch, [1, 225, 0])
+        let pairs: [[String]] = [["--search", "ab", "--ref", "x"], ["--prompts", "--questions"]]
+        for p in pairs {
+            let argv = ["--xray", "api", "--json"] + p
+            for v in [[1, 225, 0], [1, 225, 1], [2, 0, 0]] {
+                XCTAssertEqual(DchCtl.refusal(argv, create: true, xrayDch: v), full, "\(v) \(p)")
+            }
+            let old: [[Int]?] = p.first == "--prompts" ? [[1, 224, 0], [1, 224, 99]] : [[1, 224, 0], [1, 224, 99], nil]   // nil lists no --prompts
+            for v in old {
+                XCTAssertEqual(DchCtl.refusal(argv, create: true, xrayDch: v), exclusion, "\(String(describing: v)) \(p)")
+            }
+        }
+    }
+
+    func testExclusionPairWithPromptsIsUnlistedForAnUnknownDch() {
+        XCTAssertEqual(DchCtl.refusal(["--xray", "api", "--json", "--prompts", "--questions"], create: true, xrayDch: nil), "--prompts is not allowed with --xray")
+    }
 }
