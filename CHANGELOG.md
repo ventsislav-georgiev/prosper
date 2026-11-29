@@ -70,6 +70,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: the bottom pane lists the session's running subagents, shells and pull requests. (#2146)
 - Agent Sessions: drop a session on a sidebar group to move it there. (#2149)
 - iPhone: a session's pull request count stays right past 50 open pull requests. (#2162)
+- Agent Sessions: New shell answers at once: the pane shows the loading hand while the shell starts
+  and the terminal fades in as soon as it draws. (#2142)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

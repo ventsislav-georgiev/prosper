@@ -2797,6 +2797,72 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(c.store?.actions[AgentSessionKey(dir: "/d", name: "")], text)
     }
 
+    /// #2142: dch's answer to a spawn lists at once (one forced tick), so the window lands the new row without waiting
+    /// for the next 1 s tick past the gate's 2 s floor; a failed spawn lists nothing. The poll timer here ticks once at
+    /// launch and then not for an hour, so only the answer's own list can show the row. Old line that makes it red: no
+    /// `self?.refreshList(force: true)` in spawn's answer (the row never lists within settle's 5 s).
+    @MainActor
+    func testSpawnAnswerListsTheNewSessionAtOnce() throws {
+        let f = FakeProc(), reads = Reads(), dir = tempDir(), lists = ListCount()
+        reads.records = [record("x", dir: dir.path)]
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("a.sock").path, contents: nil)
+        let c = controller(f, reads, dirs: [dir.path])
+        c.store = nil
+        c.center = NotificationCenter()
+        c.touchFonts = {}
+        let g = notched
+        c.currentGeometry = { g }
+        c.pollEvery = 3600
+        let path = dir.path
+        c.makePoller = { Self.countingPoller(path, lists) }
+        addTeardownBlock { @MainActor in c.extLive = false; c.reload() }
+        c.extLive = true
+        c.reload()
+        c.setExpanded(true)
+        settle(c) { c.store?.sessions.isEmpty == false && c.store?.controlDch != nil }
+        XCTAssertEqual(c.store?.sessions.map(\.name), ["a"])
+        let before = lists.n
+        // dch made the socket by the time it answers
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("sh.sock").path, contents: nil)
+        let got = Spawned()
+        XCTAssertNotNil(c.spawn(in: "/src", command: ["/bin/zsh", "-l"], name: "sh") { got.keys.append($0); got.texts.append($1) })
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        f.release.signal()
+        settle(c) { c.store?.sessions.count == 2 }
+        XCTAssertEqual(got.keys, [AgentSessionKey(dir: path, name: "sh")])
+        XCTAssertEqual(c.store?.sessions.map(\.name).sorted(), ["a", "sh"], "listed on the answer, not the next tick")
+        XCTAssertEqual(lists.n - before, 1, "one list for the answer")
+        // A failed spawn: no list.
+        f.status = 1
+        f.output = Fixture.spawnNotExecutable
+        XCTAssertNotNil(c.spawn(in: "/src", command: ["/tmp/p/nonexistent-prog"], name: "s4") { got.keys.append($0); got.texts.append($1) })
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        f.release.signal()
+        settle(c) { got.keys.count == 2 }
+        settle(c)
+        XCTAssertEqual(lists.n - before, 1, "a failure lists nothing")
+    }
+
+    /// One idle session per `.sock` file, counting the lists. Nonisolated: the poll queue calls it.
+    private final class ListCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _n = 0
+        var n: Int { lock.withLock { _n } }
+        func add() { lock.withLock { _n += 1 } }
+    }
+
+    nonisolated private static func countingPoller(_ dir: String, _ lists: ListCount) -> AgentIslandPoller {
+        AgentIslandPoller(dirs: { [dir] }, list: { dirs, _ in
+            lists.add()
+            return dirs.flatMap { d in
+                ((try? FileManager.default.contentsOfDirectory(atPath: d)) ?? []).filter { $0.hasSuffix(".sock") }.map {
+                    AgentSession(key: AgentSessionKey(dir: d, name: String($0.dropLast(5))), alias: "", activity: 0,
+                                 state: .idle, agents: 0)
+                }
+            }
+        })
+    }
+
     /// #847: a refused gate: nil, nothing runs.
     @MainActor
     func testAgentNewSessionSpawnRefusedGateRunsNothing() throws {

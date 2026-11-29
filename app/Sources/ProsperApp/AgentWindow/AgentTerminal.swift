@@ -226,7 +226,15 @@ final class AgentTerminalController: ObservableObject {
     @Published private(set) var screen: AgentTerminalScreen?
     /// False from an attach until its first bytes are fed (or `revealAfter`): the pane shows only
     /// the background meanwhile, never a half-drawn frame.
-    @Published private(set) var revealed = false
+    @Published private(set) var revealed = false {
+        // #2142: a quick shell's loader goes at its first drawn bytes, and the terminal fades in under it
+        didSet { if revealed, !oldValue, loading != nil { loading = nil; fadeIn() } }
+    }
+    /// #2142: the quick shell this pane's New shell started: the loader shows over the cover until it reveals.
+    @Published var loading: AgentSessionKey?
+    /// #2142: fades run (one per loader reveal); Reduce Motion is the workspace's, a seam for rows.
+    private(set) var fadeIns = 0
+    var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// "Reattached", for a moment.
     @Published private(set) var notice: String?
     /// The find bar (⌘F).
@@ -289,6 +297,9 @@ final class AgentTerminalController: ObservableObject {
 
     static let resizeDebounce: TimeInterval = 0.15
     static let revealAfter: TimeInterval = 0.3
+    /// #2142: under the loader the reveal waits for the first bytes (a shell prompts at once); this caps a quiet one.
+    static let loadingRevealAfter: TimeInterval = 2
+    nonisolated static let fadeFor: CFTimeInterval = 0.15
     /// The longest the client waits for the screen to report the view's grid; then it starts anyway.
     static let screenWait: TimeInterval = 0.5
     static let noticeFor: TimeInterval = 2
@@ -422,6 +433,25 @@ final class AgentTerminalController: ObservableObject {
         if let back { return restore(back) }
         Self.dropKept(key, except: self)   // #1477: one client per session: another pane's kept one goes first
         begin()
+    }
+
+    /// #2142: the terminal fades in from 0 over `fadeFor` (Reduce Motion: shown at once).
+    private func fadeIn() {
+        fadeIns += 1
+        guard let layer = view?.layer else { return }
+        Self.fade(layer, reduceMotion: reduceMotion())
+    }
+
+    nonisolated static let fadeKey = "reveal"
+    nonisolated static func fade(_ layer: CALayer, reduceMotion: Bool) {
+        layer.removeAnimation(forKey: fadeKey)
+        layer.opacity = 1
+        guard !reduceMotion else { return }
+        let a = CABasicAnimation(keyPath: "opacity")
+        a.fromValue = 0; a.toValue = 1
+        a.duration = fadeFor
+        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(a, forKey: fadeKey)
     }
 
     /// #2058: the New session form's Start, before dch answers: a fresh screen shown at once (a new session has no stale
@@ -671,8 +701,11 @@ final class AgentTerminalController: ObservableObject {
             })
         screen = makeScreen(events)
         phase = .attaching
+        if loading != key { loading = nil }   // #2142: the loader is its own shell's only
         revealed = false
-        after(Self.revealAfter) { [weak self] in if self?.generation == gen { self?.revealed = true } }
+        after(loading == nil ? Self.revealAfter : Self.loadingRevealAfter) { [weak self] in
+            if self?.generation == gen { self?.revealed = true }
+        }
         // A report that never comes, or never matches (rounding, a grid that kept moving), must not
         // leave the pane on "attaching".
         after(Self.screenWait) { [weak self] in
@@ -1761,7 +1794,15 @@ struct AgentTerminalPane: View {
     var body: some View {
         AgentTerminalRepresentable(controller: controller, screen: controller.screen)
             .background(Neon.bgBottom)
-            .overlay { if !controller.revealed || controller.screen == nil { Neon.bgBottom.allowsHitTesting(false) } }
+            .overlay {
+                if !controller.revealed || controller.screen == nil {
+                    ZStack {   // #2142: a quick shell's loader over the cover until its first bytes
+                        Neon.bgBottom
+                        if controller.loading != nil { ProsperTraceLoader().frame(width: sz(56), height: sz(56)) }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
             .overlay { card }
             .overlay(alignment: .topTrailing) {
                 VStack(alignment: .trailing, spacing: sz(6)) {

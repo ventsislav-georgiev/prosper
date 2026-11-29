@@ -202,7 +202,7 @@ extension AgentWindowD1Tests {
                 ("remoteRow", { $0.remoteRow = row }), ("history", { $0.history = row }), ("menu", { $0.menu.append(.divider) }),
                 ("keyPanes", { $0.keyPanes = 99 }), ("drag", { $0.drag = "elsewhere" }), ("kept", { $0.kept = other }),
                 ("connect", { $0.connect.toggle() }), ("xray", { $0.xray = target }), ("many", { $0.many.toggle() }),
-                ("gate", { $0.gate = .refused("no") }),
+                ("gate", { $0.gate = .refused("no") }), ("loading", { $0.loading.toggle() }),   // #2142
             ]
             for (name, change) in unfChanges {
                 var x = u

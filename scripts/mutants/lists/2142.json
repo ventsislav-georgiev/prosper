@@ -1,0 +1,132 @@
+{
+ "entry": "2142",
+ "filter": "AgentWindowD1Tests/testNewShell|AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade|AgentIslandControlsTests/testSpawnAnswerListsTheNewSessionAtOnce",
+ "mutants": [
+  {
+   "name": "click-sets-no-loader",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if newSession == nil { shellLoading = (layout.focused, key) }   // #2142: the click's own turn\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "AgentWindowD1Tests/testNewShell",
+   "note": "testNewShellPressHidesThePillsAndShowsTheLoaderInTheSameTurn: no loader, the pills stay"
+  },
+  {
+   "name": "card-no-loader-branch",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if model.shellLoading?.pane == pane {\n            ProsperTraceLoader()",
+   "new": "        if false {\n            ProsperTraceLoader()",
+   "expect": "killed",
+   "filter": "AgentWindowD1Tests/testNewShell",
+   "note": "testNewShellPressHidesThePillsAndShowsTheLoaderInTheSameTurn: the card, not the loader"
+  },
+  {
+   "name": "failure-keeps-loader",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            shellLoading = nil   // #2142: the pills again, the line below says why\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "AgentWindowD1Tests/testNewShell",
+   "note": "testNewShellRefusedOrFailedSpawnBringsThePillsBackWithTheLine: the loader stays over the pills"
+  },
+  {
+   "name": "pending-nil-keeps-loader",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            if pendingSpawn == nil { shellLoading = nil }   // #2142: landed, expired or dropped: the card's loader goes\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "AgentWindowD1Tests/testNewShell",
+   "note": "testNewShellAnswerLandsTheRowAndHandsTheLoaderToItsTerminal: shellLoading stays after the land"
+  },
+  {
+   "name": "land-no-handoff",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if shellLoading?.key == p.key { terminal.loading = p.key }   // #2142: the loader stays until its first bytes\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "AgentWindowD1Tests/testNewShell",
+   "note": "testNewShellAnswerLandsTheRowAndHandsTheLoaderToItsTerminal: terminal.loading nil"
+  },
+  {
+   "name": "loader-reveals-at-300ms",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        after(loading == nil ? Self.revealAfter : Self.loadingRevealAfter) {",
+   "new": "        after(Self.revealAfter) {",
+   "expect": "killed",
+   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
+   "note": "testLoaderStaysUntilTheFirstBytesThenTheTerminalFadesIn: revealed at 0.31 s"
+  },
+  {
+   "name": "begin-keeps-other-loader",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        if loading != key { loading = nil }   // #2142: the loader is its own shell's only\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
+   "note": "testLoaderRevealsAQuietShellAtTheCapAndIsDroppedForAnotherSession: another key's loader kept"
+  },
+  {
+   "name": "reveal-no-fade",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        didSet { if revealed, !oldValue, loading != nil { loading = nil; fadeIn() } }",
+   "new": "        didSet {}",
+   "expect": "killed",
+   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
+   "note": "testLoaderStaysUntilTheFirstBytesThenTheTerminalFadesIn: loading stays, fadeIns 0"
+  },
+  {
+   "name": "fade-every-chunk",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        didSet { if revealed, !oldValue, loading != nil { loading = nil; fadeIn() } }",
+   "new": "        didSet { if revealed { loading = nil; fadeIn() } }",
+   "expect": "killed",
+   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
+   "note": "testLoaderStaysUntilTheFirstBytesThenTheTerminalFadesIn: fadeIns 2 after the second chunk; testLoaderRevealsAQuiet...: rig2 fadeIns 1"
+  },
+  {
+   "name": "fade-under-reduce-motion",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        guard !reduceMotion else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
+   "note": "testRevealFadeIsAnOpacityRampOrNoneUnderReduceMotion: an animation under Reduce Motion"
+  },
+  {
+   "name": "fade-no-model-alpha",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        layer.opacity = 1\n        guard !reduceMotion",
+   "new": "        guard !reduceMotion",
+   "expect": "killed",
+   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
+   "note": "testRevealFadeIsAnOpacityRampOrNoneUnderReduceMotion: still.opacity stays 0"
+  },
+  {
+   "name": "spawn-no-forced-list",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "            if failed == nil { self?.refreshList(force: true) }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "AgentIslandControlsTests/testSpawnAnswerListsTheNewSessionAtOnce",
+   "note": "testSpawnAnswerListsTheNewSessionAtOnce: sh never lists within settle's 5 s (the timer is 3600 s)"
+  },
+  {
+   "name": "spawn-lists-on-failure",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "            if failed == nil { self?.refreshList(force: true) }",
+   "new": "            self?.refreshList(force: true)",
+   "expect": "killed",
+   "filter": "AgentIslandControlsTests/testSpawnAnswerListsTheNewSessionAtOnce",
+   "note": "testSpawnAnswerListsTheNewSessionAtOnce: lists - before == 2 after the failed spawn"
+  },
+  {
+   "name": "unfocused-inputs-no-loading",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            loading = m.shellLoading?.pane == pane\n",
+   "new": "            loading = false\n",
+   "expect": "survives",
+   "filter": "AgentWindowD1Tests/testNewShellPressHidesThePillsAndShowsTheLoaderInTheSameTurn|AgentWindowD1Tests/testEveryPaneViewInputBreaksEquality",
+   "note": "DESCRIBED ONLY / expected survivor: the rows build the pane value from the model (no SwiftUI diff), so a stale Equatable input is not visible offscreen; testEveryPaneViewInputBreaksEquality pins the field's presence, not its source. Needs a hosted body-count row (the #2125 probe) to kill."
+  }
+ ]
+}
