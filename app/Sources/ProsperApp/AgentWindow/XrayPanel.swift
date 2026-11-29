@@ -775,7 +775,7 @@ final class XrayPanelModel: ObservableObject {
         case .tasks: tasks?.open ?? 0
         case .questions: questions?.open ?? 0   // #1974: open questions, as Tasks counts open tasks
         case .memory: memory?.count ?? 0
-        case .schedules: schedules?.pendingCount ?? 0   // #2014: pending rows
+        case .schedules: schedules?.shown(now: now()).count ?? 0   // #2014: pending rows; #2180: the rows the tab lists (a derived expired one is no count)
         }
     }
     /// "Tasks 3" (open tasks), "Memory 2" (every row); #1355: "Search" before a search, "Search 50+" past dch's cap;
