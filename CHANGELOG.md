@@ -72,7 +72,8 @@ tag from the now-released section and put it on the new top draft.
 - iPhone: a session's pull request count stays right past 50 open pull requests. (#2162)
 - Agent Sessions: New shell answers at once: the pane shows the loading hand while the shell starts
   and the terminal fades in as soon as it draws. (#2142)
-- X-ray: opening and closing the drawer in a split window is quicker. (#2124)
+- X-ray: opening and closing the drawer in a split window is quicker, and while it is still reading it no
+  longer builds an empty tab bar. (#2124)
 - Accounts: after a Codex account is added, its card goes back to its plain form. (#2164)
 - Accounts: the usage stats no longer show the per-session and subagent token table (the data is
   still recorded). (#2165)
@@ -83,8 +84,6 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: a group's ⋯ menu can rename it, change its pattern and delete it. (#2166)
 - Agent Sessions: the count icons (subagents, shells, pull requests, questions) line up with their
   numbers. (#2151)
-- The X-ray drawer opens with a little less work: while it is still reading, it no longer builds an
-  empty tab bar.
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
