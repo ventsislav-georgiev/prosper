@@ -547,8 +547,10 @@ final class AgentWindowModel: ObservableObject {
     var transcript: AgentTranscriptModel { focusedRuntime?.transcript ?? detachedTranscript }
     /// The shown panes (11.1) from frames in `paneArea`: with the split gate off, the focused pane alone (15.0).
     /// #900 B2 step 2 (7.4): zoomed, the zoomed pane (always the focused one) alone; the frames stay the tiling.
-    var shownPanes: Set<UUID> {
-        let tiled = Set(paneFrames(in: paneArea).keys)
+    var shownPanes: Set<UUID> { panesShown(in: paneArea) }
+    /// `shownPanes` for `area` (#2124: paneArea's old value, to tell a resize that changes them).
+    func panesShown(in area: CGRect) -> Set<UUID> {
+        let tiled = Set(paneFrames(in: area).keys)
         guard AgentPaneLayout.splitsEnabled, let z = layout.zoomed, tiled.contains(z) else { return tiled }
         return [z]
     }
@@ -580,8 +582,17 @@ final class AgentWindowModel: ObservableObject {
     /// The pane area's size: written by the view (AgentPaneArea, R1193-4) and by tests. `.zero`: the focused pane alone.
     /// Not @Published (the view draws from its own size); the same size again follows nothing.
     var paneArea: CGRect = .zero {
-        didSet { if paneArea != oldValue { paneAreaChanges += 1; follow(); syncTier(); syncRowFlags() } }
+        didSet {
+            guard paneArea != oldValue else { return }
+            paneAreaChanges += 1
+            // #2124: follow() reads the area only through shownPanes: a resize that shows the same panes (the docked
+            // X-ray drawer's room on a split window) follows nothing; the first measure and a too-small crossing do
+            if oldValue.isEmpty || panesShown(in: oldValue) != shownPanes { paneAreaFollows += 1; follow() }
+            syncTier(); syncRowFlags()
+        }
     }
+    /// #2124: the paneArea changes that ran follow() (tests: a docked drawer's open or close runs none).
+    private(set) var paneAreaFollows = 0
     /// #2094: the sidebar rows' selected and in-view flags (AgentSidebarRowFlags), a mirror of `selection` and
     /// `inViewRows` synced where they change: settle() (every selection write, every layout change, every store refresh)
     /// and paneArea (the too-small fallback). The model stays the source of truth.

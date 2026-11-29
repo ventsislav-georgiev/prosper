@@ -103,6 +103,43 @@ extension AgentWindowD1Tests {
 
     // MARK: Item 3 (7.2): the "in view" glyph
 
+    /// #2124: the docked X-ray drawer's room (a split window's pane area narrower, every pane still tiled) and its close
+    /// reach the model but run no follow(): the same panes are shown. The first measure and a too-small crossing, either
+    /// way, still follow (the focused pane alone shown, and back).
+    @MainActor
+    func testInViewResizeKeepingTheShownPanesFollowsNothing() throws {
+        let saved = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = saved }
+        ThemeRuntime.scale = 1.0
+        try withTreeGate(true) {
+            let m = windowModel(store([session("api", .idle), session("web", .idle), session("db", .idle)]))
+            defer { m.close() }
+            m.adopt(paneLayout([paneTarget("api"), paneTarget("web"), paneTarget("db")]))
+            XCTAssertTrue(m.paneArea == .zero, "nothing measured yet")
+            let follows = m.paneAreaFollows
+            m.paneArea = CGRect(x: 0, y: 0, width: 3000, height: 1000)
+            XCTAssertEqual(m.paneAreaFollows, follows + 1, "the first measure follows")
+            XCTAssertEqual(m.shownPanes.count, 3, "every pane tiled")
+            let changes = m.paneAreaChanges
+            m.paneArea = CGRect(x: 0, y: 0, width: 3000 - 440, height: 1000)   // the drawer docks: the room it takes
+            XCTAssertEqual(m.shownPanes.count, 3, "still every pane")
+            m.paneArea = CGRect(x: 0, y: 0, width: 3000, height: 1000)   // and closes
+            XCTAssertEqual(m.paneAreaChanges, changes + 2, "both sizes reach the model")
+            XCTAssertEqual(m.paneAreaFollows, follows + 1, "the same panes shown: no follow")
+            m.paneArea = CGRect(x: 0, y: 0, width: 400, height: 300)
+            XCTAssertEqual(m.shownPanes.count, 1, "too small: the focused pane alone")
+            XCTAssertEqual(m.paneAreaFollows, follows + 2, "a too-small crossing follows")
+            m.paneArea = CGRect(x: 0, y: 0, width: 3000, height: 1000)
+            XCTAssertEqual(m.paneAreaFollows, follows + 3, "and back")
+            // one pane: unmeasured and measured show the same pane; the first measure still follows (as before #2124)
+            let one = windowModel(store([session("api", .idle)]))
+            defer { one.close() }
+            let before = one.paneAreaFollows
+            one.paneArea = CGRect(x: 0, y: 0, width: 3000, height: 1000)
+            XCTAssertEqual(one.paneAreaFollows, before + 1, "one pane: the first measure follows")
+        }
+    }
+
     /// 7.2: every session shown in the active layout other than the focused pane's is in view; the focused pane's row
     /// has the selection and is not; a zoom or the too-small fallback (the focused pane alone shown, 7.4 / 3.4: the
     /// others are hidden) gives none; gate off: none.

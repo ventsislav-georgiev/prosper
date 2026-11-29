@@ -1,0 +1,38 @@
+{
+ "entry": "2124",
+ "filter": "AgentWindowD1Tests/testInViewResizeKeepingTheShownPanesFollowsNothing|AgentWindowD1Tests/testInViewRowsAreTheOtherShownPanesSessions|AgentWindowPaneAreaTests",
+ "mutants": [
+  {
+   "name": "follow-every-resize",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            if oldValue.isEmpty || panesShown(in: oldValue) != shownPanes { paneAreaFollows += 1; follow() }",
+   "new": "            if true { paneAreaFollows += 1; follow() }",
+   "expect": "killed",
+   "note": "testInViewResizeKeepingTheShownPanesFollowsNothing: 'the same panes shown: no follow' (the base's behaviour: every resize follows)"
+  },
+  {
+   "name": "no-first-measure-follow",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            if oldValue.isEmpty || panesShown(in: oldValue) != shownPanes { paneAreaFollows += 1; follow() }",
+   "new": "            if panesShown(in: oldValue) != shownPanes { paneAreaFollows += 1; follow() }",
+   "expect": "killed",
+   "note": "testInViewResizeKeepingTheShownPanesFollowsNothing: 'one pane: the first measure follows'"
+  },
+  {
+   "name": "no-crossing-follow",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            if oldValue.isEmpty || panesShown(in: oldValue) != shownPanes { paneAreaFollows += 1; follow() }",
+   "new": "            if oldValue.isEmpty { paneAreaFollows += 1; follow() }",
+   "expect": "killed",
+   "note": "testInViewResizeKeepingTheShownPanesFollowsNothing: 'a too-small crossing follows'"
+  },
+  {
+   "name": "compare-new-with-new",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            if oldValue.isEmpty || panesShown(in: oldValue) != shownPanes { paneAreaFollows += 1; follow() }",
+   "new": "            if oldValue.isEmpty || panesShown(in: paneArea) != shownPanes { paneAreaFollows += 1; follow() }",
+   "expect": "killed",
+   "note": "testInViewResizeKeepingTheShownPanesFollowsNothing: 'a too-small crossing follows'"
+  }
+ ]
+}
