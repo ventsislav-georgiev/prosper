@@ -146,8 +146,12 @@ final class ProsperTraceLoaderTests: XCTestCase {
         while v.litLayer.animation(forKey: ProsperTraceLoaderView.traceKey) != nil, Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
+        // CI 46247687580 drew no pulse here: restart() bails without a window, so say which precondition went
+        XCTAssertTrue(v.window === win, "the loader is still in its window")
+        XCTAssertFalse(v.isHiddenOrHasHiddenAncestor, "and shown")
         XCTAssertTrue(v.litLayer.animation(forKey: ProsperTraceLoaderView.traceKey) == nil)
         XCTAssertTrue(v.outlineLayer.animation(forKey: ProsperTraceLoaderView.pulseKey) != nil)
+        withExtendedLifetime(win) {}
     }
 
     func testAnimationStopsOffWindowOrHiddenAndIsReAddedOnReentry() {
