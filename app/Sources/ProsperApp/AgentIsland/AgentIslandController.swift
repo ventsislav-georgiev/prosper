@@ -344,7 +344,12 @@ final class AgentIslandController {
         store?.groupTabs = Preferences.agentIslandSidekickTabs
         onStoreChanged?()
         let poller = makePoller(), hidden = screen.hidden
-        queue.async { poller.hidden = hidden }
+        // #2163: dch's --ls-json --follow lines reach the same apply a tick's list does (parsed on the poll queue).
+        let stream: @Sendable ([AgentSession], [String]) -> Void = { [weak self] sessions, dirs in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.apply(sessions, dirs: dirs) } }
+        }
+        let q = queue
+        q.async { poller.hidden = hidden; poller.stream = (q, stream) }
         self.poller = poller
         let t = Self.makePollTimer(poller, queue: queue, every: pollEvery, onTick: seedTick()) { [weak self] sessions, dirs in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.apply(sessions, dirs: dirs) } }
@@ -2661,6 +2666,7 @@ final class AgentIslandController {
         screenObserver = nil
         for (o, c) in sleepObservers { c.removeObserver(o) }
         sleepObservers = []
+        if let poller { queue.async { poller.stopFollows() } }   // #2163: each follow child by its own pid
         poller = nil
         deferred = nil
         screen = ScreenGate()

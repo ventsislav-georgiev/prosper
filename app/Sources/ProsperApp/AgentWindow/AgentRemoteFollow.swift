@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // #1555: `dch --ls-json --remote --follow` (dch >= 1.62.0, README "Following the list" at v1.99.0): the whole remote
 // list once, then again as one complete line per change, until SIGTERM or the reader closes the pipe. A pipe reader,
@@ -53,27 +54,47 @@ final class AgentRemoteFollowChild: AgentRemoteFollowHandle, @unchecked Sendable
     static func start(path: String, args: [String], env: [String: String],
                       onData: @escaping @MainActor @Sendable (Data) -> Void,
                       onExit: @escaping @MainActor @Sendable (Int32) -> Void) -> AgentRemoteFollowChild? {
+        start(path: path, args: args, env: env, queue: .main,
+              onData: { c in MainActor.assumeIsolated { onData(c) } }, onExit: { s in MainActor.assumeIsolated { onExit(s) } })
+    }
+
+    /// #2163: the same, with each chunk and the exit on `queue` (serial: in order), so the reader parses off main.
+    static func start(path: String, args: [String], env: [String: String], queue: DispatchQueue,
+                      onData: @escaping @Sendable (Data) -> Void,
+                      onExit: @escaping @Sendable (Int32) -> Void) -> AgentRemoteFollowChild? {
         let child = AgentRemoteFollowChild(), p = child.process, pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
         p.environment = env
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { _ in child.lock.withLock { child.reaped = true } }
-        do { try p.run() } catch { return nil }
+        p.terminationHandler = { _ in
+            child.lock.withLock { child.reaped = true }
+            running.withLock { $0[ObjectIdentifier(child)] = nil }
+        }
+        running.withLock { $0[ObjectIdentifier(child)] = child }   // before run: the termination handler removes it
+        do { try p.run() } catch { running.withLock { $0[ObjectIdentifier(child)] = nil }; return nil }
         child.lock.withLock { child.pid = p.processIdentifier }
         let read = pipe.fileHandleForReading
         DispatchQueue.global(qos: .utility).async {
             while case let chunk = read.availableData, !chunk.isEmpty {
-                DispatchQueue.main.async { MainActor.assumeIsolated { onData(chunk) } }
+                queue.async { onData(chunk) }
             }
             // stdout closed: the child is exiting (shortcut: a grandchild holding the pipe would delay this; dch's
             // own children are captured, upgrade if one ever inherits stdout).
             child.process.waitUntilExit()
             let status = child.process.terminationStatus
-            DispatchQueue.main.async { MainActor.assumeIsolated { onExit(status) } }
+            queue.async { onExit(status) }
         }
         return child
+    }
+
+    /// #2163: the children not yet reaped, so quit stops each by its own pid.
+    private static let running = OSAllocatedUnfairLock<[ObjectIdentifier: AgentRemoteFollowChild]>(initialState: [:])
+
+    /// #2163: quit (applicationWillTerminate): every live follow child gets its SIGTERM.
+    static func stopAll() {
+        for child in running.withLock({ Array($0.values) }) { child.stop() }
     }
 
     /// SIGTERM to the recorded pid, once, and only while it was not reaped (a reaped pid may be reused).

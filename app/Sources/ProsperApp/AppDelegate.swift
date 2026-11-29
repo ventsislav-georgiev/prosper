@@ -1242,6 +1242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentPoolRuntime.shared?.quit()
         // codex app-server and the command it runs: SIGTERM, SIGKILL after 1 s, inline (#361).
         CodexHarness.killLiveGroupsBlocking(grace: 1)
+        // #2163: the island's and the window's `dch --ls-json --follow` children, each by its own pid.
+        AgentRemoteFollowChild.stopAll()
         // Release every extension's native resources (power assertions, pmset lid
         // override) so a "disable sleep" can never outlive the app.
         for record in extensions.records {

@@ -842,15 +842,34 @@ enum AgentIsland {
             let env = listEnv(dir: dir)
             let json = run(["--ls-json"], env) ?? Data()
             var rows = DchCommand.parseListJSON(json)
-            let mapping = AgentTranscriptMapping.parse(json)   // #797: the same bytes, no second fork
-            let foreground = AgentTranscriptMapping.foregrounds(json)   // #1291: also for a row with no transcript
-            let ptys = AgentTranscriptMapping.ptySizes(json)   // #896: the Fit here chip
             if rows.isEmpty {
                 guard let tsv = run(["-lj"], env) else {
                     return previous.filter { $0.key.dir == dir }.map { var s = $0; s.fresh = false; return s }
                 }
                 rows = DchCommand.parseListTSV(String(decoding: tsv, as: UTF8.self))
             }
+            return sessions(rows, json: json, dir: dir, before: before, modelIO: modelIO)
+        }
+    }
+
+    /// #2163: one `dch --ls-json --follow` line of `dir` (a whole `--ls-json` array, the same bytes), mapped as `list`
+    /// maps a poll's answer. nil when the line is no JSON array (a cut or bad line: the caller keeps its rows); no `-lj`
+    /// fallback, the stream is `--ls-json` only.
+    static func followed(_ line: Data, dir: String, keeping previous: [AgentSession],
+                         modelIO: AgentModelEffort.IO = .live) -> [AgentSession]? {
+        let rows = DchCommand.parseListJSON(line)
+        // Only an empty parse is checked again (no rows, or not an array): a full list is parsed once, as a poll's is.
+        if rows.isEmpty, !((try? JSONSerialization.jsonObject(with: line)) is [Any]) { return nil }
+        let before = Dictionary(previous.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        return sessions(rows, json: line, dir: dir, before: before, modelIO: modelIO)
+    }
+
+    /// One dir's rows as sessions; `json` is the `--ls-json` bytes they came from (empty or bad after a `-lj` fallback).
+    private static func sessions(_ rows: [DchListRow], json: Data, dir: String, before: [AgentSessionKey: AgentSession],
+                                 modelIO: AgentModelEffort.IO) -> [AgentSession] {
+            let mapping = AgentTranscriptMapping.parse(json)   // #797: the same bytes, no second fork
+            let foreground = AgentTranscriptMapping.foregrounds(json)   // #1291: also for a row with no transcript
+            let ptys = AgentTranscriptMapping.ptySizes(json)   // #896: the Fit here chip
             return rows.map { row -> AgentSession in
                 // #1109 R9: a Text Viewer editor session shows an untrusted file's bytes: never Needs input (idle on the
                 // island and to the phone) and never a Claude Code (#935's auto-allow test reads claudeSessionID).
@@ -869,7 +888,6 @@ enum AgentIsland {
                 return AgentModelEffort.carry(AgentModelEffort.resolve(s, previous: before[s.key], io: modelIO),
                                               previous: before[s.key])
             }
-        }
     }
 
     // MARK: - Copy fallback
@@ -1169,12 +1187,62 @@ final class AgentIslandPoller: @unchecked Sendable {
     /// QA #606 INFO-6: the dirs the last tick read; poll queue only.
     private(set) var listedDirs: [String] = []
 
+    // MARK: #2163 the follow stream
+
+    /// Starts `dch --ls-json --follow` for one dir; chunks and then the exit status arrive on `queue`, in order. nil: it
+    /// did not start (retried after the backoff, the poll covers the dir). None under XCTest: tests pass a fake.
+    typealias FollowStart = (_ dir: String, _ queue: DispatchQueue, _ onData: @escaping @Sendable (Data) -> Void,
+                             _ onExit: @escaping @Sendable (Int32) -> Void) -> AgentRemoteFollowHandle?
+    static let followArgs = ["--ls-json", "--follow"]
+    /// The restart delay after an exit: 1 s, doubling to 30 s; a child that lived `followSettled` starts it over.
+    static let followFirstDelay: TimeInterval = 1, followMaxDelay: TimeInterval = 30, followSettled: TimeInterval = 30
+    /// The controller's poll queue and its publish sink (the same one a tick's list goes to); nil: poll only.
+    var stream: (queue: DispatchQueue, publish: @Sendable ([AgentSession], [String]) -> Void)?
+    private let followStart: FollowStart
+    /// Which dch binary the children run (path and mtime): a change stops them and starts them again with it.
+    private let followBinary: () -> String
+    private let parseLine: (_ line: Data, _ dir: String, _ previous: [AgentSession]) -> [AgentSession]?
+    private struct Follow {
+        var handle: AgentRemoteFollowHandle?
+        var gen = 0
+        var lines = AgentRemoteFollowLines()
+        var binary = ""
+        var startedAt: TimeInterval = 0
+        var retryAt: TimeInterval = 0
+        var delay = AgentIslandPoller.followFirstDelay
+        /// Exit 2 (dch's bad usage: a dch without --follow): polled until the binary changes.
+        var unsupported = false
+    }
+    private var follows: [String: Follow] = [:]
+    private var followGen = 0
+    /// The dirs whose live child gave a whole list: the poll skips them (a forced tick still lists them).
+    private var streamed: Set<String> = []
+    /// After stopFollows (island off): nothing starts again.
+    private var followsStopped = false
+    /// Work counters (tests and the perf rows): children started, stream lines split out, lines parsed, polls (list calls).
+    private(set) var followStarts = 0, streamLines = 0, streamParses = 0, polls = 0
+
     init(now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
          dirs: @escaping () -> [String] = AgentIsland.liveSocketDirs,
-         list: @escaping ([String], [AgentSession]) -> [AgentSession] = { AgentIsland.list(dirs: $0, keeping: $1) }) {
+         list: @escaping ([String], [AgentSession]) -> [AgentSession] = { AgentIsland.list(dirs: $0, keeping: $1) },
+         followStart: @escaping FollowStart = { dir, queue, onData, onExit in
+             NSClassFromString("XCTestCase") != nil ? nil
+                 : AgentRemoteFollowChild.start(path: DchCommand.dchPath, args: AgentIslandPoller.followArgs,
+                                                env: AgentIsland.listEnv(dir: dir), queue: queue, onData: onData, onExit: onExit)
+         },
+         followBinary: @escaping () -> String = {
+             let p = DchCommand.dchPath
+             return "\(p) \(AgentDirScanner.mtime(p) ?? 0)"
+         },
+         parseLine: @escaping (Data, String, [AgentSession]) -> [AgentSession]? = {
+             AgentIsland.followed($0, dir: $1, keeping: $2)
+         }) {
         self.now = now
         self.dirs = dirs
         self.list = list
+        self.followStart = followStart
+        self.followBinary = followBinary
+        self.parseLine = parseLine
     }
 
     /// The sorted sessions when they differ from the last tick's, else nil.
@@ -1185,15 +1253,29 @@ final class AgentIslandPoller: @unchecked Sendable {
         listedDirs = dirs
         let snap = scanner.scan(dirs)
         let t = now()
+        let live = Set(snap.keys.map(\.dir))
+        syncFollows(dirs, live: live, now: t)
         if snap.isEmpty {
             // Nothing to list: no fork, and the next session to appear fetches at once.
             fetched = []
             gate = AgentPollGate()
-        } else if force || gate.shouldFetch(snap, now: t, hidden: hidden) {
-            let live = Set(snap.keys.map(\.dir))
-            fetched = list(dirs.filter(live.contains), fetched)
-            gate.didFetch(snap, sessions: fetched, now: t)
+        } else {
+            // #2163: a dir its live stream lists is not polled; a forced tick (a user's action, a spawn answer) still
+            // lists it once, so a new row does not wait for the stream's 2 s tick.
+            let polled = dirs.filter { live.contains($0) && (force || !streamed.contains($0)) }
+            let gated = snap.filter { polled.contains($0.key.dir) }
+            if !polled.isEmpty, force || gate.shouldFetch(gated, now: t, hidden: hidden) {
+                polls += 1
+                // The streamed dirs' rows stay; with no stream this is the whole list, as before.
+                fetched = list(polled, fetched) + fetched.filter { streamed.contains($0.key.dir) && !polled.contains($0.key.dir) }
+                gate.didFetch(gated, sessions: fetched, now: t)
+            }
         }
+        return publish(snap, force: force)
+    }
+
+    /// The published list from `fetched`: nil when it is unchanged (unless forced).
+    private func publish(_ snap: AgentDirSnapshot, force: Bool = false) -> [AgentSession]? {
         // A session whose socket is gone drops at once; ages come from the stat.
         let current = AgentIsland.sorted(fetched.compactMap { s in
             guard let stamp = snap[s.key] else { return nil }
@@ -1204,6 +1286,77 @@ final class AgentIslandPoller: @unchecked Sendable {
         guard force || current != published else { return nil }
         published = current
         return current
+    }
+
+    /// #2163: one child per live listed dir while shown; a dir no longer listed, or a new dch binary, stops its child
+    /// by its pid (a new binary starts again at once). Hidden (display asleep, locked): none, the poll's long backstop
+    /// lists instead of dch's 2 s tick.
+    private func syncFollows(_ dirs: [String], live: Set<String>, now t: TimeInterval) {
+        guard let stream, !followsStopped else { return }
+        let binary = followBinary()
+        for (dir, f) in follows where hidden || !dirs.contains(dir) || f.binary != binary { endFollow(dir) }
+        guard !hidden else { return }
+        for dir in dirs where live.contains(dir) {
+            var f = follows[dir] ?? Follow()
+            guard f.handle == nil, !f.unsupported, t >= f.retryAt else { continue }
+            followGen += 1
+            let gen = followGen
+            f.gen = gen
+            f.lines = AgentRemoteFollowLines()
+            f.binary = binary
+            f.startedAt = t
+            follows[dir] = f
+            followStarts += 1
+            let handle = followStart(dir, stream.queue, { [weak self] in self?.followData($0, dir: dir, gen: gen) },
+                                     { [weak self] in self?.followExited($0, dir: dir, gen: gen) })
+            guard let handle else { followExited(-1, dir: dir, gen: gen); continue }   // did not start: as an exit
+            follows[dir]?.handle = handle
+        }
+    }
+
+    private func endFollow(_ dir: String) {
+        follows[dir]?.handle?.stop()
+        follows[dir] = nil
+        if streamed.remove(dir) != nil { gate = AgentPollGate() }   // the poll lists it on the next tick
+    }
+
+    /// Each whole line is the dir's whole list: only the newest good line of a chunk is parsed (a burst parses once);
+    /// a cut line waits for its newline and one that never comes (the child ended) is dropped, as is a bad line.
+    private func followData(_ chunk: Data, dir: String, gen: Int) {
+        guard var f = follows[dir], f.gen == gen, let stream else { return }
+        let lines = f.lines.append(chunk)
+        follows[dir] = f
+        streamLines += lines.count
+        for line in lines.reversed() {
+            streamParses += 1
+            guard let rows = parseLine(line, dir, fetched.filter { $0.key.dir == dir }) else { continue }
+            streamed.insert(dir)
+            fetched = fetched.filter { $0.key.dir != dir } + rows
+            // A fresh scan: a socket that came or went since the tick shows in this publish.
+            if let current = publish(scanner.scan(listedDirs)) { stream.publish(current, listedDirs) }
+            return
+        }
+    }
+
+    /// The child ended (or never started): the poll lists the dir from the next tick, and the child starts again after
+    /// the backoff.
+    private func followExited(_ status: Int32, dir: String, gen: Int) {
+        guard var f = follows[dir], f.gen == gen else { return }
+        f.handle = nil
+        f.lines = AgentRemoteFollowLines()   // a line the exit cut short is dropped, never completed by a late chunk
+        if streamed.remove(dir) != nil { gate = AgentPollGate() }
+        let t = now()
+        if status == 2 { f.unsupported = true }
+        if t - f.startedAt >= Self.followSettled { f.delay = Self.followFirstDelay }
+        f.retryAt = t + f.delay
+        f.delay = min(f.delay * 2, Self.followMaxDelay)
+        follows[dir] = f
+    }
+
+    /// Island off or rebuilt: every child stopped by its own pid; late chunks and exits are dropped.
+    func stopFollows() {
+        followsStopped = true
+        for dir in Array(follows.keys) { endFollow(dir) }
     }
 }
 

@@ -76,6 +76,8 @@ tag from the now-released section and put it on the new top draft.
 - Accounts: after a Codex account is added, its card goes back to its plain form. (#2164)
 - Accounts: the usage stats no longer show the per-session and subagent token table (the data is
   still recorded). (#2165)
+- Agent Sessions: the session list follows dch's live list instead of asking every second, so dch
+  does less work while agents run. (#2163)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
