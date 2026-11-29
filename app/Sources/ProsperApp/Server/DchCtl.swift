@@ -218,7 +218,8 @@ enum DchCtl {
         case .history:
             return rest == ["--json"] ? nil : "--history takes only --json"
         case .bare:
-            return rest.first.map { unlisted($0, verb) }   // #2176: no name, no flag, no tail
+            // #2176: no name, no flag, no tail; dch serve 1.227.0 (#778) words the two refusals so
+            return rest.first.map { isFlag($0) ? "\(shown($0)) is not allowed with \(verb)" : "unexpected \(shown($0)) after \(verb)" }
         case .names(let all):
             var named = false, everything = false
             for w in rest {

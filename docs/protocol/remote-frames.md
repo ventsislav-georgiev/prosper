@@ -587,7 +587,7 @@ appear in any order after the name.
 | `--spawn` | `<name> [--] [cmd...]`, and `"cwd"` | create gate |
 | `--revive` | `<name> [--as <new>] [--no-message] --json` | create gate; never `--all` |
 | `--history` | `--json` | no name |
-| `--ls-json` | nothing | Prosper only (#2176): the phone's Agents and Shells tabs; no name, no flag. `dch serve` does not list it yet (asked) |
+| `--ls-json` | nothing | the phone's Agents and Shells tabs; no name, no flag. `dch serve` has it from 1.227.0 (#778); the Mac allows it for older serve too (#2176). Refusals: `unexpected <word> after --ls-json`, `<flag> is not allowed with --ls-json` |
 | `--pin`, `--unpin` | `<name>... --json` | |
 | `--forget` | `<name>... --json` or `--all --json` | never both, never `-f` |
 | `--stop` | `<name>... --json` | no `--all` |
@@ -600,7 +600,7 @@ appear in any order after the name.
 | `--xray` | `<name> --search <text> --json`, `<name> --tasks --json`, `<name> --memory --json` | `--follow` may take `--tasks` and `--memory` |
 
 The rules behind it:
-- `argv` has 2 to 1024 elements (dch's `CTL_ARGV_MAX`), every one a string; `["--ls-json"]` alone is the one argv of 1 element (Prosper only, #2176).
+- `argv` has 2 to 1024 elements (dch's `CTL_ARGV_MAX`), every one a string; `["--ls-json"]` alone is the one argv of 1 element (dch serve from 1.227.0, #778; the Mac allows it for older serve too, #2176).
 - Every name (each `<name>`, and `--as`'s `<new>`) passes dch serve's `name_ok`: non-empty, at
   most 255 bytes, no leading `-`, no `/`, no control character (C0, DEL, C1, U+202A-U+202E,
   U+2066-U+2069, and since dch 1.55.0 U+200E, U+200F, U+061C, U+2028, U+2029: v1.57.0 rframe.c:70-81),
