@@ -167,6 +167,53 @@ final class AgentSwitchDiagTests: XCTestCase {
         }
     }
 
+    /// #2131 r1: each switch in a loop of `seconds` wall time for an outside sampler (/usr/bin/sample on this xctest pid):
+    /// the op, the layout, the display with its flush and a zero-length run loop pass, back to back, no settle (so the
+    /// samples hold the switch, not idle). A marker line "SAMPLE-MARK start|end <name> pid <pid> wall <epoch s>" goes to
+    /// stderr and, when PROSPER_SAMPLE_MARKS names a file, is appended there too (the ticket script waits on it).
+    /// PROSPER_SAMPLE_SECONDS sets the loop's length (1...120 s, else 10): sample attaches ~10 s after it starts.
+    func sampleLoop(_ name: String, _ v: NSView, _ op: (Int) -> Void) {
+        let env = ProcessInfo.processInfo.environment
+        let seconds = Double(env["PROSPER_SAMPLE_SECONDS"] ?? "").flatMap { (1...120).contains($0) ? $0 : nil } ?? 10
+        let mark = { (what: String) in
+            let line = String(format: "SAMPLE-MARK %@ %@ pid %d wall %.3f\n", what, name, getpid(), Date().timeIntervalSince1970)
+            FileHandle.standardError.write(Data(line.utf8))
+            if let p = env["PROSPER_SAMPLE_MARKS"], let h = FileHandle(forWritingAtPath: p) {
+                h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+            }
+        }
+        perf.settle(v)
+        mark("start")
+        let end = Date().addingTimeInterval(seconds)
+        var n = 0, a = 0.0, l = 0.0, d = 0.0, t = 0.0
+        while Date() < end {
+            a += AgentPanePerfTests.ms { op(n) }
+            l += AgentPanePerfTests.ms { v.layoutSubtreeIfNeeded() }
+            d += AgentPanePerfTests.ms { v.displayIfNeeded(); CATransaction.flush() }
+            t += AgentPanePerfTests.ms { RunLoop.current.run(until: Date()); v.layoutSubtreeIfNeeded(); v.displayIfNeeded(); CATransaction.flush() }
+            n += 1
+        }
+        mark("end")
+        let k = Double(max(n, 1))
+        print(String(format: "SAMPLE-LOOP %@: %d switches, mean ms action %.3f layout %.3f display %.3f tail %.3f total %.3f",
+                     name, n, a / k, l / k, d / k, t / k, (a + l + d + t) / k))
+        XCTAssertGreaterThan(n, 0)
+    }
+
+    /// #2131 r1 (heavy only, run by the sampling ticket): the 1-pane click switch, then the 3-pane focus switch, each in a
+    /// sampleLoop. Run alone: `--filter AgentSwitchDiagTests/testSampleSwitchLoops`.
+    func testSampleSwitchLoops() throws {
+        try perf.rig(panes: 1) { m, _, v in
+            let ids = perf.ids(m)
+            sampleLoop("1pane-click", v) { i in m.select(ids[(i + 1) % ids.count]) }
+        }
+        try perf.rig(panes: 3) { m, _, v in
+            let shown = AgentPanePerfTests.names.prefix(3).map { AgentSidebar.RowID.live(perf.key($0)) }
+            sampleLoop("3pane-focus", v) { i in m.select(shown[(i + 1) % 3]) }
+            XCTAssertEqual(m.layout.panes.count, 3, "a shown session focuses its pane, no park")
+        }
+    }
+
     func testDiagnoseSwitch() throws {
         try perf.rig(panes: 1) { m, _, v in
             let ids = perf.ids(m)
