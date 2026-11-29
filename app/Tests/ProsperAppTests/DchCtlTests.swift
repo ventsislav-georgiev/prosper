@@ -264,9 +264,11 @@ final class DchCtlTests: XCTestCase {
     func testLsJsonAloneIsAllowedAndNothingAfterIt() {
         for create in [true, false] {
             XCTAssertTrue(DchCtl.refusal(["--ls-json"], create: create) == nil, "create \(create)")
-            for (argv, why) in [(["--ls-json", "x"], "ctl does not allow x with --ls-json"),
-                                (["--ls-json", "--remote"], "ctl does not allow --remote with --ls-json"),
-                                (["--ls-json", "--follow"], "ctl does not allow --follow with --ls-json")] {
+            for (argv, why) in [(["--ls-json", "x"], "unexpected x after --ls-json"),
+                                (["--ls-json", "api-qa", "y"], "unexpected api-qa after --ls-json"),
+                                (["--ls-json", "--remote"], "--remote is not allowed with --ls-json"),
+                                (["--ls-json", "--follow"], "--follow is not allowed with --ls-json"),
+                                (["--ls-json", "--json"], "--json is not allowed with --ls-json")] {
                 XCTAssertEqual(DchCtl.refusal(argv, create: create), why, "\(argv) create \(create)")
             }
         }
