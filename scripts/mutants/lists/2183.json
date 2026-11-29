@@ -1,0 +1,134 @@
+{
+ "entry": "2183",
+ "filter": "XrayHonestLoadingTests|XrayOpenFastTests",
+ "mutants": [
+  {
+   "name": "2183-follow-tasks-partial-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "mark(.tasks, false, final: t.final)",
+   "new": "mark(.tasks, false)",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is XrayHonestLoadingTests.testPartialAnswersWithNoRowsSayReading (the partial block says \"No tasks\"), testFastFirstPaintThenFullReset"
+  },
+  {
+   "name": "2183-oneshot-tasks-partial-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "mark(.tasks, failed, final: p.final)",
+   "new": "mark(.tasks, failed)",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testMissingPartialKeyIsFinalAndNoDoneLineIsNot (a cut read says \"No tasks\"), testPartialAnswersWithNoRowsSayReading (open's partial read)"
+  },
+  {
+   "name": "2183-oneshot-memory-partial-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "mark(.memory, p.status != 0, final: p.final)",
+   "new": "mark(.memory, p.status != 0)",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testKeptRowsUpdateUntilTheFirstFinalAnswer (a partial Memory read ends Updating), testPartialAnswersWithNoRowsSayReading"
+  },
+  {
+   "name": "2183-tasks-final-ignores-partial",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "var final: Bool { !partial && ",
+   "new": "var final: Bool { true && ",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testPartialBlockWithRowsIsUpdatingWithNoCount (title \"Tasks 2\"), testFastFirstPaintThenFullReset"
+  },
+  {
+   "name": "2183-missing-key-reads-partial",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "headerPartial = h.partial ?? false",
+   "new": "headerPartial = h.partial ?? true",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testMissingPartialKeyIsFinalAndNoDoneLineIsNot (\"No tasks\" for an older dch's header)"
+  },
+  {
+   "name": "2183-kept-rows-final",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "pending.formUnion([XrayTab.tasks, .questions, .memory, .prompts, .refs].filter { has($0) && !heard.contains($0) })",
+   "new": "_ = 0",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testKeptRowsUpdateUntilTheFirstFinalAnswer; XrayOpenFastTests.testASecondOpenDrawsTheKeptRowsOnItsFirstFrame"
+  },
+  {
+   "name": "2183-updating-gone-model",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "func updating(_ tab: XrayTab) -> Bool { has(tab) && pending.contains(tab) }",
+   "new": "func updating(_ tab: XrayTab) -> Bool { false }",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testPartialBlockWithRowsIsUpdatingWithNoCount, testKeptRowsUpdateUntilTheFirstFinalAnswer"
+  },
+  {
+   "name": "2183-updating-row-gone-view",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        VStack(alignment: .leading, spacing: 0) {\n            if panel.updating(t) {",
+   "new": "        VStack(alignment: .leading, spacing: 0) {\n            if false {",
+   "expect": "survives",
+   "note": "#2183: expected survivor: no row renders the drawer body (needs a window host); the model side is pinned by 2183-updating-gone-model"
+  },
+  {
+   "name": "2183-count-while-partial",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "loading(tab) || updating(tab) ? tab.rawValue",
+   "new": "loading(tab) ? tab.rawValue",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is XrayHonestLoadingTests.testPartialBlockWithRowsIsUpdatingWithNoCount (title \"Tasks 2\"), testKeptRowsUpdateUntilTheFirstFinalAnswer, testCommandSourcedCutRunStaysUpdating"
+  },
+  {
+   "name": "2183-snapshot-complete-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "mark(.prompts, s.chapters == nil, final: s.complete)",
+   "new": "mark(.prompts, s.chapters == nil)",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testFastFirstPaintThenFullReset (Prompts final on the range-cut first paint)"
+  },
+  {
+   "name": "2183-full-reset-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
+   "old": "&& !snapshotAfterFull)",
+   "new": ")",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testFastFirstPaintThenFullReset (Prompts stays Updating after the full reset)"
+  },
+  {
+   "name": "2183-command-dropped-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "!partial && !(source == \"command\" && droppedCount > 0)",
+   "new": "!partial",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testCommandSourcedCutRunStaysUpdating"
+  },
+  {
+   "name": "2183-unconditional-prompts-mark",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "mark(.prompts, s.chapters == nil, final: s.complete)",
+   "new": "mark(.prompts, false, final: s.complete)",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testMalformedFollowSnapshotSaysPromptsUnavailable (\"No prompts for this session\")"
+  },
+  {
+   "name": "2183-mark-no-send-with-rows",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if has(t) ? was.2 != after.2 : was != after {",
+   "new": "if !has(t), was != after {",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testKeptRowsUpdateUntilTheFirstFinalAnswer and testPartialBlockWithRowsIsUpdatingWithNoCount (publishes 0, expected 1)"
+  },
+  {
+   "name": "2183-island-listed-ignored",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "private(set) var listed = false",
+   "new": "private(set) var listed = true",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is XrayHonestLoadingTests.testBottomSessionListsReadBeforeTheFirstListing (\"not known here\" before the listing)"
+  },
+  {
+   "name": "2183-schedules-partial-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "final: !sc.partial)",
+   "new": "final: true)",
+   "expect": "killed",
+   "note": "#2183: the row that must fail is testPartialSchedulesBlock"
+  }
+ ]
+}

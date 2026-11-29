@@ -152,9 +152,10 @@
   {
    "name": "no-follow-corpus",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "; put(\\.corpus, s.corpus); mark(.prompts, false) }",
-   "new": "; mark(.prompts, false) }",
-   "expect": "killed"
+   "old": "; put(\\.corpus, s.corpus); mark(.prompts, s.chapters == nil, final: s.complete) }",
+   "new": "; mark(.prompts, s.chapters == nil, final: s.complete) }",
+   "expect": "killed",
+   "note": " (re-anchored past #2183)"
   },
   {
    "name": "no-range-in-line",
