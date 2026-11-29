@@ -300,6 +300,63 @@ final class AgentPanePerfTests: XCTestCase {
         XCTAssertFalse(win.isVisible)
     }
 
+    /// #2124 r3 calibration: a pane's X-ray content while its `open` entry is set (the Slot tells it, as XrayDrawer is told).
+    struct OpenHost<C: View>: View {
+        @ObservedObject var slot: XrayPanels.Slot
+        let pane: UUID
+        @ViewBuilder let content: (XrayPanelModel) -> C
+        var body: some View { if let p = XrayPanels.shared.open[pane] { content(p) } }
+    }
+
+    /// #2124 r3 calibration: the drawer's open and close hosted alone (an NSHostingView at the window row's 1600x900, no
+    /// terminal, no pane tree), and its parts alone: nothing, XrayPanelView, XrayBottomView, the drawer; placeholder (not
+    /// read) and kept rows (60 tasks on Tasks). Then 40 plain button rows with and without an empty `.help("")` (what each
+    /// unblocked XrayTaskRowView carries). Against "xray.open (1 pane, placeholder)" in testDrawerOpenAndClose.
+    func testDrawerOpenAloneCalibration() throws {
+        try requireHeavyTests()
+        let pane = UUID(), target = XrayTarget(name: "api", dir: "/tmp/dch-test"), size = CGSize(width: 1600, height: 900)
+        let w = XrayDrawerWidth.width(stored: XrayDrawerWidth.shared.points, offered: size.width)
+        let open = XrayPanels.shared.open
+        defer { XrayPanels.shared.open = open }
+        XrayPanels.shared.open = [:]
+        func row<V: View>(_ name: String, kept: Bool = false, _ content: @escaping (XrayPanelModel) -> V) {
+            let host = NSHostingView(rootView: Themed(keepsViews: true) {
+                OpenHost(slot: XrayPanels.shared.slot(pane), pane: pane, content: content).frame(width: size.width, height: size.height)
+            })
+            let win = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+            win.isReleasedWhenClosed = false
+            host.frame = CGRect(origin: .zero, size: size)
+            win.contentView = host
+            defer { XrayPanels.shared.open[pane] = nil; win.contentView = nil; win.close() }
+            settle(host)
+            var next: XrayPanelModel?
+            measure("xray.open alone: \(name)", host, before: { _ in
+                let p = XrayPanelModel(target: target, tab: .tasks)
+                p.now = { XrayPanelTasksTests.now }
+                if kept { p.apply(tasks: Self.tasks, memory: Self.memory, chapters: Self.chapters) }
+                next = p
+            }, after: { _ in XrayPanels.shared.open[pane] = nil; self.settle(host) }) { _ in XrayPanels.shared.open[pane] = next }
+            XCTAssertFalse(win.isVisible, "never shown")
+        }
+        row("nothing (harness)") { _ in Color.clear }
+        for kept in [false, true] {
+            let k = kept ? "kept rows: 60 tasks" : "placeholder"
+            row("XrayPanelView (\(k))", kept: kept) { XrayPanelView(panel: $0).frame(width: w) }
+            row("XrayBottomView (\(k))", kept: kept) { XrayBottomView(panel: $0, target: target, store: AgentIslandController.shared.store, total: size.height).frame(width: w) }
+            row("XrayDrawer (\(k))", kept: kept) { _ in XrayDrawer(pane: pane, target: target) }
+        }
+        for help in [false, true] {
+            row("40 button rows\(help ? " + .help(\"\")" : "")") { _ in
+                VStack(spacing: 0) {
+                    ForEach(0..<40, id: \.self) { i in
+                        let b = Button {} label: { Text(verbatim: "Task number \(i) with a longer title").frame(height: 22) }.buttonStyle(.plain)
+                        if help { b.help("") } else { b }
+                    }
+                }.frame(width: w)
+            }
+        }
+    }
+
     /// Op 5: an answer applied to an open drawer (the main-thread part: parse in take*, publish, layout), the big answers
     /// on Tasks and on Prompts; the parse alone for the split.
     func testDrawerApply() throws {
