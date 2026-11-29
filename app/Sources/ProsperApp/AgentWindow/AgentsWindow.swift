@@ -2864,6 +2864,14 @@ struct AgentCountGroups: View {
     /// #2138: the open questions group's VoiceOver label in the pane header.
     static let showQuestions = "Show questions"
 
+    /// #2151 (operator 2026-11-29, "these icons seem misaligned, different line height"): the robot for digits of `digits` pt, on the
+    /// digits' baseline with its ink's centre (0.517 of its side from the top, see RobotGeometry.paths) on the digits' cap-height centre,
+    /// where the SF symbols (same baseline, their cap-height ink) already sit. Scales with ThemeRuntime.scale like the glyph itself.
+    static func robot(_ digits: CGFloat) -> some View {
+        let cap = NSFont.systemFont(ofSize: digits * ThemeRuntime.scale).capHeight
+        return RobotGlyph(size: digits - 1).alignmentGuide(.firstTextBaseline) { $0.height * 0.517 + cap / 2 }
+    }
+
     var body: some View {
         if !counts.isEmpty {   // no empty slot in the caller's HStack (it would add a spacing)
             HStack(spacing: sz(6)) {
@@ -2872,9 +2880,9 @@ struct AgentCountGroups: View {
                     let _ = Self.tintProbe?(g.0, tint)
                     let digits = g.0 == .open ? open : Self.cachedDigitInk(g.0, tint: tint, selected: selected, ownCard: ownCard) ?? quiet
                     let _ = Self.digitProbe?(g.0, digits)
-                    let group = HStack(spacing: sz(2)) {
+                    let group = HStack(alignment: .firstTextBaseline, spacing: sz(2)) {   // #2151: one baseline for the digits and every glyph
                         // #1453, #1546: the sub-agents count is the drawn robot, not .agents' people symbol; the words stay the label below.
-                        if g.0 == .agents { RobotGlyph(size: size - 1) } else { Image(systemName: g.0.symbol).font(Neon.font(size - 1)) }
+                        if g.0 == .agents { Self.robot(size) } else { Image(systemName: g.0.symbol).font(Neon.font(size - 1)) }
                         Text(AgentIsland.count(g.1)).font(Neon.font(size).monospacedDigit())
                             .foregroundStyle(digits)
                     }
