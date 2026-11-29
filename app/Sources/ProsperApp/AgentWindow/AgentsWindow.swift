@@ -1420,11 +1420,13 @@ struct AgentSidebarList: View, Equatable {
         let numbers: [AgentSidebar.RowID: Int]
         let layoutRows: [AgentWindowModel.LayoutRow]?
         let groupColors: [String: String]
+        let groupEdit: AgentWindowModel.GroupEdit?   // #2166
         let store: ObjectIdentifier?
         let show: AgentIslandRowDetails
         @MainActor init(_ m: AgentWindowModel, show: AgentIslandRowDetails) {
             sections = m.sections; collapsed = m.collapsed; mini = m.sidebarMode == .mini; numbers = m.numbers
             layoutRows = mini ? nil : m.layoutRows; groupColors = m.groupColors; store = m.store.map(ObjectIdentifier.init)
+            groupEdit = m.groupEdit
             self.show = show
         }
     }
@@ -1455,7 +1457,9 @@ struct AgentSidebarList: View, Equatable {
                                                model.store.map { (store: $0, rows: rows) } },
                                            runGroup: { model.runGroup($0, name: section.title, rows: $1) },
                                            color: AgentSidebar.groupColor(section, list.groupColors),
-                                           dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints)   // #2148
+                                           dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints,   // #2148
+                                           edit: list.groupEdit.flatMap { AgentSidebar.groupFold($0.id) == section.id ? $0 : nil },
+                                           answerEdit: { model.answerGroupEdit($0, $1) })   // #2166
                         .modifier(AgentGroupDropTarget(model: model, section: target))   // #2149
                     }
                     if !folded {
@@ -1834,6 +1838,31 @@ struct AgentLayoutsSection: View {
     }
 }
 
+/// #2166: a group header's Rename… or Pattern… field: Return answers with the text (the model saves it or shows Settings'
+/// reason and keeps the field), Escape, the focus leaving and the field going away answer nil (the model ignores an
+/// answer once the edit is gone). Pattern's empty field reads as Settings' (a manual-only group). Main actor.
+struct AgentGroupEditField: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let edit: AgentWindowModel.GroupEdit
+    let answer: (AgentWindowModel.GroupEdit, String?) -> Void
+    @State private var text: String
+
+    init(edit: AgentWindowModel.GroupEdit, answer: @escaping (AgentWindowModel.GroupEdit, String?) -> Void) {
+        self.edit = edit
+        self.answer = answer
+        _text = State(initialValue: edit.text)
+    }
+
+    var body: some View {
+        let (asked, rename) = (edit, edit.kind == .rename)
+        ScaledTextField(placeholder: rename ? "Name" : "Manual only", text: $text, onSubmit: { answer(asked, text) }, fontSize: 11,
+                        weight: .medium, plain: true, focusOnAppear: true,
+                        onCancel: { answer(asked, nil) }, onEndEditing: { answer(asked, nil) })
+            .accessibilityLabel(rename ? "Name of group \(edit.name)" : "Pattern of group \(edit.name)")
+            .onDisappear { answer(asked, nil) }
+    }
+}
+
 /// #901 B3 step 4b: a Layouts row's inline name field: Return ends with the text (the model cleans it), Escape, the focus
 /// leaving and the field going away end with nil; each ends once (the model ignores a second end). Main actor.
 struct AgentLayoutNameField: View {
@@ -1957,12 +1986,48 @@ struct AgentSectionHeader: View {
     var color: Color? = nil
     /// #2148: a group's header: the window's drag hints, marked as a target while a row is dragged; nil, no mark.
     var dropHints: AgentDragHints? = nil
+    /// #2166: this group's in-place Rename…, Pattern… or Delete… (the model's groupEdit); nil, the header as before.
+    var edit: AgentWindowModel.GroupEdit? = nil
+    /// #2166: the edit's answer (AgentWindowModel.answerGroupEdit): the ask, nil to cancel, else the text.
+    var answerEdit: (AgentWindowModel.GroupEdit, String?) -> Void = { _, _ in }
     /// StableMenuProbe.bodies key.
     static let groupMenuID = "agent.sidebar.group"
     /// The right-click menu's StableMenuProbe.bodies key.
     static let groupContextMenuID = "agent.sidebar.group.context"
 
+    /// #2166: the field lies over the title and count (they only go transparent, so nothing moves); the chevron, the
+    /// "\u{22EF}", the right-click menu and the drop target stay live. A refusal or Delete's question is a line under it.
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if let edit { editLine(edit) }
+        }
+    }
+
+    private var typing: Bool { edit.map { $0.kind != .delete } ?? false }
+
+    @ViewBuilder private func editLine(_ e: AgentWindowModel.GroupEdit) -> some View {
+        if e.kind == .delete {
+            VStack(alignment: .leading, spacing: sz(6)) {
+                Text(verbatim: AgentWindowControls.deleteGroupQuestion(e.name)).font(Neon.font(11)).foregroundStyle(Neon.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: sz(8)) {
+                    AgentPillButton(title: "Cancel", icon: "xmark", tint: Neon.textSecondary) { answerEdit(e, nil) }
+                        .keyboardShortcut(.cancelAction)
+                    AgentPillButton(title: "Delete", icon: AgentMenuSymbol.remove, tint: Neon.magenta) { answerEdit(e, e.name) }
+                }
+            }
+            .padding(.horizontal, sz(8)).padding(.bottom, sz(6))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Delete group \(e.name)")
+        } else if let why = e.refused {
+            Text(verbatim: why).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, sz(8)).padding(.bottom, sz(4))
+        }
+    }
+
+    @ViewBuilder var header: some View {
         let entries = group.map { AgentWindowControls.groupMenu(store: $0.store, rows: $0.rows, name: title) } ?? []
         let rows = group?.rows ?? [], run = { (v: AgentSidebarVerb) in runGroup(v, rows) }
         Group {
@@ -1974,6 +2039,13 @@ struct AgentSectionHeader: View {
                     .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
             } else {
                 content
+            }
+        }
+        .overlay(alignment: .leading) {   // #2166: past the chevron, so a click there still folds
+            if let edit, typing {
+                AgentGroupEditField(edit: edit, answer: answerEdit)
+                    .id(edit.kind)   // Rename then Pattern: a new field with the pattern (the old one's late nil is ignored)
+                    .padding(.leading, sz(toggle == nil ? 8 : 22)).padding(.top, sz(8))
             }
         }
         // #2060: the sidebar title row's "\u{22EF}" look, always shown; a right-click opens the same items.
@@ -2010,9 +2082,12 @@ struct AgentSectionHeader: View {
             }
             // #860: Settings' section label (accent tick, caps, tracking) at the sidebar's 9.5 pt, so the
             // header keeps its height; Needs you tints tick and title in the blocked colour (was a dot).
-            NeonSectionLabel(title: title, size: 9.5,
-                             tint: title == AgentSidebar.needsYouTitle ? AgentState.blocked.color : nil, bar: color)
-            Text("\(count)").font(Neon.font(9.5, weight: .medium).monospacedDigit()).foregroundStyle(Neon.faded(Neon.textSecondary, 0.8))
+            Group {
+                NeonSectionLabel(title: title, size: 9.5,
+                                 tint: title == AgentSidebar.needsYouTitle ? AgentState.blocked.color : nil, bar: color)
+                Text("\(count)").font(Neon.font(9.5, weight: .medium).monospacedDigit()).foregroundStyle(Neon.faded(Neon.textSecondary, 0.8))
+            }
+            .opacity(typing ? 0 : 1).modifier(AgentHeaderRenameHidden(renaming: typing))   // #2166: the field lies over them
             Spacer(minLength: 0)
         }
         .padding(.horizontal, sz(8)).padding(.top, sz(12)).padding(.bottom, sz(4))

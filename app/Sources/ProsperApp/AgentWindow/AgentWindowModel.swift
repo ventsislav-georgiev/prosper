@@ -1251,6 +1251,12 @@ final class AgentWindowModel: ObservableObject {
     func runGroup(_ v: AgentSidebarVerb, name: String, rows: [AgentSession]) {
         // #2061: Colour ▸ stores the pick (nil: Automatic) as Settings saves the list; the island regroups and rewrites dch's lines.
         if case .newSessionInGroup(let g) = v { return openNewSession(group: g) }   // #2063
+        switch v {   // #2166: asked in place in the header
+        case .renameGroup: return beginGroupEdit(.rename, name: name)
+        case .groupPattern: return beginGroupEdit(.pattern, name: name)
+        case .deleteGroup: return beginGroupEdit(.delete, name: name)
+        default: break
+        }
         if case .groupColor(let hex) = v {
             var list = storedGroups()
             guard let i = list.firstIndex(where: { $0.name == name }), list[i].color != hex else { return }
@@ -1286,7 +1292,7 @@ final class AgentWindowModel: ObservableObject {
         if let t = prior as? NSTextView, t.isFieldEditor { newGroupKeys = t.delegate as? NSView } else { newGroupKeys = prior }
     }
     /// #2062: a name field is up (a session's or a layout's rename, New group…): the window's key chords stand down for it.
-    var typingName: Bool { renaming != nil || layoutRenaming != nil || newGroup != nil }
+    var typingName: Bool { renaming != nil || layoutRenaming != nil || newGroup != nil || groupEdit.map { $0.kind != .delete } == true }
     /// #2062 seams: the island's --group-set (`configFirst`: dch's config is written before it runs, for a group just
     /// added); the stored list and its save as Settings saves it (the island regroups, then writes dch's group lines).
     lazy var setGroup: (AgentSession, String?, _ configFirst: Bool) -> Void = { [weak self] s, g, first in
@@ -1311,6 +1317,53 @@ final class AgentWindowModel: ObservableObject {
             // #2062: the save's dch config write is debounced; this move writes it first, or dch has no such group yet.
             if let s = ask.session, let g = list.last { setGroup(s, g.name, true) }
         }
+    }
+
+    /// #2166: a group header's Rename…, Pattern… or Delete…, asked in place in that group's header (by its id, so a
+    /// rename elsewhere keeps it on the right header). `text`: the field's first text (the name or the pattern);
+    /// `refused`: Settings' reason for the last answer, shown under the header while the old value stays stored.
+    struct GroupEdit: Equatable {
+        enum Kind: Equatable { case rename, pattern, delete }
+        let id: String
+        let kind: Kind
+        let name: String
+        let text: String
+        var refused: String? = nil
+    }
+    @Published private(set) var groupEdit: GroupEdit?
+
+    /// #2166: opens the edit for the stored group `name` (the header's title); a name no stored group has: nothing.
+    func beginGroupEdit(_ kind: GroupEdit.Kind, name: String) {
+        guard let g = storedGroups().first(where: { $0.name == name }) else { return }
+        groupEdit = GroupEdit(id: g.id, kind: kind, name: g.name, text: kind == .pattern ? g.pattern : g.name)
+    }
+
+    /// #2166: the in-place edit's answer, once per ask: nil cancels (Escape, Cancel, the focus leaving), else Return's
+    /// text (Delete: its button). The edit goes through Settings' editor (its rows, reason and saved list) over the
+    /// stored list, so it refuses what Settings refuses with Settings' words and keeps the old value; a saved list goes
+    /// through saveGroups (Settings' save) and Settings' open editor re-reads it. `asked`: the ask answered; another
+    /// ask's late answer (another group's, or this group's other field going away) changes nothing.
+    func answerGroupEdit(_ asked: GroupEdit, _ text: String?) {
+        guard let ask = groupEdit, ask.id == asked.id, ask.kind == asked.kind else { return }
+        let id = ask.id
+        guard let text else { groupEdit = nil; return }
+        let stored = storedGroups()
+        var editor = SessionGroupsEditor(stored)
+        guard let i = editor.rows.firstIndex(where: { $0.id == id }) else { groupEdit = nil; return }   // gone meanwhile
+        switch ask.kind {
+        case .rename: editor.rows[i].name = text
+        case .pattern: editor.rows[i].pattern = text
+        case .delete: editor.remove(id)
+        }
+        if ask.kind != .delete, let why = editor.reason(editor.rows[i], stored: stored) {
+            groupEdit?.refused = why
+            return
+        }
+        groupEdit = nil
+        let list = editor.saved(stored: stored)
+        guard list != stored else { return }
+        saveGroups(list)
+        NotificationCenter.default.post(name: .sidekickPatternChangedExternally, object: nil)   // Settings' rows re-read it
     }
 
     /// #2070 n7: the field lost the keys (a click in the terminal, Tab): it ends as Cancel, as the rename fields end on

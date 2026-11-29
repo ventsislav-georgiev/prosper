@@ -707,7 +707,7 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         XCTAssertEqual(try groupRows(st, "none"), [], "the empty group's section is there, with no rows")
         XCTAssertEqual(AgentWindowControls.groupMenu(store: st, rows: []), [], "no group: no menu")
         let menu = AgentWindowControls.groupMenu(store: st, rows: [], name: "Empty")
-        XCTAssertEqual(titles(menu), [AgentWindowControls.newSessionHereLabel, AgentWindowControls.colourLabel])
+        XCTAssertEqual(titles(menu), [AgentWindowControls.newSessionHereLabel, AgentWindowControls.colourLabel, "Rename" + Self.ellipsis, "Pattern" + Self.ellipsis, "-", "Delete" + Self.ellipsis])   // #2166
         XCTAssertEqual(menu.first, .item(AgentWindowControls.newSessionHereLabel, enabled: true, checked: nil,
                                          verb: .newSessionInGroup("Empty")))
         let hidden = AgentSidebar.sections(sessions: st.sessions, history: [], sort: .name, groups: st.sessionGroups,
@@ -742,9 +742,9 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         let st = groupedStore()
         st.groupColors = ["qa": SessionGroup.palette[0].hex, "docs": SessionGroup.palette[1].hex]
         let menu = AgentWindowControls.groupMenu(store: st, rows: try groupRows(st, "qa"), name: "QA")
-        XCTAssertEqual(titles(menu).suffix(2), ["-", AgentWindowControls.colourLabel])
-        XCTAssertEqual(menu.last?.symbol, AgentMenuSymbol.colour)
-        guard case .submenu(_, true, let items)? = menu.last else { return XCTFail("no Colour submenu") }
+        XCTAssertEqual(titles(menu).suffix(6), ["-", AgentWindowControls.colourLabel, "Rename" + Self.ellipsis, "Pattern" + Self.ellipsis, "-", "Delete" + Self.ellipsis])   // #2166
+        XCTAssertEqual(entry(menu, AgentWindowControls.colourLabel)?.symbol, AgentMenuSymbol.colour)
+        guard case .submenu(_, true, let items)? = entry(menu, AgentWindowControls.colourLabel) else { return XCTFail("no Colour submenu") }
         XCTAssertEqual(titles(items), SessionGroup.palette.map(\.name) + ["-", "Automatic"])
         func checks(_ es: [AgentSidebarMenuEntry]) -> [Bool?] {
             es.compactMap { if case .item(_, _, let c, _) = $0 { return c } else { return nil } }
@@ -759,7 +759,8 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
                        "#2107: Settings' swatch offers these items")
         st.sessionGroups[0].color = SessionGroup.palette[4].hex
         st.groupColors["qa"] = SessionGroup.palette[4].hex
-        guard case .submenu(_, _, let picked)? = AgentWindowControls.groupMenu(store: st, rows: try groupRows(st, "qa"), name: "QA").last
+        guard case .submenu(_, _, let picked)? = entry(AgentWindowControls.groupMenu(store: st, rows: try groupRows(st, "qa"), name: "QA"),
+                                                       AgentWindowControls.colourLabel)
         else { return XCTFail("no Colour submenu") }
         XCTAssertEqual(checks(picked), Array(repeating: false, count: 4) + [true] + Array(repeating: false, count: 3) + [false])
         XCTAssertEqual(titles(AgentWindowControls.groupMenu(store: st, rows: try groupRows(st, "qa"), name: "Nope")).last,
@@ -819,8 +820,8 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         st.controlDch = bin([1, 196, 0])
         let rows = try groupRows(st, "qa")
         let menu = AgentWindowControls.groupMenu(store: st, rows: rows, name: "QA")
-        XCTAssertEqual(titles(menu).suffix(3), ["-", AgentWindowControls.newSessionHereLabel, AgentWindowControls.colourLabel])
-        let here = menu.dropLast().last
+        XCTAssertEqual(titles(menu).suffix(7), ["-", AgentWindowControls.newSessionHereLabel, AgentWindowControls.colourLabel, "Rename" + Self.ellipsis, "Pattern" + Self.ellipsis, "-", "Delete" + Self.ellipsis])
+        let here = menu.dropLast(5).last   // #2166: before Colour and the edits
         XCTAssertEqual(here, .item(AgentWindowControls.newSessionHereLabel, enabled: true, checked: nil, verb: .newSessionInGroup("QA")))
         XCTAssertEqual(here?.symbol, AgentMenuSymbol.newSession)
         XCTAssertFalse(titles(AgentWindowControls.groupMenu(store: st, rows: rows, name: "Sessions")).contains(AgentWindowControls.newSessionHereLabel),
