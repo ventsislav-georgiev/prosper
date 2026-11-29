@@ -1,0 +1,134 @@
+{
+ "entry": "2143",
+ "filter": "ProsperTraceLoaderTests",
+ "mutants": [
+  {
+   "name": "lap-duration",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "    static let lap: CFTimeInterval = 1.6",
+   "new": "    static let lap: CFTimeInterval = 2.0",
+   "expect": "killed",
+   "note": "testLitLayerLapsTheDoubledTrackInOnePointSixSecondsLinearForever (duration 1.6)"
+  },
+  {
+   "name": "timing-ease",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        group.timingFunction = CAMediaTimingFunction(name: .linear)",
+   "new": "        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)",
+   "expect": "killed",
+   "note": "testLitLayerLaps... (control points 0,0,1,1)"
+  },
+  {
+   "name": "repeat-once",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        group.repeatCount = .infinity",
+   "new": "        group.repeatCount = 1",
+   "expect": "killed",
+   "note": "testLitLayerLaps... (repeatCount .infinity)"
+  },
+  {
+   "name": "lit-fraction",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "    static let litFraction: CGFloat = 0.28",
+   "new": "    static let litFraction: CGFloat = 0.4",
+   "expect": "killed",
+   "note": "testLitLayerLaps... (window 0.14)"
+  },
+  {
+   "name": "tail-static",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "tail.toValue = CGFloat(0.5)",
+   "new": "tail.toValue = CGFloat(0)",
+   "expect": "killed",
+   "note": "testLitLayerLaps... (tail moves 0.5, head-tail stays 0.14)"
+  },
+  {
+   "name": "track-single-lap",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        litLayer.path = VulcanOutline.path(in: box, laps: 2)",
+   "new": "        litLayer.path = VulcanOutline.path(in: box)",
+   "expect": "killed",
+   "note": "testLitLayerLaps... (track curves = 2 x outline)"
+  },
+  {
+   "name": "track-two-subpaths",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        for _ in 0..<max(1, laps) {",
+   "new": "        for _ in 0..<max(1, laps) { p.move(to: pt(start.x, start.y))",
+   "expect": "killed",
+   "note": "testOutlineIsOneClosedSubpathWithBoundedElementCount (moves 1) and testLitLayerLaps... (track moves 1)"
+  },
+  {
+   "name": "outline-upside-down",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * side, y: oy - y * side) }",
+   "new": "        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * side, y: oy - (1 - y) * side) }",
+   "expect": "killed",
+   "note": "testFilledOutlineMatchesTheIconHandMask (IoU of an upside-down hand < 0.9)"
+  },
+  {
+   "name": "reduce-ignored",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        let reduced = reduceMotion()",
+   "new": "        let reduced = false",
+   "expect": "killed",
+   "note": "testReduceMotionGivesNoStrokeAnimationButAPulseAtFullInk"
+  },
+  {
+   "name": "motion-change-dropped",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "            .sink { [weak self] _ in MainActor.assumeIsolated { self?.restart() } })",
+   "new": "            .sink { _ in })",
+   "expect": "killed",
+   "note": "testReduceMotionChangeNotificationRestartsTheLoader"
+  },
+  {
+   "name": "no-reentry",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); restart() }",
+   "new": "    override func viewDidMoveToWindow() { super.viewDidMoveToWindow() }",
+   "expect": "killed",
+   "note": "testAnimationStopsOffWindowOrHiddenAndIsReAddedOnReentry"
+  },
+  {
+   "name": "hidden-keeps-running",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        guard window != nil, !isHiddenOrHasHiddenAncestor else { return }",
+   "new": "        guard window != nil else { return }",
+   "expect": "killed",
+   "note": "testAnimationStopsOffWindowOrHiddenAndIsReAddedOnReentry (hidden: stopped)"
+  },
+  {
+   "name": "theme-sink-dropped",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        sinks.append(generation.sink { [weak self] _ in MainActor.assumeIsolated { self?.reink() } })",
+   "new": "        sinks.append(generation.sink { _ in })",
+   "expect": "killed",
+   "note": "testInkFollowsAThemeChange"
+  },
+  {
+   "name": "dim-alpha-full",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "    static let dimAlpha: CGFloat = 0.32",
+   "new": "    static let dimAlpha: CGFloat = 1",
+   "expect": "killed",
+   "note": "testLitLayerLaps... and testInkFollowsAThemeChange (outline alpha 0.32)"
+  },
+  {
+   "name": "ax-label",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        setAccessibilityLabel(\"Loading\")",
+   "new": "        setAccessibilityLabel(nil)",
+   "expect": "killed",
+   "note": "testAccessibilityIsOneLoadingElement"
+  },
+  {
+   "name": "line-fixed",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        let line = max(1, side * Self.lineFraction)",
+   "new": "        let line: CGFloat = 2",
+   "expect": "killed",
+   "note": "testLineWidthScalesWithTheSide"
+  }
+ ]
+}
