@@ -127,6 +127,15 @@
    "expect": "survives",
    "filter": "AgentWindowD1Tests/testNewShellPressHidesThePillsAndShowsTheLoaderInTheSameTurn|AgentWindowD1Tests/testEveryPaneViewInputBreaksEquality",
    "note": "DESCRIBED ONLY / expected survivor: the rows build the pane value from the model (no SwiftUI diff), so a stale Equatable input is not visible offscreen; testEveryPaneViewInputBreaksEquality pins the field's presence, not its source. Needs a hosted body-count row (the #2125 probe) to kill."
+  },
+  {
+   "name": "form-open-keeps-shell-loading",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        pendingSpawn = nil\n        lateSpawn = nil; lateForm = nil   // #1434 (R1096-i1)",
+   "new": "        lateSpawn = nil; lateForm = nil   // #1434 (R1096-i1)",
+   "expect": "killed",
+   "filter": "AgentWindowD1Tests/testNewShellAnswerUnderAFormOpenedSinceLeavesNoLoaderAfterCancel",
+   "note": "R1b F1: the form's open no longer drops the pending start, so the answer's early return under the form leaves shellLoading set; testNewShellAnswerUnderAFormOpenedSinceLeavesNoLoaderAfterCancel sees the loader after Cancel"
   }
  ]
 }
