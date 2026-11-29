@@ -14,6 +14,10 @@ final class AgentSwitchDiagTests: XCTestCase {
     private let perf = AgentPanePerfTests()
 
     nonisolated(unsafe) static var layouts: [String: Int] = [:], sizes: [String: Int] = [:]
+    /// #2125 r3: inclusive ms of the outermost size-changing setFrameSize per receiver class, NSControl resizes by label,
+    /// intrinsicContentSize asks per class, and the terminal host's viewDidMoveToWindow (count, ms, distinct views).
+    nonisolated(unsafe) static var sizeMs: [String: Double] = [:], controls: [String: Int] = [:], intrinsic: [String: Int] = [:]
+    nonisolated(unsafe) static var depth = 0, hostMoves = 0, hostMoveMs = 0.0, hosts = Set<ObjectIdentifier>()
 
     /// Counts NSView.layout and setFrameSize (size changed only) by class while `body` runs; the IMPs are put back after.
     func counting(_ body: () throws -> Void) rethrows {
@@ -28,12 +32,43 @@ final class AgentSwitchDiagTests: XCTestCase {
             lf(v, #selector(NSView.layout))
         }
         let sb: @convention(block) (AnyObject, NSSize) -> Void = { v, s in
-            if let nv = v as? NSView, nv.frame.size != s { AgentSwitchDiagTests.sizes[String(describing: type(of: v)), default: 0] += 1 }
-            sf(v, #selector(NSView.setFrameSize(_:)), s)
+            let nv = v as? NSView, changed = nv.map { $0.frame.size != s } ?? false, k = String(describing: type(of: v))
+            if changed { AgentSwitchDiagTests.sizes[k, default: 0] += 1 }
+            if changed, let c = v as? NSControl {
+                let label = c.accessibilityLabel() ?? c.toolTip ?? ""
+                AgentSwitchDiagTests.controls["\(k)<\(String(describing: type(of: c.superview ?? c)))>'\(label)' \(Int(c.frame.width))->\(Int(s.width))", default: 0] += 1
+            }
+            let top = changed && AgentSwitchDiagTests.depth == 0
+            AgentSwitchDiagTests.depth += 1
+            let t = AgentPanePerfTests.ms { sf(v, #selector(NSView.setFrameSize(_:)), s) }
+            AgentSwitchDiagTests.depth -= 1
+            if top { AgentSwitchDiagTests.sizeMs[k, default: 0] += t }
+        }
+        let im = class_getInstanceMethod(NSButton.self, #selector(getter: NSView.intrinsicContentSize))!
+        let io = method_getImplementation(im)
+        typealias I = @convention(c) (AnyObject, Selector) -> NSSize
+        let iff = unsafeBitCast(io, to: I.self)
+        let ib: @convention(block) (AnyObject) -> NSSize = { v in
+            AgentSwitchDiagTests.intrinsic[String(describing: type(of: v)), default: 0] += 1
+            return iff(v, #selector(getter: NSView.intrinsicContentSize))
+        }
+        let hm = class_getInstanceMethod(AgentTerminalHostView.self, #selector(NSView.viewDidMoveToWindow))!
+        let ho = method_getImplementation(hm)
+        typealias H = @convention(c) (AnyObject, Selector) -> Void
+        let hf = unsafeBitCast(ho, to: H.self)
+        let hb: @convention(block) (AnyObject) -> Void = { v in
+            AgentSwitchDiagTests.hostMoves += 1
+            AgentSwitchDiagTests.hosts.insert(ObjectIdentifier(v))
+            AgentSwitchDiagTests.hostMoveMs += AgentPanePerfTests.ms { hf(v, #selector(NSView.viewDidMoveToWindow)) }
         }
         method_setImplementation(lm, imp_implementationWithBlock(lb))
         method_setImplementation(sm, imp_implementationWithBlock(sb))
-        defer { method_setImplementation(lm, lo); method_setImplementation(sm, so) }
+        method_setImplementation(im, imp_implementationWithBlock(ib))
+        method_setImplementation(hm, imp_implementationWithBlock(hb))
+        defer {
+            method_setImplementation(lm, lo); method_setImplementation(sm, so)
+            method_setImplementation(im, io); method_setImplementation(hm, ho)
+        }
         try body()
     }
 
@@ -47,9 +82,23 @@ final class AgentSwitchDiagTests: XCTestCase {
         perf.settle(v)
         parts = [:]
         Self.layouts = [:]; Self.sizes = [:]
+        Self.sizeMs = [:]; Self.controls = [:]; Self.intrinsic = [:]; Self.hostMoves = 0; Self.hostMoveMs = 0; Self.hosts = []
+        var opMs = 0.0, layoutMs = 0.0, displayMs = 0.0
         counting {
-            for i in 0..<10 { op(i); v.layoutSubtreeIfNeeded(); v.displayIfNeeded(); perf.settle(v) }
+            for i in 0..<10 {
+                opMs += AgentPanePerfTests.ms { op(i) }
+                layoutMs += AgentPanePerfTests.ms { v.layoutSubtreeIfNeeded() }
+                displayMs += AgentPanePerfTests.ms { v.displayIfNeeded(); CATransaction.flush() }
+                perf.settle(v)
+            }
         }
+        let ms = { (d: [String: Double]) in d.sorted { $0.value > $1.value }.prefix(14).map { String(format: "%@=%.3f", $0.key, $0.value / 10) }.joined(separator: " ") }
+        print(String(format: "DIAG %@: counted run ms/run action %.3f layout %.3f display %.3f | outermost resize ms/run: %@", name,
+                     opMs / 10, layoutMs / 10, displayMs / 10, ms(Self.sizeMs)))
+        print(String(format: "DIAG %@: terminal host viewDidMoveToWindow/run %.1f ms/run %.3f distinct hosts %d", name,
+                     Double(Self.hostMoves) / 10, Self.hostMoveMs / 10, Self.hosts.count))
+        print("DIAG \(name): control resizes (class<superview>'label' w->w) x10: \(Self.controls.sorted { $0.value > $1.value }.prefix(12).map { "\($0.key)=\($0.value)" }.joined(separator: " "))")
+        print("DIAG \(name): intrinsicContentSize asks/run: \(Self.intrinsic.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key)=\(Double($0.value) / 10)" }.joined(separator: " "))")
         let fmt = { (d: [String: Int]) in d.sorted { $0.value > $1.value }.prefix(14).map { "\($0.key)=\(Double($0.value) / 10)" }.joined(separator: " ") }
         print("DIAG \(name): willChange/run \(Double(sends) / 10) | layout() total/run \(Double(Self.layouts.values.reduce(0, +)) / 10): \(fmt(Self.layouts))")
         print("DIAG \(name): frame-size changes/run \(Double(Self.sizes.values.reduce(0, +)) / 10): \(fmt(Self.sizes))")
@@ -76,6 +125,25 @@ final class AgentSwitchDiagTests: XCTestCase {
             census("diag.1pane willChange only", m, v) { _ in m.objectWillChange.send() }
             census("diag.1pane select same row", m, v) { _ in m.select(m.selection) }
             census("diag.1pane switch click", m, v) { i in m.select(ids[(i + 1) % ids.count]) }
+            // #2125 r3 (a)+(c): a fresh host view (the marks view inside it) into a slot of the pane's size vs two hosts
+            // already at that size swapped, each in its own never-shown window, timed with its layout and display.
+            @MainActor func slots(_ n: NSView) -> [AgentTerminalHostSlot] { (n as? AgentTerminalHostSlot).map { [$0] } ?? n.subviews.flatMap(slots) }
+            let size = slots(v).first?.bounds.size ?? CGSize(width: 1309, height: 840)
+            let w = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
+            w.isReleasedWhenClosed = false
+            let slot = AgentTerminalHostSlot(frame: CGRect(origin: .zero, size: size))
+            w.contentView = slot
+            defer { w.contentView = nil; w.close() }
+            let pair = [AgentTerminalHostView(frame: .zero), AgentTerminalHostView(frame: .zero)]
+            for h in pair { slot.hold(h) }
+            @MainActor func time(_ name: String, _ host: (Int) -> AgentTerminalHostView) {
+                let t = (0..<40).map { i in AgentPanePerfTests.ms { slot.hold(host(i)); slot.layoutSubtreeIfNeeded(); slot.displayIfNeeded(); CATransaction.flush() } }
+                print(String(format: "DIAG slot %@ (%.0fx%.0f) p50 %.3f p95 %.3f ms", name, size.width, size.height,
+                             AgentPanePerfTests.Samples.pct(t, 0.5), AgentPanePerfTests.Samples.pct(t, 0.95)))
+            }
+            time("fresh host into the slot") { _ in AgentTerminalHostView(frame: .zero) }
+            time("sized host swapped back") { i in pair[i % 2] }
+            XCTAssertFalse(w.isVisible)
         }
         try perf.rig(panes: 3) { m, _, v in
             let shown = AgentPanePerfTests.names.prefix(3).map { AgentSidebar.RowID.live(perf.key($0)) }
