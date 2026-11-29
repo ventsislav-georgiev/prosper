@@ -1,0 +1,22 @@
+{
+ "entry": "2164",
+ "filter": "CodexLoginTests",
+ "mutants": [
+  {
+   "name": "clear-added",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolPaneModel.swift",
+   "old": "            codexLines = []   // #2164: the card goes back to its plain form\n",
+   "new": "",
+   "expect": "killed",
+   "note": "CodexLoginTests/testModelClearsTheLoginTextAfterAddAndCancelButKeepsItOnFailure: the add keeps the transcript"
+  },
+  {
+   "name": "clear-cancelled",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolPaneModel.swift",
+   "old": "            notice = \"Codex login cancelled; nothing added.\"\n            codexLines = []\n",
+   "new": "            notice = \"Codex login cancelled; nothing added.\"\n",
+   "expect": "killed",
+   "note": "CodexLoginTests/testModelClearsTheLoginTextAfterAddAndCancelButKeepsItOnFailure: the cancel keeps the transcript"
+  }
+ ]
+}
