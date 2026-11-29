@@ -20,8 +20,8 @@
   {
    "name": "no-sync-on-paneArea",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "syncTier(); syncRowFlags() } }",
-   "new": "syncTier() } }",
+   "old": "            syncTier(); syncRowFlags()\n",
+   "new": "            syncTier()\n",
    "expect": "killed"
   },
   {
