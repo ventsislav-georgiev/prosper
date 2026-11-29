@@ -156,11 +156,33 @@ final class AgentPanePerfTests: XCTestCase {
 
     func ids(_ m: AgentWindowModel) -> [AgentSidebar.RowID] { Self.names.map { .live(key($0)) } }
 
+    /// #2135 (untimed, from `after`): the shown view's new surfaces and the host views freed over a row's runs (warm-up,
+    /// timed and the bodies count): a switch back to a kept session builds none and frees none. "freed" stays 0 here: the
+    /// runs share the test's autorelease pool, which holds every dropped view to the test's end (an app's event drains it).
+    @MainActor final class Tally {
+        let surfaces = NSHashTable<AnyObject>.weakObjects(), views = NSHashTable<AnyObject>.weakObjects()
+        var built = 0, seen = 0, runs = 0
+        func after(_ m: AgentWindowModel) {
+            runs += 1
+            guard let v = m.terminal.view else { return }
+            if !views.contains(v) { views.add(v); seen += 1 }
+            if let s = v.surface, !surfaces.contains(s) { surfaces.add(s); built += 1 }
+        }
+        var line: String { "surfaces built \(built) views made \(seen) freed \(seen - views.allObjects.count) over \(runs) runs" }
+    }
+
     /// Op 1: a sidebar click on another session (one pane), and the keyboard's next/previous.
     func testSessionSwitchOnePane() throws {
         try rig(panes: 1) { m, _, v in
             let ids = ids(m)
-            measure("agents.switch click (1 pane)", v) { i in m.select(ids[(i + 1) % ids.count]) }
+            let cold = Tally()
+            measure("agents.switch click (1 pane)", v, after: { _ in cold.after(m) }) { i in m.select(ids[(i + 1) % ids.count]) }
+            // #2135: attribution (untimed): a cold click keeps the shown session only when it is live (#1790), else detaches it
+            print("PERF-COUNT agents.switch click (1 pane): phase \(m.terminal.phase) kept \(m.terminal.keptKeys.count) \(cold.line)")
+            // #2135: the same click within 4 sessions (shown + 3 kept, #1790 keptCap): each comes back whole, no surface rebuild
+            let warm = Tally()
+            measure("agents.switch click warm (1 pane, 4 sessions)", v, after: { _ in warm.after(m) }) { i in m.select(ids[(i + 1) % 4]) }
+            print("PERF-COUNT agents.switch click warm (1 pane, 4 sessions): phase \(m.terminal.phase) kept \(m.terminal.keptKeys.count) \(warm.line)")
             measure("agents.switch key down/up (1 pane)", v) { i in m.move((i / 8) % 2 == 0 ? 1 : -1) }
             XCTAssertEqual(m.layout.panes.count, 1)
         }
