@@ -104,6 +104,26 @@ final class XrayPanelPromptMemoTests: XCTestCase {
         XCTAssertEqual(p.keptTabs, [.prompts], "tabs that went are built again only when shown (not all at once on their return)")
     }
 
+    /// #2124: an open draws "Reading..." with no tab strip: none of its three ViewThatFits copies (nor the scroll view) is
+    /// built until the tabs come. Red with the parent's unguarded ViewThatFits (mutant strip-always: the empty strip built).
+    func testOpenBeforeTheReadBuildsNoTabStrip() {
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        p.now = { XrayPanelTasksTests.now }
+        XrayPaneProbe.bodies = [:]
+        defer { XrayPaneProbe.bodies = nil }
+        let (win, host) = AXTreeSupport.hosted(XrayPanelView(panel: p), CGSize(width: 440, height: 600))
+        defer { win.contentView = nil; win.close(); p.stop() }
+        func settle() { for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() } }
+        settle()
+        XCTAssertFalse(p.loaded)
+        XCTAssertEqual(XrayPaneProbe.bodies?["strip"] ?? 0, 0, "Reading...: no strip copy built")
+        p.apply(tasks: AgentPanePerfTests.tasks, memory: AgentPanePerfTests.memory)
+        settle()
+        XCTAssertTrue(p.loaded && !p.tabs.isEmpty)
+        XCTAssertGreaterThan(XrayPaneProbe.bodies?["strip"] ?? 0, 0, "the tabs came: the strip is built")
+        XCTAssertFalse(win.isVisible)
+    }
+
     /// The drawer keeps Tasks built behind Prompts; VoiceOver reads only the shown tab's field. Red with the hidden
     /// list left in the accessibility tree.
     func testHiddenKeptListIsNotInTheAccessibilityTree() throws {
