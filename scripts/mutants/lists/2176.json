@@ -21,10 +21,10 @@
   {
    "name": "2176-ls-json-extra-args-allowed",
    "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
-   "old": "return rest.first.map { unlisted($0, verb) }   // #2176",
-   "new": "return nil   // #2176",
+   "old": "return rest.first.map { isFlag($0) ? \"\\(shown($0)) is not allowed with \\(verb)\" : \"unexpected \\(shown($0)) after \\(verb)\" }",
+   "new": "return nil",
    "expect": "killed",
-   "note": "#2176: the row that must fail is DchCtlTests/testLsJsonAloneIsAllowedAndNothingAfterIt (the three refusals)"
+   "note": "#2176: the row that must fail is DchCtlTests/testLsJsonAloneIsAllowedAndNothingAfterIt (the refusals; re-anchored past #2185)"
   }
  ]
 }
