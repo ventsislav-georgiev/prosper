@@ -1506,6 +1506,48 @@ final class AgentTerminalTests: XCTestCase {
         quick.c.detach()
     }
 
+    /// #2170: a client version the probe already answered (cached) starts the attach on the screen's report, with no
+    /// probe round trip and no screen wait; a version not cached yet still waits for the probe at most screenWait.
+    @MainActor
+    func testAttachWithTheVersionAlreadyKnownStartsWithoutTheScreenWait() {
+        final class Probes: @unchecked Sendable { let lock = NSLock(); var n = 0 }
+        let probes = Probes()
+        let rig = Rig(version: [1, 71, 0])
+        rig.c.probeOffMain = true
+        rig.c.clientVersion = { _ in probes.lock.withLock { probes.n += 1 }; return [1, 71, 0] }
+        var peeks: [String] = []
+        rig.c.knownVersion = { peeks.append($0); return [1, 71, 0] }
+        rig.c.attach(Self.key)
+        rig.grid(100, 30)
+        XCTAssertEqual(rig.requests.map(\.args), [["-E", "-a", "alpha", "--scrollback", "2000"]], "started at the report, with the flag")
+        XCTAssertEqual(rig.clock.now, 0, "no screen wait spent")
+        XCTAssertEqual(peeks, [DchCommand.dchPath], "one cache read per attach, of the client's path")
+        spin()
+        XCTAssertEqual(probes.lock.withLock { probes.n }, 0, "no probe round trip")
+        XCTAssertEqual(rig.requests.count, 1)
+        rig.c.detach()
+        // An older client known from the cache gets no flag, still without the wait.
+        let old = Rig(version: nil)
+        old.c.knownVersion = { _ in [1, 39, 9] }
+        old.c.probeOffMain = true
+        old.c.attach(Self.key)
+        old.grid(100, 30)
+        XCTAssertEqual(old.requests.map(\.args), [["-E", "-a", "alpha"]])
+        XCTAssertEqual(old.clock.now, 0)
+        old.c.detach()
+        // Not cached: the probe's answer is waited for, at most screenWait, as before.
+        let unknown = Rig(version: [1, 71, 0])
+        unknown.c.knownVersion = { _ in nil }
+        unknown.c.clientVersion = { _ in probes.lock.withLock { probes.n += 1 }; return [1, 71, 0] }
+        unknown.c.probeOffMain = true
+        unknown.c.attach(Self.key)
+        unknown.grid(100, 30)
+        XCTAssertTrue(unknown.requests.isEmpty, "waiting for the probe")
+        unknown.clock.advance(0.51)
+        XCTAssertEqual(unknown.requests.map(\.args), [["-E", "-a", "alpha"]], "started at screenWait without the flag")
+        unknown.c.detach()
+    }
+
     /// dch sends the whole history again to a re-attach that asks. The re-attach after a dropped client
     /// (exit 0 while live, the master's OUT_CAP) asks again ON A FRESH SCREEN, so the history never stacks
     /// on the old screen's copy.

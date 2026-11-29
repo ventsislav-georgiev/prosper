@@ -358,6 +358,11 @@ final class AgentTerminalController: ObservableObject {
     var clientVersion: @Sendable (String) -> [Int]? = {
         NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion($0) : nil
     }
+    /// #2170: that probe's cached answer, read on main without a child (a stat, as dchPath's own); a hit starts the
+    /// attach without the probe's round trip. Nil under XCTest and on a miss (then the probe runs).
+    var knownVersion: (String) -> [Int]? = {
+        NSClassFromString("XCTestCase") == nil ? DchCommand.cachedVersion($0) : nil
+    }
     /// Where that probe runs: off main in the app (a cache miss runs `dch --version`, up to 4 s); under
     /// XCTest on main at once, so a fake's answer is in before the grid. A row that wants it late sets this.
     var probeOffMain = NSClassFromString("XCTestCase") == nil
@@ -713,9 +718,11 @@ final class AgentTerminalController: ObservableObject {
             self.screenWaitOver = true
             self.start()
         }
-        // The client's version decides the scrollback flag; the attach waits for it at most screenWait.
+        // The client's version decides the scrollback flag; a probe not cached yet is waited for at most screenWait.
         let probe = clientVersion, path = DchCommand.dchPath
-        if probeOffMain {
+        if let v = knownVersion(path) {
+            versionProbed(v, generation: gen)   // #2170: already probed at this mtime: no round trip, no wait
+        } else if probeOffMain {
             // Runs on a utility queue; the answer runs on main and is dropped for a later attach.
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let v = probe(path)
