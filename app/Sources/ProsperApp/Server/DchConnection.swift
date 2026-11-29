@@ -2603,6 +2603,15 @@ enum DchCommand {
         return v
     }
 
+    /// #2170: probedVersion's cached answer for `path`, never a child: nil when it was not probed at this mtime (or it
+    /// timed out, or answered no version). A moved mtime (an upgrade or a downgrade) is a miss, so an older dch is probed.
+    static func cachedVersion(_ path: String) -> [Int]? {
+        let real = (path as NSString).resolvingSymlinksInPath
+        guard FileManager.default.isExecutableFile(atPath: real), let m = AgentDirScanner.mtime(real),
+              let hit = versionCache.lock.withLock({ versionCache.map[real] }), hit.mtime == m, hit.until == nil else { return nil }
+        return hit.version
+    }
+
     /// Whether a control may run: the binary is at least the verb's minimum and
     /// every live master's version ("" = an old master, which passes), so it never
     /// downgrades a newer master. `.refused` carries the one-line reason.

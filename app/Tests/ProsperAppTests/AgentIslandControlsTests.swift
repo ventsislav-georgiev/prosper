@@ -165,6 +165,29 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(runs().count, 2)
     }
 
+    /// #2170: the cache read never runs the binary, and an answer of another mtime is a miss (an older dch is probed).
+    func testCachedVersionReadsTheProbesAnswerWithoutRunningIt() throws {
+        let dir = tempDir(), script = dir.appendingPathComponent("dch").path, count = dir.appendingPathComponent("count").path
+        func install(_ answer: String, mtime: TimeInterval) throws {
+            try "#!/bin/sh\necho \"$1\" >> '\(count)'\necho '\(answer)'\n".write(toFile: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755, .modificationDate: Date(timeIntervalSince1970: mtime)],
+                                                  ofItemAtPath: script)
+        }
+        func runs() -> Int { ((try? String(contentsOfFile: count, encoding: .utf8)) ?? "").split(separator: "\n").count }
+        let link = dir.appendingPathComponent("link").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: script)
+        try install("dch 1.71.0", mtime: 3_000)
+        XCTAssertTrue(DchCommand.cachedVersion(script) == nil, "not probed yet")
+        XCTAssertEqual(runs(), 0, "the cache read runs nothing")
+        XCTAssertEqual(DchCommand.probedVersion(script), [1, 71, 0])
+        XCTAssertEqual(DchCommand.cachedVersion(script), [1, 71, 0])
+        XCTAssertEqual(DchCommand.cachedVersion(link), [1, 71, 0], "a symlink shares its target's entry")
+        XCTAssertEqual(runs(), 1)
+        try install("dch 1.39.0", mtime: 4_000)
+        XCTAssertTrue(DchCommand.cachedVersion(link) == nil, "another mtime (a downgrade) is a miss, never the old answer")
+        XCTAssertEqual(runs(), 1)
+    }
+
     // MARK: - History
 
     private static let historyJSON = #"""
