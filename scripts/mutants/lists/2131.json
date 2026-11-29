@@ -1,0 +1,62 @@
+{
+ "entry": "2131",
+ "filter": "AgentWindowD1Tests/testHeaderTildeEqualsNSStringForEveryPathShape|AgentWindowD1Tests/testSidebarSwitchTo",
+ "mutants": [
+  {
+   "name": "scroll-ignores-visibility",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let item = AgentSidebarList.item(id, model), !model.sidebarFullyVisible.contains(item) else { return }",
+   "new": "let item = AgentSidebarList.item(id, model) else { return }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testSidebarSwitchToAWhollyVisibleRowScrollsNowhere: every switch scrolls again"
+  },
+  {
+   "name": "visibility-half-threshold",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 1)",
+   "new": ".onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 0.5)",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testSidebarSwitchToAPartlyVisibleRowScrollsItIntoView: a cut row counts as visible, no scroll"
+  },
+  {
+   "name": "no-scroll-target-layout",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            .scrollTargetLayout()   // #2131",
+   "new": "            // .scrollTargetLayout()   // #2131",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testSidebarSwitchToAWhollyVisibleRowScrollsNowhere: no targets, the set stays empty, every switch scrolls"
+  },
+  {
+   "name": "visibility-set-only-grows",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "model?.sidebarFullyVisible = Set($0)",
+   "new": "model?.sidebarFullyVisible.formUnion($0)",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testSidebarSwitchToAnOffScreenRowScrollsItIntoView: back to the scrolled-away first row, no scroll"
+  },
+  {
+   "name": "tilde-sibling-abbreviated",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return p[p.index(p.startIndex, offsetBy: h.count)] == UInt8(ascii: \"/\") ? ",
+   "new": "return true ? ",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testHeaderTildeEqualsNSStringForEveryPathShape: <home>x and <home>-other become ~x / ~-other"
+  },
+  {
+   "name": "tilde-no-nsstring-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if path.hasSuffix(\"/\") || path.contains(\"//\") { return (path as NSString).abbreviatingWithTildeInPath }",
+   "new": "if path.isEmpty { return (path as NSString).abbreviatingWithTildeInPath }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testHeaderTildeEqualsNSStringForEveryPathShape: <home>/ and /tmp/ keep their trailing slash"
+  },
+  {
+   "name": "tilde-home-itself-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if p.count == h.count { return \"~\" }",
+   "new": "if p.count == h.count { return path }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testHeaderTildeEqualsNSStringForEveryPathShape: home itself stays unabbreviated"
+  }
+ ]
+}

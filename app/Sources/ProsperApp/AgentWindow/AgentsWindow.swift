@@ -1302,8 +1302,10 @@ struct AgentSidebarView: View {
                 // the update that also moved the row to another section, the scroll to its new item moved nothing (CI red:
                 // AgentWindowSidebarRedrawTests :249); inside the list (the base) it ran after the list's own update.
                 DispatchQueue.main.async { [weak model] in
+                    // #2131: a row already wholly on screen (a click, a pane focus switch) is not scrolled to: the
+                    // scrollTo and its re-measure were ~7.5% of a 3-pane focus switch (sp2131a).
                     guard AgentSidebarList.scrollsToSelection, let model, let id, model.selection == id,
-                          let item = AgentSidebarList.item(id, model) else { return }
+                          let item = AgentSidebarList.item(id, model), !model.sidebarFullyVisible.contains(item) else { return }
                     AgentSidebarList.scrollProbe?(item)
                     proxy.scrollTo(item)
                 }
@@ -1447,7 +1449,13 @@ struct AgentSidebarList: View, Equatable {
                     }
                 }
             }
+            .scrollTargetLayout()   // #2131: the rows are the targets whose visibility is tracked below
             .padding(.horizontal, sz(8)).padding(.bottom, sz(12))
+        }
+        // #2131: SwiftUI calls this only when the set of wholly visible rows changes (a scroll, a list change), not on a
+        // switch; a row built by the lazy stack's prefetch or cut by an edge is not in it, so it is still scrolled to.
+        .onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 1) { [weak model] in
+            model?.sidebarFullyVisible = Set($0)
         }
     }
 
@@ -4445,9 +4453,21 @@ struct AgentSessionHeader: View {
     var project: String? { Self.project(cwd: cwd, session: session) }
 
     static func project(cwd: String?, session: AgentSession) -> String? {
-        let text = cwd.map { ($0 as NSString).abbreviatingWithTildeInPath }
+        let text = cwd.map(tilde)
             ?? (session.key.dir == DchCommand.defaultSocketDir ? "dch \(session.name)" : "dch \(session.name) in \(session.key.dir)")
         return text.isEmpty ? nil : text
+    }
+
+    /// #2131: NSString.abbreviatingWithTildeInPath, without its per-call home lookup and path standardizing on the plain
+    /// path a session's cwd is (it ran in the header's body on every switch). Byte compare, as NSString's: a sibling of
+    /// home (home-other, homex) stays as is. A path NSString would rewrite (a doubled or trailing slash) goes to NSString.
+    nonisolated static let home = NSHomeDirectory()
+    nonisolated static func tilde(_ path: String) -> String {
+        if path.hasSuffix("/") || path.contains("//") { return (path as NSString).abbreviatingWithTildeInPath }
+        let p = path.utf8, h = home.utf8
+        guard !h.isEmpty, p.starts(with: h) else { return path }
+        if p.count == h.count { return "~" }
+        return p[p.index(p.startIndex, offsetBy: h.count)] == UInt8(ascii: "/") ? "~" + String(decoding: p.dropFirst(h.count), as: UTF8.self) : path
     }
 
     /// #1103: the header's padding above and below its one line. The content view starts under the titlebar
