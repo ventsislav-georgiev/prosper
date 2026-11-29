@@ -177,6 +177,94 @@
    "new": "xrayDch: nil)",
    "expect": "killed",
    "note": "#2172: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion"
+  },
+  {
+   "name": "2172-secret-no-dash",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "run[i + 2] = \"-\"\n",
+   "new": "run[i + 2] = argv[i + 2]\n",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchXrayFlagParityTests/testAnswerTextGoesOnStdinAsServesCtlSecret and DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion (fake: bad usage, exit 2)"
+  },
+  {
+   "name": "2172-secret-no-lf",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "return (run, Data((argv[i + 2] + \"\\n\").utf8))",
+   "new": "return (run, Data(argv[i + 2].utf8))",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchXrayFlagParityTests/testAnswerTextGoesOnStdinAsServesCtlSecret (stdin lacks the LF)"
+  },
+  {
+   "name": "2172-secret-any-verb",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "guard argv.first == \"--xray\" else { return (argv, nil) }\n        var i = 2",
+   "new": "guard !argv.isEmpty else { return (argv, nil) }\n        var i = 2",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchXrayFlagParityTests/testAnswerTextGoesOnStdinAsServesCtlSecret (a --send argv is rewritten)"
+  },
+  {
+   "name": "2172-secret-step-one",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "i += xrayValued.contains(argv[i]) || xrayGatedValued.contains(argv[i]) ? 2 : 1",
+   "new": "i += 1",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchXrayFlagParityTests/testAnswerTextGoesOnStdinAsServesCtlSecret (--search \"--answer\" is rewritten)"
+  },
+  {
+   "name": "2172-secret-step-no-gated",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "i += xrayValued.contains(argv[i]) || xrayGatedValued.contains(argv[i]) ? 2 : 1",
+   "new": "i += xrayValued.contains(argv[i]) ? 2 : 1",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchXrayFlagParityTests/testAnswerTextGoesOnStdinAsServesCtlSecret (--since \"--answer\" is rewritten)"
+  },
+  {
+   "name": "2172-stdin-not-wired",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "            p.standardInput = pin\n",
+   "new": "            _ = pin\n",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion (stdin empty)"
+  },
+  {
+   "name": "2172-write-end-open",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "            try? pin.fileHandleForWriting.close()\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion (dch waits for EOF; no final in 5 s)"
+  },
+  {
+   "name": "2172-write-fail-runs",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "guard n == stdin.count else {",
+   "new": "guard n == stdin.count || true else {",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchCtlTests/testAStdinTheRunCannotWriteRunsNothing (the fake runs)"
+  },
+  {
+   "name": "2172-write-blocking",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "var n = fcntl(w, F_SETFL, O_NONBLOCK) == 0 ? 0 : -1",
+   "new": "var n = 0",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchCtlTests/testAStdinTheRunCannotWriteRunsNothing (run() blocks on 1 MiB)"
+  },
+  {
+   "name": "2172-conn-argv-raw",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "job.run(path: path, argv: run.argv,",
+   "new": "job.run(path: path, argv: argv,",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion (text in argv: bad usage, exit 2)"
+  },
+  {
+   "name": "2172-conn-stdin-nil",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "cap: ctl.cap, stdin: run.stdin,",
+   "new": "cap: ctl.cap, stdin: nil,",
+   "expect": "killed",
+   "note": "#2172 r2: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion (stdin empty)"
   }
  ]
 }
