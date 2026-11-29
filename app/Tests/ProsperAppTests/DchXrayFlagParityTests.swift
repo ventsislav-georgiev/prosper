@@ -459,16 +459,70 @@ final class DchXrayFlagParityTests: XCTestCase {
             XCTAssertEqual(s.stdin, Data(text.utf8), tag)
         }
         XCTAssertEqual(DchCtl.secret(["--xray", "api", "--answer", "q1", long, "--json"]).stdin?.count, 4001, "4000 bytes whole, then the LF")
-        let kept: [[String]] = [
-            ["--xray", "api", "--questions", "--json"], ["--xray", "api", "--search", "--answer", "--scope", "project", "--json"],
-            ["--xray", "api", "--json", "--ref", "x"], ["--xray", "api", "--search", "ab", "--json"],
-            ["--xray", "api", "--json", "--since", "--answer", "x", "y"],   // the walk alone: a value spelled "--answer" is skipped
-            ["--send", "alpha", "--", "--answer", "q1", "t"], ["--status", "alpha"],
+        // #2173: --search and --ref stay in argv only below dch 1.65.0 (and for an unknown dch); at it they move (the row below).
+        let kept: [([String], [[Int]?])] = [
+            (["--xray", "api", "--questions", "--json"], [nil, [1, 64, 0], [1, 224, 0]]),
+            (["--xray", "api", "--search", "--answer", "--scope", "project", "--json"], [nil, [1, 64, 0]]),
+            (["--xray", "api", "--json", "--ref", "x"], [nil, [1, 64, 0]]), (["--xray", "api", "--search", "ab", "--json"], [nil, [1, 64, 0]]),
+            // the walk alone: a value spelled "--answer" is skipped
+            (["--xray", "api", "--json", "--since", "--answer", "x", "y"], [nil, [1, 64, 0], [1, 224, 0]]),
+            (["--send", "alpha", "--", "--answer", "q1", "t"], [nil, [1, 224, 0]]), (["--status", "alpha"], [nil, [1, 224, 0]]),
         ]
-        for argv in kept {
-            let s = DchCtl.secret(argv)
+        for (argv, versions) in kept {
+            for v in versions {
+                let s = DchCtl.secret(argv, xrayDch: v)
+                XCTAssertEqual(s.argv, argv, "\(argv.joined(separator: " ")) at \(String(describing: v))")
+                XCTAssertTrue(s.stdin == nil, "\(argv.joined(separator: " ")) at \(String(describing: v))")
+            }
+        }
+        let early = DchCtl.secret(["--xray", "api", "--search", "--answer", "--scope", "project", "--json"], xrayDch: [1, 224, 0])
+        XCTAssertEqual(early.argv, ["--xray", "api", "--search", "-", "--scope", "project", "--json"], "the --search value spelled --answer")
+        XCTAssertEqual(early.stdin, Data("--answer".utf8))
+    }
+
+    /// #2173, dch serve's ctl_secret for --search and --ref (serve.c:1611-1629, :1673-1700@v1.225.0): "-" in argv and the
+    /// text's own bytes on stdin, no LF, once the host dch reads them there (dch.c:14663-14674@v1.65.0). Below 1.65.0 and for
+    /// an unknown dch, argv as it came. Red on #2172's secret(), which kept both texts in argv with stdin nil.
+    func testSearchAndRefTextGoOnStdinFromDch165() {
+        XCTAssertEqual(DchCtl.xrayStdinMinDch, [1, 65, 0])
+        let ref256 = String(repeating: "r", count: 256)
+        let moved: [([String], [String], String)] = [
+            (["--xray", "api", "--search", "ab cd", "--json"], ["--xray", "api", "--search", "-", "--json"], "ab cd"),
+            (["--xray", "api", "--json", "--search", "h\u{E9}llo w\u{F6}rld"], ["--xray", "api", "--json", "--search", "-"], "h\u{E9}llo w\u{F6}rld"),
+            (["--xray", "api", "--json", "--ref", "x"], ["--xray", "api", "--json", "--ref", "-"], "x"),
+            (["--xray", "api", "--ref", "src/a.swift:12", "--scope", "project", "--full", "--json"],
+             ["--xray", "api", "--ref", "-", "--scope", "project", "--full", "--json"], "src/a.swift:12"),
+            (["--xray", "api", "--scope", "project", "--json", "--ref", ref256], ["--xray", "api", "--scope", "project", "--json", "--ref", "-"], ref256),
+            (["--xray", "api", "--json", "--search", "--search"], ["--xray", "api", "--json", "--search", "-"], "--search"),
+            (["--xray", "api", "--search", "--ref", "--json"], ["--xray", "api", "--search", "-", "--json"], "--ref"),
+        ]
+        for (argv, run, text) in moved {
+            let tag = argv.joined(separator: " ")
+            XCTAssertTrue(DchCtl.refusal(argv, create: true, xrayDch: [1, 224, 0]) == nil, tag)
+            for v in [[1, 65, 0], [1, 224, 0], [2, 0, 0]] {
+                let s = DchCtl.secret(argv, xrayDch: v)
+                XCTAssertEqual(s.argv, run, "\(tag) at \(v)")
+                XCTAssertEqual(s.stdin, Data(text.utf8), "\(tag) at \(v): the bytes, no LF")
+            }
+            for v in [nil, [1, 64, 0], [1, 64, 9], [0, 99, 0]] as [[Int]?] {
+                let s = DchCtl.secret(argv, xrayDch: v)
+                XCTAssertEqual(s.argv, argv, "\(tag) at \(String(describing: v))")
+                XCTAssertTrue(s.stdin == nil, "\(tag) at \(String(describing: v))")
+            }
+        }
+        XCTAssertEqual(DchCtl.secret(["--xray", "api", "--json", "--ref", ref256], xrayDch: [1, 65, 0]).stdin?.count, 256)
+        // A value spelled --search or --ref (of --since, --limit, --notify) is stepped over; the walk alone, no refusal.
+        for argv in [["--xray", "api", "--json", "--since", "--search", "x"], ["--xray", "api", "--json", "--limit", "--ref", "y"],
+                     ["--xray", "api", "--notify", "--search", "--json"]] {
+            let s = DchCtl.secret(argv, xrayDch: [1, 224, 0])
             XCTAssertEqual(s.argv, argv, argv.joined(separator: " "))
             XCTAssertTrue(s.stdin == nil, argv.joined(separator: " "))
+        }
+        // --answer is as #2172 left it at every version: "-" and its text plus the LF.
+        let answer = ["--xray", "api", "--answer", "OQ-7", "yes", "--json"]
+        for v in [nil, [1, 64, 0], [1, 224, 0]] as [[Int]?] {
+            XCTAssertEqual(DchCtl.secret(answer, xrayDch: v).argv, ["--xray", "api", "--answer", "OQ-7", "-", "--json"])
+            XCTAssertEqual(DchCtl.secret(answer, xrayDch: v).stdin, Data("yes\n".utf8))
         }
     }
 

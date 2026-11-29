@@ -93,6 +93,9 @@ tag from the now-released section and put it on the new top draft.
   question from the phone works (the Mac no longer refuses those reads). (#2172)
 - iPhone app: a Mac session's Agents and Shells tabs list its subagents and shells (the Mac no longer
   refuses that read). (#2176)
+- X-ray from the iPhone: a search or reference text goes to dch on its input, not its command line,
+  when the Mac runs dch 1.65.0 or later, so other users of the Mac cannot see it in the process
+  list. (#2173)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

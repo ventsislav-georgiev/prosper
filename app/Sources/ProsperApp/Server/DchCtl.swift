@@ -146,18 +146,30 @@ enum DchCtl {
         argv.first == "--follow" || argv.first == "--xray" && xrayScan(Array(argv.dropFirst(2)), dch: [Int.max]).seen["--follow"] != nil
     }
 
-    /// #2172, dch serve's ctl_secret for --answer (serve.c:1611-1629, on_ctl :1673-1680@v1.224.0): dch takes only
-    /// `--answer <qid> -` with the text on stdin (dch.c:20943-20954, else "bad usage", exit 2), so the text becomes "-" and
-    /// stdin its bytes plus the one LF the child trims. Any other argv as it came, stdin nil (/dev/null). Only for an argv
-    /// refusal() passed: the walk steps over values as xrayScan does, so a value spelled "--answer" is not the flag.
-    static func secret(_ argv: [String]) -> (argv: [String], stdin: Data?) {
+    /// #2173: the first dch that reads `--search -` / `--ref -` from stdin (dch.c:14663-14674@v1.65.0, ctl_text_read
+    /// rframe.c:860-873: to EOF, at most 256 bytes, no LF trimmed; dch fd2fd99). Below it, and for an unknown dch, argv.
+    static let xrayStdinMinDch = [1, 65, 0]
+
+    /// #2172, dch serve's ctl_secret (serve.c:1611-1629, on_ctl :1673-1680@v1.224.0), its first --search, --ref or --answer.
+    /// --answer: dch takes only `--answer <qid> -` with the text on stdin (dch.c:20943-20954, else "bad usage", exit 2), so
+    /// the text becomes "-" and stdin its bytes plus the one LF the child trims. #2173: --search's or --ref's text becomes
+    /// "-" and stdin its bytes, no LF (serve adds none), when `xrayDch` is xrayStdinMinDch or later. Any other argv as it
+    /// came, stdin nil (/dev/null). Only for an argv refusal() passed (so a --ref never starts with "-"): the walk steps
+    /// over values as xrayScan does, so a value spelled "--answer" or "--search" is not the flag.
+    static func secret(_ argv: [String], xrayDch: [Int]? = nil) -> (argv: [String], stdin: Data?) {
         guard argv.first == "--xray" else { return (argv, nil) }
+        let piped = xrayDch.map { DchCommand.isAtLeast($0, xrayStdinMinDch) } ?? false
         var i = 2
-        while i + 2 < argv.count {
-            if argv[i] == "--answer" {
+        while i + 1 < argv.count {
+            if argv[i] == "--answer", i + 2 < argv.count {
                 var run = argv
                 run[i + 2] = "-"
                 return (run, Data((argv[i + 2] + "\n").utf8))
+            }
+            if piped, argv[i] == "--search" || argv[i] == "--ref" {
+                var run = argv
+                run[i + 1] = "-"
+                return (run, Data(argv[i + 1].utf8))
             }
             i += xrayValued.contains(argv[i]) || xrayGatedValued.contains(argv[i]) ? 2 : 1
         }
