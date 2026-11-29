@@ -5,7 +5,7 @@
   {
    "name": "count-every-entry",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "$0.lazy.filter { ($0 as? [String: Any])?[\"state\"] as? String == \"running\" }.count",
+   "old": "$0.lazy.filter { let s = ($0 as? [String: Any])?[\"state\"] as? String; return s == \"running\" || s == \"background\" }.count",
    "new": "$0.lazy.filter { _ in true }.count",
    "expect": "killed"
   },

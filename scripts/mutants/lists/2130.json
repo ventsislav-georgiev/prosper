@@ -1,0 +1,22 @@
+{
+ "entry": "2130",
+ "filter": "DchListParseTests/testSubagentsBackgroundCountsAsLive|DchListParseTests/testSubagentsBackgroundCountIsCapped|DchListParseTests/testSubagentsRunningCountWinsOverPanelAgents",
+ "mutants": [
+  {
+   "name": "drop-background",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "return s == \"running\" || s == \"background\" }.count }",
+   "new": "return s == \"running\" }.count }",
+   "expect": "killed",
+   "note": "testSubagentsBackgroundCountsAsLive ([1,2,0] reads [0,1,0]) and ...IsCapped"
+  },
+  {
+   "name": "only-background",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "return s == \"running\" || s == \"background\" }.count }",
+   "new": "return s == \"background\" }.count }",
+   "expect": "killed",
+   "note": "testSubagentsBackgroundCountsAsLive and the #2087 rows (running no longer counts)"
+  }
+ ]
+}
