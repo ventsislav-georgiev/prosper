@@ -121,10 +121,11 @@ final class AgentPanePerfTests: XCTestCase {
         return s
     }
 
-    /// The window on the 12-session store, 1600x900 at scale 1, the gate on, the X-ray seams faked; all put back after.
-    func rig(panes: Int, _ body: (AgentWindowModel, AgentsNSWindow, NSView) throws -> Void) throws {
+    /// The window on the 12-session store, 1600x900 at scale 1 (#2124 r6: `width` wide), the gate on, the X-ray seams
+    /// faked; all put back after.
+    func rig(panes: Int, width: CGFloat = 1600, _ body: (AgentWindowModel, AgentsNSWindow, NSView) throws -> Void) throws {
         try requireHeavyTests()
-        let d = Preferences.defaults, keys = ["agentWindowStyle", "xrayBottomTab", "xrayBottomFraction", "xrayOpenWithNewSessions"]
+        let d = Preferences.defaults, keys = ["agentWindowStyle", "xrayBottomTab", "xrayBottomFraction", "xrayOpenWithNewSessions", "xrayDocked"]
         XCTAssertFalse(d === UserDefaults.standard, "a private defaults store")
         let saved = keys.map { d.object(forKey: $0) }
         Preferences.xrayOpenWithNewSessions = false   // #2144: these rows open the drawer themselves (the default opens it)
@@ -157,7 +158,7 @@ final class AgentPanePerfTests: XCTestCase {
         let win = AgentsWindow.makeWindow(m, autosave: nil)
         defer { XrayPanels.shared.open = [:]; win.contentViewController = nil; win.close() }   // QA R2077 n1: close it too
         XrayPanels.window = { [weak win] _ in win }
-        win.setContentSize(NSSize(width: 1600, height: 900))
+        win.setContentSize(NSSize(width: width, height: 900))
         let v = try XCTUnwrap(win.contentView)
         settle(v)
         XCTAssertEqual(m.layout.panes.count, panes, "the fixture's panes")
@@ -254,6 +255,59 @@ final class AgentPanePerfTests: XCTestCase {
                 settle(v)
                 measure("xray.open (3 panes, kept rows: 60 tasks, 300 prompts)", v, model: m, after: { _ in win.toggleXray(); self.settle(v) }) { _ in
                     XCTAssertTrue(win.toggleXray())
+                }
+            }
+        }
+    }
+
+    /// #2124 r6 calibration: where the 3-pane close and the 1-pane open go outside the drawer. The same open and close as
+    /// testDrawerOpenAndClose, docked (the product default) and overlay (no room made: the panes and terminals keep their
+    /// frames), at 1600 pt and at 2200 pt (3 panes still tile beside the docked drawer: no too-small crossing). Untimed
+    /// first: the pane area and the panes shown closed and open, the terminal host views in the window and how many of
+    /// them one close keeps, re-adds, and keeps at a new size.
+    func testDrawerDockCalibration() throws {
+        func hosts(_ v: NSView) -> [AgentTerminalHostView] {
+            (v as? AgentTerminalHostView).map { [$0] } ?? v.subviews.flatMap(hosts)
+        }
+        let docked = XrayPanels.shared.docked
+        defer { XrayPanels.shared.docked = docked }
+        for (panes, width) in [(3, 1600.0), (3, 2200.0), (1, 1600.0)] {
+            for dock in [true, false] {
+                try rig(panes: panes, width: width) { m, win, v in
+                    XrayPanels.shared.docked = dock
+                    settle(v)
+                    let name = "\(panes) pane, \(Int(width)) pt, \(dock ? "docked" : "overlay")"
+                    let closed = (m.paneArea.size, m.shownPanes.count)
+                    XCTAssertTrue(win.toggleXray())
+                    settle(v)
+                    let open = (m.paneArea.size, m.shownPanes.count, hosts(v)), sizes = open.2.map(\.frame.size)
+                    let changes = m.paneAreaChanges
+                    XCTAssertTrue(win.toggleXray())
+                    settle(v)
+                    let after = hosts(v)
+                    let kept = after.filter { a in open.2.contains { $0 === a } }.count
+                    // (host, open size, closed size) of each host the close kept and resized
+                    let both = zip(open.2, sizes).filter { h, s in after.contains { $0 === h } && h.frame.size != s }.map { ($0, $1, $0.frame.size) }
+                    print("PERF-COUNT xray dock (\(name)): pane area closed \(closed.0) shown \(closed.1), open \(open.0) shown \(open.1);"
+                          + " one close: paneArea changes \(m.paneAreaChanges - changes), terminal hosts \(open.2.count) -> \(after.count)"
+                          + " (kept \(kept), re-added \(after.count - kept)), kept and resized \(both.count)")
+                    XCTAssertTrue(XrayPanels.shared.open.isEmpty)
+                    // the terminal views' own resize, the pane tree untouched: each kept host set to its open, then its
+                    // closed size (what a docked toggle does to it), put back to its closed size after
+                    if !both.isEmpty {
+                        measure("xray dock: \(both.count) terminal hosts resized alone (\(name))", v) { i in
+                            for (h, o, c) in both { h.setFrameSize(i % 2 == 0 ? o : c) }
+                        }
+                        for (h, _, c) in both { h.setFrameSize(c) }
+                        settle(v)
+                    }
+                    measure("xray.open (\(name))", v, model: m, after: { _ in win.toggleXray(); self.settle(v) }) { _ in
+                        XCTAssertTrue(win.toggleXray())
+                    }
+                    measure("xray.close (\(name))", v, model: m, before: { _ in win.toggleXray(); self.settle(v) }) { _ in
+                        XCTAssertTrue(win.toggleXray())
+                    }
+                    XCTAssertTrue(XrayPanels.shared.open.isEmpty)
                 }
             }
         }
