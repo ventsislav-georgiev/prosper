@@ -1,0 +1,110 @@
+{
+ "entry": "2148",
+ "filter": "AgentWindowD1Tests/(testPaneDragHint|testPaneDropZoneMathAtEveryScale)",
+ "mutants": [
+  {
+   "name": "2148-band-quarter",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+   "old": "static func dropBand(_ side: CGFloat) -> CGFloat { side / 3 }",
+   "new": "static func dropBand(_ side: CGFloat) -> CGFloat { side / 4 }",
+   "expect": "killed",
+   "note": "testPaneDragHintZoneTableIsTheMiddleThirdOnEveryShape and testPaneDropZoneMathAtEveryScale (centre rect)"
+  },
+  {
+   "name": "2148-band-capped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+   "old": "static func dropBand(_ side: CGFloat) -> CGFloat { side / 3 }",
+   "new": "static func dropBand(_ side: CGFloat) -> CGFloat { min(side / 3, sz(100)) }",
+   "expect": "killed",
+   "note": "testPaneDragHintZoneTableIsTheMiddleThirdOnEveryShape (square/wide/tall: the band capped at 100)"
+  },
+  {
+   "name": "2148-begin-noop",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    func begin() { if !active { active = true } }",
+   "new": "    func begin() { }",
+   "expect": "killed",
+   "note": "testPaneDragHintSourceStartsAndEndsOnEveryPath (hints from the start) and testPaneDragHintGroupHeadersAreMarkedDuringTheDragOnly (on during)"
+  },
+  {
+   "name": "2148-end-keeps-active",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if active { active = false }\n",
+   "new": "        _ = active\n",
+   "expect": "killed",
+   "note": "testPaneDragHintSourceStartsAndEndsOnEveryPath (no hints after the end)"
+  },
+  {
+   "name": "2148-end-keeps-hover",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if hover != nil { hover = nil }\n",
+   "new": "        _ = hover\n",
+   "expect": "killed",
+   "note": "testPaneDragHintSourceStartsAndEndsOnEveryPath (cancel path: no hover after the end)"
+  },
+  {
+   "name": "2148-ended-not-called",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "endedAt screenPoint: NSPoint, operation: NSDragOperation) { ended() }",
+   "new": "endedAt screenPoint: NSPoint, operation: NSDragOperation) { }",
+   "expect": "killed",
+   "note": "testPaneDragHintSourceStartsAndEndsOnEveryPath (every path)"
+  },
+  {
+   "name": "2148-no-hold",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        Self.live = self\n",
+   "new": "        _ = self\n",
+   "expect": "killed",
+   "note": "testPaneDragHintSourceStartsAndEndsOnEveryPath (the drag holds its source)"
+  },
+  {
+   "name": "2148-no-slop",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "hypot(p.x - a.at.x, p.y - a.at.y) >= AgentRowDragSourceView.slop",
+   "new": "hypot(p.x - a.at.x, p.y - a.at.y) >= 0",
+   "expect": "killed",
+   "note": "testPaneDragHintWindowStartsTheDragOnlyPastTheSlop (under the slop: still a click)"
+  },
+  {
+   "name": "2148-up-keeps-armed",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        case .leftMouseUp:\n            pending = nil\n",
+   "new": "        case .leftMouseUp:\n            break\n",
+   "expect": "killed",
+   "note": "testPaneDragHintWindowStartsTheDragOnlyPastTheSlop (an up disarms)"
+  },
+  {
+   "name": "2148-drag-area-arms",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let own = hit is AgentWindowDragView || hit is NSControl || hit is NSText",
+   "new": "let own = false && (hit is AgentWindowDragView || hit is NSControl || hit is NSText)",
+   "expect": "killed",
+   "note": "testPaneDragHintWindowStartsTheDragOnlyPastTheSlop (the move area keeps its press)"
+  },
+  {
+   "name": "2148-hover-on-model",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if dropHover?.pane != pane || dropHover?.zone != z { dragHints.hover = (pane, z) }",
+   "new": "if dropHover?.pane != pane || dropHover?.zone != z { objectWillChange.send(); dragHints.hover = (pane, z) }",
+   "expect": "killed",
+   "note": "testPaneDragHintLayersFollowTheLiveLayoutAndSkipThePaneTree (the pane tree's root re-run)"
+  },
+  {
+   "name": "2148-hints-always-off",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            if hints.active {\n                let c = PaneLayout.dropRect(.centre, in: size)",
+   "new": "            if hints.active && false {\n                let c = PaneLayout.dropRect(.centre, in: size)",
+   "expect": "killed",
+   "note": "testPaneDragHintLayersFollowTheLiveLayoutAndSkipThePaneTree (every pane: no hints layer)"
+  },
+  {
+   "name": "2148-group-hint-every-section",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints)",
+   "new": "dropHints: model.dragHints)",
+   "expect": "killed",
+   "note": "testPaneDragHintGroupHeadersAreMarkedDuringTheDragOnly (a mark on a non-group header)"
+  }
+ ]
+}

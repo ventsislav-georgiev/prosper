@@ -62,6 +62,8 @@ tag from the now-released section and put it on the new top draft.
   background work. (#2130)
 - Agent Sessions: a session's state icon shows which agent runs it, with Claude Code's own spinner
   while it works; the separate agent mark is gone. (#2150)
+- Agent Sessions: dragging a session shows where it can go on every pane, with a smaller centre
+  zone, and marks the groups. (#2148)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
