@@ -125,9 +125,12 @@ final class ProsperTraceLoaderView: NSView {
         setAccessibilityLabel("Loading")
         // ThemeStore publishes on the main actor after the new palette is in ThemeRuntime (ModelSetup.followTheme).
         sinks.append(generation.sink { [weak self] _ in MainActor.assumeIsolated { self?.reink() } })
+        // inline when posted on main (a test's main-queue block never drains a hop to main), else hop to main
         sinks.append(center.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.restart() } })
+            .sink { [weak self] _ in
+                guard Thread.isMainThread else { DispatchQueue.main.async { self?.restart() }; return }
+                MainActor.assumeIsolated { self?.restart() }
+            })
         updatePaths()
         restart()
     }

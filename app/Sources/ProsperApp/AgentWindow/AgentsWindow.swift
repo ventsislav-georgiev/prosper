@@ -4927,7 +4927,7 @@ struct AgentStateChip: View {
     /// picker or the button (nor flips the header to its compact form); the capsule hugs its text.
     var body: some View {
         ZStack(alignment: .leading) {
-            ForEach(AgentState.allCases, id: \.self) { chip(AgentGlyph.mark($0, kind: kind), $0.label, agentStateColor($0)).hidden() }
+            ForEach(AgentState.allCases, id: \.self) { chip(AgentGlyph.mark($0, kind: kind) == .spinner ? .text(AgentGlyph.rest) : AgentGlyph.mark($0, kind: kind), $0.label, agentStateColor($0)).hidden() }
             chip(.text(Self.endedGlyph), Self.endedLabel, Neon.textSecondary).hidden()
             if ended {
                 chip(.text(Self.endedGlyph), label, Neon.textSecondary).modifier(AgentHeaderRenameHidden(renaming: renaming))

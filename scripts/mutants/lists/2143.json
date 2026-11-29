@@ -77,8 +77,8 @@
   {
    "name": "motion-change-dropped",
    "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
-   "old": "            .sink { [weak self] _ in MainActor.assumeIsolated { self?.restart() } })",
-   "new": "            .sink { _ in })",
+   "old": "                MainActor.assumeIsolated { self?.restart() }\n            })",
+   "new": "            })",
    "expect": "killed",
    "note": "testReduceMotionChangeNotificationRestartsTheLoader"
   },
@@ -129,6 +129,14 @@
    "new": "        let line: CGFloat = 2",
    "expect": "killed",
    "note": "testLineWidthScalesWithTheSide"
+  },
+  {
+   "name": "reduce-motion-hop-to-main",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "            .sink { [weak self] _ in\n                guard Thread.isMainThread else { DispatchQueue.main.async { self?.restart() }; return }\n                MainActor.assumeIsolated { self?.restart() }\n            })",
+   "new": "            .receive(on: DispatchQueue.main)\n            .sink { [weak self] _ in MainActor.assumeIsolated { self?.restart() } })",
+   "expect": "killed",
+   "note": "ProsperTraceLoaderTests/testReduceMotionChangeNotificationRestartsTheLoader: a main-queue-posted change is handled inline"
   }
  ]
 }
