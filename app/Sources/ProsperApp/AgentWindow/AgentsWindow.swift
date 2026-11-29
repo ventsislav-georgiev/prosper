@@ -1290,7 +1290,8 @@ struct AgentSidebarView: View {
                 // the update that also moved the row to another section, the scroll to its new item moved nothing (CI red:
                 // AgentWindowSidebarRedrawTests :249); inside the list (the base) it ran after the list's own update.
                 DispatchQueue.main.async { [weak model] in
-                    guard let model, let id, model.selection == id, let item = AgentSidebarList.item(id, model) else { return }
+                    guard AgentSidebarList.scrollsToSelection, let model, let id, model.selection == id,
+                          let item = AgentSidebarList.item(id, model) else { return }
                     AgentSidebarList.scrollProbe?(item)
                     proxy.scrollTo(item)
                 }
@@ -1374,6 +1375,8 @@ struct AgentSidebarList: View, Equatable {
     static var bodyProbe: (() -> Void)?
     /// Tests: each scroll-to-selection's target (nil in the product).
     static var scrollProbe: ((ItemID) -> Void)?
+    /// Tests (#2125 r4 diagnosis): false skips the scroll to the selection (true in the product).
+    static var scrollsToSelection = true
 
     /// Every model value the list body reads. A new read in the body must be added here (else a stale list).
     struct Inputs: Equatable {
