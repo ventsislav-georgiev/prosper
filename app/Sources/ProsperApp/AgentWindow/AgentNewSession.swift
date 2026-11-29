@@ -700,10 +700,12 @@ struct AgentNewSessionView: View {
 /// the gate's reason while it refuses.
 struct AgentNewSessionButtons: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
-    @ObservedObject var model: AgentWindowModel
+    /// #2125: read in the actions only, so not observed: the title row's equality decides when the pair is redrawn.
+    let model: AgentWindowModel
     @ObservedObject var store: AgentIslandStore
 
     var body: some View {
+        let _ = AgentSidebarContent.bodyProbe?("new session buttons")
         let why = store.resumeGate.refusal
         HStack(spacing: sz(4)) {
             icon("apple.terminal", help: Self.help("New shell (⇧⌘N)", refusal: why), label: "New shell", on: why == nil) {
