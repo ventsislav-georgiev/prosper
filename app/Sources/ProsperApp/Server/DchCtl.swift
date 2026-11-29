@@ -140,6 +140,24 @@ enum DchCtl {
         argv.first == "--follow" || argv.first == "--xray" && xrayScan(Array(argv.dropFirst(2)), dch: [Int.max]).seen["--follow"] != nil
     }
 
+    /// #2172, dch serve's ctl_secret for --answer (serve.c:1611-1629, on_ctl :1673-1680@v1.224.0): dch takes only
+    /// `--answer <qid> -` with the text on stdin (dch.c:20943-20954, else "bad usage", exit 2), so the text becomes "-" and
+    /// stdin its bytes plus the one LF the child trims. Any other argv as it came, stdin nil (/dev/null). Only for an argv
+    /// refusal() passed: the walk steps over values as xrayScan does, so a value spelled "--answer" is not the flag.
+    static func secret(_ argv: [String]) -> (argv: [String], stdin: Data?) {
+        guard argv.first == "--xray" else { return (argv, nil) }
+        var i = 2
+        while i + 2 < argv.count {
+            if argv[i] == "--answer" {
+                var run = argv
+                run[i + 2] = "-"
+                return (run, Data((argv[i + 2] + "\n").utf8))
+            }
+            i += xrayValued.contains(argv[i]) || xrayGatedValued.contains(argv[i]) ? 2 : 1
+        }
+        return (argv, nil)
+    }
+
     /// dch's flag test (dch.c main): "-" alone is a word, not a flag.
     static func isFlag(_ w: String) -> Bool { w.utf8.first == 0x2d && w.utf8.count > 1 }   // #877: the byte, as dch
 
@@ -613,8 +631,9 @@ final class DchCtlJob: @unchecked Sendable {
     /// #1680: `holdBusy` (serve's ctl_hold, a counted follow's first run): when it ends with exit 1, no stdout and stderr
     /// exactly "dch: busy\n" (the master's 4 subscriber slots full while the oldest is cut), nothing is sent, the job
     /// stays open and this returns true: the caller waits retryDelay and runs it once more. Else false, as before.
+    /// #2172: `stdin` (DchCtl.secret's, an --answer's text) is written whole into a pipe before the spawn, else /dev/null.
     @discardableResult
-    func run(path: String, argv: [String], env: [String: String], cwd: String?, follow: Bool, cap: Int,
+    func run(path: String, argv: [String], env: [String: String], cwd: String?, follow: Bool, cap: Int, stdin: Data? = nil,
              holdBusy: Bool = false, afterReap: @Sendable () -> Void = {}, timeout: TimeInterval, grace: TimeInterval, after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void = DchCtl.after,
              send: @escaping @Sendable (Data) -> Bool, reply: @escaping @Sendable (Data) -> Void) -> Bool {
         let p = Process()
@@ -626,6 +645,23 @@ final class DchCtlJob: @unchecked Sendable {
         p.standardOutput = out
         p.standardError = err
         p.standardInput = FileHandle.nullDevice
+        if let stdin {
+            // serve's on_ctl: at most 4001 bytes into an empty pipe (it holds them all), then closed so dch reads to EOF.
+            // A partial write goes on from where it stopped; non-blocking, so a text the pipe cannot hold fails (EAGAIN)
+            // and runs nothing, never a hang.
+            let pin = Pipe(), w = pin.fileHandleForWriting.fileDescriptor
+            var n = fcntl(w, F_SETFL, O_NONBLOCK) == 0 ? 0 : -1
+            while n >= 0, n < stdin.count {
+                let k = stdin.withUnsafeBytes { Darwin.write(w, $0.baseAddress! + n, $0.count - n) }
+                n = k > 0 ? n + k : k < 0 && errno == EINTR ? n : -1
+            }
+            try? pin.fileHandleForWriting.close()
+            guard n == stdin.count else {
+                if end(.none) { reply(DchControlOps.error("dch could not be run")) }
+                return false
+            }
+            p.standardInput = pin
+        }
         // #841: the reap writes `wake`, so the pump stops waiting on a pipe a leftover writer holds.
         // QA #688 F1: closed here on every return. The early returns never spawn, so nothing writes it;
         // past the spawn, run() returns only after exited.wait(), which follows the handler's one write,

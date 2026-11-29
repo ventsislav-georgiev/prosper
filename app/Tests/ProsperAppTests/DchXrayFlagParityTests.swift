@@ -436,4 +436,39 @@ final class DchXrayFlagParityTests: XCTestCase {
             }
         }
     }
+
+    /// #2172 r2, dch serve's ctl_secret for --answer (serve.c:1611-1629, :1673-1680@v1.224.0): dch runs only `--answer <qid> -`
+    /// with the text on stdin (dch.c:20943-20954). Red on r1, which ran the phone's argv as it came (stdin /dev/null): exit 2.
+    func testAnswerTextGoesOnStdinAsServesCtlSecret() {
+        let long = String(repeating: "a", count: 4000)
+        let moved: [([String], [String], String)] = [
+            (["--xray", "api", "--answer", "OQ-7", "Yes, ship it.", "--json"],   // the phone's, XrayLists.swift:405
+             ["--xray", "api", "--answer", "OQ-7", "-", "--json"], "Yes, ship it.\n"),
+            (["--xray", "api", "--json", "--notify", "api-qa", "--answer", "q1", "no"],
+             ["--xray", "api", "--json", "--notify", "api-qa", "--answer", "q1", "-"], "no\n"),
+            (["--xray", "api", "--answer", "OQ-7", "two\nlines", "--notify", "api", "--json"],
+             ["--xray", "api", "--answer", "OQ-7", "-", "--notify", "api", "--json"], "two\nlines\n"),
+            (["--xray", "api", "--json", "--answer", "OQ-7", "--json"], ["--xray", "api", "--json", "--answer", "OQ-7", "-"], "--json\n"),
+            (["--xray", "api", "--answer", "q1", long, "--json"], ["--xray", "api", "--answer", "q1", "-", "--json"], long + "\n"),
+        ]
+        for (argv, run, text) in moved {
+            let tag = argv.prefix(5).joined(separator: " ")
+            XCTAssertTrue(DchCtl.refusal(argv, create: true, xrayDch: [1, 224, 0]) == nil, tag)
+            let s = DchCtl.secret(argv)
+            XCTAssertEqual(s.argv, run, tag)
+            XCTAssertEqual(s.stdin, Data(text.utf8), tag)
+        }
+        XCTAssertEqual(DchCtl.secret(["--xray", "api", "--answer", "q1", long, "--json"]).stdin?.count, 4001, "4000 bytes whole, then the LF")
+        let kept: [[String]] = [
+            ["--xray", "api", "--questions", "--json"], ["--xray", "api", "--search", "--answer", "--scope", "project", "--json"],
+            ["--xray", "api", "--json", "--ref", "x"], ["--xray", "api", "--search", "ab", "--json"],
+            ["--xray", "api", "--json", "--since", "--answer", "x", "y"],   // the walk alone: a value spelled "--answer" is skipped
+            ["--send", "alpha", "--", "--answer", "q1", "t"], ["--status", "alpha"],
+        ]
+        for argv in kept {
+            let s = DchCtl.secret(argv)
+            XCTAssertEqual(s.argv, argv, argv.joined(separator: " "))
+            XCTAssertTrue(s.stdin == nil, argv.joined(separator: " "))
+        }
+    }
 }
