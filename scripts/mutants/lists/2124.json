@@ -1,6 +1,6 @@
 {
  "entry": "2124",
- "filter": "AgentWindowD1Tests/testInViewResizeKeepingTheShownPanesFollowsNothing|AgentWindowD1Tests/testInViewRowsAreTheOtherShownPanesSessions|AgentWindowPaneAreaTests",
+ "filter": "AgentWindowD1Tests/testInViewResizeKeepingTheShownPanesFollowsNothing|AgentWindowD1Tests/testInViewRowsAreTheOtherShownPanesSessions|AgentWindowPaneAreaTests|XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip",
  "mutants": [
   {
    "name": "follow-every-resize",
@@ -33,6 +33,30 @@
    "new": "            if oldValue.isEmpty || panesShown(in: paneArea) != shownPanes { paneAreaFollows += 1; follow() }",
    "expect": "killed",
    "note": "testInViewResizeKeepingTheShownPanesFollowsNothing: 'a too-small crossing follows'"
+  },
+  {
+   "name": "2124-strip-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                if !strip.isEmpty {\n                    ViewThatFits(in: .horizontal) {",
+   "new": "                if true {\n                    ViewThatFits(in: .horizontal) {",
+   "expect": "killed",
+   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: no strip copy built while reading (0 strip bodies)"
+  },
+  {
+   "name": "2124-strip-never",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                if !strip.isEmpty {\n                    ViewThatFits(in: .horizontal) {",
+   "new": "                if strip.isEmpty {\n                    ViewThatFits(in: .horizontal) {",
+   "expect": "killed",
+   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: the tabs came: the strip is built"
+  },
+  {
+   "name": "2124-probe-off",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        let _ = XrayPaneProbe.bodies?[\"strip\", default: 0] += 1",
+   "new": "        let _ = XrayPaneProbe.bodies?[\"strip\", default: 0] += 0",
+   "expect": "killed",
+   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: the tabs came: the strip is built (the probe is what the row reads)"
   }
  ]
 }
