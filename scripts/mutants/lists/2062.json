@@ -77,8 +77,8 @@
   {
    "name": "typing-name-ignores-new-group",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "var typingName: Bool { renaming != nil || layoutRenaming != nil || newGroup != nil }",
-   "new": "var typingName: Bool { renaming != nil || layoutRenaming != nil }",
+   "old": "layoutRenaming != nil || newGroup != nil || groupEdit",
+   "new": "layoutRenaming != nil || groupEdit",
    "expect": "killed",
    "filter": "AgentSessionGroupMoveTests/testTheNewGroupFieldStandsTheKeyChordsDown"
   },
