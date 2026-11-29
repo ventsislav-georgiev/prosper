@@ -587,6 +587,9 @@ final class AgentWindowModel: ObservableObject {
     /// and paneArea (the too-small fallback). The model stays the source of truth.
     let rowFlags = AgentSidebarRowFlags()
     private func syncRowFlags() { rowFlags.sync(selection: selection, inView: inViewRows) }
+    /// #2131: the sidebar list's items whose whole frame is inside its visible area (AgentSidebarList's
+    /// onScrollTargetVisibilityChange, threshold 1); not published: only the scroll to the selection reads it.
+    var sidebarFullyVisible: Set<AgentSidebarList.ItemID> = []
     /// #900 B2 step 6b2e (R900-4b-1, 3.4): the too-small tier of `paneArea` for the active layout, published so a resize
     /// that only crosses the line redraws the sidebar's glyphs and the band's chip. Gate on only; written only on a
     /// change, from paneArea's didSet (the view's onAppear/onChange actions, after the body pass) and the layout's.
