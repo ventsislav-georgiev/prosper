@@ -116,6 +116,7 @@ final class AgentPanePerfTests: XCTestCase {
         print("PERF-COUNT \(name): sidebar row bodies per run \(Double(bodies) / 10)")
         print("PERF-COUNT \(name): per run (before, op, after): area bodies \(Double(area) / 10) pane columns \(Double(columns) / 10)"
               + " xray drawer \(xray("drawer")) dock \(xray("dock")) button \(xray("button"))"
+              + " tab strips \(Double(XrayPaneProbe.bodies?["strip"] ?? 0) / 10)"   // #2124
               + (model.map { " paneArea changes \(Double($0.paneAreaChanges - changes) / 10) follows \(Double($0.paneAreaFollows - follows) / 10)" } ?? ""))
         return s
     }

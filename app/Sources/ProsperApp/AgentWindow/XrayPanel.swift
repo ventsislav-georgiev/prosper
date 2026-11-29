@@ -1853,8 +1853,8 @@ struct XrayDock: ViewModifier {
     }
 }
 
-/// #2093 test seam: body passes of each pane's X-ray button, drawer and dock, keyed "<kind> <pane>"; nil (the product):
-/// nothing counted, no key built.
+/// #2093 test seam: body passes of each pane's X-ray button, drawer and dock, keyed "<kind> <pane>"; #2124: and every
+/// XrayTabStrip copy's, keyed "strip"; nil (the product): nothing counted, no key built.
 enum XrayPaneProbe {
     @MainActor static var bodies: [String: Int]?
     @MainActor static func count(_ kind: String, _ pane: UUID) { bodies?["\(kind) \(pane)", default: 0] += 1 }
@@ -1905,11 +1905,14 @@ struct XrayPanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: sz(6)) {
                 // Narrow: the counts go first, then the names scroll (design 3.1); capsule buttons ignore no UI scale.
-                ViewThatFits(in: .horizontal) {
-                    XrayTabStrip(items: strip, tab: panel.tab, counts: true, select: panel.select).equatable()
-                    XrayTabStrip(items: strip, tab: panel.tab, counts: false, select: panel.select).equatable()
-                    ScrollView(.horizontal, showsIndicators: false) {
+                // #2124: no tabs yet (Reading..., or none): no strip, so an open builds none of its three copies or the scroll view
+                if !strip.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        XrayTabStrip(items: strip, tab: panel.tab, counts: true, select: panel.select).equatable()
                         XrayTabStrip(items: strip, tab: panel.tab, counts: false, select: panel.select).equatable()
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            XrayTabStrip(items: strip, tab: panel.tab, counts: false, select: panel.select).equatable()
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -2328,6 +2331,7 @@ struct XrayTabStrip: View, Equatable {
     }
 
     var body: some View {
+        let _ = XrayPaneProbe.bodies?["strip", default: 0] += 1   // #2124: tests only (nil: nothing)
         HStack(spacing: 0) {
             ForEach(items, id: \.tab) { item in
                 let t = item.tab
