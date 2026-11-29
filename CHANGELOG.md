@@ -27,7 +27,8 @@ tag from the now-released section and put it on the new top draft.
   background shell or monitor does, X-ray's tasks carry their descriptions, a session's
   questions count no longer goes stale after dch is upgraded, and each session's open
   questions are read in the background about once a minute (one at a time across the Mac,
-  at low priority).
+  at low priority), and a session's subagent count includes its background subagents and no
+  longer counts ones that just ended.
 - Moving a session to a group now shows it under the new group at once, instead of after a few
   seconds; if the move fails, it goes back and says why.
 - Agent Sessions: right-click menus on session rows (and their Model, Effort and Move to group
