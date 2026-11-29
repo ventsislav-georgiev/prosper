@@ -112,6 +112,48 @@ final class DchListParseTests: XCTestCase {
 
     /// An older dch prints nothing for `--ls-json` — the caller must see "no rows"
     /// and fall back to the TSV list, not a half-built row.
+    /// #2146, red at TIP (no DchListRow.subagents). Mutants sub-keep-all (no state check: a non-object or a state-less
+    /// entry kept) and sub-text-uncapped fail here: an entry is kept when it is an object with a string state; each text is
+    /// kept within DchShell.maxTextBytes, else ""; `started` only a whole number >= 0; no key or a non-array is nil, [] is [].
+    func testSubagentListKeepsWellFormedEntriesAndCapsText() {
+        let long = String(repeating: "x", count: DchShell.maxTextBytes + 1)
+        let ok = String(repeating: "y", count: DchShell.maxTextBytes)
+        let json = """
+        [{"name":"a","subagents":[{"id":"s1","type":"worker-opus-medium","description":"Fix the parser","started":100,"state":"running"},
+            {"id":"s2","type":"\(long)","description":"\(ok)","started":-4,"state":"background"},
+            {"id":"s3","state":"done","started":1.5,"ended":9},{"id":7,"type":true,"started":true,"state":"failed"},
+            "running",{"id":"s4"},{"state":5},7,null,[]]},
+         {"name":"b","subagents":[]},{"name":"c"},{"name":"d","subagents":{"state":"running"}},{"name":"e","subagents":null}]
+        """
+        let rows = DchCommand.parseListJSON(Data(json.utf8))
+        XCTAssertEqual(rows.count, 5)
+        let a = rows.first?.subagents ?? []
+        XCTAssertEqual(a.map(\.state), ["running", "background", "done", "failed"], "malformed entries dropped")
+        XCTAssertEqual(a.first, DchSubagent(state: "running", id: "s1", type: "worker-opus-medium", description: "Fix the parser", started: 100))
+        XCTAssertEqual(a.dropFirst().first?.type, "", "over the cap: dropped, the entry kept")
+        XCTAssertEqual(a.dropFirst().first?.description, ok, "at the cap: kept")
+        XCTAssertTrue(a.dropFirst().first?.started == nil, "a negative start is unknown")
+        XCTAssertTrue(a.dropFirst(2).first?.started == nil, "a fraction is unknown")
+        XCTAssertEqual(a.last.map { [$0.id, $0.type] }, ["", ""], "non-string texts are empty")
+        XCTAssertTrue(a.last?.started == nil, "a bool is not a start")
+        XCTAssertEqual(rows.dropFirst().first?.subagents, [], "[]: none")
+        XCTAssertTrue(rows.dropFirst(2).allSatisfy { $0.subagents == nil }, "no key, a non-array, null: unknown")
+    }
+
+    /// #2146: the list's live entries are runningSubagents' count over the same array (the header's robot count), for
+    /// well-formed, malformed and unknown-state entries alike. Mutant sub-live-running-only (live drops "background") fails.
+    func testSubagentListLiveCountEqualsRunningSubagents() throws {
+        let arrays = [#"[{"state":"running"},{"state":"background"},{"state":"done"},{"state":"failed"}]"#,
+                      #"[{"state":"Background"},{"state":"paused"},{"id":"x"},"running",{"state":"running","started":"5"}]"#,
+                      #"[{"state":"background","type":7},{"state":"background"},null]"#, "[]"]
+        for text in arrays {
+            let v = try JSONSerialization.jsonObject(with: Data(text.utf8))
+            XCTAssertEqual(DchSubagent.list(v)?.filter(\.live).count, DchListRow.runningSubagents(v), text)
+            let row = DchCommand.parseListJSON(Data(#"[{"name":"a","agents":0,"subagents":\#(text)}]"#.utf8)).first
+            XCTAssertEqual(row?.subagents?.filter(\.live).count, row?.agents, text)
+        }
+    }
+
     func testEmptyAndGarbageJsonYieldNoRows() {
         XCTAssertTrue(DchCommand.parseListJSON(Data()).isEmpty)
         XCTAssertTrue(DchCommand.parseListJSON(Data("dch: unknown option\n".utf8)).isEmpty)

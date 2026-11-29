@@ -117,6 +117,8 @@ struct AgentSession: Equatable, Identifiable {
     var wireState: String? = nil
     /// #896: dch's `cols`/`rows`/`clients` (AgentTranscriptMapping.ptySizes); nil when dch leaves them out.
     var pty: AgentSessionPty? = nil
+    /// #2146: DchListRow.subagents, every state; nil when dch did not say (the X-ray Agents tab says it does not know).
+    var subagents: [DchSubagent]? = nil
     /// #1558: dch 1.101's `shells` (DchListRow.shells), newest first; [] when dch leaves the key out or runs none.
     var shells: [DchShell] = []
     /// #1996: dch 1.182's `agent` (DchListRow.agent): "claude", "codex", "" (dch says neither), nil (dch did not say).
@@ -861,6 +863,7 @@ enum AgentIsland {
                              transcriptPath: edit ? nil : mapping[row.name]?.path,
                              claudeForeground: foreground[row.name], cwd: row.cwd, harness: row.harness,
                              wireState: edit ? "idle" : row.state, pty: ptys[row.name],
+                             subagents: edit ? nil : row.subagents,
                              shells: edit ? [] : row.shells ?? [], agent: row.agent,
                              group: row.group, groupManual: row.groupManual, questions: edit ? nil : row.questions)
                 return AgentModelEffort.carry(AgentModelEffort.resolve(s, previous: before[s.key], io: modelIO),

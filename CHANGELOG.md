@@ -67,6 +67,7 @@ tag from the now-released section and put it on the new top draft.
   zone, and marks the groups. (#2148)
 - X-ray: tabs in order of use: Tasks, Memory, Prompts, Search, Refs on top; PRs, Questions,
   Schedules, Agents, Shells in the bottom pane. (#2145)
+- X-ray: the bottom pane lists the session's running subagents, shells and pull requests. (#2146)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
