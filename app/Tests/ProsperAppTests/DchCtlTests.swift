@@ -259,6 +259,23 @@ final class DchCtlTests: XCTestCase {
         for (argv, why) in refused { XCTAssertEqual(DchCtl.refusal(argv, create: true), why, "\(argv)") }
     }
 
+    /// #2176: the phone's Agents and Shells tabs read ctl ["--ls-json"] (prosper-ios XrayLists.sessionLists). Exactly
+    /// that runs, create on or off; any word after it is refused, a name or a flag (--remote dials on, --follow streams).
+    func testLsJsonAloneIsAllowedAndNothingAfterIt() {
+        for create in [true, false] {
+            XCTAssertTrue(DchCtl.refusal(["--ls-json"], create: create) == nil, "create \(create)")
+            for (argv, why) in [(["--ls-json", "x"], "ctl does not allow x with --ls-json"),
+                                (["--ls-json", "--remote"], "ctl does not allow --remote with --ls-json"),
+                                (["--ls-json", "--follow"], "ctl does not allow --follow with --ls-json")] {
+                XCTAssertEqual(DchCtl.refusal(argv, create: create), why, "\(argv) create \(create)")
+            }
+        }
+        XCTAssertFalse(DchCtl.follows(["--ls-json"]), "the normal timeout and cap")
+        XCTAssertEqual(DchCtlOps().timeout(of: "--ls-json"), 60)
+        XCTAssertTrue(DchCtl.secret(["--ls-json"]).stdin == nil, "stdin /dev/null")
+        XCTAssertEqual(DchCtl.secret(["--ls-json"]).argv, ["--ls-json"])
+    }
+
     func testSpawnAndReviveNeedCreate() {
         for argv in [["--spawn", "alpha"], ["--spawn", "alpha", "--", "/bin/sh"], ["--revive", "alpha", "--json"]] {
             XCTAssertEqual(DchCtl.refusal(argv, create: false), DchCtl.createOff, "\(argv)")
@@ -761,6 +778,21 @@ final class DchCtlTests: XCTestCase {
                        "no cwd: the host user's home")
         XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("sock"), encoding: .utf8), sock, "the env seam's dir")
         XCTAssertFalse(r.queue.sync { r.conn.inFlight }, "the exit ends the request")
+    }
+
+    /// #2176: the phone's ctl ["--ls-json"] through the connection to a fake dch: the argv arrives as sent, dch's JSON
+    /// comes back on 0x31, then 0x33 {"exit": 0}. Before #2176 a 0x13 "ctl needs a verb and its arguments" and no run.
+    func testLsJsonRoundTripReturnsTheListOnStdout() throws {
+        let json = #"[{"name":"api","subagents":[{"id":"a1"}],"shells":[{"id":"s1"}]}]"#
+        let f = try fake("printf '%s\\n' \"$@\" > \"$D/argv\"; printf '%s\\n' '\(json)'")
+        let r = rig(f.path)
+        send(r, Self.ctl(["--ls-json"]))
+        XCTAssertTrue(wait(5) { !finals(r).isEmpty })
+        XCTAssertEqual(finals(r).count, 1)
+        XCTAssertEqual(Self.type(try XCTUnwrap(all(r).last)), DchFrame.ctlExit, "0x33, not a refusal")
+        XCTAssertEqual(Self.object(all(r).last) as NSDictionary, ["exit": 0] as NSDictionary)
+        XCTAssertEqual(bytes(r, DchFrame.ctlStdout), Data((json + "\n").utf8))
+        XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--ls-json\n", "argv as sent")
     }
 
     /// #1171: the phone's `--send` that dch reports as dropped (dch 1.64.0+: exit 1, its words on stderr) reaches the
