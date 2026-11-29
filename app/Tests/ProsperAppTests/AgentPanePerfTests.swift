@@ -378,6 +378,96 @@ final class AgentPanePerfTests: XCTestCase {
                 }.frame(width: w)
             }
         }
+        // #2124 r5: the kept Tasks rows' parts: 36 rows (the drawer's visible count) as XrayTaskRowView, as the list draws
+        // it (+ XrayScrollRow), as a copy of its body (TaskRowShape), and the copy with one part left out each
+        let n = 36
+        struct Line: Identifiable { let id: String, row: XrayTaskRow }
+        func rows(_ p: XrayPanelModel) -> [Line] {
+            Array(p.taskLines.compactMap { l in l.task.map { Line(id: l.id, row: XrayTaskRow($0, now: XrayPanelTasksTests.now)) } }.prefix(n))
+        }
+        func list<V: View>(_ name: String, _ cell: @escaping (XrayPanelModel, String, XrayTaskRow) -> V) {
+            row("\(n) task rows: \(name)", kept: true) { p in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { ForEach(rows(p)) { cell(p, $0.id, $0.row) } }
+                }.padding(sz(10)).frame(width: w)
+            }
+        }
+        list("XrayTaskRowView") { p, _, r in XrayTaskRowView(row: r, cols: p.taskCols) {} }
+        list("XrayTaskRowView + XrayScrollRow (the list's cell)") { p, id, r in
+            XrayTaskRowView(row: r, cols: p.taskCols) {}.modifier(XrayScrollRow(panel: p, id: id, tab: .tasks))
+        }
+        list("TaskRowShape, all parts (a copy)") { p, _, r in ThemedShape(shape: TaskRowShape(row: r, cols: p.taskCols, drop: [])) }
+        list("TaskRowShape without theme observer") { p, _, r in TaskRowShape(row: r, cols: p.taskCols, drop: []) }
+        for part in TaskRowShape.Part.allCases {
+            list("TaskRowShape without \(part.rawValue)") { p, _, r in ThemedShape(shape: TaskRowShape(row: r, cols: p.taskCols, drop: [part])) }
+        }
+        list("TaskRowShape title only") { p, _, r in TaskRowShape(row: r, cols: p.taskCols, drop: Set(TaskRowShape.Part.allCases)) }
+        list("one Text per row") { _, _, r in Text(verbatim: r.title).frame(height: sz(XrayText.rowHeight)) }
+        // the row model the list builds per body (XrayPanelView.taskList), 60 tasks: work per row, not layout
+        let p = XrayPanelModel(target: target, tab: .tasks)
+        p.apply(tasks: Self.tasks, memory: Self.memory, chapters: Self.chapters)
+        defer { p.stop() }
+        let tasks = p.taskLines.compactMap(\.task)
+        XCTAssertTrue(tasks.count >= n, "\(tasks.count) tasks shown")
+        let inits = (0..<Self.runs).map { _ in Self.ms { for t in tasks { _ = XrayTaskRow(t, now: XrayPanelTasksTests.now) } } }
+        print(String(format: "PERF XrayTaskRow init x%d (the shown tasks) p50 %.3f p95 %.3f ms", tasks.count, Samples.pct(inits, 0.5), Samples.pct(inits, 0.95)))
+    }
+
+    /// #2124 r5 calibration: XrayTaskRowView's theme observer (#891) around the copy of its body.
+    struct ThemedShape: View {
+        @ObservedObject var liveTheme = ThemeStore.shared
+        let shape: TaskRowShape
+        var body: some View { shape }
+    }
+
+    /// #2124 r5 calibration: XrayTaskRowView's body as its parts (a copy; `drop` leaves parts out). Keep in step with
+    /// XrayPanel.swift's XrayTaskRowView.rowButton.
+    struct TaskRowShape: View {
+        enum Part: String, CaseIterable { case button, mark, id, link, label, age, probes, help, frame }
+        let row: XrayTaskRow, cols: XrayTaskCols, drop: Set<Part>
+
+        struct On<M: ViewModifier>: ViewModifier {
+            let on: Bool, m: M
+            func body(content: Content) -> some View { if on { content.modifier(m) } else { content } }
+        }
+        func probe(_ kind: String) -> On<AgentPaneProbe> { On(on: !drop.contains(.probes), m: AgentPaneProbe(kind: kind)) }
+
+        var body: some View {
+            Group {
+                if drop.contains(.button) { cells } else { Button {} label: { cells }.buttonStyle(.plain) }
+            }
+            .modifier(On(on: !drop.contains(.help), m: HelpText(text: row.blocked ?? "")))
+            .accessibilityLabel(row.spoken)
+        }
+        struct HelpText: ViewModifier {
+            let text: String
+            func body(content: Content) -> some View { content.help(text) }
+        }
+        struct RowFrame: ViewModifier {
+            func body(content: Content) -> some View { content.frame(height: sz(XrayText.rowHeight)).contentShape(Rectangle()) }
+        }
+
+        var cells: some View {
+            HStack(spacing: sz(6)) {
+                if !drop.contains(.mark) { Image(systemName: row.mark).foregroundStyle(XrayInk.textSecondary) }
+                if !drop.contains(.id) { XrayCol(text: row.id, widest: cols.id, trailing: true).foregroundStyle(XrayInk.textSecondary) }
+                if !drop.contains(.link) {
+                    Image(systemName: "link").font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).opacity(0.6)
+                        .opacity(row.blocked == nil ? 0 : 1).modifier(probe(row.blocked == nil ? "xrayNotBlocked" : "xrayBlocked"))
+                }
+                Text(verbatim: row.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail)
+                    .layoutPriority(1).modifier(probe("xrayTitle"))
+                Spacer(minLength: sz(4))
+                if !drop.contains(.label) {
+                    XrayCol(text: row.label, widest: cols.label).foregroundStyle(XrayInk.textSecondary).modifier(probe("xrayStatus"))
+                }
+                if !drop.contains(.age) {
+                    XrayCol(text: row.age, widest: cols.age, trailing: true).foregroundStyle(XrayInk.textSecondary).modifier(probe("xrayAge"))
+                }
+            }
+            .font(Neon.font(XrayText.row))
+            .modifier(On(on: !drop.contains(.frame), m: RowFrame()))
+        }
     }
 
     /// Op 5: an answer applied to an open drawer (the main-thread part: parse in take*, publish, layout), the big answers
