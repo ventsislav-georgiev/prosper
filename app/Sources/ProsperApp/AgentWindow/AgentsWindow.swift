@@ -2310,19 +2310,19 @@ struct AgentDigitChip: View {
 extension AgentSidebarRowView {
     /// The state mark's slot (#1371: moved out of `body` unchanged, the island's session row draws it too).
     var stateMark: some View {
-        Self.stateMark(row.state, pinned: row.record?.pinned == true, pin: ink(.quiet), inks: inks)
+        Self.stateMark(row.state, kind: row.agentKind, pinned: row.record?.pinned == true, pin: ink(.quiet), inks: inks)
     }
 
     /// #1661: the mark itself, by state; a Layouts row draws it too (its layout's working or idle), so its name starts at
-    /// the session names' x.
-    static func stateMark(_ state: AgentState?, pinned: Bool = false, pin: Color = .clear, inks: Inks? = nil) -> some View {
+    /// the session names' x. #2150: `kind` picks the agent's mark (AgentGlyph.mark); nil keeps the state's own glyph.
+    static func stateMark(_ state: AgentState?, kind: AgentSidebar.AgentKind? = nil, pinned: Bool = false, pin: Color = .clear,
+                          inks: Inks? = nil) -> some View {
         Group {   // #829 G7: a pinned History record's glyph, in the same slot
             if pinned {
                 Image(systemName: "pin.fill").font(Neon.font(9, weight: .bold)).foregroundStyle(pin)
             } else {
-                Text(state?.glyph ?? "\u{25CB}")
-                    .font(Neon.font(11, weight: .bold))
-                    .foregroundStyle(inks.map { state?.color ?? $0.mark }   // #1452 b: off, AgentState's own colours
+                AgentStateGlyph(mark: AgentGlyph.mark(state, kind: kind), size: 11,
+                                ink: inks.map { state?.color ?? $0.mark }   // #1452 b: off, AgentState's own colours
                                      ?? (state == nil ? Neon.faded(Neon.textSecondary, 0.6) : agentGlyphColor(state)))
             }
         }
@@ -2653,11 +2653,6 @@ extension AgentSidebarRowView {
                 Text(row.detail).font(Neon.font(10.5))
                     .foregroundStyle(row.state == .blocked ? ink(.blocked) : ink(.quiet))
                     .lineLimit(1)
-            }
-            // #2002 (gap 3): the agent's symbol in the counts' quiet ink (the row's one label reads its name).
-            if let k = row.agentKind {
-                Image(systemName: k.symbol).font(Neon.font(9.5)).foregroundStyle(ink(.quiet)).help(k.rawValue)
-                    .modifier(AgentSidebarRowProbe(kind: "agent.\(k)", title: row.title))
             }
             AgentCountGroups(counts: row.counts + (open > 0 ? [(AgentSidebar.Count.open, open)] : []), size: 10.5,
                              quiet: ink(.quiet), open: ink(.blue), tinted: true, ownCard: inks != nil, selected: selected,
@@ -4116,7 +4111,7 @@ struct AgentCompactHeader: View {
                    pane: @escaping (AgentPaneVerb) -> Void = { _ in }, keyPanes: Int? = nil, xrayPane: UUID? = nil,
                    switcher: AgentPaneSwitch? = nil) -> AgentCompactHeader {
         AgentCompactHeader(title: row.title, project: AgentSessionHeader.project(cwd: cwd, session: s),
-                           chip: AgentStateChip(state: s.state, ended: ended), ended: ended,
+                           chip: AgentStateChip(state: s.state, kind: AgentSidebar.AgentKind.of(s), ended: ended), ended: ended,
                            menu: AgentSessionMenuButton(store: ended ? nil : store, session: s, ask: ask, open: open, ended: ended,
                                                         panes: panes, pane: pane, keyPanes: keyPanes),
                            xray: xrayPane.map { AgentXrayButton(pane: $0, target: XrayTarget.of(row)) }, switcher: switcher)
@@ -4424,7 +4419,9 @@ struct AgentSessionHeader: View {
     /// The "⋯" menu's store: none for an ended session, so it offers only Open in terminal, off, and is disabled.
     var menuStore: AgentIslandStore? { ended ? nil : store }
     /// QA #668 INFO-4: the state chip reads "Ended" for an ended session, in the same slot.
-    var stateChip: AgentStateChip { AgentStateChip(state: session.state, ended: ended, renaming: renaming) }
+    var stateChip: AgentStateChip {
+        AgentStateChip(state: session.state, kind: AgentSidebar.AgentKind.of(session), ended: ended, renaming: renaming)
+    }
     /// #829 G4: the title is a text field (Rename…) while `rename` is set; `endRename` gets the text on Return,
     /// nil on Esc or focus loss (true: the edit goes on).
     var rename: AgentRenameEdit?
@@ -4698,6 +4695,8 @@ struct AgentTodosList: View {
 struct AgentStateChip: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let state: AgentState
+    /// #2150: the session's agent, whose mark the chip draws (AgentGlyph.mark); nil: the state's own glyph.
+    var kind: AgentSidebar.AgentKind? = nil
     /// QA #668 INFO-4: the session ended (the window's held row): "Ended", not its last live state.
     var ended = false
     static let endedLabel = "Ended"
@@ -4712,21 +4711,21 @@ struct AgentStateChip: View {
     /// picker or the button (nor flips the header to its compact form); the capsule hugs its text.
     var body: some View {
         ZStack(alignment: .leading) {
-            ForEach(AgentState.allCases, id: \.self) { chip($0.glyph, $0.label, agentStateColor($0)).hidden() }
-            chip(Self.endedGlyph, Self.endedLabel, Neon.textSecondary).hidden()
+            ForEach(AgentState.allCases, id: \.self) { chip(AgentGlyph.mark($0, kind: kind), $0.label, agentStateColor($0)).hidden() }
+            chip(.text(Self.endedGlyph), Self.endedLabel, Neon.textSecondary).hidden()
             if ended {
-                chip(Self.endedGlyph, label, Neon.textSecondary).modifier(AgentHeaderRenameHidden(renaming: renaming))
+                chip(.text(Self.endedGlyph), label, Neon.textSecondary).modifier(AgentHeaderRenameHidden(renaming: renaming))
             } else {
-                chip(state.glyph, label, agentStateColor(state), ink: state == .blocked ? AgentSidebarRowView.amberInk : nil).modifier(AgentHeaderRenameHidden(renaming: renaming))
+                chip(AgentGlyph.mark(state, kind: kind), label, agentStateColor(state), ink: state == .blocked ? AgentSidebarRowView.amberInk : nil).modifier(AgentHeaderRenameHidden(renaming: renaming))
             }
         }
         .fixedSize()
     }
 
     /// `ink`: the text's colour when it is not the fill's (#1451 step b: the readable amber of a light theme).
-    func chip(_ glyph: String, _ label: String, _ color: Color, ink: Color? = nil) -> some View {
+    func chip(_ glyph: AgentGlyph.Mark, _ label: String, _ color: Color, ink: Color? = nil) -> some View {
         HStack(spacing: sz(4)) {
-            Text(glyph).font(Neon.font(9, weight: .bold))
+            AgentStateGlyph(mark: glyph, size: 9, ink: ink ?? color)
             Text(label).font(Neon.font(10, weight: .semibold))
         }
         .foregroundStyle(ink ?? color)

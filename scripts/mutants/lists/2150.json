@@ -1,0 +1,126 @@
+{
+ "entry": "2150",
+ "filter": "AgentStateGlyphTests",
+ "mutants": [
+  {
+   "name": "frames-not-claudes",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "static let frames = [\"·\", \"✢\", \"✳\", \"✶\", \"✻\", \"✽\"]",
+   "new": "static let frames = [\"·\", \"✢\", \"*\", \"✶\", \"✻\", \"✽\"]",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testFramesAreClaudeCodesDarwinSpinnerThereAndBack: the third frame is the non-darwin '*'"
+  },
+  {
+   "name": "spinner-one-way",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "static let spinner = frames + frames.reversed()",
+   "new": "static let spinner = frames + frames",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testFramesAreClaudeCodesDarwinSpinnerThereAndBack and testWorkingSpinnerCarriesTheDiscreteKeyframes: no ping-pong"
+  },
+  {
+   "name": "interval-250",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "static let interval: CFTimeInterval = 0.12",
+   "new": "static let interval: CFTimeInterval = 0.25",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testFramesAreClaudeCodesDarwinSpinnerThereAndBack, testWorkingSpinnerCarriesTheDiscreteKeyframes: 3 s cycle, not 1.44 s"
+  },
+  {
+   "name": "claude-working-still",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "case .claude: return state == .working ? .spinner : .text(rest)",
+   "new": "case .claude: return .text(rest)",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testMarkByAgentAndState and testSidebarIslandAndHeaderDrawTheSpinnerOnlyForClaudeWorking: no spinner anywhere"
+  },
+  {
+   "name": "blocked-takes-agent-mark",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "guard let kind, state != .blocked else",
+   "new": "guard let kind else",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testMarkByAgentAndState: Claude needs input draws ✻, Codex its mark, not '!'"
+  },
+  {
+   "name": "keyframes-linear",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "a.calculationMode = .discrete",
+   "new": "a.calculationMode = .linear",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testWorkingSpinnerCarriesTheDiscreteKeyframes: calculationMode"
+  },
+  {
+   "name": "keyframes-once",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "a.repeatCount = .infinity",
+   "new": "a.repeatCount = 1",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testWorkingSpinnerCarriesTheDiscreteKeyframes: repeatCount"
+  },
+  {
+   "name": "ignores-occlusion",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "        return visible(w)",
+   "new": "        return true",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testHiddenRemovedOrOccludedStopsAndReturns: 'occluded' keeps the animation"
+  },
+  {
+   "name": "no-occlusion-observer",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "for: NSWindow.didChangeOcclusionStateNotification, object: w)",
+   "new": "for: NSWindow.didChangeScreenNotification, object: w)",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testHiddenRemovedOrOccludedStopsAndReturns: the occlusion change never restarts"
+  },
+  {
+   "name": "ignores-hidden",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "guard let w = window, !isHiddenOrHasHiddenAncestor, !reduceMotion() else",
+   "new": "guard let w = window, !reduceMotion() else",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testHiddenRemovedOrOccludedStopsAndReturns: 'hidden' keeps the animation"
+  },
+  {
+   "name": "ignores-reduce-motion",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "guard let w = window, !isHiddenOrHasHiddenAncestor, !reduceMotion() else",
+   "new": "guard let w = window, !isHiddenOrHasHiddenAncestor else",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testReduceMotionShowsTheStillAsterisk: animation under Reduce Motion"
+  },
+  {
+   "name": "no-restart-on-window",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "        }\n        restart()\n    }\n    override func viewDidHide()",
+   "new": "        }\n    }\n    override func viewDidHide()",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testWorkingSpinnerCarriesTheDiscreteKeyframes: added to a window, no animation"
+  },
+  {
+   "name": "no-frame-cache",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStateGlyph.swift",
+   "old": "if let hit = cache[key] { return hit }",
+   "new": "if false, let hit = cache[key] { return hit }",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testFrameCacheRendersOncePerInkSizeAndScale: 40 rows render 40+ times"
+  },
+  {
+   "name": "sidebar-row-no-kind",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "Self.stateMark(row.state, kind: row.agentKind,",
+   "new": "Self.stateMark(row.state, kind: nil,",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testSidebarIslandAndHeaderDrawTheSpinnerOnlyForClaudeWorking: sidebar and island rows draw no spinner"
+  },
+  {
+   "name": "header-no-kind",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "chip(AgentGlyph.mark(state, kind: kind), label,",
+   "new": "chip(.text(state.glyph), label,",
+   "expect": "killed",
+   "note": "AgentStateGlyphTests/testSidebarIslandAndHeaderDrawTheSpinnerOnlyForClaudeWorking: header, Claude working"
+  }
+ ]
+}
