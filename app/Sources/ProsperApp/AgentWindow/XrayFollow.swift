@@ -31,6 +31,14 @@ final class XrayFollow: ObservableObject {
         var schedules: XraySchedules? = nil
         /// #1566: the snapshot's corpus fields (the panel header's label, Cmd-K's session_id).
         var corpus: XrayChapters.Corpus? = nil
+        /// #2183 (dch #783): the snapshot's chapters and refs are the whole list. false after a reset until its snapshot,
+        /// and for dch's fast first paint
+        /// (#447: a transcript past 32 MiB sends its newest 32 MiB with complete false, why "range", then a reset why
+        /// "full" and the whole snapshot): a snapshot that says so and came before that reset. A snapshot with no
+        /// "complete" key (an older dch) reads true, as before. shortcut: a Claude or Codex range cut with no fast paint
+        /// before it (over 5000 chapters in a file under 32 MiB, a file that shrank) reads not final until the next
+        /// "full" reset; read dch's own fast-paint mark if it ever sends one.
+        var complete = true
     }
 
     /// #1475 c: one tasks or memory block as dch's one-shot lines (header, rows with their ids, done line).
@@ -293,6 +301,10 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
     private var refKeys: Set<String> = []
     /// #1638: past the cap the follow is over: later lines are not read and nothing is built.
     private var capped = false
+    /// #2183: the last reset said why "full" (dch's whole read after its fast first paint), and the snapshot after it did.
+    private var afterFull = false, snapshotAfterFull = false
+    /// #2183: a reset came and its snapshot not yet (the object is the reset's empty one: dch "a snapshot follows").
+    private var inReset = false
     private var last: XrayFollow.State?
     private var refCache = XrayRefs.Cache()
     /// #1787: the last tasks parse's rows by their bytes (XrayTasks.Cache): only changed rows are decoded and dated.
@@ -318,11 +330,13 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
             // d.count is at most XrayLineSplit's cap and kept at most maxKept after each line: the sum cannot overflow
             if let s = o["snapshot"] as? [String: Any] {
                 object = s; kept = d.count; dirty.formUnion(Self.whole)
+                (snapshotAfterFull, afterFull, inReset) = (afterFull, false, false)   // #2183
                 chapterBytes = Array(repeating: 0, count: (s["chapters"] as? [Any])?.count ?? 0)
                 refBytes = Array(repeating: 0, count: (s["refs"] as? [Any])?.count ?? 0)
                 continue
             }
             if o["reset"] != nil {
+                afterFull = (o["reset"] as? [String: Any])?["why"] as? String == "full"; inReset = true   // #2183
                 object = ["schema": 1, "chapters": [Any](), "refs": [Any]()]; kept = 0; (chapterBytes, refBytes) = ([], [])
                 (blocks, openBlock, replaced) = ([:], nil, [:]); dirty = Self.whole.union(Self.blockKeys)   // #1475 c: the blocks come again after it
                 taskCache.rows = [:]   // #1787: the rows' bytes go with their block
@@ -455,14 +469,18 @@ final class XrayStateBuilder: @unchecked Sendable {   // its vars are read and w
         let chapters = all || j.dirty.contains("chapters"), refs = all || j.dirty.contains("refs")
         if all { refCache.rows = [:] }   // #1631: a snapshot or reset parses every ref again
         let (before, taskBefore) = (refCache.parses, taskCache.parses)
-        let s = XrayFollow.State(
+        let corpus = all ? XrayChapters.corpus(j.object) : last?.corpus
+        var s = XrayFollow.State(
             chapters: chapters ? XrayChapters.parse(j.object) : last?.chapters,
             refs: refs ? XrayRefs.parse(j.object, reusing: &refCache, changed: j.refKeys) : last?.refs,
             anchors: chapters ? XrayPanelModel.anchors(j.object) : last?.anchors ?? [:],
             tasks: j.dirty.contains("task") ? j.task.map { XrayTasks.parse($0.lines, reusing: &taskCache) } : last?.tasks,
             memory: j.dirty.contains("memory") ? j.memory.map { XrayMemory.parse($0.data) } : last?.memory,
             schedules: j.dirty.contains("schedule") ? j.schedule.map { XraySchedules.parse($0.lines) } : last?.schedules,
-            corpus: all ? XrayChapters.corpus(j.object) : last?.corpus)
+            corpus: corpus)
+        // #2183: a Claude or Codex snapshot cut to its range before dch's "full" reset is the fast first paint
+        s.complete = !inReset && !(corpus?.complete == false && corpus?.why == "range" && ["claude", "codex"].contains(corpus?.corpus ?? "")
+                       && !snapshotAfterFull)
         last = s
         let blocks = (j.dirty.contains("task") && j.task != nil ? 1 : 0) + (j.dirty.contains("memory") && j.memory != nil ? 1 : 0)
             + (j.dirty.contains("schedule") && j.schedule != nil ? 1 : 0)

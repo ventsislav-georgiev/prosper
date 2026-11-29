@@ -31,6 +31,8 @@ struct XraySchedules: Equatable {
     /// "claude", "codex", or "none" (a shell: no tab).
     var source: String?
     var live: Bool
+    /// The header's partial flag, or no done line. #2183: not partial is the whole list (dch #783); a header with no
+    /// "partial" key (an older dch) reads false, as before: final.
     var partial: Bool
     var warn: String?
     var schedules: [Schedule]
