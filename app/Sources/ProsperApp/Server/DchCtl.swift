@@ -218,8 +218,8 @@ enum DchCtl {
         case .history:
             return rest == ["--json"] ? nil : "--history takes only --json"
         case .bare:
-            // #2176: no name, no flag, no tail; dch serve 1.227.0 (#778) words the two refusals so
-            return rest.first.map { isFlag($0) ? "\(shown($0)) is not allowed with \(verb)" : "unexpected \(shown($0)) after \(verb)" }
+            // #2176: no name, no flag, no tail; dch serve 1.227.0 (#778) words the refusals so
+            return rest.first.map { xrayUnlisted($0, verb) }   // rframe.c:933-941, byte for byte
         case .names(let all):
             var named = false, everything = false
             for w in rest {
@@ -361,11 +361,11 @@ enum DchCtl {
         return out
     }
 
-    /// An element that is no --xray flag, as rframe.c:656-661 words it.
-    private static func xrayUnlisted(_ w: String) -> String {
+    /// An element that is no flag of `verb`, as rframe.c:933-941 (--xray: :656-661) words it.
+    private static func xrayUnlisted(_ w: String, _ verb: String = "--xray") -> String {
         let s = xrayShown(w)
         if ["--config", "serve", "-h", "--help", "-f", "--all"].contains(w) { return "\(s) is not allowed" }
-        return w.hasPrefix("-") ? "\(s) is not allowed with --xray" : "unexpected \(s) after --xray"
+        return w.utf8.first == 0x2d ? "\(s) is not allowed with \(verb)" : "unexpected \(s) after \(verb)"
     }
 
     /// dch's xray_since (rframe.c:688-726@v1.224.0), its shape only: 1-12 ASCII digits, 1-6 digits and one of m h d, or

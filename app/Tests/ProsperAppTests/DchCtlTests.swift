@@ -268,7 +268,22 @@ final class DchCtlTests: XCTestCase {
                                 (["--ls-json", "api-qa", "y"], "unexpected api-qa after --ls-json"),
                                 (["--ls-json", "--remote"], "--remote is not allowed with --ls-json"),
                                 (["--ls-json", "--follow"], "--follow is not allowed with --ls-json"),
-                                (["--ls-json", "--json"], "--json is not allowed with --ls-json")] {
+                                (["--ls-json", "--json"], "--json is not allowed with --ls-json"),
+                                // rframe.c:934-937: ctl_never words and --all drop the " with <verb>"
+                                (["--ls-json", "-f"], "-f is not allowed"),
+                                (["--ls-json", "serve"], "serve is not allowed"),
+                                (["--ls-json", "--all"], "--all is not allowed"),
+                                // rframe.c:938: a[0] == '-' is a flag, a lone "-" included
+                                (["--ls-json", "-"], "- is not allowed with --ls-json"),
+                                // rframe.c:939-940 "%.60s": 70 bytes cut at 60
+                                (["--ls-json", String(repeating: "a", count: 70)],
+                                 "unexpected \(String(repeating: "a", count: 60)) after --ls-json"),
+                                // rframe.c:939 "%.60s": byte 60 splits the 2-byte "é"; the Mac drops the torn scalar (as xrayShown does)
+                                (["--ls-json", String(repeating: "a", count: 59) + "éé"],
+                                 "unexpected \(String(repeating: "a", count: 59)) after --ls-json"),
+                                // rframe.c:938-939: a flag word is cut the same way
+                                (["--ls-json", "-" + String(repeating: "b", count: 69)],
+                                 "-\(String(repeating: "b", count: 59)) is not allowed with --ls-json")] {
                 XCTAssertEqual(DchCtl.refusal(argv, create: create), why, "\(argv) create \(create)")
             }
         }
