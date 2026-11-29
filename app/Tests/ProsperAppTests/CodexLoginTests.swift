@@ -275,6 +275,35 @@ final class CodexLoginTests: XCTestCase {
         XCTAssertEqual(p.model.codexDefaultLabel, "codex-2")
     }
 
+    /// #2164: the device-login transcript goes after an add and a cancel, stays after a failure.
+    @MainActor
+    func testModelClearsTheLoginTextAfterAddAndCancelButKeepsItOnFailure() async throws {
+        let p = try ccpoolPaneRig()
+        p.model.codexCommand = { ["codex"] }
+        p.model.codexRunner = Self.fake(Seen(), auth: Self.authJSON, status: 0)
+        let added = try XCTUnwrap(p.model.addCodexAccount())
+        await added.value
+        XCTAssertEqual(p.model.notice, "Added codex-1.")
+        XCTAssertTrue(p.model.codexLines.isEmpty, "add clears the transcript")
+
+        p.model.codexRunner = Self.fake(Seen(), auth: nil, status: 3)
+        let failed = try XCTUnwrap(p.model.addCodexAccount())
+        await failed.value
+        XCTAssertFalse(p.model.codexLines.isEmpty, "a failure keeps the transcript readable")
+
+        nonisolated(unsafe) let model = p.model
+        p.model.codexRunner = { _, _, started, output in
+            started {}
+            output("Code: ABCD-1234\n")
+            await MainActor.run { model.cancelCodexLogin() }
+            return 143
+        }
+        let cancelled = try XCTUnwrap(p.model.addCodexAccount())
+        await cancelled.value
+        XCTAssertEqual(p.model.notice, "Codex login cancelled; nothing added.")
+        XCTAssertTrue(p.model.codexLines.isEmpty, "cancel clears the transcript")
+    }
+
     // MARK: Output text
 
     func testOutputLinesDropANSIAndControlsAndFindTheLink() {
