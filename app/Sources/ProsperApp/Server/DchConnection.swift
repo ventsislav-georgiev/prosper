@@ -2246,8 +2246,9 @@ struct DchListRow: Equatable, Sendable {
             return o
         }
         // Nothing left after filtering: no meta key at all, as with no meta.
-        guard !open.isEmpty || meta.merged != nil else { return [:] }
+        guard !open.isEmpty || meta.merged != nil || meta.openTotal != nil else { return [:] }
         prs["open"] = open
+        if let v = meta.openTotal { prs["open_total"] = v }
         if let v = meta.merged { prs["merged"] = v }
         m["prs"] = prs
         var w: [String: Any] = ["meta": m]
@@ -2412,6 +2413,9 @@ struct DchSessionMeta: Equatable, Sendable {
     /// #772: dch's `tasks` key is ignored (iOS #763 stopped reading it), so it never reaches the phone.
     var openPRs: [PR] = []
     var merged: Int?
+    /// Every open PR, uncapped (kit 0.4.2's `prs.open_total`; `open` holds at most 50). Never below
+    /// `openPRs.count`; nil when dch did not send a whole number.
+    var openTotal: Int?
 
     /// dch caps `prs.open` at 50; so does the decode, whatever the writer sent.
     static let maxOpenPRs = 50
@@ -2433,11 +2437,13 @@ struct DchSessionMeta: Equatable, Sendable {
                 return PR(url: e["url"] as? String ?? "", repo: e["repo"] as? String ?? "",
                           num: Self.count(e["num"]), title: e["title"] as? String ?? "")
             }
+            openTotal = Self.count(p["open_total"]).map { max($0, openPRs.count) }
         }
     }
 
-    init(openPRs: [PR] = [], merged: Int? = nil) {
+    init(openPRs: [PR] = [], merged: Int? = nil, openTotal: Int? = nil) {
         (self.openPRs, self.merged) = (openPRs, merged)
+        self.openTotal = openTotal.map { max($0, openPRs.count) }
     }
 }
 

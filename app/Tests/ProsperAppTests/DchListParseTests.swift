@@ -310,6 +310,34 @@ final class DchListParseTests: XCTestCase {
         XCTAssertEqual(wire(r), #"{"meta":{"prs":{"merged":4,"open":[{"num":12,"repo":"o\/prosper","title":"Fix it","url":"https:\/\/github.com\/o\/prosper\/pull\/12"}]}},"meta_epoch":1784995200}"#)
     }
 
+    /// #2162: prs.open_total (kit 0.4.2) rides to the phone: whole number kept, 0 included, never below the list.
+    func testMetaWireCarriesOpenTotal() {
+        func total(_ v: String, open: String = "[]") -> Int? {
+            let r = row(#"[{"name":"a","meta":{"prs":{"merged":1,"open":"# + open + #","open_total":"# + v + #"}}}]"#)
+            return ((r.metaWire["meta"] as? [String: Any])?["prs"] as? [String: Any])?["open_total"] as? Int
+        }
+        XCTAssertEqual(total("73"), 73, "present: passed through")
+        XCTAssertEqual(total("0"), 0, "zero is a count, the key stays")
+        XCTAssertTrue(total("true") == nil, "a bool is not a count")
+        XCTAssertTrue(total("2.5") == nil, "a fraction is not a count")
+        XCTAssertTrue(total(#""7""#) == nil, "a string is not a count")
+        XCTAssertEqual(total("-4"), 0, "negative clamps to 0 as count() does")
+        let two = #"[{"url":"https://github.com/o/r/pull/1"},{"url":"https://github.com/o/r/pull/2"}]"#
+        XCTAssertEqual(total("1", open: two), 2, "below the listed count: raised to it")
+        XCTAssertEqual(total("9", open: two), 9)
+        XCTAssertEqual(row(#"[{"name":"a","meta":{"prs":{"open":[],"open_total":5}}}]"#).meta?.openTotal, 5)
+        let absent = row(#"[{"name":"a","meta":{"prs":{"merged":1}}}]"#)
+        XCTAssertTrue(absent.meta?.openTotal == nil, "absent: unknown")
+        XCTAssertFalse(wire(absent).contains("open_total"), "absent: no key")
+    }
+
+    func testMetaWireOpenTotalAloneKeepsTheMeta() {
+        let r = row(#"[{"name":"a","meta_epoch":3,"meta":{"prs":{"open_total":60}}}]"#)
+        XCTAssertEqual(wire(r), #"{"meta":{"prs":{"open":[],"open_total":60}},"meta_epoch":3}"#)
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open_total":0}}}]"#)), #"{"meta":{"prs":{"open":[],"open_total":0}}}"#)
+        XCTAssertTrue(row(#"[{"name":"a","meta":{"prs":{"open_total":"x"}}}]"#).metaWire.isEmpty)
+    }
+
     func testMetaWireAbsentWithoutMeta() {
         var r = row(#"[{"name":"a","state":"idle","meta_epoch":5}]"#)
         XCTAssertNil(r.meta)
