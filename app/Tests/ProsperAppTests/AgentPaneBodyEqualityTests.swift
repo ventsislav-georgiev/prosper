@@ -107,6 +107,11 @@ extension AgentWindowD1Tests {
                     m.openRenameField(AgentRenameEdit(key: AgentSessionKey(dir: "/tmp/dch-test", name: "api"), text: "a"))
                     spin()
                     XCTAssertTrue(take().contains(api), "the rename field redraws the focused pane")
+                    // Rename chosen again on the open field (ask(.rename) puts in a new edit): the swap item is gone
+                    // already, so only the rename input moves.
+                    m.openRenameField(AgentRenameEdit(key: AgentSessionKey(dir: "/tmp/dch-test", name: "api"), text: "b"))
+                    spin()
+                    XCTAssertTrue(take().contains(api), "a new edit on the open rename field redraws the focused pane")
 
                     XCTAssertTrue(m.perform(.zoom), "zoom")
                     spin()
@@ -164,6 +169,13 @@ extension AgentWindowD1Tests {
             guard let a1 = col(api) else { return XCTFail("api") }
             m.openRenameField(AgentRenameEdit(key: AgentSessionKey(dir: "/tmp/dch-test", name: "api"), text: "a"))
             XCTAssertFalse(col(api) == a1, "the rename field breaks the focused pane")
+            // The first edit also drops the pane's Swap Session item (menu); a second edit on the same key moves rename alone.
+            guard let a2 = col(api)?.inputs else { return XCTFail("api") }
+            m.openRenameField(AgentRenameEdit(key: AgentSessionKey(dir: "/tmp/dch-test", name: "api"), text: "b"))
+            guard var a3 = col(api)?.inputs else { return XCTFail("api") }
+            XCTAssertNotEqual(a3, a2, "a new edit on the open rename field breaks the focused pane")
+            a3.rename = a2.rename
+            XCTAssertEqual(a3, a2, "and only through its rename input")
 
             guard let c = col(web)?.inputs, let u = unf(empty)?.inputs, let row = m.rows.first else { return XCTFail("inputs") }
             XCTAssertEqual(c, c)
