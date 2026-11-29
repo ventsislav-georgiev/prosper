@@ -81,6 +81,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: a Schedules row opens a details card on click or Return: prompt, kind, status, schedule,
   recurrence, next run, expiry and fire count. (#2167)
 - Agent Sessions: a group's ⋯ menu can rename it, change its pattern and delete it. (#2166)
+- Agent Sessions: the count icons (subagents, shells, pull requests, questions) line up with their
+  numbers. (#2151)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
