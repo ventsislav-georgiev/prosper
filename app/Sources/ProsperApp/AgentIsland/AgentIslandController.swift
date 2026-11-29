@@ -2521,7 +2521,8 @@ final class AgentIslandController {
                      wireState: "working",   // QA #606 INFO-1a: deliberate, the cached list says it too
                      subagents: s.subagents,   // #2146: the X-ray Agents list its count reads
                      shells: s.shells,   // #1583: the card keeps its shells chip while the island answers
-                     questions: s.questions)   // #2138: and its open questions count
+                     questions: s.questions,   // #2138: and its open questions count
+                     schedules: s.schedules)   // #2159
     }
 
     private func publish() {

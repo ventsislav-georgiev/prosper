@@ -179,6 +179,7 @@ enum DchFrame {
             if row.agents > 0 { o["agents"] = row.agents }     // live subagents; absent from older dch
             if let n = row.shells?.count { o["shells"] = n }   // #2138: running shells (at most maxShells), 0 included; absent when unknown
             if let q = row.questions { o["questions"] = q }    // #2138: open questions, 0 included; absent when unknown
+            if let n = row.schedules { o["schedules"] = n }    // #2159: scheduled tasks, 0 included; absent when unknown
             if let cwd = row.wireCwd { o["cwd"] = cwd }        // #877: dch 1.52+, absent when unknown
             o.merge(row.metaWire) { $1 }                       // "meta"/"meta_epoch", dch 1.22+
             // #1519: the Mac row's model and effort (only when not the Default's) and its age's epoch seconds.
@@ -1422,7 +1423,7 @@ final class DchWatchHub: @unchecked Sendable {
                        // shortcut: AgentSession.shells is [] for dch's [] and for no key alike, so the cached list sends no "shells"
                        // for either (as a fork does for no key); upgrade when AgentSession keeps the nil.
                        shells: s.shells.isEmpty ? nil : s.shells, agent: s.agent,
-                       questions: s.questions)
+                       questions: s.questions, schedules: s.schedules)
         }
         return Cache(dir: remote, rows: rows)
     }
@@ -2197,6 +2198,11 @@ struct DchListRow: Equatable, Sendable {
     var questions: Int? = nil
     /// #2138: the cap on `questions`, as maxAgents caps `agents`.
     static let maxQuestions = 9_999
+    /// #2159: dch 1.223's `schedules` (dch #766): the session's scheduled-task count, same contract as `questions`; nil when
+    /// the key is left out or not a whole number >= 0. Only the phone's wire carries it (the Mac reads its own --schedules).
+    var schedules: Int? = nil
+    /// #2159: the cap on `schedules`, as maxQuestions.
+    static let maxSchedules = 9_999
 
     /// #2138: a JSON whole number >= 0, capped at maxQuestions; a bool, a float, a string, a negative number or no key is nil.
     static func questionsCount(_ v: Any?) -> Int? {
@@ -2204,6 +2210,9 @@ struct DchListRow: Equatable, Sendable {
               let i = v as? Int, i >= 0 else { return nil }
         return min(i, maxQuestions)
     }
+
+    /// #2159: as questionsCount, capped at maxSchedules.
+    static func schedulesCount(_ v: Any?) -> Int? { questionsCount(v).map { min($0, maxSchedules) } }
 
     /// #2062: a group name; `null` (no group) or a name dch would not keep (outside text: SessionGroup.validName) is "";
     /// a key left out or of another JSON type is nil (dch did not say: the pattern places the row).
@@ -2732,7 +2741,8 @@ enum DchCommand {
                               cwd: o["cwd"] as? String ?? "", harness: harness, subagents: DchSubagent.list(o["subagents"]), shells: DchShell.list(o["shells"]),
                               agent: DchListRow.agent(o["agent"]),
                               group: DchListRow.groupName(o["group"]), groupManual: DchListRow.groupName(o["group_manual"]),
-                              questions: DchListRow.questionsCount(o["questions"]))
+                              questions: DchListRow.questionsCount(o["questions"]),
+                              schedules: DchListRow.schedulesCount(o["schedules"]))
         }
     }
 
