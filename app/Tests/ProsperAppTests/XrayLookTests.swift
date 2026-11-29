@@ -163,11 +163,15 @@ final class XrayLookTests: XCTestCase {
 
     /// Off, the inks the drawer draws (text, secondary text, a divider) read on the island black at least as well as on
     /// #2041's lifted fill. A lifted fill (base) passes this too: the guard is the row above; this one pins no ink lost.
+    /// The bar is the ink the lifted fill drew (the divider was white 14% there), not the new ink over it: a translucent
+    /// ink's own ratio on a lighter fill rises with its alpha, so that bar would chase any fix (CI 46247687580).
     func testOffInksKeepTheirContrastOnTheIslandBlack() throws {
         try onTwoThemes { name, _ in
             let now = XrayInk.surface, then = liftedFill()
-            for (ink, what) in [(XrayInk.textPrimary, "text"), (XrayInk.textSecondary, "secondary"), (XrayInk.stroke, "divider")] {
-                XCTAssertGreaterThanOrEqual(ratio(ink, now), ratio(ink, then) - 0.001, "\(name): \(what)")
+            for (ink, old, what) in [(XrayInk.textPrimary, XrayInk.textPrimary, "text"),
+                                     (XrayInk.textSecondary, XrayInk.textSecondary, "secondary"),
+                                     (XrayInk.stroke, AgentIslandInk.white(0.14), "divider")] {
+                XCTAssertGreaterThanOrEqual(ratio(ink, now), ratio(old, then) - 0.001, "\(name): \(what)")
             }
         }
     }
