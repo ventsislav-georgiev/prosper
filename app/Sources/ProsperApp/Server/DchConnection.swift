@@ -781,6 +781,7 @@ final class DchConnection: @unchecked Sendable {
             let (path, why) = vetted ?? vet()
             guard let path else { return self.ctlFinal(DchControlOps.error(why ?? "")) }
             let follow = DchCtl.follows(argv), timeout = ctl.timeout(of: argv[0]), env = ctl.env()
+            let run = DchCtl.secret(argv)   // #2172: an --answer's text on dch's stdin, "-" in its argv (serve's ctl_secret)
             // #1013: serve's ctl_end (serve.c:1512-1514@v1.73.0): none for a follow.
             let end: DispatchTime? = follow ? nil : .now() + timeout
             // #1556: only --xray --follow is counted (serve's CTL_NOCAP, serve.c:1515-1518@v1.99.0), not --follow.
@@ -794,7 +795,7 @@ final class DchConnection: @unchecked Sendable {
             // #1680, serve's ctl_busy (serve.c:1538-1574@v1.99.0): a counted follow busy at its start (nothing out but
             // "dch: busy", exit 1) runs once more DchCtl.retryDelay later, nothing sent, its slot kept; never a third run.
             for attempt in 1...2 {
-                let busy = job.run(path: path, argv: argv, env: env, cwd: cwd, follow: follow, cap: ctl.cap,
+                let busy = job.run(path: path, argv: run.argv, env: env, cwd: cwd, follow: follow, cap: ctl.cap, stdin: run.stdin,
                                    holdBusy: counted && attempt == 1, afterReap: ctl.afterReap, timeout: timeout, grace: ctl.grace(of: argv[0]),
                                    after: ctl.after, send: { self.sendStreamed($0, stall: ctl.stall, end: end) },
                                    reply: { self.ctlFinal($0) })

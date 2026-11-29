@@ -456,8 +456,18 @@ final class DchCtlTests: XCTestCase {
 
     /// #2172: the phone's --questions and --answer reach dch while the host dch is 1.171.0 / 1.189.0 or later
     /// (DchCtlOps.xrayDch); below it --questions is refused as that dch words it, nothing runs, and an existing read runs.
+    /// r2: the fake holds dch's contract (dch.c:20943-20954@v1.224.0): `--answer <qid> -` with the text on stdin, else
+    /// "bad usage", exit 2. Red on r1, which ran the text in argv with stdin /dev/null.
     func testXrayQuestionsAndAnswerFollowTheDchVersion() throws {
-        let f = try fake("printf '%s\\n' \"$@\" > \"$D/argv\"; printf '[]\\n'")
+        let f = try fake("""
+            printf '%s\\n' "$@" > "$D/argv"; /bin/cat > "$D/stdin"
+            while [ $# -gt 0 ]; do
+              if [ "$1" = --answer ] && [ "$3" != - ]; then echo 'dch: bad usage: --answer <qid> - (the answer on stdin)' >&2; exit 2; fi
+              shift
+            done
+            printf '[]\\n'
+            """)
+        let stdin = { try String(contentsOf: f.dir.appendingPathComponent("stdin"), encoding: .utf8) }
         let off = rig(f.path)
         off.conn.ctl.xray = { true }
         off.conn.ctl.xrayDch = { [1, 170, 0] }
@@ -478,14 +488,36 @@ final class DchCtlTests: XCTestCase {
         XCTAssertTrue(wait(5) { finals(on).count == 1 })
         XCTAssertEqual(Self.object(finals(on).last) as NSDictionary, ["exit": 0] as NSDictionary)
         XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--questions\n--json\n")
-        let answer = rig(f.path)
-        answer.conn.ctl.xray = { true }
-        answer.conn.ctl.xrayDch = { [1, 189, 0] }
-        send(answer, Self.ctl(["--xray", "alpha", "--answer", "OQ-7", "Yes, ship it.", "--json"]))
-        XCTAssertTrue(wait(5) { finals(answer).count == 1 })
-        XCTAssertEqual(Self.object(finals(answer).last) as NSDictionary, ["exit": 0] as NSDictionary)
-        XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8),
-                       "--xray\nalpha\n--answer\nOQ-7\nYes, ship it.\n--json\n")
+        XCTAssertEqual(try stdin(), "", "a read keeps stdin /dev/null")
+        // The phone's argv (prosper-ios XrayLists.swift:405); then a 4000-byte text, all of it through the pipe.
+        let long = String(repeating: "\u{E9}", count: 2000)
+        for text in ["Yes, ship it.", long] {
+            let answer = rig(f.path)
+            answer.conn.ctl.xray = { true }
+            answer.conn.ctl.xrayDch = { [1, 189, 0] }
+            send(answer, Self.ctl(["--xray", "alpha", "--answer", "OQ-7", text, "--json"]))
+            XCTAssertTrue(wait(5) { finals(answer).count == 1 }, "\(text.utf8.count) bytes")
+            XCTAssertEqual(Self.object(finals(answer).last) as NSDictionary, ["exit": 0] as NSDictionary, "\(text.utf8.count) bytes")
+            XCTAssertEqual(bytes(answer, DchFrame.ctlStderr), Data(), "no bad usage")
+            XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--answer\nOQ-7\n-\n--json\n")
+            XCTAssertEqual(try stdin(), text + "\n", "the text and the LF the child trims, \(text.utf8.count) bytes")
+        }
+    }
+
+    /// #2172 r2: an --answer text the stdin pipe cannot take whole (a short write) ends the request with an error and runs
+    /// nothing, as serve's on_ctl (serve.c:1673-1680@v1.224.0). 1 MiB: past any empty pipe, so the write is short.
+    func testAStdinTheRunCannotWriteRunsNothing() throws {
+        let f = try fake("printf '%s\\n' \"$@\" > \"$D/argv\"")
+        let replies = Frames(), returned = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {   // off the test's thread: a blocking write would hang there
+            DchCtlJob().run(path: f.path, argv: ["--xray", "alpha", "--answer", "q1", "-", "--json"], env: ["PATH": "/usr/bin:/bin"],
+                            cwd: nil, follow: false, cap: 1 << 20, stdin: Data(count: 1 << 20), timeout: 5, grace: DchCtl.cancelGrace,
+                            send: { _ in true }, reply: { d in replies.lock.withLock { replies.all.append(d) } })
+            returned.signal()
+        }
+        XCTAssertEqual(returned.wait(timeout: .now() + 10), .success, "run() returned")
+        XCTAssertEqual(replies.lock.withLock { replies.all }, [DchControlOps.error("dch could not be run")])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.dir.appendingPathComponent("argv").path), "nothing ran")
     }
 
     /// #841 (QA #680 INFO-6): dch serve refuses --xray first, whatever follows (rframe.c ctl_check),
