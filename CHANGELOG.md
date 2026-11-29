@@ -21,7 +21,7 @@ tag from the now-released section and put it on the new top draft.
 ## v2.182.0 *(unreleased)*
 - Updating a kit whose new version renames a piece (like the Agent Kit's status line) no longer
   fails at the approval step; the approval sheet now lists the old piece's removal. (#2101)
-- Ships dch 1.223.0: the iPhone app can start a session on this Mac in one of its groups
+- Ships dch 1.224.0: the iPhone app can start a session on this Mac in one of its groups
   (dch serve --allow-create), its shell counts include Claude Code monitors (a subagent's
   too), a finished subagent no longer shows as running while one that owns a live
   background shell or monitor does, X-ray's tasks carry their descriptions, a session's
