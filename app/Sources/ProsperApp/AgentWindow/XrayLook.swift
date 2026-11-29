@@ -3,8 +3,9 @@ import SwiftUI
 
 /// #2041: the X-ray drawer's and its cards' colours. Settings > Agent Island > X-ray > Follow theme, off by default
 /// (Preferences.xrayFollowsTheme, per Mac, as #1452's island switch): off, the Agent Island's dark look (AgentIslandInk's
-/// panel, card fill, white inks and hairline); on, the theme's tokens with the stronger card edge. Either way the surface
-/// is lifted off the terminal it overlays (`surface(base:over:)`). A change redraws as a theme switch does (ThemeStore).
+/// panel, card fill, white inks and hairline); on, the theme's tokens with the stronger card edge. On, the surface is
+/// lifted off the terminal it overlays (`surface(base:over:)`); #2144: off, it is the island's black exactly and the
+/// hairline alone sets it apart. A change redraws as a theme switch does (ThemeStore).
 @MainActor
 enum XrayInk {
     static var follows: Bool { Preferences.xrayFollowsTheme }
@@ -22,7 +23,8 @@ enum XrayInk {
     static var card: Color { follows ? Neon.textSecondary.opacity(0.08) : AgentIslandInk.cardFill(selected: false) }
 
     /// The least WCAG ratio between the surface and the terminal under it: about 8 L* units against black (#171717),
-    /// a step the eye reads at once, while the themed default card (1.19:1 on black) keeps its own colour.
+    /// a step the eye reads at once, while the themed default card (1.19:1 on black) keeps its own colour. #2144: off,
+    /// the least ratio of the hairline edge against the island black and against the terminal.
     static let minTerminalContrast = 1.18
 
     /// The terminal's background under the drawer: Prosper's vivid pair for the theme's appearance (AgentTerminalLook).
@@ -41,7 +43,8 @@ enum XrayInk {
     static var surface: Color {
         let key = Key(follows: follows, palette: ThemeRuntime.palette, terminal: terminalBackground)
         if let m = memo, m.key == key { return m.fill }
-        let fill = surface(base: follows ? Neon.card : AgentIslandInk.panel, over: key.terminal)
+        // #2144: off, the island's own black, unlifted (operator: "it is all gray"); the hairline edge sets it apart
+        let fill = follows ? surface(base: Neon.card, over: key.terminal) : AgentIslandInk.panel
         memo = (key, fill)
         resolves += 1
         return fill

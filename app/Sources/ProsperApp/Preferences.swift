@@ -1599,9 +1599,10 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.xrayDocked) }
     }
 
-    /// #2055: a session newly shown in a pane (one with no remembered drawer state) opens with its drawer; off unless set on.
+    /// #2055: a session newly shown in a pane (one with no remembered drawer state) opens with its drawer. #2144: on unless
+    /// set off (operator: "still see no docked drawer by default?").
     static var xrayOpenWithNewSessions: Bool {
-        get { defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? false }
+        get { defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.xrayOpenWithNewSessions) }
     }
 
