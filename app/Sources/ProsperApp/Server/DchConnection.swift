@@ -177,6 +177,8 @@ enum DchFrame {
             // #2001: as dch serve sends it (serve.c:371-382@v1.186.0): only "claude" or "codex", else the key is left out.
             if let a = row.agent, a == "claude" || a == "codex" { o["agent"] = a }
             if row.agents > 0 { o["agents"] = row.agents }     // live subagents; absent from older dch
+            if let n = row.shells?.count { o["shells"] = n }   // #2138: running shells (at most maxShells), 0 included; absent when unknown
+            if let q = row.questions { o["questions"] = q }    // #2138: open questions, 0 included; absent when unknown
             if let cwd = row.wireCwd { o["cwd"] = cwd }        // #877: dch 1.52+, absent when unknown
             o.merge(row.metaWire) { $1 }                       // "meta"/"meta_epoch", dch 1.22+
             // #1519: the Mac row's model and effort (only when not the Default's) and its age's epoch seconds.
@@ -1416,7 +1418,11 @@ final class DchWatchHub: @unchecked Sendable {
             let me = rule.modelEffort(model: label, effort: label == nil ? nil : s.effort)
             return DchListRow(name: s.name, alias: s.alias, activityEpoch: Int(s.activity), state: s.wireState ?? wireState(s.state),
                        agents: s.agents, meta: s.meta, metaEpoch: s.metaEpoch, version: s.version, cwd: s.cwd, harness: s.harness,
-                       model: me.model ?? "", effort: me.effort ?? "", agent: s.agent)
+                       model: me.model ?? "", effort: me.effort ?? "",
+                       // shortcut: AgentSession.shells is [] for dch's [] and for no key alike, so the cached list sends no "shells"
+                       // for either (as a fork does for no key); upgrade when AgentSession keeps the nil.
+                       shells: s.shells.isEmpty ? nil : s.shells, agent: s.agent,
+                       questions: s.questions)
         }
         return Cache(dir: remote, rows: rows)
     }
@@ -2183,6 +2189,18 @@ struct DchListRow: Equatable, Sendable {
     /// and `group_manual` (the stored one), as `groupName(_:)` reads them; nil when the key is left out (an older dch).
     var group: String? = nil
     var groupManual: String? = nil
+    /// #2138: dch 1.217's `questions` (dch #755): the session's open (pending) questions_command rows; nil when the key is
+    /// left out (no questions_command, before dch's first background run, an older dch) or not a whole number >= 0.
+    var questions: Int? = nil
+    /// #2138: the cap on `questions`, as maxAgents caps `agents`.
+    static let maxQuestions = 9_999
+
+    /// #2138: a JSON whole number >= 0, capped at maxQuestions; a bool, a float, a string, a negative number or no key is nil.
+    static func questionsCount(_ v: Any?) -> Int? {
+        guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n),
+              let i = v as? Int, i >= 0 else { return nil }
+        return min(i, maxQuestions)
+    }
 
     /// #2062: a group name; `null` (no group) or a name dch would not keep (outside text: SessionGroup.validName) is "";
     /// a key left out or of another JSON type is nil (dch did not say: the pattern places the row).
@@ -2666,7 +2684,8 @@ enum DchCommand {
                               autoAllowed: DchAutoAllowed(json: o["auto_allowed"]),
                               cwd: o["cwd"] as? String ?? "", harness: harness, shells: DchShell.list(o["shells"]),
                               agent: DchListRow.agent(o["agent"]),
-                              group: DchListRow.groupName(o["group"]), groupManual: DchListRow.groupName(o["group_manual"]))
+                              group: DchListRow.groupName(o["group"]), groupManual: DchListRow.groupName(o["group_manual"]),
+                              questions: DchListRow.questionsCount(o["questions"]))
         }
     }
 

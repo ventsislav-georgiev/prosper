@@ -1,0 +1,286 @@
+{
+ "entry": "2138",
+ "filter": "AgentRowDetailsTests/testSettingsAndSidebarMenuListTheSameParts|AgentRowSelectedTextTests/testQuestionsInkClearsThreeToOneOnEveryTheme|AgentWindowD1Tests/testHeaderQuestionsGroupIsAButtonOnlyWithTheGateOpen|AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab|SessionQuestionsCountTests/testAnsweringKeepsTheCount|SessionQuestionsCountTests/testCountWordsAndSymbol|SessionQuestionsCountTests/testIslandCacheCarriesTheCount|SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone|SessionQuestionsCountTests/testListPayloadSendsTheCountExactlyWhenKnown|SessionQuestionsCountTests/testListPayloadSendsTheShellsCountAboveZero|SessionQuestionsCountTests/testParseTable|SessionQuestionsCountTests/testRowDetailsSwitchIsStoredPerMac|SessionQuestionsCountTests/testRowDrawsTheGroupAfterShells|SessionQuestionsCountTests/testSidebarGroupReadsItsWordsInItsInk|SessionQuestionsCountTests/testZeroNilAndSwitchOffDrawNothing",
+ "mutants": [
+  {
+   "name": "q-parse-drop",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "questions: DchListRow.questionsCount(o[\"questions\"]))",
+   "new": "questions: nil)",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testParseTable: every known value reads nil"
+  },
+  {
+   "name": "q-parse-negative",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let i = v as? Int, i >= 0 else { return nil }",
+   "new": "let i = v as? Int else { return nil }",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testParseTable: negative: -1 != nil"
+  },
+  {
+   "name": "q-parse-bool",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n),",
+   "new": "guard let n = v as? NSNumber, !CFNumberIsFloatType(n),",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testParseTable: bool: true reads 1"
+  },
+  {
+   "name": "q-parse-float",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n),",
+   "new": "CFGetTypeID(n) != CFBooleanGetTypeID(),",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testParseTable: whole float 2.0 reads 2"
+  },
+  {
+   "name": "q-parse-nocap",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "return min(i, maxQuestions)",
+   "new": "return i",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testParseTable: huge: 100000000 != 9999"
+  },
+  {
+   "name": "q-payload-drop",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if let q = row.questions { o[\"questions\"] = q }",
+   "new": "",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testListPayloadSendsTheCountExactlyWhenKnown: 0 and 3 not sent"
+  },
+  {
+   "name": "q-payload-skip-zero",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let q = row.questions { o[\"questions\"] = q }",
+   "new": "if let q = row.questions, q > 0 { o[\"questions\"] = q }",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testListPayloadSendsTheCountExactlyWhenKnown: 0 is sent"
+  },
+  {
+   "name": "q-payload-nil-zero",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let q = row.questions { o[\"questions\"] = q }",
+   "new": "o[\"questions\"] = row.questions ?? 0",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testListPayloadSendsTheCountExactlyWhenKnown: nil leaves the key out; old bytes"
+  },
+  {
+   "name": "q-cache-drop",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "agent: s.agent,\n                       questions: s.questions)",
+   "new": "agent: s.agent)",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testIslandCacheCarriesTheCount: 0 and 3 read nil"
+  },
+  {
+   "name": "q-list-drop",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "groupManual: row.groupManual, questions: edit ? nil : row.questions)",
+   "new": "groupManual: row.groupManual)",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: api reads nil"
+  },
+  {
+   "name": "q-list-edit-keeps",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "questions: edit ? nil : row.questions)",
+   "new": "questions: row.questions)",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: editor session gets 4"
+  },
+  {
+   "name": "q-answering-drop",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "shells: s.shells,   // #1583: the card keeps its shells chip while the island answers\n                     questions: s.questions)",
+   "new": "shells: s.shells)",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testAnsweringKeepsTheCount: answering reads nil"
+  },
+  {
+   "name": "q-row-ignores-switch",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "questions: details.questions ? s.questions ?? 0 : 0",
+   "new": "questions: s.questions ?? 0",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testZeroNilAndSwitchOffDrawNothing: switch off still draws"
+  },
+  {
+   "name": "q-row-drop",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "questions: details.questions ? s.questions ?? 0 : 0",
+   "new": "questions: 0",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testRowDrawsTheGroupAfterShells: no questions group"
+  },
+  {
+   "name": "q-counts-drop",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "(Count.shells, shells.count), (Count.questions, questions), (Count.merged, merged)",
+   "new": "(Count.shells, shells.count), (Count.merged, merged)",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testRowDrawsTheGroupAfterShells: no questions group"
+  },
+  {
+   "name": "q-counts-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "(Count.shells, shells.count), (Count.questions, questions), (Count.merged, merged)",
+   "new": "(Count.questions, questions), (Count.shells, shells.count), (Count.merged, merged)",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testRowDrawsTheGroupAfterShells: order shells/questions swapped"
+  },
+  {
+   "name": "q-words",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "case .questions: \"open question\"",
+   "new": "case .questions: \"question\"",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testCountWordsAndSymbol: words read 'question'"
+  },
+  {
+   "name": "q-island-label-drop",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "agents, shells, questions, merged,",
+   "new": "agents, shells, merged,",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testRowDrawsTheGroupAfterShells: island label lacks '1 open question'"
+  },
+  {
+   "name": "q-island-label-switch",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "let questions: String? = d.questions && (s.questions ?? 0) > 0",
+   "new": "let questions: String? = (s.questions ?? 0) > 0",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testZeroNilAndSwitchOffDrawNothing: island label speaks it with the switch off"
+  },
+  {
+   "name": "q-card-drop",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "shells: r.shells, questions: r.questions, session: r.session,",
+   "new": "shells: r.shells, session: r.session,",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testRowDrawsTheGroupAfterShells: card with a notice drops the group"
+  },
+  {
+   "name": "q-tint-default",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        case .questions: return ownCard ? AgentSidebarRowView.orange : AgentSidebarRowView.questionsInk\n",
+   "new": "",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testSidebarGroupReadsItsWordsInItsInk: tint nil, not questionsInk; card not orange"
+  },
+  {
+   "name": "q-ink-no-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "static var questionsInk: Color { ThemeRuntime.contrastRatio(orange, Neon.sidebar) >= 3 ? orange : Neon.textPrimary }",
+   "new": "static var questionsInk: Color { orange }",
+   "expect": "killed",
+   "note": "AgentRowSelectedTextTests/testQuestionsInkClearsThreeToOneOnEveryTheme: a light theme draws orange under 3:1"
+  },
+  {
+   "name": "q-card-ink",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "case .questions: return ownCard ? AgentSidebarRowView.orange : AgentSidebarRowView.questionsInk",
+   "new": "case .questions: return AgentSidebarRowView.questionsInk",
+   "expect": "killed",
+   "note": "AgentRowSelectedTextTests/testQuestionsInkClearsThreeToOneOnEveryTheme: a light theme's card ink is textPrimary, not orange"
+  },
+  {
+   "name": "q-pref-read",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "                questions: on(Keys.agentIslandShowQuestions, d.questions),\n",
+   "new": "",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testRowDetailsSwitchIsStoredPerMac: stored false reads true"
+  },
+  {
+   "name": "q-pref-write",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "            put(newValue.questions, old.questions, Keys.agentIslandShowQuestions)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testRowDetailsSwitchIsStoredPerMac: nothing stored"
+  },
+  {
+   "name": "q-settings-drop",
+   "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+   "old": "(\"Questions\", \\.questions), ",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentRowDetailsTests/testSettingsAndSidebarMenuListTheSameParts: the lists lack Questions"
+  },
+  {
+   "name": "q-click-no-tab",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        } else { win.toggleXray(on: .questions) }",
+   "new": "        } else { win.toggleXray() }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab: opens at the last tab, not Questions"
+  },
+  {
+   "name": "q-click-toggles",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if let open = XrayPanels.shared.open[pane], open.target == target {\n            open.tab = .questions",
+   "new": "if let open = XrayPanels.shared.open[pane], open.target == target {\n            win.toggleXray()",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab: an open drawer closes"
+  },
+  {
+   "name": "q-click-no-focus",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if pane != m.layout.focused { m.focusPane(pane) }\n        guard m.newSession == nil, let target = XrayTarget.of(m.selectedRow) else { return }\n        if let open",
+   "new": "        guard m.newSession == nil, let target = XrayTarget.of(m.selectedRow) else { return }\n        if let open",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab: focus stays on api"
+  },
+  {
+   "name": "q-header-unwired",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "AgentXrayButton.offReason(XrayTarget.of(row)) == nil\n                                    ? { AgentsNSWindow.xrayQuestionsClicked(pane: p, in: AgentsNSWindow.window(of: p)) } : nil",
+   "new": "false\n                                    ? { AgentsNSWindow.xrayQuestionsClicked(pane: p, in: AgentsNSWindow.window(of: p)) } : nil",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testHeaderQuestionsGroupIsAButtonOnlyWithTheGateOpen: no button with the gate open"
+  },
+  {
+   "name": "q-header-gate-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "AgentXrayButton.offReason(XrayTarget.of(row)) == nil\n                                    ?",
+   "new": "true\n                                    ?",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testHeaderQuestionsGroupIsAButtonOnlyWithTheGateOpen: a button with the gate closed"
+  },
+  {
+   "name": "q-button-label",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "                            .accessibilityLabel(Self.showQuestions)\n",
+   "new": "                            .accessibilityLabel(g.0.words(g.1))\n",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testHeaderQuestionsGroupIsAButtonOnlyWithTheGateOpen: no 'Show questions' label"
+  },
+  {
+   "name": "shells-payload-drop",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if let n = row.shells?.count { o[\"shells\"] = n }   // #2138: running shells (at most maxShells), 0 included; absent when unknown\n",
+   "new": "",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testListPayloadSendsTheShellsCountAboveZero: one/three shells not sent"
+  },
+  {
+   "name": "shells-payload-skip-zero",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let n = row.shells?.count { o[\"shells\"] = n }",
+   "new": "if let n = row.shells?.count, n > 0 { o[\"shells\"] = n }",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testListPayloadSendsTheShellsCountAboveZero: [] must send 0"
+  },
+  {
+   "name": "shells-cache-drop",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "shells: s.shells.isEmpty ? nil : s.shells, agent: s.agent,",
+   "new": "agent: s.agent,",
+   "expect": "killed",
+   "note": "SessionQuestionsCountTests/testListPayloadSendsTheShellsCountAboveZero: the island's cached list sends no shells"
+  }
+ ]
+}

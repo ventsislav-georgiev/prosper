@@ -437,6 +437,7 @@ enum Preferences {
         // so not in SyncedKeys.
         static let agentIslandShowAgents = "agentIslandShowAgents"
         static let agentIslandShowShells = "agentIslandShowShells"   // #1558
+        static let agentIslandShowQuestions = "agentIslandShowQuestions"   // #2138
         static let agentIslandShowOpenPRs = "agentIslandShowOpenPRs"
         static let agentIslandShowMerged = "agentIslandShowMerged"
         // #1455: the rest of the row's parts; per Mac too.
@@ -1309,6 +1310,7 @@ enum Preferences {
                 age: on(Keys.agentIslandShowAge, d.age),
                 shortcut: on(Keys.agentIslandShowShortcut, d.shortcut),
                 shells: on(Keys.agentIslandShowShells, d.shells),
+                questions: on(Keys.agentIslandShowQuestions, d.questions),
                 // #1455: the rows compare against these (read here, so the pure functions never read defaults).
                 defaultModel: agentIslandDefaultModel,
                 defaultEffort: agentIslandDefaultEffort)
@@ -1325,6 +1327,7 @@ enum Preferences {
             put(newValue.age, old.age, Keys.agentIslandShowAge)
             put(newValue.shortcut, old.shortcut, Keys.agentIslandShowShortcut)
             put(newValue.shells, old.shells, Keys.agentIslandShowShells)
+            put(newValue.questions, old.questions, Keys.agentIslandShowQuestions)
         }
     }
 

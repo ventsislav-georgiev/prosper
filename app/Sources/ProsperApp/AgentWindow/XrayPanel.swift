@@ -1325,7 +1325,7 @@ enum XrayBottomTab: String, CaseIterable {
         case .agents: self = .agents
         case .shells: self = .shells
         case .open: self = .prs
-        case .merged: return nil
+        case .merged, .questions: return nil   // #2138: questions opens the top Questions tab (AgentCountGroups.questions)
         }
     }
 

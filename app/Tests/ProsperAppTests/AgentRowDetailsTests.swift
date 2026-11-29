@@ -46,7 +46,7 @@ final class AgentRowDetailsTests: XCTestCase {
     @MainActor
     func testSettingsAndSidebarMenuListTheSameParts() throws {
         let settings = AgentIslandRowDetailsSection.toggles.map(\.label)
-        XCTAssertEqual(settings, ["Model", "Effort", "State", "Agents", "Shells", "Merged", "Open PRs", "Age", "Shortcut"])
+        XCTAssertEqual(settings, ["Model", "Effort", "State", "Agents", "Shells", "Questions", "Merged", "Open PRs", "Age", "Shortcut"])
         let st = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
         let menu = AgentWindowControls.sidebarMenu(store: st, autoAllow: false)
         let items = menu.compactMap { e -> [AgentSidebarMenuEntry]? in
@@ -57,7 +57,7 @@ final class AgentRowDetailsTests: XCTestCase {
             if case .item(let label, _, _, _) = e { return label }
             return nil
         }
-        XCTAssertEqual(labels, ["Model", "Effort", "State", "Agents", "Shells", "Merged", "Open PRs", "Age", "Shortcut"])
+        XCTAssertEqual(labels, ["Model", "Effort", "State", "Agents", "Shells", "Questions", "Merged", "Open PRs", "Age", "Shortcut"])
         XCTAssertEqual(Set(labels), Set(settings))
         XCTAssertEqual(labels.count, settings.count)
         XCTAssertFalse(AgentIslandRowDetailsSection.footer.contains("besides its title, state and age"),
