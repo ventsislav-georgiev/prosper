@@ -120,14 +120,11 @@ final class AgentPoolUsageStatsTests: XCTestCase {
                                   .model: [M.Bar(name: "claude-opus-5", kinds: kinds, total: 4250)],
                                   .session: [M.Bar(name: "s-000\u{2026}", kinds: kinds, total: 4250)]])
         XCTAssertEqual(s.cache, [line("s-000\u{2026}", [(t, 75)])])
-        let main = M.SessionRow(name: "main", kinds: kinds, total: 4250, requests: 1, accounts: "", agents: [])
-        XCTAssertEqual(s.top, [M.SessionRow(name: "s-000\u{2026}", kinds: kinds, total: 4250, requests: 1, accounts: "Example Org A", agents: [main])])
         XCTAssertEqual(s.finish, [M.Finish(model: "claude-opus-5", day: "2027-01-15", median: 1500, p90: 1500, count: 1)])
         XCTAssertEqual(s.charts(.session).map(\.summary), [
             "Example Org A \u{00B7} 5 h: latest 50%, peak 50%, 0 resets",
             "s-000\u{2026}: 4250 tokens",
             "s-000\u{2026}: latest 75%, 0 moves",
-            "1 session; most tokens: s-000\u{2026}, 4250 tokens",
             "claude-opus-5 on 2027-01-15: median 1.5 s, 90th percentile 1.5 s, 1 request",
         ])
     }
@@ -168,11 +165,6 @@ final class AgentPoolUsageStatsTests: XCTestCase {
         XCTAssertEqual(s.tokens[.session], [M.Bar(name: "s-000\u{2026}", kinds: [300, 2800, 0, 300, 200], total: 3600)])
         // The move to Example Org B is a marker, and its cache write shows as the dip to 0.
         XCTAssertEqual(s.cache, [line("s-000\u{2026}", [(t1, 0), (t1 + 60, 75), (t3, 0)], [t3])])
-        XCTAssertEqual(s.top, [M.SessionRow(
-            name: "s-000\u{2026}", kinds: [300, 2800, 0, 300, 200], total: 3600, requests: 3, accounts: "Example Org A, Example Org B", agents: [
-                M.SessionRow(name: "main", kinds: [200, 2800, 0, 0, 150], total: 3150, requests: 2, accounts: "", agents: []),
-                M.SessionRow(name: "subagent a-1", kinds: [100, 0, 0, 300, 50], total: 450, requests: 1, accounts: "", agents: []),
-            ])])
         XCTAssertEqual(s.finish, [M.Finish(model: "claude-opus-5", day: "2027-01-02", median: 2000, p90: 3000, count: 2),
                                   M.Finish(model: "claude-opus-5", day: "2027-01-08", median: 2000, p90: 2000, count: 1),
                                   M.Finish(model: "claude-sonnet-5", day: "2027-01-15", median: 2000, p90: 2000, count: 1)])
@@ -180,7 +172,6 @@ final class AgentPoolUsageStatsTests: XCTestCase {
             "Example Org A \u{00B7} 5 h: latest 75%, peak 75%, 1 reset; Example Org B \u{00B7} 5 h: latest 50%, peak 50%, 0 resets",
             "Example Org A: 1500 tokens; Example Org B: 2100 tokens; removed account: 100 tokens",
             "s-000\u{2026}: latest 0%, 1 move",
-            "1 session; most tokens: s-000\u{2026}, 3600 tokens",
             "claude-opus-5 on 2027-01-02: median 2.0 s, 90th percentile 3.0 s, 2 requests; "
                 + "claude-opus-5 on 2027-01-08: median 2.0 s, 90th percentile 2.0 s, 1 request; "
                 + "claude-sonnet-5 on 2027-01-15: median 2.0 s, 90th percentile 2.0 s, 1 request",
@@ -189,7 +180,8 @@ final class AgentPoolUsageStatsTests: XCTestCase {
         XCTAssertTrue(r.contains("1 unreadable row skipped."), "the skipped count is shown")
         // VoiceOver: each chart's title is drawn, and its label/value pair is the model's.
         XCTAssertEqual(s.charts(.model).map(\.title), ["Utilisation per account", "Tokens by kind", "Cache hit rate per session",
-                                                       "Top sessions and subagents", "Time to finish per model"])
+                                                       "Time to finish per model"])
+        XCTAssertFalse(r.contains("Top sessions and subagents"), "the per-session token table is not drawn (the rows stay recorded)")
         for title in M.Shown.titles { XCTAssertTrue(r.contains(title), title) }
     }
 
@@ -242,9 +234,7 @@ final class AgentPoolUsageStatsTests: XCTestCase {
         let model = "claude-xe" + String(repeating: acute, count: 3)
         XCTAssertEqual(s.finish.map(\.model), [model])
         XCTAssertEqual(s.tokens[.model]?.map(\.name), [model])
-        XCTAssertEqual(s.top.map(\.name), ["s-0009-e\u{2026}"])
-        XCTAssertEqual(s.top.first?.agents.map(\.name), ["subagent sub-1"])
-        XCTAssertEqual(s.top.first?.accounts, "Example Org A")
+        XCTAssertEqual(s.cache.map(\.name), ["s-0009-e\u{2026}"])
         XCTAssertEqual(s.utilization.map(\.name), ["Example Org A \u{00B7} 5 h"])
         for text in rendered(m) {
             XCTAssertFalse(text.unicodeScalars.contains { OutsideText.isUnseen($0) && $0 != "\n" }, text.debugDescription)
@@ -465,8 +455,7 @@ final class AgentPoolUsageStatsTests: XCTestCase {
         XCTAssertEqual(util.names, s.utilization.filter { !$0.points.isEmpty }.map(\.name))
         XCTAssertEqual(util.colours.count, util.names.count)
         XCTAssertEqual(try XCTUnwrap(AgentPoolUsageStatsSection.legendKey(1, s)).names, M.kinds)
-        XCTAssertTrue(AgentPoolUsageStatsSection.legendKey(3, s) == nil, "the table has no legend")
-        XCTAssertEqual(try XCTUnwrap(AgentPoolUsageStatsSection.legendKey(4, s)).names, Array(NSOrderedSet(array: s.finish.flatMap { ["\($0.model) median", "\($0.model) 90th"] })) as? [String], "one entry per series, in first-drawn order (finish has a row per model per day)")
+        XCTAssertEqual(try XCTUnwrap(AgentPoolUsageStatsSection.legendKey(3, s)).names, Array(NSOrderedSet(array: s.finish.flatMap { ["\($0.model) median", "\($0.model) 90th"] })) as? [String], "one entry per series, in first-drawn order (finish has a row per model per day)")
         XCTAssertEqual(AgentPoolLegendKey(["a", "b", "a"]).names, ["a", "b"], "a repeated name is one entry")
     }
 

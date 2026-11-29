@@ -51,15 +51,6 @@ final class AgentPoolUsageStatsModel: ObservableObject {
         var total: Int
     }
 
-    struct SessionRow: Equatable, Sendable {
-        var name: String
-        var kinds: [Int]
-        var total: Int
-        var requests: Int
-        var accounts: String
-        var agents: [SessionRow]
-    }
-
     struct Finish: Equatable, Sendable {
         var model: String
         var day: String
@@ -81,10 +72,9 @@ final class AgentPoolUsageStatsModel: ObservableObject {
         var tokens: [Grouping: [Bar]] = [:]
         /// Percent.
         var cache: [Line] = []
-        var top: [SessionRow] = []
         var finish: [Finish] = []
 
-        static let titles = ["Utilisation per account", "Tokens by kind", "Cache hit rate per session", "Top sessions and subagents",
+        static let titles = ["Utilisation per account", "Tokens by kind", "Cache hit rate per session",
                              "Time to finish per model"]
 
         /// VoiceOver: each chart's label (its title) and a value that says what it shows.
@@ -100,12 +90,11 @@ final class AgentPoolUsageStatsModel: ObservableObject {
             let bars = (tokens[grouping] ?? []).map { "\($0.name): \(Self.count($0.total, "token"))" }
             var cacheText = cache.map { "\($0.name): latest \(pct($0.points.last?.value ?? 0)), \(Self.count($0.markers.count, "move"))" }
             if moreSessions > 0 && !cacheText.isEmpty { cacheText.append("and \(moreSessions) more") }
-            let topText = top.first.map { "\(Self.count(top.count, "session")); most tokens: \($0.name), \(Self.count($0.total, "token"))" }
             let finishText = finish.map {
                 "\($0.model) on \($0.day): median \(Self.seconds($0.median)), 90th percentile \(Self.seconds($0.p90)), "
                     + Self.count($0.count, "request")
             }
-            let parts = [util, bars, cacheText, topText.map { [$0] } ?? [], finishText]
+            let parts = [util, bars, cacheText, finishText]
             return zip(Self.titles, parts).map { (title: $0, summary: $1.isEmpty ? "Nothing in this range." : $1.joined(separator: "; ")) }
         }
 
@@ -213,14 +202,6 @@ final class AgentPoolUsageStatsModel: ObservableObject {
             let (p, m) = thin(c.points.map { .init(t: $0.t, value: $0.rate * 100) }, c.points.filter(\.moved).map(\.t),
                               cap: lineCap(kept.count), mean: true)
             return Line(name: sessions[c.sess] ?? "", points: p, markers: m)
-        }
-        s.top = AgentPoolUsageStats.topSessions(rows).map { t in
-            SessionRow(name: sessions[t.sess] ?? "", kinds: kinds(t.totals), total: t.totals.total, requests: t.totals.requests,
-                       accounts: t.accounts.map { accts[$0] ?? "" }.joined(separator: ", "),
-                       agents: t.agents.map { a in
-                           SessionRow(name: a.agent.isEmpty ? "main" : "subagent " + OutsideText.shown(a.agent, max: 16), kinds: kinds(a.totals),
-                                      total: a.totals.total, requests: a.totals.requests, accounts: "", agents: [])
-                       })
         }
         // The `finishModelsMax` models with most finished requests; the others' rows are timed together as "other".
         var fin = AgentPoolUsageStats.finishTimes(rows)
@@ -363,13 +344,12 @@ struct AgentPoolUsageStatsSection: View {
         }
     }
 
-    /// The names and colours of chart `i`'s series (nil for the table): the chart's scale and its legend both read this.
+    /// The names and colours of chart `i`'s series: the chart's scale and its legend both read this.
     static func legendKey(_ i: Int, _ s: AgentPoolUsageStatsModel.Shown) -> AgentPoolLegendKey? {
         switch i {
         case 0: return AgentPoolLegendKey(s.utilization.filter { !$0.points.isEmpty }.map(\.name))
         case 1: return AgentPoolLegendKey(AgentPoolUsageStatsModel.kinds)
         case 2: return AgentPoolLegendKey(s.cache.filter { !$0.points.isEmpty }.map(\.name))
-        case 3: return nil
         default: return AgentPoolLegendKey(s.finish.flatMap { ["\($0.model) median", "\($0.model) 90th"] })
         }
     }
@@ -380,7 +360,6 @@ struct AgentPoolUsageStatsSection: View {
         case 0: lines(s.utilization, y: "Percent", key: Self.legendKey(i, s)).frame(height: sz(160))
         case 1: bars(s.tokens[model.grouping] ?? [], key: Self.legendKey(i, s)).frame(height: sz(160))
         case 2: lines(s.cache, y: "Percent", key: Self.legendKey(i, s)).chartYScale(domain: 0...100).frame(height: sz(160))
-        case 3: table(s.top)
         default: finish(s.finish, key: Self.legendKey(i, s)).frame(height: sz(160))
         }
     }
@@ -441,33 +420,6 @@ struct AgentPoolUsageStatsSection: View {
             }
         }
         .legendScale(key)
-    }
-
-    private func table(_ rows: [AgentPoolUsageStatsModel.SessionRow]) -> some View {
-        ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: sz(10), verticalSpacing: sz(4)) {
-                GridRow {
-                    ForEach(["Session"] + AgentPoolUsageStatsModel.kinds + ["Requests", "Accounts"], id: \.self) { cell($0, color: Neon.textSecondary) }
-                }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                    row(r)
-                    ForEach(Array(r.agents.enumerated()), id: \.offset) { _, a in row(a, indent: true) }
-                }
-            }
-        }
-    }
-
-    private func row(_ r: AgentPoolUsageStatsModel.SessionRow, indent: Bool = false) -> some View {
-        GridRow {
-            cell(r.name).padding(.leading, indent ? sz(12) : 0)
-            ForEach(Array(r.kinds.enumerated()), id: \.offset) { _, n in cell("\(n)") }
-            cell("\(r.requests)")
-            cell(r.accounts)
-        }
-    }
-
-    private func cell(_ text: String, color: Color = Neon.textPrimary) -> some View {
-        Text(text).font(Neon.font(.caption)).foregroundStyle(color).lineLimit(1)
     }
 
     private func caption(_ text: String, color: Color = Neon.textSecondary) -> some View {
