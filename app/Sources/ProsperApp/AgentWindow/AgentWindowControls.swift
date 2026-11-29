@@ -1041,7 +1041,8 @@ struct AgentConfirmStrip: View {
     let confirm: () -> Void
     let cancel: () -> Void
     /// Tests only: (part, frame in the strip) as "text", "cancel" and "verb" are laid out (nil in the product). Main actor.
-    static var probe: ((String, CGRect) -> Void)?
+    static var probe: ((String, CGRect) -> Void)? { didSet { probeOwner.renew() } }
+    static let probeOwner = AgentProbeOwner()   // #2168
 
     private var symbol: some View {
         Image(systemName: "exclamationmark.triangle.fill").font(Neon.font(11)).foregroundStyle(AgentState.blocked.color)
@@ -1099,10 +1100,9 @@ struct AgentConfirmProbe: ViewModifier {
     let part: String
     @ViewBuilder func body(content: Content) -> some View {
         if AgentConfirmStrip.probe != nil {
-            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(agentConfirmSpace)) }) { r in
-                agentProbeCalled()
+            content.modifier(AgentProbeReport(owner: AgentConfirmStrip.probeOwner, of: { $0.frame(in: .named(agentConfirmSpace)) }) { r in
                 AgentConfirmStrip.probe?(part, r)
-            }
+            })
         } else {
             content
         }

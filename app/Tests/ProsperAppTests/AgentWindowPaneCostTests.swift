@@ -346,5 +346,49 @@ extension AgentWindowD1Tests {
         XCTAssertGreaterThanOrEqual(on50.pass, 0)
         XCTAssertEqual(on50.pass, on10.pass, "gate on: a body pass costs the same with 50 rows as with 10")
     }
+
+    // MARK: #2168: a static probe hears only the rig's own tree
+
+    final class ProbedWidth: ObservableObject {
+        @Published var w: CGFloat
+        init(_ w: CGFloat) { self.w = w }
+    }
+
+    /// One probed part `width.w` wide in the row's coordinate space; the width is observed, so a change lays it out again.
+    struct ProbedPart: View {
+        @ObservedObject var width: ProbedWidth
+        var body: some View {
+            Color.clear.frame(width: width.w, height: 10).modifier(AgentSidebarRowProbe(kind: "part", title: "x"))
+                .frame(width: 400, height: 40, alignment: .topLeading).coordinateSpace(.named(agentSidebarRowSpace))
+        }
+    }
+
+    /// #2168 (QA Rf552137b n1, the #2142 CI reds): a first rig sets the row probe and hosts a window; a second rig sets the
+    /// probe again and hosts its own; the first window stays alive and lays out again at a new width. The second rig hears
+    /// its own window only; the old window's observer did run (the callback counter moved) and its frame is dropped. Red
+    /// at the parent (the probe was one global closure: "w 300" reaches the second rig's box). Never on screen.
+    @MainActor
+    func testPaneCostAnOldWindowNeverReportsIntoALaterRigsProbe() {
+        defer { AgentSidebarRowView.probe = nil }
+        func rig(_ w: CGFloat) -> (width: ProbedWidth, box: PaneProbeBox, win: NSWindow, host: NSView) {
+            let width = ProbedWidth(w), box = PaneProbeBox()
+            AgentSidebarRowView.probe = { _, _, r in box.seen["w \(Int(r.width))"] = r }
+            let (win, host) = AXTreeSupport.hosted(ProbedPart(width: width), CGSize(width: 400, height: 40))
+            for _ in 0..<3 { settle(host) }
+            return (width, box, win, host)
+        }
+        let old = rig(100)
+        defer { old.win.contentView = nil; old.win.close() }
+        XCTAssertEqual(Set(old.box.seen.keys), ["w 100"], "the first rig hears its window")
+        let new = rig(200)
+        defer { new.win.contentView = nil; new.win.close() }
+        XCTAssertEqual(Set(new.box.seen.keys), ["w 200"], "the second rig hears its window")
+        let before = agentProbeCallbacks
+        old.width.w = 300   // the old window, alive, lays out again
+        for _ in 0..<3 { settle(old.host); settle(new.host) }
+        XCTAssertGreaterThan(agentProbeCallbacks, before, "premise: the old window laid out again and its observer ran")
+        XCTAssertEqual(Set(new.box.seen.keys), ["w 200"], "the old window's frame is dropped: \(new.box.seen.keys.sorted())")
+        XCTAssertFalse(old.win.isVisible || new.win.isVisible, "never on screen")
+    }
 }
 #endif
