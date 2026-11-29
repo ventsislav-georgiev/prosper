@@ -88,12 +88,14 @@ enum AgentMenuSymbol {
     static let group = "rectangle.stack", autoGroup = "wand.and.stars"
     /// #2061: a group's Colour submenu; a swatch item draws its colour instead (AgentSidebarMenuEntries).
     static let colour = "paintpalette", swatch = "circle.fill"
+    /// #2166: a group's Pattern….
+    static let pattern = "text.magnifyingglass"
 
     /// Every name above, for the test that resolves each one (a typo draws no image).
     static let all: Set<String> = [open, rename, restart, stop, exit, resume, resumeNoMessage, pin, unpin, remove, duplicate, side,
                                    chapters, splitRight, splitDown, zoom, equalize, closePane, swap, newSession, folder, chooseFolder,
                                    sort, sortActivity, sortName, rowDetails, rowDetail, autoAllow, settings, diagnostics, model, effort, xray,
-                                   group, autoGroup, colour, swatch]
+                                   group, autoGroup, colour, swatch, pattern]
 }
 
 extension AgentWindowVerb {
@@ -158,6 +160,9 @@ extension AgentSidebarVerb {
         case .newGroup: AgentMenuSymbol.newSession
         case .groupColor(let c): c == nil ? AgentMenuSymbol.autoGroup : AgentMenuSymbol.swatch
         case .newSessionInGroup: AgentMenuSymbol.newSession
+        case .renameGroup: AgentMenuSymbol.rename
+        case .groupPattern: AgentMenuSymbol.pattern
+        case .deleteGroup: AgentMenuSymbol.remove
         }
     }
 }
@@ -528,6 +533,8 @@ enum AgentSidebarVerb: Equatable {
     case groupColor(String?)
     /// #2063: a group header's New session here: the form with that group (its name) chosen.
     case newSessionInGroup(String)
+    /// #2166: a group header's Rename…, Pattern… and Delete…: asked in place in that header (AgentWindowModel.groupEdit).
+    case renameGroup, groupPattern, deleteGroup
 }
 
 /// One sidebar "..." entry, a value (rows read the list; no menu is popped).
@@ -553,6 +560,10 @@ extension AgentWindowControls {
     static let rowDetailsLabel = "Row details"
     /// #2061: a group header's Colour submenu and its last item.
     static let colourLabel = "Colour", automaticColourLabel = "Automatic"
+    /// #2166: a stored group's in-place edits, after Colour ▸.
+    static let renameGroupLabel = "Rename\u{2026}", groupPatternLabel = "Pattern\u{2026}", deleteGroupLabel = "Delete\u{2026}"
+    /// #2166: the header's delete question (Settings' remove asks nothing; a sidebar menu item asks once).
+    static func deleteGroupQuestion(_ name: String) -> String { "Delete \(name)? Sessions in it go back to automatic placement." }
     /// The sidebar "\u{22EF}" button's help (a value, so a test pins it literally).
     static let sidebarMenuHelp = "New session, restart, stop or end all, History and Agent Island settings"
     /// Agent Island's Settings pane (Resources/extensions/agentisland/extension.toml: id and its sidebar section).
@@ -699,7 +710,15 @@ extension AgentWindowControls {
         // #2063: gated as the form's Group picker is (a group it offers), so the form opens with it chosen.
         let here: [AgentSidebarMenuEntry] = AgentNewSession.groupChoices(store).contains { $0.id == group.id }
             ? [.item(newSessionHereLabel, enabled: true, checked: nil, verb: .newSessionInGroup(group.name))] : []
-        return actions + (actions.isEmpty ? [] : [.divider]) + here + [.submenu(colourLabel, enabled: true, colourItems(shown: shown, automatic: group.color == nil))]
+        // #2166: a stored group only (past the guard above): never Sessions, Needs you, History or Other machines.
+        let edits: [AgentSidebarMenuEntry] = [
+            .item(renameGroupLabel, enabled: true, checked: nil, verb: .renameGroup),
+            .item(groupPatternLabel, enabled: true, checked: nil, verb: .groupPattern),
+            .divider,
+            .item(deleteGroupLabel, enabled: true, checked: nil, verb: .deleteGroup),
+        ]
+        return actions + (actions.isEmpty ? [] : [.divider]) + here
+            + [.submenu(colourLabel, enabled: true, colourItems(shown: shown, automatic: group.color == nil))] + edits
     }
 
     /// #2061: Colour ▸'s items: the palette (`shown`, the colour drawn now, checked) and Automatic (checked while
@@ -742,7 +761,8 @@ extension AgentWindowControls {
         case .settings: openSettings()
         case .diagnostics: break   // the window's own pane (AgentSidebarTitleRow)
         case .moveToGroup, .newGroup: break   // #2062: a row's (AgentWindowModel.runMove) and the window's name field
-        case .groupColor, .newSessionInGroup: break   // #2061, #2063: a group header's (AgentWindowModel.runGroup)
+        case .groupColor, .newSessionInGroup, .renameGroup, .groupPattern, .deleteGroup:
+            break   // #2061, #2063, #2166: a group header's (AgentWindowModel.runGroup)
         }
     }
 
