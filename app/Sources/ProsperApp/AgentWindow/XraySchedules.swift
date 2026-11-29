@@ -83,7 +83,7 @@ struct XraySchedules: Equatable {
                     id: OutsideText.shown(id, max: 64), kind: kind, status: OutsideText.shown(s.status ?? "", max: 20),
                     recurring: s.recurring ?? false, durable: s.durable ?? false,
                     cron: s.cron.map { OutsideText.shown($0, max: 64) }, human: s.human.map { OutsideText.shown($0, max: 64) },
-                    prompt: s.prompt.map { OutsideText.shown($0, max: 120) },
+                    prompt: s.prompt.map { OutsideText.shown($0, max: 400) },   // QA #2167 n1: the card shows it whole; the row cuts it to one line
                     next: XrayTasks.date(s.next), expires: XrayTasks.date(s.expires), fires: max(0, s.fires ?? 0)))
             } else if let d = try? dec.decode(DoneLine.self, from: line), d.done {
                 sawDone = true

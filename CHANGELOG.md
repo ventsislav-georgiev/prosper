@@ -78,7 +78,7 @@ tag from the now-released section and put it on the new top draft.
   still recorded). (#2165)
 - Agent Sessions: the session list follows dch's live list instead of asking every second, so dch
   does less work while agents run. (#2163)
-- X-ray: a Schedules row opens a details card on click or Return: prompt, kind, status, schedule,
+- X-ray: a Schedules row opens a details card when clicked: prompt, kind, status, schedule,
   recurrence, next run, expiry and fire count. (#2167)
 - Agent Sessions: a group's ⋯ menu can rename it, change its pattern and delete it. (#2166)
 - Agent Sessions: the count icons (subagents, shells, pull requests, questions) line up with their
