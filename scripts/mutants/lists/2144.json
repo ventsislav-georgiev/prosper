@@ -5,8 +5,8 @@
   {
    "name": "2144-default-off",
    "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true }",
-   "new": "defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? false }",
+   "old": "Keys.xrayOpenWithNewSessions) as? Bool ?? true",
+   "new": "Keys.xrayOpenWithNewSessions) as? Bool ?? false",
    "expect": "killed",
    "note": "AgentWindowD1Tests/testXrayDockASessionWithNoStateOpensByDefault (\"unset reads on\"; web opens nothing) and testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState (the (nil, nil, true) case: the first session stays closed)"
   },
