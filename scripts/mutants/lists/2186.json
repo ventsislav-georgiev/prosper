@@ -1,0 +1,22 @@
+{
+ "entry": "2186",
+ "filter": "DchCtlTests",
+ "mutants": [
+  {
+   "name": "2186-bare-own-texts",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "return rest.first.map { xrayUnlisted($0, verb) }",
+   "new": "return rest.first.map { isFlag($0) ? \"\\(shown($0)) is not allowed with \\(verb)\" : \"unexpected \\(shown($0)) after \\(verb)\" }",
+   "expect": "killed",
+   "note": "#2186: the row that must fail is DchCtlTests/testLsJsonAloneIsAllowedAndNothingAfterIt"
+  },
+  {
+   "name": "2186-verb-ignored",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "\"\\(s) is not allowed with \\(verb)\" : \"unexpected \\(s) after \\(verb)\"",
+   "new": "\"\\(s) is not allowed with --xray\" : \"unexpected \\(s) after --xray\"",
+   "expect": "killed",
+   "note": "#2186: the row that must fail is DchCtlTests/testLsJsonAloneIsAllowedAndNothingAfterIt"
+  }
+ ]
+}
