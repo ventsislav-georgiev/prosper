@@ -2803,7 +2803,10 @@ final class AgentIslandControlsTests: XCTestCase {
     /// `self?.refreshList(force: true)` in spawn's answer (the row never lists within settle's 5 s).
     @MainActor
     func testSpawnAnswerListsTheNewSessionAtOnce() throws {
-        let f = FakeProc(), reads = Reads(), dir = tempDir(), lists = ListCount()
+        // A short label: the row's own name made the dir too long for dch's socket room (nameLimit 1), so the form's
+        // name rule refused "sh" and spawn ran nothing.
+        let f = FakeProc(), reads = Reads(), dir = tempDir("spawn"), lists = ListCount()
+        XCTAssertTrue(AgentNewSession.nameError("sh", taken: [], dir: dir.path) == nil, "the dir leaves room for the names")
         reads.records = [record("x", dir: dir.path)]
         FileManager.default.createFile(atPath: dir.appendingPathComponent("a.sock").path, contents: nil)
         let c = controller(f, reads, dirs: [dir.path])

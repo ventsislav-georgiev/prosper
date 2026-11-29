@@ -2847,7 +2847,9 @@ final class AgentWindowModel: ObservableObject {
     private(set) var pendingSpawn: (key: AgentSessionKey, at: TimeInterval, asked: TimeInterval)? {
         didSet {
             spawnSeen = false
-            if pendingSpawn == nil { shellLoading = nil }   // #2142: landed, expired or dropped: the card's loader goes
+            // #2142: landed, expired or dropped: the card's loader goes. A tuple @Published sends on every write, nil
+            // over nil too, so only a set one is cleared (a plain pick or form open publishes as before).
+            if pendingSpawn == nil, shellLoading != nil { shellLoading = nil }
             // #887 (QA #747 INFO-1): the slack has its own deadline, not the next refresh (the 30 s age clock).
             spawnDeadline?.invalidate()
             spawnDeadline = pendingSpawn == nil || closed ? nil
@@ -3350,7 +3352,7 @@ final class AgentWindowModel: ObservableObject {
         let mine = request != nil && newSession?.request == request && newSession?.starting != nil
         guard let key else {
             claimed[name] = nil
-            shellLoading = nil   // #2142: the pills again, the line below says why
+            if shellLoading != nil { shellLoading = nil }   // #2142: the pills again, the line below says why
             if mine {
                 newSession?.starting = nil
                 newSession?.status = failure
