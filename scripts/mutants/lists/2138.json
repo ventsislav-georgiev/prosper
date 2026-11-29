@@ -5,8 +5,8 @@
   {
    "name": "q-parse-drop",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "questions: DchListRow.questionsCount(o[\"questions\"]))",
-   "new": "questions: nil)",
+   "old": "questions: DchListRow.questionsCount(o[\"questions\"]),",
+   "new": "questions: nil,",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testParseTable: every known value reads nil"
   },
@@ -69,32 +69,32 @@
   {
    "name": "q-cache-drop",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "agent: s.agent,\n                       questions: s.questions)",
-   "new": "agent: s.agent)",
+   "old": "agent: s.agent,\n                       questions: s.questions, schedules",
+   "new": "agent: s.agent, schedules",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testIslandCacheCarriesTheCount: 0 and 3 read nil"
   },
   {
    "name": "q-list-drop",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "groupManual: row.groupManual, questions: edit ? nil : row.questions)",
-   "new": "groupManual: row.groupManual)",
+   "old": "groupManual: row.groupManual, questions: edit ? nil : row.questions,",
+   "new": "groupManual: row.groupManual,",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: api reads nil"
   },
   {
    "name": "q-list-edit-keeps",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "questions: edit ? nil : row.questions)",
-   "new": "questions: row.questions)",
+   "old": "questions: edit ? nil : row.questions,",
+   "new": "questions: row.questions,",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: editor session gets 4"
   },
   {
    "name": "q-answering-drop",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "shells: s.shells,   // #1583: the card keeps its shells chip while the island answers\n                     questions: s.questions)",
-   "new": "shells: s.shells)",
+   "old": "                     questions: s.questions,   // #2138: and its open questions count\n",
+   "new": "",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testAnsweringKeepsTheCount: answering reads nil"
   },
