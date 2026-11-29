@@ -49,7 +49,7 @@
   {
    "name": "scroll-in-the-same-update",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "                DispatchQueue.main.async { [weak model] in\n                    guard AgentSidebarList.scrollsToSelection, let model, let id, model.selection == id,\n                          let item = AgentSidebarList.item(id, model) else { return }\n                    AgentSidebarList.scrollProbe?(item)\n                    proxy.scrollTo(item)\n                }\n",
+   "old": "                DispatchQueue.main.async { [weak model] in\n                    // #2131: a row already wholly on screen (a click, a pane focus switch) is not scrolled to: the\n                    // scrollTo and its re-measure were ~7.5% of a 3-pane focus switch (sp2131a).\n                    guard AgentSidebarList.scrollsToSelection, let model, let id, model.selection == id,\n                          let item = AgentSidebarList.item(id, model), !model.sidebarFullyVisible.contains(item) else { return }\n                    AgentSidebarList.scrollProbe?(item)\n                    proxy.scrollTo(item)\n                }\n",
    "new": "                guard let id, let item = AgentSidebarList.item(id, model) else { return }\n                AgentSidebarList.scrollProbe?(item)\n                proxy.scrollTo(item)\n",
    "expect": "killed",
    "note": "round 4's synchronous scroll from the shell; CI red at AgentWindowSidebarRedrawTests :249 (sw2094e debug1)"
