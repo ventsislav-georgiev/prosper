@@ -5,9 +5,10 @@
   {
    "name": "memory-empty-kept",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "p.memory = XrayMemory.parse(r.out); if p.memory?.count == 0 { p.memory = nil }",
-   "new": "p.memory = XrayMemory.parse(r.out)",
-   "expect": "killed"
+   "old": "p.final = p.memory?.final ?? true; if p.memory?.count == 0 { p.memory = nil }",
+   "new": "p.final = p.memory?.final ?? true",
+   "expect": "killed",
+   "note": " (re-anchored past #2183)"
   },
   {
    "name": "date-fractional-as-plain",

@@ -26,16 +26,18 @@
   {
    "name": "skip_memory",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "case .memory: p.memory = XrayMemory.parse(r.out); if p.memory?.count == 0 { p.memory = nil }",
+   "old": "case .memory: p.memory = XrayMemory.parse(r.out); p.final = p.memory?.final ?? true; if p.memory?.count == 0 { p.memory = nil }",
    "new": "case .memory: break",
-   "expect": "killed"
+   "expect": "killed",
+   "note": " (re-anchored past #2183)"
   },
   {
    "name": "skip_tasks",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "case .tasks, .questions: p.tasks = tasksTab(XrayTasks.parse(r.out))",
+   "old": "case .tasks, .questions: let t = XrayTasks.parse(r.out); (p.tasks, p.final) = (tasksTab(t), t.final)",
    "new": "case .tasks, .questions: break",
-   "expect": "killed"
+   "expect": "killed",
+   "note": " (re-anchored past #2183)"
   }
  ]
 }
