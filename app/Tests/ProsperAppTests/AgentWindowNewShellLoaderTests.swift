@@ -110,6 +110,35 @@ extension AgentWindowD1Tests {
         } }
     }
 
+    /// R1b F1: New shell, then the New session form opened before dch answers, then the answer (OK), then Cancel: the
+    /// loader is gone (the form's open drops the pending start, and with it the card's loader) and the pane's pills are
+    /// back, focused or not. Old line that makes it red: openNewSession without `pendingSpawn = nil` (the answer's
+    /// "a quick shell's answer under a form opened since" return leaves shellLoading set for good).
+    @MainActor
+    func testNewShellAnswerUnderAFormOpenedSinceLeavesNoLoaderAfterCancel() throws {
+        try withPaneMenu(true) { try withNewSessionPrefs {
+            Preferences.agentIslandNewSessionCommand = "claude"   // typed: the island is asked nothing
+            let two = paneLayout([nil, nil])
+            let a = try XCTUnwrap(two.order.first), b = try XCTUnwrap(two.order.last)
+            let st = store([]), s = SpawnCalls(), m = newShellLoaderModel(two, s, st)
+            defer { m.close() }
+            try XCTUnwrap(try emptyPanePills(m, b).first { $0.title == "New shell" }).action()
+            XCTAssertTrue(m.shellLoading?.pane == b)
+            m.openNewSession()
+            XCTAssertTrue(m.newSession != nil, "the form is open")
+            let key = AgentSessionKey(dir: "/tmp/dch-test", name: try XCTUnwrap(s.calls.last?.name ?? nil))
+            s.done.last?(key, nil)
+            m.cancelNewSession()
+            XCTAssertTrue(m.newSession == nil, "the form is gone")
+            XCTAssertTrue(m.shellLoading == nil, "no loader left behind")
+            XCTAssertTrue(try newShellLoader(m, b) == nil)
+            XCTAssertEqual(try emptyPanePills(m, b).map(\.title), ["Close Pane", "New shell", "New session"], "the pills back")
+            m.focusPane(a)
+            XCTAssertTrue(try newShellLoader(m, b) == nil, "unfocused: no loader either")
+            XCTAssertEqual(try emptyPanePills(m, b).map(\.title), ["Close Pane", "New shell", "New session"])
+        } }
+    }
+
     /// A refused spawn (busy) never shows the loader; a failed one (dch's line) takes it away: the pills are back and the
     /// line shows where it shows today (the spawn dir's line). Old line that makes it red: no `shellLoading = nil` in
     /// spawned's failure branch (the loader stays over the pills).
