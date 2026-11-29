@@ -427,6 +427,33 @@ final class DchCtlTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--chapter\n0\n--json\n")
     }
 
+    /// #2169: --prompts, --refs and --limit run only while the host dch is 1.223.0 or later (DchCtlOps.xrayPrompts); below it they
+    /// are refused as an old dch words them, nothing runs, and an existing read still runs.
+    func testXrayPromptsFlagsFollowTheDchVersion() throws {
+        let f = try fake("printf '%s\\n' \"$@\" > \"$D/argv\"; printf '[]\\n'")
+        let off = rig(f.path)
+        off.conn.ctl.xray = { true }
+        off.conn.ctl.xrayPrompts = { false }
+        send(off, Self.ctl(["--xray", "alpha", "--prompts", "--limit", "5", "--json"]))
+        XCTAssertTrue(wait(5) { off.closes.count == 1 })
+        XCTAssertEqual(Self.object(all(off).first)["message"] as? String, "--prompts is not allowed with --xray")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.dir.appendingPathComponent("argv").path), "nothing ran")
+        let old = rig(f.path)
+        old.conn.ctl.xray = { true }
+        old.conn.ctl.xrayPrompts = { false }
+        send(old, Self.ctl(["--xray", "alpha", "--tasks", "--json"]))
+        XCTAssertTrue(wait(5) { finals(old).count == 1 })
+        XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--tasks\n--json\n")
+        let on = rig(f.path)
+        on.conn.ctl.xray = { true }
+        on.conn.ctl.xrayPrompts = { true }
+        send(on, Self.ctl(["--xray", "alpha", "--refs", "--limit", "5", "--json"]))
+        XCTAssertTrue(wait(5) { finals(on).count == 1 })
+        XCTAssertEqual(Self.object(finals(on).last) as NSDictionary, ["exit": 0] as NSDictionary)
+        XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--refs\n--limit\n5\n--json\n")
+        XCTAssertFalse(DchCtlOps().xrayPrompts(), "off under XCTest: no test probes a dch")
+    }
+
     /// #841 (QA #680 INFO-6): dch serve refuses --xray first, whatever follows (rframe.c ctl_check),
     /// so with the gate off a malformed --xray gets "not supported", not its shape error, then the FIN.
     func testXrayNotSupportedComesBeforeItsShapeError() throws {

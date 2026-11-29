@@ -44,6 +44,10 @@ struct DchCtlOps: Sendable {
     var xray: @Sendable () -> Bool = {
         NSClassFromString("XCTestCase") == nil && DchCtl.hasXray(DchCommand.probedVersion(DchCommand.dchPath))
     }
+    /// #2169: --xray's --prompts, --refs and --limit allowed: the same cached probe is at least DchCtl.xrayPromptsMinDch.
+    var xrayPrompts: @Sendable () -> Bool = {
+        NSClassFromString("XCTestCase") == nil && DchCtl.hasXrayPrompts(DchCommand.probedVersion(DchCommand.dchPath))
+    }
 }
 
 enum DchCtl {
@@ -83,6 +87,10 @@ enum DchCtl {
     /// shown word at a scalar boundary.
     static let xrayMinDch = [1, 91, 0]
     static func hasXray(_ version: [Int]?) -> Bool { version.map { DchCommand.isAtLeast($0, xrayMinDch) } ?? false }
+    /// #2169: the first dch whose ctl_xray lists --prompts, --refs and --limit (rframe.c:747-835@v1.223.0, dch #767). Below it
+    /// they are refused here as an old dch serve words them; it gates only these three, not --xray (xrayMinDch).
+    static let xrayPromptsMinDch = [1, 223, 0]
+    static func hasXrayPrompts(_ version: [Int]?) -> Bool { version.map { DchCommand.isAtLeast($0, xrayPromptsMinDch) } ?? false }
 
     /// The timeout's timer (DchCtlOps.after's default).
     @Sendable static func after(_ delay: TimeInterval, _ fire: @escaping @Sendable () -> Void) {
@@ -150,7 +158,7 @@ enum DchCtl {
     private static func unlisted(_ w: String, _ verb: String) -> String { "ctl does not allow \(shown(w)) with \(verb)" }
 
     /// nil when `argv` may run, else 0x13's reason. `create`: the create gate.
-    static func refusal(_ argv: [String], create: Bool) -> String? {
+    static func refusal(_ argv: [String], create: Bool, newXray: Bool = false) -> String? {
         guard argv.count >= 2 else { return "ctl needs a verb and its arguments" }
         guard argv.count <= argvMax else { return "too many arguments" }
         let verb = argv[0], rest = Array(argv.dropFirst())
@@ -219,7 +227,7 @@ enum DchCtl {
             guard text.first == "--" else { return "--say needs -- before its text" }
             return after.first == "--json" ? nil : "--say needs --json"
         case .xray:
-            return xrayRefusal(after)
+            return xrayRefusal(after, new: newXray)
         case .history, .names:
             return nil
         }
@@ -255,6 +263,9 @@ enum DchCtl {
     static let xrayFlags: Set<String> = ["--json", "--follow", "--clear", "--full", "--ref", "--chapter", "--scope", "--budget-ms",
                                          "--search", "--tasks", "--memory"]
     static let xrayValued: Set<String> = ["--ref", "--chapter", "--scope", "--budget-ms", "--search"]
+    /// #2169: rframe.c's k 17...19@v1.223.0; --limit takes a value (CK_VALUE, the host dch checks the number).
+    static let xrayNewFlags: Set<String> = ["--prompts", "--refs", "--limit"]
+    static let xrayLimitNeedsList = "--limit comes with --prompts or --refs"
     static let xrayNeedsJSON = "--xray needs --json (the view is client-side only)"   // rframe.c:679-680
     static let xrayExclusion = "--ref, --search, --tasks, --memory, --follow, --chapter and --clear exclude each other"   // :682-683
     static let xrayWithRef = "--scope, --full and --budget-ms come with --ref"   // :685-686
@@ -295,14 +306,14 @@ enum DchCtl {
     }
 
     /// --xray after its name: each flag once, in any order, a value taken as the next element. `seen`: flag to value.
-    private static func xrayScan(_ after: [String]) -> (seen: [String: String], why: String?) {
+    private static func xrayScan(_ after: [String], new: Bool = true) -> (seen: [String: String], why: String?) {
         var seen: [String: String] = [:], i = 0
         while i < after.count {
             let w = after[i]
-            guard xrayFlags.contains(w) else { return (seen, xrayUnlisted(w)) }
+            guard xrayFlags.contains(w) || new && xrayNewFlags.contains(w) else { return (seen, xrayUnlisted(w)) }
             guard seen[w] == nil else { return (seen, "\(w) twice") }
             var value = ""
-            if xrayValued.contains(w) {
+            if xrayValued.contains(w) || w == "--limit" {
                 guard i + 1 < after.count else { return (seen, "\(w) needs a value") }
                 value = after[i + 1]
                 i += 1
@@ -316,13 +327,14 @@ enum DchCtl {
     /// --xray after its name, in rframe.c's order (ctl_xray :631-697, then ctl_request's --ref check): the scan (unknown, twice,
     /// needs a value), --json, the exclusion (--follow takes --tasks and --memory, #446), --scope/--full/--budget-ms
     /// with --ref, then the values (anchor, scope, budget, search), then --ref's bytes and shape.
-    private static func xrayRefusal(_ after: [String]) -> String? {
-        let (seen, why) = xrayScan(after)
+    private static func xrayRefusal(_ after: [String], new: Bool) -> String? {
+        let (seen, why) = xrayScan(after, new: new)
         if let why { return why }
         guard seen["--json"] != nil else { return xrayNeedsJSON }
-        var one = ["--follow", "--clear", "--ref", "--chapter", "--search", "--tasks", "--memory"].filter { seen[$0] != nil }
+        var one = ["--follow", "--clear", "--ref", "--chapter", "--search", "--tasks", "--memory", "--prompts", "--refs"].filter { seen[$0] != nil }
         if seen["--follow"] != nil { one.removeAll { $0 == "--tasks" || $0 == "--memory" } }
         guard one.count <= 1 else { return xrayExclusion }
+        if seen["--limit"] != nil, seen["--prompts"] == nil, seen["--refs"] == nil { return xrayLimitNeedsList }
         if seen["--ref"] == nil, ["--scope", "--full", "--budget-ms"].contains(where: { seen[$0] != nil }) { return xrayWithRef }
         if let v = seen["--chapter"], !anchorOK(v) { return anchorShape }
         if let v = seen["--scope"], !["session", "project", "all"].contains(v) { return scopeShape }

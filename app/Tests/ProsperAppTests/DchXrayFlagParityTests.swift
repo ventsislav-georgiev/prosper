@@ -234,4 +234,64 @@ final class DchXrayFlagParityTests: XCTestCase {
         XCTAssertFalse(DchCtl.follows(["--xray", "api", "--search", "--follow", "--json"]))
         XCTAssertFalse(DchCtl.follows(["--xray", "api", "--tasks", "--json"]))
     }
+
+    // MARK: - #2169: --prompts, --refs, --limit (rframe.c ctl_xray@v1.223.0, dch #767)
+
+    private func why223(_ a: [String]) -> String? { DchCtl.refusal(["--xray", "api"] + a, create: true, newXray: true) }
+    private let limitNeedsList = "--limit comes with --prompts or --refs"
+
+    func testPromptsAndRefsAreAcceptedWithJSONAndLimit() {
+        let ok: [[String]] = [
+            ["--json", "--prompts"], ["--prompts", "--json"], ["--json", "--refs"], ["--refs", "--json"],
+            ["--json", "--prompts", "--limit", "20"], ["--limit", "20", "--refs", "--json"],
+            ["--json", "--refs", "--limit", "x"],   // the host dch checks the number
+            ["--json", "--prompts", "--limit", "--refs"],   // a value is the next element, even a flag's word
+        ]
+        for a in ok { XCTAssertTrue(why223(a) == nil, a.joined(separator: " ")) }
+    }
+
+    func testLimitNeedsPromptsOrRefs() {
+        XCTAssertEqual(why223(["--json", "--limit", "5"]), limitNeedsList)
+        XCTAssertEqual(why223(["--json", "--tasks", "--limit", "5"]), limitNeedsList, "after the exclusion, before with-ref")
+        XCTAssertEqual(why223(["--json", "--limit", "5", "--full"]), limitNeedsList, "before the with-ref check, as dch's order")
+        XCTAssertEqual(why223(["--limit", "5"]), needsJSON, "json first")
+    }
+
+    func testLimitNeedsAValue() {
+        XCTAssertEqual(why223(["--json", "--prompts", "--limit"]), "--limit needs a value")
+        XCTAssertEqual(why223(["--limit"]), "--limit needs a value")
+        XCTAssertEqual(why223(["--json", "--prompts", "--limit", "1", "--limit", "2"]), "--limit twice")
+        XCTAssertEqual(why223(["--json", "--prompts", "--prompts"]), "--prompts twice")
+        XCTAssertEqual(why223(["--json", "--refs", "--refs"]), "--refs twice")
+    }
+
+    func testPromptsAndRefsJoinTheExclusion() {
+        let pairs: [[String]] = [
+            ["--prompts", "--refs"], ["--prompts", "--tasks"], ["--refs", "--memory"], ["--prompts", "--clear"],
+            ["--prompts", "--follow"], ["--refs", "--follow"], ["--prompts", "--search", "ab"], ["--refs", "--chapter", "c1"],
+            ["--prompts", "--ref", "x"],
+        ]
+        for p in pairs {
+            XCTAssertEqual(why223(["--json"] + p), exclusion, p.joined(separator: " "))
+            XCTAssertEqual(why223(p + ["--json", "--limit", "3"]), exclusion, p.joined(separator: " "))
+        }
+        XCTAssertEqual(why223(["--prompts", "--refs"]), needsJSON, "json first")
+    }
+
+    func testNewFlagsAreUnlistedBelow1_223() {
+        XCTAssertEqual(DchCtl.xrayPromptsMinDch, [1, 223, 0])
+        XCTAssertFalse(DchCtl.hasXrayPrompts(nil))
+        XCTAssertFalse(DchCtl.hasXrayPrompts([1, 222, 99]))
+        XCTAssertFalse(DchCtl.hasXrayPrompts([1, 99, 0]))
+        XCTAssertTrue(DchCtl.hasXrayPrompts([1, 223, 0]))
+        XCTAssertTrue(DchCtl.hasXrayPrompts([2, 0, 0]))
+        for f in ["--prompts", "--refs", "--limit"] {
+            XCTAssertEqual(DchCtl.refusal(["--xray", "api", "--json", f], create: true), "\(f) is not allowed with --xray", f)
+            XCTAssertEqual(DchCtl.refusal(["--xray", "api", "--json", f], create: true, newXray: false), "\(f) is not allowed with --xray", f)
+        }
+        // an existing read still passes with the old gate
+        for a in [["--json"], ["--json", "--tasks"], ["--json", "--follow", "--memory"], ["--json", "--ref", "x", "--scope", "all"]] {
+            XCTAssertTrue(DchCtl.refusal(["--xray", "api"] + a, create: true, newXray: false) == nil, a.joined(separator: " "))
+        }
+    }
 }
