@@ -91,6 +91,9 @@ enum DchCtl {
     /// they are refused here as an old dch serve words them; it gates only these three, not --xray (xrayMinDch).
     static let xrayPromptsMinDch = [1, 223, 0]
     static func hasXrayPrompts(_ version: [Int]?) -> Bool { version.map { DchCommand.isAtLeast($0, xrayPromptsMinDch) } ?? false }
+    /// #2171: the first dch whose exclusion text names all twelve flags (rframe.c:831-834@v1.225.0, dch #774; the mask is v1.224.0's).
+    /// Below it, and for an unknown dch, xrayExclusion.
+    static let xrayExclusionMinDch = [1, 225, 0]
     /// #2172: the first dch whose ctl_xray lists each flag the phone sends (rframe.c, `git log -S'"--flag"'`, its first tag):
     /// --since and --no-github v1.113.0 (#88), --questions v1.171.0 (#147), --schedules v1.187.0 (#165), --answer and --notify
     /// v1.189.0 (#167). Above a gate the checks are v1.224.0's; the host dch refuses what its own release words otherwise
@@ -301,6 +304,7 @@ enum DchCtl {
     static let xrayLimitNeedsList = "--limit comes with --prompts or --refs"
     static let xrayNeedsJSON = "--xray needs --json (the view is client-side only)"   // rframe.c:679-680
     static let xrayExclusion = "--ref, --search, --tasks, --memory, --questions, --follow, --chapter and --clear exclude each other"   // :830-833@v1.224.0
+    static let xrayExclusionFull = "--ref, --search, --tasks, --memory, --questions, --follow, --chapter, --clear, --prompts, --refs, --schedules and --since exclude each other"   // :831-834@v1.225.0
     static let xraySinceAlone = "--since takes --json only"   // :826-829@v1.224.0
     static let xrayNoGitHubWithRef = "--no-github comes with --ref"   // :840-841
     static let xrayAnswerNeedsTwo = "--answer needs a qid and a text"   // :798-799
@@ -426,7 +430,9 @@ enum DchCtl {
         if seen["--since"] != nil, one.count > 1 || ["--scope", "--full", "--budget-ms"].contains(where: { seen[$0] != nil }) {
             return xraySinceAlone
         }
-        guard one.count <= 1 else { return xrayExclusion }
+        guard one.count <= 1 else {
+            return dch.map { DchCommand.isAtLeast($0, xrayExclusionMinDch) } == true ? xrayExclusionFull : xrayExclusion
+        }
         if seen["--limit"] != nil, seen["--prompts"] == nil, seen["--refs"] == nil { return xrayLimitNeedsList }
         if seen["--ref"] == nil, seen["--full"] != nil || seen["--budget-ms"] != nil { return xrayWithRef }
         if seen["--ref"] == nil, seen["--no-github"] != nil { return xrayNoGitHubWithRef }
