@@ -13,11 +13,12 @@ extension AgentWindowD1Tests {
     @MainActor
     func dropToken(_ name: String) throws -> String { try XCTUnwrap(AgentWindowModel.dragToken(dropKey(name))) }
 
-    /// A pane's size for the drop calls (its band is a quarter of each side, at most sz(100)).
+    /// A pane's size for the drop calls (#2148: its band is a third of each side, no cap).
     static let dropPane = CGSize(width: 1000, height: 800)
 
-    /// Red at base: no PaneLayout.dropZone. Mutant zone-unscaled (the band is 100, not sz(100)) fails the "just past the
-    /// band" lines at 0.7 and 0.85. Corners: the edge the point is deeper into (relative to its band); a tie goes left/right.
+    /// Red at base: no PaneLayout.dropZone. #2148: the band is a third of each side at every scale (was min(side/4, sz(100)));
+    /// mutant 2148-band-quarter fails the "inside the band" lines. Corners: the edge the point is deeper into (relative to
+    /// its band); a tie goes left/right.
     @MainActor
     func testPaneDropZoneMathAtEveryScale() {
         let saved = ThemeRuntime.scale
@@ -25,26 +26,26 @@ extension AgentWindowD1Tests {
         let s = Self.dropPane
         for scale: CGFloat in [0.7, 0.85, 1.0] {
             ThemeRuntime.scale = scale
-            let b = 100 * scale
+            let b = s.width / 3, bh = s.height / 3
             let at = { (x: CGFloat, y: CGFloat) in PaneLayout.dropZone(at: CGPoint(x: x, y: y), in: s) }
             XCTAssertEqual(at(500, 400), .centre, "the middle at \(scale)")
             XCTAssertEqual(at(0.9 * b, 400), .edge(.left), "inside the left band at \(scale)")
             XCTAssertEqual(at(s.width - 0.9 * b, 400), .edge(.right), "right at \(scale)")
-            XCTAssertEqual(at(500, 0.9 * b), .edge(.up), "top at \(scale)")
-            XCTAssertEqual(at(500, s.height - 0.9 * b), .edge(.down), "bottom at \(scale)")
+            XCTAssertEqual(at(500, 0.9 * bh), .edge(.up), "top at \(scale)")
+            XCTAssertEqual(at(500, s.height - 0.9 * bh), .edge(.down), "bottom at \(scale)")
             XCTAssertEqual(at(1.1 * b, 400), .centre, "just past the left band at \(scale)")
-            XCTAssertEqual(at(500, s.height - 1.1 * b), .centre, "just past the bottom band at \(scale)")
-            XCTAssertEqual(at(0.5 * b, 0.8 * b), .edge(.left), "a corner deeper into the left band at \(scale)")
-            XCTAssertEqual(at(s.width - 0.8 * b, 0.5 * b), .edge(.up), "a corner deeper into the top band at \(scale)")
+            XCTAssertEqual(at(500, s.height - 1.1 * bh), .centre, "just past the bottom band at \(scale)")
+            XCTAssertEqual(at(0.5 * b, 0.8 * bh), .edge(.left), "a corner deeper into the left band at \(scale)")
+            XCTAssertEqual(at(s.width - 0.8 * b, 0.5 * bh), .edge(.up), "a corner deeper into the top band at \(scale)")
             let square = CGSize(width: 1000, height: 1000)   // equal bands, so the two depths are the same number
             XCTAssertEqual(PaneLayout.dropZone(at: CGPoint(x: 0.5 * b, y: 0.5 * b), in: square), .edge(.left),
                            "an exact tie goes left or right at \(scale)")
             XCTAssertEqual(PaneLayout.dropRect(.edge(.left), in: s), CGRect(x: 0, y: 0, width: b, height: s.height))
-            XCTAssertEqual(PaneLayout.dropRect(.centre, in: s), CGRect(x: b, y: b, width: s.width - 2 * b, height: s.height - 2 * b))
-            // A small pane: the band is a quarter of its side (50 x 30), whatever the scale.
+            XCTAssertEqual(PaneLayout.dropRect(.centre, in: s), CGRect(x: b, y: bh, width: s.width - 2 * b, height: s.height - 2 * bh))
+            // A small pane: the band is a third of its side (66.7 x 40), whatever the scale.
             let small = CGSize(width: 200, height: 120)
             XCTAssertEqual(PaneLayout.dropZone(at: CGPoint(x: 45, y: 60), in: small), .edge(.left))
-            XCTAssertEqual(PaneLayout.dropZone(at: CGPoint(x: 55, y: 60), in: small), .centre)
+            XCTAssertEqual(PaneLayout.dropZone(at: CGPoint(x: 70, y: 60), in: small), .centre)
             XCTAssertEqual(PaneLayout.dropZone(at: CGPoint(x: 100, y: 95), in: small), .edge(.down))
         }
         XCTAssertEqual(PaneLayout.dropZone(at: CGPoint(x: 1, y: 1), in: .zero), .centre, "no size: the centre")

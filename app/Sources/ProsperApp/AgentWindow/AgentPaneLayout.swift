@@ -750,8 +750,9 @@ enum PaneDropZone: Equatable {
 }
 
 extension PaneLayout {
-    /// The edge band's depth: a quarter of the pane's side, at most sz(100).
-    static func dropBand(_ side: CGFloat) -> CGFloat { min(side / 4, sz(100)) }
+    /// The edge band's depth: a third of the pane's side, no cap, so the centre is the middle third (#2148, operator: the
+    /// centre took ~80% of a large pane and an edge drop needed the far side).
+    static func dropBand(_ side: CGFloat) -> CGFloat { side / 3 }
 
     /// The zone of point `p` in a pane of `size` (top-left origin). A corner, inside two bands, goes to the edge it is
     /// deeper into relative to that band (the smaller distance / band); an exact tie goes left or right before up or down.

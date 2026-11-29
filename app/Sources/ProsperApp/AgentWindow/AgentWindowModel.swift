@@ -2476,7 +2476,10 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// #1492: the drop indicator: the pane a sidebar row is dragged over and the zone it would take; nil, none.
-    @Published private(set) var dropHover: (pane: UUID, zone: PaneDropZone)?
+    /// #2148: kept in `dragHints`, not published here, so a hover change redraws the hint layers only (not the pane tree).
+    var dropHover: (pane: UUID, zone: PaneDropZone)? { dragHints.hover }
+    /// #2148: a row's drag from its start to its end (AgentRowDragSourceView) and the zone under it.
+    let dragHints = AgentDragHints()
 
     /// #1492: a row's drag payload: a live or remote row's id as text; a History row has none (not draggable).
     static func dragToken(_ id: AgentSidebar.RowID) -> String? {
@@ -2505,12 +2508,12 @@ final class AgentWindowModel: ObservableObject {
     /// #1492: a drag over pane `pane` at `p` (its own coordinates): the indicator follows the zone.
     func dropOver(_ pane: UUID, at p: CGPoint, in size: CGSize) {
         let z = dropZone(at: p, in: size)
-        if dropHover?.pane != pane || dropHover?.zone != z { dropHover = (pane, z) }
+        if dropHover?.pane != pane || dropHover?.zone != z { dragHints.hover = (pane, z) }
     }
 
     /// #1492: the drag left pane `pane` (or ended there): its indicator goes; another pane's stays.
     func dropExit(_ pane: UUID) {
-        if dropHover?.pane == pane { dropHover = nil }
+        if dropHover?.pane == pane { dragHints.hover = nil }
     }
 
     /// #1492: the dropped text `token` at `p` in pane `pane`: matched against this window's rows only (outside data is
@@ -2530,7 +2533,7 @@ final class AgentWindowModel: ObservableObject {
     /// with a new empty pane. The pane the drop lands in takes the focus; a refusal is the split verbs' notice.
     @discardableResult
     func move(_ source: UUID, into pane: UUID, zone: PaneDropZone) -> Bool {
-        dropHover = nil
+        dragHints.hover = nil
         guard !closed, parked == nil, AgentPaneLayout.splitsEnabled, layout.order.contains(pane) else { return false }
         let moved: Result<PaneLayout, PaneRefusal>
         if case let .edge(side) = zone {
@@ -2560,7 +2563,7 @@ final class AgentWindowModel: ObservableObject {
     /// is the split verbs' notice and nothing else changes. The pane the drop lands in takes the focus and the keys.
     @discardableResult
     func drop(_ id: AgentSidebar.RowID, into pane: UUID, zone: PaneDropZone) -> Bool {
-        dropHover = nil
+        dragHints.hover = nil
         guard !closed, Self.dragToken(id) != nil, row(id) != nil, layout.order.contains(pane) else { return false }
         // #1817, #1895: a drop (a sidebar row or a pane header) retargets, or splits with a move, and is saved
         guard AgentPaneLayout.splitsEnabled, case let .edge(side) = zone else { choose(id, into: pane); return true }

@@ -858,6 +858,8 @@ final class AgentsNSWindow: NSWindow {
         // R1477b-m1: a right or middle down focuses the pane but asks no key and front (AppKit's own right-click does not).
         if Self.asksKey(focusing: focusing && left, isKey: isKeyWindow) { raise(self) }
         if focusClick.take(event.type, focusing: focusing) { return }   // 7.6: the first click only focuses
+        // #2148: a row's or a pane header's left drag past the slop starts its AppKit drag (the drag event is taken).
+        if let src = Self.rowDrag(event, pending: &rowDragPending, in: self) { src.begin(event, hints: model?.dragHints); return }
         let routed = model.map { m in
             Self.route(event, responder: responderKind, sidebarFocused: sidebarFocused, terminalMode: m.paneHasTerminal,
                        renaming: m.typingName, form: m.newSession != nil)
@@ -884,6 +886,32 @@ final class AgentsNSWindow: NSWindow {
         default: return false
         }
         return true
+    }
+
+    /// #2148: the drag source under the last left down (AgentRowDragSourceView) and where it was; nil, none.
+    var rowDragPending: (source: AgentRowDragSourceView, at: NSPoint)?
+
+    /// #2148: a left down on a drag source (the topmost, visible part) arms it, unless the view under it is the window's
+    /// move area or a control or text (they track the mouse themselves); a left drag of at least the slop from there
+    /// returns that source to start its drag (once); an up disarms. Every other event: nil, nothing changed.
+    @MainActor static func rowDrag(_ e: NSEvent, pending: inout (source: AgentRowDragSourceView, at: NSPoint)?,
+                                   in w: NSWindow) -> AgentRowDragSourceView? {
+        let p = e.locationInWindow
+        switch e.type {
+        case .leftMouseDown:
+            let hit = w.contentView?.superview?.hitTest(p) ?? w.contentView?.hitTest(p)
+            let own = hit is AgentWindowDragView || hit is NSControl || hit is NSText
+            pending = own ? nil : AgentRowDragSourceView.under(p, in: w).map { ($0, p) }
+        case .leftMouseDragged:
+            guard let a = pending, hypot(p.x - a.at.x, p.y - a.at.y) >= AgentRowDragSourceView.slop else { return nil }
+            pending = nil
+            return a.source.window === w ? a.source : nil
+        case .leftMouseUp:
+            pending = nil
+        default:
+            break
+        }
+        return nil
     }
 
     /// #1937: confirmKey plus the held key (Return, keypad Enter, Escape): the repeats of the key that answered are taken until its keyUp (the
@@ -1433,7 +1461,8 @@ struct AgentSidebarList: View, Equatable {
                                            group: AgentSidebar.groupSessions(section).flatMap { rows in
                                                model.store.map { (store: $0, rows: rows) } },
                                            runGroup: { model.runGroup($0, name: section.title, rows: $1) },
-                                           color: AgentSidebar.groupColor(section, list.groupColors))
+                                           color: AgentSidebar.groupColor(section, list.groupColors),
+                                           dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints)   // #2148
                     }
                     if !folded {
                         ForEach(items) { item in
@@ -1929,6 +1958,8 @@ struct AgentSectionHeader: View {
     var runGroup: (AgentSidebarVerb, [AgentSession]) -> Void = { _, _ in }
     /// #2061: a group's colour: its tick and a rule under the header; nil, the accent tick as before.
     var color: Color? = nil
+    /// #2148: a group's header: the window's drag hints, marked as a target while a row is dragged; nil, no mark.
+    var dropHints: AgentDragHints? = nil
     /// StableMenuProbe.bodies key.
     static let groupMenuID = "agent.sidebar.group"
     /// The right-click menu's StableMenuProbe.bodies key.
@@ -1969,6 +2000,7 @@ struct AgentSectionHeader: View {
         .stableContextMenu(Self.groupContextMenuID, entries: entries, run: run) { e, r in
             if !e.isEmpty { AgentSidebarMenuEntries(entries: e, run: r) }
         }
+        .overlay { if let dropHints { AgentGroupDropHint(hints: dropHints, title: title) } }   // #2148
     }
 
     var content: some View {
@@ -3363,12 +3395,15 @@ struct AgentPaneArea: View {
     static var probe: ((String, UUID, CGRect) -> Void)?
     /// #2125, tests only: the pane whose AgentPaneTerminalColumn or AgentUnfocusedPane body is evaluated.
     static var bodyProbe: ((UUID) -> Void)?
+    /// #2148, tests only: called on every evaluation of this body (the pane tree's root).
+    static var areaProbe: (() -> Void)?
     /// R900-5a-2, pure: the resize cursor of a divider: left-right for columns (a vertical line), up-down for rows.
     static func cursor(_ axis: PaneNode.Axis) -> NSCursor { axis == .columns ? .resizeLeftRight : .resizeUpDown }
     /// #2055: more than one pane in the whole area (the drawer's room included, so docking never flips it).
     @MainActor static func compact(_ m: AgentWindowModel, _ size: CGSize) -> Bool { drawn(m, in: CGRect(origin: .zero, size: size)).count > 1 }
 
     var body: some View {
+        let _ = Self.areaProbe?()
         XrayDockGeometry { proxy, dockInset in   // #2055: a GeometryReader that also reads the room the drawer took
             let area = CGRect(origin: .zero, size: proxy.size)
             let frames = Self.drawn(model, in: area)
@@ -3389,7 +3424,8 @@ struct AgentPaneArea: View {
                         // #901 B3 step 5 (section 10): an unfocused pane's blocked session: the 3·s top-edge bar.
                         .overlay(alignment: .top) { attentionBar(id, compact: compact) }
                         // #1492: a sidebar row dragged over the pane: the zone it would take; the drop goes to the model.
-                        .overlay(alignment: .topLeading) { dropMark(id, f.size) }
+                        // #2148: and from the drag's start every pane's five zones, quietly (its own observed object).
+                        .overlay(alignment: .topLeading) { AgentDropHintLayer(hints: model.dragHints, pane: id, size: f.size) }
                         // #1927: the whole pane takes the drop; SwiftUI hit-tests only what is drawn, so an empty pane's
                         // blank edge bands took none (a session pane's terminal takes its own, AgentTerminalHostView)
                         .contentShape(Rectangle())
@@ -3551,15 +3587,6 @@ struct AgentPaneArea: View {
         }
     }
 
-    /// #1492: the drop indicator over pane `id` while a row is dragged over it: Neon.blue over the zone, no hits.
-    @ViewBuilder func dropMark(_ id: UUID, _ size: CGSize) -> some View {
-        if let h = model.dropHover, h.pane == id {
-            let r = PaneLayout.dropRect(h.zone, in: size)
-            Rectangle().fill(Neon.blue.opacity(0.25)).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
-                .allowsHitTesting(false).accessibilityHidden(true)
-        }
-    }
-
     /// 13: the pane's name for its container: the row's title, the record's, the gone target's name; "Empty" for none.
     func title(_ id: UUID) -> String {
         switch model.runtimes[id]?.content {
@@ -3610,16 +3637,208 @@ struct AgentPaneDropDelegate: DropDelegate {
 }
 
 /// #1492: a draggable sidebar row (a live or remote row's token); no token (History), no drag.
+/// #2148: the drag is AppKit's (AgentRowDragSourceView, started by AgentsNSWindow.rowDrag), whose end always fires, so
+/// the hints go on every path; SwiftUI's onDrag had no end for a drop on nothing, an Esc or a drop outside.
 struct AgentRowDrag: ViewModifier {
     let token: String?
     @ViewBuilder func body(content: Content) -> some View {
-        if let token { content.onDrag { Self.item(token) } } else { content }
+        if let token { content.background(AgentRowDragSource(token: token)) } else { content }
     }
 
     /// QA m1, i1: the token as Prosper's own row type only, never text.
     static func item(_ token: String) -> NSItemProvider {
         NSItemProvider(item: Data(token.utf8) as NSData, typeIdentifier: UTType.agentRow.identifier)
     }
+}
+
+/// #2148: a row's (or a pane header's) drag in this window, from its start to its end: while `active` every pane draws
+/// its five zones and every group header its mark; `hover` is the zone under the drag (the model's dropHover). Its own
+/// small object: a hover change or the drag's start and end redraw the hint layers only, never the pane tree.
+@MainActor
+final class AgentDragHints: ObservableObject {
+    @Published private(set) var active = false
+    @Published var hover: (pane: UUID, zone: PaneDropZone)?
+
+    func begin() { if !active { active = true } }
+    /// Every end of the drag: dropped anywhere, cancelled (Esc), dropped outside the window or on another app.
+    func end() {
+        if active { active = false }
+        if hover != nil { hover = nil }
+    }
+}
+
+/// #2148: one pane's drop hints, an overlay of its frame (no layout change, no hits, hidden from accessibility): while a
+/// drag is on, the five zones' outlines (the centre's box and the four diagonals that split the edges); the hovered zone
+/// filled as #1492's indicator. Short fades (none with Reduce Motion). The frame comes from AgentPaneArea's live frames,
+/// so a split, a close, a resize or the drawer redraws it at the new size, and a pane made mid-drag has it too.
+struct AgentDropHintLayer: View {
+    @ObservedObject var hints: AgentDragHints
+    let pane: UUID
+    let size: CGSize
+    /// Tests: called with the pane on every body evaluation (nil in the product).
+    static var bodyProbe: ((UUID) -> Void)?
+
+    var body: some View {
+        let _ = Self.bodyProbe?(pane)
+        let lit = hints.hover.flatMap { $0.pane == pane ? $0.zone : nil }
+        let fade: Animation? = AgentWindowModel.reduceMotion() ? nil : .easeOut(duration: 0.12)
+        ZStack(alignment: .topLeading) {
+            if hints.active {
+                let c = PaneLayout.dropRect(.centre, in: size)
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(Neon.blue.opacity(0.05)).frame(width: c.width, height: c.height).offset(x: c.minX, y: c.minY)
+                    AgentDropZoneGrid(splits: AgentPaneLayout.splitsEnabled)
+                        .stroke(Neon.blue.opacity(0.45), style: StrokeStyle(lineWidth: sz(1), dash: [sz(4), sz(3)]))
+                }
+                .transition(.opacity)
+                .modifier(AgentPaneProbe(kind: "hints"))
+            }
+            if let lit {
+                let r = PaneLayout.dropRect(lit, in: size)
+                Rectangle().fill(Neon.blue.opacity(0.25)).frame(width: r.width, height: r.height).offset(x: r.minX, y: r.minY)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .animation(fade, value: hints.active)
+        .animation(fade, value: lit)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// #2148: the zones' lines in a pane's rect: the centre's box and, with splits, the diagonals from each pane corner to
+/// the centre's corner (PaneLayout.dropZone's corner rule: the deeper edge wins, so the tie line is that diagonal).
+struct AgentDropZoneGrid: Shape {
+    let splits: Bool
+    func path(in rect: CGRect) -> Path {
+        let c = PaneLayout.dropRect(.centre, in: rect.size).offsetBy(dx: rect.minX, dy: rect.minY)
+        var p = Path(c)
+        guard splits else { return p }
+        for (a, b) in [(CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: c.minX, y: c.minY)),
+                       (CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: c.maxX, y: c.minY)),
+                       (CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: c.minX, y: c.maxY)),
+                       (CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: c.maxX, y: c.maxY))] {
+            p.move(to: a)
+            p.addLine(to: b)
+        }
+        return p
+    }
+}
+
+/// #2148: a group header's mark while a row is dragged (the group drop itself is #2149): a dashed outline and a faint
+/// tint, faded in and out by opacity only (no layout change); an overlay of the header, so it follows it as the list
+/// scrolls. No hits, hidden from accessibility.
+struct AgentGroupDropHint: View {
+    @ObservedObject var hints: AgentDragHints
+    let title: String
+    /// Tests: (the header's title, drawn on) on every body evaluation (nil in the product).
+    static var probe: ((String, Bool) -> Void)?
+
+    var body: some View {
+        let _ = Self.probe?(title, hints.active)
+        RoundedRectangle(cornerRadius: sz(5))
+            .strokeBorder(Neon.blue.opacity(0.55), style: StrokeStyle(lineWidth: sz(1), dash: [sz(4), sz(3)]))
+            .background(RoundedRectangle(cornerRadius: sz(5)).fill(Neon.blue.opacity(0.08)))
+            .padding(.top, sz(6)).padding(.horizontal, sz(2))   // around the title line, not the header's top gap
+            .opacity(hints.active ? 1 : 0)
+            .animation(AgentWindowModel.reduceMotion() ? nil : .easeOut(duration: 0.12), value: hints.active)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// #2148: the row's drag source behind its content: an AppKit view that takes no hits (clicks, hovers, menus and
+/// VoiceOver go to the row as before); the window starts its drag (AgentsNSWindow.rowDrag).
+struct AgentRowDragSource: NSViewRepresentable {
+    let token: String
+    func makeNSView(context: Context) -> AgentRowDragSourceView { AgentRowDragSourceView() }
+    func updateNSView(_ v: AgentRowDragSourceView, context: Context) { v.token = token }
+}
+
+/// #2148: an NSDraggingSource whose session's end always fires (draggingSession(_:endedAt:operation:)): a drop on a
+/// pane, on nothing, outside the window or on another app, and an Esc all end it, and the window's hints go.
+final class AgentRowDragSourceView: NSView, NSDraggingSource {
+    var token = ""
+    /// The hints of the window the drag started in, from its start to its end.
+    private(set) var hints: AgentDragHints?
+    /// The source of the drag in flight, held to its end (its row may go mid-drag: a session that ended).
+    private(set) static var live: AgentRowDragSourceView?
+    /// Every source in a window (weak), for the window's down.
+    static let sources = NSHashTable<AgentRowDragSourceView>.weakObjects()
+    /// The distance a held left button moves before the drag starts (a shorter move stays a click).
+    static let slop: CGFloat = 3
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { Self.sources.add(self) } else { Self.sources.remove(self) }
+    }
+
+    /// The topmost source of `w` whose visible part holds `p` (window coordinates): the last in drawing order.
+    static func under(_ p: NSPoint, in w: NSWindow) -> AgentRowDragSourceView? {
+        func order(_ v: NSView) -> [Int] {
+            var path: [Int] = [], c = v
+            while let s = c.superview { path.insert(s.subviews.firstIndex(of: c) ?? 0, at: 0); c = s }
+            return path
+        }
+        return sources.allObjects
+            .filter { $0.window === w && !$0.isHiddenOrHasHiddenAncestor && $0.shown.contains($0.convert(p, from: nil)) }
+            .max { order($0).lexicographicallyPrecedes(order($1)) }
+    }
+
+    /// The part of the source on screen in its window. Under SwiftUI hosting visibleRect was the whole window (test run
+    /// 1), so it is clamped to the bounds and to an enclosing scroll view's visible area (a row scrolled out matches none).
+    var shown: CGRect {
+        var r = bounds.intersection(visibleRect)
+        if let clip = enclosingScrollView?.contentView { r = r.intersection(convert(clip.bounds, from: clip)) }
+        return r
+    }
+
+    /// QA m1, i1 kept: the payload is Prosper's own row type only, never text.
+    static func pasteboardItem(_ token: String) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setData(Data(token.utf8), forType: .agentRow)
+        return item
+    }
+
+    /// The drag from `event` (the left drag past the slop), with the row's look as its image.
+    func begin(_ event: NSEvent, hints: AgentDragHints?) {
+        let d = NSDraggingItem(pasteboardWriter: Self.pasteboardItem(token))
+        d.setDraggingFrame(bounds, contents: snapshot())
+        started(hints)
+        beginDraggingSession(with: [d], event: event, source: self)
+    }
+
+    func started(_ hints: AgentDragHints?) {
+        Self.live?.ended()   // shortcut: one drag at a time (AppKit's own rule); a stale one ends first
+        self.hints = hints
+        Self.live = self
+        hints?.begin()
+    }
+
+    func ended() {
+        hints?.end()
+        hints = nil
+        if Self.live === self { Self.live = nil }
+    }
+
+    func snapshot() -> NSImage {
+        let img = NSImage(size: bounds.size)
+        guard let root = window?.contentView, bounds.width >= 1, bounds.height >= 1 else { return img }
+        let r = convert(bounds, to: root)
+        if let rep = root.bitmapImageRepForCachingDisplay(in: r) {
+            root.cacheDisplay(in: r, to: rep)
+            img.addRepresentation(rep)
+        }
+        return img
+    }
+
+    /// A copy inside Prosper only (QA s1, i1): no other app takes a row.
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .copy : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { ended() }
 }
 
 /// 7.6: an unfocused pane's dim. It takes no hits (the window's first-click rule decides) and is hidden from
