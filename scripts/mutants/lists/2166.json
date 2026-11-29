@@ -1,0 +1,70 @@
+{
+ "entry": "2166",
+ "filter": "AgentSidebarGroupEditTests",
+ "mutants": [
+  {
+   "name": "2166-menu-gate",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "guard let group = store.sessionGroups.first(where: { $0.name == name }) else { return actions }",
+   "new": "guard let group = store.sessionGroups.first(where: { $0.name == name }) else { return actions + [.item(renameGroupLabel, enabled: true, checked: nil, verb: .renameGroup)] }",
+   "expect": "killed",
+   "note": "AgentSidebarGroupEditTests/testGroupMenuEditItemsForAStoredGroupOnly"
+  },
+  {
+   "name": "2166-rename-no-reason",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if ask.kind != .delete, let why = editor.reason(",
+   "new": "if ask.kind == .pattern, let why = editor.reason(",
+   "expect": "killed",
+   "note": "AgentSidebarGroupEditTests/testRenameRefusalsShowSettingsWordsAndKeepTheName"
+  },
+  {
+   "name": "2166-pattern-no-reason",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if ask.kind != .delete, let why = editor.reason(",
+   "new": "if ask.kind == .rename, let why = editor.reason(",
+   "expect": "killed",
+   "note": "AgentSidebarGroupEditTests/testPatternIsStoredAndAnInvalidOneRefused"
+  },
+  {
+   "name": "2166-refusal-closes",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            groupEdit?.refused = why\n",
+   "new": "            groupEdit = nil\n",
+   "expect": "killed",
+   "note": "AgentSidebarGroupEditTests/testRenameRefusalsShowSettingsWordsAndKeepTheName"
+  },
+  {
+   "name": "2166-delete-no-ask",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "case .deleteGroup: return beginGroupEdit(.delete, name: name)",
+   "new": "case .deleteGroup: beginGroupEdit(.delete, name: name); if let e = groupEdit { answerGroupEdit(e, name) }; return",
+   "expect": "killed",
+   "note": "AgentSidebarGroupEditTests/testDeleteAsksCancelKeepsConfirmRemoves"
+  },
+  {
+   "name": "2166-cancel-confirms",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard let text else { groupEdit = nil; return }",
+   "new": "let text = text ?? ask.name",
+   "expect": "killed",
+   "note": "AgentSidebarGroupEditTests/testDeleteAsksCancelKeepsConfirmRemoves"
+  },
+  {
+   "name": "2166-late-answer",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard let ask = groupEdit, ask.id == asked.id, ask.kind == asked.kind else { return }",
+   "new": "guard let ask = groupEdit, ask.id == asked.id else { return }",
+   "expect": "killed",
+   "note": "AgentSidebarGroupEditTests/testOnlyTheOpenAskIsAnswered"
+  },
+  {
+   "name": "2166-fold-by-name",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "id: groupFold(g.group.id)))",
+   "new": "id: groupFold(g.group.name)))",
+   "expect": "killed",
+   "note": "AgentSidebarGroupEditTests/testTheFoldOfARenamedGroupStays"
+  }
+ ]
+}

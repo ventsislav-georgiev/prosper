@@ -101,8 +101,8 @@
   {
    "name": "2148-group-hint-every-section",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints)",
-   "new": "dropHints: model.dragHints)",
+   "old": "dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints,",
+   "new": "dropHints: model.dragHints,",
    "expect": "killed",
    "note": "testPaneDragHintGroupHeadersAreMarkedDuringTheDragOnly (a mark on a non-group header)"
   }
