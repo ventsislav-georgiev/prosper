@@ -1535,7 +1535,7 @@ struct XrayDrawer: View {
                     .frame(width: XrayDrawerWidth.width(stored: width.points, offered: g.size.width))
                     .frame(maxHeight: .infinity)
                     .modifier(AgentPaneProbe(kind: "xray"))   // tests only (nil probe: nothing)
-                    .background(XrayInk.surface)   // #2041: lifted off the terminal it overlays
+                    .background(XrayInk.surface)   // #2041: on, lifted off the terminal; #2144: off, the island black, the hairline sets it apart
                     .background(XrayDrawerFrame())   // #1760: a card goes beside the drawer, never over it
                     // #2041: the outline on the terminal side, and a soft shadow cast onto the terminal (a gradient strip, no blur pass)
                     .overlay(alignment: .leading) { Rectangle().fill(XrayInk.edge).frame(width: 1) }

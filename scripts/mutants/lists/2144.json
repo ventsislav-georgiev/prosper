@@ -1,0 +1,38 @@
+{
+ "entry": "2144",
+ "filter": "XrayLookTests|AgentWindowD1Tests/testXrayDock",
+ "mutants": [
+  {
+   "name": "2144-default-off",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true }",
+   "new": "defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? false }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testXrayDockASessionWithNoStateOpensByDefault (\"unset reads on\"; web opens nothing) and testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState (the (nil, nil, true) case: the first session stays closed)"
+  },
+  {
+   "name": "2144-surface-lifted",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayLook.swift",
+   "old": "let fill = follows ? surface(base: Neon.card, over: key.terminal) : AgentIslandInk.panel",
+   "new": "let fill = follows ? surface(base: Neon.card, over: key.terminal) : surface(base: AgentIslandInk.panel, over: key.terminal)",
+   "expect": "killed",
+   "note": "XrayLookTests/testOffTheSurfaceIsTheIslandBlackAndTheHairlineSetsItApart (not the panel; equals the lifted gray) and testOffResolvesToTheIslandColoursOnTwoThemes (not the panel)"
+  },
+  {
+   "name": "2144-edge-gone",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayLook.swift",
+   "old": ": [AgentIslandInk.hairline, AgentIslandInk.hairline] }",
+   "new": ": [Color.clear, Color.clear] }",
+   "expect": "killed",
+   "note": "XrayLookTests/testOffTheSurfaceIsTheIslandBlackAndTheHairlineSetsItApart (not the hairline; 1:1 on the black) and testOffResolvesToTheIslandColoursOnTwoThemes (alpha < 0.2)"
+  },
+  {
+   "name": "2144-remembered-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "func wants(_ target: XrayTarget) -> Bool { remembered[target] ?? Preferences.xrayOpenWithNewSessions }",
+   "new": "func wants(_ target: XrayTarget) -> Bool { Preferences.xrayOpenWithNewSessions }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testXrayDockASessionWithNoStateOpensByDefault (\"web, closed by the person: remembered state wins\": reopens under the default) and testXrayDockEachSessionKeepsItsDrawerState"
+  }
+ ]
+}

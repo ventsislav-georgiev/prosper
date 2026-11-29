@@ -156,14 +156,16 @@ extension AgentWindowD1Tests {
     /// One pane on an offscreen AgentsNSWindow (never shown) holding "api" and "web", the X-ray seams on fakes; the
     /// remembered states and the new-session setting put back after.
     @MainActor
-    func xrayDockWindow(openWithNew: Bool, _ body: (AgentWindowModel, AgentsNSWindow, AgentSession, AgentSession) throws -> Void) throws {
+    func xrayDockWindow(openWithNew: Bool?, _ body: (AgentWindowModel, AgentsNSWindow, AgentSession, AgentSession) throws -> Void) throws {
         let savedNew = Preferences.defaults.object(forKey: "xrayOpenWithNewSessions")
         defer {
             Preferences.defaults.set(savedNew, forKey: "xrayOpenWithNewSessions")
             XrayPanels.shared.remembered = [:]
         }
         XCTAssertFalse(Preferences.defaults === UserDefaults.standard, "a private defaults store")
-        Preferences.xrayOpenWithNewSessions = openWithNew
+        if let openWithNew { Preferences.xrayOpenWithNewSessions = openWithNew } else {   // #2144: nil, the key unset
+            Preferences.defaults.removeObject(forKey: "xrayOpenWithNewSessions")
+        }
         XrayPanels.shared.remembered = [:]
         try xrayButtonSeams([1, 78, 0]) { _ in
             let api = session("api", .idle), web = session("web", .idle)
@@ -231,6 +233,30 @@ extension AgentWindowD1Tests {
         }
     }
 
+    /// #2144 (operator: "still see no docked drawer by default?"): with the setting never stored, a session with no
+    /// remembered state opens docked with its drawer; one the person closed stays closed when it comes back. Red at base
+    /// 4cf1ce25 (Preferences.xrayOpenWithNewSessions read false unset: web opened nothing). Mutant 2144-default-off.
+    @MainActor
+    func testXrayDockASessionWithNoStateOpensByDefault() throws {
+        try xrayDockWindow(openWithNew: nil) { m, win, api, web in
+            let panels = XrayPanels.shared, pane = m.layout.focused
+            XCTAssertTrue(Preferences.defaults.object(forKey: "xrayOpenWithNewSessions") == nil, "control: unset")
+            XCTAssertTrue(Preferences.xrayOpenWithNewSessions, "unset reads on")
+            XCTAssertTrue(panels.docked, "control: docked by default")
+            m.select(.live(web.key))
+            win.xrayShown()
+            XCTAssertEqual(panels.open[pane]?.target.name, "web", "web, no state: open")
+            XCTAssertTrue(win.toggleXray(), "the person closes web's")
+            XCTAssertEqual(panels.remembered[XrayTarget(name: web.key.name, dir: web.key.dir)], false, "remembered closed")
+            m.select(.live(api.key))
+            win.xrayShown()
+            XCTAssertEqual(panels.open[pane]?.target.name, "api", "api, no state: open")
+            m.select(.live(web.key))
+            win.xrayShown()
+            XCTAssertTrue(panels.open[pane] == nil, "web, closed by the person: remembered state wins")
+        }
+    }
+
     /// #2068: the terminal on fakes (no dch, no screen) and AgentPaneArea hosted in the never-shown `win` at `size`, over a
     /// window-move view, so a point no view of the area takes is told apart (AppKit's hitTest, no event).
     @MainActor
@@ -254,17 +280,21 @@ extension AgentWindowD1Tests {
     @MainActor
     func testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState() throws {
         // (api's remembered state, Open the X-ray drawer with new sessions, the drawer open)
-        for (remembered, openWithNew, want) in [(true, false, true), (false, true, false), (nil, true, true), (nil, false, false)]
-            as [(Bool?, Bool, Bool)] {
+        // #2144: (nil, nil, true): the setting unset (the default), no state: the first session opens (red at base 4cf1ce25);
+        // (false, nil, false): closed by the person, the default does not reopen it
+        for (remembered, openWithNew, want) in [(true, false, true), (false, true, false), (nil, true, true), (nil, false, false),
+                                                (nil, nil, true), (false, nil, false)] as [(Bool?, Bool?, Bool)] {
             let savedNew = Preferences.defaults.object(forKey: "xrayOpenWithNewSessions")
             defer {
                 Preferences.defaults.set(savedNew, forKey: "xrayOpenWithNewSessions")
                 XrayPanels.shared.remembered = [:]
             }
             XCTAssertFalse(Preferences.defaults === UserDefaults.standard, "a private defaults store")
-            Preferences.xrayOpenWithNewSessions = openWithNew
+            if let openWithNew { Preferences.xrayOpenWithNewSessions = openWithNew } else {
+                Preferences.defaults.removeObject(forKey: "xrayOpenWithNewSessions")
+            }
             try xrayButtonSeams([1, 78, 0]) { _ in
-                let api = session("api", .idle), why = "remembered \(String(describing: remembered)), new \(openWithNew)"
+                let api = session("api", .idle), why = "remembered \(String(describing: remembered)), new \(String(describing: openWithNew))"
                 XrayPanels.shared.remembered = remembered.map { [XrayTarget(name: api.key.name, dir: api.key.dir): $0] } ?? [:]
                 let m = windowModel(store([api]))
                 defer { m.close() }

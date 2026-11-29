@@ -53,6 +53,7 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: a History row opens its X-ray drawer, read only (needs dch 1.174.0 or later).
   (#2073)
 - Agent Sessions: each session row shows its open questions count (with dch 1.217 or newer). (#2138)
+- X-ray: the drawer opens with every session by default and uses the Agent Island's black. (#2144)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

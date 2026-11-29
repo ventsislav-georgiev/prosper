@@ -113,9 +113,10 @@ final class AgentPanePerfTests: XCTestCase {
     /// The window on the 12-session store, 1600x900 at scale 1, the gate on, the X-ray seams faked; all put back after.
     func rig(panes: Int, _ body: (AgentWindowModel, AgentsNSWindow, NSView) throws -> Void) throws {
         try requireHeavyTests()
-        let d = Preferences.defaults, keys = ["agentWindowStyle", "xrayBottomTab", "xrayBottomFraction"]
+        let d = Preferences.defaults, keys = ["agentWindowStyle", "xrayBottomTab", "xrayBottomFraction", "xrayOpenWithNewSessions"]
         XCTAssertFalse(d === UserDefaults.standard, "a private defaults store")
         let saved = keys.map { d.object(forKey: $0) }
+        Preferences.xrayOpenWithNewSessions = false   // #2144: these rows open the drawer themselves (the default opens it)
         let theme = (ThemeRuntime.scale, ThemeRuntime.opacity, ThemeRuntime.frost), gate = AgentPaneLayout.splitsEnabled
         let seams = (XrayPanels.dch, XrayPanels.run, XrayPanels.model, XrayPanels.window, XrayPanels.chaptersRead, XrayPanels.keepRows)
         let remembered = XrayPanels.shared.remembered

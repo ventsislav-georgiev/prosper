@@ -127,10 +127,48 @@ final class XrayLookTests: XCTestCase {
                 XCTAssertGreaterThan(rgba(c).r, 0.9, "\(name): a light outline")
             }
             let fill = rgba(XrayInk.surface)
-            XCTAssertTrue(same(XrayInk.surface, XrayInk.surface(base: AgentIslandInk.panel, over: XrayInk.terminalBackground)),
-                          "\(name): the island's black lifted off the terminal")
+            XCTAssertTrue(same(XrayInk.surface, AgentIslandInk.panel), "\(name): the island's black, unlifted (#2144)")
             XCTAssertLessThan(max(fill.r, fill.g, fill.b), 0.15, "\(name): a dark island fill, read \(fill)")
             XCTAssertEqual(fill.a, 1, "opaque")
+        }
+    }
+
+    // MARK: #2144 the island's black, the hairline alone sets it apart
+
+    /// The lifted island black (#2041's fill): what the drawer drew before #2144, for the "at least today's" rows.
+    func liftedFill() -> Color { XrayInk.surface(base: AgentIslandInk.panel, over: XrayInk.terminalBackground) }
+
+    /// Off, on a dark and a light theme: the drawer, the bottom pane, the tab strip and the cards (all XrayInk.surface) are
+    /// the island's panel black exactly, the inner cards its card fill, and the outline is the island's hairline, which reads
+    /// on the black and, where the fill alone does not, against the terminal (Prosper's #1a1a1a and the listed terminals).
+    /// Red at base 4cf1ce25: the surface was the black lifted to 1.18:1 off the terminal (a gray), not the panel.
+    func testOffTheSurfaceIsTheIslandBlackAndTheHairlineSetsItApart() throws {
+        try onTwoThemes { name, _ in
+            let fill = XrayInk.surface
+            XCTAssertTrue(same(fill, AgentIslandInk.panel), "\(name): the island's black, read \(rgba(fill))")
+            XCTAssertFalse(same(fill, liftedFill()), "\(name): not the lifted gray")
+            XCTAssertTrue(same(XrayInk.card, AgentIslandInk.cardFill(selected: false)), "\(name): the island's card fill")
+            XCTAssertEqual(XrayInk.edgeColors.count, 2, "\(name): an outline")
+            for c in XrayInk.edgeColors {
+                XCTAssertTrue(same(c, AgentIslandInk.hairline), "\(name): the island's hairline")
+                XCTAssertGreaterThanOrEqual(ratio(c, fill), XrayInk.minTerminalContrast, "\(name): the hairline reads on the black")
+                for hex in Self.terminals + ["#1a1a1a"] {
+                    let t = try XCTUnwrap(Color(hex: hex))
+                    let apart = max(ratio(c, t), ratio(fill, t))
+                    XCTAssertGreaterThanOrEqual(apart, XrayInk.minTerminalContrast, "\(name): the edge reads on \(hex): \(apart):1")
+                }
+            }
+        }
+    }
+
+    /// Off, the inks the drawer draws (text, secondary text, a divider) read on the island black at least as well as on
+    /// #2041's lifted fill. A lifted fill (base) passes this too: the guard is the row above; this one pins no ink lost.
+    func testOffInksKeepTheirContrastOnTheIslandBlack() throws {
+        try onTwoThemes { name, _ in
+            let now = XrayInk.surface, then = liftedFill()
+            for (ink, what) in [(XrayInk.textPrimary, "text"), (XrayInk.textSecondary, "secondary"), (XrayInk.stroke, "divider")] {
+                XCTAssertGreaterThanOrEqual(ratio(ink, now), ratio(ink, then) - 0.001, "\(name): \(what)")
+            }
         }
     }
 
