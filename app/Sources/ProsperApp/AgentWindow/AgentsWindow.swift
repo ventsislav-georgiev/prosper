@@ -1482,6 +1482,7 @@ struct AgentSidebarList: View, Equatable {
         .onScrollTargetVisibilityChange(idType: ItemID.self, threshold: 1) { [weak model] in
             model?.sidebarFullyVisible = Set($0)
         }
+        .onDisappear { model.sidebarFullyVisible = [] }   // QA #2131 n1: a rebuilt list never skips a scroll on a stale entry
     }
 
     /// #1373: a row's identity in the one lazy list is its section and its row. With the row's id alone, a session that
