@@ -1,0 +1,22 @@
+{
+ "entry": "2168",
+ "filter": "AgentWindowD1Tests/testPaneCostAnOldWindowNeverReportsIntoALaterRigsProbe",
+ "mutants": [
+  {
+   "name": "2168-owner-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        return s == generation || root === newest\n",
+   "new": "        return true\n",
+   "expect": "killed",
+   "note": "#2168: the row that must fail is AgentWindowD1Tests/testPaneCostAnOldWindowNeverReportsIntoALaterRigsProbe"
+  },
+  {
+   "name": "2168-no-renew",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    func renew() { generation &+= 1 }\n",
+   "new": "    func renew() {}\n",
+   "expect": "killed",
+   "note": "#2168: the row that must fail is AgentWindowD1Tests/testPaneCostAnOldWindowNeverReportsIntoALaterRigsProbe"
+  }
+ ]
+}
