@@ -152,8 +152,8 @@
   {
    "name": "no-follow-corpus",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "; put(\\.corpus, s.corpus) }",
-   "new": " }",
+   "old": "; put(\\.corpus, s.corpus); mark(.prompts, false) }",
+   "new": "; mark(.prompts, false) }",
    "expect": "killed"
   },
   {
