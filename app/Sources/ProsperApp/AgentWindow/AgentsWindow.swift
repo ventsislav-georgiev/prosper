@@ -1042,42 +1042,60 @@ struct AgentWindowRootView: View {
 /// so a drag redraws this column and the layout), Mini at its fixed rail. Full's line is the drag handle: a few points of
 /// hit area on the sidebar's side (never over a pane, so the window's first-click rule never takes it), the cursor set while
 /// the pointer moves over it, as the X-ray drawer's edge and the split dividers do.
+/// #2125: the observer is this wrapper alone (its body is the snapshot and one equatable view); Drawn re-runs only when
+/// what it draws changed, so a session switch skips it. AgentSidebarView inside observes the model on its own.
 struct AgentSidebarColumn: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
-    @ObservedObject var width: AgentSidebarWidth
+    let width: AgentSidebarWidth
 
     var body: some View {
-        HStack(spacing: 0) {
-            AgentSidebarView(model: model)
-                .padding(.top, AgentWindowBand.shows(model) ? AgentWindowBand.height : 0)
-                .frame(width: model.sidebarMode == .mini ? AgentWindowModel.miniSidebarWidth : width.drawn)
-                .background(NeonSidebarSurface())
-            Rectangle().fill(Neon.stroke).frame(width: 1)
-                .overlay(alignment: .trailing) { if model.sidebarMode == .full { handle } }
-        }
+        Drawn(model: model, width: width, mode: model.sidebarMode, band: AgentWindowBand.shows(model)).equatable()
     }
 
-    var handle: some View {
-        Color.clear.frame(width: sz(5)).contentShape(Rectangle())
-            .onContinuousHover { phase in
-                if case .active = phase { NSCursor.resizeLeftRight.set() } else if !width.dragging { NSCursor.arrow.set() }
+    struct Drawn: View, Equatable {
+        @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews); not in ==
+        let model: AgentWindowModel
+        /// A drag redraws through its own publish. Not in ==: every caller passes the model's own `let sidebarWidth`.
+        @ObservedObject var width: AgentSidebarWidth
+        /// Every model value the body reads. A new read in the body must be added here (else a stale column).
+        let mode: AgentSidebarMode
+        let band: Bool
+
+        nonisolated static func == (l: Self, r: Self) -> Bool { l.mode == r.mode && l.band == r.band && l.model === r.model }
+
+        var body: some View {
+            let _ = AgentSidebarContent.bodyProbe?("column")
+            HStack(spacing: 0) {
+                AgentSidebarView(model: model)
+                    .padding(.top, band ? AgentWindowBand.height : 0)
+                    .frame(width: mode == .mini ? AgentWindowModel.miniSidebarWidth : width.drawn)
+                    .background(NeonSidebarSurface())
+                Rectangle().fill(Neon.stroke).frame(width: 1)
+                    .overlay(alignment: .trailing) { if mode == .full { handle } }
             }
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { model.sidebarDragged(by: $0.translation.width, from: $0.startLocation.x) }
-                .onEnded { _ in
+        }
+
+        var handle: some View {
+            Color.clear.frame(width: sz(5)).contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active = phase { NSCursor.resizeLeftRight.set() } else if !width.dragging { NSCursor.arrow.set() }
+                }
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { model.sidebarDragged(by: $0.translation.width, from: $0.startLocation.x) }
+                    .onEnded { _ in
+                        model.sidebarDragEnded()
+                        NSCursor.arrow.set()   // a drag can end off the handle: no later hover end to restore it
+                    })
+                .onDisappear { model.sidebarDragEnded() }   // R1923 i1: gone mid-drag, its gesture never ends
+                .accessibilityElement()
+                .accessibilityLabel("Sidebar width")
+                // the drawn width (clamped to the window), never the stored value: that is outside data and Int( could trap
+                .accessibilityValue("\(Int(width.drawn / ThemeRuntime.scale)) points")
+                .accessibilityAdjustableAction { d in
+                    model.sidebarDragged(by: d == .increment ? sz(20) : -sz(20))
                     model.sidebarDragEnded()
-                    NSCursor.arrow.set()   // a drag can end off the handle: no later hover end to restore it
-                })
-            .onDisappear { model.sidebarDragEnded() }   // R1923 i1: gone mid-drag, its gesture never ends
-            .accessibilityElement()
-            .accessibilityLabel("Sidebar width")
-            // the drawn width (clamped to the window), never the stored value: that is outside data and Int( could trap
-            .accessibilityValue("\(Int(width.drawn / ThemeRuntime.scale)) points")
-            .accessibilityAdjustableAction { d in
-                model.sidebarDragged(by: d == .increment ? sz(20) : -sz(20))
-                model.sidebarDragEnded()
-            }
+                }
+        }
     }
 }
 
@@ -1113,10 +1131,11 @@ enum AgentSidebarMode: String, CaseIterable {
 /// mode's label on hover and to VoiceOver). A row wherever it fits (#1539: Mini's rail too), stacked only when the width
 /// given is narrower than the row; dimmed until the pointer is over it. A click is the model's setter, which Settings and
 /// the Go menu use too.
+/// #2125: this wrapper observes the model (hosted alone); the sidebar draws Drawn with the mode it is given.
 struct AgentSidebarModeSwitch: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
-    @State private var hover = false
+
+    var body: some View { Drawn(model: model, mode: model.sidebarMode).equatable() }
 
     static func symbol(_ m: AgentSidebarMode) -> String {
         switch m {
@@ -1134,33 +1153,45 @@ struct AgentSidebarModeSwitch: View {
     static let idleOpacity = 0.75
     static var segment: CGSize { CGSize(width: sz(20), height: sz(18)) }
 
-    var body: some View {
-        let mini = model.sidebarMode == .mini
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: sz(2)) { ForEach(AgentSidebarMode.allCases, id: \.self) { button($0) } }
-            VStack(spacing: sz(2)) { ForEach(AgentSidebarMode.allCases, id: \.self) { button($0) } }   // too narrow for the row
-        }
-        .onHover { hover = $0 }
-        .padding(.horizontal, mini ? 0 : sz(14)).padding(.vertical, sz(6))
-        .frame(maxWidth: .infinity, alignment: mini ? .center : .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Sidebar mode")
-    }
+    struct Drawn: View, Equatable {
+        @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews); not in ==
+        let model: AgentWindowModel
+        /// The one model value the body reads.
+        let mode: AgentSidebarMode
+        @State private var hover = false
 
-    func button(_ m: AgentSidebarMode) -> some View {
-        let on = model.sidebarMode == m
-        return Button { model.setSidebarMode(m) } label: {
-            Image(systemName: Self.symbol(m)).font(Neon.font(11, weight: .medium))
-                .foregroundStyle(Self.ink(on))
-                .opacity(on || hover || ThemeRuntime.increaseContrast ? 1 : Self.idleOpacity)   // the current mode is never dimmed
-                .frame(width: Self.segment.width, height: Self.segment.height)
-                .background(RoundedRectangle(cornerRadius: sz(4)).fill(Self.fill(on)))
-                .contentShape(Rectangle())
+        nonisolated static func == (l: Self, r: Self) -> Bool { l.mode == r.mode && l.model === r.model }
+
+        var body: some View {
+            let _ = AgentSidebarContent.bodyProbe?("mode switch")
+            let mini = mode == .mini
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: sz(2)) { ForEach(AgentSidebarMode.allCases, id: \.self) { button($0) } }
+                VStack(spacing: sz(2)) { ForEach(AgentSidebarMode.allCases, id: \.self) { button($0) } }   // too narrow for the row
+            }
+            .onHover { hover = $0 }
+            .padding(.horizontal, mini ? 0 : sz(14)).padding(.vertical, sz(6))
+            .frame(maxWidth: .infinity, alignment: mini ? .center : .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Sidebar mode")
         }
-        .buttonStyle(.plain)
-        .help(m.label)
-        .accessibilityLabel(m.label)
-        .accessibilityAddTraits(on ? .isSelected : [])
+
+        func button(_ m: AgentSidebarMode) -> some View {
+            let on = mode == m
+            typealias S = AgentSidebarModeSwitch
+            return Button { model.setSidebarMode(m) } label: {
+                Image(systemName: S.symbol(m)).font(Neon.font(11, weight: .medium))
+                    .foregroundStyle(S.ink(on))
+                    .opacity(on || hover || ThemeRuntime.increaseContrast ? 1 : S.idleOpacity)   // the current mode is never dimmed
+                    .frame(width: S.segment.width, height: S.segment.height)
+                    .background(RoundedRectangle(cornerRadius: sz(4)).fill(S.fill(on)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(m.label)
+            .accessibilityLabel(m.label)
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
     }
 }
 
@@ -1232,8 +1263,10 @@ final class AgentSlideTrackerView: NSView {
     }
 }
 
+/// #2125: the sidebar's one observer of the model: its body is the snapshot (AgentSidebarContent.Inputs), the scroll to
+/// the selection and the Row details reader; the content compares equal on a publish that changes nothing it draws (a
+/// session switch, a pane focus switch), so SwiftUI never re-walks the title row, the strips, the list or the mode switch.
 struct AgentSidebarView: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
     /// #1455: the store's Row details; a toggle the Rows do not carry (model, effort, state, age, shortcut) leaves the
     /// sections equal (no publish), so the rows read the store's own value to redraw at once.
@@ -1250,28 +1283,7 @@ struct AgentSidebarView: View {
         // publish anyway) and the list never reads it. An .onReceive of the rows' flags fired inside select() (mid-change)
         // and its scrollTo forced a whole synchronous SwiftUI update there (action 0.3 -> 7 ms, report.txt).
         ScrollViewReader { proxy in
-            VStack(alignment: .leading, spacing: 0) {
-                AgentSidebarTitleRow(model: model)
-                // #897 (G9): the store's own list-wide question (the island's line), answered through its confirm call.
-                if let store = model.store { AgentStoreQuestionStrip(store: store) { model.answerStoreQuestion($0) } }
-                AgentAlwaysAllowStrip(model: model)
-                AgentNewGroupStrip(model: model)   // #2062
-                if !model.hasStore {
-                    AgentEmptyState(icon: "rectangle.dashed", title: "Agent Island is off",
-                                    detail: "Turn on Agent Island in Settings › Extensions to list your dch sessions here.")
-                } else if model.sections.isEmpty, let store = model.store {
-                    AgentNoSessionsState(store: store)
-                } else {
-                    // #2094: the list compares equal on a publish that changes nothing it draws (a session switch, a pane
-                    // focus switch), so SwiftUI never re-walks it; the rows' flags reach the two rows through their own objects.
-                    AgentSidebarList(model: model, list: AgentSidebarList.Inputs(model, show: details)).equatable()
-                }
-                Spacer(minLength: 0)
-                // #829 G0: the dir strip's fixed slot under the list (QA #665 INFO-4/5: the list ends above it).
-                if let store = model.store { AgentDirStatusStrip(store: store) }
-                AgentSidebarModeSwitch(model: model)   // #1474: at the very bottom, in every mode
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
+            AgentSidebarContent(model: model, inputs: AgentSidebarContent.Inputs(model, show: details)).equatable()
             .onChange(of: model.selection) { _, id in
                 guard id != nil else { return }
                 // #2094 round 5: on the next main turn, once this update has laid the list out. Issued from this shell in
@@ -1291,6 +1303,62 @@ struct AgentSidebarView: View {
     func open(_ s: AgentSession) {
         model.select(.live(s.key))
         model.openSelected()
+    }
+}
+
+/// #2125: the sidebar's content (the title row, the strips, the list, the mode switch), Equatable on everything it and
+/// the value views it draws read from the model; the store's own strips observe the store. Drawn with .equatable() by
+/// AgentSidebarView, so a publish that changes none of `Inputs` evaluates none of these bodies.
+struct AgentSidebarContent: View, Equatable {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews); not in ==
+    let model: AgentWindowModel
+    let inputs: Inputs
+    /// Tests: called with a view's name ("column", "content", "title row", "always allow", "new group", "mode switch") on
+    /// every evaluation of the bodies #2125 cut from the model (nil in the product).
+    static var bodyProbe: ((String) -> Void)?
+
+    /// Every model value the content's bodies read. A new read in one of them must be added here (else a stale sidebar).
+    struct Inputs: Equatable {
+        var title: AgentSidebarTitleRow.Inputs
+        var askingAlwaysAllow: Bool
+        var newGroup: AgentWindowModel.NewGroupAsk?
+        var hasStore: Bool
+        var noSections: Bool
+        var list: AgentSidebarList.Inputs
+        var mode: AgentSidebarMode
+        @MainActor init(_ m: AgentWindowModel, show: AgentIslandRowDetails) {
+            title = AgentSidebarTitleRow.Inputs(m); askingAlwaysAllow = m.askingAlwaysAllow; newGroup = m.newGroup
+            hasStore = m.hasStore; noSections = m.sections.isEmpty; list = AgentSidebarList.Inputs(m, show: show)
+            mode = m.sidebarMode
+        }
+    }
+
+    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs && l.model === r.model }
+
+    var body: some View {
+        let _ = Self.bodyProbe?("content")
+        VStack(alignment: .leading, spacing: 0) {
+            AgentSidebarTitleRow.Drawn(model: model, inputs: inputs.title).equatable()
+            // #897 (G9): the store's own list-wide question (the island's line), answered through its confirm call.
+            if let store = model.store { AgentStoreQuestionStrip(store: store) { model.answerStoreQuestion($0) } }
+            AgentAlwaysAllowStrip.Drawn(model: model, asking: inputs.askingAlwaysAllow).equatable()
+            AgentNewGroupStrip.Drawn(model: model, ask: inputs.newGroup).equatable()   // #2062
+            if !inputs.hasStore {
+                AgentEmptyState(icon: "rectangle.dashed", title: "Agent Island is off",
+                                detail: "Turn on Agent Island in Settings › Extensions to list your dch sessions here.")
+            } else if inputs.noSections, let store = model.store {
+                AgentNoSessionsState(store: store)
+            } else {
+                // #2094: the list compares equal on a publish that changes nothing it draws (a session switch, a pane
+                // focus switch), so SwiftUI never re-walks it; the rows' flags reach the two rows through their own objects.
+                AgentSidebarList(model: model, list: inputs.list).equatable()
+            }
+            Spacer(minLength: 0)
+            // #829 G0: the dir strip's fixed slot under the list (QA #665 INFO-4/5: the list ends above it).
+            if let store = model.store { AgentDirStatusStrip(store: store) }
+            AgentSidebarModeSwitch.Drawn(model: model, mode: inputs.mode).equatable()   // #1474: at the very bottom, in every mode
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -1499,78 +1567,106 @@ final class AgentWindowDragView: NSView {
 
 /// The sidebar's title row: the window's name, the count, then #847's [>_] New shell and [+] New session in fixed
 /// sz(18) slots. The count gives way first (lineLimit 1, lowest priority); the buttons never move or resize.
+/// #2125: this wrapper observes the model (hosted alone); the sidebar draws Drawn with the values it is given.
 struct AgentSidebarTitleRow: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
-    /// #923: the Diagnostics pane's text while it is up (read once when the item is chosen).
-    @State private var diagnostics: String?
 
-    @ViewBuilder var body: some View {
-        if model.sidebarMode == .mini { miniBody } else { fullBody }
-    }
+    var body: some View { Drawn(model: model, inputs: Inputs(model)).equatable() }
 
-    /// #1379 Mini: the rail keeps the list-wide "..." and #847's [>_] [+] (buttonsWidth fits the rail, #1457 measured); the name and the count go.
-    var miniBody: some View {
-        HStack(spacing: 0) {
-            if let store = model.store { buttons(store) }
+    /// Every model value Drawn reads (the store's object is read from the model; its identity is here).
+    struct Inputs: Equatable {
+        /// One listed row's part of the count.
+        struct Count: Equatable {
+            let state: AgentState?
+            let agents: Int
         }
-        .frame(minHeight: sz(18))
-        .frame(minWidth: 0, maxWidth: .infinity)
-        .padding(.top, Self.padTop).padding(.bottom, sz(8))
-        .background(AgentWindowDragArea())
+        var mini: Bool
+        var store: ObjectIdentifier?
+        /// The non-History rows' states and sub-agents, in order (nil in Mini, which draws no count).
+        var count: [Count]?
+        @MainActor init(_ m: AgentWindowModel) {
+            mini = m.sidebarMode == .mini; store = m.store.map(ObjectIdentifier.init)
+            count = mini ? nil : m.sections.filter { $0.id != "History" }.flatMap(\.rows)
+                .map { Count(state: $0.state, agents: max(0, $0.session?.agents ?? 0)) }
+        }
     }
 
-    var fullBody: some View {
-        HStack(spacing: sz(6)) {
-            // #860: names the window (its title is hidden); "Sessions" in the accent, as Settings' rail titles.
-            neonAccentedText(AgentsWindow.title, accent: "Sessions").font(Neon.font(13, weight: .semibold))
-                .foregroundStyle(Neon.textPrimary).lineLimit(1)
-                .allowsHitTesting(false)   // #1378: a press on the name drags the window, as on a title bar
-            Spacer(minLength: 0)
-            let rows = model.sections.filter { $0.id != "History" }.flatMap(\.rows)
-            if !rows.isEmpty {
-                // #1467: "6/17 active \u{B7} <robot glyph> 9" (#1546: the drawn RobotGlyph, inline); a header too narrow for it drops the word "active" first.
-                let t = Self.countText(rows.map { (state: $0.state, agents: max(0, $0.session?.agents ?? 0)) })
-                ViewThatFits(in: .horizontal) {
-                    Self.countLine(t.short, subs: t.subs)
-                    Self.countLine(t.narrow, subs: t.subs)
+    struct Drawn: View, Equatable {
+        @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews); not in ==
+        let model: AgentWindowModel
+        let inputs: Inputs
+        /// #923: the Diagnostics pane's text while it is up (read once when the item is chosen).
+        @State private var diagnostics: String?
+
+        nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs && l.model === r.model }
+
+        @ViewBuilder var body: some View {
+            let _ = AgentSidebarContent.bodyProbe?("title row")
+            if inputs.mini { miniBody } else { fullBody }
+        }
+
+        /// #1379 Mini: the rail keeps the list-wide "..." and #847's [>_] [+] (buttonsWidth fits the rail, #1457 measured); the name and the count go.
+        var miniBody: some View {
+            HStack(spacing: 0) {
+                if let store = model.store { buttons(store) }
+            }
+            .frame(minHeight: sz(18))
+            .frame(minWidth: 0, maxWidth: .infinity)
+            .padding(.top, AgentSidebarTitleRow.padTop).padding(.bottom, sz(8))
+            .background(AgentWindowDragArea())
+        }
+
+        var fullBody: some View {
+            HStack(spacing: sz(6)) {
+                // #860: names the window (its title is hidden); "Sessions" in the accent, as Settings' rail titles.
+                neonAccentedText(AgentsWindow.title, accent: "Sessions").font(Neon.font(13, weight: .semibold))
+                    .foregroundStyle(Neon.textPrimary).lineLimit(1)
+                    .allowsHitTesting(false)   // #1378: a press on the name drags the window, as on a title bar
+                Spacer(minLength: 0)
+                if let rows = inputs.count, !rows.isEmpty {
+                    // #1467: "6/17 active \u{B7} <robot glyph> 9" (#1546: the drawn RobotGlyph, inline); a header too narrow for it drops the word "active" first.
+                    let t = AgentSidebarTitleRow.countText(rows.map { (state: $0.state, agents: $0.agents) })
+                    ViewThatFits(in: .horizontal) {
+                        AgentSidebarTitleRow.countLine(t.short, subs: t.subs)
+                        AgentSidebarTitleRow.countLine(t.narrow, subs: t.subs)
+                    }
+                    .font(Neon.font(10.5)).foregroundStyle(Neon.textSecondary)
+                    .lineLimit(1)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(t.long)
+                    .allowsHitTesting(false)   // #1378: drags too
+                    // #1467 s1: .help on a view that takes no hits never shows; the count's own drag view carries the tooltip.
+                    .background(AgentWindowDragArea(toolTip: t.long))
+                    .layoutPriority(-1)   // after the background, so the HStack reads it on its direct child
                 }
-                .font(Neon.font(10.5)).foregroundStyle(Neon.textSecondary)
-                .lineLimit(1)
-                .accessibilityElement(children: .ignore).accessibilityLabel(t.long)
-                .allowsHitTesting(false)   // #1378: drags too
-                // #1467 s1: .help on a view that takes no hits never shows; the count's own drag view carries the tooltip.
-                .background(AgentWindowDragArea(toolTip: t.long))
-                .layoutPriority(-1)   // after the background, so the HStack reads it on its direct child
             }
+            // The buttons sit over a reserved trailing strip, inside the row's height: a cut count can never move them.
+            .frame(minHeight: sz(18))
+            .padding(.trailing, AgentSidebarTitleRow.buttonsWidth + sz(6))
+            // minWidth 0: the frame is the width offered, never its child's (a cut count's rounding moved the overlay 1 pt).
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .trailing) {
+                if let store = model.store { buttons(store) }
+            }
+            .padding(.horizontal, sz(14)).padding(.top, AgentSidebarTitleRow.padTop).padding(.bottom, sz(8))
+            .background(AgentWindowDragArea())   // #1378: the row's empty parts move the window
         }
-        // The buttons sit over a reserved trailing strip, inside the row's height: a cut count can never move them.
-        .frame(minHeight: sz(18))
-        .padding(.trailing, Self.buttonsWidth + sz(6))
-        // minWidth 0: the frame is the width offered, never its child's (a cut count's rounding moved the overlay 1 pt).
-        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .trailing) {
-            if let store = model.store { buttons(store) }
-        }
-        .padding(.horizontal, sz(14)).padding(.top, Self.padTop).padding(.bottom, sz(8))
-        .background(AgentWindowDragArea())   // #1378: the row's empty parts move the window
-    }
 
-    /// The row's buttons, one view for Full and Mini (#1379: Mini keeps every list-wide action of the "...").
-    func buttons(_ store: AgentIslandStore) -> some View {
-        HStack(spacing: sz(4)) {
-            // #897 (G9): the list-wide "..." in its own fixed sz(18) slot, beside the count; #847's pair keeps
-            // the trailing edge.
-            AgentSidebarMenuButton(store: store) { v in
-                if v == .diagnostics { diagnostics = AgentDiagnostics.text(model.transcript) } else { model.runSidebar(v) }
+        /// The row's buttons, one view for Full and Mini (#1379: Mini keeps every list-wide action of the "...").
+        func buttons(_ store: AgentIslandStore) -> some View {
+            HStack(spacing: sz(4)) {
+                // #897 (G9): the list-wide "..." in its own fixed sz(18) slot, beside the count; #847's pair keeps
+                // the trailing edge.
+                AgentSidebarMenuButton(store: store) { v in
+                    if v == .diagnostics { diagnostics = AgentDiagnostics.text(model.transcript) } else { model.runSidebar(v) }
+                }
+                .popover(isPresented: Binding(get: { diagnostics != nil }, set: { if !$0 { diagnostics = nil } })) {
+                    AgentDiagnosticsView(text: diagnostics ?? "")
+                        .onAppear { model.slideMenu(true) }.onDisappear { model.slideMenu(false) }   // #1461: holds a Slide exit
+                }
+                AgentNewSessionButtons(model: model, store: store)
             }
-            .popover(isPresented: Binding(get: { diagnostics != nil }, set: { if !$0 { diagnostics = nil } })) {
-                AgentDiagnosticsView(text: diagnostics ?? "")
-                    .onAppear { model.slideMenu(true) }.onDisappear { model.slideMenu(false) }   // #1461: holds a Slide exit
-            }
-            AgentNewSessionButtons(model: model, store: store)
+            .fixedSize()
         }
-        .fixedSize()
     }
 
     /// #1103 F2: the content starts under the titlebar (no .fullSizeContentView), so the row's centre sits on the

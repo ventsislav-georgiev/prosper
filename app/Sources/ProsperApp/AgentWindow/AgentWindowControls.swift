@@ -1104,14 +1104,26 @@ struct AgentStoreQuestionStrip: View {
 }
 
 /// R897-q1: the Always allow question (Turn on / Cancel) while the model asks; nothing otherwise.
+/// #2125: this wrapper observes the model (hosted alone); the sidebar draws Drawn with the flag it is given.
 struct AgentAlwaysAllowStrip: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
 
-    var body: some View {
-        if model.askingAlwaysAllow {
-            AgentConfirmStrip(text: AgentWindowControls.alwaysAllowQuestion, action: AgentWindowControls.alwaysAllowAction,
-                              confirm: { model.answerAlwaysAllow(true) }, cancel: { model.answerAlwaysAllow(false) })
+    var body: some View { Drawn(model: model, asking: model.askingAlwaysAllow).equatable() }
+
+    struct Drawn: View, Equatable {
+        @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews); not in ==
+        let model: AgentWindowModel
+        /// The one model value the body reads.
+        let asking: Bool
+
+        nonisolated static func == (l: Self, r: Self) -> Bool { l.asking == r.asking && l.model === r.model }
+
+        var body: some View {
+            let _ = AgentSidebarContent.bodyProbe?("always allow")
+            if asking {
+                AgentConfirmStrip(text: AgentWindowControls.alwaysAllowQuestion, action: AgentWindowControls.alwaysAllowAction,
+                                  confirm: { model.answerAlwaysAllow(true) }, cancel: { model.answerAlwaysAllow(false) })
+            }
         }
     }
 }
@@ -1120,32 +1132,45 @@ struct AgentAlwaysAllowStrip: View {
 /// name shows its reason under the field. Nothing otherwise. r3: the Layouts rename's field (ScaledTextField, the sidebar's
 /// own inline name field): it takes the keys once it is in the window, so typing never reaches the terminal; the model
 /// gives them back on Create, Cancel or Escape (newGroupKeys).
+/// #2125: this wrapper observes the model (hosted alone); the sidebar draws Drawn with the ask it is given (its name too,
+/// so each typed key redraws the strip, as before).
 struct AgentNewGroupStrip: View {
-    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var model: AgentWindowModel
 
-    var body: some View {
-        if let ask = model.newGroup {
-            VStack(alignment: .leading, spacing: sz(6)) {
-                ScaledTextField(placeholder: "Group name",
-                                text: Binding(get: { model.newGroup?.name ?? "" },
-                                              set: { model.newGroup?.name = $0; model.newGroup?.refused = nil }),
-                                onSubmit: { model.answerNewGroup(true) }, fontSize: 11.5, focusOnAppear: true,
-                                onCancel: { model.answerNewGroup(false) }, onEndEditing: { model.newGroupLeft() },
-                                onFocus: { model.newGroupTookKeys($0) })
-                    .accessibilityLabel("Group name")
-                if let why = ask.refused {
-                    Text(verbatim: why).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+    var body: some View { Drawn(model: model, ask: model.newGroup).equatable() }
+
+    struct Drawn: View, Equatable {
+        @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews); not in ==
+        let model: AgentWindowModel
+        /// The one model value the body reads (the field's binding reads and writes the model's own, live).
+        let ask: AgentWindowModel.NewGroupAsk?
+
+        nonisolated static func == (l: Self, r: Self) -> Bool { l.ask == r.ask && l.model === r.model }
+
+        var body: some View {
+            let _ = AgentSidebarContent.bodyProbe?("new group")
+            if let ask {
+                VStack(alignment: .leading, spacing: sz(6)) {
+                    ScaledTextField(placeholder: "Group name",
+                                    text: Binding(get: { model.newGroup?.name ?? "" },
+                                                  set: { model.newGroup?.name = $0; model.newGroup?.refused = nil }),
+                                    onSubmit: { model.answerNewGroup(true) }, fontSize: 11.5, focusOnAppear: true,
+                                    onCancel: { model.answerNewGroup(false) }, onEndEditing: { model.newGroupLeft() },
+                                    onFocus: { model.newGroupTookKeys($0) })
+                        .accessibilityLabel("Group name")
+                    if let why = ask.refused {
+                        Text(verbatim: why).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+                    }
+                    HStack(spacing: sz(8)) {
+                        AgentPillButton(title: "Cancel", icon: "xmark", tint: Neon.textSecondary) { model.answerNewGroup(false) }
+                            .keyboardShortcut(.cancelAction)
+                        AgentPillButton(title: "Create", icon: AgentMenuSymbol.newSession, tint: Neon.blue) { model.answerNewGroup(true) }
+                    }
                 }
-                HStack(spacing: sz(8)) {
-                    AgentPillButton(title: "Cancel", icon: "xmark", tint: Neon.textSecondary) { model.answerNewGroup(false) }
-                        .keyboardShortcut(.cancelAction)
-                    AgentPillButton(title: "Create", icon: AgentMenuSymbol.newSession, tint: Neon.blue) { model.answerNewGroup(true) }
-                }
+                .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(ask.session.map { "New group for \($0.title)" } ?? "New group")
             }
-            .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(ask.session.map { "New group for \($0.title)" } ?? "New group")
         }
     }
 }

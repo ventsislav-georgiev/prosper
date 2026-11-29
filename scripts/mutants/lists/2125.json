@@ -1,0 +1,110 @@
+{
+ "entry": "2125",
+ "filter": "AgentWindowD1Tests/testSessionSwitchEvaluatesNoCutSidebarBody|AgentWindowD1Tests/testEveryDrawnValueStillRedrawsItsCutView|AgentWindowD1Tests/testEveryCutViewInputBreaksEquality|AgentWindowHeaderCount",
+ "mutants": [
+  {
+   "name": "content-eq-false",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs && l.model === r.model }\n\n    var body: some View {\n        let _ = Self.bodyProbe?(\"content\")",
+   "new": "    nonisolated static func == (l: Self, r: Self) -> Bool { false }\n\n    var body: some View {\n        let _ = Self.bodyProbe?(\"content\")",
+   "expect": "killed",
+   "note": "testSessionSwitchEvaluatesNoCutSidebarBody (content re-runs on every switch) and testEveryCutViewInputBreaksEquality (equal content compares unequal)"
+  },
+  {
+   "name": "content-eq-ignores-inputs",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs && l.model === r.model }\n\n    var body: some View {\n        let _ = Self.bodyProbe?(\"content\")",
+   "new": "    nonisolated static func == (l: Self, r: Self) -> Bool { l.model === r.model }\n\n    var body: some View {\n        let _ = Self.bodyProbe?(\"content\")",
+   "expect": "killed",
+   "note": "testEveryCutViewInputBreaksEquality (content's inputs) and testEveryDrawnValueStillRedrawsItsCutView (no strip appears: the content is never re-run)"
+  },
+  {
+   "name": "content-observes-model",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    let model: AgentWindowModel\n    let inputs: Inputs\n    /// Tests: called with a view's name",
+   "new": "    @ObservedObject var model: AgentWindowModel\n    let inputs: Inputs\n    /// Tests: called with a view's name",
+   "expect": "killed",
+   "note": "testSessionSwitchEvaluatesNoCutSidebarBody (content re-runs on every publish: the base's behaviour)"
+  },
+  {
+   "name": "column-observes-model",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        let model: AgentWindowModel\n        /// A drag redraws through its own publish.",
+   "new": "        @ObservedObject var model: AgentWindowModel\n        /// A drag redraws through its own publish.",
+   "expect": "killed",
+   "note": "testSessionSwitchEvaluatesNoCutSidebarBody (the column re-runs on every publish)"
+  },
+  {
+   "name": "column-eq-ignores-mode",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "{ l.mode == r.mode && l.band == r.band && l.model === r.model }",
+   "new": "{ l.band == r.band && l.model === r.model }",
+   "expect": "killed",
+   "note": "testEveryCutViewInputBreaksEquality (column mode) and testEveryDrawnValueStillRedrawsItsCutView (Mini does not redraw the column)"
+  },
+  {
+   "name": "column-eq-ignores-band",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "{ l.mode == r.mode && l.band == r.band && l.model === r.model }",
+   "new": "{ l.mode == r.mode && l.model === r.model }",
+   "expect": "killed",
+   "note": "testEveryCutViewInputBreaksEquality (column band)"
+  },
+  {
+   "name": "title-eq-ignores-inputs",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        nonisolated static func == (l: Self, r: Self) -> Bool { l.inputs == r.inputs && l.model === r.model }\n\n        @ViewBuilder var body",
+   "new": "        nonisolated static func == (l: Self, r: Self) -> Bool { l.model === r.model }\n\n        @ViewBuilder var body",
+   "expect": "killed",
+   "note": "testEveryCutViewInputBreaksEquality (title row's inputs) and testEveryDrawnValueStillRedrawsItsCutView (a state change does not redraw the count)"
+  },
+  {
+   "name": "title-count-ignores-agents",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".map { Count(state: $0.state, agents: max(0, $0.session?.agents ?? 0)) }",
+   "new": ".map { Count(state: $0.state, agents: 0) }",
+   "expect": "killed",
+   "note": "DESCRIBED: no new row; the existing header-count rows (AgentWindowHeaderCountTests, robot count) must fail: the sub-agents part is never drawn. Filter AgentWindowHeaderCount"
+  },
+  {
+   "name": "mode-eq-ignores-mode",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "{ l.mode == r.mode && l.model === r.model }",
+   "new": "{ l.model === r.model }",
+   "expect": "killed",
+   "note": "testEveryCutViewInputBreaksEquality (the mode) and testEveryDrawnValueStillRedrawsItsCutView (Mini does not redraw the switch)"
+  },
+  {
+   "name": "allow-eq-ignores-asking",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "{ l.asking == r.asking && l.model === r.model }",
+   "new": "{ l.model === r.model }",
+   "expect": "killed",
+   "note": "testEveryCutViewInputBreaksEquality (the question) and testEveryDrawnValueStillRedrawsItsCutView (the strip never appears)"
+  },
+  {
+   "name": "group-eq-ignores-ask",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "{ l.ask == r.ask && l.model === r.model }",
+   "new": "{ l.model === r.model }",
+   "expect": "killed",
+   "note": "testEveryCutViewInputBreaksEquality (the ask) and testEveryDrawnValueStillRedrawsItsCutView (the strip never appears)"
+  },
+  {
+   "name": "group-eq-ignores-name",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "{ l.ask == r.ask && l.model === r.model }",
+   "new": "{ l.ask?.session == r.ask?.session && l.ask?.refused == r.ask?.refused && (l.ask == nil) == (r.ask == nil) && l.model === r.model }",
+   "expect": "killed",
+   "note": "testEveryCutViewInputBreaksEquality (the ask's name) and testEveryDrawnValueStillRedrawsItsCutView (a typed key does not redraw)"
+  },
+  {
+   "name": "buttons-observe-model",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "    let model: AgentWindowModel\n    @ObservedObject var store: AgentIslandStore\n\n    var body: some View {\n        let _ = AgentSidebarContent.bodyProbe?(\"new session buttons\")",
+   "new": "    @ObservedObject var model: AgentWindowModel\n    @ObservedObject var store: AgentIslandStore\n\n    var body: some View {\n        let _ = AgentSidebarContent.bodyProbe?(\"new session buttons\")",
+   "expect": "killed",
+   "note": "testSessionSwitchEvaluatesNoCutSidebarBody (the pair re-runs on every publish: the base's behaviour)"
+  }
+ ]
+}
