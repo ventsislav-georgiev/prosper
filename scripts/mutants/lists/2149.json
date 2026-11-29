@@ -1,0 +1,158 @@
+{
+ "entry": "2149",
+ "filter": "AgentWindowD1Tests/testGroupDrop",
+ "mutants": [
+  {
+   "name": "2149-drop-no-move",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        setGroup(s, target.title, false)\n",
+   "new": "        _ = target\n",
+   "expect": "killed",
+   "note": "testGroupDropMovesToTheGroupAndSessionsIsAutomatic (api to Work recorded)"
+  },
+  {
+   "name": "2149-sessions-not-auto",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            setGroup(s, nil, false)\n",
+   "new": "            setGroup(s, s.group, false)\n",
+   "expect": "killed",
+   "note": "testGroupDropMovesToTheGroupAndSessionsIsAutomatic (Sessions: group nil)"
+  },
+  {
+   "name": "2149-own-group-moves",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "SessionGroup.nameKey(s.group ?? \"\") != SessionGroup.nameKey(target.title) else { return false }",
+   "new": "true else { return false }",
+   "expect": "killed",
+   "note": "testGroupDropRefusesWhatTheMenuRefusesAndItsOwnGroup (its own group)"
+  },
+  {
+   "name": "2149-menu-rule-skipped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "let s = row.session, !AgentWindowControls.moveToGroupMenu(s, store: store).isEmpty,",
+   "new": "let s = row.session, true,",
+   "expect": "killed",
+   "note": "testGroupDropRefusesWhatTheMenuRefusesAndItsOwnGroup (old-dch, control dch 1.195)"
+  },
+  {
+   "name": "2149-auto-row-to-sessions",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard !(s.groupManual ?? \"\").isEmpty else { return false }",
+   "new": "guard true else { return false }",
+   "expect": "killed",
+   "note": "testGroupDropRefusesWhatTheMenuRefusesAndItsOwnGroup (already Automatic)"
+  },
+  {
+   "name": "2149-dash-group-moves",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        guard AgentIsland.passable(target.title),\n",
+   "new": "        guard true,\n",
+   "expect": "killed",
+   "note": "testGroupDropRefusesWhatTheMenuRefusesAndItsOwnGroup (dash name)"
+  },
+  {
+   "name": "2149-drop-clears-selection",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        groupDropExit(section)\n        guard !closed, let store,",
+   "new": "        groupDropExit(section); select(nil)\n        guard !closed, let store,",
+   "expect": "killed",
+   "note": "testGroupDropKeepsTheSelectionAndThePane (still selected)"
+  },
+  {
+   "name": "2149-light-every-target",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        let lit = hints.group == section\n",
+   "new": "        let lit = hints.group != nil\n",
+   "expect": "killed",
+   "note": "testGroupDropHoverLightsOneTargetWithoutTheListBody (Work only)"
+  },
+  {
+   "name": "2149-hover-not-cleared",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if dragHints.group == section { dragHints.group = nil }\n",
+   "new": "        _ = section\n",
+   "expect": "killed",
+   "note": "testGroupDropHoverLightsOneTargetWithoutTheListBody (its own exit clears it)"
+  },
+  {
+   "name": "2149-end-keeps-group",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if group != nil { group = nil }\n",
+   "new": "        _ = group\n",
+   "expect": "killed",
+   "note": "testGroupDropHoverLightsOneTargetWithoutTheListBody (the drag's end clears it)"
+  },
+  {
+   "name": "2149-unfold-at-once",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        let ticket = groupUnfoldTicket\n",
+   "new": "        let ticket = groupUnfoldTicket; setCollapsed(section, false)\n",
+   "expect": "killed",
+   "note": "testGroupDropFoldedGroupUnfoldsAfterTheHoverDelay (not before the delay)"
+  },
+  {
+   "name": "2149-unfold-stale",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard let self, self.groupUnfoldTicket == ticket, self.dragHints.active, self.dragHints.group == section else { return }",
+   "new": "guard let self, ticket >= 0 else { return }",
+   "expect": "killed",
+   "note": "testGroupDropFoldedGroupUnfoldsAfterTheHoverDelay (left first, older timer, ended first)"
+  },
+  {
+   "name": "2149-unfold-no-delay",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "    static let groupUnfoldDelay: TimeInterval = 0.6\n",
+   "new": "    static let groupUnfoldDelay: TimeInterval = 0\n",
+   "expect": "killed",
+   "note": "testGroupDropFoldedGroupUnfoldsAfterTheHoverDelay (about 0.6 s)"
+  },
+  {
+   "name": "2149-scroll-per-frame",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "* Self.speed * min(max(now - t, 0), 0.1)",
+   "new": "* Self.speed * (1.0 / 60)",
+   "expect": "killed",
+   "note": "testGroupDropAutoScrollSpeedAndStops (speed x time; two half steps = one)"
+  },
+  {
+   "name": "2149-scroll-no-stop-at-end",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if o.y != want.y { stop() }\n",
+   "new": "        _ = want\n",
+   "expect": "killed",
+   "note": "testGroupDropAutoScrollSpeedAndStops (stopped at the end)"
+  },
+  {
+   "name": "2149-scroll-ignores-band",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return p.y >= r.maxY - b ? -1 : p.y <= r.minY + b ? 1 : 0",
+   "new": "return p.y >= r.midY ? -1 : 1",
+   "expect": "killed",
+   "note": "testGroupDropAutoScrollSpeedAndStops (the middle: still)"
+  },
+  {
+   "name": "2149-scroll-end-runs-on",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    func ended() {\n        autoScroll.stop()\n",
+   "new": "    func ended() {\n",
+   "expect": "killed",
+   "note": "testGroupDropAutoScrollSpeedAndStops (the drag's end stops it)"
+  },
+  {
+   "name": "2149-refused-keeps-hints",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if (try? Self.beginSession(self, [d], event)) == nil { ended() }",
+   "new": "_ = try? Self.beginSession(self, [d], event)",
+   "expect": "killed",
+   "note": "testGroupDropRefusedDragSessionEndsTheHints (refused: the hints end at once)"
+  },
+  {
+   "name": "2149-no-target-wiring",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let target = mini ? nil : AgentWindowModel.groupDropTarget(section)",
+   "new": "let target: String? = nil",
+   "expect": "killed",
+   "note": "testGroupDropHoverLightsOneTargetWithoutTheListBody (a light on every target)"
+  }
+ ]
+}
