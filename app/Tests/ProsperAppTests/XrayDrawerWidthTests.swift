@@ -42,7 +42,7 @@ final class XrayDrawerWidthTests: XCTestCase {
         defer { XrayPanels.refsTab = gate }
         XrayPanels.refsTab = { true }
         let p = sevenTabs()
-        XCTAssertEqual(p.tabs, XrayTab.allCases, "every tab")
+        XCTAssertEqual(p.tabs, XrayTab.allCases.filter(\.top), "every top tab (#2145)")
         let saved = ThemeRuntime.scale
         defer { ThemeRuntime.scale = saved }
         for scale: CGFloat in [0.7, 0.85, 1.0] {

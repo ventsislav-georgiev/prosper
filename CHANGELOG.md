@@ -64,6 +64,8 @@ tag from the now-released section and put it on the new top draft.
   while it works; the separate agent mark is gone. (#2150)
 - Agent Sessions: dragging a session shows where it can go on every pane, with a smaller centre
   zone, and marks the groups. (#2148)
+- X-ray: tabs in order of use: Tasks, Memory, Prompts, Search, Refs on top; PRs, Questions,
+  Schedules, Agents, Shells in the bottom pane. (#2145)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

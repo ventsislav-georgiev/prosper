@@ -1,0 +1,142 @@
+{
+ "entry": "2145",
+ "filter": "XrayTabPriorityTests|AgentWindowD1Tests/testXrayOpenOnQuestionsRoutesToTheBottomPane|AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab|AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane",
+ "mutants": [
+  {
+   "name": "2145-top-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case tasks = \"Tasks\", memory = \"Memory\", prompts = \"Prompts\", search = \"Search\", refs = \"Refs\"",
+   "new": "case prompts = \"Prompts\", tasks = \"Tasks\", memory = \"Memory\", search = \"Search\", refs = \"Refs\"",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testTopStripOrder; filter: XrayTabPriorityTests|XrayPromptsTabTests/testNoResponsesTab"
+  },
+  {
+   "name": "2145-bottom-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case prs = \"PRs\", questions = \"Questions\", schedules = \"Schedules\", agents = \"Agents\", shells = \"Shells\"",
+   "new": "case agents = \"Agents\", shells = \"Shells\", prs = \"PRs\", questions = \"Questions\", schedules = \"Schedules\"",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testBottomStripOrder; filter: XrayTabPriorityTests"
+  },
+  {
+   "name": "2145-top-has-bottom",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var top: Bool { XrayBottomTab(self) == nil }",
+   "new": "var top: Bool { true }",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testTopStripOrder, testQuestionsAndSchedulesDrawInTheBottomPane; XrayQuestionsTabTests/testTheTabShowsForRowsAfterTasks; filter: XrayTabPriorityTests|XrayQuestionsTabTests"
+  },
+  {
+   "name": "2145-route-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if let b = route.bottom { XrayBottomPane.shared.show(b) }",
+   "new": "if false, let b = route.bottom { XrayBottomPane.shared.show(b) }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testXrayOpenOnQuestionsRoutesToTheBottomPane (the bottom pane stays on PRs, folded); filter: XrayTabPriorityTests|AgentWindowD1Tests/testXrayOpenOnQuestionsRoutesToTheBottomPane|AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab|AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane"
+  },
+  {
+   "name": "2145-init-no-route",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let top = tab.route.top   // #2145",
+   "new": "let top = tab   // #2145",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testRouteByName (the panel keeps Schedules on top); filter: XrayTabPriorityTests|AgentWindowD1Tests/testXrayOpenOnQuestionsRoutesToTheBottomPane|AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab|AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane"
+  },
+  {
+   "name": "2145-no-migrate",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "let b = XrayBottomTab(t) else { return }",
+   "new": "let b = XrayBottomTab(t), false else { return }",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testStoredTabsMigrate (Questions row: the bottom pane reads PRs); filter: XrayTabPriorityTests"
+  },
+  {
+   "name": "2145-default-bottom-agents",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "?? \"\") ?? .prs }",
+   "new": "?? \"\") ?? .agents }",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testStoredTabsMigrate (row 1), XrayBottomPaneTests/testSelectedTabIsRememberedPerMac; filter: XrayTabPriorityTests|XrayBottomPaneTests"
+  },
+  {
+   "name": "2145-default-top-prompts",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "?.route.top ?? .tasks }",
+   "new": "?.route.top ?? .prompts }",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testStoredTabsMigrate (row 1); filter: XrayTabPriorityTests"
+  },
+  {
+   "name": "2145-sched-tick-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "if s.visible, below == .schedules { schedulesTick() }",
+   "new": "if s.visible { schedulesTick() }",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testScheduleCountdownTicksOnlyWhileShownBelow (5 redraws while not shown); filter: XrayTabPriorityTests|XrayFollowSchedulesTests"
+  },
+  {
+   "name": "2145-below-ignores-fold",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var shown: XrayBottomTab? { collapsed ? nil : tab }",
+   "new": "var shown: XrayBottomTab? { tab }",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testBelowFollowsTheBottomPane (folded still reads Questions); filter: XrayTabPriorityTests"
+  },
+  {
+   "name": "2145-q-clock-shared",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "        lastQuestions = now()\n        let env = target.env, a = target.args(\"questions\")",
+   "new": "        lastRead = now()\n        let env = target.env, a = target.args(\"questions\")",
+   "expect": "killed",
+   "note": "XrayQuestionsTabTests/testQuestionsArePolledOnlyWhileShown (a read every tick past 30 s, not 3); filter: XrayQuestionsTabTests"
+  },
+  {
+   "name": "2145-bottom-title-no-count",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard let p, let x = t.xray, p.has(x) else { return t.rawValue }\n        return p.title(x)",
+   "new": "        guard let p, let x = t.xray, p.has(x) else { return t.rawValue }\n        return t.rawValue",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testQuestionsAndSchedulesDrawInTheBottomPane (\"Questions\", not \"Questions 2\"); filter: XrayTabPriorityTests"
+  },
+  {
+   "name": "2145-bottom-body-placeholder",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let panel, let t = bottom.tab.xray { XrayPanelView(panel: panel, only: t) }",
+   "new": "if false, let panel, let t = bottom.tab.xray { XrayPanelView(panel: panel, only: t) }",
+   "expect": "killed",
+   "note": "XrayTabPriorityTests/testQuestionsAndSchedulesDrawInTheBottomPane (no question row drawn); filter: XrayTabPriorityTests"
+  },
+  {
+   "name": "2145-questions-count-nil",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .questions: self = .questions   // #2145",
+   "new": "case .questions: return nil   // #2145",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab (XrayBottomTab(.questions) is nil); filter: AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab"
+  },
+  {
+   "name": "2145-qclick-no-focus",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if pane != m.layout.focused { m.focusPane(pane) }\n        guard m.newSession == nil, let target = XrayTarget.of(m.selectedRow) else { return }\n        if XrayPanels",
+   "new": "        guard m.newSession == nil, let target = XrayTarget.of(m.selectedRow) else { return }\n        if XrayPanels",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab (focus stays on api); filter: AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab"
+  },
+  {
+   "name": "2145-qclick-always-toggles",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if XrayPanels.shared.open[pane]?.target != target { win.toggleXray() }",
+   "new": "win.toggleXray()",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab (an open drawer shuts: not the same panel); filter: AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab"
+  },
+  {
+   "name": "2145-header-questions-toggles",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return { AgentsNSWindow.xrayCountClicked(.questions, pane: pane, in: window?(pane) ?? AgentsNSWindow.window(of: pane)) }",
+   "new": "return { AgentsNSWindow.xrayClicked(pane: pane, in: window?(pane) ?? AgentsNSWindow.window(of: pane)) }",
+   "expect": "killed",
+   "note": "AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane (the bottom pane stays on PRs; pressed again the drawer shuts); filter: AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane"
+  }
+ ]
+}

@@ -90,7 +90,7 @@ final class XraySearchTabTests: XCTestCase {
             (Self.remote, ["--xray", "example-host:api", "--search", "login test", "--json"], nil)]
         for (target, argv, input) in cases {
             let run = Run(), p = await opened(target, Clock(), run)
-            XCTAssertEqual(p.tabs, [.search, .tasks, .memory], "\(target.name)")
+            XCTAssertEqual(p.tabs, [.tasks, .memory, .search], "\(target.name)")
             XCTAssertEqual(p.title(.search), "Search", "no count before a search")
             await search(p, "login test")
             XCTAssertEqual(run.searches, [argv], "\(target.name): one read")

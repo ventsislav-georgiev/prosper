@@ -61,23 +61,26 @@
   {
    "name": "q-poll-always",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "let asked = tab == .questions && questions != nil",
+   "old": "let asked = below == .questions && questions != nil",
    "new": "let asked = questions != nil",
-   "expect": "killed"
+   "expect": "killed",
+   "note": "#2145: anchor moved (Questions polls on below, its own clock)."
   },
   {
    "name": "q-poll-never",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "else if asked { readQuestions(dch, run) }",
-   "new": "else if false { readQuestions(dch, run) }",
-   "expect": "killed"
+   "old": "if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }",
+   "new": "if false, loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }",
+   "expect": "killed",
+   "note": "#2145: anchor moved (Questions polls on below, its own clock)."
   },
   {
    "name": "q-poll-30-is-5",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "tab == .memory || tab == .refs || tab == .questions) ? 30",
-   "new": "tab == .memory || tab == .refs) ? 30",
-   "expect": "killed"
+   "old": "quiet.spacing(\"q\", base: 30)",
+   "new": "quiet.spacing(\"q\", base: 5)",
+   "expect": "killed",
+   "note": "#2145: anchor moved (Questions polls on below, its own clock)."
   },
   {
    "name": "q-kept-dropped",

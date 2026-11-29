@@ -245,31 +245,91 @@ extension AgentRowSelectedTextTests {
 }
 
 extension AgentWindowD1Tests {
-    /// Red at TIP (no xrayQuestionsClicked). A click opens web's drawer at Questions and focuses web; on an open drawer at
-    /// another tab it switches to Questions and stays open (no toggle); no window or the gate closed: nothing.
+    /// Red at TIP (no xrayQuestionsClicked). #2145: the click opens web's drawer on Tasks with the bottom pane unfolded at
+    /// Questions and focuses web; on an open drawer at another top tab it switches only the bottom pane and stays open (no
+    /// toggle, the top tab kept); no window or the gate closed: nothing. Red with XrayBottomTab(.questions) nil (mutant
+    /// 2145-questions-count-nil: the click does nothing). The header's own closure: testHeaderQuestionsClosureOpensTheBottomPane.
     @MainActor
     func testQuestionsGroupClickOpensTheQuestionsTab() throws {
-        try xrayButtonSeams([1, 78, 0]) { _ in
-            try xrayButtonSplit { m, win, api, web in
-                let panels = XrayPanels.shared
-                XCTAssertEqual(m.layout.focused, api, "control: api focused")
-                AgentsNSWindow.xrayQuestionsClicked(pane: web, in: win)
-                XCTAssertEqual(m.layout.focused, web, "the click focuses its own pane")
-                XCTAssertEqual(panels.open[web]?.target.name, "web", "the drawer opens for web's session")
-                XCTAssertEqual(panels.open[web]?.tab, .questions, "at Questions")
-                panels.open[web]?.tab = .tasks
-                AgentsNSWindow.xrayQuestionsClicked(pane: web, in: win)
-                XCTAssertEqual(panels.open[web]?.target.name, "web", "an open drawer stays open")
-                XCTAssertEqual(panels.open[web]?.tab, .questions, "switched to Questions")
-                panels.open[web]?.tab = .tasks
-                AgentsNSWindow.xrayQuestionsClicked(pane: web, in: nil)
-                XCTAssertEqual(panels.open[web]?.tab, .tasks, "no window: nothing")
+        XCTAssertEqual(XrayBottomTab(AgentSidebar.Count.questions), .questions, "the group's tab: the bottom pane's Questions")
+        let lastTab = Preferences.xrayLastTab
+        defer { Preferences.xrayLastTab = lastTab }
+        Preferences.xrayLastTab = .tasks
+        try withBottomPane {
+            let b = XrayBottomPane.shared
+            try xrayButtonSeams([1, 78, 0]) { _ in
+                try xrayButtonSplit { m, win, api, web in
+                    let panels = XrayPanels.shared
+                    b.tab = .prs
+                    b.dragged(by: 10_000, in: 600)
+                    b.ended()
+                    XCTAssertTrue(b.collapsed, "control: folded")
+                    XCTAssertEqual(m.layout.focused, api, "control: api focused")
+                    AgentsNSWindow.xrayCountClicked(.questions, pane: web, in: win)
+                    XCTAssertEqual(m.layout.focused, web, "the click focuses its own pane")
+                    XCTAssertEqual(panels.open[web]?.target.name, "web", "the drawer opens for web's session")
+                    XCTAssertEqual(panels.open[web]?.tab, .tasks, "the top on Tasks")
+                    XCTAssertEqual(b.tab, .questions, "the bottom pane at Questions")
+                    XCTAssertFalse(b.collapsed, "unfolded")
+                    let open = panels.open[web]
+                    open?.tab = .memory
+                    b.tab = .prs
+                    AgentsNSWindow.xrayCountClicked(.questions, pane: web, in: win)
+                    XCTAssertTrue(panels.open[web] === open, "an open drawer stays open (the same panel)")
+                    XCTAssertEqual(panels.open[web]?.tab, .memory, "the top tab kept")
+                    XCTAssertEqual(b.tab, .questions, "switched to Questions below")
+                    b.tab = .prs
+                    AgentsNSWindow.xrayCountClicked(.questions, pane: web, in: nil)
+                    XCTAssertEqual(b.tab, .prs, "no window: nothing")
+                    panels.open = [:]
+                }
+            }
+            try xrayButtonSeams(nil) { _ in
+                try xrayButtonSplit { _, win, _, web in
+                    AgentsNSWindow.xrayCountClicked(.questions, pane: web, in: win)
+                    XCTAssertTrue(XrayPanels.shared.open.isEmpty, "gate closed: no drawer")
+                }
             }
         }
-        try xrayButtonSeams(nil) { _ in
-            try xrayButtonSplit { _, win, _, web in
-                AgentsNSWindow.xrayQuestionsClicked(pane: web, in: win)
-                XCTAssertTrue(XrayPanels.shared.open.isEmpty, "gate closed: no drawer")
+    }
+
+    /// #2145 F2: the closure the pane header builds for its questions group (AgentSessionHeader.questionsClick) focuses
+    /// its pane, opens the drawer on Tasks with the bottom pane at Questions and, pressed again, keeps the same drawer;
+    /// no pane or the gate closed: no closure (a plain count). Red with the closure pointed back at a toggle (mutant
+    /// 2145-header-questions-toggles: api's drawer, web never focused).
+    @MainActor
+    func testHeaderQuestionsClosureOpensTheBottomPane() throws {
+        let lastTab = Preferences.xrayLastTab
+        defer { Preferences.xrayLastTab = lastTab }
+        Preferences.xrayLastTab = .tasks
+        try withBottomPane {
+            let b = XrayBottomPane.shared
+            try xrayButtonSeams([1, 78, 0]) { _ in
+                try xrayButtonSplit { m, win, api, web in
+                    let panels = XrayPanels.shared, row = try XCTUnwrap(m.selectedRow)
+                    b.tab = .prs
+                    XCTAssertEqual(m.layout.focused, api, "control: api focused")
+                    let click = try XCTUnwrap(AgentSessionHeader.questionsClick(row, pane: web, window: { _ in win }), "gate open: a button")
+                    click()
+                    XCTAssertEqual(m.layout.focused, web, "the click focuses its own pane")
+                    let open = panels.open[web]
+                    XCTAssertEqual(open?.target.name, "web", "the drawer opens for web's session")
+                    XCTAssertEqual(open?.tab, .tasks, "the top on Tasks")
+                    XCTAssertEqual(b.tab, .questions, "the bottom pane at Questions")
+                    XCTAssertFalse(b.collapsed, "unfolded")
+                    b.tab = .prs
+                    click()
+                    XCTAssertTrue(open != nil && panels.open[web] === open, "pressed again: the same drawer stays open")
+                    XCTAssertEqual(b.tab, .questions, "at Questions again")
+                    XCTAssertTrue(AgentSessionHeader.questionsClick(row, pane: nil) == nil, "no pane: a plain count")
+                    panels.open = [:]
+                }
+            }
+            try xrayButtonSeams(nil) { _ in
+                try xrayButtonSplit { m, _, _, web in
+                    let row = try XCTUnwrap(m.selectedRow)
+                    XCTAssertTrue(AgentSessionHeader.questionsClick(row, pane: web) == nil, "gate closed: a plain count")
+                }
             }
         }
     }

@@ -80,7 +80,7 @@ final class XrayOpenFastTests: XCTestCase {
         gate.release()
         await p.reading?.value
         XCTAssertEqual(p.dchChapters?.count, 6, "the chapters fill in when they answer")
-        XCTAssertEqual(p.tabs, [.prompts, .tasks, .memory])
+        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
         XCTAssertEqual(p.tab, .tasks, "the shown tab does not move")
         XCTAssertTrue(p.answered)
         p.stop()

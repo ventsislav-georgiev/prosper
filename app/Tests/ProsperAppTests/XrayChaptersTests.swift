@@ -96,7 +96,7 @@ final class XrayChaptersTests: XCTestCase {
         await open(p, run)
         XCTAssertEqual(p.shownPrompts.map(\.title), ["Continue the api work", "Fix the login test"], "#1815: hidden by default")
         p.hidePeer = false
-        XCTAssertEqual(p.tabs, [.prompts, .tasks, .memory])
+        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
         XCTAssertEqual(p.chapters.map(\.from), [.own, .auto, .peer, .auto, .auto, .own])
         XCTAssertEqual(p.shownPrompts.map(\.title), ["Continue the api work", "Please rerun the api suite", "Fix the login test"],
                        "newest first, the 3 automatic rows hidden")
@@ -227,7 +227,7 @@ final class XrayChaptersTests: XCTestCase {
             let p = try XCTUnwrap(XrayPanels.shared.open[pane])
             await p.reading?.value
             XCTAssertEqual(run.chapterReads, 1, "the chapters read ran")
-            XCTAssertEqual(p.tabs, [.prompts, .tasks, .memory])
+            XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
             XCTAssertTrue(win.toggleXray(), "closes")
         }
     }
@@ -246,7 +246,7 @@ final class XrayChaptersTests: XCTestCase {
 
             let c2 = Clock(), r2 = Run(), q = panel(remote, c2)
             await open(q, r2)
-            XCTAssertEqual(q.tabs, [.prompts, .tasks, .memory])
+            XCTAssertEqual(q.tabs, [.tasks, .memory, .prompts])
             r2.chapters = (code, Data())
             await tick(q, c2, at: 15)
             XCTAssertTrue(q.dchChapters == nil, "exit \(code) on a poll: the tabs go")
@@ -263,7 +263,7 @@ final class XrayChaptersTests: XCTestCase {
             run.chapters = (code, Data())
             await tick(p, clock, at: 15)
             XCTAssertEqual(p.chapters.count, 6, "exit \(code): the rows are kept")
-            XCTAssertEqual(p.tabs, [.prompts, .tasks, .memory])
+            XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
             XCTAssertTrue(p.memoryFooter.contains(Self.label), "exit \(code): \(p.memoryFooter)")
         }
     }
@@ -317,7 +317,7 @@ final class XrayChaptersTests: XCTestCase {
         XCTAssertTrue(win.toggleXray(on: tab))
         let p = try XCTUnwrap(XrayPanels.shared.open[pane])
         await p.reading?.value
-        XCTAssertEqual(p.tabs, [.prompts, .tasks, .memory])
+        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts])
         XCTAssertTrue(win.toggleXray(), "closes")
         XCTAssertTrue(XrayPanels.shared.open[pane] == nil)
         return p
@@ -327,7 +327,7 @@ final class XrayChaptersTests: XCTestCase {
     func testTheFirstDefaultOpenShowsPrompts() async throws {
         try await lastTabWindow { win in
             let p = try await openLast(win, nil)
-            XCTAssertEqual(p.tab, .prompts)
+            XCTAssertEqual(p.tab, .tasks, "#2145: Tasks is the first tab")
         }
     }
 
@@ -364,11 +364,11 @@ final class XrayChaptersTests: XCTestCase {
         try await lastTabWindow { win in
             Preferences.xrayLastTab = .search
             let gone = try await openLast(win, nil)
-            XCTAssertEqual(gone.tab, .prompts)
+            XCTAssertEqual(gone.tab, .tasks, "#2145: the first tab")
             Preferences.defaults.set("Bogus", forKey: Self.lastTabKey)
-            XCTAssertEqual(Preferences.xrayLastTab, .prompts)
+            XCTAssertEqual(Preferences.xrayLastTab, .tasks)
             let unknown = try await openLast(win, nil)
-            XCTAssertEqual(unknown.tab, .prompts)
+            XCTAssertEqual(unknown.tab, .tasks)
         }
     }
 

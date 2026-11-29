@@ -710,7 +710,10 @@ final class AgentsNSWindow: NSWindow {
         guard let target else { return true }
         panels.remembered[target] = true   // #2055
         for other in model.layout.order where other != pane { panels.close(other) }   // #1476: one drawer per window
-        let p = XrayPanelModel(target: target, tab: tab ?? Preferences.xrayLastTab)
+        // #2145: Questions or Schedules asked for by name: the top on Tasks, the bottom pane at that tab
+        let route = (tab ?? Preferences.xrayLastTab).route
+        if let b = route.bottom { XrayBottomPane.shared.show(b) }
+        let p = XrayPanelModel(target: target, tab: route.top)
         p.close = { panels.remembered[target] = false; panels.close(pane) }   // #2055: the panel's own close is the person's too
         p.fallback = fallback
         p.isCurrent = { [weak model, weak p] in
@@ -751,8 +754,9 @@ final class AgentsNSWindow: NSWindow {
 
     /// #2066: a header count group (agents, shells, open PRs): that pane takes the focus, its drawer opens for the session it
     /// shows through toggleXray (or stays open: no toggle), and the bottom pane shows `tab`, unfolded. Below the gate or
-    /// with no session: nothing (the header draws no button then).
-    // shortcut: not wired to the header until #2051-#2053 fill the tabs (QA R2066a F1)
+    /// with no session: nothing (the header draws no button then). #2145: the header's open questions group (#2138) calls
+    /// it with .questions.
+    // shortcut: agents, shells and PRs not wired to the header until #2051-#2053 fill the tabs (QA R2066a F1)
     @MainActor static func xrayCountClicked(_ tab: XrayBottomTab, pane: UUID, in win: AgentsNSWindow?) {
         guard let win, let m = win.model else { return }
         if pane != m.layout.focused { m.focusPane(pane) }
@@ -760,18 +764,6 @@ final class AgentsNSWindow: NSWindow {
         if XrayPanels.shared.open[pane]?.target != target { win.toggleXray() }
         guard XrayPanels.shared.open[pane]?.target == target else { return }
         XrayBottomPane.shared.show(tab)
-    }
-
-    /// #2138: the header's open questions group: that pane takes the focus and its drawer shows the session's Questions tab
-    /// (opened at it, or an open one switched to it; never toggled shut). Below the gate or with no session: nothing.
-    @MainActor static func xrayQuestionsClicked(pane: UUID, in win: AgentsNSWindow?) {
-        guard let win, let m = win.model else { return }
-        if pane != m.layout.focused { m.focusPane(pane) }
-        guard m.newSession == nil, let target = XrayTarget.of(m.selectedRow) else { return }
-        if let open = XrayPanels.shared.open[pane], open.target == target {
-            open.tab = .questions
-            open.quiet.reset()   // as select(_:) does; a jump, so Preferences.xrayLastTab stays the person's pick
-        } else { win.toggleXray(on: .questions) }
     }
 
     /// #1476 (operator: "One for the window"): focus moved from `old` while its drawer was open: the drawer follows to the
@@ -2846,8 +2838,8 @@ struct AgentCountGroups: View {
     /// #2066: the pane header's: a click on the agents, shells or open PRs group (a button) opens the drawer at that tab;
     /// nil (the sidebar rows, or the X-ray gate closed): no group is clickable.
     var show: (@MainActor (XrayBottomTab) -> Void)? = nil
-    /// #2138: the pane header's: a click on the open questions group (a "Show questions" button) opens the drawer at the
-    /// top Questions tab (XrayTab.questions); nil (the sidebar rows, the island, the X-ray gate closed): a plain count.
+    /// #2138: the pane header's: a click on the open questions group (a "Show questions" button) opens the drawer with the
+    /// bottom pane at Questions (#2145); nil (the sidebar rows, the island, the X-ray gate closed): a plain count.
     var questions: (@MainActor () -> Void)? = nil
 
     /// #1739, #1776: the ink of a group's glyph and number (nil: the caller's), chosen against the surface the row draws on.
@@ -4678,6 +4670,14 @@ struct AgentSessionHeader: View {
         return p[p.index(p.startIndex, offsetBy: h.count)] == UInt8(ascii: "/") ? "~" + String(decoding: p.dropFirst(h.count), as: UTF8.self) : path
     }
 
+    /// #2138, #2145: the open questions group's click: that pane's drawer, the bottom pane at Questions; nil (no pane, or
+    /// X-ray cannot read the row's session): a plain count. `window` (rows put theirs; nil: the pane's).
+    @MainActor static func questionsClick(_ row: AgentSidebar.Row, pane: UUID?,
+                                          window: (@MainActor (UUID) -> AgentsNSWindow?)? = nil) -> (@MainActor () -> Void)? {
+        guard let pane, AgentXrayButton.offReason(XrayTarget.of(row)) == nil else { return nil }
+        return { AgentsNSWindow.xrayCountClicked(.questions, pane: pane, in: window?(pane) ?? AgentsNSWindow.window(of: pane)) }
+    }
+
     /// #1103: the header's padding above and below its one line. The content view starts under the titlebar
     /// (no .fullSizeContentView, SettingsWindow.applyWindowOpacity), so nothing up there needs clearing.
     static var padTop: CGFloat { sz(10) }
@@ -4716,11 +4716,8 @@ struct AgentSessionHeader: View {
                         HStack(spacing: sz(6)) {
                             Text("\u{00B7}").accessibilityHidden(true)   // after the chip
                             // #1239: under the Rename field.
-                            // #2138: the open questions group opens Questions while X-ray can read this pane's session.
-                            AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, questions: xrayPane.flatMap { p in
-                                AgentXrayButton.offReason(XrayTarget.of(row)) == nil
-                                    ? { AgentsNSWindow.xrayQuestionsClicked(pane: p, in: AgentsNSWindow.window(of: p)) } : nil
-                            })
+                            // #2138: the open questions group opens Questions (#2145: the bottom pane's) while X-ray can read this pane's session.
+                            AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, questions: Self.questionsClick(row, pane: xrayPane))
                                 .modifier(AgentHeaderRenameHidden(renaming: renaming))
                             if let ago {
                                 if !row.counts.isEmpty { Text("·").accessibilityHidden(true) }   // a count never runs into "4m ago"

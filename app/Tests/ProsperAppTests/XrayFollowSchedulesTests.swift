@@ -93,7 +93,7 @@ final class XrayFollowSchedulesTests: XCTestCase {
                  + Self.schedules([Self.cron("c1"), Self.cron("c2", next: 1200), Self.wakeup()]))
             XCTAssertEqual(p.schedules?.schedules.map(\.id), ["c1", "c2", "wakeup"])
             XCTAssertEqual(p.count(.schedules), 3)
-            XCTAssertTrue(p.tabs.contains(.schedules))
+            XCTAssertTrue(p.has(.schedules))
             let applies = p.follow?.applies ?? -1
             fake.send(1, Self.cron("c1"))
             XCTAssertEqual(p.follow?.applies, applies, "the held row's bytes again: no build")
@@ -169,7 +169,7 @@ final class XrayFollowSchedulesTests: XCTestCase {
             let clock = XrayFollowTests.Clock()
             let p = await panel(panels, clock: clock)
             send(fake, [XrayFollowTests.snapshot()] + Self.schedules([Self.wakeup(next: 90)]))
-            p.tab = .schedules
+            p.below = { .schedules }   // #2145: Schedules shows in the bottom pane
             let r0 = p.schedulesRedraws
             for _ in 0..<3 { p.tick() }
             XCTAssertEqual(p.schedulesRedraws, r0 + 1, "one redraw for one second")
@@ -222,10 +222,10 @@ final class XrayFollowSchedulesTests: XCTestCase {
             let p = await panel(panels)
             send(fake, [XrayFollowTests.snapshot()] + T.blocks(tasks: ["1"], memories: ["m1"]))
             XCTAssertEqual(p.dchChapters?.count, 6)
-            XCTAssertFalse(p.tabs.contains(.schedules))
+            XCTAssertFalse(p.has(.schedules))
             XCTAssertTrue(p.tabs.contains(.prompts) && p.tabs.contains(.tasks))
             send(fake, [Self.header(source: "none"), Self.done])
-            XCTAssertFalse(p.tabs.contains(.schedules), "a shell has no Schedules tab")
+            XCTAssertFalse(p.has(.schedules), "a shell has no Schedules tab")
             fake.send(1, XrayFollowTests.chapter7)
             XCTAssertEqual(p.dchChapters?.count, 7)
             p.stop()
@@ -244,7 +244,7 @@ final class XrayFollowSchedulesTests: XCTestCase {
             send(fake, [XrayFollowTests.snapshot()] + T.blocks(tasks: ["1"], memories: ["m1"]), to: 2)
             XCTAssertEqual(p.dchChapters?.count, 6)
             XCTAssertEqual(p.schedulesNote, "needs dch 1.188.0")
-            XCTAssertTrue(p.tabs.contains(.schedules) && p.tabs.contains(.prompts))
+            XCTAssertTrue(p.has(.schedules) && p.tabs.contains(.prompts))
             XCTAssertEqual(p.count(.schedules), 0)
             fake.end(2, 2)
             XCTAssertEqual(fake.args.count, 2, "once: a second exit 2 after a snapshot starts nothing")
@@ -259,7 +259,7 @@ final class XrayFollowSchedulesTests: XCTestCase {
             let clock = XrayFollowTests.Clock()
             let p = await panel(panels, clock: clock)
             send(fake, [XrayFollowTests.snapshot()] + Self.schedules([Self.cron("c1", next: -30)]))
-            p.tab = .schedules
+            p.below = { .schedules }   // #2145: Schedules shows in the bottom pane
             p.tick()
             let r0 = p.schedulesRedraws
             for s in 1...5 { clock.t = Self.base + TimeInterval(s); p.tick() }
@@ -275,11 +275,11 @@ final class XrayFollowSchedulesTests: XCTestCase {
             let p = await panel(panels)
             send(fake, [XrayFollowTests.snapshot()] + Self.schedules([]))
             XCTAssertTrue(p.schedules == nil)
-            XCTAssertFalse(p.tabs.contains(.schedules))
+            XCTAssertFalse(p.has(.schedules))
             send(fake, Self.schedules([Self.cron("c1")]))
-            XCTAssertTrue(p.tabs.contains(.schedules))
+            XCTAssertTrue(p.has(.schedules))
             fake.send(1, #"{"schedule":{"id":"c1","gone":true}}"#)
-            XCTAssertFalse(p.tabs.contains(.schedules), "the last row gone: the tab goes")
+            XCTAssertFalse(p.has(.schedules), "the last row gone: the tab goes")
             p.stop()
         }
     }
@@ -296,7 +296,7 @@ final class XrayFollowSchedulesTests: XCTestCase {
             send(fake, [Self.shellSnapshot] + T.blocks(tasks: ["1"], memories: ["m1"]), to: 2)
             XCTAssertEqual(p.dchChapters?.count, 6)
             XCTAssertTrue(p.schedulesNote == nil)
-            XCTAssertFalse(p.tabs.contains(.schedules))
+            XCTAssertFalse(p.has(.schedules))
             p.stop()
         }
     }
@@ -309,7 +309,7 @@ final class XrayFollowSchedulesTests: XCTestCase {
             send(fake, [XrayFollowTests.snapshot(XrayChaptersTests.json.replacingOccurrences(of: #""corpus":"claude""#, with: #""corpus":"codex""#))]
                  + T.blocks(tasks: ["1"], memories: ["m1"]), to: 2)
             XCTAssertEqual(p.schedulesNote, "needs dch 1.188.0")
-            XCTAssertTrue(p.tabs.contains(.schedules))
+            XCTAssertTrue(p.has(.schedules))
             p.stop()
         }
     }

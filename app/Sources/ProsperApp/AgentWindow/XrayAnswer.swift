@@ -182,7 +182,7 @@ extension XrayPanelModel {
         return "Ruled; \(who) not told (\(why)): it reads the ledger on its next heartbeat"
     }
 
-    /// The re-read after an answer, at once; it moves lastRead, so it stands in for the next 30 s poll (design 3 Cost).
+    /// The re-read after an answer, at once; it moves lastQuestions (#2145: the Questions poll's own clock), so it stands in for the next 30 s poll (design 3 Cost).
     func rereadQuestions() {
         guard !stopped, questions != nil, let dch, let run else { return }
         cancel()

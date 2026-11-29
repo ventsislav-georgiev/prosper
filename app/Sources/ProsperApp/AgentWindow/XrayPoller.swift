@@ -14,6 +14,8 @@ import AppKit
 // answer backs off: any other status (a repeated unreachable) keeps the base spacing, so a host that is back shows at once.
 // #1974: the Questions tab reads `--questions` every 30 s (Memory's cadence) while it is shown and live; a follow never
 // carries questions (dch refuses `--follow --questions`), so this poll runs beside one too.
+// #2145: Questions and Schedules show in the bottom pane (`below`), beside a top tab: the Questions poll keeps its own
+// 30 s clock (lastQuestions) and goes first when due; the top tab's polls keep theirs (lastRead).
 
 /// #1636: per poll form ("t" Tasks, "m" Memory, "r" Refs, "c" chapters, #1974 "q" Questions): the last answer (status, hash, byte count) and how many identical ones followed.
 struct XrayQuiet {
@@ -35,11 +37,13 @@ extension XrayPanelModel {
     /// Design 3.4 / 3.5: Tasks (#1389: and dch's chapters) 5 s for a local session, 15 s for a remote one; Memory 30 s
     /// (#1381, design 2.2).
     var interval: TimeInterval {
-        quiet.spacing(quietKey, base: loaded && (tab == .memory || tab == .refs || tab == .questions) ? 30 : target.dir == nil ? 15 : 5)
+        quiet.spacing(quietKey, base: loaded && (tab == .memory || tab == .refs) ? 30 : target.dir == nil ? 15 : 5)
     }
     var quietKey: String {
-        loaded && tab == .memory ? "m" : loaded && tab == .refs ? "r" : loaded && tab == .questions ? "q" : tab == .prompts ? "c" : "t"
+        loaded && tab == .memory ? "m" : loaded && tab == .refs ? "r" : tab == .prompts ? "c" : "t"
     }
+    /// #1974, #2145: the Questions poll's spacing (30 s, its quiet backoff), on its own clock.
+    var questionsInterval: TimeInterval { quiet.spacing("q", base: 30) }
 
     /// One tick (the product's ticker fires each second; rows call it with an injected clock).
     func tick() {
@@ -54,8 +58,9 @@ extension XrayPanelModel {
         let s = paneState()
         if !s.visible { quiet.reset() }   // #1636: shown again: the base spacing
         if let u = answerLineUntil, now() >= u { (answerLine, answerLineUntil) = (nil, nil) }   // #2024: the 6 s line, on this ticker
-        if s.visible, tab == .tasks || tab == .questions || tab == .memory { agesTick() }   // #1972 (QA f2): ages move on a quiet ledger
-        if s.visible, tab == .schedules { schedulesTick() }   // #2014: the countdowns, on this ticker (no timer of their own)
+        let below = self.below()   // #2145: the bottom pane's Questions or Schedules
+        if s.visible, tab == .tasks || below == .questions || tab == .memory { agesTick() }   // #1972 (QA f2): ages move on a quiet ledger
+        if s.visible, below == .schedules { schedulesTick() }   // #2014: the countdowns, on this ticker (no timer of their own)
         guard s.visible, reading == nil, let dch, let run else { return }
         // ended: the open read was its one read; a Memory tab gone (a failed read) is not polled again
         // #1389: Prompts polls dch only on a dch-chapters pane whose read answered (a Transcript pane never)
@@ -63,14 +68,17 @@ extension XrayPanelModel {
         let prose = tab == .prompts && dchChapters != nil && fromDch() && follow == nil
         let refsShown = tab == .refs && refs != nil && follow == nil   // #1415: only while Refs is the shown tab (gate A keeps it nil)
         let streamed = follow?.carriesTasks == true   // #1475 c: the follow carries Tasks and Memory: no poll beside it
-        let asked = tab == .questions && questions != nil   // #1974: never carried by the follow; gone (a refusal): not polled
+        let asked = below == .questions && questions != nil   // #1974: never carried by the follow; gone (a refusal): not polled
         // #1976: an open drawn early (kept rows, its tab answered) whose reads a cancel left out still reads them all
         guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil) || asked || prose || refsShown) else { return }
+        // #2145: the bottom pane's Questions, on its own clock, before the top tab's read
+        if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }
+        guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil) || prose || refsShown) else { return }
         guard now().timeIntervalSince(lastRead) >= interval else { return }
         // design 3.9: no Tasks retry until the dch path's mtime moves
         if failed, tab == .tasks, mtime(dch) == failedMtime { return }
         if tab == .tasks, tasksRefused { return }
-        if !answered { readBoth() } else if !loaded {} else if tab == .memory { readMemory() } else if asked { readQuestions(dch, run) } else if prose || refsShown { readChapters(dch, run) }
+        if !answered { readBoth() } else if !loaded {} else if tab == .memory { readMemory() } else if prose || refsShown { readChapters(dch, run) }
         else { readTasks(dch, run) }
     }
 
@@ -87,9 +95,9 @@ extension XrayPanelModel {
         }
     }
 
-    /// #1974: one `--questions` read (the 30 s poll while the Questions tab shows).
+    /// #1974: one `--questions` read (the 30 s poll while the Questions tab shows). #2145: on its own clock.
     func readQuestions(_ dch: String, _ run: @escaping XrayPanels.Run) {
-        lastRead = now()
+        lastQuestions = now()
         let env = target.env, a = target.args("questions")
         reading = Task { [weak self] in
             let r = await run(dch, a, env), p = await XrayPanelModel.parsed(.questions, r)   // #2091: off main
