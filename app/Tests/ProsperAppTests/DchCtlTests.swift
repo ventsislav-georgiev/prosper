@@ -276,6 +276,35 @@ final class DchCtlTests: XCTestCase {
         XCTAssertEqual(DchCtl.secret(["--ls-json"]).argv, ["--ls-json"])
     }
 
+    /// #2177: every argv prosper-ios (ae885ed) sends on the ctl op (0x30, ctl and ctlStream), written out as the phone builds
+    /// it, passes the allowlist. The phone sends no create flag (only {"argv"}); this Mac's createAllowed is true, and no
+    /// form is --spawn or --revive, so both settings pass. --xray forms against a dch that has every gated flag.
+    func testEveryPhoneArgvShapePassesTheAllowlist() {
+        let dch = [1, 225, 0]
+        let forms: [[String]] = [
+            ["--ls-json"],   // XrayLists.swift:282 (Agents, Shells)
+            ["--xray", "api", "--prompts", "--json", "--limit", "500"],   // XrayLists.swift:131 (+:130)
+            ["--xray", "api", "--refs", "--json", "--limit", "500"],   // XrayLists.swift:132 (+:130)
+            ["--xray", "api", "--json"],   // XrayLists.swift:135 (corpus fallback)
+            ["--xray", "api", "--tasks", "--json"],   // XrayLists.swift:143 (kind :72)
+            ["--xray", "api", "--questions", "--json"],   // XrayLists.swift:143 (kind :73)
+            ["--xray", "api", "--memory", "--json"],   // XrayLists.swift:143 (kind :74)
+            ["--xray", "api", "--schedules", "--json"],   // XrayLists.swift:143 (kind :75)
+            ["--xray", "api", "--json", "--follow", "--tasks", "--memory", "--schedules"],   // XrayLists.swift:255 (ctlStream)
+            ["--xray", "api", "--answer", "q-1", "yes, ship it\n\tthanks", "--json"],   // XrayLists.swift:410 (sent :381)
+            ["--xray", "api", "--chapter", "c:12", "--json"],   // XrayCorpus.swift:25
+            ["--xray", "api", "--ref", "DchCtl.refusal", "--json"],   // XrayCorpus.swift:28
+            ["--xray", "api", "--search", "allowlist", "--json"],   // XrayCorpus.swift:31
+        ]
+        XCTAssertEqual(forms.count, 13)
+        for argv in forms {
+            for create in [true, false] {
+                let why = DchCtl.refusal(argv, create: create, xrayDch: argv.first == "--xray" ? dch : nil)
+                XCTAssertTrue(why == nil, "\(argv) create \(create): \(why ?? "")")
+            }
+        }
+    }
+
     func testSpawnAndReviveNeedCreate() {
         for argv in [["--spawn", "alpha"], ["--spawn", "alpha", "--", "/bin/sh"], ["--revive", "alpha", "--json"]] {
             XCTAssertEqual(DchCtl.refusal(argv, create: false), DchCtl.createOff, "\(argv)")
