@@ -160,7 +160,7 @@
    "old": "            rename = focused ? m.renameEdit.map(ObjectIdentifier.init) : nil",
    "new": "            rename = nil",
    "expect": "killed",
-   "note": "testEveryDrawnPaneValueStillRedrawsItsPane (the rename field never reaches the focused pane) and testEveryPaneViewInputBreaksEquality"
+   "note": "testEveryPaneViewInputBreaksEquality (a second edit on the open rename field: the inputs differ only in rename) and testEveryDrawnPaneValueStillRedrawsItsPane (that second edit redraws the focused pane). The first edit alone is not enough: it also drops the pane's Swap Session item (menu), which survived round 2"
   },
   {
    "name": "pane-unfocused-ignores-keypanes",
@@ -173,10 +173,10 @@
   {
    "name": "pane-column-ignores-state",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "            xray = XrayTarget.of(row)\n            notice =",
-   "new": "            xray = XrayTarget.of(row)\n            self.shown = .remote(row, AgentSidebar.Remote(host: \"\", name: \"\", alias: \"\", stale: false, cwd: nil))\n            notice =",
+   "old": "        case remote(AgentSidebar.Row, AgentSidebar.Remote)\n    }\n",
+   "new": "        case remote(AgentSidebar.Row, AgentSidebar.Remote)\n        nonisolated static func == (l: Self, r: Self) -> Bool {   // mutant: which session, never its drawn row or state\n            switch (l, r) {\n            case let (.local(a, s, e), .local(b, t, f)): return a.id == b.id && s.key == t.key && e == f\n            case let (.remote(a, x), .remote(b, y)): return a.id == b.id && x == y\n            default: return false\n            }\n        }\n    }\n",
    "expect": "killed",
-   "note": "testEveryDrawnPaneValueStillRedrawsItsPane and testEveryPaneViewInputBreaksEquality (the session's state no longer breaks equality: shown is pinned)"
+   "note": "Replaces round 2's equivalent mutant (self.shown = .remote(row, ...) still carried the row and its state). Shown compares by row id and session key only, so a state change no longer breaks the column's Inputs: testEveryPaneViewInputBreaksEquality (the session's state breaks its pane). The redraw row's state line still passes under it (sb2125c): the unfocused pane is redrawn for a state change by another path"
   },
   {
    "name": "pane-unfocused-observes-interaction",
