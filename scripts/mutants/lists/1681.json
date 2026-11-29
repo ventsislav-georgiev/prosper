@@ -12,22 +12,22 @@
   {
    "name": "sidebar-ignores-shells-switch",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "shells: details.shells ? s.shells : [], session: s,",
-   "new": "shells: s.shells, session: s,",
+   "old": "shells: details.shells ? s.shells : [], questions:",
+   "new": "shells: s.shells, questions:",
    "expect": "killed"
   },
   {
    "name": "shells-count-after-merged",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "[(Count.agents, agents), (Count.shells, shells.count), (Count.merged, merged)]",
-   "new": "[(Count.agents, agents), (Count.merged, merged), (Count.shells, shells.count)]",
+   "old": "[(Count.agents, agents), (Count.shells, shells.count), (Count.questions, questions), (Count.merged, merged)]",
+   "new": "[(Count.agents, agents), (Count.merged, merged), (Count.shells, shells.count), (Count.questions, questions)]",
    "expect": "killed"
   },
   {
    "name": "answering-drops-shells",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "shells: s.shells)   // #1583",
-   "new": "shells: [])   // #1583",
+   "old": "shells: s.shells,   // #1583: the card keeps its shells chip",
+   "new": "shells: [],   // #1583: the card keeps its shells chip",
    "expect": "killed"
   },
   {
