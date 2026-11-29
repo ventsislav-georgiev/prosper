@@ -72,12 +72,25 @@ final class PtyChildTests: XCTestCase {
         XCTAssertEqual(try pwd(cwd: missing), "/", "reader ended: \(readerEnd)")
     }
 
+    /// #1804: a child that prints and exits before the reader's first read keeps its output. Without the parent's own
+    /// slave fd, Darwin flushes it ~0.6 s after the child's exit and the reader gets EOF after 0 bytes (CI, loaded).
+    func testOutputSurvivesAReaderThatStartsLate() throws {
+        let out = Output()
+        let exited = expectation(description: "pwd exited")
+        let child = try PtyChild(exe: "/bin/pwd", args: [], env: ["PATH": "/usr/bin:/bin"], cols: 80, rows: 24,
+                                 cwd: "/", onOutput: { out.append($0) }, onExit: { _ in exited.fulfill() })
+        Thread.sleep(forTimeInterval: 0.9)   // pwd printed and is exiting; the old code lost its line here every time
+        child.run()
+        wait(for: [exited], timeout: 15)
+        XCTAssertEqual(out.text.trimmingCharacters(in: .whitespacesAndNewlines), "/", "reader ended: \(child.endReason)")
+    }
+
     /// #522, a scan by necessity: a Swift String bridged to a C string in the forked
     /// child behaves the same when it happens not to deadlock, so no run can catch it.
     /// The child block's code (comments stripped) holds no string literal, and every
     /// identifier in it is on an allowlist: pre-fork C strings and async-signal-safe
     /// calls. Any other name (cwd, exe, print, String) fails, named with its line;
-    /// and the source before forkpty( must still declare dir, root, argv and envp via strdup.
+    /// and the source before ptyFork( must still declare dir, root, argv and envp via strdup.
     func testForkedChildBridgesNoSwiftString() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -87,7 +100,7 @@ final class PtyChildTests: XCTestCase {
         let code = source[start.upperBound..<end.lowerBound].split(separator: "\n")
             .map { $0.components(separatedBy: "//")[0] }
         XCTAssertTrue(code.contains { $0.contains("execve(") }, "child block not found")
-        let fork = try XCTUnwrap(source.range(of: "forkpty("), "forkpty( not found")
+        let fork = try XCTUnwrap(source.range(of: "ptyFork()\n"), "ptyFork() call not found")
         let prefork = source[..<fork.lowerBound]
         for (name, decl) in [("dir", #"let dir = strdup\(cwd\)"#), ("root", #"let root = strdup\("/"\)"#),
                              ("argv", #"let argv = [^\n]*\.map \{ strdup\("#),
@@ -97,6 +110,7 @@ final class PtyChildTests: XCTestCase {
         }
         let allowed: Set = ["none", "sigset_t", "sigemptyset", "sigprocmask", "SIG_SETMASK",
                             "dir", "chdir", "root", "argv", "envp", "execve",
+                            "close", "amaster", "login_tty", "aslave",
                             "if", "let", "var", "nil", "_"]
         for line in code {
             XCTAssertFalse(line.contains("\""), "string literal in the forked child: \(line)")

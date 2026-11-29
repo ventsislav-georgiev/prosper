@@ -101,6 +101,7 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: every drawer tab stays in place and keeps your choice; a tab still loading says so, an
   empty one says "No …", and one whose read failed says unavailable, instead of tabs appearing and
   disappearing as updates arrive. (#2182)
+- Remote Terminal: a command that exits at once no longer loses its output.
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
