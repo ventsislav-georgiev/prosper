@@ -76,8 +76,8 @@ final class AgentPanePerfTests: XCTestCase {
 
     /// `op`'s run i, timed with the view's update; `before`/`after` untimed (setup and undo of the op).
     @discardableResult
-    func measure(_ name: String, _ v: NSView, before: (Int) -> Void = { _ in }, after: (Int) -> Void = { _ in },
-                 _ op: (Int) -> Void) -> Samples {
+    func measure(_ name: String, _ v: NSView, model: AgentWindowModel? = nil, before: (Int) -> Void = { _ in },
+                 after: (Int) -> Void = { _ in }, _ op: (Int) -> Void) -> Samples {
         var s = Samples()
         for i in 0..<(Self.warm + Self.runs) {
             before(i)
@@ -102,11 +102,21 @@ final class AgentPanePerfTests: XCTestCase {
               + " | p95 split: action \(f(p(s.model, 0.95))) layout \(f(p(s.layout, 0.95))) display \(f(p(s.display, 0.95))) tail \(f(p(s.tail, 0.95)))")
         XCTAssertLessThan(p(s.total, 0.95), Self.grossGuard, "\(name): a gross regression (p95 over \(Self.grossGuard) ms)")
         // Hotspot split (untimed): the sidebar rows' body evaluations per run (AgentSidebarRowView.bodyProbe).
-        var bodies = 0
+        // #2124: and the pane tree's (area root, pane columns), the X-ray drawer's and dock's, and the model's paneArea
+        // changes and the follow() runs they cost (`model` given)
+        var bodies = 0, area = 0, columns = 0
         AgentSidebarRowView.bodyProbe = { _ in bodies += 1 }
-        defer { AgentSidebarRowView.bodyProbe = nil }
+        AgentPaneArea.areaProbe = { area += 1 }
+        AgentPaneArea.bodyProbe = { _ in columns += 1 }
+        XrayPaneProbe.bodies = [:]
+        defer { AgentSidebarRowView.bodyProbe = nil; AgentPaneArea.areaProbe = nil; AgentPaneArea.bodyProbe = nil; XrayPaneProbe.bodies = nil }
+        let changes = model?.paneAreaChanges ?? 0, follows = model?.paneAreaFollows ?? 0
         for i in 0..<10 { before(i); settle(v); op(i); v.layoutSubtreeIfNeeded(); settle(v); after(i) }
+        let xray = { (k: String) in Double((XrayPaneProbe.bodies ?? [:]).filter { $0.key.hasPrefix(k + " ") }.values.reduce(0, +)) / 10 }
         print("PERF-COUNT \(name): sidebar row bodies per run \(Double(bodies) / 10)")
+        print("PERF-COUNT \(name): per run (before, op, after): area bodies \(Double(area) / 10) pane columns \(Double(columns) / 10)"
+              + " xray drawer \(xray("drawer")) dock \(xray("dock")) button \(xray("button"))"
+              + (model.map { " paneArea changes \(Double($0.paneAreaChanges - changes) / 10) follows \(Double($0.paneAreaFollows - follows) / 10)" } ?? ""))
         return s
     }
 
@@ -197,7 +207,7 @@ final class AgentPanePerfTests: XCTestCase {
             XCTAssertEqual(m.layout.panes.count, 3, "a shown session focuses its pane, no park")
             XCTAssertTrue(win.toggleXray())
             settle(v)
-            measure("xray.follow focus pane (3 panes, drawer open)", v) { i in m.select(shown[(i + 1) % 3]) }
+            measure("xray.follow focus pane (3 panes, drawer open)", v, model: m) { i in m.select(shown[(i + 1) % 3]) }
             XCTAssertTrue(XrayPanels.shared.open[m.layout.focused] != nil, "the drawer followed the focus")
             measure("agents.switch click unshown session (3 panes, drawer open)", v) { i in m.select(ids(m)[3 + i % 9]) }
         }
@@ -228,10 +238,10 @@ final class AgentPanePerfTests: XCTestCase {
     func testDrawerOpenAndClose() throws {
         for panes in [1, 3] {
             try rig(panes: panes) { m, win, v in
-                measure("xray.open (\(panes) pane, placeholder)", v, after: { _ in win.toggleXray(); self.settle(v) }) { _ in
+                measure("xray.open (\(panes) pane, placeholder)", v, model: m, after: { _ in win.toggleXray(); self.settle(v) }) { _ in
                     XCTAssertTrue(win.toggleXray())
                 }
-                measure("xray.close (\(panes) pane)", v, before: { _ in win.toggleXray(); self.settle(v) }) { _ in
+                measure("xray.close (\(panes) pane)", v, model: m, before: { _ in win.toggleXray(); self.settle(v) }) { _ in
                     XCTAssertTrue(win.toggleXray())
                 }
                 XCTAssertTrue(XrayPanels.shared.open.isEmpty)
@@ -241,7 +251,7 @@ final class AgentPanePerfTests: XCTestCase {
                 XrayPanels.shared.open[m.layout.focused]?.apply(tasks: Self.tasks, memory: Self.memory, chapters: Self.chapters)
                 win.toggleXray()   // closed: its rows are kept for the next open
                 settle(v)
-                measure("xray.open (3 panes, kept rows: 60 tasks, 300 prompts)", v, after: { _ in win.toggleXray(); self.settle(v) }) { _ in
+                measure("xray.open (3 panes, kept rows: 60 tasks, 300 prompts)", v, model: m, after: { _ in win.toggleXray(); self.settle(v) }) { _ in
                     XCTAssertTrue(win.toggleXray())
                 }
             }
