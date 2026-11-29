@@ -1449,6 +1449,9 @@ struct XrayBottomView: View {
     @ObservedObject var bottom = XrayBottomPane.shared
     /// #2145: the drawer's panel, whose Questions and Schedules draw here (nil: their tabs say there is none).
     var panel: XrayPanelModel?
+    /// #2146: the drawer's session and the island store Agents, Shells and PRs read it from (nil: those tabs say unknown).
+    var target: XrayTarget? = nil
+    var store: AgentIslandStore? = nil
     /// The drawer's height.
     let total: CGFloat
 
@@ -1460,9 +1463,8 @@ struct XrayBottomView: View {
                 Rectangle().fill(XrayInk.stroke).frame(height: 1)
                 Group {
                     switch bottom.tab {
-                    case .agents: XrayBottomAgents()
-                    case .shells: XrayBottomShells()
-                    case .prs: XrayBottomPRs()
+                    case .agents, .shells, .prs:
+                        if let store { XrayBottomSession(store: store, target: target, tab: bottom.tab) } else { XrayBottomLists.body(bottom.tab, nil, now: 0) }
                     case .questions, .schedules:
                         if let panel, let t = bottom.tab.xray { XrayPanelView(panel: panel, only: t) } else { XrayBottomEmpty(text: XrayPanelView.none(bottom.tab)) }
                     }
@@ -1570,21 +1572,175 @@ struct XrayBottomEmpty: View {
     }
 }
 
-/// #2066: the bottom tabs' bodies, each its own view (#2053 agents, #2052 shells, #2051 PRs replace them).
-struct XrayBottomAgents: View {
-    static let empty = "Subagents show in the session's header count for now."
-    var body: some View { XrayBottomEmpty(text: Self.empty) }
+/// #2146: the drawer session's Agents, Shells and PRs, read from the island store at each of its publishes (the list
+/// refresh: no poll or timer of their own; the ages move with it, as the sidebar rows' do). Each body is Equatable on its
+/// lines, so a publish that leaves them alone (another session, the activity, the alias) evaluates no list body.
+struct XrayBottomSession: View {
+    @ObservedObject var store: AgentIslandStore
+    let target: XrayTarget?
+    let tab: XrayBottomTab
+
+    var body: some View {
+        XrayBottomLists.body(tab, XrayBottomLists.session(store.sessions, target), now: Date().timeIntervalSince1970)
+    }
 }
 
-struct XrayBottomShells: View {
-    static let empty = "Background shells show in the session's header count for now."
-    var body: some View { XrayBottomEmpty(text: Self.empty) }
+enum XrayBottomLists {
+    /// Tests only: called with "agents", "shells" or "prs" on each list body evaluation (nil: nothing).
+    @MainActor static var bodyProbe: ((String) -> Void)?
+
+    /// The live local session `t` names; nil for none, a remote row (no dir) or a History record.
+    static func session(_ all: [AgentSession], _ t: XrayTarget?) -> AgentSession? {
+        guard let t, let dir = t.dir, !t.record else { return nil }
+        return all.first { $0.key.name == t.name && $0.key.dir == dir }
+    }
+
+    @MainActor @ViewBuilder static func body(_ tab: XrayBottomTab, _ s: AgentSession?, now: TimeInterval) -> some View {
+        switch tab {
+        case .agents: XrayBottomAgents(s, now: now).equatable()
+        case .shells: XrayBottomShells(s, now: now).equatable()
+        case .prs: XrayBottomPRs(s).equatable()
+        case .questions, .schedules: EmptyView()
+        }
+    }
+
+    /// "4m" since `started` (epoch seconds), the sidebar's coarse age; nil when unknown.
+    static func age(_ started: Int?, now: TimeInterval) -> String? {
+        started.map { AgentIsland.age(now - TimeInterval($0)) }
+    }
 }
 
-/// Also the line for a session with no repo.
-struct XrayBottomPRs: View {
-    static let empty = "Pull requests show in the session's sidebar row for now."
-    var body: some View { XrayBottomEmpty(text: Self.empty) }
+/// #2146: one bottom list row: the Tasks row's look (XrayTaskRowView), read only.
+struct XrayBottomLine: Equatable, Identifiable, Sendable {
+    let id: String
+    let title: String
+    var detail = ""
+    var label: String? = nil
+    var age: String? = nil
+}
+
+/// #2146: a bottom tab's rows (nil: `unknown`, []: `empty`, with the `footer` after it), then a quiet `footer`.
+struct XrayBottomList: View {
+    let symbol: String
+    let lines: [XrayBottomLine]?
+    let empty: String
+    let unknown: String
+    var footer: String? = nil
+
+    var body: some View {
+        if let lines, !lines.isEmpty {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines) { row($0) }
+                    if let footer { Text(verbatim: footer).foregroundStyle(XrayInk.textSecondary).frame(height: sz(XrayText.rowHeight)) }
+                }
+                .font(Neon.font(XrayText.row))
+                .padding(.horizontal, sz(10)).padding(.vertical, sz(XrayText.pad))
+            }
+        } else {
+            XrayBottomEmpty(text: lines == nil ? unknown : footer.map { "\(empty) · \($0)" } ?? empty)
+        }
+    }
+
+    func row(_ l: XrayBottomLine) -> some View {
+        HStack(spacing: sz(6)) {
+            Image(systemName: symbol).foregroundStyle(XrayInk.textSecondary).accessibilityHidden(true)
+            Text(verbatim: l.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+            if !l.detail.isEmpty { Text(verbatim: l.detail).foregroundStyle(XrayInk.textSecondary).lineLimit(1).truncationMode(.tail) }
+            Spacer(minLength: sz(4))
+            if let label = l.label { Text(verbatim: label).foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
+            if let age = l.age { Text(verbatim: age).monospacedDigit().foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
+        }
+        .frame(height: sz(XrayText.rowHeight))   // #1956's one row height
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// #2146: the session's live subagents (running and background, the rule its header count uses), newest first; the
+/// finished ones as a count.
+struct XrayBottomAgents: View, Equatable {
+    static let empty = "No running subagents"
+    static let unknown = "Subagents are not known here: a remote session, or a dch before 1.195."
+    let lines: [XrayBottomLine]?
+    let finished: Int
+
+    init(_ s: AgentSession?, now: TimeInterval) {
+        guard let all = s?.subagents else { (lines, finished) = (nil, 0); return }
+        let live = all.filter(\.live)
+        finished = all.count - live.count
+        // newest first; an unknown start last; ties keep dch's order
+        let order = live.enumerated().sorted { a, b in
+            let (x, y) = (a.element.started ?? -1, b.element.started ?? -1)
+            return x != y ? x > y : a.offset < b.offset
+        }
+        lines = order.map { i, a in
+            let shells = s?.shells.filter { $0.agent == .some(.some(a.id)) }.count ?? 0
+            let label = a.state == "background" ? "background" + (a.id.isEmpty || shells == 0 ? "" : " · \(AgentSidebar.Count.shells.words(shells))") : nil
+            return XrayBottomLine(id: "\(i) \(a.id)", title: OutsideText.shown(a.type.isEmpty ? "agent" : a.type, max: 60),
+                                  detail: OutsideText.shown(a.description, max: 160), label: label,
+                                  age: XrayBottomLists.age(a.started, now: now))
+        }
+    }
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished }
+
+    var body: some View {
+        let _ = XrayBottomLists.bodyProbe?("agents")
+        XrayBottomList(symbol: AgentSidebar.Count.agents.symbol, lines: lines, empty: Self.empty, unknown: Self.unknown,
+                       footer: finished > 0 ? "\(finished) finished" : nil)
+    }
+}
+
+/// #2146: the session's running shells (dch's `shells`), newest first as dch gives them.
+struct XrayBottomShells: View, Equatable {
+    static let empty = "No running shells"
+    static let unknown = "Shells are not known here: a remote or ended session."
+    let lines: [XrayBottomLine]?
+
+    init(_ s: AgentSession?, now: TimeInterval) {
+        lines = s.map { s in
+            s.shells.enumerated().map { i, sh in
+                XrayBottomLine(id: "\(i) \(sh.pid) \(sh.started)", title: (sh.monitor ? "Monitor: " : "") + OutsideText.shown(sh.command),
+                               detail: sh.description.map { OutsideText.shown($0) } ?? "", label: sh.background ? "background" : nil,
+                               age: XrayBottomLists.age(sh.started, now: now))
+            }
+        }
+    }
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines }
+
+    var body: some View {
+        let _ = XrayBottomLists.bodyProbe?("shells")
+        XrayBottomList(symbol: AgentSidebar.Count.shells.symbol, lines: lines, empty: Self.empty, unknown: Self.unknown)
+    }
+}
+
+/// #2146: the session's pull requests from its meta: each open one as repo#N, then the merged count (the meta keeps no
+/// merged links). Read only: the actions come with #2051.
+struct XrayBottomPRs: View, Equatable {
+    static let empty = "No pull requests"
+    static let noneOpen = "No open pull requests"
+    static let unknown = "Pull requests are not known here: a remote or ended session."
+    let lines: [XrayBottomLine]?
+    let merged: Int
+
+    init(_ s: AgentSession?) {
+        merged = max(0, s?.meta?.merged ?? 0)
+        lines = s.map { s in
+            (s.meta?.openPRs ?? []).enumerated().compactMap { i, pr in
+                pr.label.map { XrayBottomLine(id: "\(i) \($0)", title: OutsideText.shown($0, max: 120),
+                                              detail: OutsideText.shown(pr.title, max: 160), label: "open") }
+            }
+        }
+    }
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.merged == b.merged }
+
+    var body: some View {
+        let _ = XrayBottomLists.bodyProbe?("prs")
+        XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: Self.unknown,
+                       footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)
+    }
 }
 
 /// The drawer over `pane`, drawn only while its panel is open for the session the pane shows.
@@ -1610,7 +1766,7 @@ struct XrayDrawer: View {
                 XrayPanelView(panel: p)
                     // #2066: the content makes room for the settled pane; a drag's preview draws over it
                     .padding(.bottom, XrayBottomPane.height(bottom.settled, in: g.size.height))
-                    .overlay(alignment: .bottom) { XrayBottomView(panel: p, total: g.size.height) }
+                    .overlay(alignment: .bottom) { XrayBottomView(panel: p, target: target, store: AgentIslandController.shared.store, total: g.size.height) }
                     .modifier(XrayIslandScheme())   // #2041: off, the dark scheme for its native controls
                     .frame(width: XrayDrawerWidth.width(stored: width.points, offered: g.size.width))
                     .frame(maxHeight: .infinity)

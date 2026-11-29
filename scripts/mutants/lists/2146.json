@@ -1,0 +1,70 @@
+{
+ "entry": "2146",
+ "filter": "DchListParseTests|XrayBottomPaneTests",
+ "mutants": [
+  {
+   "name": "sub-keep-all",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let o = json as? [String: Any], let state = o[\"state\"] as? String else { return nil }",
+   "new": "guard let o = json as? [String: Any], let state = Optional((o[\"state\"] as? String) ?? \"\") else { return nil }",
+   "expect": "killed",
+   "note": "testSubagentListKeepsWellFormedEntriesAndCapsText: the state-less {\"id\":\"s4\"} is kept, the states list grows"
+  },
+  {
+   "name": "sub-text-uncapped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "func text(_ v: Any?) -> String { (v as? String).flatMap { $0.utf8.count <= DchShell.maxTextBytes ? $0 : nil } ?? \"\" }",
+   "new": "func text(_ v: Any?) -> String { (v as? String).flatMap { true ? $0 : nil } ?? \"\" }",
+   "expect": "killed",
+   "note": "testSubagentListKeepsWellFormedEntriesAndCapsText: the over-cap type is kept, not \"\""
+  },
+  {
+   "name": "sub-live-running-only",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "var live: Bool { state == \"running\" || state == \"background\" }",
+   "new": "var live: Bool { state == \"running\" }",
+   "expect": "killed",
+   "note": "testSubagentListLiveCountEqualsRunningSubagents: background counted by runningSubagents only; testAgentsListsLiveSubagentsNewestFirst"
+  },
+  {
+   "name": "parse-drop-subagents",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "harness: harness, subagents: DchSubagent.list(o[\"subagents\"]), shells:",
+   "new": "harness: harness, shells:",
+   "expect": "killed",
+   "note": "testSubagentListKeepsWellFormedEntriesAndCapsText: row a's subagents nil"
+  },
+  {
+   "name": "agents-all-states",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let live = all.filter(\\.live)",
+   "new": "let live = all",
+   "expect": "killed",
+   "note": "testAgentsListsLiveSubagentsNewestFirst: the done one listed, 4 lines against the header's 3"
+  },
+  {
+   "name": "agents-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return x != y ? x > y : a.offset < b.offset",
+   "new": "return x != y ? x < y : a.offset < b.offset",
+   "expect": "killed",
+   "note": "testAgentsListsLiveSubagentsNewestFirst: oldest first"
+  },
+  {
+   "name": "prs-merged-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "merged = max(0, s?.meta?.merged ?? 0)",
+   "new": "merged = 0",
+   "expect": "killed",
+   "note": "testPRsListOpenThenMerged: merged 0; testEachListDrawsFromTheStore: no merged line"
+  },
+  {
+   "name": "agents-eq-false",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished }",
+   "new": "nonisolated static func == (a: Self, b: Self) -> Bool { false }",
+   "expect": "killed",
+   "note": "testListBodyRunsOnlyWhenItsLinesChange: an alias-only publish evaluates the body"
+  }
+ ]
+}

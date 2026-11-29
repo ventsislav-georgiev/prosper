@@ -131,9 +131,9 @@ final class XrayBottomPaneTests: XCTestCase {
         let restoreAX = AXTreeSupport.axOn()
         defer { restoreAX() }
         try withClearedKeys {
-            let lines: [(XrayBottomTab, String)] = [(.agents, "Subagents show in the session's header count for now."),
-                                                     (.shells, "Background shells show in the session's header count for now."),
-                                                     (.prs, "Pull requests show in the session's sidebar row for now.")]
+            // #2146: no store: each list says it does not know
+            let lines: [(XrayBottomTab, String)] = [(.agents, XrayBottomAgents.unknown), (.shells, XrayBottomShells.unknown),
+                                                     (.prs, XrayBottomPRs.unknown)]
             let b = XrayBottomPane.shared
             let saved = b.tab
             defer { b.tab = saved; b.reset() }
@@ -155,6 +155,154 @@ final class XrayBottomPaneTests: XCTestCase {
             let tree = AXTreeSupport.poll(host) { $0.contains { $0.reads("Agents") } }
             XCTAssertFalse(tree.contains { n in lines.contains { n.reads($0.1) } }, "folded: the strip only")
         }
+    }
+
+    // MARK: - #2146: the lists
+
+    static let dir = "/Users/example/.dch"
+    static let now: TimeInterval = 10_000
+
+    /// "api" with 2 running subagents, 1 background one owning a shell, 1 done; 2 shells; 2 open PRs and 3 merged.
+    static func session(alias: String = "", activity: TimeInterval = 0) -> AgentSession {
+        var s = AgentSession(key: AgentSessionKey(dir: dir, name: "api"), alias: alias, activity: activity, state: .working, agents: 3)
+        s.subagents = [DchSubagent(state: "running", id: "a1", type: "worker-opus-medium", description: "Fix the parser", started: 9_000),
+                       DchSubagent(state: "done", id: "a0", type: "Explore", description: "Look around", started: 8_000),
+                       DchSubagent(state: "background", id: "a2", type: "worker-sonnet", description: "Watch CI", started: 9_500),
+                       DchSubagent(state: "running", id: "a3", type: "", description: "", started: nil)]
+        s.shells = [DchShell(id: "b1", pid: 41, started: 9_880, command: "npm test", agent: .some("a2"), description: "Run tests", background: true),
+                    DchShell(id: "b2", pid: 42, started: 6_400, command: "tail -f log")]
+        let pr = { (n: Int) in DchSessionMeta.PR(url: "https://github.com/acme/repo/pull/\(n)", repo: "acme/repo", num: n, title: "PR \(n)") }
+        s.meta = DchSessionMeta(openPRs: [pr(12), pr(7)], merged: 3)
+        return s
+    }
+
+    /// Red at TIP (placeholders, no lines). Mutant agents-all-states (`live` filter dropped) and agents-order (the sort
+    /// flipped) fail here: the live ones newest first (an unknown start last), background labelled with its shells, the
+    /// finished as a count, and as many lines as the header's robot count reads (AgentSidebar.row's agents).
+    func testAgentsListsLiveSubagentsNewestFirst() {
+        let s = Self.session()
+        let a = XrayBottomAgents(s, now: Self.now)
+        XCTAssertEqual(a.lines?.map(\.title), ["worker-sonnet", "worker-opus-medium", "agent"])
+        XCTAssertEqual(a.lines?.map(\.label), ["background · 1 running shell", nil, nil])
+        XCTAssertEqual(a.lines?.map(\.age), ["8m", "16m", nil])
+        XCTAssertEqual(a.lines?.first?.detail, "Watch CI")
+        XCTAssertEqual(a.finished, 1)
+        let header = AgentSidebar.row(s, details: .all, now: Self.now).agents
+        XCTAssertEqual(a.lines?.count, header, "the header's robot count")
+        XCTAssertEqual(Set(a.lines?.map(\.id) ?? []).count, 3, "unique row ids")
+        var none = s
+        none.subagents = []
+        XCTAssertEqual(XrayBottomAgents(none, now: Self.now).lines, [])
+        none.subagents = nil
+        XCTAssertTrue(XrayBottomAgents(none, now: Self.now).lines == nil, "unknown")
+        XCTAssertTrue(XrayBottomAgents(nil, now: Self.now).lines == nil, "no session: unknown")
+    }
+
+    /// Red at TIP. The shells in dch's order with their age and background label; none: []; no session: unknown.
+    func testShellsListsTheSessionsShells() {
+        let sh = XrayBottomShells(Self.session(), now: Self.now)
+        XCTAssertEqual(sh.lines?.map(\.title), ["npm test", "tail -f log"])
+        XCTAssertEqual(sh.lines?.map(\.label), ["background", nil])
+        XCTAssertEqual(sh.lines?.map(\.age), ["2m", "1h"])
+        XCTAssertEqual(sh.lines?.first?.detail, "Run tests")
+        var none = Self.session()
+        none.shells = []
+        XCTAssertEqual(XrayBottomShells(none, now: Self.now).lines, [])
+        XCTAssertTrue(XrayBottomShells(nil, now: Self.now).lines == nil)
+    }
+
+    /// Red at TIP. Mutant prs-merged-dropped (merged read as 0) fails: the open PRs as repo#N "open" in the meta's order,
+    /// then the merged count; no PRs: []; merged only: the "No open pull requests" line.
+    func testPRsListOpenThenMerged() {
+        let p = XrayBottomPRs(Self.session())
+        XCTAssertEqual(p.lines?.map(\.title), ["repo#12", "repo#7"])
+        XCTAssertEqual(p.lines?.map(\.label), ["open", "open"])
+        XCTAssertEqual(p.merged, 3)
+        var none = Self.session()
+        none.meta = nil
+        XCTAssertEqual(XrayBottomPRs(none).lines, [])
+        XCTAssertEqual(XrayBottomPRs(none).merged, 0)
+        XCTAssertTrue(XrayBottomPRs(nil).lines == nil)
+    }
+
+    /// Red at TIP. Each body drawn from the store for the target: its rows (the background label, the merged line), its
+    /// empty line, and a remote target's unknown line; read through AX in a never-shown window. PROSPER_RENDER_DIR set:
+    /// each full body is also written there as a PNG at scale 1 (for a person; nothing is compared).
+    func testEachListDrawsFromTheStore() throws {
+        _ = ThemeStore.shared   // #1510
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        try withClearedKeys {
+            let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+            store.sessions = [Self.session()]
+            let t = XrayTarget(name: "api", dir: Self.dir)
+            let full: [(XrayBottomTab, [String])] = [(.agents, ["worker-sonnet", "background · 1 running shell", "1 finished"]),
+                                                     (.shells, ["npm test", "tail -f log"]),
+                                                     (.prs, ["repo#12", "3 merged pull requests"])]
+            for (tab, texts) in full {
+                let (win, host) = AXTreeSupport.hosted(XrayBottomSession(store: store, target: t, tab: tab), CGSize(width: 480, height: 240))
+                defer { win.contentView = nil; win.close() }
+                let tree = AXTreeSupport.poll(host) { n in texts.allSatisfy { x in n.contains { $0.names.contains { $0.contains(x) } } } }
+                for x in texts { XCTAssertTrue(tree.contains { $0.names.contains { $0.contains(x) } }, "\(tab): \(x) in \(tree.map(\.names))") }
+                XCTAssertFalse(win.isVisible, "never shown")
+                if let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] {
+                    // the whole bottom pane (strip, divider, body on its surface) at this tab, as the drawer draws it
+                    let b = XrayBottomPane.shared, saved = b.tab
+                    defer { b.tab = saved; b.reset() }
+                    b.reset()
+                    b.tab = tab
+                    let pane = XrayBottomView(bottom: b, target: t, store: store, total: 600)
+                    let (w2, h2) = AXTreeSupport.hosted(pane, CGSize(width: 480, height: XrayBottomPane.height(b.fraction, in: 600)))
+                    defer { w2.contentView = nil; w2.close() }
+                    for _ in 0..<3 { h2.layoutSubtreeIfNeeded(); RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+                    let rep = try XCTUnwrap(h2.bitmapImageRepForCachingDisplay(in: h2.bounds))
+                    h2.cacheDisplay(in: h2.bounds, to: rep)
+                    try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("bottom-\(tab.rawValue).png"))
+                }
+            }
+            var empty = Self.session()
+            (empty.subagents, empty.shells, empty.meta) = ([], [], nil)
+            store.sessions = [empty]
+            for (tab, line) in [(XrayBottomTab.agents, XrayBottomAgents.empty), (.shells, XrayBottomShells.empty), (.prs, XrayBottomPRs.empty)] {
+                for target in [t, XrayTarget(name: "host:api", dir: nil)] {
+                    let want = target.dir == nil ? [XrayBottomTab.agents: XrayBottomAgents.unknown, .shells: XrayBottomShells.unknown, .prs: XrayBottomPRs.unknown][tab] ?? "" : line
+                    let (win, host) = AXTreeSupport.hosted(XrayBottomSession(store: store, target: target, tab: tab), CGSize(width: 480, height: 240))
+                    defer { win.contentView = nil; win.close() }
+                    let tree = AXTreeSupport.poll(host) { $0.contains { $0.reads(want) } }
+                    XCTAssertTrue(tree.contains { $0.reads(want) }, "\(tab) \(target.name): \(want) in \(tree.map(\.names))")
+                }
+            }
+        }
+    }
+
+    /// Red at TIP (no store input). Mutant agents-eq-false (the Equatable == always false) fails: a store publish that
+    /// changes only the session's alias and activity, or another session, evaluates no list body; a subagent change does.
+    func testListBodyRunsOnlyWhenItsLinesChange() throws {
+        let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+        store.sessions = [Self.session()]
+        var bodies: [String] = []
+        XrayBottomLists.bodyProbe = { bodies.append($0) }
+        defer { XrayBottomLists.bodyProbe = nil }
+        let (win, host) = AXTreeSupport.hosted(XrayBottomSession(store: store, target: XrayTarget(name: "api", dir: Self.dir), tab: .agents),
+                                               CGSize(width: 480, height: 240))
+        defer { win.contentView = nil; win.close() }
+        func settle() { for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() } }
+        settle()
+        XCTAssertGreaterThan(bodies.count, 0, "drawn")
+        let first = bodies.count
+        // the ages are minutes: these publishes land within the same minute of every start
+        store.sessions = [Self.session(alias: "renamed", activity: 5)]
+        settle()
+        store.sessions = [Self.session(alias: "renamed", activity: 6),
+                          AgentSession(key: AgentSessionKey(dir: Self.dir, name: "web"), alias: "", activity: 1, state: .idle, agents: 0)]
+        settle()
+        XCTAssertEqual(bodies.count, first, "unrelated changes: no list body")
+        var more = Self.session(alias: "renamed", activity: 6)
+        more.subagents = (more.subagents ?? []) + [DchSubagent(state: "running", id: "a4", type: "Plan", started: 1)]
+        store.sessions = [more]
+        settle()
+        XCTAssertGreaterThan(bodies.count, first, "a new subagent redraws the list")
+        XCTAssertTrue(bodies.allSatisfy { $0 == "agents" })
     }
 
     /// QA R2066a n1, red at fd8165c5 (the 5 pt handle centred on the 1 pt line stuck 2 pt out of the clipped view): the

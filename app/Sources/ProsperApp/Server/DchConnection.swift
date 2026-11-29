@@ -2179,6 +2179,9 @@ struct DchListRow: Equatable, Sendable {
     static func runningSubagents(_ v: Any?) -> Int? {
         (v as? [Any]).map { $0.lazy.filter { let s = ($0 as? [String: Any])?["state"] as? String; return s == "running" || s == "background" }.count }
     }
+    /// #2146: dch 1.195's `subagents` (DchSubagent.list), every state, in dch's order; nil when the key is not an array (an
+    /// older dch, a non-Claude or --remote row): the X-ray Agents tab says it does not know. runningSubagents counts the same array.
+    var subagents: [DchSubagent]? = nil
     /// #1558: dch 1.101's `shells` (DchShell.list), newest first; nil when the key is left out (an older dch, no Claude,
     /// a --remote row): the row stays as before.
     var shells: [DchShell]? = nil
@@ -2323,6 +2326,44 @@ struct DchShell: Equatable, Sendable {
         description = text(o["description"])
         background = flag(o["background"])
         monitor = flag(o["monitor"])
+    }
+}
+
+/// #2146: one of dch 1.195's `--ls-json` `subagents` (#2087; dch 1.218.0 adds "background", #2130): a Claude Code
+/// subagent of the session. Outside text: shown only through OutsideText.shown.
+struct DchSubagent: Equatable, Sendable {
+    /// "running", "background" (ended its turn, owns a live background shell), "done", "failed", or a later dch's word.
+    let state: String
+    /// Each text "" when dch left it out, it is not a string, or it is longer than DchShell.maxTextBytes (not dch's).
+    var id = ""
+    /// The agent type, e.g. "worker-opus-medium".
+    var type = ""
+    var description = ""
+    /// Epoch seconds; nil when left out or not a whole number >= 0.
+    var started: Int? = nil
+
+    /// The rule DchListRow.runningSubagents counts by: "running" or "background".
+    var live: Bool { state == "running" || state == "background" }
+
+    /// nil when `json` is not an array (as DchShell.list); an entry is dropped only when it is not an object with a string
+    /// `state`, the entries runningSubagents never counts either, so the live ones here are its count (up to maxAgents).
+    /// shortcut: the first maxAgents entries of every state are kept; a row with more could list fewer live than it counts.
+    static func list(_ json: Any?) -> [DchSubagent]? {
+        guard let a = json as? [Any] else { return nil }
+        return Array(a.lazy.compactMap { DchSubagent(json: $0) }.prefix(DchListRow.maxAgents))
+    }
+
+    init(state: String, id: String = "", type: String = "", description: String = "", started: Int? = nil) {
+        (self.state, self.id, self.type, self.description, self.started) = (state, id, type, description, started)
+    }
+
+    init?(json: Any?) {
+        func text(_ v: Any?) -> String { (v as? String).flatMap { $0.utf8.count <= DchShell.maxTextBytes ? $0 : nil } ?? "" }
+        guard let o = json as? [String: Any], let state = o["state"] as? String else { return nil }
+        // a plain JSON integer (never a bool or a fraction), >= 0
+        let n = o["started"] as? NSNumber
+        let started = n.flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0 as? Int }.flatMap { $0 >= 0 ? $0 : nil }
+        self.init(state: state, id: text(o["id"]), type: text(o["type"]), description: text(o["description"]), started: started)
     }
 }
 
@@ -2682,7 +2723,7 @@ enum DchCommand {
                               metaEpoch: DchSessionMeta.count(o["meta_epoch"]) ?? 0,
                               version: o["version"] as? String ?? "",
                               autoAllowed: DchAutoAllowed(json: o["auto_allowed"]),
-                              cwd: o["cwd"] as? String ?? "", harness: harness, shells: DchShell.list(o["shells"]),
+                              cwd: o["cwd"] as? String ?? "", harness: harness, subagents: DchSubagent.list(o["subagents"]), shells: DchShell.list(o["shells"]),
                               agent: DchListRow.agent(o["agent"]),
                               group: DchListRow.groupName(o["group"]), groupManual: DchListRow.groupName(o["group_manual"]),
                               questions: DchListRow.questionsCount(o["questions"]))
