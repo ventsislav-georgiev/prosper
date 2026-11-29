@@ -1,0 +1,46 @@
+{
+ "entry": "2162",
+ "filter": "DchListParseTests/testMetaWire",
+ "mutants": [
+  {
+   "name": "2162-drop-total",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "        if let v = meta.openTotal { prs[\"open_total\"] = v }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testMetaWireCarriesOpenTotal (present: passed through)"
+  },
+  {
+   "name": "2162-guard-ignores-total",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": " || meta.merged != nil || meta.openTotal != nil else",
+   "new": " || meta.merged != nil else",
+   "expect": "killed",
+   "note": "testMetaWireOpenTotalAloneKeepsTheMeta"
+  },
+  {
+   "name": "2162-no-floor",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": ".map { max($0, openPRs.count) }\n        }",
+   "new": ".map { $0 }\n        }",
+   "expect": "killed",
+   "note": "testMetaWireCarriesOpenTotal (below the listed count: raised)"
+  },
+  {
+   "name": "2162-decode-drop",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            openTotal = Self.count(p[\"open_total\"]).map { max($0, openPRs.count) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testMetaWireCarriesOpenTotal (decoded 5)"
+  },
+  {
+   "name": "2162-bool-total",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "Self.count(p[\"open_total\"])",
+   "new": "(p[\"open_total\"] as? Int)",
+   "expect": "killed",
+   "note": "testMetaWireCarriesOpenTotal (a bool is not a count)"
+  }
+ ]
+}
