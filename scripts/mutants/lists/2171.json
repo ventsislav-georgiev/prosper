@@ -1,0 +1,22 @@
+{
+ "entry": "2171",
+ "filter": "DchXrayFlagParityTests",
+ "mutants": [
+  {
+   "name": "2171-old-always",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "dch.map { DchCommand.isAtLeast($0, xrayExclusionMinDch) } == true ? xrayExclusionFull : xrayExclusion",
+   "new": "xrayExclusion",
+   "expect": "killed",
+   "note": "#2171: the row that must fail is DchXrayFlagParityTests/testExclusionWordsFollowTheHostDch (the [1,225,0]+ rows)"
+  },
+  {
+   "name": "2171-new-always",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "dch.map { DchCommand.isAtLeast($0, xrayExclusionMinDch) } == true ? xrayExclusionFull : xrayExclusion",
+   "new": "xrayExclusionFull",
+   "expect": "killed",
+   "note": "#2171: the row that must fail is DchXrayFlagParityTests/testExclusionWordsFollowTheHostDch (the [1,224,0] and nil rows)"
+  }
+ ]
+}
