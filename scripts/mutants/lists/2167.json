@@ -1,0 +1,46 @@
+{
+ "entry": "2167",
+ "filter": "XrayFollowSchedulesTests",
+ "mutants": [
+  {
+   "name": "drop-prompt-clean",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
+   "old": "s.prompt.map { OutsideText.shown($0, max: 400) }",
+   "new": "s.prompt",
+   "expect": "killed",
+   "note": "XrayFollowSchedulesTests/testCardPromptIsCleanedAndCapped"
+  },
+  {
+   "name": "drop-countdown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
+   "old": "when(s.next, countdown: r.countdown)",
+   "new": "when(s.next)",
+   "expect": "killed",
+   "note": "XrayFollowSchedulesTests/testCardFieldsAreAllThereAndEmptyOnesDropped"
+  },
+  {
+   "name": "keep-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
+   "old": "guard let v = p.1, !v.isEmpty else",
+   "new": "guard let v = p.1 else",
+   "expect": "killed",
+   "note": "XrayFollowSchedulesTests/testCardFieldsAreAllThereAndEmptyOnesDropped"
+  },
+  {
+   "name": "cron-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
+   "old": "s.human ?? s.cron)",
+   "new": "s.human)",
+   "expect": "killed",
+   "note": "XrayFollowSchedulesTests/testCardFieldsAreAllThereAndEmptyOnesDropped"
+  },
+  {
+   "name": "no-present",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySchedules.swift",
+   "old": "present(AnyView(XrayScheduleCard(schedule: s, now: now())), XrayScheduleCard.size)",
+   "new": "_ = s",
+   "expect": "killed",
+   "note": "XrayFollowSchedulesTests/testActivatingARowPresentsTheCard"
+  }
+ ]
+}
