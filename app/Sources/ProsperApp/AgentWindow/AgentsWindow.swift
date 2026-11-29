@@ -2115,7 +2115,8 @@ struct AgentSidebarRowView: View, Equatable {
     /// the chip opens nothing. #1786: the model, not a closure, so the row stays comparable (by identity).
     var model: AgentWindowModel? = nil
     /// Tests: a row part's frame in the row, by kind and row title (nil in the product). Main actor.
-    static var probe: ((String, String, CGRect) -> Void)?
+    static var probe: ((String, String, CGRect) -> Void)? { didSet { probeOwner.renew() } }
+    static let probeOwner = AgentProbeOwner()   // #2168
     /// #1786 tests: called with the row's title on every body evaluation (nil in the product).
     static var bodyProbe: ((String) -> Void)?
     /// #1379: Mini's rail row.
@@ -2255,10 +2256,9 @@ struct AgentSidebarRowProbe: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if AgentSidebarRowView.probe != nil {
             // #1661: the title is in the observed value, so a part whose title changes in place (a Layouts mark's state) reports again
-            content.onGeometryChange(for: Probed.self, of: { Probed(title: title, frame: $0.frame(in: global ? .global : .named(agentSidebarRowSpace))) }) { v in
-                agentProbeCalled()
-                AgentSidebarRowView.probe?(kind, v.title, v.frame)
-            }
+            content.modifier(AgentProbeReport(owner: AgentSidebarRowView.probeOwner, of: { [title, global] in
+                Probed(title: title, frame: $0.frame(in: global ? .global : .named(agentSidebarRowSpace)))
+            }) { v in AgentSidebarRowView.probe?(kind, v.title, v.frame) })
         } else {
             content
         }
@@ -2345,6 +2345,78 @@ struct AgentMiniTipLabel: View {
     #if DEBUG
     agentProbeCallbacks += 1
     #endif
+}
+
+/// #2168 tests: which hosted tree a static geometry probe hears. Every set of the probe starts a generation. An observer's
+/// anchor is born in the generation its modifier was built in, and stamps its tree (its window's content view) with it
+/// when it first moves into a window. A report counts from a tree stamped in the current generation or from the newest
+/// tree, so a window left from an earlier rig (alive, or closed and re-rendering) never reports into a later rig's probe,
+/// and a rig that sets the probe again over its own live window still hears it. A tree not in a window yet goes by the
+/// anchor's birth.
+/// shortcut: an old tree's reports before the new rig's tree is in its window still count (it is the newest then); two
+/// trees stamped under one probe set both count.
+@MainActor final class AgentProbeOwner {
+    private var generation = 0
+    private let stamps = NSMapTable<NSView, NSNumber>.weakToStrongObjects()
+    private weak var newest: NSView?
+    nonisolated init() {}
+    /// Called by the probe's didSet.
+    func renew() { generation &+= 1 }
+
+    final class Anchor: NSView {
+        let born: Int
+        weak var owner: AgentProbeOwner?
+        init(_ owner: AgentProbeOwner) {
+            born = owner.generation
+            self.owner = owner
+            super.init(frame: .zero)
+            isHidden = true
+        }
+        required init?(coder: NSCoder) { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let root = window?.contentView { owner?.stamp(root, born) }
+        }
+    }
+
+    @discardableResult private func stamp(_ root: NSView, _ born: Int) -> Int {
+        if let s = stamps.object(forKey: root)?.intValue { return s }
+        stamps.setObject(NSNumber(value: born), forKey: root)
+        if born == generation { newest = root }
+        return born
+    }
+
+    func owns(_ anchor: Anchor) -> Bool {
+        var root: NSView = anchor
+        if let content = anchor.window?.contentView { root = content } else { while let up = root.superview { root = up } }
+        let s = root === anchor ? anchor.born : stamp(root, anchor.born)
+        return s == generation || root === newest
+    }
+}
+
+/// #2168 tests: a probe modifier's observer, set up only in its probe branch (the product never builds it): reports the
+/// geometry to `action` only while the hosting tree owns the probe (AgentProbeOwner). The hidden anchor view is how the
+/// action finds its tree.
+struct AgentProbeReport<T: Equatable & Sendable>: ViewModifier {
+    let owner: AgentProbeOwner
+    let of: @Sendable (GeometryProxy) -> T
+    let action: (T) -> Void
+    @State private var anchor: AgentProbeOwner.Anchor
+    init(owner: AgentProbeOwner, of: @escaping @Sendable (GeometryProxy) -> T, action: @escaping (T) -> Void) {
+        (self.owner, self.of, self.action) = (owner, of, action)
+        _anchor = State(initialValue: AgentProbeOwner.Anchor(owner))
+    }
+    private struct Host: NSViewRepresentable {
+        let view: AgentProbeOwner.Anchor
+        func makeNSView(context: Context) -> AgentProbeOwner.Anchor { view }
+        func updateNSView(_ nsView: AgentProbeOwner.Anchor, context: Context) {}
+    }
+    func body(content: Content) -> some View {
+        content.background(Host(view: anchor)).onGeometryChange(for: T.self, of: of) { v in
+            agentProbeCalled()
+            if owner.owns(anchor) { action(v) }
+        }
+    }
 }
 
 /// #1110: the bounds of the ⌘<n> chip's slot. #1345: the row's chip column (x) and its two-line text block (y).
@@ -3352,7 +3424,8 @@ struct AgentWindowBand: View {
     var area: CGRect?
     /// Tests only: (slot, frame in the band) as "layout", "chip", "all", "picker" and "band" are laid out. Main actor
     /// (SwiftUI calls it from layout).
-    static var probe: ((String, CGRect) -> Void)?
+    static var probe: ((String, CGRect) -> Void)? { didSet { probeOwner.renew() } }
+    static let probeOwner = AgentProbeOwner()   // #2168
 
     /// The one gate for the band (#1224): the window's content, AgentWindowModel.paneAreaFrame and the session header's
     /// picker all read it. Off (the product, the split gate's default): no band, the parent's window. Read at layout
@@ -3456,10 +3529,9 @@ struct AgentBandProbe: ViewModifier {
     let kind: String
     @ViewBuilder func body(content: Content) -> some View {
         if AgentWindowBand.probe != nil {   // R900-4b-2: no observer while the probe is nil
-            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(agentBandSpace)) }) { r in
-                agentProbeCalled()
+            content.modifier(AgentProbeReport(owner: AgentWindowBand.probeOwner, of: { $0.frame(in: .named(agentBandSpace)) }) { r in
                 AgentWindowBand.probe?(kind, r)
-            }
+            })
         } else {
             content
         }
@@ -3500,10 +3572,9 @@ struct AgentPaneProbe: ViewModifier {
     @Environment(\.agentPaneID) private var pane
     @ViewBuilder func body(content: Content) -> some View {
         if AgentPaneArea.probe != nil {   // R900-4b-2: no observer while the probe is nil
-            content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(agentPaneAreaSpace)) }) { r in
-                agentProbeCalled()
+            content.modifier(AgentProbeReport(owner: AgentPaneArea.probeOwner, of: { $0.frame(in: .named(agentPaneAreaSpace)) }) { r in
                 if let pane { AgentPaneArea.probe?(kind, pane, r) }
-            }
+            })
         } else {
             content
         }
@@ -3519,7 +3590,8 @@ struct AgentPaneArea: View {
     @ObservedObject var model: AgentWindowModel
     var scrolls = true
     /// Tests only: (part, pane, frame in the area) as "pane", "header" and "composer" are laid out.
-    static var probe: ((String, UUID, CGRect) -> Void)?
+    static var probe: ((String, UUID, CGRect) -> Void)? { didSet { probeOwner.renew() } }
+    static let probeOwner = AgentProbeOwner()   // #2168
     /// #2125, tests only: the pane whose AgentPaneTerminalColumn or AgentUnfocusedPane body is evaluated.
     static var bodyProbe: ((UUID) -> Void)?
     /// #2148, tests only: called on every evaluation of this body (the pane tree's root).
