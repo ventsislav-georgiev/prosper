@@ -4280,6 +4280,7 @@ struct AgentUnfocusedPane: View, Equatable {
         var xray: XrayTarget?
         var many: Bool   // Close Pane on the placeholder and the empty card
         var gate: DchCommand.Gate?   // the empty card's pills
+        var loading: Bool   // #2142: the empty card's loader in place of its pills
 
         @MainActor init(_ m: AgentWindowModel, runtime r: AgentPaneRuntime, transcript t: AgentTranscriptModel,
                         interaction i: AgentWindowInteraction, scrolls: Bool) {
@@ -4299,6 +4300,7 @@ struct AgentUnfocusedPane: View, Equatable {
             xray = XrayTarget.of(r.ended?.row ?? live ?? remoteRow)
             many = m.layout.panes.count > 1
             gate = r.content == nil ? m.store?.resumeGate : nil
+            loading = m.shellLoading?.pane == pane
         }
     }
 
@@ -4438,7 +4440,16 @@ struct AgentPanePlaceholder: View {
     /// #1928: the empty pane's card, one view for the focused and the unfocused pane: the same text and pills (Close Pane
     /// with several panes, New shell, New session). `pane` is captured at draw: a press focuses it first (as #1920's New
     /// shell), so New session's form opens in it.
+    /// #2142: New shell pressed here: the loading hand in place of the card, from the click until the shell's terminal.
     @MainActor @ViewBuilder static func emptyCard(_ model: AgentWindowModel, pane: UUID) -> some View {
+        if model.shellLoading?.pane == pane {
+            ProsperTraceLoader().frame(width: sz(56), height: sz(56)).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            card(model, pane: pane)
+        }
+    }
+
+    @MainActor @ViewBuilder static func card(_ model: AgentWindowModel, pane: UUID) -> some View {
         AgentEmptyState(icon: "sidebar.left", title: "Select a session", detail: emptyDetail) {
             HStack(spacing: sz(8)) {
                 closePill(close(model, pane: pane))   // #1658

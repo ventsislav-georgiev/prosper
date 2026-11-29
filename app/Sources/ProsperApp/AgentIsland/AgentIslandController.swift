@@ -1480,6 +1480,8 @@ final class AgentIslandController {
             let failed = AgentIsland.spawnText(r, name: key.name)
             if let failed { store.actions[AgentSessionKey(dir: dir, name: "")] = failed }
             done?(failed == nil ? key : nil, failed)
+            // #2142: list now, not on the next tick past the gate's 2 s floor: the window lands the row at once
+            if failed == nil { self?.refreshList(force: true) }
         }
         return started ? key : nil
     }

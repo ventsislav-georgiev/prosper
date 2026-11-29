@@ -2783,6 +2783,7 @@ final class AgentWindowModel: ObservableObject {
     private(set) var pendingSpawn: (key: AgentSessionKey, at: TimeInterval, asked: TimeInterval)? {
         didSet {
             spawnSeen = false
+            if pendingSpawn == nil { shellLoading = nil }   // #2142: landed, expired or dropped: the card's loader goes
             // #887 (QA #747 INFO-1): the slack has its own deadline, not the next refresh (the 30 s age clock).
             spawnDeadline?.invalidate()
             spawnDeadline = pendingSpawn == nil || closed ? nil
@@ -2805,6 +2806,9 @@ final class AgentWindowModel: ObservableObject {
         t.tolerance = every / 10
         return t
     }
+    /// #2142: a quick shell from the click until its row lands (or it fails): the pane whose card shows the loader in
+    /// place of its pills.
+    @Published private(set) var shellLoading: (pane: UUID, key: AgentSessionKey)?
     /// #1096 1c: the store listed the pending start while the window was hidden (its sink runs, the rebuild does not).
     private(set) var spawnSeen = false
     private func seeSpawn(_ sessions: [AgentSession]) {
@@ -3202,6 +3206,7 @@ final class AgentWindowModel: ObservableObject {
             return false
         }
         claimed[name] = .infinity
+        if newSession == nil { shellLoading = (layout.focused, key) }   // #2142: the click's own turn
         newSession?.starting = key
         newSession?.request = requests
         newSession?.status = nil
@@ -3281,6 +3286,7 @@ final class AgentWindowModel: ObservableObject {
         let mine = request != nil && newSession?.request == request && newSession?.starting != nil
         guard let key else {
             claimed[name] = nil
+            shellLoading = nil   // #2142: the pills again, the line below says why
             if mine {
                 newSession?.starting = nil
                 newSession?.status = failure
@@ -3370,6 +3376,7 @@ final class AgentWindowModel: ObservableObject {
             }
             return
         }
+        if shellLoading?.key == p.key { terminal.loading = p.key }   // #2142: the loader stays until its first bytes
         pendingSpawn = nil
         select(.live(s.key))
         focusSelection()
