@@ -1,6 +1,9 @@
 import Darwin
 import Foundation
 
+/// Darwin's fork(), which Swift marks unavailable; forkpty is this same fork after openpty.
+@_silgen_name("fork") private func ptyFork() -> pid_t
+
 /// A child process attached to a pseudo-terminal. Used to run `dch` as a client
 /// with a real controlling tty so its line discipline, SIGWINCH redraw, and raw
 /// key handling behave exactly as in a terminal. Output is pumped on a dedicated
@@ -8,6 +11,9 @@ import Foundation
 /// handed off), so a fast stream (Claude Code) can't run the process out of memory.
 final class PtyChild: @unchecked Sendable {
     private var masterFD: Int32 = -1
+    /// #1804: the parent's own slave fd, closed after the reap. With it open, the child's exit waits for the master
+    /// to read its output; without it, Darwin flushes unread output ~0.6 s after the last slave close (EOF, 0 bytes).
+    private var slaveFD: Int32 = -1
     private var pid: pid_t = -1
     private let onOutput: ([UInt8]) -> Void
     private let onExit: (Int32) -> Void
@@ -59,10 +65,17 @@ final class PtyChild: @unchecked Sendable {
         lastCols = cols
         lastRows = rows
         var ws = winsize(ws_row: UInt16(rows), ws_col: UInt16(cols), ws_xpixel: 0, ws_ypixel: 0)
-        var amaster: Int32 = 0
-        let child = forkpty(&amaster, nil, nil, &ws)
-        if child < 0 { throw PtyError.forkFailed }
+        var amaster: Int32 = -1
+        var aslave: Int32 = -1
+        // forkpty minus its parent-side close of the slave (#1804).
+        if openpty(&amaster, &aslave, nil, nil, &ws) != 0 { throw PtyError.forkFailed }
+        _ = fcntl(aslave, F_SETFD, FD_CLOEXEC)   // no other child's exec keeps this copy
+        let child = ptyFork()
+        if child < 0 { close(amaster); close(aslave); throw PtyError.forkFailed }
         if child == 0 {
+            // What forkpty's child does: drop the master, make the slave the controlling tty and fds 0-2.
+            close(amaster)
+            _ = login_tty(aslave)
             // Child: replace image. execve only touches the prebuilt C arrays.
             // Clear the signal mask first — it survives fork AND exec, and the Swift
             // runtime thread we fork from has SIGWINCH blocked. dch's client installs a
@@ -79,6 +92,7 @@ final class PtyChild: @unchecked Sendable {
             _exit(127)  // exec failed
         }
         masterFD = amaster
+        slaveFD = aslave
         pid = child
     }
 
@@ -125,6 +139,7 @@ final class PtyChild: @unchecked Sendable {
         // recycled fd after the child is gone.
         lock.lock()
         if masterFD >= 0 { close(masterFD); masterFD = -1 }
+        if slaveFD >= 0 { close(slaveFD); slaveFD = -1 }
         lock.unlock()
         let code: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
         onExit(code)
