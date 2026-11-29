@@ -1,0 +1,54 @@
+{
+ "entry": "2159",
+ "filter": "SessionSchedulesWireTests",
+ "mutants": [
+  {
+   "name": "2159-no-emit",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let n = row.schedules { o[\"schedules\"] = n }",
+   "new": "if let n = row.schedules, n > 0 { o[\"schedules\"] = n }",
+   "expect": "killed",
+   "note": "#2159: the row that must fail is SessionSchedulesWireTests/testListPayloadSendsTheCountExactlyWhenKnown"
+  },
+  {
+   "name": "2159-bool-accepted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "static func schedulesCount(_ v: Any?) -> Int? { questionsCount(v)",
+   "new": "static func schedulesCount(_ v: Any?) -> Int? { (v as? Int).flatMap { $0 >= 0 ? $0 : nil }",
+   "expect": "killed",
+   "note": "#2159: the row that must fail is SessionSchedulesWireTests/testParseTable"
+  },
+  {
+   "name": "2159-not-parsed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "schedules: DchListRow.schedulesCount(o[\"schedules\"]))",
+   "new": "schedules: nil)",
+   "expect": "killed",
+   "note": "#2159: the row that must fail is SessionSchedulesWireTests/testParseTable"
+  },
+  {
+   "name": "2159-cache-drop",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "questions: s.questions, schedules: s.schedules)",
+   "new": "questions: s.questions, schedules: nil)",
+   "expect": "killed",
+   "note": "#2159: the row that must fail is SessionSchedulesWireTests/testIslandCacheCarriesTheCount"
+  },
+  {
+   "name": "2159-list-edit-keeps",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "schedules: edit ? nil : row.schedules)",
+   "new": "schedules: row.schedules)",
+   "expect": "killed",
+   "note": "#2159: the row that must fail is SessionSchedulesWireTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone"
+  },
+  {
+   "name": "2159-answering-drop",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "schedules: s.schedules)   // #2159",
+   "new": "schedules: nil)   // #2159",
+   "expect": "killed",
+   "note": "#2159: the row that must fail is SessionSchedulesWireTests/testAnsweringKeepsTheCount"
+  }
+ ]
+}
