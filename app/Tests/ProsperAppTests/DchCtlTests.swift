@@ -324,7 +324,7 @@ final class DchCtlTests: XCTestCase {
         }
         let scope = "bad scope", needsJSON = "--xray needs --json (the view is client-side only)"
         let withRef = "--scope, --full and --budget-ms come with --ref"
-        let exclusion = "--ref, --search, --tasks, --memory, --follow, --chapter and --clear exclude each other"
+        let exclusion = "--ref, --search, --tasks, --memory, --questions, --follow, --chapter and --clear exclude each other"
         let refused: [([String], String)] = [
             (["--xray", "alpha"], needsJSON), (["--xray", "alpha", "--ref", "x"], needsJSON),
             (["--xray", "alpha", "--json", "-k"], "-k is not allowed with --xray"),
@@ -427,31 +427,65 @@ final class DchCtlTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--chapter\n0\n--json\n")
     }
 
-    /// #2169: --prompts, --refs and --limit run only while the host dch is 1.223.0 or later (DchCtlOps.xrayPrompts); below it they
+    /// #2169: --prompts, --refs and --limit run only while the host dch is 1.223.0 or later (DchCtlOps.xrayDch); below it they
     /// are refused as an old dch words them, nothing runs, and an existing read still runs.
     func testXrayPromptsFlagsFollowTheDchVersion() throws {
         let f = try fake("printf '%s\\n' \"$@\" > \"$D/argv\"; printf '[]\\n'")
         let off = rig(f.path)
         off.conn.ctl.xray = { true }
-        off.conn.ctl.xrayPrompts = { false }
+        off.conn.ctl.xrayDch = { [1, 222, 0] }
         send(off, Self.ctl(["--xray", "alpha", "--prompts", "--limit", "5", "--json"]))
         XCTAssertTrue(wait(5) { off.closes.count == 1 })
         XCTAssertEqual(Self.object(all(off).first)["message"] as? String, "--prompts is not allowed with --xray")
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.dir.appendingPathComponent("argv").path), "nothing ran")
         let old = rig(f.path)
         old.conn.ctl.xray = { true }
-        old.conn.ctl.xrayPrompts = { false }
+        old.conn.ctl.xrayDch = { [1, 222, 0] }
         send(old, Self.ctl(["--xray", "alpha", "--tasks", "--json"]))
         XCTAssertTrue(wait(5) { finals(old).count == 1 })
         XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--tasks\n--json\n")
         let on = rig(f.path)
         on.conn.ctl.xray = { true }
-        on.conn.ctl.xrayPrompts = { true }
+        on.conn.ctl.xrayDch = { [1, 223, 0] }
         send(on, Self.ctl(["--xray", "alpha", "--refs", "--limit", "5", "--json"]))
         XCTAssertTrue(wait(5) { finals(on).count == 1 })
         XCTAssertEqual(Self.object(finals(on).last) as NSDictionary, ["exit": 0] as NSDictionary)
         XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--refs\n--limit\n5\n--json\n")
-        XCTAssertFalse(DchCtlOps().xrayPrompts(), "off under XCTest: no test probes a dch")
+        XCTAssertTrue(DchCtlOps().xrayDch() == nil, "off under XCTest: no test probes a dch")
+    }
+
+    /// #2172: the phone's --questions and --answer reach dch while the host dch is 1.171.0 / 1.189.0 or later
+    /// (DchCtlOps.xrayDch); below it --questions is refused as that dch words it, nothing runs, and an existing read runs.
+    func testXrayQuestionsAndAnswerFollowTheDchVersion() throws {
+        let f = try fake("printf '%s\\n' \"$@\" > \"$D/argv\"; printf '[]\\n'")
+        let off = rig(f.path)
+        off.conn.ctl.xray = { true }
+        off.conn.ctl.xrayDch = { [1, 170, 0] }
+        send(off, Self.ctl(["--xray", "alpha", "--questions", "--json"]))
+        XCTAssertTrue(wait(5) { off.closes.count == 1 })
+        XCTAssertEqual(Self.object(all(off).first)["message"] as? String, "--questions is not allowed with --xray")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.dir.appendingPathComponent("argv").path), "nothing ran")
+        let old = rig(f.path)
+        old.conn.ctl.xray = { true }
+        old.conn.ctl.xrayDch = { [1, 170, 0] }
+        send(old, Self.ctl(["--xray", "alpha", "--tasks", "--json"]))
+        XCTAssertTrue(wait(5) { finals(old).count == 1 })
+        XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--tasks\n--json\n")
+        let on = rig(f.path)
+        on.conn.ctl.xray = { true }
+        on.conn.ctl.xrayDch = { [1, 224, 0] }
+        send(on, Self.ctl(["--xray", "alpha", "--questions", "--json"]))
+        XCTAssertTrue(wait(5) { finals(on).count == 1 })
+        XCTAssertEqual(Self.object(finals(on).last) as NSDictionary, ["exit": 0] as NSDictionary)
+        XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--questions\n--json\n")
+        let answer = rig(f.path)
+        answer.conn.ctl.xray = { true }
+        answer.conn.ctl.xrayDch = { [1, 189, 0] }
+        send(answer, Self.ctl(["--xray", "alpha", "--answer", "OQ-7", "Yes, ship it.", "--json"]))
+        XCTAssertTrue(wait(5) { finals(answer).count == 1 })
+        XCTAssertEqual(Self.object(finals(answer).last) as NSDictionary, ["exit": 0] as NSDictionary)
+        XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8),
+                       "--xray\nalpha\n--answer\nOQ-7\nYes, ship it.\n--json\n")
     }
 
     /// #841 (QA #680 INFO-6): dch serve refuses --xray first, whatever follows (rframe.c ctl_check),

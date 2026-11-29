@@ -8,7 +8,7 @@ final class DchXrayFlagParityTests: XCTestCase {
     private func why(_ a: [String]) -> String? { DchCtl.refusal(["--xray", "api"] + a, create: true) }
 
     private let needsJSON = "--xray needs --json (the view is client-side only)"                       // rframe.c:675
-    private let exclusion = "--ref, --search, --tasks, --memory, --follow, --chapter and --clear exclude each other"  // :677
+    private let exclusion = "--ref, --search, --tasks, --memory, --questions, --follow, --chapter and --clear exclude each other"  // :830-833@v1.224.0
     private let withRef = "--scope, --full and --budget-ms come with --ref"                             // :681
     private let badSearch = "bad search: 2 to 200 bytes, no control character"                          // :689
 
@@ -237,7 +237,7 @@ final class DchXrayFlagParityTests: XCTestCase {
 
     // MARK: - #2169: --prompts, --refs, --limit (rframe.c ctl_xray@v1.223.0, dch #767)
 
-    private func why223(_ a: [String]) -> String? { DchCtl.refusal(["--xray", "api"] + a, create: true, newXray: true) }
+    private func why223(_ a: [String]) -> String? { DchCtl.refusal(["--xray", "api"] + a, create: true, xrayDch: [1, 223, 0]) }
     private let limitNeedsList = "--limit comes with --prompts or --refs"
 
     func testPromptsAndRefsAreAcceptedWithJSONAndLimit() {
@@ -287,11 +287,153 @@ final class DchXrayFlagParityTests: XCTestCase {
         XCTAssertTrue(DchCtl.hasXrayPrompts([2, 0, 0]))
         for f in ["--prompts", "--refs", "--limit"] {
             XCTAssertEqual(DchCtl.refusal(["--xray", "api", "--json", f], create: true), "\(f) is not allowed with --xray", f)
-            XCTAssertEqual(DchCtl.refusal(["--xray", "api", "--json", f], create: true, newXray: false), "\(f) is not allowed with --xray", f)
+            XCTAssertEqual(DchCtl.refusal(["--xray", "api", "--json", f], create: true, xrayDch: [1, 222, 0]), "\(f) is not allowed with --xray", f)
         }
         // an existing read still passes with the old gate
         for a in [["--json"], ["--json", "--tasks"], ["--json", "--follow", "--memory"], ["--json", "--ref", "x", "--scope", "all"]] {
-            XCTAssertTrue(DchCtl.refusal(["--xray", "api"] + a, create: true, newXray: false) == nil, a.joined(separator: " "))
+            XCTAssertTrue(DchCtl.refusal(["--xray", "api"] + a, create: true, xrayDch: [1, 222, 0]) == nil, a.joined(separator: " "))
+        }
+    }
+
+    // MARK: - #2172: --since, --no-github, --questions, --schedules, --answer, --notify (rframe.c ctl_xray@v1.224.0)
+
+    private func why224(_ a: [String]) -> String? { DchCtl.refusal(["--xray", "api"] + a, create: true, xrayDch: [1, 224, 0]) }
+    private let sinceAlone = "--since takes --json only"
+    private let answerNeedsTwo = "--answer needs a qid and a text"
+
+    /// The phone's argv (prosper-ios XrayLists.swift:129-150, XrayListsTests.swift:139-140, :541-544, :645). Red on the old
+    /// list: "--questions is not allowed with --xray", and the phone shows an empty Questions sheet.
+    func testPhoneArgvFormsAreAccepted() {
+        let ok: [[String]] = [
+            ["--questions", "--json"], ["--schedules", "--json"], ["--answer", "OQ-7", "Yes, ship it.", "--json"],
+            ["--json", "--follow", "--tasks", "--memory", "--schedules"], ["--prompts", "--json", "--limit", "500"],
+            ["--json"], ["--tasks", "--json"], ["--memory", "--json"],
+            ["--json", "--since", "2h"], ["--since", "2026-11-19T10:00:00Z", "--json"], ["--json", "--ref", "x", "--no-github"],
+            ["--answer", "OQ-7", "yes", "--notify", "api", "--json"], ["--json", "--notify", "api-qa", "--answer", "q1", "no"],
+            ["--json", "--answer", "OQ-7", "--json"],   // the text is the next element, even a flag's word
+            ["--json", "--search", "ab", "--scope", "project"],   // --scope with --search (#501)
+        ]
+        for a in ok { XCTAssertTrue(why224(a) == nil, a.joined(separator: " ")) }
+        XCTAssertTrue(DchCtl.follows(["--xray", "api", "--json", "--follow", "--tasks", "--memory", "--schedules"]))
+        XCTAssertFalse(DchCtl.follows(["--xray", "api", "--json", "--answer", "q1", "--follow"]), "an answer text, not the flag")
+    }
+
+    func testNewFlagsNeedTheirValuesAndComeOnce() {
+        XCTAssertEqual(why224(["--json", "--since"]), "--since needs a value")
+        XCTAssertEqual(why224(["--json", "--answer", "q1", "t", "--notify"]), "--notify needs a value")
+        XCTAssertEqual(why224(["--json", "--answer"]), answerNeedsTwo)
+        XCTAssertEqual(why224(["--json", "--answer", "q1"]), answerNeedsTwo, "one element after it")
+        XCTAssertEqual(why224(["--answer", "q1"]), answerNeedsTwo, "the scan before --json")
+        XCTAssertEqual(why224(["--answer", "q1", "--json"]), needsJSON, "--json taken as the text")
+        let twice: [([String], String)] = [
+            (["--questions", "--questions"], "--questions"), (["--schedules", "--schedules"], "--schedules"),
+            (["--since", "1h", "--since", "2h"], "--since"), (["--ref", "x", "--no-github", "--no-github"], "--no-github"),
+            (["--answer", "q1", "a", "--answer", "q2", "b"], "--answer"), (["--answer", "q1", "a", "--notify", "x", "--notify", "y"], "--notify"),
+        ]
+        for (a, f) in twice { XCTAssertEqual(why224(["--json"] + a), "\(f) twice", a.joined(separator: " ")) }
+    }
+
+    /// Red on the old one-of set: --questions, --schedules and --answer joined nothing, and the old words lacked --questions.
+    func testNewFlagsJoinTheExclusionWithDchsWords() {
+        let pairs: [[String]] = [
+            ["--questions", "--tasks"], ["--questions", "--schedules"], ["--schedules", "--memory"], ["--schedules", "--clear"],
+            ["--answer", "q1", "t", "--questions"], ["--questions", "--follow"], ["--answer", "q1", "t", "--follow"],
+            ["--questions", "--prompts"], ["--schedules", "--ref", "x"], ["--answer", "q1", "t", "--search", "ab"],
+            ["--follow", "--schedules", "--clear"],
+        ]
+        for p in pairs {
+            XCTAssertEqual(why224(["--json"] + p), exclusion, p.joined(separator: " "))
+            XCTAssertEqual(why224(p + ["--json"]), exclusion, p.joined(separator: " "))
+        }
+        XCTAssertEqual(why224(["--questions", "--tasks"]), needsJSON, "json first")
+        XCTAssertEqual(why224(["--json", "--answer", "-x", "t", "--questions"]), exclusion, "the exclusion before the qid")
+    }
+
+    func testSinceTakesJSONOnlyAndTheWithRefRules() {
+        for a in [["--tasks"], ["--ref", "x"], ["--follow"], ["--questions"], ["--full"], ["--scope", "all"], ["--budget-ms", "100"],
+                  ["--tasks", "--memory"], ["--answer", "q1", "t"]] {
+            XCTAssertEqual(why224(["--json", "--since", "2h"] + a), sinceAlone, a.joined(separator: " "))
+        }
+        XCTAssertEqual(why224(["--json", "--since", "bad", "--tasks"]), sinceAlone, "before the since value")
+        XCTAssertEqual(why224(["--since", "2h", "--tasks"]), needsJSON, "json first")
+        XCTAssertEqual(why224(["--json", "--since", "2h", "--no-github"]), "--no-github comes with --ref", "--no-github is no one-of flag")
+        XCTAssertEqual(why224(["--json", "--no-github"]), "--no-github comes with --ref")
+        XCTAssertEqual(why224(["--json", "--search", "ab", "--no-github"]), "--no-github comes with --ref")
+        XCTAssertEqual(why224(["--json", "--no-github", "--full"]), withRef, "--full before --no-github, as dch's order")
+        XCTAssertEqual(why224(["--json", "--no-github", "--scope", "all"]), "--no-github comes with --ref", "before --scope's")
+        XCTAssertEqual(why224(["--json", "--search", "ab", "--full"]), withRef, "--full still wants --ref")
+        XCTAssertEqual(why224(["--json", "--tasks", "--scope", "all"]), withRef)
+        XCTAssertEqual(why224(["--json", "--questions", "--notify", "api"]), "--notify comes with --answer")
+        XCTAssertEqual(why224(["--json", "--notify", "-x"]), "--notify comes with --answer", "before the notify value")
+    }
+
+    /// --follow takes --schedules as it takes --tasks and --memory (#686): the phone's live tab stream.
+    func testFollowTakesSchedules() {
+        for a in [["--follow", "--schedules"], ["--schedules", "--follow"], ["--follow", "--tasks", "--memory", "--schedules"]] {
+            XCTAssertTrue(why224(["--json"] + a) == nil, a.joined(separator: " "))
+        }
+        XCTAssertEqual(why224(["--json", "--follow", "--questions"]), exclusion, "--questions is not carried by the stream")
+    }
+
+    func testNewValuesAsDchChecksThem() {
+        func since(_ v: String) -> String? { why224(["--json", "--since", v]) }
+        for ok in ["0", "123456789012", "1m", "999999h", "7d", "2026-11-19T10:00:00Z", "2024-02-29T00:00:00Z", "2000-02-29T23:59:59Z",
+                   "1970-01-01T00:00:00Z", "2026-12-31T23:59:59Z"] {
+            XCTAssertTrue(since(ok) == nil, ok)
+        }
+        for bad in ["", "1234567890123", "1234567m", "2h ", "h", "2w", "2hh", "-1", "+1", "2026-11-19T10:00:00", "2026-11-19 10:00:00Z",
+                    "2026-11-19t10:00:00Z", "2025-02-29T00:00:00Z", "2100-02-29T00:00:00Z", "1969-12-31T23:59:59Z", "2026-13-01T00:00:00Z",
+                    "2026-00-10T00:00:00Z", "2026-01-00T00:00:00Z", "2026-04-31T00:00:00Z", "2026-11-19T24:00:00Z", "2026-11-19T10:60:00Z",
+                    "2026-11-19T10:00:60Z", "\u{FF12}h"] {
+            XCTAssertEqual(since(bad), DchCtl.sinceShape, bad.debugDescription)
+        }
+        func qid(_ v: String) -> String? { why224(["--json", "--answer", v, "yes"]) }
+        for ok in ["OQ-7", "a", "a.b_c-d", String(repeating: "q", count: 32)] { XCTAssertTrue(qid(ok) == nil, ok) }
+        for bad in ["", "-x", "a b", "a/b", "q\u{E9}", "a:b", String(repeating: "q", count: 33)] {
+            XCTAssertEqual(qid(bad), DchCtl.qidShape, bad.debugDescription)
+        }
+        func text(_ v: String) -> String? { why224(["--json", "--answer", "q1", v]) }
+        for ok in ["Yes, ship it.", "line 1\nline 2", "a\tb", "na\u{EF}ve", " x ", "-", "--json", String(repeating: "a", count: 4000)] {
+            XCTAssertTrue(text(ok) == nil, ok.debugDescription)
+        }
+        for bad in ["", " ", "\n\t ", "a\rb", "a\u{1}b", "a\u{7F}", "a\u{85}", "a\u{9F}", String(repeating: "a", count: 4001)] {
+            XCTAssertEqual(text(bad), DchCtl.answerShape, bad.debugDescription)
+        }
+        func notify(_ v: String) -> String? { why224(["--json", "--answer", "q1", "yes", "--notify", v]) }
+        for ok in ["api", "api-qa", String(repeating: "n", count: 64)] { XCTAssertTrue(notify(ok) == nil, ok) }
+        for bad in ["", "-api", "a:b", "a b", String(repeating: "n", count: 65)] {
+            XCTAssertEqual(notify(bad), DchCtl.notifyShape, bad.debugDescription)
+        }
+        XCTAssertEqual(why224(["--json", "--answer", "-x", ""]), DchCtl.qidShape, "the qid before the text")
+        XCTAssertEqual(why224(["--json", "--answer", "q1", "", "--notify", "-a"]), DchCtl.answerShape, "the text before the notify")
+        XCTAssertEqual(why224(["--json", "--since", "x", "--answer", "-x", "t"]), sinceAlone, "since alone before any value")
+        XCTAssertEqual(why224(["--json", "--search", "a", "--scope", "all"]), badSearch, "the search value under --scope")
+    }
+
+    /// Below each flag's first dch it is unlisted, as that dch's serve words it, and an existing read still passes.
+    func testNewFlagsFollowTheirFirstDch() {
+        XCTAssertEqual(DchCtl.xraySinceMinDch, [1, 113, 0])
+        XCTAssertEqual(DchCtl.xrayQuestionsMinDch, [1, 171, 0])
+        XCTAssertEqual(DchCtl.xraySchedulesMinDch, [1, 187, 0])
+        XCTAssertEqual(DchCtl.xrayAnswerMinDch, [1, 189, 0])
+        let gates: [([String], String, [Int], [Int])] = [
+            (["--json", "--since", "2h"], "--since", [1, 112, 99], [1, 113, 0]),
+            (["--json", "--ref", "x", "--no-github"], "--no-github", [1, 112, 0], [1, 113, 0]),
+            (["--questions", "--json"], "--questions", [1, 170, 9], [1, 171, 0]),
+            (["--schedules", "--json"], "--schedules", [1, 186, 0], [1, 187, 0]),
+            (["--json", "--follow", "--tasks", "--memory", "--schedules"], "--schedules", [1, 186, 0], [1, 188, 0]),
+            (["--answer", "OQ-7", "yes", "--json"], "--answer", [1, 188, 0], [1, 189, 0]),
+            (["--json", "--notify", "api", "--answer", "q1", "t"], "--notify", [1, 188, 0], [1, 189, 0]),
+            (["--prompts", "--json", "--limit", "500"], "--prompts", [1, 222, 0], [1, 223, 0]),
+        ]
+        for (a, f, below, at) in gates {
+            let tag = a.joined(separator: " ")
+            XCTAssertEqual(DchCtl.refusal(["--xray", "api"] + a, create: true, xrayDch: below), "\(f) is not allowed with --xray", tag)
+            XCTAssertEqual(DchCtl.refusal(["--xray", "api"] + a, create: true), "\(f) is not allowed with --xray", "no version: \(tag)")
+            XCTAssertTrue(DchCtl.refusal(["--xray", "api"] + a, create: true, xrayDch: at) == nil, tag)
+            for old in [["--json"], ["--tasks", "--json"], ["--json", "--follow", "--memory"]] {
+                XCTAssertTrue(DchCtl.refusal(["--xray", "api"] + old, create: true, xrayDch: below) == nil, "\(old) at \(below)")
+            }
         }
     }
 }

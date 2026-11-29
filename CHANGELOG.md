@@ -89,6 +89,8 @@ tag from the now-released section and put it on the new top draft.
   (#2159)
 - The Mac lets the iPhone app's lighter X-ray Prompts and Refs reads through when it runs dch
   1.223.0 or later. (#2169)
+- iPhone app: a Mac session's Questions and Schedules tabs list their items again, and answering a
+  question from the phone works (the Mac no longer refuses those reads). (#2172)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
