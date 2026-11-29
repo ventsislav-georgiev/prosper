@@ -70,11 +70,16 @@ final class XrayRefsTabTests: XCTestCase {
         defer { XrayPanels.refsTab = gate }
         XCTAssertTrue(XrayPanels.refsTabShips, "#1417: gate A is on in the product")
         XCTAssertFalse(XrayPanels.refsTab(), "gate A is off under XCTest")
-        XCTAssertEqual(applied().tabs, [.tasks, .memory, .prompts], "gate off: the tab set is unchanged")
+        var p = applied()
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .prompts], "gate off: the tab set is unchanged")
+        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts], "#2182: the gate alone decides Refs")
         XCTAssertTrue(applied().refs == nil, "gate off: no refs kept")
         XrayPanels.refsTab = { true }
-        XCTAssertEqual(applied().tabs, [.tasks, .memory, .prompts, .refs], "last (#2145: Tasks, Memory, Prompts, Search, Refs)")
-        XCTAssertEqual(applied("[]").tabs, [.tasks, .memory, .prompts], "an empty list: no tab")
+        p = applied()
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .prompts, .refs], "last (#2145: Tasks, Memory, Prompts, Search, Refs)")
+        p = applied("[]")
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .prompts], "an empty list: no rows")
+        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts, .refs], "#2182: the Refs tab stays, empty")
     }
 
     func testCountIsEveryRefHiddenKindsIncluded() {
@@ -191,7 +196,7 @@ final class XrayRefsTabTests: XCTestCase {
         XCTAssertEqual(run.jsonReads, 1, "the read on open")
         XCTAssertEqual(run.calls.filter { $0.count == 3 }.last, ["--xray", "api", "--json"])
         XCTAssertTrue(p.dchChapters == nil, "the pane keeps its own chapters")
-        XCTAssertEqual(p.tabs, [.tasks, .memory, .refs])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .refs])
         for s in [5.0, 10, 30, 60] { await tick(p, clock, at: s) }
         XCTAssertEqual(run.jsonReads, 1, "Tasks shown: no --json poll")
         XCTAssertEqual(run.tasksReads, 5, "Tasks polls every 5 s")
@@ -256,8 +261,10 @@ final class XrayRefsTabTests: XCTestCase {
         run.json = (3, Data())
         await tick(p, clock, at: 60)
         XCTAssertTrue(p.refs == nil)
-        XCTAssertEqual(p.tabs, [.tasks, .memory])
-        XCTAssertEqual(p.tab, .tasks, "the strip's first tab")
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
+        XCTAssertEqual(p.tab, .refs, "#2182: the shown tab stays")
+        XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts, .refs], "#2182: the Refs tab stays in the strip")
+        XCTAssertEqual(p.emptyLines(.refs), ["Refs unavailable"])
     }
 
     /// R1415-i1 (d): a switch to Refs while another read runs reads the refs at the next tick, not 30 s later.
@@ -282,6 +289,6 @@ final class XrayRefsTabTests: XCTestCase {
         await open(p, run)
         XCTAssertEqual(run.calls.count, 2, "Tasks and Memory only, as before")
         XCTAssertEqual(run.jsonReads, 0)
-        XCTAssertEqual(p.tabs, [.tasks, .memory])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
     }
 }

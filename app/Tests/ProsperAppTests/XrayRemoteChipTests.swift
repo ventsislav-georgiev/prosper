@@ -65,7 +65,7 @@ final class XrayRemoteChipTests: XCTestCase {
                 let p = try XCTUnwrap(XrayPanels.shared.open[m.layout.focused])
                 await p.reading?.value
                 XCTAssertEqual(p.tab, .tasks)
-                XCTAssertEqual(p.tabs, [.tasks, .memory])
+                XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
                 XCTAssertEqual(none, 0, "a Tasks tab: no reason")
                 XCTAssertEqual(Set(fake.calls), [["/fake/dch", "--xray", "example-host:api", "--tasks", "--json"],
                                                  ["/fake/dch", "--xray", "example-host:api", "--memory", "--json"]])

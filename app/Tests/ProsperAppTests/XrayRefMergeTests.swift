@@ -113,8 +113,9 @@ final class XrayRefMergeTests: XCTestCase {
     func testAnUnchangedOrEmptyMemoryReadPublishesNothing() {
         let p = panel()
         let empty = XrayPanelTasksTests.ndjson([XrayPanelMemoryTests.header, #"{"done":true,"count":0,"dropped":0}"#])
-        XCTAssertEqual(publishes(p) { p.takeMemory((0, empty)) }, 0)
+        XCTAssertEqual(publishes(p) { p.takeMemory((0, empty)) }, 1, "#2182: the first answer turns loading into No memory")
         XCTAssertTrue(p.memory == nil)
+        XCTAssertEqual(publishes(p) { p.takeMemory((0, empty)) }, 0, "an unchanged empty answer: nothing")
         XCTAssertEqual(publishes(p) { p.takeMemory((0, XrayPanelMemoryTests.memoryOut)) }, 1)
         XCTAssertEqual(publishes(p) { p.takeMemory((0, XrayPanelMemoryTests.memoryOut)) }, 0)
     }
@@ -125,6 +126,6 @@ final class XrayRefMergeTests: XCTestCase {
         XCTAssertTrue(XrayPanelModel.parse(.memory, (0, empty)).memory == nil)
         let p = panel()
         p.takeMemory((0, empty))
-        XCTAssertFalse(p.tabs.contains(.memory))
+        XCTAssertFalse(p.has(.memory))
     }
 }

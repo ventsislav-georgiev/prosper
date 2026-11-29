@@ -108,10 +108,11 @@ final class XrayRemoteTabsTests: XCTestCase {
             run.tasks = (code, Data())
             await tick(p, clock, at: 15)
             XCTAssertEqual(p.tasks?.tasks.count, kept ? 4 : nil, "exit \(code)")
-            XCTAssertEqual(p.tabs, kept ? [.tasks, .memory] : [.memory], "exit \(code)")
+            XCTAssertEqual(p.tabs.filter(p.has), kept ? [.tasks, .memory] : [.memory], "exit \(code)")
             XCTAssertEqual(p.unreachable, kept, "exit \(code)")
             XCTAssertEqual(p.footer.contains(Self.label), kept, "exit \(code): \(p.footer)")
-            if !kept { XCTAssertEqual(p.tab, .memory, "exit \(code): the strip moves to the tab left") }
+            XCTAssertEqual(p.tab, .tasks, "#2182: exit \(code): the shown tab stays")
+            if !kept { XCTAssertEqual(p.emptyLines(.tasks), ["Tasks unavailable"], "exit \(code)") }
         }
     }
 
@@ -124,7 +125,7 @@ final class XrayRemoteTabsTests: XCTestCase {
         run.tasks = (XrayPanels.overCap, Data())
         await open(p, run)
         XCTAssertTrue(p.tasks == nil)
-        XCTAssertEqual(p.tabs, [.memory])
+        XCTAssertEqual(p.tabs.filter(p.has), [.memory])
         XCTAssertFalse(p.unreachable)
         XCTAssertFalse(p.footer.contains(Self.label), "\(p.footer)")
         for s in [15.0, 30] { await tick(p, clock, at: s) }
@@ -154,7 +155,7 @@ final class XrayRemoteTabsTests: XCTestCase {
         p.read(dch: "/fake/dch", run: run.run)
         await p.reading?.value
         XCTAssertTrue(p.dchChapters == nil)
-        XCTAssertEqual(p.tabs, [.tasks, .memory])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
         XCTAssertFalse(p.unreachable)
         XCTAssertFalse(p.footer.contains(Self.label), "\(p.footer)")
         for s: TimeInterval in [15, 30] {
@@ -172,7 +173,7 @@ final class XrayRemoteTabsTests: XCTestCase {
         run.memory = (1, Data("dch: the host's dch does not know --memory\n".utf8))
         await open(p, run)
         XCTAssertTrue(p.loaded)
-        XCTAssertEqual(p.tabs, [], "no tab")
+        XCTAssertEqual(p.tabs.filter(p.has), [], "no tab")
         XCTAssertFalse(p.unreachable, "the host answered")
         for s in [15.0, 30, 600] { await tick(p, clock, at: s) }
         XCTAssertEqual(run.calls.count, 2, "no retry until the dch path's mtime moves (design 3.9)")
@@ -182,7 +183,7 @@ final class XrayRemoteTabsTests: XCTestCase {
         r2.tasks = (1, Data("dch: the host's dch does not know --tasks\n".utf8))
         await tick(q, c2, at: 15)
         XCTAssertTrue(q.tasks == nil, "a poll that does not know: the tab goes")
-        XCTAssertEqual(q.tabs, [.memory])
+        XCTAssertEqual(q.tabs.filter(q.has), [.memory])
         for s in [30.0, 45] { await tick(q, c2, at: s) }
         XCTAssertEqual(r2.tasksReads, 2, "no Tasks tab shown: no poll")
     }
@@ -194,7 +195,7 @@ final class XrayRemoteTabsTests: XCTestCase {
         run.tasks = (6, Data())
         await tick(p, clock, at: 15)
         XCTAssertTrue(p.tasks == nil, "exit 6: no Tasks tab")
-        XCTAssertEqual(p.tabs, [.memory])
+        XCTAssertEqual(p.tabs.filter(p.has), [.memory])
         XCTAssertEqual(p.memory?.count, 1)
     }
 
@@ -210,7 +211,7 @@ final class XrayRemoteTabsTests: XCTestCase {
         await tick(p, clock, at: 30)
         XCTAssertEqual(run.memoryReads, 3)
         XCTAssertEqual(p.memory?.count, 1, "exit 7: the rows are kept")
-        XCTAssertEqual(p.tabs, [.tasks, .memory])
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
         XCTAssertTrue(p.memoryFooter.contains(Self.label), "exit 7: \(p.memoryFooter)")
         run.memory = Self.mem
         await tick(p, clock, at: 60)

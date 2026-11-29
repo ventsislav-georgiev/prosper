@@ -55,7 +55,7 @@ final class XrayPromptsTabTests: XCTestCase {
         let (p, m) = try panel(Self.session())
         defer { m.stop() }
         XCTAssertEqual(m.chapters.count, 7)
-        XCTAssertEqual(p.tabs, [.prompts], "the transcript's tab; no Tasks or Memory read, no Responses (#1815)")
+        XCTAssertEqual(p.tabs.filter(p.has), [.prompts], "the transcript's tab; no Tasks or Memory read, no Responses (#1815)")
         XCTAssertEqual(titles(p.shownPrompts), [Self.lookAlike, "Continue the api work", "Fix the login test"],
                        "newest first, the 3 automatic rows and the agent message hidden")
         XCTAssertEqual(p.shownPrompts.first?.from, .own, "a typed look-alike stays the user's: no guessing on text")
@@ -237,9 +237,9 @@ final class XrayPromptsTabTests: XCTestCase {
     func testNoDchChaptersNoPromptsTab() throws {
         let (p, m) = try panel(Self.session())
         defer { m.stop() }
-        XCTAssertTrue(p.tabs.contains(.prompts), "dch's chapters: the tab")
+        XCTAssertTrue(p.has(.prompts), "dch's chapters: the tab")
         p.dchChapters = nil
-        XCTAssertFalse(p.tabs.contains(.prompts), "#1471: no dch chapters read: no Prompts tab")
+        XCTAssertFalse(p.has(.prompts), "#1471: no dch chapters read: no Prompts tab")
     }
 
     // MARK: #1815 (operator 11-21 items 3-4)

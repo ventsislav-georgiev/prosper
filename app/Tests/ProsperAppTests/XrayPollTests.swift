@@ -206,14 +206,15 @@ final class XrayPollTests: XCTestCase {
         for bad in [(Int32(6), ""), (Int32(2), "dch: does not know --tasks")] {
             let clock = Clock(), run = PollRun(), p = panel(clock)
             await open(p, run)
-            XCTAssertEqual(p.tabs, [.tasks, .memory])
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
             run.tasks = (bad.0, Data(bad.1.utf8))
             await tick(p, clock, at: 5)
             XCTAssertTrue(p.tasks == nil, "exit \(bad.0): no Tasks tab")
-            XCTAssertEqual(p.tabs, [.memory])
-            XCTAssertEqual(p.tab, .memory, "the strip moves to the tab left")
+            XCTAssertEqual(p.tabs.filter(p.has), [.memory])
+            XCTAssertEqual(p.tab, .tasks, "#2182: the shown tab stays")
+            XCTAssertEqual(p.emptyLines(.tasks), ["Tasks unavailable"], "#2182: exit \(bad.0)")
             for s in [10.0, 60] { await tick(p, clock, at: s) }
-            XCTAssertEqual(run.tasksReads, 2, "no Tasks tab shown: no poll")
+            XCTAssertEqual(run.tasksReads, 2, "a failed Tasks read: no poll until the dch path moves")
         }
     }
 
@@ -225,7 +226,7 @@ final class XrayPollTests: XCTestCase {
             run.tasks = (code, Data())
             await tick(p, clock, at: 15)
             XCTAssertEqual(p.tasks?.tasks.count, 4, "exit \(code): the rows are kept")
-            XCTAssertEqual(p.tabs, [.tasks, .memory])
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
             XCTAssertTrue(p.footer.contains("host unreachable"), "exit \(code): \(p.footer)")
             await tick(p, clock, at: 30)
             XCTAssertEqual(run.tasksReads, 3, "unreachable is not a failure: the poll goes on")
@@ -261,7 +262,7 @@ final class XrayPollTests: XCTestCase {
             XCTAssertTrue(p.tasks == nil, "remote \(remote): no Tasks tab")
             XCTAssertFalse(p.unreachable)
             XCTAssertFalse(p.footer.contains("host unreachable"), "\(p.footer)")
-            XCTAssertEqual(p.tabs, [])
+            XCTAssertEqual(p.tabs.filter(p.has), [])
             for s in [15.0, 30, 45] { await tick(p, clock, at: s) }
             mtime = Self.base + 3600
             for s in [60.0, 75] { await tick(p, clock, at: s) }
@@ -392,7 +393,7 @@ final class XrayPollTests: XCTestCase {
         run.tasks = (2, Data("dch: does not know --tasks".utf8))
         run.memory = (2, Data())
         await open(p, run)
-        XCTAssertEqual(p.tabs, [], "older dch: no tab")
+        XCTAssertEqual(p.tabs.filter(p.has), [], "older dch: no tab")
         for s in [5.0, 10, 60, 600] { await tick(p, clock, at: s) }
         XCTAssertEqual(run.tasksReads, 1, "no retry while the mtime stands")
         XCTAssertEqual(asked.last, "/fake/dch")

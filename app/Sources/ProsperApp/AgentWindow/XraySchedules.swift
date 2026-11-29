@@ -158,6 +158,19 @@ extension XrayPanelModel {
     /// #2180: the placeholder while a block is held (schedulesTab keeps one with rows) and none of its rows is pending now.
     func schedulesEmptyText(now: Date) -> String? { schedules.map { $0.shown(now: now).isEmpty ? XraySchedules.empty : nil } ?? nil }
 
+    /// #2182: off the Schedules tab its title ("Schedules N", always drawn) still drops when a listed recurring row
+    /// expires (shown(now:)): one redraw at the earliest such expiry, worked out once per block; never a per-second clock.
+    func schedulesExpiryTick() {
+        let t = now()
+        if schedulesExpiry == nil {
+            schedulesExpiry = schedules?.shown(now: t).compactMap { $0.recurring ? $0.expires : nil }.min() ?? .distantFuture
+        }
+        guard let e = schedulesExpiry, t >= e else { return }
+        schedulesExpiry = nil
+        schedulesRedraws &+= 1
+        objectWillChange.send()
+    }
+
     /// #2014: the countdowns' clock: the second while a pending row is due within the hour, else the minute.
     func scheduleClock() -> Int {
         let t = now().timeIntervalSince1970
