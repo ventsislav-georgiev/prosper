@@ -2430,7 +2430,7 @@ struct XrayBottomList: View {
 
     static let copyMenuID = "xray.pr.copy"
 
-    /// #2051: through Pasteboard.swift (a private pasteboard under XCTest), never NSPasteboard.general directly.
+    /// #2051: through Pasteboard.swift (a private pasteboard under XCTest), never the system pasteboard directly.
     static func copy(_ text: String) {
         Pasteboard.general.clearContents()
         Pasteboard.general.setString(text, forType: .string)
