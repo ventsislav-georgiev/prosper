@@ -135,6 +135,10 @@ tag from the now-released section and put it on the new top draft.
   hand loader instead of the system spinner. (#2206)
 - The X-ray extension card now shows the Prosper hand loader centred while it reads, like the other
   panes. (#2211)
+- The X-ray Questions tab no longer gets stuck on "Questions unavailable" after one failed read: it
+  keeps the questions it already showed, tries again after 2, 5 and 15 seconds and then every 30
+  seconds while the tab is open, keeps checking when there are no open questions, and says when the
+  list shown is an older copy ("Updated 5m ago"). (#2210)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

@@ -63,15 +63,15 @@ final class XrayQuestionsTabTests: XCTestCase {
         XCTAssertEqual(p.spoken(.questions), "Questions, 2 open")
     }
 
-    /// No tab for an older dch's refusal (exit 1, no error line), dch's "none" header with no rows, another schema, an
-    /// over-cap answer; exit 4 keeps the rows and says "host unreachable".
+    /// No tab for dch's "none" header with no rows, another schema, an over-cap answer; #2210: a failed read (exit 1, no
+    /// error line) keeps the rows; exit 4 keeps the rows and says "host unreachable".
     func testNoTabWithoutRows() {
         let p = panel()
         p.takeQuestions((0, Self.out))
         XCTAssertTrue(p.questions != nil)
         p.takeQuestions((1, Data("dch: unknown option --questions\n".utf8)))
-        XCTAssertTrue(p.questions == nil, "an older dch")
-        XCTAssertFalse(p.has(.questions))
+        XCTAssertTrue(p.questions != nil, "#2210: a failed read keeps the rows")
+        XCTAssertTrue(p.has(.questions))
         XCTAssertEqual(p.goneFooter, [], "no error line for the refusal")
         XCTAssertFalse(p.unreachable)
         let none = XrayPanelTasksTests.ndjson([#"{"schema":1,"session":"api","source":"none","partial":false}"#, Self.done])
@@ -197,11 +197,11 @@ final class XrayQuestionsTabTests: XCTestCase {
         }
     }
 
-    /// An older dch refuses --questions: no tab, no error line, the remembered Questions tab falls to the first tab, and
-    /// no poll reads it again.
+    /// An older dch refuses --questions (#2210: exit 2, bad usage): no tab, no error line, the remembered Questions tab
+    /// falls to the first tab, and (#2210) only the 30 s poll reads it again, never a fast retry.
     func testAnOlderDchsRefusalHidesTheTab() async {
         await withQuestions {
-            let clock = Clock(), rec = Recorder(questions: (1, Data())), p = live(clock, tab: .questions)
+            let clock = Clock(), rec = Recorder(questions: (2, Data())), p = live(clock, tab: .questions)
             p.below = { .questions }   // #2145: the remembered Questions tab is the bottom pane's
             p.read(dch: "/fake/dch", run: rec.run)
             await p.reading?.value
@@ -215,7 +215,7 @@ final class XrayQuestionsTabTests: XCTestCase {
                 p.tick()
                 await p.reading?.value
             }
-            XCTAssertEqual(rec.count("questions"), 1, "never read again")
+            XCTAssertEqual(rec.count("questions"), 4, "#2210: at 30, 60 and 90 s, the 30 s poll only")
             p.stop()
         }
     }

@@ -108,7 +108,7 @@ final class XrayTabsStayTests: XCTestCase {
         p.takeQuestions((0, XrayPanelTasksTests.ndjson([XrayQuestionsTabTests.header, #"{"done":true,"count":0,"dropped":0}"#])))
         XCTAssertFalse(p.has(.questions))
         XCTAssertEqual(p.emptyLines(.questions), ["No questions in this session."])
-        p.takeQuestions((1, Data()))
+        p.takeQuestions((2, Data()))   // #2210: a refusal (exit 2); a failed read keeps "No questions" and is retried
         XCTAssertEqual(p.emptyLines(.questions), ["Questions unavailable"])
         p.schedules = nil
         XCTAssertEqual(p.emptyLines(.schedules), ["Schedules unavailable"], "no follow carries --schedules: never No …")

@@ -16,6 +16,10 @@ import AppKit
 // carries questions (dch refuses `--follow --questions`), so this poll runs beside one too.
 // #2145: Questions and Schedules show in the bottom pane (`below`), beside a top tab: the Questions poll keeps its own
 // 30 s clock (lastQuestions) and goes first when due; the top tab's polls keep theirs (lastRead).
+// #2210 (operator 2026-11-30, "make this working robust and fast"): the Questions poll never gives up. A failed read
+// (a non-zero exit but 2, a timeout, no header, dch's own failure line) keeps the rows and is read again at 2, 5, then
+// 15 s, then the 30 s cadence; a refusal (exit 2, another schema) and an empty list keep the 30 s poll. All of it only
+// while the bottom pane shows Questions (hidden: no read at all).
 
 /// #1636: per poll form ("t" Tasks, "m" Memory, "r" Refs, "c" chapters, #1974 "q" Questions): the last answer (status, hash, byte count) and how many identical ones followed.
 struct XrayQuiet {
@@ -42,8 +46,14 @@ extension XrayPanelModel {
     var quietKey: String {
         loaded && tab == .memory ? "m" : loaded && tab == .refs ? "r" : tab == .prompts ? "c" : "t"
     }
-    /// #1974, #2145: the Questions poll's spacing (30 s, its quiet backoff), on its own clock.
-    var questionsInterval: TimeInterval { quiet.spacing("q", base: 30) }
+    /// #1974, #2145: the Questions poll's spacing (30 s, its quiet backoff), on its own clock. #2210: after failed reads
+    /// 2, 5, then 15 s (questionsBackoff), then 30 s flat (an identical failure never stretches it).
+    var questionsInterval: TimeInterval {
+        guard questionsFails > 0 else { return quiet.spacing("q", base: 30) }
+        return Self.questionsBackoff.indices.contains(questionsFails - 1) ? Self.questionsBackoff[questionsFails - 1] : 30
+    }
+    /// #2210: the retries after a failed Questions read; past them with no answer ever, "Questions unavailable".
+    static let questionsBackoff: [TimeInterval] = [2, 5, 15]
 
     /// One tick (the product's ticker fires each second; rows call it with an injected clock).
     func tick() {
@@ -69,7 +79,8 @@ extension XrayPanelModel {
         let prose = tab == .prompts && dchChapters != nil && fromDch() && follow == nil
         let refsShown = tab == .refs && refs != nil && follow == nil   // #1415: only while Refs is the shown tab (gate A keeps it nil)
         let streamed = follow?.carriesTasks == true   // #1475 c: the follow carries Tasks and Memory: no poll beside it
-        let asked = below == .questions && questions != nil   // #1974: never carried by the follow; gone (a refusal): not polled
+        // #1974: never carried by the follow. #2210: polled whatever the last read said (a failure, an empty list, a refusal)
+        let asked = below == .questions && XrayPanels.questionsTab()
         // #1976: an open drawn early (kept rows, its tab answered) whose reads a cancel left out still reads them all
         guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil) || asked || prose || refsShown) else { return }
         // #2145: the bottom pane's Questions, on its own clock, before the top tab's read
@@ -110,10 +121,35 @@ extension XrayPanelModel {
         }
     }
 
-    /// #1974: as take, for the Questions tab: exit 4 or 7 (a remote -1) keeps the rows and says "host unreachable"; any
-    /// other answer replaces them by Tasks' rule (an older dch's refusal of the form: no tab and no line, never retried
-    /// while the tab is gone).
+    /// #1974: as take, for the Questions tab (#2210: takeQuestions(_ p:)).
     func takeQuestions(_ r: (status: Int32, out: Data)) { take(Self.parse(.questions, r)) }
+
+    /// #2210: one Questions read, by its outcome (XrayParsed.Outcome). An answer replaces the rows (an empty list: none,
+    /// "No questions"), with dch #789's stale age; a refusal says "Questions unavailable" (rows already shown stay); a
+    /// failure keeps whatever is shown (rows, "No questions", Reading…) and counts toward the backoff, and only once the
+    /// retries ran out with no answer ever heard says unavailable. Exit 4 or 7 (a remote -1) also says "host unreachable".
+    func takeQuestions(_ p: XrayParsed) {
+        put(\.unreachable, unreached(p.status))
+        switch p.outcome {
+        case .answer:
+            questionsFails = 0
+            put(\.questions, p.tasks)
+            let since: Date? = p.stale ? p.age.map { now().addingTimeInterval(-TimeInterval($0)) } ?? Date.distantPast : nil
+            put(\.questionsStaleSince, since)
+            mark(.questions, false, final: p.final)
+            // #2199: a whole read of a live local session is a count the sidebar row keeps; a partial one, a failure, a
+            // cached (stale, #2210) one, or a remote or History target is none
+            if p.final, !p.stale, let n = p.open, let dir = target.dir, !target.record {
+                Self.noteCounts(AgentSessionKey(dir: dir, name: target.name), n)
+            }
+        case .refused:
+            questionsFails = 0
+            mark(.questions, true)
+        case .failed:
+            questionsFails = min(questionsFails + 1, Self.questionsBackoff.count + 1)
+            if questionsFails > Self.questionsBackoff.count, !has(.questions), !heard.contains(.questions) { mark(.questions, true) }
+        }
+    }
 
     /// #1389: one chapters read (`--xray <n> --json`), labelled as Tasks' (takeChapters); #1415: a Transcript pane's
     /// keeps the refs alone (takeRefs).
@@ -176,14 +212,14 @@ extension XrayPanelModel {
     /// #2091: an answer parsed (XrayPanelModel.parse, off main in the reads) by its kind's rules above; only put() and
     /// the published writes run here, on main.
     func take(_ p: XrayParsed) {
+        if p.kind == .questions { return takeQuestions(p) }   // #2210
         if p.kind != .memory, unreached(p.status) {   // Memory's caller decides (readMemory)
             unreachable = true
             // #2182: no rows to keep: the tab says unavailable, not loading for good
             let tabs: [XrayTab] = switch p.kind {
             case .tasks: [.tasks]
-            case .questions: [.questions]
             case .refs: [.refs]
-            case .memory: []
+            case .memory, .questions: []   // their own takes decide
             case .chapters: p.refsRead ? [.prompts, .refs] : [.prompts]
             }
             for t in tabs where !has(t) { mark(t, true) }
@@ -197,15 +233,7 @@ extension XrayPanelModel {
             mark(.tasks, failed, final: p.final)   // #2182; #2183: a partial or cut read keeps it Reading… / Updating…
             if p.status == XrayPanels.overCap { tasksRefused = true }   // #1407: no Tasks read again until the panel is reopened
             if failed { failedMtime = dch.flatMap(mtime) }
-        case .questions:
-            put(\.unreachable, false)
-            put(\.questions, p.tasks)
-            mark(.questions, p.status != 0, final: p.final)   // #2182: an older dch's refusal of the form says unavailable
-            // #2199: a whole read of a live local session is a count the sidebar row keeps; a partial one, a refusal (parse
-            // sets no open for an exit not 0) or a remote or History target is none
-            if p.final, let n = p.open, let dir = target.dir, !target.record {
-                Self.noteCounts(AgentSessionKey(dir: dir, name: target.name), n)
-            }
+        case .questions: break   // #2210: takeQuestions(_ p:), above
         case .memory:
             takeMemory(p.memory)
             mark(.memory, p.status != 0, final: p.final)

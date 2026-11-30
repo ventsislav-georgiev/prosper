@@ -316,6 +316,15 @@ struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs)
     var final = true
     /// #2199: .questions: the read's open count when its list is dch's (schema 1), rows or none; nil: not known.
     var open: Int?
+    /// #2210: how a .questions read ended: an answer (rows or an empty list), a refusal of the form (an older dch's bad
+    /// usage, exit 2, or a header schema this app does not read), or a failure to retry (any other non-zero exit, a
+    /// timeout, no header, or dch's "source":"none" with its command's warn and no row).
+    enum Outcome: Sendable { case answer, refused, failed }
+    var outcome = Outcome.answer
+    /// #2210 (dch #789): the header's "stale":true (dch answered from its cached list after a fresh read failed) and its
+    /// "age" in whole seconds (nil: absent or not a sane number). An older dch sends neither: fresh.
+    var stale = false
+    var age: Int?
 
     /// Rows count the work: every parse, and the ones run on the main thread (the reads must add none there).
     static let parses = OSAllocatedUnfairLock(initialState: (all: 0, main: 0))
@@ -453,6 +462,12 @@ final class XrayPanelModel: ObservableObject {
     var lastRead = Date.distantPast
     /// #2145: when the last `--questions` read started (the open's or the bottom pane's poll).
     var lastQuestions = Date.distantPast
+    /// #2210: `--questions` reads that failed in a row (an answer or a refusal resets it): the poll's backoff
+    /// (XrayPoller questionsInterval), and past the retries with no answer ever, "Questions unavailable".
+    var questionsFails = 0
+    /// #2210 (dch #789): the shown Questions rows are dch's cached answer from this time (now less its "age");
+    /// .distantPast: stale with no age; nil: fresh. The faint "Updated 5m ago" line (questionsFooter).
+    @Published var questionsStaleSince: Date?
     var quiet = XrayQuiet()   // #1636: the poller's idle backoff (XrayPoller.swift)
     var failed = false
     var failedMtime: Date?
@@ -589,6 +604,7 @@ final class XrayPanelModel: ObservableObject {
     nonisolated static func parse(_ kind: XrayParsed.Kind, _ r: (status: Int32, out: Data), refs: Bool = false) -> XrayParsed {
         XrayParsed.counted(onMain: Thread.isMainThread)
         var p = XrayParsed(kind: kind, status: r.status, refsRead: refs)
+        if kind == .questions, r.status != 0 { p.outcome = r.status == 2 ? .refused : .failed }   // #2210
         guard r.status == 0 else { return p }
         switch kind {
         case .tasks, .questions:
@@ -596,6 +612,12 @@ final class XrayPanelModel: ObservableObject {
             // #2199 (QA n2): dch's list `questions` counts pending rows only (an `active` question is not counted there), so the
             // noted count is the pending ones, not XrayTasks.open (active + pending)
             if kind == .questions, t.schema == 1 { p.open = t.tasks.filter { $0.status == .pending }.count }
+            // #2210: no header is a failed read (retried); another schema a refusal; dch's own failure line is a failure
+            if kind == .questions {
+                p.outcome = t.schema == nil ? .failed : t.schema != 1 ? .refused
+                    : t.tasks.isEmpty && t.source == "none" && t.headerWarn?.isEmpty == false ? .failed : .answer
+                (p.stale, p.age) = staleHeader(r.out)
+            }
         case .memory: p.memory = XrayMemory.parse(r.out); p.final = p.memory?.final ?? true; if p.memory?.count == 0 { p.memory = nil }
         case .refs: p.refs = XrayRefs.parse(r.out)
         case .chapters:
@@ -606,6 +628,17 @@ final class XrayPanelModel: ObservableObject {
             if refs { p.refs = XrayRefs.parse(o) }
         }
         return p
+    }
+
+    /// #2210 (dch #789): the first line's "stale" and "age" (seconds). One decode of that line alone (at most
+    /// XrayTasks.maxLine bytes), off main with the parse; a malformed or absent pair reads fresh, as an older dch's.
+    nonisolated static func staleHeader(_ out: Data) -> (stale: Bool, age: Int?) {
+        struct Head: Decodable { let stale: Bool?; let age: Double? }
+        let end = out.firstIndex(of: 0x0A) ?? out.endIndex
+        guard out.distance(from: out.startIndex, to: end) <= XrayTasks.maxLine,
+              let h = try? JSONDecoder().decode(Head.self, from: out[out.startIndex..<end]), h.stale == true else { return (false, nil) }
+        // checked before Int(): finite, not negative, at most ~31 years
+        return (true, h.age.flatMap { $0.isFinite && $0 >= 0 && $0 <= 1e9 ? Int($0) : nil })
     }
 
     /// #2091: parse, off the main actor (a detached task, as XrayRichBlock.parse); the caller takes the value on main.
@@ -1028,6 +1061,14 @@ final class XrayPanelModel: ObservableObject {
 
     /// R1355-i1: the footer of the tabs the strip lands on: memoryFooter, then why Search went.
     var goneFooter: [String] { memoryFooter + (searchGone.map { [$0] } ?? []) }
+
+    /// #2210 (dch #789): the Questions list's footer: "Updated 5m ago" (the rows' age, XrayTaskRow.age, moving with the
+    /// ticker's minute) while they are dch's cached answer, then goneFooter.
+    var questionsFooter: [String] {
+        guard let s = questionsStaleSince else { return goneFooter }
+        let a = s == .distantPast ? nil : XrayTaskRow.age(s, now: now())?.short
+        return [a.map { "Updated \($0) ago" } ?? "Updated earlier"] + goneFooter
+    }
 
     /// Esc: clears the filter, then closes.
     func escape() {
@@ -2175,7 +2216,7 @@ struct XrayPanelView: View {
         case .prompts: promptsTab
         case .schedules: schedulesTab
         case .questions:
-            taskList(panel.questionLines, cols: panel.questionCols, filterLabel: "Filter questions", title: nil, footer: panel.goneFooter,
+            taskList(panel.questionLines, cols: panel.questionCols, filterLabel: "Filter questions", title: nil, footer: panel.questionsFooter,
                      questions: true)
         case .tasks: tasksTab
         }
