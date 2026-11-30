@@ -110,7 +110,7 @@ final class PtyChildTests: XCTestCase {
         }
         let allowed: Set = ["none", "sigset_t", "sigemptyset", "sigprocmask", "SIG_SETMASK",
                             "dir", "chdir", "root", "argv", "envp", "execve",
-                            "close", "amaster", "login_tty", "aslave",
+                            "close", "amaster", "login_tty", "aslave", "_exit",
                             "if", "let", "var", "nil", "_"]
         for line in code {
             XCTAssertFalse(line.contains("\""), "string literal in the forked child: \(line)")
