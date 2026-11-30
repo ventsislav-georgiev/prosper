@@ -13,8 +13,8 @@
   {
    "name": "2223-repo-any-number",
    "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
-   "old": "guard let n = o[k] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }",
-   "new": "guard let n = o[k] as? NSNumber else { return nil }",
+   "old": "guard let n = d[k] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }",
+   "new": "guard let n = d[k] as? NSNumber else { return nil }",
    "expect": "killed",
    "note": "lookup flag(): drop the CFBoolean check: testMethodChoiceAndStrictLookup (\"autoMergeAllowed\":1 parses)"
   },
@@ -93,7 +93,7 @@
   {
    "name": "2223-no-id-cache",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        if ids[k] == nil {\n",
+   "old": "        if on || ids[k] == nil {\n",
    "new": "        if true {\n",
    "expect": "killed",
    "note": "turn(): \"if ids[k] == nil\" -> \"if true\": testToggleRunsGhAndFlipsTheBadge (the turn-off re-runs the lookup: 6 argv not 5 after the second PR; runs 8 not 6)"
