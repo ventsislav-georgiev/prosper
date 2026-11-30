@@ -29,18 +29,18 @@
   {
    "name": "2182-empty-label-gone",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "? [Self.noRows[t] ?? \"\"] : [\"\\(t.rawValue) unavailable\"]",
-   "new": "? [] : [\"\\(t.rawValue) unavailable\"]",
+   "old": "? [Self.noRows[t] ?? \"\"] + (t == .questions",
+   "new": "? [] + (t == .questions",
    "expect": "killed",
-   "note": "#2182: the row that must fail is XrayTabsStayTests/testTasksAndMemoryEmptiedByAFollowBlockStayPicked (emptyLines(.tasks) == [\"No tasks for this session\"])"
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testTasksAndMemoryEmptiedByAFollowBlockStayPicked (emptyLines(.tasks) == [\"No tasks for this session\"]) Re-anchored for #2215 (emptyLines split over two lines)."
   },
   {
    "name": "2182-unavailable-label-gone",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "? [Self.noRows[t] ?? \"\"] : [\"\\(t.rawValue) unavailable\"]",
-   "new": "? [Self.noRows[t] ?? \"\"] : [Self.noRows[t] ?? \"\"]",
+   "old": "\n            : [\"\\(t.rawValue) unavailable\"]",
+   "new": "\n            : [Self.noRows[t] ?? \"\"]",
    "expect": "killed",
-   "note": "#2182: the row that must fail is XrayTabsStayTests/testFailedOneShotReadsSayUnavailableAndKeepTheTab ([\"Tasks unavailable\"])"
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testFailedOneShotReadsSayUnavailableAndKeepTheTab ([\"Tasks unavailable\"]) Re-anchored for #2215 (emptyLines split over two lines)."
   },
   {
    "name": "2182-no-before-answer",
