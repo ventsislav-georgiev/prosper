@@ -36,13 +36,14 @@ extension AgentWindowD1Tests {
         repeat { settle(host); n += 1 } while !done() && n < 40
     }
 
-    /// #2246: settles `host` a fixed 8 passes (each runs the main run loop 50 ms and lays out twice) for rows that
-    /// read what must NOT change, or a flip already made. The focus code under AgentWindow/ and Control/ moves the
-    /// keys only on the main queue and in SwiftUI update passes (no timer or delayed hop: rg asyncAfter, Timer,
-    /// Task.sleep there), so a wrong move lands in the first passes; was `paneFocusDrain(host)`, 40 passes.
+    /// #2246: settles `host` for rows that read what must NOT change, or a flip already made. Long enough for the
+    /// slowest delayed key move (QA v1000 n1): an unfocused pane attaches after `attachRest`, its terminal starts after
+    /// `screenWait` and only then runs a pending focus() (AgentTerminal start: `if focusPending { focus() }`); so
+    /// both waits plus one pass of 50 ms each (was 40 passes, at least 2 s).
     @MainActor
     func paneFocusDrain(_ host: NSView) {
-        for _ in 0..<8 { settle(host) }
+        let passes = Int(((AgentWindowModel.attachRest + AgentTerminalController.screenWait) / 0.05).rounded(.up)) + 1
+        for _ in 0..<passes { settle(host) }
     }
 
     /// #1471: the focused pane's terminal view once its (fake) client is live, or nil (was: the window's only input box).
