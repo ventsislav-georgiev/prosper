@@ -1117,7 +1117,7 @@ struct AgentSessionsSection: View {
     static let dockedLabel = "Dock the X-ray drawer (the terminal makes room)"   // #2055
     static let dockedHint = "Off: the drawer opens over the terminal."
     static let openWithNewLabel = "Open the X-ray drawer with new sessions"   // #2055
-    static let openWithNewHint = "Each session remembers whether you left its drawer open."
+    static let openWithNewHint = "New sessions start with the drawer open. Opening or closing it is remembered for each session regardless."
     static let roundedLabel = "Rounded corners"
     static let githubLabel = "Look up issues and pull requests on GitHub"   // #1623
     static let githubHint = "Read-only, through gh; a remote host uses its own gh login. Off covers this Mac and hosts with dch 1.113.0 or later."

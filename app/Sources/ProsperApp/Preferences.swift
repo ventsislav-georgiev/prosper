@@ -503,6 +503,8 @@ enum Preferences {
         static let xrayDocked = "xrayDocked"
         // #2055: whether a session newly shown in a pane opens with its X-ray drawer; off unless set on; per Mac, not in SyncedKeys.
         static let xrayOpenWithNewSessions = "xrayOpenWithNewSessions"
+        // #2239: each session's X-ray drawer open/closed choice (JSON, oldest first, capped); per Mac, not in SyncedKeys.
+        static let xrayRemembered = "xrayRemembered"
         // #1923: the Agent Sessions Full sidebar's dragged width in points at UI scale 1.0; per Mac, not in SyncedKeys.
         static let agentSidebarWidth = "agentSidebarWidth"
         // #1623: whether an X-ray ref read may look an issue or PR up through the user's gh login (dch 1.111.0+); on unless set off; per Mac, not in SyncedKeys.
@@ -1613,6 +1615,20 @@ enum Preferences {
     static var xrayOpenWithNewSessions: Bool {
         get { defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.xrayOpenWithNewSessions) }
+    }
+
+    /// #2239: a session's drawer choice, stored by the target's identity (what XrayTarget hashes on).
+    struct XrayChoice: Codable, Equatable {
+        var name: String
+        var dir: String?
+        var record: Bool
+        var open: Bool
+    }
+
+    /// #2239: the drawer choices, oldest first. Outside data (another build or a hand edit): undecodable reads as none.
+    static var xrayRemembered: [XrayChoice] {
+        get { defaults.data(forKey: Keys.xrayRemembered).flatMap { try? JSONDecoder().decode([XrayChoice].self, from: $0) } ?? [] }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Keys.xrayRemembered) }
     }
 
     /// #1473: the X-ray drawer's width in points at UI scale 1.0, nil when unset (the default). Outside data (another build
