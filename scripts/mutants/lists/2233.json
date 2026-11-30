@@ -1,0 +1,86 @@
+{
+ "entry": "2233",
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "2233-no-hold",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "{ held && viewing == seen ? shown",
+   "new": "{ false && viewing == seen ? shown",
+   "expect": "killed",
+   "note": "view's `held &&` -> `false &&`; testTheEyeMarksAFreshSwitchUntilDchMoves \"the lag\" (stale a1 wins); testTheEyeFollowsDchBackOnceItMoved \"the lag: the eye on the switch\""
+  },
+  {
+   "name": "2233-hold-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "{ held && viewing == seen ? shown",
+   "new": "{ held && true ? shown",
+   "expect": "killed",
+   "note": "view's `viewing == seen` -> `true`; testTheEyeMarksAFreshSwitchUntilDchMoves \"hand-back\" (view(\"main\") answers a2)"
+  },
+  {
+   "name": "2233-begin-no-seen",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(target, target, nil, viewing, false)",
+   "new": "(target, target, nil, nil, false)",
+   "expect": "killed",
+   "note": "begin records seen = nil; testTheEyeMarksAFreshSwitchUntilDchMoves \"the lag\"; testSwitchModelRecordsTheViewingItBeganOn (seen nil)"
+  },
+  {
+   "name": "2233-refused-holds",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        pending = nil\n        switch r {",
+   "new": "        pending = nil; held = true\n        switch r {",
+   "expect": "killed",
+   "note": "finish sets held for every answer; testTheEyeMarksAFreshSwitchUntilDchMoves \"refused\"/\"busy\" (view nil / a2, not a1); testTheEyeFollowsDchBackOnceItMoved refused f.saw(\"main\") returns true"
+  },
+  {
+   "name": "2233-run-no-viewing",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard state.begin(target, viewing: viewing)",
+   "new": "guard state.begin(target)",
+   "expect": "killed",
+   "note": "the model's run drops viewing; testSwitchModelRecordsTheViewingItBeganOn (seen nil)"
+  },
+  {
+   "name": "2233-saw-same-clears",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard viewing != seen else { return false }\n        if pending",
+   "new": "        if pending",
+   "expect": "killed",
+   "note": "saw's `guard viewing != seen` removed; testTheEyeFollowsDchBackOnceItMoved \"the lag: dch reports nothing new\" (saw(\"a1\") clears held, returns true)"
+  },
+  {
+   "name": "2233-saw-no-inflight",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if pending != nil { seen = viewing; return true }",
+   "new": "if false { seen = viewing; return true }",
+   "expect": "killed",
+   "note": "`if pending != nil {...}` -> `if false {...}`; testTheEyeFollowsDchBackOnceItMoved \"in flight: dch's new value becomes seen\" (returns false, seen stays a1)"
+  },
+  {
+   "name": "2233-saw-not-held-writes",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard held else { return false }\n        held = false",
+   "new": "        guard true else { return false }\n        held = false",
+   "expect": "killed",
+   "note": "`guard held` -> `guard true`; testTheEyeFollowsDchBackOnceItMoved \"the same value again writes nothing\" and n.saw(\"a1\") (true); testSwitchModelSawPublishesOnlyOnChange \"no switch: nothing published\" (50)"
+  },
+  {
+   "name": "2233-saw-keeps-held",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        held = false\n        return true\n",
+   "new": "        return true\n",
+   "expect": "killed",
+   "note": "`held = false` removed; testTheEyeFollowsDchBackOnceItMoved XCTAssertFalse(st.held) and \"the user switched back ... follows dch\" (a2); testSwitchModelSawPublishesOnlyOnChange \"one publish, then none\" (51)"
+  },
+  {
+   "name": "2233-model-always-writes",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if s.saw(viewing) { state = s }",
+   "new": "_ = s.saw(viewing); state = s",
+   "expect": "killed",
+   "note": "model writes state on every saw; testSwitchModelSawPublishesOnlyOnChange \"no switch: nothing published\" (50, not 0)"
+  }
+ ]
+}

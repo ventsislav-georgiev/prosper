@@ -69,8 +69,8 @@
   {
    "name": "2222-eye-last-switch-first",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "func view(_ viewing: String?) -> String? { viewing ?? shown }",
-   "new": "func view(_ viewing: String?) -> String? { shown ?? viewing }",
+   "old": "{ held && viewing == seen ? shown : viewing ?? shown }",
+   "new": "{ held && viewing == seen ? shown : shown ?? viewing }",
    "expect": "killed",
    "note": "view(_:) returns shown ?? viewing: testTheEyeFollowsViewingOverTheLastSwitch (view(\"main\") answers \"a1\")"
   },
