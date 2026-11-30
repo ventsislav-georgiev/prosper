@@ -5,8 +5,11 @@
 # ~39 min of a ~50 min run (run 46456458470: build 604 s, tests 2331 s), so the
 # classes are split across 4 macOS jobs. Each job pays its own debug build (a SwiftPM
 # build tree is not shareable across jobs without a multi-GB artifact); that cost is
-# accepted for a ~20 min wall clock. The suite stays serial INSIDE each job: the
-# shared state (defaults, pasteboard seam) is per process, and every shard is its own
+# accepted for a ~20 min wall clock. The build is incremental (#2245): every job
+# restores the debug tree main last saved, and scripts/ci/restore_mtimes.py gives the
+# files unchanged since that tree's commit the mtimes its build record holds, so only
+# the files changed since then compile (see the Restore source mtimes step). The
+# suite stays serial INSIDE each job: the shared state (defaults, pasteboard seam) is per process, and every shard is its own
 # process on its own runner.
 #
 # Shards: every shard lists the built tests (`swift test list`) and runs
@@ -68,7 +71,8 @@ jobs:
   test:
     runs-on: xcode-27 # same image as release.yml: Xcode 27.0 = Swift 6.4
     # Build step 25 + plan ~1 + Test step 30 + setup and cache restore ~2 + shard 1's bun (5) and cache
-    # save (~3). Expected: build ~10 min (604 s in run 46456458470), tests ~10 min (~585 s per shard).
+    # save (~3). Expected: build ~1-2 min for a test-only change, a few min for an app change, ~10 min
+    # cold (604 s in run 46456458470); tests ~10 min (~585 s per shard).
     timeout-minutes: 70
     strategy:
       # Every shard reports its own reds; shard 1 also saves the build tree.
@@ -112,18 +116,34 @@ jobs:
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5, restore half
         with:
           # Own key family: tests build debug, release.yml and cache-warm.yml build
-          # release, so their tree is no starting point. Saved on main, so later
-          # pushes hit it; the restore-key drops only the image version (#443).
+          # release, so their tree is no starting point. Saved on every main push
+          # (#2245: the key ends with the commit, so the newest tree wins the
+          # restore-key match and the files to recompile are only those changed since
+          # it; a key fixed per image froze the tree at the image's first run).
+          # The restore-keys prefer the same image, then drop the image (#443).
           # Split restore/save: the combined action saves only on a green job, so
           # every red run rebuilt cold (~4.5 min); the save step below runs always.
           path: app/.build
-          key: spm-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.toolchain }}-${{ hashFiles('app/Package.resolved', 'app/Package.swift') }}-${{ steps.xcode.outputs.image }}
+          key: spm-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.toolchain }}-${{ hashFiles('app/Package.resolved', 'app/Package.swift') }}-${{ steps.xcode.outputs.image }}-${{ github.sha }}
           restore-keys: |
+            spm-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.toolchain }}-${{ hashFiles('app/Package.resolved', 'app/Package.swift') }}-${{ steps.xcode.outputs.image }}-
             spm-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.toolchain }}-${{ hashFiles('app/Package.resolved', 'app/Package.swift') }}-
 
       - name: Shard planner self-test
         # Before the build: a broken planner fails in seconds, not after a 10 min build.
         run: python3 -I -B scripts/ci/test_shards_test.py
+
+      - name: Source mtimes self-test
+        run: python3 -I -B scripts/ci/restore_mtimes_test.py
+
+      - name: Restore source mtimes
+        # Checkout gives every file a fresh mtime, and the Swift driver skips an input
+        # only when its mtime equals its build record's, so a restored tree recompiled
+        # every own file (run 46456458470: ~1150 files, 604 s). Files unchanged since
+        # the commit stamped in app/.build get their recorded mtime back; changed ones
+        # get a new one. No stamp, an unreachable commit or a Package change leaves the
+        # checkout's mtimes: a full build, as before.
+        run: python3 -I -B scripts/ci/restore_mtimes.py restore
 
       - name: Build
         id: build
@@ -133,7 +153,14 @@ jobs:
           # --build-system native: the backend scripts/build.sh ships with (the
           # swiftbuild default links against SDK 14.0, see build.sh).
           SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
-          swift build --build-tests --disable-keychain --build-system native
+          echo "SDKROOT=$SDKROOT" # a timestamped line: splits xcrun from package loading in the log
+          # --force-resolved-versions: the pins in Package.resolved, as the resolver
+          # would pick them; no resolution pass, and a stale Package.resolved fails here.
+          rc=0; swift build --build-tests --disable-keychain --build-system native --force-resolved-versions || rc=$?
+          # The commit (and source mtimes) this tree was built from, saved with the
+          # tree; on a red build too: the driver's record says which files failed.
+          python3 -I -B ../scripts/ci/restore_mtimes.py stamp --root ..
+          exit "$rc"
 
       - name: Plan shard
         id: plan
@@ -144,7 +171,7 @@ jobs:
           SHARDS: ${{ strategy.job-total }}
         run: |
           SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
-          swift test list --skip-build --disable-keychain --build-system native > "$RUNNER_TEMP/tests.txt"
+          swift test list --skip-build --disable-keychain --build-system native --force-resolved-versions > "$RUNNER_TEMP/tests.txt"
           plan=(python3 -I -B ../scripts/ci/test_shards.py plan --list "$RUNNER_TEMP/tests.txt" --timings ../scripts/ci/test-timings.json --count "$SHARDS")
           "${plan[@]}" --check
           FILTER=$("${plan[@]}" --index "$SHARD" --summary "$RUNNER_TEMP/shard.txt")
@@ -168,7 +195,7 @@ jobs:
           # Same backend as Build. Serial, not --parallel: suites share process-wide
           # state (defaults, pasteboard seam). --filter is this shard's classes.
           SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
-          swift test --skip-build --disable-keychain --build-system native --filter "$FILTER" --skip "$SKIP" 2>&1 | tee test.log
+          swift test --skip-build --disable-keychain --build-system native --force-resolved-versions --filter "$FILTER" --skip "$SKIP" 2>&1 | tee test.log
           exit "${PIPESTATUS[0]}"
 
       - name: Plugin host test (bun pin)
@@ -207,7 +234,10 @@ jobs:
         # mid-build would freeze a partial tree under the real key, and every
         # later run is then an exact hit that skips its own save. Shard 1 only: the
         # four trees are the same build, and four saves would race for one key.
-        if: ${{ !cancelled() && matrix.shard == 1 && steps.debugtree.outputs.cache-primary-key != '' && steps.debugtree.outputs.cache-hit != 'true' && steps.build.outcome != 'skipped' }}
+        # Main pushes only (#2245): each save is ~1.6 GB of the repo's 10 GB cache, and
+        # branches and PRs restore main's newest tree; a per-commit save on every
+        # ci/** push would evict the release tree cache-warm.yml keeps.
+        if: ${{ !cancelled() && matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.debugtree.outputs.cache-primary-key != '' && steps.debugtree.outputs.cache-hit != 'true' && steps.build.outcome != 'skipped' }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5, save half
         with:
           path: app/.build
