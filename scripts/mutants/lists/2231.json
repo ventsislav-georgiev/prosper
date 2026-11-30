@@ -1,0 +1,110 @@
+{
+ "entry": "2231",
+ "filter": "XrayPaneFilterTests",
+ "mutants": [
+  {
+   "name": "2231-question-filter-shared",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "filtered(questions?.questionGroups ?? [], self[filter: XrayPane(.questions)])",
+   "new": "filtered(questions?.questionGroups ?? [], filter)",
+   "expect": "killed",
+   "note": "shownQuestionGroups filters through `filter` (the top's), as at base testEachPaneFiltersOnlyItsOwnList (\"port\" in bottomFilter no longer narrows Questions)"
+  },
+  {
+   "name": "2231-bottom-listChanged",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if bottomFilter != oldValue { bottomListGen &+= 1 }",
+   "new": "if bottomFilter != oldValue { bottomListGen &+= 1; listChanged() }",
+   "expect": "killed",
+   "note": "bottomFilter's didSet also calls listChanged() testABottomKeystrokeInvalidatesOnlyTheBottomList (listGen moves, Prompts rebuilt)"
+  },
+  {
+   "name": "2231-subscript-set-top",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "set { if pane == .top { filter = newValue } else { bottomFilter = newValue } }",
+   "new": "set { filter = newValue }",
+   "expect": "killed",
+   "note": "subscript(filter:) set always writes `filter` testTheFieldBindsItsPanesFilter (the \"18\" lands in the top filter)"
+  },
+  {
+   "name": "2231-key-top-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if findPane == .bottom { bottomFilterFocused = true } else { filterFocused = true }",
+   "new": "filterFocused = true",
+   "expect": "killed",
+   "note": "key() always sets filterFocused, as at base testCommandFTargetsThePaneThatLastHadFocus (bottomFilterFocused stays false)"
+  },
+  {
+   "name": "2231-findPane-no-below",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "focusPane == .bottom && below() == .questions ? .bottom : .top",
+   "new": "focusPane == .bottom ? .bottom : .top",
+   "expect": "killed",
+   "note": "findPane drops `&& below() == .questions` testCommandFFallsBackToTheTopWithoutABottomFilter (folded/Schedules: goes bottom)"
+  },
+  {
+   "name": "2231-slash-bottom-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!filterFocused && !bottomFilterFocused && !answerFocused",
+   "new": "!filterFocused && !answerFocused",
+   "expect": "killed",
+   "note": "the \"/\" guard drops `!bottomFilterFocused` testSlashTypesInEveryField (a slash in the bottom field jumps)"
+  },
+  {
+   "name": "2231-slash-answer-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!filterFocused && !bottomFilterFocused && !answerFocused",
+   "new": "!filterFocused && !bottomFilterFocused",
+   "expect": "killed",
+   "note": "the \"/\" guard drops `!answerFocused` testSlashTypesInEveryField (a slash in the answer editor jumps)"
+  },
+  {
+   "name": "2231-escape-top-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if self[filter: pane].isEmpty { close() } else { self[filter: pane] = \"\" }",
+   "new": "if filter.isEmpty { close() } else { filter = \"\" }",
+   "expect": "killed",
+   "note": "escape(_:) clears/reads `filter` whatever the pane testEscClearsItsOwnPanesFilter (bottom Esc clears the top's \"ship\")"
+  },
+  {
+   "name": "2231-paneGen-shared",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayPane(t) == .top ? listGen : bottomListGen",
+   "new": "listGen",
+   "expect": "killed",
+   "note": "paneGen returns listGen for every tab testABottomKeystrokeInvalidatesOnlyTheBottomList (bottom gen does not move)"
+  },
+  {
+   "name": "2231-bottom-focus-no-pane",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "didSet { if bottomFilterFocused { focusPane = .bottom } }",
+   "new": "didSet { }",
+   "expect": "killed",
+   "note": "bottomFilterFocused's didSet no longer notes focusPane = .bottom testFocusStaysPerPane (focusPane stays .top)"
+  },
+  {
+   "name": "2231-noteFocus-noop",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "func noteFocus(_ pane: XrayPane) { focusPane = pane }",
+   "new": "func noteFocus(_ pane: XrayPane) { }",
+   "expect": "killed",
+   "note": "noteFocus does nothing testFocusStaysPerPane (noteFocus(.bottom) leaves .top)"
+  },
+  {
+   "name": "2231-open-no-focus",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "        answerFocused = true   // #2156: the editor takes the keys",
+   "new": "        // gone",
+   "expect": "killed",
+   "note": "openAnswer no longer sets answerFocused testTheAnswerEditorTakesFocus (answerFocused false after open)"
+  },
+  {
+   "name": "2231-cancel-keeps-focus",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "        answerFocused = false   // #2156\n",
+   "new": "\n",
+   "expect": "killed",
+   "note": "cancelAnswer no longer clears answerFocused testTheAnswerEditorTakesFocus (answerFocused true after Cancel)"
+  }
+ ]
+}
