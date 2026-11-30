@@ -578,8 +578,8 @@ struct AgentNewSessionView: View {
                             .tag(Optional(g.name))
                         }
                     }
+                    // #2218: the Picker's title is the one name VoiceOver reads (a second accessibilityLabel read "Group, Group").
                     .labelsHidden().pickerStyle(.menu).fixedSize()
-                    .accessibilityLabel(AgentNewSession.groupLabel)
                 }
             }
             // #2198: always shown, above Command. No error slot (a pick cannot fail): the row adds the control's height only.

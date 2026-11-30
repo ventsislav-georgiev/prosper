@@ -155,6 +155,8 @@ tag from the now-released section and put it on the new top draft.
   warning icon's name first. (#2217)
 - The New session form's Agent row (Claude | Codex | Shell) is named once by VoiceOver and no longer
   runs past the form's edge at the smallest UI size. (#2198)
+- Fixed the New session form's Group picker being read out twice ("Group, Group") by VoiceOver.
+  (#2218)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
