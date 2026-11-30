@@ -1,0 +1,62 @@
+{
+ "entry": "2206",
+ "filter": "ProsperLoadingPaneTests|MarketKitSheetTests/testPreparingSheetDrawsTheTraceLoaderUntilReady|TextViewerSettingsPaneTests/testASectionWithNothingYetDrawsTheTraceLoaderAndARenderedPageNone",
+ "mutants": [
+  {
+   "name": "2206-pane-no-a11y",
+   "file": "app/Sources/ProsperApp/ProsperLoadingPane.swift",
+   "old": "        .accessibilityLabel(spoken)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2206: ProsperLoadingPane.swift: drop \".accessibilityLabel(spoken)\"; the row that must fail is ProsperLoadingPaneTests/testPaneDrawsOneCentredLoaderOfItsSizeReadAsItsText (no AX node named \"Loading api, step one\"); also MarketKitSheetTests/testPreparingSheetDrawsTheTraceLoaderUntilReady and TextViewerSettingsPaneTests/testASectionWithNothingYet... (label gone)"
+  },
+  {
+   "name": "2206-pane-topleading",
+   "file": "app/Sources/ProsperApp/ProsperLoadingPane.swift",
+   "old": "        .frame(maxWidth: .infinity, maxHeight: .infinity)\n",
+   "new": "        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)\n",
+   "expect": "killed",
+   "note": "#2206: ProsperLoadingPane.swift: the max frame gets alignment: .topLeading; the row that must fail is ProsperLoadingPaneTests/testPaneDrawsOneCentredLoaderOfItsSizeReadAsItsText and testExtensionLoadingNodeDrawsTheLoaderOnlyWhileIndeterminate (assertCentred: midX off by >1.5 pt)"
+  },
+  {
+   "name": "2206-pane-size",
+   "file": "app/Sources/ProsperApp/ProsperLoadingPane.swift",
+   "old": "ProsperTraceLoader().frame(width: sz(size), height: sz(size))",
+   "new": "ProsperTraceLoader().frame(width: sz(40), height: sz(40))",
+   "expect": "killed",
+   "note": "#2206: ProsperLoadingPane.swift: frame sz(size) -> sz(40); the row that must fail is ProsperLoadingPaneTests/testPaneDrawsOneCentredLoaderOfItsSizeReadAsItsText (width sz(40) != sz(24))"
+  },
+  {
+   "name": "2206-render-spinner",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionViewRenderer.swift",
+   "old": "        if node.clampedProgress == nil {\n",
+   "new": "        if node.clampedProgress != nil {\n",
+   "expect": "killed",
+   "note": "#2206: ExtensionViewRenderer.swift LoadingRender: \"if node.clampedProgress == nil {\" -> \"!= nil\"; the row that must fail is ProsperLoadingPaneTests/testExtensionLoadingNodeDrawsTheLoaderOnlyWhileIndeterminate (indeterminate draws 0 loaders, determinate 1)"
+  },
+  {
+   "name": "2206-kit-spinner",
+   "file": "app/Sources/ProsperApp/MarketKitSheet.swift",
+   "old": "ProsperLoadingPane(text: MarketKitText.preparingLabel, size: 32)",
+   "new": "ProgressView().controlSize(.small).accessibilityLabel(MarketKitText.preparingLabel)",
+   "expect": "killed",
+   "note": "#2206: MarketKitSheet.swift: ProsperLoadingPane(text: preparingLabel, size: 32) -> ProgressView().controlSize(.small).accessibilityLabel(preparingLabel) (the TIP control); the row that must fail is MarketKitSheetTests/testPreparingSheetDrawsTheTraceLoaderUntilReady (0 loaders while preparing)"
+  },
+  {
+   "name": "2206-settings-spinner",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": "ProsperLoadingPane(size: 32).fixedSize(horizontal: false, vertical: true).padding(.vertical, sz(24))",
+   "new": "ProgressView().controlSize(.small)",
+   "expect": "killed",
+   "note": "#2206: ExtensionSettingsPane.swift: the loader line -> ProgressView().controlSize(.small) (the TIP control); the row that must fail is TextViewerSettingsPaneTests/testASectionWithNothingYetDrawsTheTraceLoaderAndARenderedPageNone (0 loaders, no \"Loading\u2026\")"
+  },
+  {
+   "name": "2206-market-predicate",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "{ empty && loading && error == nil }",
+   "new": "{ loading && error == nil }",
+   "expect": "killed",
+   "note": "#2206: MarketplaceWindow.swift listLoading: \"empty && loading && error == nil\" -> \"loading && error == nil\"; the row that must fail is ProsperLoadingPaneTests/testMarketplaceListLoaderOnlyWhileTheFirstPageLoads (a next page would draw the loader over rows)"
+  }
+ ]
+}
