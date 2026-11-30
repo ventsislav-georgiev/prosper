@@ -1,0 +1,38 @@
+{
+ "entry": "2219",
+ "filter": "AgentWindowRemoteSpawnTests/testHostPickerReadsOnOnce|AgentPoolUsageStatsTests/testRangeAndGroupByAreEachReadOnce|KitPaneViewTests/testEachSwitchIsReadOnceByItsLabel",
+ "mutants": [
+  {
+   "name": "2219-on-label",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "read \"On, On\").\n                    .labelsHidden().pickerStyle(.menu).fixedSize()\n",
+   "new": "read \"On, On\").\n                    .labelsHidden().pickerStyle(.menu).fixedSize()\n                    .accessibilityLabel(\"On\")\n",
+   "expect": "killed",
+   "note": "#2219: AgentNewSession.swift On picker: re-add `.accessibilityLabel(\"On\")` after `.labelsHidden().pickerStyle(.menu).fixedSize()`; the row that must fail is AgentWindowRemoteSpawnTests/testHostPickerReadsOnOnce (the control's names read [\"On\", \"On\"])"
+  },
+  {
+   "name": "2219-range-label",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolUsageStatsView.swift",
+   "old": "read it twice).\n                    .pickerStyle(.segmented).labelsHidden().fixedSize()\n",
+   "new": "read it twice).\n                    .pickerStyle(.segmented).labelsHidden().fixedSize()\n                    .accessibilityLabel(\"Range\")\n",
+   "expect": "killed",
+   "note": "#2219: AgentPoolUsageStatsView.swift: re-add `.accessibilityLabel(\"Range\")` after the Range picker's `.pickerStyle(.segmented).labelsHidden().fixedSize()`; the row that must fail is AgentPoolUsageStatsTests/testRangeAndGroupByAreEachReadOnce (\"Range\" read twice)"
+  },
+  {
+   "name": "2219-groupby-label",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolUsageStatsView.swift",
+   "old": "(as Range above).\n                        .pickerStyle(.segmented).labelsHidden().fixedSize()\n",
+   "new": "(as Range above).\n                        .pickerStyle(.segmented).labelsHidden().fixedSize()\n                        .accessibilityLabel(\"Group by\")\n",
+   "expect": "killed",
+   "note": "#2219: AgentPoolUsageStatsView.swift: re-add `.accessibilityLabel(\"Group by\")` after the Group by picker's chain; the row that must fail is AgentPoolUsageStatsTests/testRangeAndGroupByAreEachReadOnce (\"Group by\" read twice)"
+  },
+  {
+   "name": "2219-kit-title-label",
+   "file": "app/Sources/ProsperApp/Kit/KitPaneView.swift",
+   "old": "Toggle(c.label, isOn: isOn).toggleStyle(.switch).labelsHidden().disabled(!c.enabled)\n",
+   "new": "Toggle(c.title, isOn: isOn).toggleStyle(.switch).labelsHidden().disabled(!c.enabled).accessibilityLabel(c.label)\n",
+   "expect": "killed",
+   "note": "#2219: KitPaneView.swift toggle(): back to the base line `Toggle(c.title, \u2026)\u2026.accessibilityLabel(c.label)`; the row that must fail is KitPaneViewTests/testEachSwitchIsReadOnceByItsLabel (the switch's names [label, title] instead of [label])"
+  }
+ ]
+}
