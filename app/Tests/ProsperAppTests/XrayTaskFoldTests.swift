@@ -58,8 +58,9 @@ final class XrayTaskFoldTests: XCTestCase {
         p.toggleFold(Self.inProgress)
         XCTAssertEqual(headers(p), ["In progress 1 open", "Pending 2 shut", "Done 1 shut"], "back to the defaults")
         XCTAssertTrue(p.paneGen(.tasks) == gens.0 && p.paneGen(.questions) == gens.1, "no list moved to its top")
-        p.toggleFold(XrayFold(.tasks, "Dropped"))
-        XCTAssertTrue(p.foldOpen[XrayFold(.tasks, "Dropped")] == nil, "a group that does not fold keeps no state")
+        p.toggleFold(XrayFold(.questions, "Open"))
+        XCTAssertTrue(p.foldOpen[XrayFold(.questions, "Open")] == nil, "a group that does not fold keeps no state")
+        XCTAssertEqual(XrayFold.groups[XrayFold(.tasks, "Dropped")], false, "operator: only In progress opens by default")
         XCTAssertFalse(p.answeredOpen, "the Questions list's Answered is its own")
     }
 
