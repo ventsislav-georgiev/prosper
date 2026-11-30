@@ -120,6 +120,9 @@ struct AgentSession: Equatable, Identifiable {
     var pty: AgentSessionPty? = nil
     /// #2146: DchListRow.subagents, every state; nil when dch did not say (the X-ray Agents tab says it does not know).
     var subagents: [DchSubagent]? = nil
+    /// #2222: DchListRow.viewing, the view Claude Code's main screen shows (an agentId or "main"); nil when dch did not
+    /// say (the X-ray Agents tab then goes by Prosper's own last switch).
+    var viewing: String? = nil
     /// #1558: dch 1.101's `shells` (DchListRow.shells), newest first; [] when dch leaves the key out or runs none.
     var shells: [DchShell] = []
     /// #1996: dch 1.182's `agent` (DchListRow.agent): "claude", "codex", "" (dch says neither), nil (dch did not say).
@@ -886,7 +889,7 @@ enum AgentIsland {
                              transcriptPath: edit ? nil : mapping[row.name]?.path,
                              claudeForeground: foreground[row.name], cwd: row.cwd, harness: row.harness,
                              wireState: edit ? "idle" : row.state, pty: ptys[row.name],
-                             subagents: edit ? nil : row.subagents,
+                             subagents: edit ? nil : row.subagents, viewing: edit ? nil : row.viewing,
                              shells: edit ? [] : row.shells ?? [], agent: row.agent,
                              group: row.group, groupManual: row.groupManual, questions: edit ? nil : counts[row.name]?.questions,
                              schedules: edit ? nil : counts[row.name]?.schedules)

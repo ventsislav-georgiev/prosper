@@ -173,6 +173,9 @@ tag from the now-released section and put it on the new top draft.
   instead of "Tasks · prosper ledger", a list with a single group drops the header that only
   repeated the tab's count, and while you filter a quiet footer says how many rows match ("12 of
   180"). (#2227)
+- X-ray drawer, Agents tab: a subagent that runs in the foreground (which Claude Code cannot switch
+  to) is no longer offered as a click, the eye marks the view Claude Code really shows, and a Main
+  row stays while a subagent view is on screen so you can always switch back. (#2221, #2222)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

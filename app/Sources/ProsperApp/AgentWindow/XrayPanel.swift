@@ -1982,6 +1982,11 @@ struct XrayAgentRef: Equatable, Sendable {
     let id: String?
     /// The row as shown (OutsideText), for "Show <name>".
     let name: String
+    /// #2222: the session's `viewing` (dch 1.233.0): when set, the view Claude Code shows, over Prosper's last switch.
+    var viewing: String? = nil
+    /// #2222: the Main row offered only while Prosper's own last switch left a subagent shown (dch did not say
+    /// `viewing` and no subagent row is clickable), so the drawer can always go back.
+    var whenAway = false
     /// dch's word for the view: the id, or "main".
     var target: String { id ?? "main" }
     var axLabel: String { "Show \(name)" }
@@ -2009,6 +2014,15 @@ struct XrayAgentSwitch: Equatable {
     /// The target the last switch named, the row `line` sits under.
     private(set) var last: String?
     private(set) var line: String?
+
+    /// #2222: the view the eye and the AX value "Shown" mark: dch's `viewing` when it says, else Prosper's last switch.
+    func view(_ viewing: String?) -> String? { viewing ?? shown }
+    /// #2222: whether `ref`'s row shows: always, unless it is the whenAway Main row; that one while Prosper's last switch
+    /// shows a subagent, and while its own switch runs or its answer line stands (so the answer is never dropped).
+    func shows(_ ref: XrayAgentRef) -> Bool {
+        guard ref.whenAway else { return true }
+        return (shown.map { $0 != "main" } ?? false) || pending == ref.target || (last == ref.target && line != nil)
+    }
 
     /// A click: true when the switch runs now (a click while one runs does nothing).
     mutating func begin(_ target: String) -> Bool {
@@ -2109,6 +2123,10 @@ struct XrayBottomList: View {
                         .padding(.horizontal, sz(10)).padding(.vertical, sz(XrayText.pad))
                 }
             } else {
+                // #2222: the Agents tab's Main row stays above the empty line while a subagent view is shown
+                if let lead, lines != nil {
+                    item(lead).font(Neon.font(XrayText.row)).padding(.horizontal, sz(10)).padding(.top, sz(XrayText.pad))
+                }
                 XrayBottomEmpty(text: lines == nil ? unknown : empty)
             }
             if let footer, lines != nil {
@@ -2172,15 +2190,18 @@ struct XrayBottomAgents: View, Equatable {
     static let unknown = "Subagents are not known here: a remote session, or a dch before 1.195."
     let lines: [XrayBottomLine]?
     let finished: Int
-    /// #2053: the Main row (back to the session's own view), while any subagent row is listed; nil: no switching here.
+    /// #2053: the Main row (back to the session's own view); nil: no switching here. #2222: offered while any subagent
+    /// row is clickable, or dch's `viewing` names a subagent; with no `viewing` from dch, a whenAway row that shows only
+    /// while Prosper's own last switch left a subagent shown (XrayAgentSwitch.shows). `viewing` "main": none.
     let main: XrayBottomLine?
 
     /// #2053: a click switches Claude Code's view only for a Claude session (dch gives `subagents` on Claude rows only;
     /// Codex excluded by name too). The session here is always live and local (XrayBottomLists.session).
     static func switchable(_ s: AgentSession) -> Bool { s.subagents != nil && s.agent != "codex" }
     /// #2053: a row a click switches to: a running subagent with an id (dch's `--view-agent` refuses a background,
-    /// done or failed one as not_listed).
-    static func viewable(_ a: DchSubagent) -> Bool { a.state == "running" && !a.id.isEmpty }
+    /// done or failed one as not_listed). #2221: and not one dch 1.232.0 says ran in the foreground (`run_in_background`
+    /// false: never in /tasks, so always refused); unknown (nil, an older dch) stays clickable as before.
+    static func viewable(_ a: DchSubagent) -> Bool { a.state == "running" && !a.id.isEmpty && a.runInBackground != false }
 
     init(_ s: AgentSession?, now: TimeInterval) {
         guard let s, let all = s.subagents else { (lines, finished, main) = (nil, 0, nil); return }
@@ -2198,10 +2219,13 @@ struct XrayBottomAgents: View, Equatable {
             let title = OutsideText.shown(a.type.isEmpty ? "agent" : a.type, max: 60), detail = OutsideText.shown(a.description, max: 160)
             return XrayBottomLine(id: "\(i) \(a.id)", title: title, detail: detail, label: label,
                                   age: XrayBottomLists.age(a.started, now: now),
-                                  agent: switching && Self.viewable(a) ? XrayAgentRef(key: s.key, id: a.id, name: detail.isEmpty ? title : detail) : nil)
+                                  agent: switching && Self.viewable(a)
+                                    ? XrayAgentRef(key: s.key, id: a.id, name: detail.isEmpty ? title : detail, viewing: s.viewing) : nil)
         }
-        main = switching && !live.isEmpty
-            ? XrayBottomLine(id: "main", title: "Main", detail: "the session's own view", agent: XrayAgentRef(key: s.key, id: nil, name: "Main")) : nil
+        let viewable = live.contains(where: Self.viewable), away = s.viewing.map { $0 != "main" }
+        main = switching && (viewable || away != false)
+            ? XrayBottomLine(id: "main", title: "Main", detail: "the session's own view",
+                             agent: XrayAgentRef(key: s.key, id: nil, name: "Main", viewing: s.viewing, whenAway: !viewable && away == nil)) : nil
     }
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main }
@@ -2241,8 +2265,8 @@ struct XrayBottomShells: View, Equatable {
 }
 
 /// #2053: a clickable Agents row (a running subagent, or Main): one click switches Claude Code's own view through dch;
-/// a spinner while it runs (nothing animates otherwise), an eye on the view Prosper last switched to, dch's answer under
-/// the row it was about.
+/// a spinner while it runs (nothing animates otherwise), an eye on the view shown (#2222: dch's `viewing` when it says,
+/// else Prosper's last switch), dch's answer under the row it was about.
 struct XrayAgentRow<Label: View>: View {
     let ref: XrayAgentRef
     let label: Label
@@ -2250,29 +2274,31 @@ struct XrayAgentRow<Label: View>: View {
     @ObservedObject var sw: XrayAgentSwitchModel
 
     var body: some View {
-        let t = ref.target, st = sw.state
-        VStack(alignment: .leading, spacing: 0) {
-            Button { run() } label: {
-                HStack(spacing: sz(4)) {
-                    Group {
-                        if st.pending == t { ProgressView().controlSize(.mini) }
-                        else if st.shown == t { Image(systemName: "eye").font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary) }
-                        else { Color.clear }
+        let t = ref.target, st = sw.state, shown = st.view(ref.viewing)   // #2222: dch's viewing over the last switch
+        if st.shows(ref) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { run() } label: {
+                    HStack(spacing: sz(4)) {
+                        Group {
+                            if st.pending == t { ProgressView().controlSize(.mini) }
+                            else if shown == t { Image(systemName: "eye").font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary) }
+                            else { Color.clear }
+                        }
+                        .frame(width: sz(12)).accessibilityHidden(true)
+                        label
                     }
-                    .frame(width: sz(12)).accessibilityHidden(true)
-                    label
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ref.axLabel)
-            .accessibilityValue(st.pending == t ? "Switching" : st.shown == t ? "Shown" : "")
-            .accessibilityAddTraits(.isButton)
-            if st.last == t, let line = st.line {
-                Text(verbatim: line).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
-                    .padding(.leading, sz(16))
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(ref.axLabel)
+                .accessibilityValue(st.pending == t ? "Switching" : shown == t ? "Shown" : "")
+                .accessibilityAddTraits(.isButton)
+                if st.last == t, let line = st.line {
+                    Text(verbatim: line).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
+                        .padding(.leading, sz(16))
+                }
             }
         }
     }
