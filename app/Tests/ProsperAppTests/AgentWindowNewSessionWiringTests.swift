@@ -449,7 +449,12 @@ extension AgentWindowD1Tests {
                     for (x, y) in zip(a, b) { assertRect(x, y, accuracy: pixel, why) }
                 }
                 let base = frames("no error \(scale)"), h = height()
-                XCTAssertLessThanOrEqual(h, size.height, "the whole form fits the minimum height at \(scale)")
+                // #2198: the always-shown Agent row (a native segmented control, whose height the UI scale does not
+                // change) and its row gap are what the form gained; the rest still fits. A short window scrolls the
+                // form (D5.4, AgentPaneArea's scrolls), so Start stays reachable.
+                let agentRow = NSHostingView(rootView: AgentNewSessionAgentPicker(command: "", pick: { _ in })).fittingSize.height + sz(6)
+                XCTAssertLessThanOrEqual(agentRow, sz(6) + 30, "the Agent row is one control high at \(scale)")
+                XCTAssertLessThanOrEqual(h - agentRow, size.height, "the form less the Agent row fits the minimum height at \(scale)")
                 for backing: CGFloat in [1, 2] {
                     let rep = try wiringRender(AgentNewSessionView(model: m, form: m.newSession!), pane.size, backing: backing)
                     let tol = 1 / backing
@@ -471,6 +476,60 @@ extension AgentWindowD1Tests {
                 XCTAssertEqual(height(), h, accuracy: 0.01, "the status slot is there with or without text at \(scale)")
             }
         }
+    }
+
+    // MARK: #2198 the Agent row
+
+    /// #2198: the form's Agent row is a segmented control above Command, there on every form: its segments Claude,
+    /// Codex, Shell; it shows the field's agent (Claude on open, a typed codex Codex, empty Shell, a custom command none),
+    /// and a segment's action sets the field from that agent's setting. Offscreen: a never-shown NSHostingView; the
+    /// action is the control's own sendAction to its own target, no event is posted. Red at base: no segmented control.
+    @MainActor
+    func testAgentWindowNewSessionFormAgentRowPicksAndFollowsTheCommand() throws {
+        try withNewSessionPrefs {
+            let spawns = SpawnCalls(), m = wiringModel(store([]), spawns)
+            defer { m.close() }
+            Preferences.agentIslandCodexCommand = "codex --search"
+            m.openNewSessionNamed()
+            let host = NSHostingView(rootView: AgentNewSessionView(model: m, form: m.newSession!))
+            host.frame = CGRect(x: 0, y: 0, width: sz(560), height: sz(520))
+            @MainActor func segment(_ why: String) throws -> NSSegmentedControl {
+                if let f = m.newSession { host.rootView = AgentNewSessionView(model: m, form: f) }
+                settle(host)
+                let all = focusViews(host, NSSegmentedControl.self)
+                XCTAssertEqual(all.count, 1, "one segmented control in the form (\(why))")
+                return try XCTUnwrap(all.first, why)
+            }
+            let seg = try segment("open")
+            XCTAssertEqual((0..<seg.segmentCount).map { seg.label(forSegment: $0) ?? "" }, ["Claude", "Codex", "Shell"])
+            XCTAssertEqual(seg.selectedSegment, 0, "opens on Claude")
+            let fields = formFields(host).map { host.convert($0.bounds, from: $0) }
+            let command = try XCTUnwrap(fields.last, "the Command field")
+            let row = host.convert(seg.bounds, from: seg)
+            XCTAssertTrue(host.isFlipped ? row.maxY <= command.minY : row.minY >= command.maxY, "above Command: \(row) \(command)")
+            seg.selectedSegment = 1
+            XCTAssertTrue(seg.sendAction(seg.action, to: seg.target), "the control's own action")
+            settle(host)
+            XCTAssertEqual(m.newSession?.command, "codex --search", "Codex: its setting")
+            XCTAssertEqual(try segment("picked codex").selectedSegment, 1)
+            m.setNewSessionCommand("")
+            XCTAssertEqual(try segment("empty").selectedSegment, 2, "empty: Shell")
+            m.setNewSessionCommand("node x.js")
+            XCTAssertEqual(try segment("custom").selectedSegment, -1, "a custom command: none")
+            m.setNewSessionCommand("headroom wrap claude --chrome")
+            XCTAssertEqual(try segment("wrapper").selectedSegment, 0, "a wrapper that runs claude: Claude")
+        }
+    }
+
+    /// #2198: VoiceOver reads the row as "Agent" and each segment by its name. Offscreen (AXTreeSupport: a never-shown
+    /// window, this process's AX flags put back). Red at base: no row; under a changed accessibilityLabel: no "Agent".
+    @MainActor
+    func testAgentWindowNewSessionFormAgentRowReadsAgent() {
+        let words = ["Agent", "Claude", "Codex", "Shell"]
+        let tree = AXTreeSupport.tree(AgentNewSessionAgentPicker(command: "codex", pick: { _ in }), CGSize(width: 400, height: 60)) { t in
+            words.allSatisfy { w in t.contains { $0.reads(w) } }
+        }
+        for w in words { XCTAssertTrue(tree.contains { $0.reads(w) }, "\(w) is read: \(tree.map(\.names))") }
     }
 
     // MARK: The terminal under the form

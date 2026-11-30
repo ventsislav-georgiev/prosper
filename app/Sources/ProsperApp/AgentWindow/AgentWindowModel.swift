@@ -2996,7 +2996,7 @@ final class AgentWindowModel: ObservableObject {
 
     func setNewSessionCommand(_ s: String) { newSession?.command = s }
 
-    /// #1997: the Command menu's pick sets the whole field from that agent's setting (AgentNewSession.command).
+    /// #1997, #2198: the Agent row's pick sets the whole field from that agent's setting (AgentNewSession.command).
     func pickNewSessionAgent(_ a: AgentNewSession.Agent) { setNewSessionCommand(AgentNewSession.command(for: a)) }
 
     /// #1809: `draft: false` (an agent's sessions.new) fills the form only: the person's kept draft stays.
