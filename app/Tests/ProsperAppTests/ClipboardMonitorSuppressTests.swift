@@ -14,11 +14,17 @@ import XCTest
         m.emitChange = { box.payloads.append($0) }
         let pb = NSPasteboard.withUniqueName()
         defer { pb.releaseGlobally() }
+        // The monitor starts from the process-wide test pasteboard's count, which earlier tests move;
+        // a poll at that count is skipped before any access read. Write past it (read-only here) so
+        // both polls below see a delta whatever ran before.
+        while pb.changeCount <= Pasteboard.general.changeCount + 1 { pb.clearContents(); pb.setString("seed", forType: .string) }
 
         box.access = .denied
         pb.clearContents(); pb.setString("example paste", forType: .string)
         m.suppressNextChange()
         m.poll(pb)
+        XCTAssertEqual(m.accessReads, 1, "the denied poll really read access")
+        XCTAssertTrue(m.accessDenied)
         XCTAssertTrue(box.payloads.isEmpty, "denied: nothing read")
 
         box.access = .allowed
