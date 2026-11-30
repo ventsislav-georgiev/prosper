@@ -50,7 +50,13 @@ final class XrayShellsTabTests: XCTestCase {
     func testStopReportsDchsReasonOrWhatWentWrong() async {
         let m = AgentWindowModel()
         let cases: [(String?, String)] = [
-            (#"{"name":"api","id":"b1","result":"failed","reason":"no_shell"}"#, "no_shell"),
+            (#"{"name":"api","id":"b1","result":"failed","reason":"no_shell"}"#, "the shell already ended"),
+            (#"{"name":"api","id":"b1","result":"failed","reason":"no_session"}"#, "no such session"),
+            (#"{"name":"api","id":"b1","result":"failed","reason":"old_master"}"#, "the session's dch is too old"),
+            (#"{"name":"api","id":"b1","result":"failed","reason":"not_claude"}"#, "no live Claude in the session"),
+            (#"{"name":"api","id":"b1","result":"failed","reason":"changed"}"#, "the shell changed, try again"),
+            (#"{"name":"api","id":"b1","result":"failed","reason":"survived"}"#, "its processes did not end"),
+            (#"{"name":"api","id":"b1","result":"failed","reason":"disk_on_fire"}"#, "disk_on_fire"),
             (#"{"name":"api","id":"b1","result":"failed","reason":""}"#, "dch could not stop it"),
             (nil, "dch did not answer in 15 s"),
             ("api: stopped b1", "unexpected answer from dch"),
@@ -210,6 +216,17 @@ final class XrayShellsTabTests: XCTestCase {
         let small = try write("small.output", "first\nsecond\n\n")
         XCTAssertEqual(XrayShellTail.read(small), "first\nsecond", "a whole small file keeps its first line; trailing blanks dropped")
         XCTAssertEqual(XrayShellTail.read(try write("empty.output", "")), "", "empty: the row says No output yet")
+    }
+
+    /// #2220: CRLF output reads line by line; a bare "\r" still redraws. Mutant 2220-tail-crlf (no trailing "\r" drop) fails
+    /// the CRLF line (blank lines).
+    func testTailReadsCRLFLinesAndStillTakesTheLastRedraw() throws {
+        XCTAssertEqual(XrayShellTail.read(try write("crlf.output", "one\r\ntwo\r\n")), "one\ntwo")
+        XCTAssertEqual(XrayShellTail.read(try write("cr.output", "a\rb\n")), "b")
+        XCTAssertEqual(XrayShellTail.read(try write("crcrlf.output", "a\rb\r\n")), "b")
+        let big = String(repeating: "a", count: 3000) + "\r\n" + String(repeating: "b", count: 3000) + "\r\n" + String(repeating: "c", count: 3000) + "\r\n"
+        let shown = try XCTUnwrap(XrayShellTail.read(try write("bigcrlf.output", big)))
+        XCTAssertTrue(shown.hasPrefix("b"), "a CRLF file cut mid-line drops the cut first line (mutant 2220-tail-cutline)")
     }
 
     /// Mutant 2052-tail-csi (CSI kept) fails: colour and OSC title sequences, controls and a carriage return's overwritten

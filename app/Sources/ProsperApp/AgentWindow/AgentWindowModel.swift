@@ -1462,9 +1462,19 @@ final class AgentWindowModel: ObservableObject {
         guard out.count <= 4096, let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], let r = o["result"] as? String
         else { return "unexpected answer from dch" }
         if r == "ok" { return nil }
-        let why = (o["reason"] as? String).map { OutsideText.shown($0, max: 60) } ?? ""
+        let raw = o["reason"] as? String ?? ""
+        let why = OutsideText.shown(stopShellWords[raw] ?? raw, max: 60)
         return why.isEmpty ? "dch could not stop it" : why
     }
+    /// #2220: the reason codes dch's README lists for `--stop-shell`, in plain words; any other code stays as dch said it.
+    nonisolated static let stopShellWords: [String: String] = [
+        "no_session": "no such session",
+        "old_master": "the session's dch is too old",
+        "not_claude": "no live Claude in the session",
+        "no_shell": "the shell already ended",
+        "changed": "the shell changed, try again",
+        "survived": "its processes did not end",
+    ]
     /// #2053: the Agents tab's switch, `dch --view-agent <name> <id|main> --json` (dch drives Claude Code's own /tasks
     /// dialog; Prosper sends no key itself), through the island's bounded runner; none under XCTest.
     var viewAgentRun: @Sendable (_ args: [String], _ env: [String: String], _ timeout: TimeInterval) -> Data? = { args, env, timeout in
