@@ -195,6 +195,7 @@ tag from the now-released section and put it on the new top draft.
   Settings checkbox only sets how new sessions start. (#2239)
 - X-ray Tasks: Pending, Done and Dropped fold away by default with only In progress open; click a
   heading to open or shut it, and a filter match opens it. (#2240)
+- X-ray: the PRs, Agents and Shells tabs show their count like Questions and Schedules. (#2241)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

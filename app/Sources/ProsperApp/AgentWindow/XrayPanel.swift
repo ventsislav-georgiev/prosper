@@ -1832,11 +1832,16 @@ struct XrayBottomView: View {
 
     /// The #821 capsule look of XrayTabStrip, for the bottom tabs.
     var strip: some View {
-        HStack(spacing: 0) {
+        let _ = XrayBottomTitles.probe?("strip")
+        return HStack(spacing: 0) {
             ForEach(XrayBottomTab.allCases, id: \.self) { t in
                 // #2145: Questions and Schedules carry the panel's count, redrawn by its own observer
                 if let panel, t.xray != nil {
                     XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1) }
+                } else if let store, t.xray == nil {
+                    // #2241: PRs, Agents and Shells carry the count of the rows they list, redrawn by the island store's own
+                    // observer (the one their lists use), not the strip's owner
+                    XrayBottomSessionTitle(store: store, target: target, tab: t) { button(t, title: $0, spoken: $1) }
                 } else {
                     button(t, title: t.rawValue, spoken: t.spoken)
                 }
@@ -1900,7 +1905,47 @@ struct XrayBottomTitle<Content: View>: View {
     var body: some View { content(XrayBottomTitles.title(panel, tab), XrayBottomTitles.spoken(panel, tab)) }
 }
 
+/// #2241: PRs, Agents and Shells with the count of the rows their list shows ("PRs 11"), from the island store the lists
+/// read (the sidebar count icons' AgentSession); the name alone while the list is unknown. Its own view, as XrayBottomTitle.
+struct XrayBottomSessionTitle<Content: View>: View {
+    @ObservedObject var store: AgentIslandStore
+    let target: XrayTarget?
+    let tab: XrayBottomTab
+    @ViewBuilder let content: (String, String) -> Content
+
+    var body: some View {
+        let _ = XrayBottomTitles.probe?(tab.rawValue)
+        let n = XrayBottomTitles.count(tab, XrayBottomLists.session(store.sessions, target))
+        content(XrayBottomTitles.title(tab, count: n), XrayBottomTitles.spoken(tab, count: n))
+    }
+}
+
 enum XrayBottomTitles {
+    /// Tests only: called with "strip" on each strip build and with the tab's name on each XrayBottomSessionTitle body.
+    @MainActor static var probe: ((String) -> Void)?
+
+    /// #2241: the rows PRs, Agents or Shells lists for `s` (XrayBottomPRs/Agents/Shells.lines.count, without building
+    /// them); nil while that list is unknown (no live local session, no `subagents` from dch, #2200: no `prs` object).
+    /// The merged footer is never a row.
+    static func count(_ t: XrayBottomTab, _ s: AgentSession?) -> Int? {
+        guard let s else { return nil }
+        switch t {
+        case .agents: return s.subagents?.filter(\.live).count
+        case .shells: return s.shells.count
+        case .prs: return s.meta.flatMap { $0.hasPRs ? $0.openPRs.filter { $0.label != nil }.count : nil }
+        case .questions, .schedules: return nil
+        }
+    }
+
+    /// #2241: "PRs 11", "Agents 2", "Shells 0" (a known empty list, as "Questions 0"); the name alone while unknown.
+    static func title(_ t: XrayBottomTab, count n: Int?) -> String { n.map { "\(t.rawValue) \($0)" } ?? t.rawValue }
+
+    /// #2241: VoiceOver, as Questions' "Questions, 2 open": "Pull requests, 11 open", "Agents, 2 running",
+    /// "Shells, 1 running"; the name alone while unknown.
+    static func spoken(_ t: XrayBottomTab, count n: Int?) -> String {
+        n.map { "\(t.spoken), \($0) \(t == .prs ? "open" : "running")" } ?? t.spoken
+    }
+
     @MainActor static func title(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> String {
         guard let p, let x = t.xray, p.has(x) else { return t.rawValue }
         return p.title(x)
