@@ -59,6 +59,16 @@ final class XrayPanelMemoryTests: XCTestCase {
                        "several groups keep their counts")
     }
 
+    /// #2230 (QA INFO 1): headed on the unfiltered groups: a filter inside the lone Instructions group keeps it
+    /// headerless. Red at TIP: the filtered count (1) was not the tab's (2), so "Instructions 1" came back.
+    func testALoneGroupStaysHeaderlessWhileFiltering() {
+        let p = panel(memory: XrayPanelTasksTests.ndjson([Self.header, Self.rows[3], Self.rows[4], Self.done]))
+        XCTAssertEqual(p.memoryLines.map(\.id), ["m:i1", "m:i2"])
+        p.filter = "agents"
+        XCTAssertEqual(p.memoryLines.map(\.id), ["m:i1"], "no header comes back")
+        XCTAssertEqual(p.memoryFilterNote(p.memoryLines), ["1 of 2"])
+    }
+
     /// #2227: "<shown> of <total>" while a filter is typed; with a filter that leaves one group, that group's header
     /// stays (its count is not the tab's). Red at TIP: no memoryFilterNote.
     func testFilterFooterSaysShownOfTotal() {
