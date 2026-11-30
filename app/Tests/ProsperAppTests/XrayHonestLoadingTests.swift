@@ -3,7 +3,7 @@ import XCTest
 
 /// #2183 (operator 2026-11-29, "never lie the user that there is not data or that the data is just 3 items, when it is
 /// still streaming more items"; dch #783, README "Complete or not"): a list dch marks partial (a header's "partial":true,
-/// no done line, a command-sourced run's done line with dropped rows, the follow's fast first paint before its "full"
+/// no done line, the follow's fast first paint before its "full"
 /// reset) is never final: with no rows its tab says "Reading…" (never "No …"), with rows it draws them under
 /// "Updating…", and its title has no count either way. Kept rows (#1976) are not final until a fresh final answer. A
 /// header with no "partial" key (an older dch) reads final. Fakes only: the follow seam, fake runners, no dch, no window.
@@ -159,19 +159,25 @@ final class XrayHonestLoadingTests: XCTestCase {
         XCTAssertEqual(p.emptyLines(.tasks), [Self.reading], "a cut read is not the whole list")
     }
 
-    /// A command-sourced list (questions) writes partial false at its first row; a cut run shows only in the done line's
-    /// dropped: Updating, no count, until a run drops nothing. A Claude list's dropped (dch's cap on bad creates) stays
-    /// final. Red with dropped ignored for a command source.
-    func testCommandSourcedCutRunStaysUpdating() {
+    /// QA n1 (dch README :2652-2653, "Complete or not"): a command-sourced list's done dropped counts the lines dch skipped
+    /// (not JSON, no title, over 64 KB) and the rows past its cap, the same every run, so partial false with dropped is
+    /// final: its count, no Updating, an empty one says No questions. The same block with partial true stays Updating. A
+    /// Claude list's dropped is final too. Red with final back to the dropped check for a command source.
+    func testCommandSourcedListWithDroppedLinesIsFinal() {
         let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
         let q = #"{"question":{"id":"OQ-3","title":"Ship the flag on?","status":"pending","label":"OPEN"}}"#
         p.takeQuestions((0, Self.ndjson([XrayQuestionsTabTests.header, q, Self.done(1, dropped: 2)])))
-        XCTAssertTrue(p.updating(.questions))
-        XCTAssertEqual(p.title(.questions), "Questions")
-        XCTAssertEqual(XrayBottomTitles.title(p, .questions), "Questions", "the bottom pane's title too")
+        XCTAssertFalse(p.updating(.questions), "a stray line dch skipped is no cut run")
+        XCTAssertEqual(p.title(.questions), "Questions 1")
+        XCTAssertEqual(XrayBottomTitles.title(p, .questions), "Questions 1", "the bottom pane's title too")
         p.takeQuestions((0, Self.ndjson([XrayQuestionsTabTests.header, Self.done(0, dropped: 3)])))
-        XCTAssertEqual(p.emptyLines(.questions), [Self.reading], "a cut run with no row: never No questions")
-        p.takeQuestions((0, Self.ndjson([XrayQuestionsTabTests.header, q, Self.done(1)])))
+        XCTAssertEqual(p.emptyLines(.questions), ["No questions in this session."], "partial false, no row: the whole list")
+        let partialHeader = XrayQuestionsTabTests.header.replacingOccurrences(of: #""partial":false"#, with: #""partial":true"#)
+        XCTAssertNotEqual(partialHeader, XrayQuestionsTabTests.header)
+        p.takeQuestions((0, Self.ndjson([partialHeader, q, Self.done(1, dropped: 2)])))
+        XCTAssertTrue(p.updating(.questions), "the same block with partial true is not the whole list")
+        XCTAssertEqual(p.title(.questions), "Questions")
+        p.takeQuestions((0, Self.ndjson([XrayQuestionsTabTests.header, q, Self.done(1, dropped: 2)])))
         XCTAssertFalse(p.updating(.questions))
         XCTAssertEqual(XrayBottomTitles.title(p, .questions), "Questions 1")
         p.take((0, XrayPanelTasksTests.tasksOut))   // source claude, done dropped 2
