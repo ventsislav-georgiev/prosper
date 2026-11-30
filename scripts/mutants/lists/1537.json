@@ -40,9 +40,10 @@
   {
    "name": "M6-help-no-reset",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "return \"\\(name): \\(Self.percent(u)) used\" + (r.map",
-   "new": "return \"\\(name): \\(Self.percent(u)) used\" + (Optional<Int>.none.map",
-   "expect": "killed"
+   "old": "free\" + (r.map",
+   "new": "free\" + (Optional<Int>.none.map",
+   "expect": "killed",
+   "note": "(re-anchored past #2203)"
   },
   {
    "name": "M7-row-not-shown",

@@ -33,10 +33,10 @@
   {
    "name": "pool-no-resets",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
-   "old": "reset: acct.reset, spent: acct.cooldown, at:",
-   "new": "reset: [:], spent: acct.cooldown, at:",
+   "old": ".append(.init(util: sample?.util ?? [:], reset: acct.reset, spent: acct.cooldown, at:",
+   "new": ".append(.init(util: sample?.util ?? [:], reset: [:], spent: acct.cooldown, at:",
    "expect": "killed",
-   "note": "re-anchored after #1907 added at: to LiveAccount"
+   "note": "re-anchored after #1907 added at: to LiveAccount (re-anchored past #2203)"
   }
  ]
 }

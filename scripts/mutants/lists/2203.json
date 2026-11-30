@@ -1,0 +1,46 @@
+{
+ "entry": "2203",
+ "filter": "AgentIslandPlanUsageTests|AgentIslandPlanLimitsTests|AgentSidebarPlanLineTests",
+ "mutants": [
+  {
+   "name": "2203-line-reads-used",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "[sessionFree.map { \"5h \\(Self.percent($0))\" }, weekFree.map",
+   "new": "[session.map { \"5h \\(Self.percent($0))\" }, week.map",
+   "expect": "killed",
+   "note": "#2203: the row that must fail is AgentIslandPlanUsageTests/testValuesAndResetsAreFormatted (\"5h 42% \u00b7 week 10%\" != \"5h 58% \u00b7 week 90%\"), testPoolLineSumsEveryAccountsFreeShareAndTheHelpListsEachAccount"
+  },
+  {
+   "name": "2203-no-pooled-figure",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "old": "u.sessionPool = AgentPoolCore.headroom(live, claim: \"five_hour\", at: now)",
+   "new": "u.sessionPool = nil",
+   "expect": "killed",
+   "note": "#2203: the row that must fail is AgentIslandPlanUsageTests/testPoolLineSumsEveryAccountsFreeShareAndTheHelpListsEachAccount (line \"5h 52% \u00b7 week 130%\", not 114%)"
+  },
+  {
+   "name": "2203-bench-not-said",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "if let b = a.benchedUntil { return",
+   "new": "if let b = a.benchedUntil, false { return",
+   "expect": "killed",
+   "note": "#2203: the row that must fail is AgentIslandPlanUsageTests/testABenchedCurrentAccountAddsNothingAndSaysItsBench and the pool row (\"gamma: 5h 90% free ...\" instead of \"gamma: benched until 09:00\")"
+  },
+  {
+   "name": "2203-help-current-only",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "guard !accounts.isEmpty else {",
+   "new": "guard false else {",
+   "expect": "killed",
+   "note": "#2203: the row that must fail is AgentIslandPlanUsageTests/testSingleAccountLineIsItsOwnFreeShare (header \"free on the current account\", no account rows)"
+  },
+  {
+   "name": "2203-no-explanation-line",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "dim(AgentPlanUsage.poolExplanation).fixedSize(horizontal: false, vertical: true)",
+   "new": "EmptyView()",
+   "expect": "killed",
+   "note": "#2203: the row that must fail is AgentIslandPlanLimitsTests/testCardsAndCompactRowsSpeakTheSameWords (the tree has no poolExplanation)"
+  }
+ ]
+}
