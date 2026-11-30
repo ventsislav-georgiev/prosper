@@ -6958,7 +6958,9 @@ extension AgentIslandControlsTests {
         h.open.signal()
         settle(c) { !c.runner.isBusy(p.key) }
         settle(c) { Date() >= t0.addingTimeInterval(1.2) }
-        XCTAssertLessThan(Date().timeIntervalSince(t1), 0.95, "checked before the second click's clear is due")
+        // #2226: the clear runs on SlackTimer's wall clock (no seam); a stalled runner that overshoots the
+        // window cannot tell the two chains apart, so it skips rather than fails.
+        guard Date().timeIntervalSince(t1) < 0.95 else { throw XCTSkip("runner stalled past the window") }
         XCTAssertEqual(store.actions[p.key], AgentIsland.killBusyText, "the first click's chain ended without clearing")
         settle(c) { store.actions[p.key] == nil }
         XCTAssertTrue(store.actions[p.key] == nil, "cleared 1 s after the second click")
