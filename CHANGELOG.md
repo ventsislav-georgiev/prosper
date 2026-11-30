@@ -115,6 +115,9 @@ tag from the now-released section and put it on the new top draft.
   the Command field. (#2198)
 - The open questions count on a session row no longer disappears a few seconds after it shows: a
   count Prosper already knows stays until dch reports a new one. (#2199)
+- The Agent Sessions sidebar now shows your plan usage ("5h 48% · week 8%") at the bottom right,
+  next to the sidebar mode buttons; click it to open the same account limits popup as the island.
+  (#2202)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

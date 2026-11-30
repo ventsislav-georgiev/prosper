@@ -434,6 +434,66 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         XCTAssertEqual(c.planPaceReads, 2, "a new open reads afresh")
     }
 
+    /// #2202: the Agents window sidebar's line opens the same popover through the controller's one path, while the window
+    /// shows and the island is closed; the popover stays with the line that opened it. Fakes only: the controller's seams,
+    /// a window model never shown (its onVisible a no-op; windowWatching set by hand).
+    @MainActor func testSidebarOpensThroughTheControllerAndKeepsItsOwnPopover() throws {
+        let saved = Preferences.defaults.object(forKey: "agentIslandShowPlanUsage")
+        defer { if let v = saved { Preferences.defaults.set(v, forKey: "agentIslandShowPlanUsage") } else { Preferences.defaults.removeObject(forKey: "agentIslandShowPlanUsage") } }
+        Preferences.agentIslandShowPlanUsage = true
+        let t = Date().timeIntervalSince1970
+        var usage = AgentPlanUsage(util: ["five_hour": 0.42], at: t, reset: [:], now: t)
+        let value = AgentPlanLimits(pool: nil, accounts: [account("api", current: true, util: ["five_hour": 0.42])])
+        let c = controller({ usage }, limits: { value })
+        let store = try XCTUnwrap(c.store)
+        let m = AgentWindowD1Tests().windowModel(store)
+        defer { m.close() }
+        m.island = { c }
+        c.readPlanUsage()
+        XCTAssertTrue(store.planUsage != nil && !store.expanded, "the line read, the island closed")
+        m.showPlanLimits(true)
+        XCTAssertTrue(store.planLimits == nil, "the window hidden: no sidebar line, no popover")
+        XCTAssertEqual(c.planLimitsReads, 0)
+        c.windowWatching = true
+        m.showPlanLimits(true)
+        XCTAssertEqual(store.planLimits, value, "the window shows: the island's popover value, the island closed")
+        XCTAssertTrue(store.planLimitsInSidebar, "anchored to the sidebar's line")
+        XCTAssertEqual(c.planLimitsReads, 1, "one read per open, as the island's")
+        c.setExpanded(true)
+        c.setExpanded(false)
+        XCTAssertEqual(store.planLimits, value, "the island collapsing leaves the sidebar's popover open")
+        XCTAssertTrue(store.planLimitsInSidebar)
+        c.setExpanded(true)
+        c.showPlanLimits(true)
+        XCTAssertFalse(store.planLimitsInSidebar, "a click on the island's line moves it there")
+        XCTAssertEqual(c.planLimitsReads, 2)
+        c.setExpanded(false)
+        XCTAssertTrue(store.planLimits == nil, "the island's own popover goes with the island")
+        m.showPlanLimits(true)
+        XCTAssertTrue(store.planLimitsInSidebar)
+        m.showPlanLimits(false)
+        XCTAssertTrue(store.planLimits == nil && !store.planLimitsInSidebar, "closed: the next open picks its line")
+        m.showPlanLimits(true)
+        usage = AgentPlanUsage(util: ["five_hour": 0.5], at: t, reset: [:], now: t)
+        c.readPlanUsage()
+        XCTAssertEqual(c.planLimitsReads, 5, "the line moved while the sidebar's is open: one re-read")
+        c.windowWatching = false
+        XCTAssertTrue(store.planLimits == nil && !store.planLimitsInSidebar, "the window hid: its popover goes")
+        c.windowWatching = true
+        m.showPlanLimits(true)
+        usage = nil
+        c.readPlanUsage()
+        XCTAssertTrue(store.planLimits == nil, "no line: no popover")
+        var opened = 0
+        c.openPoolSettings = { opened += 1; XCTAssertTrue(store.planLimits == nil, "closed before Settings opens") }
+        usage = AgentPlanUsage(util: ["five_hour": 0.5], at: t, reset: [:], now: t)
+        c.readPlanUsage()
+        m.showPlanLimits(true)
+        m.openPoolSettings()
+        XCTAssertEqual(opened, 1, "the popover's link: the island's opener")
+        c.windowWatching = false
+    }
+
     @MainActor func testPoolOffNeverOpens() throws {
         let c = controller({ nil }, limits: { XCTFail("never read with the pool off"); return nil })
         c.setExpanded(true)
