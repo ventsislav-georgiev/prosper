@@ -1,0 +1,22 @@
+{
+ "entry": "2235",
+ "filter": "AgentWindowD1Tests/testOverlayRigDropsAFrameFromAPaneOutsideItsModel",
+ "mutants": [
+  {
+   "name": "2235-rig-hears-any-pane",
+   "file": "app/Tests/ProsperAppTests/AgentWindowTerminalOverlayTests.swift",
+   "old": "if let m, m.layout.panes.contains(where: { $0.id == pane }) { b.d[kind] = r }",
+   "new": "b.d[kind] = r",
+   "expect": "killed",
+   "note": "OverlayRig's probe stores every report again (the parent's closure): the injected 698x633 from a foreign pane id replaces the rig's own terminal frame."
+  },
+  {
+   "name": "2235-rig-pane-check-inverted",
+   "file": "app/Tests/ProsperAppTests/AgentWindowTerminalOverlayTests.swift",
+   "old": "if let m, m.layout.panes.contains(where: { $0.id == pane }) { b.d[kind] = r }",
+   "new": "if let m, !m.layout.panes.contains(where: { $0.id == pane }) { b.d[kind] = r }",
+   "expect": "killed",
+   "note": "The pane check negated: the rig's own pane is never stored, so 'the rig's own terminal reports a frame' fails (settle bounded at 40 passes)."
+  }
+ ]
+}
