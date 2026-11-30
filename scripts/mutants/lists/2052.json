@@ -1,0 +1,126 @@
+{
+ "entry": "2052",
+ "filter": "DchShellsTests|XrayShellsTabTests",
+ "mutants": [
+  {
+   "name": "2052-output-relative",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let p = v as? String, p.hasPrefix(\"/\"), ",
+   "new": "guard let p = v as? String, ",
+   "expect": "killed",
+   "note": "#2052: DchShell.outputPath: drop p.hasPrefix(\"/\"); the row that must fail is DchShellsTests/testBadOutputOrPgidDropsAloneAndKeepsTheShell (\"tasks/b1.output\" kept)"
+  },
+  {
+   "name": "2052-output-nul",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": ", !p.utf8.contains(0) else { return nil }",
+   "new": " else { return nil }",
+   "expect": "killed",
+   "note": "#2052: outputPath: drop !p.utf8.contains(0); the row that must fail is same row (the \\u0000 path and the \"a NUL\" line kept)"
+  },
+  {
+   "name": "2052-output-pathmax",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "p.utf8.count <= Int(PATH_MAX), ",
+   "new": "",
+   "expect": "killed",
+   "note": "#2052: outputPath: drop p.utf8.count <= PATH_MAX; the row that must fail is same row (\"past PATH_MAX\" kept)"
+  },
+  {
+   "name": "2052-pgid-range",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "pgid = int(o[\"pgid\"]).flatMap { (1...Int(Int32.max)).contains($0) ? $0 : nil }",
+   "new": "pgid = int(o[\"pgid\"])",
+   "expect": "killed",
+   "note": "#2052: pgid = int(o[\"pgid\"]) (no 1...Int32.max); the row that must fail is same row (pgid 0, -4, 2147483648 kept)"
+  },
+  {
+   "name": "2052-stop-argv",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "args = [\"--stop-shell\", key.name, id, \"--json\"]",
+   "new": "args = [\"--stop-shell\", key.name, id]",
+   "expect": "killed",
+   "note": "#2052: stopShell argv without \"--json\"; the row that must fail is XrayShellsTabTests/testStopRunsExactlyTheStopShellArgvThroughTheSeam (argv differs)"
+  },
+  {
+   "name": "2052-stop-flag-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": ", !id.isEmpty, !id.hasPrefix(\"-\") else { return \"not a shell dch can name\" }",
+   "new": " else { return \"not a shell dch can name\" }",
+   "expect": "killed",
+   "note": "#2052: stopShell: drop the id empty/flag check; the row that must fail is XrayShellsTabTests/testStopNeverRunsForAFlagLikeOrEmptyNameOrId (id \"-k\" and \"\" reach the seam)"
+  },
+  {
+   "name": "2052-stop-any-result-ok",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if r == \"ok\" { return nil }",
+   "new": "if !r.isEmpty { return nil }",
+   "expect": "killed",
+   "note": "#2052: stopShellReason: any result reads ok; the row that must fail is XrayShellsTabTests/testStopReportsDchsReasonOrWhatWentWrong (\"failed\" read as stopped)"
+  },
+  {
+   "name": "2052-stop-short-bound",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "{ run(args, env, Self.stopShellTimeout) }",
+   "new": "{ run(args, env, DchCommand.islandTimeout) }",
+   "expect": "killed",
+   "note": "#2052: stop: the seam gets DchCommand.islandTimeout (4) instead of stopShellTimeout (15); the row that must fail is XrayShellsTabTests/testStopRunsWithTheLongerStopBound (timeouts [4] != [15])"
+  },
+  {
+   "name": "2052-stop-noanswer-as-failed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "reason.map { $0 == AgentWindowModel.stopShellNoAnswer ? .unanswered : .failed($0) }",
+   "new": "reason.map { .failed($0) }",
+   "expect": "killed",
+   "note": "#2052: wording: no answer mapped to .failed; the row that must fail is XrayShellsTabTests/testNoAnswerIsNotShownAsAFailure (line \"Couldn't stop: dch did not answer in 15 s\")"
+  },
+  {
+   "name": "2052-stoppable-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var stoppable: Bool { id != nil }",
+   "new": "var stoppable: Bool { true }",
+   "expect": "killed",
+   "note": "#2052: XrayShellRef.stoppable { true }; the row that must fail is XrayShellsTabTests/testStopIsOfferedOnlyForANamedShellOfALiveLocalSession (null id offered Stop)"
+  },
+  {
+   "name": "2052-confirm-twice",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard phase == .confirming else { return false }",
+   "new": "guard phase == .confirming || phase == .stopping else { return false }",
+   "expect": "killed",
+   "note": "#2052: XrayShellStop.confirm also passes while .stopping; the row that must fail is XrayShellsTabTests/testConfirmFlow (second confirm returns true: two runs)"
+  },
+  {
+   "name": "2052-tail-unbounded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let n = Int(min(st.st_size, off_t(maxBytes)))",
+   "new": "let n = Int(st.st_size)",
+   "expect": "killed",
+   "note": "#2052: XrayShellTail.bytes reads the whole file; the row that must fail is XrayShellsTabTests/testTailReadsAtMost8KBFromTheEndAndTwelveLines (bytes count > 8192)"
+  },
+  {
+   "name": "2052-tail-lines",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return lines.suffix(maxLines).joined(separator: \"\\n\")",
+   "new": "return lines.joined(separator: \"\\n\")",
+   "expect": "killed",
+   "note": "#2052: read: no suffix(maxLines); the row that must fail is same row (line count > 12)"
+  },
+  {
+   "name": "2052-tail-csi",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "while let c = it.next(), !(0x40...0x7E).contains(c.value) {}",
+   "new": "_ = 0   // CSI kept",
+   "expect": "killed",
+   "note": "#2052: stripEscapes: CSI body kept; the row that must fail is XrayShellsTabTests/testTailStripsEscapesAndControls (\"31mred\" shown)"
+  },
+  {
+   "name": "2052-tail-regular",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }   // nothing else is ever opened\n        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)\n        guard fd >= 0 else { return nil }\n        defer { close(fd) }\n        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size >= 0",
+   "new": "guard lstat(path, &st) == 0 else { return nil }   // nothing else is ever opened\n        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)\n        guard fd >= 0 else { return nil }\n        defer { close(fd) }\n        guard fstat(fd, &st) == 0, st.st_size >= 0",
+   "expect": "killed",
+   "note": "#2052: bytes: both S_IFREG checks (lstat and fstat) dropped; the row that must fail is XrayShellsTabTests/testTailRefusesFIFOSymlinkDirectoryAndMissing (/dev/null reads as [] not nil)"
+  }
+ ]
+}
