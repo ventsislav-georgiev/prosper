@@ -261,8 +261,8 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
     }
 
     /// Hosts ExtensionRow over the registry's trusted record of the kit (no live version), opens its list with the row's own Publish,
-    /// runs `change` on the record object with no redraw, presses the list's Publish, waits for an upload (a ceiling:
-    /// none must come in the guarded rows) and returns the tree.
+    /// runs `change` on the record object with no redraw, presses the list's Publish, waits for an upload to end (a
+    /// ceiling: none must come in the guarded rows) and returns the tree.
     @MainActor
     private func pressListPublish(_ calls: PublishCalls, change: (ExtensionRecord) -> Void) throws -> [CloseWiringAXItem] {
         let (registry, record) = try installedKit("publishguard")   // the registry's own record object
@@ -278,18 +278,28 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
         XCTAssertTrue(press(publish.object))
         let list = try XCTUnwrap(wait(host) { $0.first { $0.isButton("Publish 2 files") } }, "the list did not open")
         change(record)
+        // #2251: an upload ends by posting ExtensionRow.published for com.example.kit 1.0.0 (a main-actor hop after the
+        // call); every row over that id takes it as live. Posted after this row returned, it reached the next row's
+        // ExtensionRow, which then drew "Published v1.0.0" and no Publish button (CI shard 5, 5.1 s).
+        let posts = PublishCalls()
+        let seen = NotificationCenter.default.addObserver(forName: ExtensionRow.published, object: nil, queue: nil) { n in
+            posts.record("\(n.userInfo?["id"] ?? "") \(n.userInfo?["version"] ?? "")")
+        }
+        defer { NotificationCenter.default.removeObserver(seen) }
         XCTAssertTrue(press(list.object))
         // #2246: done on an upload, else once the list is gone with no publish spinner on 8 walks (a 5 s wait for a call
         // ran out on every refusal). The press runs confirm() -> publish(_:) at once; publish sets `publishing` (the
         // spinner) before its upload task and clears it only after the call, so a refusal leaves nothing to come later.
         // R2246c: a publish that skips its guard uploads inside this window (calls.all red); the spinner leg only
-        // matters on a trusted row, where the spinner is drawn.
+        // matters on a trusted row, where the spinner is drawn. #2251: an upload is done once its post came and the
+        // spinner is gone (publish clears `publishing` after the post), so nothing of it reaches the next row.
         var quiet = 0
         _ = wait(host) { t -> Bool? in
-            if !calls.all.isEmpty { return true }
+            if !calls.all.isEmpty { return posts.all == calls.all && !t.contains { $0.isBusy } ? true : nil }
             if !t.contains(where: { $0.isButton("Publish 2 files") || $0.isBusy }) { quiet += 1 }
             return quiet >= 8 ? true : nil
         }
+        XCTAssertEqual(posts.all, calls.all, "an upload's published post did not come before the row ended")
         XCTAssertFalse(window.isVisible, "never shown")
         return items(host)
     }
@@ -449,8 +459,9 @@ private final class PublishCalls: @unchecked Sendable {
     private let lock = NSLock()
     private var seen: [String] = []
     var all: [String] { lock.withLock { seen } }
+    func record(_ call: String) { lock.withLock { seen.append(call) } }
     var fake: @Sendable (MarketClient.PublishManifest, String, String, MarketClient.Preview?) async throws -> Void {
-        { [self] m, _, _, _ in lock.withLock { seen.append("\(m.id) \(m.version)") } }
+        { [self] m, _, _, _ in record("\(m.id) \(m.version)") }
     }
 }
 
