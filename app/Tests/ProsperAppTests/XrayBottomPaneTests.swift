@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import ProsperApp
 
-/// #2066: the X-ray drawer's bottom pane: a height fraction (default 0.4) remembered per Mac, clamped on read, stored once
+/// #2066: the X-ray drawer's bottom pane: a height fraction (default 0.5, #2201) remembered per Mac, clamped on read, stored once
 /// at a drag's end, folded to its strip near the strip, reset by a double-click; the X-ray content above keeps 120 pt; the
 /// tab remembered; each tab's empty line. Offscreen only: drags go through the model's pure seam (no event is built or
 /// posted); the store is the XCTest scratch defaults; views are hosted in never-shown windows. No dch runs.
@@ -29,7 +29,7 @@ final class XrayBottomPaneTests: XCTestCase {
     /// 5 and -3 lines: a stored value is outside data and reads clamped to 0...1; a non-number or non-finite one as unset.
     func testFractionDefaultsAndStoredValuesReadClampedNeverTrap() {
         withClearedKeys {
-            XCTAssertEqual(XrayBottomPane().fraction, 0.4, "unset: the default")
+            XCTAssertEqual(XrayBottomPane().fraction, 0.5, "unset: the default (#2201: 50/50)")
             Preferences.defaults.set(5.0, forKey: "xrayBottomFraction")
             XCTAssertEqual(Preferences.xrayBottomFraction ?? -1, 1, accuracy: 0.0001, "over 1: clamped")
             XCTAssertLessThanOrEqual(XrayBottomPane().fraction, 1)
@@ -42,7 +42,7 @@ final class XrayBottomPaneTests: XCTestCase {
             for b in bad {
                 Preferences.defaults.set(b, forKey: "xrayBottomFraction")
                 XCTAssertTrue(Preferences.xrayBottomFraction == nil, "\(b) reads as unset")
-                XCTAssertEqual(XrayBottomPane().fraction, 0.4, "\(b): the default")
+                XCTAssertEqual(XrayBottomPane().fraction, 0.5, "\(b): the default")
             }
         }
     }
@@ -72,20 +72,20 @@ final class XrayBottomPaneTests: XCTestCase {
             for i in 1...10 {
                 b.dragged(by: CGFloat(-10 * i), in: 1000)   // up 10 pt a tick: taller
                 XCTAssertTrue(Preferences.defaults.object(forKey: "xrayBottomFraction") == nil, "nothing stored mid-drag (tick \(i))")
-                XCTAssertEqual(b.settled, 0.4, accuracy: 0.0001, "the content's room stays put mid-drag (tick \(i))")
+                XCTAssertEqual(b.settled, 0.5, accuracy: 0.0001, "the content's room stays put mid-drag (tick \(i))")
                 XCTAssertTrue(b.dragging)
             }
-            XCTAssertEqual(b.fraction, 0.5, accuracy: 0.0001, "the preview: 400 + 100 of 1000")
+            XCTAssertEqual(b.fraction, 0.6, accuracy: 0.0001, "the preview: 500 + 100 of 1000")
             b.ended()
             XCTAssertFalse(b.dragging)
-            XCTAssertEqual(b.settled, 0.5, accuracy: 0.0001, "settled at the end")
-            XCTAssertEqual(Preferences.xrayBottomFraction ?? 0, 0.5, accuracy: 0.0001, "stored at the end")
-            XCTAssertEqual(XrayBottomPane().fraction, 0.5, accuracy: 0.0001, "read back by a new pane")
+            XCTAssertEqual(b.settled, 0.6, accuracy: 0.0001, "settled at the end")
+            XCTAssertEqual(Preferences.xrayBottomFraction ?? 0, 0.6, accuracy: 0.0001, "stored at the end")
+            XCTAssertEqual(XrayBottomPane().fraction, 0.6, accuracy: 0.0001, "read back by a new pane")
             b.dragged(by: -10_000, in: 1000)
             b.ended()
             XCTAssertEqual(XrayBottomPane.height(b.fraction, in: 1000), 880, accuracy: 0.001, "dragged past the top: the floor stops it")
             b.reset()
-            XCTAssertEqual(b.fraction, 0.4)
+            XCTAssertEqual(b.fraction, 0.5)
             XCTAssertTrue(Preferences.defaults.object(forKey: "xrayBottomFraction") == nil, "reset removes the key")
         }
     }
@@ -95,9 +95,9 @@ final class XrayBottomPaneTests: XCTestCase {
     func testDraggingDownToTheStripFoldsAndShowUnfolds() {
         withClearedKeys {
             let b = XrayBottomPane()
-            b.dragged(by: 300, in: 1000)   // 400 to 100: above the snap, not folded
+            b.dragged(by: 400, in: 1000)   // 500 to 100: above the snap, not folded
             XCTAssertFalse(b.collapsed, "control: 100 pt stays a pane")
-            b.dragged(by: 358, in: 1000)   // 400 to 42: within the strip's 32 + the 24 pt snap
+            b.dragged(by: 458, in: 1000)   // 500 to 42: within the strip's 32 + the 24 pt snap
             b.ended()
             XCTAssertTrue(b.collapsed, "folded to its strip")
             XCTAssertEqual(XrayBottomPane.height(b.fraction, in: 1000), 32, accuracy: 0.001, "drawn as the strip")
@@ -105,7 +105,7 @@ final class XrayBottomPaneTests: XCTestCase {
             XCTAssertTrue(XrayBottomPane().collapsed, "a new drawer opens folded")
             b.show(.shells)
             XCTAssertFalse(b.collapsed, "a count group unfolds it")
-            XCTAssertEqual(b.fraction, 0.4, accuracy: 0.0001)
+            XCTAssertEqual(b.fraction, 0.5, accuracy: 0.0001)
             XCTAssertEqual(b.tab, .shells)
         }
     }

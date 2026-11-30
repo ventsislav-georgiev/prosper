@@ -1471,7 +1471,7 @@ enum XrayBottomTab: String, CaseIterable {
 @MainActor
 final class XrayBottomPane: ObservableObject {
     static let shared = XrayBottomPane()
-    static let standard: CGFloat = 0.4
+    static let standard: CGFloat = 0.5   // #2201 (operator 2026-11-30): X-ray tabs and the bottom tabs share the drawer 50/50
     /// The X-ray content above always keeps this; the strip (divider, tabs) is the folded pane; a drag that ends within
     /// `snap` of the strip folds it.
     static var floor: CGFloat { sz(120) }
