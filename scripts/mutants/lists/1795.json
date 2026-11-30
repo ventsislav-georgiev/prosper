@@ -5,8 +5,8 @@
   {
    "name": "wiring-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "ownCard: inks != nil, selected: selected,\n                             help: row.countHelp)",
-   "new": "ownCard: inks != nil, selected: false,\n                             help: row.countHelp)",
+   "old": "ownCard: inks != nil, selected: selected,\n                             help: row.countHelp, show: countShow)",
+   "new": "ownCard: inks != nil, selected: false,\n                             help: row.countHelp, show: countShow)",
    "expect": "killed"
   },
   {

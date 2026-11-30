@@ -1,0 +1,62 @@
+{
+ "entry": "2228",
+ "filter": "AgentWindowD1Tests/(testHeaderCountGroupsAreButtonsOnlyWithTheGateOpen|testHeaderCountClosureOpensEachTab|testSidebarCountClickOpensTheDrawerAtItsTab|testShellCountGroupsStayPlain|testSidebarRowCountActionsNameEachTab)",
+ "mutants": [
+  {
+   "name": "2228-header-unwired",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "help: row.countHelp, show: Self.countClick(row, pane: xrayPane),",
+   "new": "help: row.countHelp,",
+   "expect": "killed",
+   "note": "header AgentCountGroups loses `show: Self.countClick(row, pane: xrayPane),`; testHeaderCountGroupsAreButtonsOnlyWithTheGateOpen (no \"Show subagents\"/\"Show shells\" button with the gate open)"
+  },
+  {
+   "name": "2228-header-tab-fixed",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return { tab in AgentsNSWindow.xrayCountClicked(tab, pane: pane,",
+   "new": "return { tab in AgentsNSWindow.xrayCountClicked(.questions, pane: pane,",
+   "expect": "killed",
+   "note": "header countClick calls xrayCountClicked(.questions, ...) instead of (tab, ...); testHeaderCountClosureOpensEachTab (b.tab stays .questions: \"at Shells\" fails)"
+  },
+  {
+   "name": "2228-sidebar-no-select",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            model.click(row.id)   // the row's own click, first and always\n",
+   "new": "",
+   "expect": "killed",
+   "note": "sidebar countClick drops the unconditional `model.click(row.id)`; testSidebarCountClickOpensTheDrawerAtItsTab (gate open: focus stays api, the drawer opens for api; gate closed: web never selected)"
+  },
+  {
+   "name": "2228-sidebar-click-gated",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            model.click(row.id)   // the row's own click, first and always\n            guard AgentXrayButton.offReason(XrayTarget.of(row)) == nil else { return }\n",
+   "new": "            guard AgentXrayButton.offReason(XrayTarget.of(row)) == nil else { return }\n            model.click(row.id)\n",
+   "expect": "killed",
+   "note": "the click moved back behind the gate guard (the pre-review order: gate closed -> dead click); testSidebarCountClickOpensTheDrawerAtItsTab (gate closed: \"the row's click still selects web\" fails)"
+  },
+  {
+   "name": "2228-sidebar-shell-wired",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "guard !XrayTarget.shell(row) else { return nil }   // #2196: a shell has no drawer",
+   "new": "guard true else { return nil }",
+   "expect": "killed",
+   "note": "sidebar shell guard becomes `guard true else { return nil }`; testShellCountGroupsStayPlain (the shell row gets a closure)"
+  },
+  {
+   "name": "2228-sidebar-actions-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "var countActions: some View {\n        let show = countShow\n",
+   "new": "var countActions: some View {\n        let show: (@MainActor (XrayBottomTab) -> Void)? = nil\n",
+   "expect": "killed",
+   "note": "countActions' `show` forced nil; testSidebarRowCountActionsNameEachTab (the row's action names are empty)"
+  },
+  {
+   "name": "2228-sidebar-row-unwired",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "help: row.countHelp, show: countShow)   // #2228",
+   "new": "help: row.countHelp)",
+   "expect": "killed",
+   "note": "sidebar detailLine's AgentCountGroups loses `show: countShow`; testSidebarRowCountActionsNameEachTab (no drawn \"Show shells\" button)"
+  }
+ ]
+}
