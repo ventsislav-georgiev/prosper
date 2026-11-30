@@ -2232,7 +2232,7 @@ struct XrayAutoMergeRow: Equatable {
         guard let t = GitHubCLI.target(url) else { return "not a GitHub pull request" }
         if on, repos[t.repo]?.autoMergeAllowed == false { return XrayAutoMergeItem.repoOffText }
         let k = url.absoluteString
-        var enqueuesNow = false
+        var enqueuesNow = false, stillChecking = false
         // #2234: a turn on reads the PR's merge state fresh (a cached read could say not ready while it is ready now)
         if on || ids[k] == nil {
             switch await call(path, GitHubCLI.lookupArgs(t), { GitHubCLI.lookupAnswer($0) }) {
@@ -2242,12 +2242,14 @@ struct XrayAutoMergeRow: Equatable {
                 ids[k] = l.id
                 if !l.repo.autoMergeAllowed { repoOff.insert(t.repo) }
                 enqueuesNow = l.enqueuesNow
+                stillChecking = l.stillChecking
             }
         }
         guard let id = ids[k] else { return GitHubCLI.unexpected }
         guard on else { return await call(path, GitHubCLI.disableArgs(id: id), { GitHubCLI.failure($0) }) }
         guard let m = repos[t.repo], m.autoMergeAllowed else { return XrayAutoMergeItem.repoOffText }
         if enqueuesNow { return GitHubCLI.readyNowQueue }   // #2234: the mutation would enqueue it at once
+        if stillChecking { return GitHubCLI.stillChecking }   // #2237: the state is not known yet: no blind mutation
         guard let method = m.method else { return "no merge method is allowed for this repo" }
         return await call(path, GitHubCLI.enableArgs(id: id, method: method), { GitHubCLI.failure($0) })
     }

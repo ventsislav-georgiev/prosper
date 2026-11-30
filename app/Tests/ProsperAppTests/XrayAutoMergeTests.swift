@@ -303,7 +303,21 @@ final class XrayAutoMergeTests: XCTestCase {
         XCTAssertEqual(m.rows[u]?.shown(meta: false), false, "the badge does not flip")
         XCTAssertEqual(m.item(Self.url, meta: false), .turn(true), "offered again (a later click reads the state again)")
 
-        for (queue, state) in [(true, "BLOCKED"), (true, "UNKNOWN"), (false, "CLEAN")] {
+        // #2237: HAS_HOOKS and UNSTABLE can merge now too; UNKNOWN is not known yet: no mutation for any of them
+        for (state, line) in [("CLEAN", GitHubCLI.readyNowQueue), ("HAS_HOOKS", GitHubCLI.readyNowQueue),
+                              ("UNSTABLE", GitHubCLI.readyNowQueue), ("UNKNOWN", GitHubCLI.stillChecking)] {
+            let r = Recorder()
+            let n = model(r)
+            r.answers = [Self.ok(Self.lookup(queue: true, state: state))]
+            await n.toggle(Self.url, on: true)
+            XCTAssertEqual(r.args, [Self.lookupArgs], "queue \(state): the lookup only")
+            XCTAssertEqual(n.rows[u]?.status, line, "queue \(state)")
+            XCTAssertEqual(n.rows[u]?.shown(meta: false), false, "queue \(state)")
+        }
+        XCTAssertEqual(GitHubCLI.stillChecking, "GitHub is still checking this pull request: try again in a moment")
+
+        for (queue, state) in [(true, "BLOCKED"), (true, "BEHIND"), (true, "DIRTY"), (true, "DRAFT")]
+            + ["CLEAN", "HAS_HOOKS", "UNSTABLE", "UNKNOWN", "BLOCKED", "BEHIND"].map({ (false, $0) }) {
             let r = Recorder()
             let n = model(r)
             r.answers = [Self.ok(Self.lookup(queue: queue, state: state))]
@@ -342,9 +356,13 @@ final class XrayAutoMergeTests: XCTestCase {
             XCTAssertTrue(GitHubCLI.lookup(Data((head + pr).utf8)) == nil, pr)
         }
         let l = GitHubCLI.lookup(Data(Self.lookup(queue: true, state: "CLEAN").utf8))
-        XCTAssertEqual(l, GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: true, method: .squash), id: Self.id, mergeQueue: true, clean: true))
+        XCTAssertEqual(l, GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: true, method: .squash), id: Self.id, mergeQueue: true, state: "CLEAN"))
         XCTAssertEqual(l?.enqueuesNow, true)
-        XCTAssertEqual(GitHubCLI.lookup(Data(Self.lookup(queue: true, state: "clean").utf8))?.clean, false, "GitHub's enum is upper case")
+        let lower = GitHubCLI.lookup(Data(Self.lookup(queue: true, state: "clean").utf8))
+        XCTAssertEqual(lower?.state, "clean")
+        XCTAssertEqual(lower?.enqueuesNow, false, "GitHub's enum is upper case")
+        XCTAssertEqual(GitHubCLI.lookup(Data(Self.lookup(queue: true, state: "UNKNOWN").utf8))?.stillChecking, true)
+        XCTAssertEqual(GitHubCLI.lookup(Data(Self.lookup(queue: false, state: "UNKNOWN").utf8))?.stillChecking, false)
         let rec = Recorder()
         let m = model(rec)
         rec.answers = [Self.ok(head + #","isMergeQueueEnabled":1,"mergeStateStatus":"CLEAN"}}}}"#)]
