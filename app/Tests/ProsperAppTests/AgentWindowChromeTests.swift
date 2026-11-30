@@ -32,24 +32,33 @@ extension AgentWindowD1Tests {
     /// #881 (QA #735 INFO-7): no fixed 0.15 s settle. The run loop turns in 5 ms slices until a
     /// turn leaves no layout or display pending anywhere in the tree (a store change SwiftUI applies
     /// on the next turn re-marks the view), bounded at 0.3 s.
+    /// #2249: a view never put in a window keeps its layers' needsDisplay set, so its layer flags never cleared and all
+    /// 331 such snapshots ran to the bound (measured). Off-window it is done, as AgentWindowD1Tests.settleUntilDrawn
+    /// (#2248), after two turns in a row that handle no run-loop source (a main-queue block, a Task hop) and leave no
+    /// view pending. In a window the layer flags do clear while sources keep coming: there the old settle is unchanged.
     @MainActor
     func snapshot(_ v: NSView, backing: CGFloat) throws -> NSBitmapImageRep {
         // #1592: after a theme select, layout and display clear every NSView flag while the views' layers still need
         // display until the CA commit (a CALayer flag no NSView shows), so the layer tree counts too.
         func pendingLayer(_ l: CALayer) -> Bool { l.needsLayout() || l.needsDisplay() || (l.sublayers ?? []).contains(where: pendingLayer) }
         func pendingView(_ v: NSView) -> Bool { v.needsLayout || v.needsDisplay || v.subviews.contains(where: pendingView) }
-        func pending(_ v: NSView) -> Bool { pendingView(v) || v.layer.map(pendingLayer) == true }
-        let start = Date(), deadline = start.addingTimeInterval(0.3)
-        var turns = 0
+        let windowed = v.window != nil
+        func pending(_ v: NSView) -> Bool { pendingView(v) || (windowed && v.layer.map(pendingLayer) == true) }
+        let start = Date(), deadline = start.addingTimeInterval(0.3), quietTurns = windowed ? 1 : 2
+        var turns = 0, quiet = 0
         repeat {
             v.layoutSubtreeIfNeeded()
             v.displayIfNeeded()
             CATransaction.flush()   // #1592: commit this turn's layer changes (their layout and display run in the commit)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+            // In a window, the old full 5 ms turn (#2249 changed only the off-window settle).
+            var handled = false
+            if windowed { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
+            else { handled = CFRunLoopRunInMode(.defaultMode, 0.005, true) == .handledSource }
             turns += 1
-        } while pending(v) && Date() < deadline
+            quiet = handled || pending(v) ? 0 : quiet + 1
+        } while quiet < quietTurns && Date() < deadline
         // #1592: how the settle ended, for a failure message (a CI-only red: cut at the bound, or settled and still stale).
-        Self.lastSettle = String(format: "%@ after %d turns, %.3f s", pending(v) ? "cut at the bound, still pending" : "settled",
+        Self.lastSettle = String(format: "%@ after %d turns, %.3f s", quiet < quietTurns ? "cut at the bound, still pending" : "settled",
                                  turns, Date().timeIntervalSince(start))
         v.layoutSubtreeIfNeeded()
         v.displayIfNeeded()
