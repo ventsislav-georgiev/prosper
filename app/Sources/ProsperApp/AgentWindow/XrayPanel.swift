@@ -501,6 +501,10 @@ final class XrayPanelModel: ObservableObject {
     var openURL: (URL) -> Void = { _ in }
     /// #2052: the Shells tab's Stop (the window model's stopShell): nil once stopped, else the reason.
     var stopShell: @MainActor (AgentSessionKey, String) async -> String? = { _, _ in "not available here" }
+    /// #2053: the Agents tab's switch (the window model's viewAgent): a subagent id, or nil for main.
+    var viewAgent: @MainActor (AgentSessionKey, String?) async -> XrayAgentView = { _, _ in .refused("not available here") }
+    /// #2053: which view this drawer's session shows, as far as Prosper switched it, and the switch in flight.
+    let agentSwitch = XrayAgentSwitchModel()
     var cwd: () -> String? = { nil }
     var home = NSHomeDirectory()
     /// The Todos chip's: run instead of keeping the panel when the read finds no Tasks tab (Q3).
@@ -1795,6 +1799,72 @@ struct XrayBottomLine: Equatable, Identifiable, Sendable {
     var url: URL? = nil
     /// #2052: a Shells row: it expands to its output's tail and, with a dch id, has Stop.
     var shell: XrayShellRef? = nil
+    /// #2053: an Agents row a click switches Claude Code's view to (a running subagent with an id, or Main); nil: plain.
+    var agent: XrayAgentRef? = nil
+}
+
+/// #2053: what an Agents row's click names: the live local Claude session and the subagent id (nil: back to main).
+struct XrayAgentRef: Equatable, Sendable {
+    let key: AgentSessionKey
+    let id: String?
+    /// The row as shown (OutsideText), for "Show <name>".
+    let name: String
+    /// dch's word for the view: the id, or "main".
+    var target: String { id ?? "main" }
+    var axLabel: String { "Show \(name)" }
+}
+
+/// #2053: dch's answer to one switch, as the drawer reads it.
+enum XrayAgentView: Equatable, Sendable {
+    /// The view is now `target` (a subagent id, or "main").
+    case shown(String)
+    /// Claude Code is mid-turn: nothing was typed.
+    case busy
+    /// The short reason; `main` when dch's close rule took the view to main on the way out.
+    case refused(String, main: Bool = false)
+    /// No answer inside AgentWindowModel.viewAgentTimeout: not a failure, and the view is not known.
+    case unanswered
+}
+
+/// #2053: the drawer's switch state, pure so the flow is tested without a view. `shown` is only what Prosper's own
+/// last switch made it (nil: not known, never guessed); one switch at a time.
+struct XrayAgentSwitch: Equatable {
+    static let busy = "Claude is busy: try when it is idle"
+    private(set) var shown: String?
+    /// The target in flight.
+    private(set) var pending: String?
+    /// The target the last switch named, the row `line` sits under.
+    private(set) var last: String?
+    private(set) var line: String?
+
+    /// A click: true when the switch runs now (a click while one runs does nothing).
+    mutating func begin(_ target: String) -> Bool {
+        guard pending == nil else { return false }
+        (pending, last, line) = (target, target, nil)
+        return true
+    }
+    mutating func finish(_ r: XrayAgentView) {
+        guard pending != nil else { return }
+        pending = nil
+        switch r {
+        case .shown(let t): (shown, line) = (t, nil)
+        case .busy: line = Self.busy
+        case .refused(let why, let main):
+            line = "Couldn't switch: \(why)"
+            if main { shown = "main" }
+        case .unanswered: (shown, line) = (nil, AgentWindowModel.viewAgentNoAnswer)   // never a false final
+        }
+    }
+}
+
+/// #2053: the panel's switch state, observed only by the Agents tab's clickable rows.
+@MainActor final class XrayAgentSwitchModel: ObservableObject {
+    @Published private(set) var state = XrayAgentSwitch()
+    /// Runs `go` once for `target` unless a switch is already in flight; its answer lands in `state`.
+    func run(_ target: String, _ go: @escaping @MainActor () async -> XrayAgentView) {
+        guard state.begin(target) else { return }
+        Task { @MainActor in let r = await go(); self.state.finish(r) }
+    }
 }
 
 /// #2052: what a Shells row needs past its text: the live local session, the dch id Stop names (nil: a monitor dch
@@ -1821,6 +1891,11 @@ struct XrayBottomOpener: Equatable {
         guard let panel else { return "the drawer closed" }
         return await panel.stopShell(key, id)
     }
+    /// #2053: an Agents row's switch, through the panel read at the click.
+    @MainActor func view(_ key: AgentSessionKey, _ id: String?) async -> XrayAgentView {
+        guard let panel else { return .refused("the drawer closed") }
+        return await panel.viewAgent(key, id)
+    }
 }
 
 private struct XrayBottomOpenKey: EnvironmentKey { static var defaultValue: XrayBottomOpener? { nil } }
@@ -1844,6 +1919,8 @@ struct XrayBottomList: View {
     let empty: String
     let unknown: String
     var footer: String? = nil
+    /// #2053: a row above the others while there are any (the Agents tab's Main).
+    var lead: XrayBottomLine? = nil
     @Environment(\.xrayBottomOpen) var open
 
     var body: some View {
@@ -1852,9 +1929,8 @@ struct XrayBottomList: View {
             if let lines, !lines.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(lines) { l in
-                            if let sh = l.shell { XrayShellRow(shell: sh, label: line(l)) } else { row(l) }   // #2052
-                        }
+                        if let lead { item(lead) }
+                        ForEach(lines) { l in item(l) }
                     }
                         .font(Neon.font(XrayText.row))
                         .padding(.horizontal, sz(10)).padding(.vertical, sz(XrayText.pad))
@@ -1869,6 +1945,12 @@ struct XrayBottomList: View {
                     .padding(.horizontal, sz(10))
             }
         }
+    }
+
+    @ViewBuilder func item(_ l: XrayBottomLine) -> some View {
+        if let sh = l.shell { XrayShellRow(shell: sh, label: line(l)) }   // #2052
+        else if let a = l.agent, let open, let sw = open.panel?.agentSwitch { XrayAgentRow(ref: a, label: line(l), open: open, sw: sw) }   // #2053
+        else { row(l) }
     }
 
     /// #2204: a row with a url is a plain button (one click, no confirm) with the pointing hand, its help the detail (a PR's
@@ -1907,9 +1989,19 @@ struct XrayBottomAgents: View, Equatable {
     static let unknown = "Subagents are not known here: a remote session, or a dch before 1.195."
     let lines: [XrayBottomLine]?
     let finished: Int
+    /// #2053: the Main row (back to the session's own view), while any subagent row is listed; nil: no switching here.
+    let main: XrayBottomLine?
+
+    /// #2053: a click switches Claude Code's view only for a Claude session (dch gives `subagents` on Claude rows only;
+    /// Codex excluded by name too). The session here is always live and local (XrayBottomLists.session).
+    static func switchable(_ s: AgentSession) -> Bool { s.subagents != nil && s.agent != "codex" }
+    /// #2053: a row a click switches to: a running subagent with an id (dch's `--view-agent` refuses a background,
+    /// done or failed one as not_listed).
+    static func viewable(_ a: DchSubagent) -> Bool { a.state == "running" && !a.id.isEmpty }
 
     init(_ s: AgentSession?, now: TimeInterval) {
-        guard let all = s?.subagents else { (lines, finished) = (nil, 0); return }
+        guard let s, let all = s.subagents else { (lines, finished, main) = (nil, 0, nil); return }
+        let switching = Self.switchable(s)
         let live = all.filter(\.live)
         finished = all.count - live.count
         // newest first; an unknown start last; ties keep dch's order
@@ -1918,20 +2010,23 @@ struct XrayBottomAgents: View, Equatable {
             return x != y ? x > y : a.offset < b.offset
         }
         lines = order.map { i, a in
-            let shells = s?.shells.filter { $0.agent == .some(.some(a.id)) }.count ?? 0
+            let shells = s.shells.filter { $0.agent == .some(.some(a.id)) }.count
             let label = a.state == "background" ? "background" + (a.id.isEmpty || shells == 0 ? "" : " · \(AgentSidebar.Count.shells.words(shells))") : nil
-            return XrayBottomLine(id: "\(i) \(a.id)", title: OutsideText.shown(a.type.isEmpty ? "agent" : a.type, max: 60),
-                                  detail: OutsideText.shown(a.description, max: 160), label: label,
-                                  age: XrayBottomLists.age(a.started, now: now))
+            let title = OutsideText.shown(a.type.isEmpty ? "agent" : a.type, max: 60), detail = OutsideText.shown(a.description, max: 160)
+            return XrayBottomLine(id: "\(i) \(a.id)", title: title, detail: detail, label: label,
+                                  age: XrayBottomLists.age(a.started, now: now),
+                                  agent: switching && Self.viewable(a) ? XrayAgentRef(key: s.key, id: a.id, name: detail.isEmpty ? title : detail) : nil)
         }
+        main = switching && !live.isEmpty
+            ? XrayBottomLine(id: "main", title: "Main", detail: "the session's own view", agent: XrayAgentRef(key: s.key, id: nil, name: "Main")) : nil
     }
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main }
 
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("agents")
         XrayBottomList(symbol: AgentSidebar.Count.agents.symbol, lines: lines, empty: Self.empty, unknown: Self.unknown,
-                       footer: finished > 0 ? "\(finished) finished" : nil)
+                       footer: finished > 0 ? "\(finished) finished" : nil, lead: main)
     }
 }
 
@@ -1959,6 +2054,49 @@ struct XrayBottomShells: View, Equatable {
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("shells")
         XrayBottomList(symbol: AgentSidebar.Count.shells.symbol, lines: lines, empty: Self.empty, unknown: Self.unknown)
+    }
+}
+
+/// #2053: a clickable Agents row (a running subagent, or Main): one click switches Claude Code's own view through dch;
+/// a spinner while it runs (nothing animates otherwise), an eye on the view Prosper last switched to, dch's answer under
+/// the row it was about.
+struct XrayAgentRow<Label: View>: View {
+    let ref: XrayAgentRef
+    let label: Label
+    let open: XrayBottomOpener
+    @ObservedObject var sw: XrayAgentSwitchModel
+
+    var body: some View {
+        let t = ref.target, st = sw.state
+        VStack(alignment: .leading, spacing: 0) {
+            Button { run() } label: {
+                HStack(spacing: sz(4)) {
+                    Group {
+                        if st.pending == t { ProgressView().controlSize(.mini) }
+                        else if st.shown == t { Image(systemName: "eye").font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary) }
+                        else { Color.clear }
+                    }
+                    .frame(width: sz(12)).accessibilityHidden(true)
+                    label
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ref.axLabel)
+            .accessibilityValue(st.pending == t ? "Switching" : st.shown == t ? "Shown" : "")
+            .accessibilityAddTraits(.isButton)
+            if st.last == t, let line = st.line {
+                Text(verbatim: line).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
+                    .padding(.leading, sz(16))
+            }
+        }
+    }
+
+    func run() {
+        let open = open, key = ref.key, id = ref.id
+        sw.run(ref.target) { await open.view(key, id) }
     }
 }
 

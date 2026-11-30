@@ -1465,6 +1465,46 @@ final class AgentWindowModel: ObservableObject {
         let why = (o["reason"] as? String).map { OutsideText.shown($0, max: 60) } ?? ""
         return why.isEmpty ? "dch could not stop it" : why
     }
+    /// #2053: the Agents tab's switch, `dch --view-agent <name> <id|main> --json` (dch drives Claude Code's own /tasks
+    /// dialog; Prosper sends no key itself), through the island's bounded runner; none under XCTest.
+    var viewAgentRun: @Sendable (_ args: [String], _ env: [String: String], _ timeout: TimeInterval) -> Data? = { args, env, timeout in
+        NSClassFromString("XCTestCase") == nil ? DchCommand.runIsland(args: args, env: env, timeout: timeout) : nil
+    }
+    /// #2053: the switch's bound, not `islandTimeout` (4 s): dch waits up to 5 s for the /tasks dialog (DCH_VIEW_MS) and
+    /// up to 3 s for each key it verifies (the Down presses, `f`, the close), and killing dch mid-drive could leave the
+    /// dialog open. 15 s covers the dialog plus a few keys at their bounds; a normal switch takes about a second.
+    nonisolated static let viewAgentTimeout: TimeInterval = 15
+    /// #2053: what the drawer says when dch gave no answer inside `viewAgentTimeout`: not a failure (the view may well
+    /// have switched).
+    nonisolated static let viewAgentNoAnswer = "dch did not answer in \(Int(viewAgentTimeout)) s"
+    /// #2053: switches the main view of the live local Claude session `key` to its subagent `id`, or back to main (nil),
+    /// the run off main. A name or id dch would read as a flag, an empty one, or a subagent id that reads as `main`
+    /// never runs.
+    func viewAgent(_ key: AgentSessionKey, id: String?) async -> XrayAgentView {
+        guard !key.name.isEmpty, !key.name.hasPrefix("-") else { return .refused("not a session dch can name") }
+        if let id { guard !id.isEmpty, !id.hasPrefix("-"), id != "main" else { return .refused("not an agent dch can name") } }
+        let run = viewAgentRun, args = ["--view-agent", key.name, id ?? "main", "--json"], env = AgentIsland.listEnv(dir: key.dir)
+        return Self.viewAgentResult(await Task.detached(priority: .utility) { run(args, env, Self.viewAgentTimeout) }.value,
+                                    target: id ?? "main")
+    }
+    /// #2053: dch's one `--json` line `{"name","result":"switched|already_main|refused","reason","detail"}`.
+    nonisolated static func viewAgentResult(_ out: Data?, target: String) -> XrayAgentView {
+        guard let out else { return .unanswered }
+        guard out.count <= 4096, let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], let r = o["result"] as? String
+        else { return .refused("unexpected answer from dch") }
+        let reason = (o["reason"] as? String).map { OutsideText.shown($0, max: 40) } ?? ""
+        let detail = (o["detail"] as? String).map { OutsideText.shown($0, max: 60) } ?? ""
+        switch r {
+        case "switched": return .shown(target)
+        case "already_main" where target == "main": return .shown("main")
+        case "refused" where reason == "busy": return .busy
+        case "refused":
+            // dch's close rule after a refusal can take the view to main; its detail then says so
+            return .refused(detail.isEmpty ? (reason.isEmpty ? "dch could not switch" : reason) : detail,
+                            main: detail.contains("view moved to main"))
+        default: return .refused("unexpected answer from dch")
+        }
+    }
     /// Where that call runs: off main in the app; under XCTest inline, so a fake's answer is in at once.
     var remoteOffMain = NSClassFromString("XCTestCase") == nil
     /// Monotonic seconds for the remote call's spacing (tests set it).
