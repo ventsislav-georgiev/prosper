@@ -133,6 +133,8 @@ tag from the now-released section and put it on the new top draft.
 - Loading screens across Prosper (the launcher while a command works, extension windows and settings
   pages that are still loading, the marketplace list and the kit install sheet) now show the Prosper
   hand loader instead of the system spinner. (#2206)
+- The X-ray extension card now shows the Prosper hand loader centred while it reads, like the other
+  panes. (#2211)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
