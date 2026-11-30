@@ -1,0 +1,38 @@
+{
+ "entry": "2220",
+ "filter": "XrayShellsTabTests/(testTailReadsCRLFLinesAndStillTakesTheLastRedraw|testStopReportsDchsReasonOrWhatWentWrong)",
+ "mutants": [
+  {
+   "name": "2220-tail-crlf",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let l = l.last == \"\\r\" ? l.dropLast() : l",
+   "new": "let l = l",
+   "expect": "killed",
+   "note": "#2220: no trailing \\r drop; testTailReadsCRLFLinesAndStillTakesTheLastRedraw reads blank lines for \"one\\r\\ntwo\\r\\n\""
+  },
+  {
+   "name": "2220-tail-cutline",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if b.count == maxBytes, let nl = s.unicodeScalars",
+   "new": "if b.count == maxBytes, false, let nl = s.unicodeScalars",
+   "expect": "killed",
+   "note": "#2220: the cut-first-line drop never fires; the bigcrlf line of testTailReadsCRLFLinesAndStillTakesTheLastRedraw starts with \"a\""
+  },
+  {
+   "name": "2220-stop-map-entry",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "\"no_shell\": \"the shell already ended\",",
+   "new": "",
+   "expect": "killed",
+   "note": "#2220: no_shell unmapped; testStopReportsDchsReasonOrWhatWentWrong reads \"no_shell\""
+  },
+  {
+   "name": "2220-stop-unknown",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "stopShellWords[raw] ?? raw",
+   "new": "stopShellWords[raw] ?? \"dch could not stop it\"",
+   "expect": "killed",
+   "note": "#2220: unknown codes become \"dch could not stop it\"; the disk_on_fire line of testStopReportsDchsReasonOrWhatWentWrong fails"
+  }
+ ]
+}
