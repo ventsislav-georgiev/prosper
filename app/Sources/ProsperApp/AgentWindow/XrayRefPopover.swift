@@ -544,9 +544,13 @@ struct XrayExtensionBlock: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(lines.joined(separator: ", "))
-            ScrollView {
-                VStack(alignment: .leading, spacing: sz(6)) { block }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if case nil = card.outcome {
+                XrayLoadingPane()   // #2211: still reading: the loader centred where the rows go
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: sz(6)) { block }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             HStack(spacing: sz(8)) {
                 if case .card(let c)? = card.outcome {

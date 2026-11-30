@@ -164,6 +164,71 @@ final class XrayDrawerLoaderTests: XCTestCase {
         XCTAssertEqual(Self.loaders(host, want: 0).count, 0, "the context came: no loader")
         XCTAssertFalse(win.isVisible, "never shown")
     }
+
+    /// #2211 (QA v960 INFO 2): two kept tabs both reading, the second shown: the shown one draws the loader and the hidden
+    /// kept one (opacity 0 does not stop a CA animation) its plain line: exactly ONE loader, in both orders. Path to a
+    /// hidden reading kept tab: init puts the opened tab in visitedTabs (XrayPanel.swift:505), finishOpen keeps it
+    /// (:640), select adds the shown one (:410); keptTabs (:1118) lists both; Tasks and Memory are sourced, so answeredAll
+    /// leaves both loading. Red with `if lines == [reading]` (no `on &&`): two loaders; mutant 2205-empty-hidden.
+    func testTwoKeptTabsBothReadingDrawOneLoader() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        defer { p.stop() }
+        let (win, host) = AXTreeSupport.hosted(XrayPanelView(panel: p), CGSize(width: 440, height: 600))
+        defer { win.contentView = nil; win.close() }
+        p.answeredAll()
+        XCTAssertTrue(p.loaded && p.loading(.tasks) && p.loading(.memory), "control: loaded, Tasks and Memory both reading")
+        XCTAssertEqual(Self.loaders(host, want: 1).count, 1, "Tasks shown: one loader")
+        p.select(.memory)
+        XCTAssertTrue(p.keptTabs.contains(.tasks) && p.keptTabs.contains(.memory) && p.tab == .memory, "control: both kept, Memory shown")
+        XCTAssertEqual(Self.loaders(host, want: 1).count, 1, "Memory shown, Tasks kept hidden: one loader, never two")
+        p.select(.tasks)
+        XCTAssertEqual(Self.loaders(host, want: 1).count, 1, "back on Tasks: one loader")
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    /// #2211 (operator #2205 ruling): an extension ref card's body while its handler call runs: one loader centred where
+    /// the rows go, spoken "Reading…"; none once the answer came, which shows the card's title. Red at TIP (a faint
+    /// "Reading…" line in the scroll view, no loader); mutant 2211-ext-line fails here.
+    func testExtensionCardDrawsOneLoaderWhileItReads() async throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let lane = XrayExtensionCardTests.Lane()
+        lane.hold = true
+        let calls = XrayExtensionCalls()
+        calls.call = { await lane.call($0, $1, $2) }
+        calls.version = { 1 }
+        calls.sleep = { _ in try? await Task.sleep(nanoseconds: 60_000_000_000) }   // the race cancels it
+        let card = XrayExtensionCard(try XrayExtensionCardTests.match(try XrayExtensionCardTests.rule("ACME-{n}"), "ACME-1"),
+                                     calls: calls, dir: nil, session: "api")
+        let p = XrayPanelModel(target: XrayRefRunTests.local, tab: .refs)
+        defer { p.stop() }
+        let r = try XCTUnwrap(XrayRefs.parse(XrayRefsParseTests.object(refs: XrayRefPopoverTests.refs)))
+        let e = try XCTUnwrap(r.entries.first { $0.text == "#12" })
+        let (win, host) = AXTreeSupport.hosted(XrayExtensionBlock(card: card, panel: p, entry: e, pasteboard: .withUniqueName()),
+                                               XrayRefPopover.size)
+        defer { win.contentView = nil; win.close() }
+        XCTAssertTrue(card.outcome == nil, "control: reading")
+        let l = Self.loaders(host, want: 1)
+        XCTAssertEqual(l.count, 1, "reading: one loader")
+        if let f = l.first.map({ $0.convert($0.bounds, to: host) }) {
+            XCTAssertLessThanOrEqual(abs(f.midX - host.bounds.midX), 1.5, "centred in x: \(f)")
+            XCTAssertGreaterThan(min(f.minY, host.bounds.height - f.maxY), host.bounds.height / 6, "away from both edges: \(f)")
+        }
+        XCTAssertTrue(Self.readsReading(host), "spoken Reading…")
+        let end = Date().addingTimeInterval(5)
+        while lane.waiting.isEmpty, Date() < end { try? await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertEqual(lane.waiting.count, 1, "control: the call is in flight")
+        lane.release()
+        await card.task?.value
+        XCTAssertTrue(card.outcome != nil, "control: answered")
+        XCTAssertEqual(Self.loaders(host, want: 0).count, 0, "answered: no loader")
+        XCTAssertFalse(Self.readsReading(host), "answered: no Reading…")
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
 }
 
 /// #2207 (operator 2026-11-30: "move the count of merged prs in a footer of that tab"): the merged count is a footer
