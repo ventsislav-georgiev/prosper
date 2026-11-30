@@ -75,7 +75,7 @@ final class PtyChild: @unchecked Sendable {
         if child == 0 {
             // What forkpty's child does: drop the master, make the slave the controlling tty and fds 0-2.
             close(amaster)
-            _ = login_tty(aslave)
+            if login_tty(aslave) != 0 { _exit(1) }   // like forkpty; else the held slave means no EOF ever
             // Child: replace image. execve only touches the prebuilt C arrays.
             // Clear the signal mask first — it survives fork AND exec, and the Swift
             // runtime thread we fork from has SIGWINCH blocked. dch's client installs a
