@@ -67,7 +67,7 @@ extension AgentWindowD1Tests {
 
     @MainActor
     func testAgentWindowRenameIsALiveSessionsAndEditsTheTitleInPlace() throws {
-        let a = session("a", .idle, alias: "Alpha"), b = session("b", .working)
+        let a = session("a", .idle, alias: "Alpha", agent: "claude"), b = session("b", .working, agent: "claude")
         let st = store([a, b], history: [record("h")])
         st.controlDch = bin([1, 38, 0])
         let m = windowModel(st)
@@ -124,7 +124,7 @@ extension AgentWindowD1Tests {
     /// late end from the replaced field (its key) neither closes the new one nor runs anything.
     @MainActor
     func testAgentWindowRenameOnAnotherRowIgnoresTheReplacedFieldsEnd() throws {
-        let a = session("a", .idle, alias: "Alpha"), b = session("b", .idle)
+        let a = session("a", .idle, alias: "Alpha", agent: "claude"), b = session("b", .idle, agent: "claude")
         let st = store([a, b])
         st.controlDch = bin([1, 38, 0])
         let m = windowModel(st)
@@ -151,7 +151,7 @@ extension AgentWindowD1Tests {
 
     @MainActor
     func testAgentWindowRenameNeverOpensOnAnEndedSession() throws {
-        let st = store([session("a", .idle), session("b", .idle)])
+        let st = store([session("a", .idle, agent: "claude"), session("b", .idle, agent: "claude")])
         st.controlDch = bin([1, 38, 0])
         let m = windowModel(st)
         Calls().wire(m)
@@ -162,7 +162,7 @@ extension AgentWindowD1Tests {
         let a = try XCTUnwrap(st.sessions.first { $0.name == "a" })
         m.ask(.stop, a)
         m.confirm(true)
-        st.sessions = [session("b", .idle)]
+        st.sessions = [session("b", .idle, agent: "claude")]
         XCTAssertTrue(m.focusedEnded)   // #831 B1, rewrite 9: the Ended state, by resolve (rewrites-B1)
         m.ask(.rename, a)
         XCTAssertNil(m.renaming, "Ended: no field")
@@ -170,7 +170,7 @@ extension AgentWindowD1Tests {
         let header = AgentSessionHeader(row: try XCTUnwrap(m.selectedRow), session: a, cwd: nil, open: {}, store: st, ended: true)
         XCTAssertNil(header.menuStore, "the ended header's \"⋯\" offers nothing, Rename included")
         // A session not listed (gone between the menu and the click): nothing.
-        m.ask(.rename, session("gone", .idle))
+        m.ask(.rename, session("gone", .idle, agent: "claude"))
         XCTAssertNil(m.renaming)
         // The field open, then the session ends under it: the field closes and Return renames nothing.
         // (ask(.rename) is a manual select, so it drops any follow: a held row never carries the field.)
@@ -285,8 +285,8 @@ extension AgentWindowD1Tests {
     @MainActor
     func testAgentWindowRenameFieldHasTheKeysAndReturnRenames() throws {
         try withModePref {
-            let a = session("a", .idle, alias: "Alpha")
-            let st = store([a, session("b", .idle)])
+            let a = session("a", .idle, alias: "Alpha", agent: "claude")
+            let st = store([a, session("b", .idle, agent: "claude")])
             st.controlDch = bin([1, 38, 0])
             let m = windowModel(st)
             Calls().wire(m)
@@ -340,7 +340,7 @@ extension AgentWindowD1Tests {
     @MainActor
     func testAgentWindowRenameFieldIsPerSession() throws {
         try withModePref {
-            let a = session("a", .idle, alias: "Alpha"), b = session("b", .idle), c = session("c", .idle, alias: "Cee")
+            let a = session("a", .idle, alias: "Alpha", agent: "claude"), b = session("b", .idle, agent: "claude"), c = session("c", .idle, alias: "Cee", agent: "claude")
             let st = store([a, b, c])
             st.controlDch = bin([1, 38, 0])
             let m = windowModel(st)
@@ -402,8 +402,8 @@ extension AgentWindowD1Tests {
     @MainActor
     func testAgentWindowRenameSurvivesAHeaderVariantSwap() throws {
         try withModePref {
-            let a = session("a", .idle, alias: "Alpha")
-            let st = store([a, session("b", .idle)])
+            let a = session("a", .idle, alias: "Alpha", agent: "claude")
+            let st = store([a, session("b", .idle, agent: "claude")])
             st.controlDch = bin([1, 38, 0])
             let m = windowModel(st)
             Calls().wire(m)
@@ -471,7 +471,7 @@ extension AgentWindowD1Tests {
     @MainActor
     func testAgentWindowRenameAskedAgainKeepsTheNewField() throws {
         try withModePref {
-            let a = session("a", .idle, alias: "Alpha")
+            let a = session("a", .idle, alias: "Alpha", agent: "claude")
             let st = store([a])
             st.controlDch = bin([1, 38, 0])
             let m = windowModel(st)
@@ -537,8 +537,8 @@ extension AgentWindowD1Tests {
     @MainActor
     func testAgentWindowRenameReturnWhileAJobRunsKeepsTheFieldAndSaysWhy() throws {
         try withModePref {
-            let a = session("a", .idle, alias: "Alpha")
-            let st = store([a, session("b", .idle)])
+            let a = session("a", .idle, alias: "Alpha", agent: "claude")
+            let st = store([a, session("b", .idle, agent: "claude")])
             st.controlDch = bin([1, 38, 0])
             let m = windowModel(st)
             Calls().wire(m)
@@ -602,7 +602,7 @@ extension AgentWindowD1Tests {
     /// a Restart that worked or failed with the field still open, and a window Stop on the selected row.
     @MainActor
     func testAgentWindowRenameBusyLineGivesWayToTheJobsOutcome() throws {
-        let a = session("a", .idle, alias: "Alpha"), b = session("b", .idle)
+        let a = session("a", .idle, alias: "Alpha", agent: "claude"), b = session("b", .idle, agent: "claude")
         let st = store([a, b])
         st.controlDch = bin([1, 38, 0])
         let m = windowModel(st)
@@ -656,9 +656,9 @@ extension AgentWindowD1Tests {
     /// INFO-6: the "⋯" help names what the menu holds: a dash-named session's holds only Rename.
     @MainActor
     func testAgentSessionMenuHelpNamesWhatTheMenuHolds() {
-        let st = store([session("a", .idle), session("-x", .idle)])
+        let st = store([session("a", .idle, agent: "claude"), session("-x", .idle, agent: "claude")])
         st.controlDch = bin([1, 38, 0])
-        let dash = session("-x", .idle), a = session("a", .idle)
+        let dash = session("-x", .idle, agent: "claude"), a = session("a", .idle, agent: "claude")
         func verbs(_ s: AgentSession) -> [AgentWindowVerb] {
             AgentWindowControls.menu(s, store: st).compactMap { if case .item(_, _, let v) = $0 { v } else { nil } }
         }
@@ -676,7 +676,7 @@ extension AgentWindowD1Tests {
     /// ended session's "⋯" is off and its one item, Open in terminal, is off too (the other call sites have their own checks).
     @MainActor
     func testAgentSessionHeaderDimsOpenInTerminalForAnEndedSession() throws {
-        let a = session("a", .idle, alias: "Alpha Title")
+        let a = session("a", .idle, alias: "Alpha Title", agent: "claude")
         let st = store([a])
         st.controlDch = bin([1, 38, 0])
         let m = windowModel(st)

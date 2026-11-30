@@ -31,6 +31,7 @@ final class AgentPanePerfTests: XCTestCase {
                                agents: i % 4 == 0 ? 3 : 0, meta: i % 3 == 2 ? DchSessionMeta(openPRs: (1...(i % 5 + 1)).map(pr), merged: i) : nil)
             if i % 2 == 0 { s.shells = (1...2).map { DchShell(id: "\($0)", pid: $0, started: 0, command: "make test") } }
             s.cwd = "/Users/example/\(n)"
+            s.agent = "claude"   // #2196: the drawer opens for agent sessions only
             return s
         }
         let st = d1.store(sessions, history: (1...10).map { d1.record("old-\($0)") })

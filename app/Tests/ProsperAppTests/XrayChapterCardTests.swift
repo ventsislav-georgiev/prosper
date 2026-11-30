@@ -22,7 +22,7 @@ final class XrayChapterCardTests: XCTestCase {
     func withTerminalPanel(_ body: (XrayPanelModel, FakeCardPresenter) async throws -> Void) async throws {
         let key = AgentSessionKey(dir: "/tmp/dch-test", name: "api")
         let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
-        var s = AgentSession(key: key, alias: "", activity: AgentWindowD1Tests.now - 60, state: .idle, agents: 0, version: "1.78.0")
+        var s = AgentSession(key: key, alias: "", activity: AgentWindowD1Tests.now - 60, state: .idle, agents: 0, version: "1.78.0", agent: "claude")
         s.cwd = Self.cwd
         store.sessions = [s]
         let m = AgentWindowModel(lastLive: AgentLastLiveHome(), layouts: nil)

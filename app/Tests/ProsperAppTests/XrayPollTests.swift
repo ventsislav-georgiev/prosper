@@ -296,9 +296,9 @@ final class XrayPollTests: XCTestCase {
         let key = AgentSessionKey(dir: "/tmp/dch-test", name: "api")
         let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
         store.sessions = [AgentSession(key: key, alias: "", activity: AgentWindowD1Tests.now - 60, state: .idle, agents: 0,
-                                       version: "1.78.0"),
+                                       version: "1.78.0", agent: "claude"),
                           AgentSession(key: XrayPanelTasksTests.otherKey, alias: "", activity: AgentWindowD1Tests.now - 120,
-                                       state: .idle, agents: 0, version: "1.78.0")]
+                                       state: .idle, agents: 0, version: "1.78.0", agent: "claude")]
         let m = AgentWindowModel(lastLive: AgentLastLiveHome(), layouts: nil)
         m.now = { AgentWindowD1Tests.now }
         m.openSession = { _ in }

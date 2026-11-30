@@ -168,7 +168,7 @@ extension AgentWindowD1Tests {
         }
         XrayPanels.shared.remembered = [:]
         try xrayButtonSeams([1, 78, 0]) { _ in
-            let api = session("api", .idle), web = session("web", .idle)
+            let api = session("api", .idle, agent: "claude"), web = session("web", .idle, agent: "claude")
             let m = windowModel(store([api, web]))
             m.setVisible(true)
             defer { m.close() }
@@ -294,7 +294,7 @@ extension AgentWindowD1Tests {
                 Preferences.defaults.removeObject(forKey: "xrayOpenWithNewSessions")
             }
             try xrayButtonSeams([1, 78, 0]) { _ in
-                let api = session("api", .idle), why = "remembered \(String(describing: remembered)), new \(String(describing: openWithNew))"
+                let api = session("api", .idle, agent: "claude"), why = "remembered \(String(describing: remembered)), new \(String(describing: openWithNew))"
                 XrayPanels.shared.remembered = remembered.map { [XrayTarget(name: api.key.name, dir: api.key.dir): $0] } ?? [:]
                 let m = windowModel(store([api]))
                 defer { m.close() }
@@ -327,7 +327,7 @@ extension AgentWindowD1Tests {
         try xrayButtonSeams([1, 78, 0]) { _ in
             XrayPanels.dch = { if case .ok(let path) = XrayTabs.gate(XrayPanels.probed) { path } else { nil } }   // the product's
             XrayPanels.probed = nil
-            let api = session("api", .idle), t = XrayTarget(name: api.key.name, dir: api.key.dir)
+            let api = session("api", .idle, agent: "claude"), t = XrayTarget(name: api.key.name, dir: api.key.dir)
             XrayPanels.shared.remembered = [t: true]
             let m = windowModel(store([api]))
             defer { m.close() }

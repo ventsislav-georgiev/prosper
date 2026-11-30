@@ -105,6 +105,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: a list still loading shows a spinner and says Reading… or Updating…, never "No …" or a
   count that is not final yet. (#2183)
 - X-ray: the selected drawer tab is highlighted like the selected session's shortcut key.
+- The X-ray sidebar is now only for Claude Code and Codex sessions: shell panes no longer show the
+  X-ray button, menu item or drawer, Shift-Command-X passes through to the shell, and an open drawer
+  hides while a shell pane has the focus and comes back on the next agent pane.
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

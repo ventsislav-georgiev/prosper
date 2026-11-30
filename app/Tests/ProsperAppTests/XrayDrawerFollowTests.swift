@@ -35,7 +35,7 @@ final class XrayDrawerFollowTests: XCTestCase {
         }
         (ThemeRuntime.scale, ThemeRuntime.opacity, ThemeRuntime.frost) = (1, 1, false)
         AgentPaneLayout.splitsEnabled = true
-        let m = d1.windowModel(d1.store([d1.session("api", .idle), d1.session("web", .idle)]))
+        let m = d1.windowModel(d1.store([d1.session("api", .idle, agent: "claude"), d1.session("web", .idle, agent: "claude")]))
         defer { m.close() }
         m.terminal.request = { AgentTerminalSpawn.local($0, cols: $1, rows: $2, dch: "/opt/example/bin/dch", env: [:]) }
         m.terminal.spawn = { _, _ in AgentTerminalTests.FakeChild() }
@@ -160,7 +160,7 @@ final class XrayDrawerFollowTests: XCTestCase {
         let gate = AgentPaneLayout.splitsEnabled
         defer { AgentPaneLayout.splitsEnabled = gate }
         AgentPaneLayout.splitsEnabled = true
-        let m = d1.windowModel(d1.store([d1.session("api", .idle), d1.session("web", .idle)]))
+        let m = d1.windowModel(d1.store([d1.session("api", .idle, agent: "claude"), d1.session("web", .idle, agent: "claude")]))
         defer { m.close() }
         m.terminal.request = { AgentTerminalSpawn.local($0, cols: $1, rows: $2, dch: "/opt/example/bin/dch", env: [:]) }
         m.terminal.spawn = { _, _ in AgentTerminalTests.FakeChild() }

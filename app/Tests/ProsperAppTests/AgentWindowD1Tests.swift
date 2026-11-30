@@ -79,10 +79,13 @@ final class AgentWindowD1Tests: XCTestCase {
     }
 
     func session(_ name: String, _ state: AgentState, ago: TimeInterval = 60, alias: String = "", agents: Int = 0,
-                 dir: String = "/tmp/dch-test", meta: DchSessionMeta? = nil, path: String? = nil) -> AgentSession {
-        AgentSession(key: AgentSessionKey(dir: dir, name: name), alias: alias, activity: Self.now - ago, state: state,
-                     agents: agents, meta: meta, version: "1.30.0",
-                     claudeSessionID: path == nil ? nil : "0b7c2f3e-1111-2222-3333-444455556666", transcriptPath: path)
+                 dir: String = "/tmp/dch-test", meta: DchSessionMeta? = nil, path: String? = nil,
+                 agent: String? = nil) -> AgentSession {
+        var s = AgentSession(key: AgentSessionKey(dir: dir, name: name), alias: alias, activity: Self.now - ago, state: state,
+                             agents: agents, meta: meta, version: "1.30.0",
+                             claudeSessionID: path == nil ? nil : "0b7c2f3e-1111-2222-3333-444455556666", transcriptPath: path)
+        s.agent = agent   // #2196: X-ray rows run a Claude ("claude"); nil keeps the older dch's row (a shell to X-ray)
+        return s
     }
 
     func record(_ name: String, ago: TimeInterval = 3600) -> DchHistoryRecord {

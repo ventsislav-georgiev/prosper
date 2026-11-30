@@ -31,7 +31,7 @@ extension AgentWindowD1Tests {
         let gate = AgentPaneLayout.splitsEnabled
         defer { AgentPaneLayout.splitsEnabled = gate }
         AgentPaneLayout.splitsEnabled = true
-        let m = windowModel(store([session("api", .idle), session("web", .idle)]))
+        let m = windowModel(store([session("api", .idle, agent: "claude"), session("web", .idle, agent: "claude")]))
         m.terminal.request = { AgentTerminalSpawn.local($0, cols: $1, rows: $2, dch: "/opt/example/bin/dch", env: [:]) }
         m.terminal.spawn = { _, _ in AgentTerminalTests.FakeChild() }
         m.setVisible(true)
@@ -78,7 +78,7 @@ extension AgentWindowD1Tests {
         let restoreAX = AXTreeSupport.axOn()
         defer { restoreAX() }
         try xrayButtonSeams([1, 78, 0]) { _ in
-            let s = session("api", .idle)
+            let s = session("api", .idle, agent: "claude")
             let m = windowModel(store([s]))
             m.setVisible(true)
             defer { m.close() }
@@ -173,7 +173,7 @@ extension AgentWindowD1Tests {
         ThemeRuntime.scale = 1.0
         let restoreAX = AXTreeSupport.axOn()
         defer { restoreAX() }
-        let s = session("api", .idle)
+        let s = session("api", .idle, agent: "claude")
         let m = windowModel(store([s]))
         m.setVisible(true)
         defer { m.close() }
@@ -221,7 +221,7 @@ extension AgentWindowD1Tests {
         ThemeRuntime.scale = 1.0
         let restoreAX = AXTreeSupport.axOn()
         defer { restoreAX() }
-        let s = session("api", .idle)
+        let s = session("api", .idle, agent: "claude")
         let m = windowModel(store([s]))
         m.setVisible(true)
         defer { m.close() }
@@ -266,7 +266,7 @@ extension AgentWindowD1Tests {
         defer { restoreAX() }
         for scale: CGFloat in [0.7, 0.85, 1.0] {
             ThemeRuntime.scale = scale
-            let s = session("api", .idle, alias: Self.headerTitle)
+            let s = session("api", .idle, alias: Self.headerTitle, agent: "claude")
             let m = windowModel(store([s]))
             m.setVisible(true)
             defer { m.close() }
