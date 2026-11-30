@@ -51,7 +51,9 @@ struct ExtensionSettingsPane: View {
                             .padding(.vertical, sz(24))
                     case .failed(let reason):
                         HStack(spacing: sz(8)) {
+                            // #2217: VoiceOver reads the reason alone, not the symbol's name first.
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Neon.magenta)
+                                .accessibilityHidden(true)
                             Text(reason).font(Neon.font(12)).foregroundStyle(Neon.magenta)
                         }
                         .padding(.vertical, sz(24))
