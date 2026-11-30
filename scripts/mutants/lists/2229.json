@@ -1,0 +1,174 @@
+{
+ "entry": "2229",
+ "filter": "XrayPRStatusAgeTests|XrayAutoMergeTests",
+ "mutants": [
+  {
+   "name": "2229-checked-unread",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            checked = Self.checked(p[\"checked\"], now: now)   // #2229\n",
+   "new": "",
+   "expect": "killed",
+   "note": "drop `checked = Self.checked(p[\"checked\"], now: now)`; testCheckedIsParsedStrictly (checked nil for 1799999400)"
+  },
+  {
+   "name": "2229-checked-bool",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), let i = v as? Int, i >= 0,",
+   "new": "guard let n = v as? NSNumber, let i = v as? Int, i >= 0,",
+   "expect": "killed",
+   "note": "drop the CFBoolean check in DchSessionMeta.checked; testCheckedIsParsedStrictly (true parses as 1)"
+  },
+  {
+   "name": "2229-checked-negative",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let i = v as? Int, i >= 0,\n",
+   "new": "let i = v as? Int,\n",
+   "expect": "killed",
+   "note": "drop `i >= 0`; testCheckedIsParsedStrictly (-1 kept)"
+  },
+  {
+   "name": "2229-checked-future",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "TimeInterval(i) <= now + maxCheckedAhead else { return nil }",
+   "new": "true else { return nil }",
+   "expect": "killed",
+   "note": "future bound -> true; testCheckedIsParsedStrictly (1800003601 kept)"
+  },
+  {
+   "name": "2229-fresh-stale",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard now - at > staleAfter else { return nil }",
+   "new": "guard now - at > 0 else { return nil }",
+   "expect": "killed",
+   "note": "staleAfter -> 0; testPastFiveMinutesTheListSaysTheAgeAndEachRowIsStale (4 min shows a line)"
+  },
+  {
+   "name": "2229-never-stale",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard now - at > staleAfter else { return nil }",
+   "new": "guard false else { return nil }",
+   "expect": "killed",
+   "note": "guard false; same row (10 min: no line)"
+  },
+  {
+   "name": "2229-no-header",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "status = age.map { \"Status from \\($0.short) ago\" }",
+   "new": "status = nil",
+   "expect": "killed",
+   "note": "status = nil; same row (\"Status from 10m ago\" missing)"
+  },
+  {
+   "name": "2229-row-not-stale",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "copy: pr.copyText, stale: age?.spoken)",
+   "new": "copy: pr.copyText, stale: nil)",
+   "expect": "killed",
+   "note": "lines built with stale: nil; same row (stale/axValue nil)"
+  },
+  {
+   "name": "2229-ax-no-age",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var axValue: String { stale.map { \"Status from \\($0)\" } ?? \"\" }",
+   "new": "var axValue: String { \"\" }",
+   "expect": "killed",
+   "note": "axValue always \"\"; same row and testDrawnListSaysTheAge (AX value)"
+  },
+  {
+   "name": "2229-no-dim",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "{ dim && b.fromStatus ? .neutral : b.tone }",
+   "new": "{ b.tone }",
+   "expect": "killed",
+   "note": "XrayPRBadges.tone ignores dim; testStaleRowsDimOnlyTheCIAndReviewBadges"
+  },
+  {
+   "name": "2229-dim-all",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .ci, .review: true\n        default: false\n",
+   "new": "        default: true\n",
+   "expect": "killed",
+   "note": "fromStatus true for every badge; testStaleRowsDimOnlyTheCIAndReviewBadges (conflict neutral, count 10)"
+  },
+  {
+   "name": "2229-tick-every-second",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard shown == .prs, m != minute else { return }",
+   "new": "guard shown == .prs else { return }",
+   "expect": "killed",
+   "note": "drop `m != minute` in XrayBottomPane.prsTick; testTheMinuteTickPublishesOncePerMinuteOnThePRsTab (two publishes in one minute)"
+  },
+  {
+   "name": "2229-tick-no-tab-gate",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard shown == .prs, m != minute else { return }",
+   "new": "guard m != minute else { return }",
+   "expect": "killed",
+   "note": "drop `shown == .prs`; same row (.agents tab publishes)"
+  },
+  {
+   "name": "2229-poller-no-prs-tick",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "        if s.visible { prsTick() }",
+   "new": "        if false { prsTick() }",
+   "expect": "killed",
+   "note": "poller `if false { prsTick() }`; same row (\"the drawer's ticker moves it\")"
+  },
+  {
+   "name": "2234-queue-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if enqueuesNow { return GitHubCLI.readyNowQueue }",
+   "new": "        if false { return GitHubCLI.readyNowQueue }",
+   "expect": "killed",
+   "note": "`if false { return GitHubCLI.readyNowQueue }`; testMergeQueueReadyPRIsNeverEnqueued (enable runs)"
+  },
+  {
+   "name": "2234-clean-only",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "var enqueuesNow: Bool { mergeQueue && clean }",
+   "new": "var enqueuesNow: Bool { clean }",
+   "expect": "killed",
+   "note": "enqueuesNow = clean; testMergeQueueReadyPRIsNeverEnqueued (no queue + CLEAN: no enable)"
+  },
+  {
+   "name": "2234-queue-only",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "var enqueuesNow: Bool { mergeQueue && clean }",
+   "new": "var enqueuesNow: Bool { mergeQueue }",
+   "expect": "killed",
+   "note": "enqueuesNow = mergeQueue; testMergeQueueReadyPRIsNeverEnqueued (queue + BLOCKED: no enable)"
+  },
+  {
+   "name": "2234-state-not-read",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "mergeQueue: queue, clean: state == \"CLEAN\")",
+   "new": "mergeQueue: queue, clean: false)",
+   "expect": "killed",
+   "note": "clean: false; testMergeQueueReadyPRIsNeverEnqueued, testMergeQueueFieldsAreStrict"
+  },
+  {
+   "name": "2234-cached-lookup",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if on || ids[k] == nil {\n",
+   "new": "        if ids[k] == nil {\n",
+   "expect": "killed",
+   "note": "`if ids[k] == nil {` (turn on reuses the cached read); testEveryTurnOnReadsTheMergeStateAgain (enable runs on the 2nd turn on)"
+  },
+  {
+   "name": "2234-queue-any-type",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "let queue = flag(\"isMergeQueueEnabled\", of: pr)",
+   "new": "let queue = Optional((pr[\"isMergeQueueEnabled\"] as? NSNumber)?.boolValue ?? false)",
+   "expect": "killed",
+   "note": "isMergeQueueEnabled read as any NSNumber, missing = false; testMergeQueueFieldsAreStrict (1, \"true\", missing parse)"
+  },
+  {
+   "name": "2234-state-any-type",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "let state = pr[\"mergeStateStatus\"] as? String,",
+   "new": "let state = Optional((pr[\"mergeStateStatus\"] as? String) ?? \"\"),",
+   "expect": "killed",
+   "note": "mergeStateStatus non-string -> \"\"; testMergeQueueFieldsAreStrict (1, missing, null parse)"
+  }
+ ]
+}
