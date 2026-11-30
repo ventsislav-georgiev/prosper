@@ -1215,9 +1215,10 @@ final class XrayPanelModel: ObservableObject {
 
     /// Esc: clears the filter, then closes. #2156: the pane's own filter (an Esc in the bottom pane leaves the top's).
     /// #2156 (QA #1486 n1): an Esc in the bottom pane while the answer editor is open cancels the answer first (the
-    /// editor has no Esc of its own), never closing the drawer under it.
+    /// editor has no Esc of its own), never closing the drawer under it. #2236: only when the editor has the keys or the
+    /// filter is empty (Esc would close); with text typed in the filter Esc clears the filter and keeps the answer.
     func escape(_ pane: XrayPane = .top) {
-        if pane == .bottom, answerQuestion != nil { cancelAnswer(); return }
+        if pane == .bottom, answerQuestion != nil, answerFocused || self[filter: pane].isEmpty { cancelAnswer(); return }
         if self[filter: pane].isEmpty { close() } else { self[filter: pane] = "" }
     }
 

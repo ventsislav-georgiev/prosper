@@ -113,6 +113,55 @@ final class XrayPaneFilterTests: XCTestCase {
         XCTAssertEqual(closed, 1, "then an empty filter: Esc closes")
     }
 
+    /// #2236 (QA #1486 v986 INFO 1): editor open, the keys in the bottom filter with text: Esc clears the filter and keeps
+    /// the answer and its text; the next Esc (empty filter) cancels the answer; the third closes. Red at TIP: the
+    /// first Esc cancelled the answer.
+    func testEscInTheBottomFilterWithTextKeepsTheAnswer() throws {
+        XrayPanels.probed = DchCommand.Binary(path: "/fake/dch", version: XrayPanelModel.answerDch)
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        p.now = { XrayChaptersTests.base }
+        p.takeQuestions((0, XrayAnswerTests.out()))
+        p.below = { .questions }
+        var closed = 0
+        p.close = { closed += 1 }
+        let q = try XCTUnwrap(p.questions?.tasks.first { $0.id == "OQ-7" })
+        p.openAnswer(q)
+        p.answerText = "draft"
+        p.bottomFilterFocused = true
+        p.answerFocused = false
+        p.bottomFilter = "port"
+        p.escape(.bottom)
+        XCTAssertEqual(p.bottomFilter, "", "the filter is cleared")
+        XCTAssertTrue(p.answerQuestion?.id == "OQ-7", "the answer stays open")
+        XCTAssertEqual(p.answerText, "draft")
+        XCTAssertEqual(closed, 0)
+        p.escape(.bottom)
+        XCTAssertTrue(p.answerQuestion == nil, "the empty filter: the answer is cancelled")
+        XCTAssertEqual(closed, 0)
+        p.escape(.bottom)
+        XCTAssertEqual(closed, 1)
+    }
+
+    /// #2236: the editor has the keys while the bottom filter still holds text: Esc cancels the answer (the editor's Esc),
+    /// the filter text is kept. Pins the answerFocused term of the gate (the other rows have an empty filter).
+    func testEscInTheFocusedEditorCancelsItWhateverTheFilterHolds() throws {
+        XrayPanels.probed = DchCommand.Binary(path: "/fake/dch", version: XrayPanelModel.answerDch)
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        p.now = { XrayChaptersTests.base }
+        p.takeQuestions((0, XrayAnswerTests.out()))
+        p.below = { .questions }
+        var closed = 0
+        p.close = { closed += 1 }
+        let q = try XCTUnwrap(p.questions?.tasks.first { $0.id == "OQ-7" })
+        p.openAnswer(q)
+        p.bottomFilter = "port"
+        p.answerFocused = true
+        p.escape(.bottom)
+        XCTAssertTrue(p.answerQuestion == nil, "the answer is cancelled")
+        XCTAssertEqual(p.bottomFilter, "port", "the filter text is kept")
+        XCTAssertEqual(closed, 0)
+    }
+
     /// Focus is per pane: the bottom's flag never sets the top's, nor the reverse; each notes the pane that had it.
     func testFocusStaysPerPane() {
         let p = panel()
