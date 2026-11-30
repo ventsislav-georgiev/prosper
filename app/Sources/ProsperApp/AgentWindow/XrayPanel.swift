@@ -499,6 +499,8 @@ final class XrayPanelModel: ObservableObject {
     var pushRef: ((AnyView, CGSize, @escaping @MainActor () -> Void) -> Void)?
     var dismiss: () -> Void = {}
     var openURL: (URL) -> Void = { _ in }
+    /// #2052: the Shells tab's Stop (the window model's stopShell): nil once stopped, else the reason.
+    var stopShell: @MainActor (AgentSessionKey, String) async -> String? = { _, _ in "not available here" }
     var cwd: () -> String? = { nil }
     var home = NSHomeDirectory()
     /// The Todos chip's: run instead of keeping the panel when the read finds no Tasks tab (Q3).
@@ -1791,6 +1793,20 @@ struct XrayBottomLine: Equatable, Identifiable, Sendable {
     var age: String? = nil
     /// #2204: the row's click opens it (a PR's allowlisted pullURL only); nil: plain text.
     var url: URL? = nil
+    /// #2052: a Shells row: it expands to its output's tail and, with a dch id, has Stop.
+    var shell: XrayShellRef? = nil
+}
+
+/// #2052: what a Shells row needs past its text: the live local session, the dch id Stop names (nil: a monitor dch
+/// could not pair, no Stop) and the output file (nil: not given or not a clean absolute path).
+struct XrayShellRef: Equatable, Sendable {
+    let key: AgentSessionKey
+    let id: String?
+    let output: String?
+    /// The command as shown (OutsideText), for "Stop <command>".
+    let command: String
+    /// Stop is offered (the row is only ever built for a live local session): dch can name the shell.
+    var stoppable: Bool { id != nil }
 }
 
 /// #2204 QA n1: the bottom lists' opener, Equatable on the panel it calls. A closure never compares equal, so the one
@@ -1800,6 +1816,11 @@ struct XrayBottomOpener: Equatable {
     weak var panel: XrayPanelModel?
     nonisolated static func == (a: Self, b: Self) -> Bool { a.panel === b.panel }
     @MainActor func callAsFunction(_ u: URL) { panel?.openURL(u) }
+    /// #2052: a Shells row's Stop, through the panel read at the click.
+    @MainActor func stop(_ key: AgentSessionKey, _ id: String) async -> String? {
+        guard let panel else { return "the drawer closed" }
+        return await panel.stopShell(key, id)
+    }
 }
 
 private struct XrayBottomOpenKey: EnvironmentKey { static var defaultValue: XrayBottomOpener? { nil } }
@@ -1830,7 +1851,11 @@ struct XrayBottomList: View {
         VStack(spacing: 0) {
             if let lines, !lines.isEmpty {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) { ForEach(lines) { row($0) } }
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(lines) { l in
+                            if let sh = l.shell { XrayShellRow(shell: sh, label: line(l)) } else { row(l) }   // #2052
+                        }
+                    }
                         .font(Neon.font(XrayText.row))
                         .padding(.horizontal, sz(10)).padding(.vertical, sz(XrayText.pad))
                 }
@@ -1918,10 +1943,13 @@ struct XrayBottomShells: View, Equatable {
 
     init(_ s: AgentSession?, now: TimeInterval) {
         lines = s.map { s in
-            s.shells.enumerated().map { i, sh in
-                XrayBottomLine(id: "\(i) \(sh.pid) \(sh.started)", title: (sh.monitor ? "Monitor: " : "") + OutsideText.shown(sh.command),
+            s.shells.map { sh in
+                // #2052: the id is the process (pid and start), not the index, so a row keeps its open output and Stop
+                // confirm when a newer shell arrives above it
+                XrayBottomLine(id: "\(sh.pid) \(sh.started) \(sh.id ?? "")", title: (sh.monitor ? "Monitor: " : "") + OutsideText.shown(sh.command),
                                detail: sh.description.map { OutsideText.shown($0) } ?? "", label: sh.background ? "background" : nil,
-                               age: XrayBottomLists.age(sh.started, now: now))
+                               age: XrayBottomLists.age(sh.started, now: now),
+                               shell: XrayShellRef(key: s.key, id: sh.id, output: sh.output, command: OutsideText.shown(sh.command)))
             }
         }
     }
@@ -1931,6 +1959,199 @@ struct XrayBottomShells: View, Equatable {
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("shells")
         XrayBottomList(symbol: AgentSidebar.Count.shells.symbol, lines: lines, empty: Self.empty, unknown: Self.unknown)
+    }
+}
+
+/// #2052: a Shells row's Stop: one inline confirm (no alert or sheet), then dch's answer in the row. Pure, so the flow is
+/// tested without a view.
+struct XrayShellStop: Equatable {
+    enum Phase: Equatable { case idle, confirming, stopping, stopped, failed(String), unanswered }
+    private(set) var phase = Phase.idle
+    /// The confirm's lifetime: past it (or Esc, or Cancel) the button returns.
+    static let confirmFor: Duration = .seconds(5)
+
+    /// Stop pressed: the confirm (again after a failure).
+    mutating func ask() {
+        switch phase {
+        case .idle, .failed, .unanswered: phase = .confirming
+        case .confirming, .stopping, .stopped: break
+        }
+    }
+    mutating func cancel() { if phase == .confirming { phase = .idle } }
+    /// The confirm's Stop: true when the verb runs now (once: a second press while it runs does nothing).
+    mutating func confirm() -> Bool {
+        guard phase == .confirming else { return false }
+        phase = .stopping
+        return true
+    }
+    /// dch's answer: nil stopped, `stopShellNoAnswer` unanswered (never "Couldn't stop"), else its reason.
+    mutating func finish(_ reason: String?) {
+        guard phase == .stopping else { return }
+        phase = reason.map { $0 == AgentWindowModel.stopShellNoAnswer ? .unanswered : .failed($0) } ?? .stopped
+    }
+    /// The row's line under the command; nil while idle or confirming.
+    var line: String? {
+        switch phase {
+        case .idle, .confirming: nil
+        case .stopping: "Stopping…"
+        case .stopped: "Stopped"
+        case .failed(let why): "Couldn't stop: \(why)"
+        case .unanswered: AgentWindowModel.stopShellNoAnswer
+        }
+    }
+}
+
+/// #2052: the tail of a shell's `.output` file for its open row: at most `maxBytes` from the end, decoded lossily, escape
+/// sequences and every unseen scalar dropped (OutsideText), at most `maxLines` lines. Read off main.
+enum XrayShellTail {
+    static let maxBytes = 8192
+    static let maxLines = 12
+    static let unavailable = "Output not available"
+    static let empty = "No output yet"
+
+    /// The last bytes of `path` (at most maxBytes); nil unless a regular file (never a symbolic link, FIFO or device)
+    /// that opens without blocking.
+    nonisolated static func bytes(_ path: String) -> [UInt8]? {
+        var st = stat()
+        guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }   // nothing else is ever opened
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size >= 0 else { return nil }   // swapped since lstat
+        let n = Int(min(st.st_size, off_t(maxBytes)))
+        var buf = [UInt8](repeating: 0, count: n)
+        let got = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress, n, st.st_size - off_t(n)) }
+        guard got >= 0 else { return nil }
+        return Array(buf.prefix(got))
+    }
+
+    /// The shown text of `path`'s tail; nil: unavailable (the row says so).
+    nonisolated static func read(_ path: String) -> String? {
+        guard let b = bytes(path) else { return nil }
+        var s = String(decoding: b, as: UTF8.self)
+        if b.count == maxBytes, let nl = s.firstIndex(of: "\n") { s = String(s[s.index(after: nl)...]) }   // a cut first line
+        var lines = stripEscapes(s).split(separator: "\n", omittingEmptySubsequences: false).map { l in
+            // a carriage return redraws the line: what a terminal shows is the text after the last one
+            OutsideText.shown(String(l.split(separator: "\r", omittingEmptySubsequences: false).last ?? ""), max: 300)
+        }
+        while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
+        return lines.suffix(maxLines).joined(separator: "\n")
+    }
+
+    /// Drops ESC sequences: CSI (`ESC [` to its final byte), OSC (`ESC ]` to BEL or `ESC \`) and two-scalar escapes.
+    /// One pass over the (bounded) text.
+    nonisolated static func stripEscapes(_ s: String) -> String {
+        var out = String.UnicodeScalarView(), it = s.unicodeScalars.makeIterator()
+        while let u = it.next() {
+            guard u == "\u{1B}" else { out.append(u); continue }
+            guard let k = it.next() else { break }
+            if k == "[" {
+                while let c = it.next(), !(0x40...0x7E).contains(c.value) {}
+            } else if k == "]" {
+                var prev: Unicode.Scalar = " "
+                while let c = it.next(), c != "\u{07}", !(prev == "\u{1B}" && c == "\\") { prev = c }
+            }
+        }
+        return String(out)
+    }
+}
+
+/// #2052: one Shells row: a click shows its output's tail (read only while open, again at each list refresh); with a
+/// dch id, Stop with its inline confirm.
+struct XrayShellRow<Label: View>: View {
+    let shell: XrayShellRef
+    let label: Label
+    @Environment(\.xrayBottomOpen) var open
+    @State private var expanded = false
+    @State private var stop = XrayShellStop()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: sz(6)) {
+                Button { expanded.toggle() } label: {
+                    HStack(spacing: sz(4)) {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right").font(Neon.font(XrayText.small))
+                            .foregroundStyle(XrayInk.textSecondary).accessibilityHidden(true)
+                        label
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(expanded ? "Hides its recent output" : "Shows its recent output")
+                if shell.stoppable, open != nil { stopControl }
+            }
+            if let line = stop.line {
+                Text(verbatim: line).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
+                    .padding(.leading, sz(18))
+            }
+            if expanded { XrayShellOutput(path: shell.output).padding(.leading, sz(18)).padding(.bottom, sz(4)) }
+        }
+    }
+
+    @ViewBuilder var stopControl: some View {
+        switch stop.phase {
+        case .confirming:
+            HStack(spacing: sz(4)) {
+                Text(verbatim: "Stop \(OutsideText.shown(shell.command, max: 24))?").foregroundStyle(XrayInk.textPrimary).lineLimit(1)
+                Button("Stop") { run() }.accessibilityLabel("Stop \(shell.command)")
+                Button("Cancel") { stop.cancel() }
+            }
+            .controlSize(.small)
+            .onExitCommand { stop.cancel() }
+            // one sleep for this confirm (cancelled when it ends), never a poll
+            .task { try? await Task.sleep(for: XrayShellStop.confirmFor); stop.cancel() }
+        case .stopping, .stopped:
+            EmptyView()
+        case .idle, .failed, .unanswered:
+            Button("Stop") { stop.ask() }.controlSize(.small).accessibilityLabel("Stop \(shell.command)")
+        }
+    }
+
+    func run() {
+        guard let id = shell.id, let open, stop.confirm() else { return }
+        let key = shell.key
+        Task { @MainActor in stop.finish(await open.stop(key, id)) }
+    }
+}
+
+/// #2052: an open Shells row's output: "Reading…" until the first read, then the tail (monospaced, selectable), or the
+/// honest unavailable line. Re-read off main at each island list publish while shown: no timer of its own.
+struct XrayShellOutput: View {
+    let path: String?
+    @State private var text: String??   // nil: the first read is in flight; .some(nil): unavailable
+    @State private var reads = 0
+
+    var body: some View {
+        Group {
+            if path == nil {
+                line(XrayShellTail.unavailable)
+            } else if let text {
+                if let text {
+                    Text(verbatim: text.isEmpty ? XrayShellTail.empty : text)
+                        .font(.system(size: sz(XrayText.small), design: .monospaced)).foregroundStyle(XrayInk.textPrimary)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    line(XrayShellTail.unavailable)
+                }
+            } else {
+                XrayLoadingLine(text: XrayPanelModel.reading)
+            }
+        }
+        .onReceive(Self.refreshes) { _ in reads += 1 }
+        .task(id: reads) {
+            guard let path else { return }
+            let r = await Task.detached(priority: .utility) { XrayShellTail.read(path) }.value
+            if !Task.isCancelled { text = .some(r) }
+        }
+    }
+
+    func line(_ s: String) -> some View {
+        Text(verbatim: s).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary)
+    }
+
+    /// The island list's publishes after the current one (the drawer's lists' own refresh); none without an island.
+    @MainActor static var refreshes: AnyPublisher<Void, Never> {
+        AgentIslandController.shared.store.map { $0.$sessions.dropFirst().map { _ in () }.eraseToAnyPublisher() } ?? Empty().eraseToAnyPublisher()
     }
 }
 

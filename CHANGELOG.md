@@ -159,6 +159,8 @@ tag from the now-released section and put it on the new top draft.
   (#2218)
 - VoiceOver now reads the New session "On" host picker, the Usage history "Range" and "Group by"
   pickers and the kit pane's piece and tool switches by their name once instead of twice. (#2219)
+- The X-ray drawer's Shells tab now shows each running shell's recent output when you click its row,
+  and a Stop button (with an inline confirm) that ends that one shell through dch. (#2052)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

@@ -2303,6 +2303,11 @@ struct DchShell: Equatable, Sendable {
     var background = false
     /// #2089: `"monitor":true` (a Claude Code Monitor task); a Bash shell never has the key.
     var monitor = false
+    /// #2052: the shell's `.output` file, read locally for its tail; nil unless an absolute path with no NUL, at most
+    /// PATH_MAX bytes.
+    var output: String? = nil
+    /// #2052: the process group, when dch gives it (the pid is not its leader); 1...Int32.max, else nil.
+    var pgid: Int? = nil
 
     /// dch cuts every text to 200 bytes between UTF-8 characters; three bytes each covers a U+FFFD per byte, as
     /// maxHarnessBytes does. A longer text is not dch's.
@@ -2318,10 +2323,16 @@ struct DchShell: Equatable, Sendable {
     }
 
     init(id: String?, pid: Int, started: Int, command: String, agent: String?? = nil, agentDescription: String? = nil,
-         description: String? = nil, background: Bool = false, monitor: Bool = false) {
+         description: String? = nil, background: Bool = false, monitor: Bool = false, output: String? = nil, pgid: Int? = nil) {
         self.id = id; self.pid = pid; self.started = started; self.command = command
         self.agent = agent; self.agentDescription = agentDescription; self.description = description; self.background = background
-        self.monitor = monitor
+        self.monitor = monitor; self.output = output; self.pgid = pgid
+    }
+
+    /// #2052: `v` when it is an absolute path dch could have written: a String starting "/", no NUL, at most PATH_MAX bytes.
+    static func outputPath(_ v: Any?) -> String? {
+        guard let p = v as? String, p.hasPrefix("/"), p.utf8.count <= Int(PATH_MAX), !p.utf8.contains(0) else { return nil }
+        return p
     }
 
     /// nil unless an object with a non-empty `id` (#2089: or a JSON null, read as nil) and `command` (each within maxTextBytes), a `pid` of 1...Int32.max and
@@ -2347,6 +2358,8 @@ struct DchShell: Equatable, Sendable {
         description = text(o["description"])
         background = flag(o["background"])
         monitor = flag(o["monitor"])
+        output = Self.outputPath(o["output"])
+        pgid = int(o["pgid"]).flatMap { (1...Int(Int32.max)).contains($0) ? $0 : nil }
     }
 }
 
@@ -3123,9 +3136,10 @@ enum DchCommand {
 
     /// stdout of one island call; nil when it timed out (#486: list keeps the last sessions).
     /// #578: `path` is the control binary for --history.
-    static func runIsland(args: [String], env: [String: String], path: String? = nil) -> Data? {
+    /// #2052: `timeout` defaults to `islandTimeout`; only a call that waits on dch's own work passes a longer one.
+    static func runIsland(args: [String], env: [String: String], path: String? = nil, timeout: TimeInterval? = nil) -> Data? {
         let path = path ?? dchPath   // on the caller's thread, not the body's
-        return bounded(islandTimeout) { onPid, onExit in runCapturingBoth(args: args, env: env, path: path, onPid: onPid, onExit: onExit).out }
+        return bounded(timeout ?? islandTimeout) { onPid, onExit in runCapturingBoth(args: args, env: env, path: path, onPid: onPid, onExit: onExit).out }
     }
 
     private final class BoundedCall<T>: @unchecked Sendable {
