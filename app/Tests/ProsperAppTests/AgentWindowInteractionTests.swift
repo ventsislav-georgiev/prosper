@@ -1865,10 +1865,12 @@ final class AgentWindowInteractionTests: XCTestCase {
         let sx = CGFloat(rep.pixelsWide) / canvas.width, sy = CGFloat(rep.pixelsHigh) / canvas.height
         guard let bg = rep.colorAt(x: rep.pixelsWide - 1, y: rep.pixelsHigh - 1)?.usingColorSpace(.sRGB) else { return 0 }
         var n = 0
+        let bytes = PixelBytes(rep)   // #2246: a pixel with the canvas pixel's bytes is the canvas colour: no colorAt
         for y in 0..<rep.pixelsHigh {
             // #1083: colorAt and usingColorSpace autorelease 2 NSColors a pixel: drained per row (#829 P3).
             autoreleasepool {
                 for x in 0..<rep.pixelsWide where CGFloat(x) >= content.width * sx + 1 || CGFloat(y) >= content.height * sy + 1 {
+                    if bytes?.same(x, y, rep.pixelsWide - 1, rep.pixelsHigh - 1) == true { continue }
                     guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                     if abs(c.redComponent - bg.redComponent) + abs(c.greenComponent - bg.greenComponent)
                         + abs(c.blueComponent - bg.blueComponent) > 0.1 { n += 1 }

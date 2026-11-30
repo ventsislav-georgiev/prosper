@@ -120,8 +120,9 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
         let plan = RemoteInstaller.publishPlan(l.directory)
         for (record, want) in [(system, [String]()), (user, ["com.example.kit 1.0.0"])] {
             let calls = PublishCalls()
-            ExtensionRow(registry: registry, record: record, fetchVersion: { _ in nil }, publishCall: calls.fake).publish(plan)
-            _ = waitForCall(calls)
+            let task = ExtensionRow(registry: registry, record: record, fetchVersion: { _ in nil }, publishCall: calls.fake).publish(plan)
+            XCTAssertEqual(task == nil, record.isSystem, "system \(record.isSystem): an upload task started or not")
+            finish(task)
             XCTAssertEqual(calls.all, want, "system \(record.isSystem)")
         }
     }
@@ -146,9 +147,10 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
         let held = ExtensionRecord(loaded: LoadedExtension(manifest: now.manifest, directory: now.loaded.directory,
                                                            isSystem: false), enabled: false, trusted: true)
         let calls = PublishCalls()
-        ExtensionRow(registry: registry, record: held, fetchVersion: { _ in nil }, publishCall: calls.fake)
+        let task = ExtensionRow(registry: registry, record: held, fetchVersion: { _ in nil }, publishCall: calls.fake)
             .publish(RemoteInstaller.publishPlan(now.loaded.directory))
-        _ = waitForCall(calls)
+        XCTAssertTrue(task == nil, "an upload task started over a system record")
+        finish(task)
         XCTAssertEqual(calls.all, [], "published over a record the registry now holds as a system extension")
     }
 
@@ -161,9 +163,10 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
                                       services: InertServices())
         XCTAssertTrue(empty.record(id: "com.example.kit") == nil)
         let calls = PublishCalls()
-        ExtensionRow(registry: empty, record: installed, fetchVersion: { _ in nil }, publishCall: calls.fake)
+        let task = ExtensionRow(registry: empty, record: installed, fetchVersion: { _ in nil }, publishCall: calls.fake)
             .publish(RemoteInstaller.publishPlan(installed.loaded.directory))
-        _ = waitForCall(calls)
+        XCTAssertTrue(task == nil, "an upload task started for a record the registry no longer holds")
+        finish(task)
         XCTAssertEqual(calls.all, [], "published a record the registry no longer holds")
     }
 
@@ -212,11 +215,11 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
 
     /// The record was loaded before the folder's extension.toml was edited; the plan is read after the edit, as the
     /// confirmation would read it. publish(_:) must stop before the pack: the fake is never called. The row value is
-    /// not hosted, so its rowError (a State) cannot be read: the fake's count is what is read, after the main run loop
-    /// ran to the 5 s ceiling of waitForCall (a green run waits it out; a call returns at once). The refusal sentence is
+    /// not hosted, so its rowError (a State) cannot be read: publish(_:) must start no upload task, and the fake's count
+    /// is read after any task it did start ended (finish). The refusal sentence is
     /// pinned by MarketplacePublishPreviewTests; here the plan's refusal is asserted non-nil so no case is vacuous.
     /// The control (an unchanged folder reaches the fake once with the record's id and version) is
-    /// testPublishOnASystemRowUploadsNothing, whose trusted user record goes through the same call and waitForCall.
+    /// testPublishOnASystemRowUploadsNothing, whose trusted user record goes through the same call and finish.
     @MainActor
     func testPublishAfterTheFoldersManifestChangedOrStoppedLoadingCallsNothing() throws {
         let (registry, record) = try installedKit("publishedit")
@@ -231,9 +234,10 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
             try text.write(to: toml, atomically: true, encoding: .utf8)
             let plan = RemoteInstaller.publishPlan(record.loaded.directory)
             XCTAssertTrue(plan.uploadRefusal(record.manifest) != nil, text)
-            ExtensionRow(registry: registry, record: record, fetchVersion: { _ in nil }, publishCall: calls.fake).publish(plan)
+            let task = ExtensionRow(registry: registry, record: record, fetchVersion: { _ in nil }, publishCall: calls.fake).publish(plan)
+            XCTAssertTrue(task == nil, "an upload task started: \(text)")
+            finish(task)
         }
-        _ = waitForCall(calls)
         XCTAssertEqual(calls.all, [], "published over a folder whose extension.toml no longer matched the record")
     }
 
@@ -294,6 +298,15 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
         [extension.entry]
         main = "init.lua"
         """
+
+    /// Runs the main run loop until a publish(_:) upload task ended (nil: none was started, nothing to wait for).
+    @MainActor
+    private func finish(_ task: Task<Void, Never>?) {
+        guard let task else { return }
+        let done = expectation(description: "the publish task ended")
+        Task { await task.value; done.fulfill() }
+        wait(for: [done], timeout: 10)
+    }
 
     /// Runs the main run loop until `calls` holds an upload, or 5 s (a ceiling, not a wait).
     @MainActor

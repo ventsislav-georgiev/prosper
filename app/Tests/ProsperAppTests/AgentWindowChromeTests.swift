@@ -677,9 +677,12 @@ extension AgentWindowD1Tests {
             var fill = 0, edge = 0, any = 0
             var box = (x0: Int.max, x1: Int.min, y0: Int.max, y1: Int.min)
             let top = Int((mid - 4) * s)
+            // #2246: same bytes, same colour (d = 0, counted nowhere): colorAt only where they differ
+            let bytes = on.pixelsWide == off.pixelsWide && on.pixelsHigh == off.pixelsHigh ? PixelBytes(on, off) : nil
             for y in top..<Int((mid + 4) * s) {
                 autoreleasepool {   // #1083: colorAt's NSColors drained per row
                     for x in Int(sz(145) * s)..<Int(AgentWindowModel.fullSidebarWidth * s) where !chipColumn.contains(CGFloat(x) / s) {
+                        if bytes?.same(x, y, x, y) == true { continue }
                         guard let a = on.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
                               let b = off.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                         let d = a.blueComponent - b.blueComponent

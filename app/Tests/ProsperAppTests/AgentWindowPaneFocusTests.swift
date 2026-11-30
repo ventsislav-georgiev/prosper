@@ -36,6 +36,15 @@ extension AgentWindowD1Tests {
         repeat { settle(host); n += 1 } while !done() && n < 40
     }
 
+    /// #2246: settles `host` a fixed 8 passes (each runs the main run loop 50 ms and lays out twice) for rows that
+    /// read what must NOT change, or a flip already made. The focus code under AgentWindow/ and Control/ moves the
+    /// keys only on the main queue and in SwiftUI update passes (no timer or delayed hop: rg asyncAfter, Timer,
+    /// Task.sleep there), so a wrong move lands in the first passes; was `paneFocusDrain(host)`, 40 passes.
+    @MainActor
+    func paneFocusDrain(_ host: NSView) {
+        for _ in 0..<8 { settle(host) }
+    }
+
     /// #1471: the focused pane's terminal view once its (fake) client is live, or nil (was: the window's only input box).
     @MainActor
     func paneFocusBox(_ m: AgentWindowModel) -> AgentTerminalHostView? {
@@ -226,7 +235,7 @@ extension AgentWindowD1Tests {
             for (to, why) in [(second, "focus to web"), (first, "focus back to api")] {
                 m.focusPane(to)
                 XCTAssertEqual(m.layout.focused, to, why)
-                paneFocusSettle(host) { false }   // every pass of the settle: the flip has drawn
+                paneFocusDrain(host)   // the flip has drawn
                 let after = views()
                 XCTAssertEqual(after.count, 2, why)
                 XCTAssertTrue(after.first === before.first, "\(why): api's host view kept (no new surface)")
@@ -270,7 +279,7 @@ extension AgentWindowD1Tests {
             m.focusPane(empty)
             XCTAssertEqual(m.layout.focused, empty)
             XCTAssertFalse(win.firstResponder === api, "api is unfocused: its terminal gave up the keys at once")
-            paneFocusSettle(host) { false }
+            paneFocusDrain(host)
             XCTAssertTrue(m.runtimes[first]?.terminal?.view === api, "api's view kept across the switch")
             XCTAssertFalse(win.firstResponder === api, "and it never takes them back")
             XCTAssertFalse(win.isVisible, "never shown")

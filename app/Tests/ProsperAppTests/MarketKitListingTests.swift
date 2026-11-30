@@ -122,8 +122,8 @@ final class MarketKitListingTests: XCTestCase {
             try $0.write("README.md", KitDirFixture.readme.replacingOccurrences(of: "## Remove", with: "## Gone"))
         }
         let calls = ListingPublishCalls()
-        publish(registry, record, root, calls)
-        XCTAssertFalse(waitForCall(calls), "a refused kit was uploaded")
+        let task = publish(registry, record, root, calls)
+        XCTAssertFalse(waitForCall(calls, task), "a refused kit was uploaded")
         let dir = try XCTUnwrap(registry.directory(id: extID))
         XCTAssertThrowsError(try ExtensionRow.kitListing(blob: RemoteInstaller.packageForPublish(dir), id: extID, tempRoot: root)) {
             XCTAssertTrue(($0 as? KitPublishRefused)?.text.contains("README.md ## Remove") ?? false, "\($0)")
@@ -137,8 +137,8 @@ final class MarketKitListingTests: XCTestCase {
             try $0.write("tools/calm-bin", Data([0xCF, 0xFA, 0xED, 0xFE, 0x07, 0x00, 0x00, 0x01]), mode: 0o755)
         }
         let calls = ListingPublishCalls()
-        publish(registry, record, root, calls)
-        XCTAssertFalse(waitForCall(calls), "a kit with a binary tool was uploaded")
+        let task = publish(registry, record, root, calls)
+        XCTAssertFalse(waitForCall(calls, task), "a kit with a binary tool was uploaded")
         let dir = try XCTUnwrap(registry.directory(id: extID))
         XCTAssertThrowsError(try ExtensionRow.kitListing(blob: RemoteInstaller.packageForPublish(dir), id: extID, tempRoot: root)) {
             XCTAssertTrue(($0 as? KitPublishRefused)?.text.contains("tools/calm-bin: \(KitReason.binaryExecutable.rawValue)") ?? false, "\($0)")
@@ -150,8 +150,8 @@ final class MarketKitListingTests: XCTestCase {
     func testValidKitIsPublishedAsKindKit() throws {
         let (registry, record, root) = try installedKit { _ in }
         let calls = ListingPublishCalls()
-        publish(registry, record, root, calls)
-        XCTAssertTrue(waitForCall(calls), "the kit was not uploaded")
+        let task = publish(registry, record, root, calls)
+        XCTAssertTrue(waitForCall(calls, task), "the kit was not uploaded")
         XCTAssertEqual(calls.all.count, 1)
         XCTAssertEqual(calls.all.first?.id, extID)
         XCTAssertEqual(calls.all.first?.kind, "kit")
@@ -169,8 +169,8 @@ final class MarketKitListingTests: XCTestCase {
         try Data([0xCF, 0xFA, 0xED, 0xFE, 0x07, 0x00, 0x00, 0x01]).write(to: notes)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: notes.path)
         let calls = ListingPublishCalls()
-        publish(registry, record, root, calls)
-        XCTAssertTrue(waitForCall(calls), "the dev folder's hidden file stopped the upload")
+        let task = publish(registry, record, root, calls)
+        XCTAssertTrue(waitForCall(calls, task), "the dev folder's hidden file stopped the upload")
         XCTAssertEqual(calls.all.first?.kind, "kit")
         XCTAssertEqual(calls.all.first?.preview?.kit, try expectedListing())
         XCTAssertTrue(FileManager.default.fileExists(atPath: notes.path), "the dev folder was changed")
@@ -184,8 +184,8 @@ final class MarketKitListingTests: XCTestCase {
                                   with: "allow = [\(rules)]\ndeny = [\(rules.replacingOccurrences(of: "calm-note", with: "calm-deny"))]")
         let (registry, record, root) = try installedKit(toml) { _ in }
         let calls = ListingPublishCalls()
-        publish(registry, record, root, calls)
-        XCTAssertFalse(waitForCall(calls), "an over-cap preview was uploaded")
+        let task = publish(registry, record, root, calls)
+        XCTAssertFalse(waitForCall(calls, task), "an over-cap preview was uploaded")
         let dir = try XCTUnwrap(registry.directory(id: extID))
         XCTAssertThrowsError(try ExtensionRow.kitListing(blob: RemoteInstaller.packageForPublish(dir), id: extID, tempRoot: root)) {
             XCTAssertEqual(($0 as? KitPublishRefused)?.text, "The marketplace preview is too large to publish.")
@@ -225,15 +225,20 @@ final class MarketKitListingTests: XCTestCase {
         return KitListingPreview.make(v, readme: KitDirFixture.readme)
     }
 
-    private func publish(_ registry: ExtensionRegistry, _ record: ExtensionRecord, _ root: URL, _ calls: ListingPublishCalls) {
+    private func publish(_ registry: ExtensionRegistry, _ record: ExtensionRecord, _ root: URL,
+                         _ calls: ListingPublishCalls) -> Task<Void, Never>? {
         ExtensionRow(registry: registry, record: record, fetchVersion: { _ in nil }, publishCall: calls.fake, workRoot: root)
             .publish(RemoteInstaller.publishPlan(record.loaded.directory))
     }
 
-    /// Runs the main run loop until `calls` holds an upload, or 5 s (a ceiling, not a wait).
-    private func waitForCall(_ calls: ListingPublishCalls) -> Bool {
-        let deadline = Date().addingTimeInterval(5)
-        while calls.all.isEmpty && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+    /// Runs the main run loop until the row's upload task ended (pack, listing, call or refusal), then reads `calls`:
+    /// a refusal is read after the whole publish ran, not after a ceiling. Every row here passes the checks the row
+    /// makes before it starts a task, so a nil task fails.
+    private func waitForCall(_ calls: ListingPublishCalls, _ task: Task<Void, Never>?) -> Bool {
+        guard let task else { XCTFail("the row started no upload task"); return false }
+        let done = expectation(description: "the publish task ended")
+        Task { await task.value; done.fulfill() }
+        wait(for: [done], timeout: 10)
         return !calls.all.isEmpty
     }
 

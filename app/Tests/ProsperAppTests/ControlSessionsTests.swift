@@ -211,7 +211,7 @@ final class ControlSessionsTests: XCTestCase {
         try withOnePaneKeys { m, apiView, win, host in
             let layout = m.layout, selection = m.selection, keys = m.keyFocus, writes = m.layoutWrites
             refused(try ControlSessions.focus(args(["name": "web"])), ControlSessions.keysInPane)
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertEqual(focusedName(m), "api", "the focused pane is not retargeted")
             XCTAssertEqual(m.layout, layout)
             XCTAssertTrue(m.selection == selection, "the row is unchanged")
@@ -220,7 +220,7 @@ final class ControlSessionsTests: XCTestCase {
             XCTAssertTrue(win.firstResponder === apiView, "the keys stay in api's terminal")
             let ch = try ControlSessions.focus(args(["name": "api"]))
             XCTAssertEqual(ch.verb, "focused", "a session the pane shows: allowed")
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertEqual(focusedName(m), "api")
             XCTAssertFalse(m.keysStay)
             XCTAssertTrue(win.firstResponder === apiView, "the keys still in api's terminal")
@@ -247,7 +247,7 @@ final class ControlSessionsTests: XCTestCase {
             XCTAssertTrue(win.firstResponder === webView, "the keys in web's terminal")
             XCTAssertTrue(m.wouldRetargetFocusedPane(before), "the restore would retarget the focused pane")
             ch.undo?()
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertEqual(focusedName(m), "web", "the undo leaves the pane under the keys")
             XCTAssertTrue(win.firstResponder === webView, "the keys stay in web's terminal")
         }
