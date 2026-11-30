@@ -1,0 +1,54 @@
+{
+ "entry": "2239",
+ "filter": "XrayRememberedTests",
+ "mutants": [
+  {
+   "name": "2239-no-load",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "for c in Preferences.xrayRemembered.suffix(Self.rememberedCap) {",
+   "new": "for c in Preferences.xrayRemembered.suffix(0) {",
+   "expect": "killed",
+   "note": "Nothing is loaded at start: the restart rows read the checkbox (closed api opens, opened api stays shut)."
+  },
+  {
+   "name": "2239-no-write",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var remembered: [XrayTarget: Bool] = [:] { didSet { store(oldValue) } }",
+   "new": "var remembered: [XrayTarget: Bool] = [:]",
+   "expect": "killed",
+   "note": "No write: a restart has no stored choice; the restart, record and bound rows fail."
+  },
+  {
+   "name": "2239-no-cap",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if recency.count > Self.rememberedCap {\n            for t",
+   "new": "if recency.count > Int.max {\n            for t",
+   "expect": "killed",
+   "note": "No bound: cap + 1 choices are all kept (testStoreIsBoundedAndDropsTheOldest)."
+  },
+  {
+   "name": "2239-no-refresh",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "where old[t] != v { recency.removeAll { $0 == t }; recency.append(t) }",
+   "new": "where old[t] == nil { recency.append(t) }",
+   "expect": "killed",
+   "note": "A changed choice stays where it was first set, so the cap drops it (testAChangedChoiceIsTheNewest)."
+  },
+  {
+   "name": "2239-drop-record",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let t = XrayTarget(name: c.name, dir: c.dir, record: c.record)",
+   "new": "let t = XrayTarget(name: c.name, dir: c.dir, record: false)",
+   "expect": "killed",
+   "note": "A History record's choice comes back as the live session's (testChoiceIsKeyedByNameDirAndRecord)."
+  },
+  {
+   "name": "2239-old-subtitle",
+   "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+   "old": "New sessions start with the drawer open. Opening or closing it is remembered for each session regardless.",
+   "new": "Each session remembers whether you left its drawer open.",
+   "expect": "killed",
+   "note": "The operator's subtitle text reverted (the subtitle row)."
+  }
+ ]
+}
