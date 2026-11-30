@@ -1424,6 +1424,18 @@ private struct PanelHeightKey: PreferenceKey {
     }
 }
 
+/// #2216: the launcher's result area while a command is in flight. It keeps the height of the system spinner it
+/// replaced (`ProgressView().frame(maxWidth: .infinity).padding(.vertical, sz(20))` before #2206), so the launcher
+/// does not jump: the loader alone at the spinner's side, the caption kept only as the AX label, the same padding.
+/// One place for the site and ProsperLoadingPaneTests, which measures it against the old shape.
+struct RunnerResultLoader: View {
+    var body: some View {
+        ProsperLoadingPane(size: ProsperLoadingPane.spinnerSide, caption: false)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, sz(20))
+    }
+}
+
 private struct RunnerView: View {
     @ObservedObject var model: RunnerModel
     let onCommit: (String) -> Void
@@ -1551,9 +1563,7 @@ private struct RunnerView: View {
             if model.showSpinner && model.outcome == nil {
                 NeonDivider()
                 // #2206: the result area has nothing yet: the hand trace loader, not the system spinner.
-                ProsperLoadingPane(size: 32)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, sz(20))
+                RunnerResultLoader()
             } else if case .extView(let node) = model.outcome {
                 NeonDivider()
                 extViewInline(node: node, rows: rows)
@@ -1764,7 +1774,7 @@ private struct RunnerView: View {
         switch node {
         case .loading(let n):
             // #2206: the inline view has nothing yet: the hand trace loader with the node's title and subtitle.
-            ProsperLoadingPane(text: n.title ?? ProsperLoadingPane.loading, detail: n.subtitle, size: 48)
+            ProsperLoadingPane(text: n.title ?? ProsperLoadingPane.loading, detail: n.subtitle, size: 48, lineLimit: nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, sz(28))
 

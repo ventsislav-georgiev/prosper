@@ -65,7 +65,7 @@ private struct LoadingRender: View {
     var body: some View {
         if node.clampedProgress == nil {
             // #2206: indeterminate: the window has nothing yet: the hand trace loader, centred, title and subtitle kept.
-            ProsperLoadingPane(text: node.title ?? ProsperLoadingPane.loading, detail: node.subtitle, size: 56)
+            ProsperLoadingPane(text: node.title ?? ProsperLoadingPane.loading, detail: node.subtitle, size: 56, lineLimit: nil)
                 .padding(sz(32))
                 .transition(.opacity)
         } else {

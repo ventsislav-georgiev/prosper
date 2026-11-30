@@ -147,6 +147,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray Questions: when the questions list cannot be refreshed after a few retries, it now says how
   old the shown list is ("Updated 5m ago"), also under "No questions"; a kept list dch marks stale
   is no longer mistaken for a failure. (#2215)
+- The launcher no longer grows while a command loads (the loader takes the old spinner's place at
+  the same height), and a long extension title on a loading screen now wraps instead of being cut.
+  (#2216)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
