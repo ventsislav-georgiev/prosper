@@ -19,7 +19,13 @@ struct ExtensionSettingsPane: View {
     /// Permissions + shortcut binds read first.
     var footer: AnyView? = nil
 
+    /// #2213: why a dynamic render gave no page: it ran and returned nil ("Nothing to show"), or it failed (the
+    /// registry's fixed reason). nil while the render is in flight or not yet asked: only then the loader.
+    enum RenderMiss: Equatable { case nothing, failed(String) }
+    static let nothingToShow = "Nothing to show"
+
     @State private var ui: SettingsUI?
+    @State private var miss: RenderMiss?
     @State private var busy = false
     /// Bumped after the user returns from System Settings, to re-read permission grants.
     @State private var permissionTick = 0
@@ -35,8 +41,21 @@ struct ExtensionSettingsPane: View {
                     PaneTitle(title: section.title, accent: section.accent,
                               subtitle: section.subtitle ?? "")
                     if let header { header }
-                    // #2206: the section has nothing yet: the hand trace loader, not the system spinner.
-                    ProsperLoadingPane(size: 32).fixedSize(horizontal: false, vertical: true).padding(.vertical, sz(24))
+                    switch miss {
+                    case nil:
+                        // #2206: the render is in flight (or not yet asked): the hand trace loader, not the system spinner.
+                        ProsperLoadingPane(size: 32).fixedSize(horizontal: false, vertical: true).padding(.vertical, sz(24))
+                    case .nothing:
+                        Text(Self.nothingToShow)
+                            .font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
+                            .padding(.vertical, sz(24))
+                    case .failed(let reason):
+                        HStack(spacing: sz(8)) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Neon.magenta)
+                            Text(reason).font(Neon.font(12)).foregroundStyle(Neon.magenta)
+                        }
+                        .padding(.vertical, sz(24))
+                    }
                     if let pageFooter { pageFooter }
                 }
             }
@@ -52,10 +71,17 @@ struct ExtensionSettingsPane: View {
     private func reload() {
         if section.isDynamic {
             busy = true
+            if ui == nil { miss = nil }   // asking again with nothing drawn: in flight, so the loader
             Task {
-                let next = await registry.renderSettingsAsync(
-                    extensionID: record.id, sectionID: section.id)
-                await MainActor.run { if let next { ui = next }; busy = false }
+                let next = await registry.renderSettingsResult(extensionID: record.id, sectionID: section.id)
+                await MainActor.run {
+                    switch next {
+                    case .ui(let page): ui = page; miss = nil
+                    case .nothing: if ui == nil { miss = .nothing }   // a page already drawn stays
+                    case .failed(let reason): if ui == nil { miss = .failed(reason) }
+                    }
+                    busy = false
+                }
             }
         } else {
             ui = SettingsUI.fromManifest(section) { key in

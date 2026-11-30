@@ -232,9 +232,20 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
     /// teardown can fall between the caller's isLive check and the lane.
     @MainActor
     func invoke(_ spec: Spec, args: [String]) async -> String? {
+        if case .returned(let out) = await answer(spec, args: args) { return out }
+        return nil
+    }
+
+    /// #2213: how a lane call ended. `returned` is a handler that ran to its end (nil: it returned nil); `failed` is
+    /// one that never ran (untrusted, retired, dropped) or threw (a Lua error, a missing handler, a spent budget).
+    enum Answer: Sendable, Equatable { case returned(String?), failed }
+
+    /// `invoke`, telling a handler that returned nil apart from one that failed (invoke reads both as nil).
+    @MainActor
+    func answer(_ spec: Spec, args: [String]) async -> Answer {
         let queued = epoch(spec.extensionID)
         let q = lane(for: spec.extensionID)
-        return await withCheckedContinuation { (cont: CheckedContinuation<String?, Never>) in
+        return await withCheckedContinuation { (cont: CheckedContinuation<Answer, Never>) in
             q.async {
                 cont.resume(returning: self.callOnLane(spec, epoch: queued, args: args))
             }
@@ -243,21 +254,21 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
 
     /// Runs on `spec.extensionID`'s serial lane — so the VM (built or cached) is
     /// never concurrently accessed.
-    private func callOnLane(_ spec: Spec, epoch: Int, args: [String]) -> String? {
+    private func callOnLane(_ spec: Spec, epoch: Int, args: [String]) -> Answer {
         // Defense-in-depth chokepoint mirroring ExtensionRegistry.activate(): never
         // build or run a VM for an untrusted extension, even if a caller forgot to
         // gate on isLive. This lane runs the privileged host APIs (http/llm/shell),
         // so it gets the same untrusted-can-never-execute guarantee as the sync path.
         guard spec.trusted else {
             Self.log.error("refused async VM for untrusted extension \(spec.extensionID, privacy: .public)")
-            return nil
+            return .failed
         }
         // #930: torn down after this was queued: never run (it would take resources
         // nobody releases). Torn down while it ran: release again what it took late.
-        guard self.epoch(spec.extensionID) == epoch else { return nil }
+        guard self.epoch(spec.extensionID) == epoch else { return .failed }
         // #983: a watch run handed off before host.fs.unwatch returned never starts after it (nil for every other call).
-        if let run = spec.fsWatch, !ExtensionFSWatch.isCurrent(run) { return nil }
-        if spec.lane?.isDropped == true { return nil }   // #1569: dropped while queued (a newer card, its timeout)
+        if let run = spec.fsWatch, !ExtensionFSWatch.isCurrent(run) { return .failed }
+        if spec.lane?.isDropped == true { return .failed }   // #1569: dropped while queued (a newer card, its timeout)
         lock.lock(); running[spec.extensionID] = epoch; lock.unlock()
         defer {
             // #1238: only while the extension is still off (or off again); once back, the id's resources are the
@@ -293,17 +304,17 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
                 try rt.run(source, name: "@\(spec.extensionID)")
                 lock.lock(); cache[spec.extensionID] = rt; lock.unlock()
             }
-            return try LaneCall.with(spec.lane) {
+            return .returned(try LaneCall.with(spec.lane) {
                 guard spec.lane != nil else { return try rt.callGlobal(spec.handler, args) }
                 // #1569: an xref handler takes and returns a table; the host's shim keeps the lane string in, string out
                 try rt.run(LaneCall.shim, name: "=xref")
                 return try rt.callGlobal(LaneCall.shimName, [spec.handler] + args)
-            }
+            })
         } catch {
             spec.lane?.fail(String(describing: error))   // #1569: the card says it failed (a nil result is "nothing")
             // A broken handler must not fail silently forever — surface it.
             Self.log.error("extension \(spec.extensionID, privacy: .public) handler \(spec.handler, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-            return nil
+            return .failed
         }
     }
 
@@ -1004,16 +1015,34 @@ final class ExtensionRegistry: ObservableObject {
     }
 
     /// Tier B: render a dynamic section via the extension's `settings_render`
-    /// handler on the async lane. Returns the decoded tree, or nil.
+    /// handler on the async lane. Returns the decoded tree, or nil (nothing to show and a failure alike).
     func renderSettingsAsync(extensionID: String, sectionID: String,
                              state: String = "{}") async -> SettingsUI? {
-        guard let record = record(id: extensionID), record.isLive else { return nil }
+        if case .ui(let ui) = await renderSettingsResult(extensionID: extensionID, sectionID: sectionID, state: state) {
+            return ui
+        }
+        return nil
+    }
+
+    /// #2213: a dynamic section's render as the pane shows it: a page, nothing (settings_render ran and returned nil),
+    /// or a failure (the extension is not live, the handler is missing, threw, ran out of budget or was refused, or
+    /// its answer is not a settings tree). The reason is fixed text: a Lua error can carry paths and long text.
+    enum SettingsRender: Equatable { case ui(SettingsUI), nothing, failed(String) }
+    static let renderFailed = "Couldn't load this section"
+
+    func renderSettingsResult(extensionID: String, sectionID: String, state: String = "{}") async -> SettingsRender {
+        guard let record = record(id: extensionID), record.isLive else { return .failed(Self.renderFailed) }
         let spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id, entryURL: record.loaded.entryURL,
             handler: "settings_render", callTimeout: callTimeout, privileged: record.privileged, trusted: record.trusted,
             configOwner: record.loaded.managedConfigOwner)
-        guard let json = await asyncRuntimes.invoke(spec, args: [sectionID, state]) else { return nil }
-        return try? SettingsUI.decode(json: json)
+        switch await asyncRuntimes.answer(spec, args: [sectionID, state]) {
+        case .failed: return .failed(Self.renderFailed)
+        case .returned(nil): return .nothing
+        case .returned(let json?):
+            guard let ui = try? SettingsUI.decode(json: json) else { return .failed(Self.renderFailed) }
+            return .ui(ui)
+        }
     }
 
     /// Tier B: dispatch a settings interaction to `settings_action`; returns the
