@@ -1,0 +1,102 @@
+{
+ "entry": "2227",
+ "filter": "XrayPanelTasksTests|XrayPanelMemoryTests",
+ "mutants": [
+  {
+   "name": "2227-headed-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!(counts.count == 1 && counts.first == tabCount)",
+   "new": "true",
+   "expect": "killed",
+   "note": "headed() returns true: XrayPanelTasksTests/testALoneGroupHoldingTheTabsCountHasNoHeader and XrayPanelMemoryTests/testALoneGroupHoldingTheTabsCountHasNoHeader (the lone \"Pending 2\" / \"Memories 1\" header comes back)"
+  },
+  {
+   "name": "2227-headed-ignores-count",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!(counts.count == 1 && counts.first == tabCount)",
+   "new": "!(counts.count == 1)",
+   "expect": "killed",
+   "note": "headed() = !(counts.count == 1): XrayPanelTasksTests/testALoneGroupHoldingTheTabsCountHasNoHeader (\"Done 1\" under a tab of 0 open loses its header; headed([1], 3) false)"
+  },
+  {
+   "name": "2227-memory-tab-count-nil",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let headed = Self.headed(groups.map(\\.items.count), tabCount: count(.memory))",
+   "new": "let headed = Self.headed(groups.map(\\.items.count), tabCount: nil)",
+   "expect": "killed",
+   "note": "memoryLines passes tabCount nil: XrayPanelMemoryTests/testALoneGroupHoldingTheTabsCountHasNoHeader (ids gain \"h:Memories\")"
+  },
+  {
+   "name": "2227-tasks-tab-count-nil",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Self.lines(shownGroups, row: \"t:\", tabCount: count(.tasks))",
+   "new": "Self.lines(shownGroups, row: \"t:\")",
+   "expect": "killed",
+   "note": "taskLines drops tabCount: XrayPanelTasksTests/testALoneGroupHoldingTheTabsCountHasNoHeader (ids gain \"h:Pending\")"
+  },
+  {
+   "name": "2227-ledger-no-split",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if t.lowercased().hasSuffix(suffix) {",
+   "new": "if false {",
+   "expect": "killed",
+   "note": "the \" ledger\" branch never taken: XrayPanelTasksTests/testListTitleSplitsALedgerIntoItsLabelAndName (label \"-\" for \"dch ledger\")"
+  },
+  {
+   "name": "2227-ledger-case-sensitive",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "t.lowercased().hasSuffix(suffix)",
+   "new": "t.hasSuffix(suffix)",
+   "expect": "killed",
+   "note": "hasSuffix on t, not t.lowercased(): XrayPanelTasksTests/testListTitleSplitsALedgerIntoItsLabelAndName (\"Example Org Ledger\" not split)"
+  },
+  {
+   "name": "2227-title-blank-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard !t.isEmpty else { return nil }",
+   "new": "guard true else { return nil }",
+   "expect": "killed",
+   "note": "guard !t.isEmpty -> guard true: XrayPanelTasksTests/testListTitleSplitsALedgerIntoItsLabelAndName (XrayListTitle(\"\") is non-nil; the empty command title draws a line)"
+  },
+  {
+   "name": "2227-spoken-no-label",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var spoken: String { label.map { \"\\($0), \\(name)\" } ?? name }",
+   "new": "var spoken: String { name }",
+   "expect": "killed",
+   "note": "spoken = name: XrayPanelTasksTests/testListTitleIsSpokenAsOneElement (\"prosper\" not \"Ledger, prosper\")"
+  },
+  {
+   "name": "2227-filter-note-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "filter.trimmingCharacters(in: .whitespaces).isEmpty ? [] : [\"\\(shown) of \\(total)\"]",
+   "new": "[\"\\(shown) of \\(total)\"]",
+   "expect": "killed",
+   "note": "no filter check: both testFilterFooterSaysShownOfTotal rows (\"4 of 4\" / \"5 of 5\" with no filter)"
+  },
+  {
+   "name": "2227-filter-note-untrimmed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "filter.trimmingCharacters(in: .whitespaces).isEmpty ? [] : [\"\\(shown) of \\(total)\"]",
+   "new": "filter.isEmpty ? [] : [\"\\(shown) of \\(total)\"]",
+   "expect": "killed",
+   "note": "filter.isEmpty untrimmed: XrayPanelTasksTests/testFilterFooterSaysShownOfTotal (blank \"   \" filter shows \"4 of 4\")"
+  },
+  {
+   "name": "2227-task-note-counts-headers",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "filterNote(shown: lines.reduce(0) { $0 + ($1.task == nil ? 0 : 1) }",
+   "new": "filterNote(shown: lines.count",
+   "expect": "killed",
+   "note": "shown = lines.count: XrayPanelTasksTests/testFilterFooterSaysShownOfTotal (\"2 of 4\": the \"Pending 1\" header counted)"
+  },
+  {
+   "name": "2227-memory-note-total-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "filterNote(shown: lines.reduce(0) { $0 + ($1.item == nil ? 0 : 1) }, total: count(.memory))",
+   "new": "filterNote(shown: lines.reduce(0) { $0 + ($1.item == nil ? 0 : 1) }, total: lines.count)",
+   "expect": "killed",
+   "note": "total = lines.count: XrayPanelMemoryTests/testFilterFooterSaysShownOfTotal (\"2 of 3\")"
+  }
+ ]
+}
