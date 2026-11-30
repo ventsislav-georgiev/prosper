@@ -16,7 +16,7 @@ final class XrayLazyRowIDTests: XCTestCase {
     func testMemoryAndSearchListsKeyEveryRowByTheStackUniqueId() throws {
         // #1972: Memory draws one flat list of stable ids (memoryLines, made unique by XrayScrollAnchor.unique)
         for (name, end, keyed) in [("var searchTab: some View", "ForEach(panel.searchFooter", "XrayRefPopover.keyed("),
-                                   ("var memoryTab: some View", "ForEach(panel.goneFooter", "panel.memoryLines")] {
+                                   ("var memoryTab: some View", "ForEach(panel.memoryFilterNote(lines)", "panel.memoryLines")] {
             let body = try Self.section(name, to: end)
             XCTAssertFalse(body.contains("id: \\.offset"), "\(name): a per-group offset id repeats across groups in the LazyVStack")
             XCTAssertTrue(body.contains(keyed), name)
