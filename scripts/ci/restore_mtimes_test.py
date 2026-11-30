@@ -110,7 +110,7 @@ class RestoreMtimesTests(unittest.TestCase):
         built = self.build_at_c1()
         # A stamp without a file's entry means the build saw the fixed old time.
         with open(rm.stamp_path(built, "app"), "w") as f:
-            f.write('{"commit": "%s", "mtimes": {}}' % self.c1)
+            json.dump({"commit": self.c1, "mtimes": {}, "toolchain": rm.toolchain()}, f)
         write(self.up, "app/Tests/T/t.swift", "let t = 2\n")
         commit(self.up, "two")
         ci = self.clone()
@@ -159,7 +159,7 @@ class RestoreMtimesTests(unittest.TestCase):
         ci = self.clone()
         os.makedirs(os.path.join(ci, "app", ".build"))
         with open(rm.stamp_path(ci, "app"), "w") as f:
-            f.write('{"commit": "%s", "mtimes": {}}' % ("0123456789abcdef" * 2 + "01234567"))
+            json.dump({"commit": "0123456789abcdef" * 2 + "01234567", "mtimes": {}, "toolchain": rm.toolchain()}, f)
         before = self.mtime(ci, "app/Sources/A/a.swift")
         self.assertIsNone(self.restore(ci))
         self.assertIn("unreachable", self.log[-1])
@@ -178,6 +178,22 @@ class RestoreMtimesTests(unittest.TestCase):
                 self.assertIsNone(self.restore(ci))
                 self.assertIn(f"app/{name} changed since", self.log[-1])
                 self.assertEqual(self.mtime(ci, "app/Sources/A/b.swift"), before)
+
+    def test_other_toolchain_leaves_all_new(self):
+        built = self.clone("built-tc")
+        rm.stamp(built, "app")
+        ci = self.clone("ci-tc")
+        self.carry_build_tree(built, ci)
+        before = self.mtime(ci, "app/Sources/A/b.swift")
+        orig = rm.toolchain
+        try:
+            rm.toolchain = lambda: dict(orig(), image="another-image")
+            self.assertIsNone(self.restore(ci))
+        finally:
+            rm.toolchain = orig
+        self.assertIn("another image, SDK or compiler", self.log[-1])
+        self.assertEqual(self.mtime(ci, "app/Sources/A/b.swift"), before)
+        self.assertIsNotNone(self.restore(ci), "the same toolchain restores")
 
     def test_stamp_records_head_and_skips_old(self):
         ci = self.clone()
