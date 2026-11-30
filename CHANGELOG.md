@@ -192,7 +192,7 @@ tag from the now-released section and put it on the new top draft.
   than five minutes old, a "Status from <age> ago" line shows above the rows and their CI and review
   badges dim; it needs prosper-agentkit 0.4.4. (#2229)
 - X-ray: each session's drawer stays open or closed as you left it across Prosper restarts; the
-  Settings checkbox only sets how new sessions start.
+  Settings checkbox only sets how new sessions start. (#2239)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
