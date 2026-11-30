@@ -25,6 +25,8 @@ enum GitHubCLI {
     static let readyNow = "Ready to merge now: merge it on GitHub"
     /// #2234: the row's line for a PR that is ready now on a merge-queue branch: the mutation would enqueue it at once.
     static let readyNowQueue = "Ready now: add it to the merge queue on GitHub"
+    /// #2237: the row's line for a merge-queue PR whose merge state GitHub has not computed yet: no mutation.
+    static let stillChecking = "GitHub is still checking this pull request: try again in a moment"
     static let unexpected = "unexpected answer from gh"
 
     /// One finished gh run.
@@ -83,10 +85,13 @@ enum GitHubCLI {
         let id: String
         /// #2234: the PR's base branch requires a merge queue (`isMergeQueueEnabled`).
         var mergeQueue = false
-        /// #2234: `mergeStateStatus` is CLEAN: the PR meets its requirements now.
-        var clean = false
-        /// #2234: turning auto-merge on would enqueue the PR now (a merge queue and a CLEAN PR).
-        var enqueuesNow: Bool { mergeQueue && clean }
+        /// #2234: GitHub's `mergeStateStatus`, as it said it.
+        var state = ""
+        /// #2234/#2237: turning auto-merge on would enqueue the PR now (a merge queue and a PR that can merge now:
+        /// CLEAN, HAS_HOOKS, or UNSTABLE with only non-required checks failing).
+        var enqueuesNow: Bool { mergeQueue && ["CLEAN", "HAS_HOOKS", "UNSTABLE"].contains(state) }
+        /// #2237: a merge queue and GitHub has not worked the state out yet (common right after a push).
+        var stillChecking: Bool { mergeQueue && state == "UNKNOWN" }
     }
 
     /// A run's failure as the row's line.
@@ -143,7 +148,7 @@ enum GitHubCLI {
               let pr = o["pullRequest"] as? [String: Any], let queue = flag("isMergeQueueEnabled", of: pr),
               let state = pr["mergeStateStatus"] as? String, let id = pr["id"] as? String, !id.isEmpty else { return nil }
         return Lookup(repo: RepoMerge(autoMergeAllowed: auto, method: method(squash: s, merge: m, rebase: r)), id: id,
-                      mergeQueue: queue, clean: state == "CLEAN")
+                      mergeQueue: queue, state: state)
     }
 
     /// The lookup run's result: its failure line, the parsed answer, or `unexpected`.
