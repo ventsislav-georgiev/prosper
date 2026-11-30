@@ -1,6 +1,6 @@
 {
  "entry": "2200",
- "filter": "XrayBottomPaneTests|XrayHonestLoadingTests/testBottomSessionListsReadBeforeTheFirstListing",
+ "filter": "XrayBottomPaneTests|XrayHonestLoadingTests/testBottomSessionListsReadBeforeTheFirstListing|XrayBottomFooterTests/testDividerDragTicksRunNoBottomListBody",
  "mutants": [
   {
    "name": "2200-parse-always-known",
@@ -93,10 +93,18 @@
   {
    "name": "2204-env-not-set",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "panel.map { p -> @MainActor (URL) -> Void in { [weak p] u in p?.openURL(u) } })",
+   "old": "panel.map { XrayBottomOpener(panel: $0) })",
    "new": "nil)",
    "expect": "killed",
    "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (the drawer's rows never get the opener: no button)"
+  },
+  {
+   "name": "2204-opener-eq-false",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "{ a.panel === b.panel }",
+   "new": "{ false }",
+   "expect": "killed",
+   "note": "#2204: XrayBottomOpener == always false; the row that must fail is XrayBottomFooterTests/testDividerDragTicksRunNoBottomListBody (bodies grow per drag tick)"
   }
  ]
 }
