@@ -22,6 +22,10 @@ struct XraySchedules: Equatable {
         var next: Date?
         var expires: Date?
         var fires: Int
+        /// dch 1.235.0: the prompt was cut at 8 KiB (`"cut":true`); the card ends it "\n…".
+        var cut = false
+        /// dch 1.235.0: seconds Claude Code's delay puts `next` after the plain cron time (`human`); nil from an older dch.
+        var jitter: Int? = nil
 
         var pending: Bool { status == "pending" }
     }
@@ -70,8 +74,23 @@ struct XraySchedules: Equatable {
             let next: String?
             let expires: String?
             let fires: Int?
+            let cut: Bool?
+            let jitter_s: Lenient?
+        }
+        /// An outside number of any shape: a non-number reads nil rather than dropping the row.
+        struct Lenient: Decodable {
+            let v: Double?
+            init(from d: Decoder) throws { v = try? d.singleValueContainer().decode(Double.self) }
         }
         let schedule: S
+    }
+
+    /// A prompt as the card shows it: each line cleaned, blank lines dropped, joined with "\n", at most 400 characters ("…" past that).
+    static func promptText(_ p: String) -> String {
+        let lines = p.split(whereSeparator: \.isNewline).map { OutsideText.shown(String($0), max: 400) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let t = lines.joined(separator: "\n")
+        return t.count <= 400 ? t : String(t.prefix(399)) + "…"
     }
 
     private struct DoneLine: Decodable { let done: Bool }
@@ -90,8 +109,9 @@ struct XraySchedules: Equatable {
                     id: OutsideText.shown(id, max: 64), kind: kind, status: OutsideText.shown(s.status ?? "", max: 20),
                     recurring: s.recurring ?? false, durable: s.durable ?? false,
                     cron: s.cron.map { OutsideText.shown($0, max: 64) }, human: s.human.map { OutsideText.shown($0, max: 64) },
-                    prompt: s.prompt.map { OutsideText.shown($0, max: 400) },   // QA #2167 n1: the card shows it whole; the row cuts it to one line
-                    next: XrayTasks.date(s.next), expires: XrayTasks.date(s.expires), fires: max(0, s.fires ?? 0)))
+                    prompt: s.prompt.map(promptText),   // QA #2167 n1: the card shows it whole; the row cuts it to its first line
+                    next: XrayTasks.date(s.next), expires: XrayTasks.date(s.expires), fires: max(0, s.fires ?? 0),
+                    cut: s.cut ?? false, jitter: s.jitter_s?.v.flatMap { $0.isFinite && $0 >= 0 ? Int(min($0, 31_536_000)) : nil }))
             } else if let d = try? dec.decode(DoneLine.self, from: line), d.done {
                 sawDone = true
             } else if let h = try? dec.decode(Header.self, from: line) {
@@ -132,7 +152,7 @@ struct XrayScheduleRow: Equatable {
         // dch README: "a client ... turns a row expired at `expires` itself"
         status = s.pending && s.recurring && s.expires.map { $0 <= now } == true ? "expired" : s.status
         flags = [s.recurring ? "recurring" : nil, s.durable ? "durable" : nil].compactMap { $0 }.joined(separator: ", ")
-        prompt = s.prompt ?? ""
+        prompt = s.prompt.flatMap { XraySchedules.promptText($0).split(separator: "\n").first.map { OutsideText.shown(String($0), max: 200) } } ?? ""
         countdown = status == "pending" ? (s.next ?? s.expires).map { Self.countdown($0, now: now) } : nil
     }
 
@@ -258,13 +278,20 @@ struct XrayScheduleCard: View {
         return f.string(from: d) + (countdown.map { " (\($0))" } ?? "")
     }
 
+    /// " · runs about 20 min later" for a delay of a minute or more, "about 1 h 30 min" from 90 minutes; nothing under 60 s or for nil.
+    static func later(_ jitter: Int?) -> String {
+        guard let j = jitter, j >= 60 else { return "" }
+        let m = j / 60
+        return " · runs about " + (m < 90 ? "\(m) min" : "\(m / 60) h" + (m % 60 > 0 ? " \(m % 60) min" : "")) + " later"
+    }
+
     /// The labelled fields, in order; a field with no value is left out.
     static func fields(_ s: XraySchedules.Schedule, now: Date) -> [(label: String, value: String)] {
         let r = XrayScheduleRow(s, now: now)
         let pairs: [(String, String?)] = [
-            ("Prompt", s.prompt.map { OutsideText.shown($0, max: 400) }), ("Kind", r.kind), ("Status", r.status),
+            ("Prompt", s.prompt.map { XraySchedules.promptText($0) + (s.cut ? "\n…" : "") }), ("Kind", r.kind), ("Status", r.status),
             ("Schedule", s.human ?? s.cron), ("Recurring", s.recurring ? "yes" : "no"), ("Durable", s.durable ? "yes" : "no"),
-            ("Next", when(s.next, countdown: r.countdown)), ("Expires", when(s.expires)), ("Fires", String(s.fires)),
+            ("Next", when(s.next, countdown: r.countdown).map { $0 + later(s.jitter) }), ("Expires", when(s.expires)), ("Fires", String(s.fires)),
         ]
         return pairs.compactMap { p -> (label: String, value: String)? in
             guard let v = p.1, !v.isEmpty else { return nil }
