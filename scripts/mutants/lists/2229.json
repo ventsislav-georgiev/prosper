@@ -125,24 +125,24 @@
   {
    "name": "2234-clean-only",
    "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
-   "old": "var enqueuesNow: Bool { mergeQueue && clean }",
-   "new": "var enqueuesNow: Bool { clean }",
+   "old": "mergeQueue && [\"CLEAN\", \"HAS_HOOKS\", \"UNSTABLE\"].contains(state)",
+   "new": "[\"CLEAN\", \"HAS_HOOKS\", \"UNSTABLE\"].contains(state)",
    "expect": "killed",
    "note": "enqueuesNow = clean; testMergeQueueReadyPRIsNeverEnqueued (no queue + CLEAN: no enable)"
   },
   {
    "name": "2234-queue-only",
    "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
-   "old": "var enqueuesNow: Bool { mergeQueue && clean }",
-   "new": "var enqueuesNow: Bool { mergeQueue }",
+   "old": "mergeQueue && [\"CLEAN\", \"HAS_HOOKS\", \"UNSTABLE\"].contains(state)",
+   "new": "mergeQueue",
    "expect": "killed",
    "note": "enqueuesNow = mergeQueue; testMergeQueueReadyPRIsNeverEnqueued (queue + BLOCKED: no enable)"
   },
   {
    "name": "2234-state-not-read",
    "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
-   "old": "mergeQueue: queue, clean: state == \"CLEAN\")",
-   "new": "mergeQueue: queue, clean: false)",
+   "old": "mergeQueue: queue, state: state)",
+   "new": "mergeQueue: queue, state: \"\")",
    "expect": "killed",
    "note": "clean: false; testMergeQueueReadyPRIsNeverEnqueued, testMergeQueueFieldsAreStrict"
   },
