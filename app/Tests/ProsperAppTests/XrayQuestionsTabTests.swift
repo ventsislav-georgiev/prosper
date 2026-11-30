@@ -93,10 +93,10 @@ final class XrayQuestionsTabTests: XCTestCase {
         p.takeQuestions((0, Self.out))
         XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2", "q:OQ-3", "h:Answered", "q:OQ-1", "h:Dropped", "q:OQ-4"])
         XCTAssertEqual(p.questionLines.first?.header, "Open 2")
-        p.filter = "port"
+        p.bottomFilter = "port"   // #2231: the bottom pane's own filter
         XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2"])
         let twice = XrayPanelTasksTests.ndjson([Self.header, Self.rows[0], Self.rows[0], Self.done])
-        p.filter = ""
+        p.bottomFilter = ""
         p.takeQuestions((0, twice))
         XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2", "q:OQ-2\u{1F}2"])
     }
