@@ -237,8 +237,10 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
     }
 
     /// #2213: how a lane call ended. `returned` is a handler that ran to its end (nil: it returned nil); `failed` is
-    /// one that never ran (untrusted, retired, dropped) or threw (a Lua error, a missing handler, a spent budget).
-    enum Answer: Sendable, Equatable { case returned(String?), failed }
+    /// one that never ran (untrusted, dropped) or threw (a Lua error, a missing handler, a spent budget).
+    /// #2217: `superseded` is one that never ran because its extension was torn down after it was queued (the epoch
+    /// guard in callOnLane); a caller may ask again on the new generation. invoke reads it as nil, as before.
+    enum Answer: Sendable, Equatable { case returned(String?), failed, superseded }
 
     /// `invoke`, telling a handler that returned nil apart from one that failed (invoke reads both as nil).
     @MainActor
@@ -265,7 +267,7 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
         }
         // #930: torn down after this was queued: never run (it would take resources
         // nobody releases). Torn down while it ran: release again what it took late.
-        guard self.epoch(spec.extensionID) == epoch else { return .failed }
+        guard self.epoch(spec.extensionID) == epoch else { return .superseded }
         // #983: a watch run handed off before host.fs.unwatch returned never starts after it (nil for every other call).
         if let run = spec.fsWatch, !ExtensionFSWatch.isCurrent(run) { return .failed }
         if spec.lane?.isDropped == true { return .failed }   // #1569: dropped while queued (a newer card, its timeout)
@@ -1030,14 +1032,28 @@ final class ExtensionRegistry: ObservableObject {
     enum SettingsRender: Equatable { case ui(SettingsUI), nothing, failed(String) }
     static let renderFailed = "Couldn't load this section"
 
+    /// #2217: settings_render asks put on the lane (a superseded ask's one retry counts again). Read by tests.
+    private(set) var settingsRenderAsks = 0
+
     func renderSettingsResult(extensionID: String, sectionID: String, state: String = "{}") async -> SettingsRender {
+        await renderSettingsResult(extensionID: extensionID, sectionID: sectionID, state: state, retry: true)
+    }
+
+    /// #2217: an ask the extension's reload superseded before it ran is asked once more (`retry`), on the generation
+    /// live then (the record is read again, so an extension still off fails here); a second supersede is a failure.
+    private func renderSettingsResult(extensionID: String, sectionID: String, state: String,
+                                      retry: Bool) async -> SettingsRender {
         guard let record = record(id: extensionID), record.isLive else { return .failed(Self.renderFailed) }
         let spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id, entryURL: record.loaded.entryURL,
             handler: "settings_render", callTimeout: callTimeout, privileged: record.privileged, trusted: record.trusted,
             configOwner: record.loaded.managedConfigOwner)
+        settingsRenderAsks += 1
         switch await asyncRuntimes.answer(spec, args: [sectionID, state]) {
         case .failed: return .failed(Self.renderFailed)
+        case .superseded:
+            guard retry else { return .failed(Self.renderFailed) }
+            return await renderSettingsResult(extensionID: extensionID, sectionID: sectionID, state: state, retry: false)
         case .returned(nil): return .nothing
         case .returned(let json?):
             guard let ui = try? SettingsUI.decode(json: json) else { return .failed(Self.renderFailed) }

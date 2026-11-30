@@ -150,6 +150,9 @@ tag from the now-released section and put it on the new top draft.
 - The launcher no longer grows while a command loads (the loader takes the old spinner's place at
   the same height), and a long extension title on a loading screen now wraps instead of being cut.
   (#2216)
+- An extension's settings section that was loading while the extension reloaded now shows its page
+  instead of "Couldn't load this section", and VoiceOver reads that failure message without the
+  warning icon's name first. (#2217)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
