@@ -5,8 +5,8 @@
   {
    "name": "2231-question-filter-shared",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "filtered(questions?.questionGroups ?? [], self[filter: XrayPane(.questions)])",
-   "new": "filtered(questions?.questionGroups ?? [], filter)",
+   "old": "shown = filtered(all, self[filter: XrayPane(.questions)])",
+   "new": "shown = filtered(all, filter)",
    "expect": "killed",
    "note": "shownQuestionGroups filters through `filter` (the top's), as at base testEachPaneFiltersOnlyItsOwnList (\"port\" in bottomFilter no longer narrows Questions)"
   },

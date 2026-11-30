@@ -92,8 +92,8 @@
   {
    "name": "q-row-prefix-t",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "var questionLines: [XrayTaskLine] { Self.lines(shownQuestionGroups, row: \"q:\") }",
-   "new": "var questionLines: [XrayTaskLine] { Self.lines(shownQuestionGroups, row: \"t:\") }",
+   "old": "return Self.lines(shown, row: \"q:\"",
+   "new": "return Self.lines(shown, row: \"t:\"",
    "expect": "killed"
   },
   {

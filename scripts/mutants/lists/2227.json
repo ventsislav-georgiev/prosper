@@ -21,16 +21,16 @@
   {
    "name": "2227-memory-tab-count-nil",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "let headed = Self.headed(groups.map(\\.items.count), tabCount: count(.memory))",
-   "new": "let headed = Self.headed(groups.map(\\.items.count), tabCount: nil)",
+   "old": ".filter { $0 > 0 }, tabCount: count(.memory))",
+   "new": ".filter { $0 > 0 }, tabCount: nil)",
    "expect": "killed",
    "note": "memoryLines passes tabCount nil: XrayPanelMemoryTests/testALoneGroupHoldingTheTabsCountHasNoHeader (ids gain \"h:Memories\")"
   },
   {
    "name": "2227-tasks-tab-count-nil",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "Self.lines(shownGroups, row: \"t:\", tabCount: count(.tasks))",
-   "new": "Self.lines(shownGroups, row: \"t:\")",
+   "old": "headed: Self.headed(all, tabCount: count(.tasks))",
+   "new": "headed: Self.headed(all, tabCount: nil)",
    "expect": "killed",
    "note": "taskLines drops tabCount: XrayPanelTasksTests/testALoneGroupHoldingTheTabsCountHasNoHeader (ids gain \"h:Pending\")"
   },

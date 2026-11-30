@@ -1,0 +1,134 @@
+{
+ "entry": "2232",
+ "filter": "XrayQuestionsTabTests|XrayPaneFilterTests|XrayPanelTasksTests|XrayPanelMemoryTests",
+ "mutants": [
+  {
+   "name": "2232-answered-open-default",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "@Published private(set) var answeredOpen = false",
+   "new": "@Published private(set) var answeredOpen = true",
+   "expect": "killed",
+   "note": "answeredOpen = false -> = true; XrayQuestionsTabTests/testAnsweredIsCollapsedByDefault (OQ-1 drawn, \"Answered 1 open\")"
+  },
+  {
+   "name": "2232-no-fold",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "fold: (Self.answered, answeredShown(shown)))",
+   "new": "fold: nil)",
+   "expect": "killed",
+   "note": "questionLines fold: (Self.answered, answeredShown(shown)) -> fold: nil; testAnsweredIsCollapsedByDefault (plain header \"Answered 1 -\", OQ-1 drawn)"
+  },
+  {
+   "name": "2232-fold-rows-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "+ (open ? g.tasks.map",
+   "new": "+ (true ? g.tasks.map",
+   "expect": "killed",
+   "note": "+ (open ? g.tasks.map -> + (true ? g.tasks.map; testAnsweredIsCollapsedByDefault (OQ-1 in the lines under a shut header)"
+  },
+  {
+   "name": "2232-toggle-noop",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if answeredMatching(shownQuestionGroups) { answeredFilterClosed.toggle() } else { answeredOpen.toggle() }",
+   "new": "_ = 0",
+   "expect": "killed",
+   "note": "toggleAnswered body -> _ = 0; testTheHeaderTogglesAnswered (answeredOpen stays false)"
+  },
+  {
+   "name": "2232-toggle-always-choice",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if answeredMatching(shownQuestionGroups) { answeredFilterClosed.toggle() } else { answeredOpen.toggle() }",
+   "new": "answeredOpen.toggle()",
+   "expect": "killed",
+   "note": "toggleAnswered -> answeredOpen.toggle(); testClearingTheFilterRestoresTheChoice (\"a click shuts what the filter opened\": lines keep q:OQ-1; answeredOpen flips)"
+  },
+  {
+   "name": "2232-auto-expand-never",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "answeredMatching(shown) ? !answeredFilterClosed : answeredOpen",
+   "new": "answeredOpen",
+   "expect": "killed",
+   "note": "answeredShown -> answeredOpen; testAFilterMatchingInsideAnsweredOpensIt ([\"h:Answered\"] only under \"flag\")"
+  },
+  {
+   "name": "2232-matching-ignores-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty && shown.contains { $0.title == Self.answered }",
+   "new": "!bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty",
+   "expect": "killed",
+   "note": "drop `&& shown.contains { $0.title == Self.answered }`; testAFilterMatchingNothingInAnsweredLeavesItShut (answeredShown true under \"port\"; the click goes to the override, answeredOpen stays false)"
+  },
+  {
+   "name": "2232-override-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if answeredFilterClosed, bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty { answeredFilterClosed = false }",
+   "new": "_ = 0",
+   "expect": "killed",
+   "note": "bottomFilter didSet reset of answeredFilterClosed -> _ = 0; testClearingTheFilterRestoresTheChoice (last step: a new \"flag\" comes up shut)"
+  },
+  {
+   "name": "2230-questions-headed-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "headed: Self.headed(all, tabCount: count(.questions))",
+   "new": "headed: true",
+   "expect": "killed",
+   "note": "headed: Self.headed(all, tabCount: count(.questions)) -> headed: true; XrayQuestionsTabTests/testALoneOpenGroupHasNoHeader (\"h:Open\" comes back)"
+  },
+  {
+   "name": "2230-questions-headed-filtered",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Self.lines(shown, row: \"q:\", headed: Self.headed(all,",
+   "new": "Self.lines(shown, row: \"q:\", headed: Self.headed(shown,",
+   "expect": "killed",
+   "note": "Self.headed(all, -> Self.headed(shown, (Questions); testALoneOpenGroupHasNoHeader (the \"port\" step: \"h:Open\" with 1 of 2)"
+  },
+  {
+   "name": "2230-tasks-headed-filtered",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "headed: Self.headed(all, tabCount: count(.tasks))",
+   "new": "headed: Self.headed(filtered(all, filter), tabCount: count(.tasks))",
+   "expect": "killed",
+   "note": "Self.headed(all, tabCount: count(.tasks)) -> Self.headed(filtered(all, filter), ...); XrayPanelTasksTests/testALoneGroupStaysHeaderlessWhileFiltering (\"h:Pending\" back under \"ship\")"
+  },
+  {
+   "name": "2230-memory-headed-filtered",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Self.headed((memory?.groups ?? []).map(\\.items.count)",
+   "new": "Self.headed(groups.map(\\.items.count)",
+   "expect": "killed",
+   "note": "Self.headed((memory?.groups ?? [])... -> Self.headed(groups...; XrayPanelMemoryTests/testALoneGroupStaysHeaderlessWhileFiltering (\"h:Instructions\" back under \"agents\")"
+  },
+  {
+   "name": "2230-headed-keeps-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "headed(all.map(\\.tasks.count).filter { $0 > 0 }, tabCount: tabCount)",
+   "new": "headed(all.map(\\.tasks.count), tabCount: tabCount)",
+   "expect": "killed",
+   "note": "headed(all:) drops .filter { $0 > 0 }; XrayPanelTasksTests/testALoneGroupHoldingTheTabsCountHasNoHeader (empty In progress/Done counted: \"h:Pending\" back) and testALoneOpenGroupHasNoHeader"
+  },
+  {
+   "name": "2230-question-note-top-filter",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let filter = self[filter: pane]",
+   "new": "let filter = self.filter",
+   "expect": "killed",
+   "note": "let filter = self[filter: pane] -> let filter = self.filter; XrayQuestionsTabTests/testQuestionFilterNoteReadsTheBottomFilter ([] under bottomFilter \"port\"; \"1 of 4\" under top \"port\")"
+  },
+  {
+   "name": "2230-question-note-counts-headers",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "filterNote(shown: lines.count(where: { $0.task != nil })",
+   "new": "filterNote(shown: lines.count",
+   "expect": "killed",
+   "note": "lines.count(where: { $0.task != nil }) -> lines.count; testQuestionFilterNoteReadsTheBottomFilter (\"2 of 4\": the \"Open 1\" header counted)"
+  },
+  {
+   "name": "2156-esc-answer-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if pane == .bottom, answerQuestion != nil { cancelAnswer(); return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "drop `if pane == .bottom, answerQuestion != nil { cancelAnswer(); return }`; XrayPaneFilterTests/testEscInTheAnswerEditorCancelsItFirst (closed == 1 on the first Esc, answer kept)"
+  }
+ ]
+}
