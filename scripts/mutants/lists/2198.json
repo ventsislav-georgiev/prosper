@@ -1,0 +1,86 @@
+{
+ "entry": "2198",
+ "filter": "AgentWindowD1Tests/testAgentWindowNewSession(AgentRow|FormAgentRow)",
+ "mutants": [
+  {
+   "name": "2198-agent-empty-shell",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "if words.isEmpty { return .shell }",
+   "new": "if words.isEmpty { return nil }",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is testAgentWindowNewSessionAgentRowSelectionFollowsTheCommand (\"\" and \"   \" want .shell); also ...PickSetsTheCommandAndFollowsIt, ...FormAgentRowPicksAndFollowsTh"
+  },
+  {
+   "name": "2198-agent-claude",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "if AgentIsland.isInteractiveClaude(words) { return .claude }",
+   "new": "if AgentIsland.isInteractiveClaude(words) { return nil }",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is ...SelectionFollowsTheCommand (\"claude\" wants .claude)"
+  },
+  {
+   "name": "2198-agent-claude-wrapper",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "if AgentIsland.isInteractiveClaude(words) { return .claude }",
+   "new": "if words.first == \"claude\" { return .claude }",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is ...SelectionFollowsTheCommand (\"headroom wrap claude --chrome\" and \"/usr/local/bin/claude\" want .claude; \"claude -p 'one shot'\" wants none)"
+  },
+  {
+   "name": "2198-agent-codex",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "return AgentIsland.isInteractiveCodex(words) ? .codex : nil",
+   "new": "return AgentIsland.isInteractiveCodex(words) ? nil : nil",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is ...SelectionFollowsTheCommand (\"codex\" wants .codex)"
+  },
+  {
+   "name": "2198-agent-custom-none",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "return AgentIsland.isInteractiveCodex(words) ? .codex : nil",
+   "new": "return AgentIsland.isInteractiveCodex(words) ? .codex : .shell",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is ...SelectionFollowsTheCommand (\"node x.js\" wants none)"
+  },
+  {
+   "name": "2198-selection-get",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "Binding(get: { AgentNewSession.agent(for: command) }",
+   "new": "Binding(get: { AgentNewSession.Agent?.none }",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is testAgentWindowNewSessionAgentRowPickSetsTheCommandAndFollowsIt (\"opens on Claude\")"
+  },
+  {
+   "name": "2198-selection-nil-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "set: { if let a = $0 { pick(a) } })",
+   "new": "set: { pick($0 ?? .shell) })",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is ...PickSetsTheCommandAndFollowsIt (a set of none leaves \"node x.js\")"
+  },
+  {
+   "name": "2198-a11y-label",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": ".accessibilityLabel(AgentNewSession.agentLabel)",
+   "new": ".accessibilityLabel(\"Mode\")",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is testAgentWindowNewSessionFormAgentRowReadsAgent (no node reads \"Agent\"). NOTE: deleting the line instead may survive, because the Picker's own title is also \"Ag"
+  },
+  {
+   "name": "2198-form-pick-wiring",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "AgentNewSessionAgentPicker(command: form.command) { model.pickNewSessionAgent($0) }",
+   "new": "AgentNewSessionAgentPicker(command: form.command) { _ in }",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is testAgentWindowNewSessionFormAgentRowPicksAndFollowsTheCommand (the segment's action leaves the command \"claude\", want \"codex --search\")"
+  },
+  {
+   "name": "2198-form-command-wiring",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "AgentNewSessionAgentPicker(command: form.command) { model.pickNewSessionAgent($0) }",
+   "new": "AgentNewSessionAgentPicker(command: \"claude\") { model.pickNewSessionAgent($0) }",
+   "expect": "killed",
+   "note": "#2198: the row that must fail is ...FormAgentRowPicksAndFollowsTheCommand (after the pick, segment 0, want 1)"
+  }
+ ]
+}
