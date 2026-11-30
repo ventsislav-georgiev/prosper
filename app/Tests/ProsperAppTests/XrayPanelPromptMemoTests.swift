@@ -131,6 +131,7 @@ final class XrayPanelPromptMemoTests: XCTestCase {
         p.now = { XrayPanelTasksTests.now }
         p.apply(tasks: AgentPanePerfTests.tasks, memory: AgentPanePerfTests.memory)
         p.select(.tasks)
+        XrayTaskFoldTests.unfold(p)   // #2240: Pending is folded by default; this row reads its drawn rows
         let restore = AXTreeSupport.axOn()
         defer { restore() }
         let (win, host) = AXTreeSupport.hosted(XrayPanelView(panel: p), CGSize(width: 440, height: 600))
