@@ -5,10 +5,10 @@
   {
    "name": "2209-drop-knownEmpty",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "guard !open.isEmpty || knownEmpty ||",
-   "new": "guard !open.isEmpty ||",
+   "old": "guard !meta.openPRs.isEmpty || knownEmpty ||",
+   "new": "guard !meta.openPRs.isEmpty ||",
    "expect": "killed",
-   "note": "#2209: the row that must fail is testMetaWireKnownEmptyIsOpenEmptyOthersStayUnknown (known empty: open []) and testMetaWireOpenTotalAloneKeepsTheMeta"
+   "note": "#2209: the row that must fail is testMetaWireKnownEmptyIsOpenEmptyOthersStayUnknown (known empty: open []) and testMetaWireOpenTotalAloneKeepsTheMeta #2212: re-anchored (the guard judges dch list)."
   },
   {
    "name": "2209-knownEmpty-ignores-hasPRs",
