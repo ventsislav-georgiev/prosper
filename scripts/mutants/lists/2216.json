@@ -1,0 +1,46 @@
+{
+ "entry": "2216",
+ "filter": "ProsperLoadingPaneTests",
+ "mutants": [
+  {
+   "name": "2216-runner-size",
+   "file": "app/Sources/ProsperApp/ProsperLoadingPane.swift",
+   "old": "static let spinnerSide: CGFloat = 32",
+   "new": "static let spinnerSide: CGFloat = 24",
+   "expect": "killed",
+   "note": "#2216: ProsperLoadingPane.spinnerSide 32 -> 24; the row that must fail is ProsperLoadingPaneTests/testRunnerResultAreaKeepsTheOldSpinnerHeight (new is 8 pt shorter than old: abs > 0.5)"
+  },
+  {
+   "name": "2216-runner-padding",
+   "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+   "old": "            .fixedSize(horizontal: false, vertical: true)\n            .padding(.vertical, sz(20))\n    }\n}",
+   "new": "            .fixedSize(horizontal: false, vertical: true)\n    }\n}",
+   "expect": "killed",
+   "note": "#2216: RunnerResultLoader drops .padding(.vertical, sz(20)); the row that must fail is ProsperLoadingPaneTests/testRunnerResultAreaKeepsTheOldSpinnerHeight (new is 40 pt shorter)"
+  },
+  {
+   "name": "2216-runner-caption",
+   "file": "app/Sources/ProsperApp/RunnerPanel.swift",
+   "old": "ProsperLoadingPane(size: ProsperLoadingPane.spinnerSide, caption: false)",
+   "new": "ProsperLoadingPane(size: ProsperLoadingPane.spinnerSide, caption: true)",
+   "expect": "killed",
+   "note": "#2216: RunnerResultLoader caption: false -> true; the row that must fail is ProsperLoadingPaneTests/testRunnerResultAreaKeepsTheOldSpinnerHeight (new grows by the caption line + spacing, abs > 0.5)"
+  },
+  {
+   "name": "2216-pane-limit-ignored",
+   "file": "app/Sources/ProsperApp/ProsperLoadingPane.swift",
+   "old": ".lineLimit(lineLimit)",
+   "new": ".lineLimit(1)",
+   "expect": "killed",
+   "note": "#2216: ProsperLoadingPane Text .lineLimit(lineLimit) -> .lineLimit(1); the row that must fail is ProsperLoadingPaneTests/testLongExtensionTitleWrapsAndTheDefaultCaptionStaysOneLine (wrap == one) and testExtensionLoadingNodeWrapsALongTitle"
+  },
+  {
+   "name": "2216-title-one-line",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionViewRenderer.swift",
+   "old": "detail: node.subtitle, size: 56, lineLimit: nil)",
+   "new": "detail: node.subtitle, size: 56, lineLimit: 1)",
+   "expect": "killed",
+   "note": "#2216: ExtensionViewRenderer LoadingRender lineLimit: nil -> 1; the row that must fail is ProsperLoadingPaneTests/testExtensionLoadingNodeWrapsALongTitle (long title no taller than short)"
+  }
+ ]
+}
