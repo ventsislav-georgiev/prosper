@@ -7,6 +7,7 @@
 
 import AppKit
 import Darwin
+import os
 import SwiftUI
 
 /// dch's agent state, declared in urgency order: the collapsed island shows the
@@ -837,7 +838,7 @@ enum AgentIsland {
     /// dch does not read as "no sessions" and collapse the island.
     static func list(dirs: [String], keeping previous: [AgentSession] = [],
                      run: Runner = { DchCommand.runIsland(args: $0, env: $1) },
-                     modelIO: AgentModelEffort.IO = .live) -> [AgentSession] {
+                     modelIO: AgentModelEffort.IO = .live, known: AgentKnownCounts = .shared) -> [AgentSession] {
         // #1198: runs on the caller's queue (the poller's), like the dch fork; `previous` is the cache.
         let before = Dictionary(previous.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         return dirs.flatMap { dir -> [AgentSession] in
@@ -850,7 +851,7 @@ enum AgentIsland {
                 }
                 rows = DchCommand.parseListTSV(String(decoding: tsv, as: UTF8.self))
             }
-            return sessions(rows, json: json, dir: dir, before: before, modelIO: modelIO)
+            return sessions(rows, json: json, dir: dir, before: before, modelIO: modelIO, known: known)
         }
     }
 
@@ -858,17 +859,18 @@ enum AgentIsland {
     /// maps a poll's answer. nil when the line is no JSON array (a cut or bad line: the caller keeps its rows); no `-lj`
     /// fallback, the stream is `--ls-json` only.
     static func followed(_ line: Data, dir: String, keeping previous: [AgentSession],
-                         modelIO: AgentModelEffort.IO = .live) -> [AgentSession]? {
+                         modelIO: AgentModelEffort.IO = .live, known: AgentKnownCounts = .shared) -> [AgentSession]? {
         let rows = DchCommand.parseListJSON(line)
         // Only an empty parse is checked again (no rows, or not an array): a full list is parsed once, as a poll's is.
         if rows.isEmpty, !((try? JSONSerialization.jsonObject(with: line)) is [Any]) { return nil }
         let before = Dictionary(previous.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        return sessions(rows, json: line, dir: dir, before: before, modelIO: modelIO)
+        return sessions(rows, json: line, dir: dir, before: before, modelIO: modelIO, known: known)
     }
 
     /// One dir's rows as sessions; `json` is the `--ls-json` bytes they came from (empty or bad after a `-lj` fallback).
     private static func sessions(_ rows: [DchListRow], json: Data, dir: String, before: [AgentSessionKey: AgentSession],
-                                 modelIO: AgentModelEffort.IO) -> [AgentSession] {
+                                 modelIO: AgentModelEffort.IO, known: AgentKnownCounts) -> [AgentSession] {
+            let counts = known.merged(rows, dir: dir, before: before)   // #2199: a row without the key keeps a known count
             let mapping = AgentTranscriptMapping.parse(json)   // #797: the same bytes, no second fork
             let foreground = AgentTranscriptMapping.foregrounds(json)   // #1291: also for a row with no transcript
             let ptys = AgentTranscriptMapping.ptySizes(json)   // #896: the Fit here chip
@@ -886,7 +888,8 @@ enum AgentIsland {
                              wireState: edit ? "idle" : row.state, pty: ptys[row.name],
                              subagents: edit ? nil : row.subagents,
                              shells: edit ? [] : row.shells ?? [], agent: row.agent,
-                             group: row.group, groupManual: row.groupManual, questions: edit ? nil : row.questions, schedules: edit ? nil : row.schedules)
+                             group: row.group, groupManual: row.groupManual, questions: edit ? nil : counts[row.name]?.questions,
+                             schedules: edit ? nil : counts[row.name]?.schedules)
                 return AgentModelEffort.carry(AgentModelEffort.resolve(s, previous: before[s.key], io: modelIO),
                                               previous: before[s.key])
             }
@@ -949,6 +952,60 @@ enum AgentIsland {
             returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
         event.setParam(cfg, forKeyword: code(configKeyword))
         return event
+    }
+}
+
+// MARK: - Known counts (#2199)
+
+/// #2199 (operator 2026-11-30: the questions count "show up only when i focus a session" and "disappear seconds later"):
+/// dch leaves `questions` and `schedules` out of a row when it does not know them (its count pass failed: unknown, not 0),
+/// so a row without the key keeps the count the app knows: the focused session's X-ray read (`note`, newer than any list
+/// value it outlives) else the last list's. A list value (0 included) replaces both; a session no longer listed drops them.
+/// One lock per dir answer, on the poll queue; the X-ray side writes one entry per read on main.
+final class AgentKnownCounts: Sendable {
+    struct Counts: Equatable, Sendable {
+        var questions: Int? = nil
+        var schedules: Int? = nil
+    }
+    static let shared = AgentKnownCounts()
+    /// The X-ray reads' counts not yet replaced by a list value, by session key.
+    private let xray = OSAllocatedUnfairLock(initialState: [AgentSessionKey: Counts]())
+
+    /// A whole X-ray read's count for `key` (nil: that count not read); capped as the list's.
+    func note(_ key: AgentSessionKey, questions: Int? = nil, schedules: Int? = nil) {
+        guard questions != nil || schedules != nil else { return }
+        xray.withLock {
+            var c = $0[key] ?? Counts()
+            if let q = questions { c.questions = min(max(q, 0), DchListRow.maxQuestions) }
+            if let n = schedules { c.schedules = min(max(n, 0), DchListRow.maxSchedules) }
+            $0[key] = c
+        }
+    }
+
+    /// The X-ray counts held (the rows read it: an ended session's go).
+    func held(_ key: AgentSessionKey) -> Counts? { xray.withLock { $0[key] } }
+
+    /// One dir's list answer, by row name: the row's value (it drops the X-ray's: the list is newer), else the X-ray's,
+    /// else `before`'s (the last list's); every X-ray entry of `dir` whose session is not listed is dropped.
+    func merged(_ rows: [DchListRow], dir: String, before: [AgentSessionKey: AgentSession]) -> [String: Counts] {
+        xray.withLock { held in
+            if !held.isEmpty {
+                let names = Set(rows.map(\.name))
+                held = held.filter { $0.key.dir != dir || names.contains($0.key.name) }
+            }
+            var out: [String: Counts] = [:]
+            for r in rows {
+                let k = AgentSessionKey(dir: dir, name: r.name)
+                var x = held[k]
+                if r.questions != nil { x?.questions = nil }
+                if r.schedules != nil { x?.schedules = nil }
+                if held[k] != nil { held[k] = x == Counts() ? nil : x }
+                let b = before[k]
+                out[r.name] = Counts(questions: r.questions ?? x?.questions ?? b?.questions,
+                                     schedules: r.schedules ?? x?.schedules ?? b?.schedules)
+            }
+            return out
+        }
     }
 }
 

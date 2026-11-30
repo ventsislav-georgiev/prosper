@@ -201,6 +201,11 @@ extension XrayPanelModel {
             put(\.unreachable, false)
             put(\.questions, p.tasks)
             mark(.questions, p.status != 0, final: p.final)   // #2182: an older dch's refusal of the form says unavailable
+            // #2199: a whole read of a live local session is a count the sidebar row keeps; a partial one, a refusal (parse
+            // sets no open for an exit not 0) or a remote or History target is none
+            if p.final, let n = p.open, let dir = target.dir, !target.record {
+                Self.noteCounts(AgentSessionKey(dir: dir, name: target.name), n)
+            }
         case .memory:
             takeMemory(p.memory)
             mark(.memory, p.status != 0, final: p.final)

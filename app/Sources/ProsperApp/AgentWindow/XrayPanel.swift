@@ -314,6 +314,8 @@ struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs)
     /// #2183: the list is whole (XrayTasks.final, XrayMemory.final), read before tasksTab or an empty Memory drops the
     /// value. A one-shot chapters or refs read is final: its complete false is a cut that stays (the "\u{2265}" counts).
     var final = true
+    /// #2199: .questions: the read's open count when its list is dch's (schema 1), rows or none; nil: not known.
+    var open: Int?
 
     /// Rows count the work: every parse, and the ones run on the main thread (the reads must add none there).
     static let parses = OSAllocatedUnfairLock(initialState: (all: 0, main: 0))
@@ -324,6 +326,11 @@ struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs)
 @MainActor
 final class XrayPanelModel: ObservableObject {
     let target: XrayTarget
+    /// #2199: where a whole Questions read's open count goes (the sidebar row keeps it through a list row without the key);
+    /// none under XCTest unless a row sets it (the shared store is the poller's).
+    static var noteCounts: @MainActor (AgentSessionKey, Int) -> Void = { key, n in
+        if NSClassFromString("XCTestCase") == nil { AgentKnownCounts.shared.note(key, questions: n) }
+    }
     /// nil: no Tasks tab (design 3.9: exit not 0, a schema other than 1, an empty list, a shell).
     @Published var tasks: XrayTasks? {   // set here and by the poller (XrayPoller.swift)
         didSet { if tasks != oldValue { taskColsMemo = nil } }
@@ -584,7 +591,9 @@ final class XrayPanelModel: ObservableObject {
         var p = XrayParsed(kind: kind, status: r.status, refsRead: refs)
         guard r.status == 0 else { return p }
         switch kind {
-        case .tasks, .questions: let t = XrayTasks.parse(r.out); (p.tasks, p.final) = (tasksTab(t), t.final)
+        case .tasks, .questions:
+            let t = XrayTasks.parse(r.out); (p.tasks, p.final) = (tasksTab(t), t.final)
+            if kind == .questions, t.schema == 1 { p.open = t.open }   // #2199
         case .memory: p.memory = XrayMemory.parse(r.out); p.final = p.memory?.final ?? true; if p.memory?.count == 0 { p.memory = nil }
         case .refs: p.refs = XrayRefs.parse(r.out)
         case .chapters:
