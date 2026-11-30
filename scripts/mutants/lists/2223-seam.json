@@ -1,0 +1,22 @@
+{
+ "entry": "2223",
+ "filter": "XrayAutoMergeTests/testNoGhRunsUnderXCTest",
+ "mutants": [
+  {
+   "name": "2223-no-xctest-gate",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "NSClassFromString(\"XCTestCase\") == nil ? realRun(path, args, env, timeout) : nil",
+   "new": "realRun(path, args, env, timeout)",
+   "expect": "killed",
+   "note": "GitHubCLI.run calls realRun under XCTest: testNoGhRunsUnderXCTest (/usr/bin/true answers, not nil)"
+  },
+  {
+   "name": "2223-model-real-run",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "    var run: GitHubCLI.Run = GitHubCLI.run\n",
+   "new": "    var run: GitHubCLI.Run = GitHubCLI.realRun\n",
+   "expect": "killed",
+   "note": "XrayAutoMerge.run default = GitHubCLI.realRun: testNoGhRunsUnderXCTest (m.run answers)"
+  }
+ ]
+}
