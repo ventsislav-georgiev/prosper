@@ -9,9 +9,10 @@ import XCTest
 final class XrayAutoMergeTests: XCTestCase {
     static let url = URL(string: "https://github.com/acme/repo/pull/12")!
     nonisolated static let id = "PR_kwDOexample12"
-    /// The lookup's answer: the four flags as given and the PR's node id.
-    nonisolated static func lookup(auto: Bool = true, squash: Bool = true, merge: Bool = true, rebase: Bool = true, id: String = XrayAutoMergeTests.id) -> String {
-        #"{"data":{"repository":{"autoMergeAllowed":\#(auto),"squashMergeAllowed":\#(squash),"mergeCommitAllowed":\#(merge),"rebaseMergeAllowed":\#(rebase),"pullRequest":{"id":"\#(id)"}}}}"#
+    /// The lookup's answer: the four flags as given, the PR's node id and (#2234) its merge queue and merge state.
+    nonisolated static func lookup(auto: Bool = true, squash: Bool = true, merge: Bool = true, rebase: Bool = true, id: String = XrayAutoMergeTests.id,
+                                   queue: Bool = false, state: String = "BLOCKED") -> String {
+        #"{"data":{"repository":{"autoMergeAllowed":\#(auto),"squashMergeAllowed":\#(squash),"mergeCommitAllowed":\#(merge),"rebaseMergeAllowed":\#(rebase),"pullRequest":{"id":"\#(id)","isMergeQueueEnabled":\#(queue),"mergeStateStatus":"\#(state)"}}}}"#
     }
     nonisolated static let repoView = lookup()
     static let lookupArgs = ["api", "graphql", "-f", "query=" + GitHubCLI.lookupQuery, "-f", "owner=acme", "-f", "name=repo", "-F", "number=12"]
@@ -53,7 +54,7 @@ final class XrayAutoMergeTests: XCTestCase {
     /// 2223-number-as-string, 2223-enable-via-pr-merge and 2223-method-lowercase fail here.
     func testGraphQLArgsForLookupOnAndOff() {
         XCTAssertEqual(GitHubCLI.lookupQuery,
-                       "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){autoMergeAllowed squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$number){id}}}")
+                       "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){autoMergeAllowed squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$number){id isMergeQueueEnabled mergeStateStatus}}}")
         XCTAssertEqual(GitHubCLI.enableMutation,
                        "mutation($id:ID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method}){clientMutationId}}")
         XCTAssertEqual(GitHubCLI.disableMutation,
@@ -255,7 +256,7 @@ final class XrayAutoMergeTests: XCTestCase {
         XCTAssertEqual(off.rows[sibling.absoluteString]?.status, "Auto-merge is off for this repo")
     }
 
-    /// Red at TIP. Turn on: the lookup runs once per pull URL (then cached), the enable mutation runs with the node id and
+    /// Red at TIP. Turn on: the lookup runs (#2234: at every turn on), the enable mutation runs with the node id and
     /// the repo's method, the badge flips at once; turn off reuses the id. Each run off main with gh's env. Mutants
     /// 2223-no-id-cache and 2223-enable-no-method-pick fail here.
     func testToggleRunsGhAndFlipsTheBadge() async {
@@ -284,6 +285,72 @@ final class XrayAutoMergeTests: XCTestCase {
         await m.toggle(other, on: false)
         XCTAssertEqual(rec.args.last, Self.disable(id: "PR_13"))
         XCTAssertEqual(m.runs, 6)
+    }
+
+    /// #2234 (red before it: the queue never read). On a merge-queue branch a PR whose merge state is CLEAN would be
+    /// enqueued at once by the enable mutation: it never runs, the row says to add it to the queue on GitHub, the badge
+    /// does not flip. A queue with a PR not ready, or a CLEAN PR with no queue (GitHub refuses that one itself), runs it as
+    /// before. Mutants 2234-queue-ignored, 2234-clean-only, 2234-queue-only and 2234-state-not-read fail here.
+    func testMergeQueueReadyPRIsNeverEnqueued() async {
+        let rec = Recorder()
+        let m = model(rec)
+        let u = Self.url.absoluteString
+        rec.answers = [Self.ok(Self.lookup(queue: true, state: "CLEAN"))]
+        await m.toggle(Self.url, on: true)
+        XCTAssertEqual(rec.args, [Self.lookupArgs], "the lookup only: no mutation")
+        XCTAssertEqual(m.rows[u]?.status, "Ready now: add it to the merge queue on GitHub")
+        XCTAssertEqual(GitHubCLI.readyNowQueue, "Ready now: add it to the merge queue on GitHub")
+        XCTAssertEqual(m.rows[u]?.shown(meta: false), false, "the badge does not flip")
+        XCTAssertEqual(m.item(Self.url, meta: false), .turn(true), "offered again (a later click reads the state again)")
+
+        for (queue, state) in [(true, "BLOCKED"), (true, "UNKNOWN"), (false, "CLEAN")] {
+            let r = Recorder()
+            let n = model(r)
+            r.answers = [Self.ok(Self.lookup(queue: queue, state: state))]
+            await n.toggle(Self.url, on: true)
+            XCTAssertEqual(r.args, [Self.lookupArgs, Self.enable("SQUASH")], "\(queue) \(state)")
+            XCTAssertEqual(n.rows[u]?.shown(meta: false), true, "\(queue) \(state)")
+        }
+    }
+
+    /// #2234 (red before it: the lookup was read once per pull URL). The merge state moves, so every turn on reads it
+    /// again: a PR that was BLOCKED at its first turn on and is CLEAN at the next never gets the mutation then. Turn off
+    /// still reuses the id. Mutant 2234-cached-lookup fails here.
+    func testEveryTurnOnReadsTheMergeStateAgain() async {
+        let rec = Recorder()
+        let m = model(rec)
+        let u = Self.url.absoluteString
+        rec.answers = [Self.ok(Self.lookup(queue: true, state: "BLOCKED"))]
+        await m.toggle(Self.url, on: true)
+        await m.toggle(Self.url, on: false)
+        XCTAssertEqual(rec.args, [Self.lookupArgs, Self.enable("SQUASH"), Self.disable()])
+        rec.answers = [Self.ok(Self.lookup(queue: true, state: "CLEAN"))]
+        await m.toggle(Self.url, on: true)
+        XCTAssertEqual(rec.args.count, 4, "the second turn on: the lookup only")
+        XCTAssertEqual(rec.args.last, Self.lookupArgs)
+        XCTAssertEqual(m.rows[u]?.status, GitHubCLI.readyNowQueue)
+        XCTAssertEqual(m.runs, 4)
+    }
+
+    /// #2234: the queue flag must be a JSON bool and the merge state a string, as the other flags; else "unexpected answer
+    /// from gh" and no mutation. Mutants 2234-queue-any-type and 2234-state-any-type fail here.
+    func testMergeQueueFieldsAreStrict() async {
+        let head = #"{"data":{"repository":{"autoMergeAllowed":true,"squashMergeAllowed":true,"mergeCommitAllowed":true,"rebaseMergeAllowed":true,"pullRequest":{"id":"PR_1""#
+        for pr in [#","isMergeQueueEnabled":1,"mergeStateStatus":"CLEAN"}}}}"#, #","isMergeQueueEnabled":"true","mergeStateStatus":"CLEAN"}}}}"#,
+                   #","mergeStateStatus":"CLEAN"}}}}"#, #","isMergeQueueEnabled":true,"mergeStateStatus":1}}}}"#,
+                   #","isMergeQueueEnabled":true}}}}"#, #","isMergeQueueEnabled":false,"mergeStateStatus":null}}}}"#] {
+            XCTAssertTrue(GitHubCLI.lookup(Data((head + pr).utf8)) == nil, pr)
+        }
+        let l = GitHubCLI.lookup(Data(Self.lookup(queue: true, state: "CLEAN").utf8))
+        XCTAssertEqual(l, GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: true, method: .squash), id: Self.id, mergeQueue: true, clean: true))
+        XCTAssertEqual(l?.enqueuesNow, true)
+        XCTAssertEqual(GitHubCLI.lookup(Data(Self.lookup(queue: true, state: "clean").utf8))?.clean, false, "GitHub's enum is upper case")
+        let rec = Recorder()
+        let m = model(rec)
+        rec.answers = [Self.ok(head + #","isMergeQueueEnabled":1,"mergeStateStatus":"CLEAN"}}}}"#)]
+        await m.toggle(Self.url, on: true)
+        XCTAssertEqual(rec.args, [Self.lookupArgs], "the lookup only")
+        XCTAssertEqual(m.rows[Self.url.absoluteString]?.status, GitHubCLI.unexpected)
     }
 
     /// Red at TIP. Turn off on a pull URL not seen before: the id lookup, then the disable mutation with that id, and no

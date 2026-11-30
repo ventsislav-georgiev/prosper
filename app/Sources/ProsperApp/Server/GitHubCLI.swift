@@ -14,13 +14,17 @@ enum GitHubCLI {
     static let noAnswer = "gh did not answer in \(Int(timeout)) s"
     /// gh's stdout is a few hundred bytes here; more than this ends the call.
     static let maxOutput = 65536
-    /// The one read before a turn: the repo's merge settings and the PR's node id (GitHub's GraphQL API, through gh).
-    static let lookupQuery = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){autoMergeAllowed squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$number){id}}}"
-    /// GitHub's own "Enable auto-merge": it never merges or enqueues now (a PR that can merge now is refused instead).
+    /// The one read before a turn: the repo's merge settings, the PR's node id and (#2234) whether its base branch has a
+    /// merge queue and its merge state now (GitHub's GraphQL API, through gh).
+    static let lookupQuery = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){autoMergeAllowed squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number:$number){id isMergeQueueEnabled mergeStateStatus}}}"
+    /// GitHub's own "Enable auto-merge": it never merges now (a PR that can merge now is refused instead). #2234: on a
+    /// merge-queue branch it means "merge when ready" and enqueues a ready (CLEAN) PR at once, so that case never runs it.
     static let enableMutation = "mutation($id:ID!,$method:PullRequestMergeMethod!){enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method}){clientMutationId}}"
     static let disableMutation = "mutation($id:ID!){disablePullRequestAutoMerge(input:{pullRequestId:$id}){clientMutationId}}"
     /// The row's line for GitHub's "clean status" refusal: the PR can merge now, so auto-merge is not set.
     static let readyNow = "Ready to merge now: merge it on GitHub"
+    /// #2234: the row's line for a PR that is ready now on a merge-queue branch: the mutation would enqueue it at once.
+    static let readyNowQueue = "Ready now: add it to the merge queue on GitHub"
     static let unexpected = "unexpected answer from gh"
 
     /// One finished gh run.
@@ -77,6 +81,12 @@ enum GitHubCLI {
     struct Lookup: Equatable, Sendable {
         let repo: RepoMerge
         let id: String
+        /// #2234: the PR's base branch requires a merge queue (`isMergeQueueEnabled`).
+        var mergeQueue = false
+        /// #2234: `mergeStateStatus` is CLEAN: the PR meets its requirements now.
+        var clean = false
+        /// #2234: turning auto-merge on would enqueue the PR now (a merge queue and a CLEAN PR).
+        var enqueuesNow: Bool { mergeQueue && clean }
     }
 
     /// A run's failure as the row's line.
@@ -120,18 +130,20 @@ enum GitHubCLI {
     }
 
     /// The lookup's `{"data":{"repository":{...}}}`; nil unless every flag is a JSON bool (a missing one is not
-    /// "allowed") and the PR's id a non-empty string.
+    /// "allowed"), the PR's id a non-empty string and (#2234) its `mergeStateStatus` a string.
     static func lookup(_ out: Data) -> Lookup? {
         guard out.count <= maxOutput, let top = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any],
               let o = (top["data"] as? [String: Any])?["repository"] as? [String: Any] else { return nil }
-        func flag(_ k: String) -> Bool? {
-            guard let n = o[k] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+        func flag(_ k: String, of d: [String: Any]) -> Bool? {
+            guard let n = d[k] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
             return n.boolValue
         }
-        guard let auto = flag("autoMergeAllowed"), let s = flag("squashMergeAllowed"), let m = flag("mergeCommitAllowed"),
-              let r = flag("rebaseMergeAllowed"),
-              let id = (o["pullRequest"] as? [String: Any])?["id"] as? String, !id.isEmpty else { return nil }
-        return Lookup(repo: RepoMerge(autoMergeAllowed: auto, method: method(squash: s, merge: m, rebase: r)), id: id)
+        guard let auto = flag("autoMergeAllowed", of: o), let s = flag("squashMergeAllowed", of: o),
+              let m = flag("mergeCommitAllowed", of: o), let r = flag("rebaseMergeAllowed", of: o),
+              let pr = o["pullRequest"] as? [String: Any], let queue = flag("isMergeQueueEnabled", of: pr),
+              let state = pr["mergeStateStatus"] as? String, let id = pr["id"] as? String, !id.isEmpty else { return nil }
+        return Lookup(repo: RepoMerge(autoMergeAllowed: auto, method: method(squash: s, merge: m, rebase: r)), id: id,
+                      mergeQueue: queue, clean: state == "CLEAN")
     }
 
     /// The lookup run's result: its failure line, the parsed answer, or `unexpected`.

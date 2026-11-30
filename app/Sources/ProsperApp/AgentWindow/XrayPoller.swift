@@ -70,6 +70,7 @@ extension XrayPanelModel {
         if let u = answerLineUntil, now() >= u { (answerLine, answerLineUntil) = (nil, nil) }   // #2024: the 6 s line, on this ticker
         let below = self.below()   // #2145: the bottom pane's Questions or Schedules
         if s.visible, tab == .tasks || below == .questions || tab == .memory { agesTick() }   // #1972 (QA f2): ages move on a quiet ledger
+        if s.visible { prsTick() }   // #2229: the PRs tab's "Status from <age> ago" moves with the minute (one comparison)
         if s.visible, below == .schedules { schedulesTick() }   // #2014: the countdowns, on this ticker (no timer of their own)
         else if schedules != nil { schedulesExpiryTick() }   // #2182: the always-drawn "Schedules N" title drops at an expiry
         guard s.visible, reading == nil, let dch, let run else { return }
