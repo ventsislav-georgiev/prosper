@@ -689,12 +689,14 @@ final class AgentWindowD1Tests: XCTestCase {
         }
     }
 
-    /// #2248: no fixed 0.15 s settle. The run loop turns in 5 ms slices until two turns in a row handle nothing (no
-    /// main-queue block, no Task hop, no other source: what an onAppear or onChange hands to the next turn) and leave no
-    /// view in the tree needing layout or display (a state write SwiftUI applies in its run-loop observer re-marks it),
-    /// bounded by the old 0.15 s. Two, not one: a margin for a slower runner, 5 ms a render. Layer flags are not read
-    /// (unlike snapshot(_:backing:)): a hosting view never put in a window keeps its layers' needsDisplay set, so a
-    /// layer test never clears and every render ran to the bound (measured).
+    /// #2248: no fixed 0.15 s settle. The run loop turns in 5 ms slices until two turns in a row handle nothing (no due
+    /// main-queue block or Task hop: what an onAppear or onChange hands to the next turn; a Timer or perform block
+    /// reads as a timeout, but its same-turn effect is caught by the needs flags) and leave no view in the tree needing
+    /// layout or display (a state write SwiftUI applies in its run-loop observer re-marks it), bounded by the old
+    /// 0.15 s. Two, not one: a margin for a slower runner, 5 ms a render. A hop not yet due (asyncAfter, Timer,
+    /// Task.sleep, a debounce) is not waited for (QA R2248 INFO 1): a row that needs one waits for its state
+    /// explicitly. Layer flags are not read (unlike snapshot(_:backing:)): a hosting view never put in a window
+    /// keeps its layers' needsDisplay set, so a layer test never clears and every render ran to the bound (measured).
     @MainActor
     static func settleUntilDrawn(_ v: NSView) {
         func pending(_ v: NSView) -> Bool { v.needsLayout || v.needsDisplay || v.subviews.contains(where: pending) }
