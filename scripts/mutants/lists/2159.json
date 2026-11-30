@@ -37,10 +37,10 @@
   {
    "name": "2159-list-edit-keeps",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "schedules: edit ? nil : row.schedules)",
-   "new": "schedules: row.schedules)",
+   "old": "schedules: edit ? nil : counts[row.name]?.schedules)",
+   "new": "schedules: counts[row.name]?.schedules)",
    "expect": "killed",
-   "note": "#2159: the row that must fail is SessionSchedulesWireTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone"
+   "note": "#2159: the row that must fail is SessionSchedulesWireTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone (re-anchored past #2199)"
   },
   {
    "name": "2159-answering-drop",

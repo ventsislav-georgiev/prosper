@@ -1,0 +1,102 @@
+{
+ "entry": "2199",
+ "filter": "SessionKnownCountsTests",
+ "mutants": [
+  {
+   "name": "2199-list-carry",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "r.questions ?? x?.questions ?? b?.questions",
+   "new": "r.questions ?? x?.questions",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testListRowWithoutTheKeyKeepsTheLastListCount (2nd poll without key has no X-ray entry, so nil instead of 3)"
+  },
+  {
+   "name": "2199-xray-carry",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "r.questions ?? x?.questions ?? b?.questions",
+   "new": "r.questions ?? b?.questions",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testXrayReadCountSurvivesAListPollWithoutTheKey (before carries the list's 3, not the X-ray's 5 (and the fresh-store case gives nil, not 4))"
+  },
+  {
+   "name": "2199-list-drops-xray",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "if r.questions != nil { x?.questions = nil }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testALaterListValueReplacesItZeroIncluded (the next keyless poll shows the old X-ray 5, not the list's 0; held(key) keeps questions)"
+  },
+  {
+   "name": "2199-empty-entry",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "held[k] = x == Counts() ? nil : x",
+   "new": "held[k] = x",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testALaterListValueReplacesItZeroIncluded (held(key) is Counts(nil,nil), not nil)"
+  },
+  {
+   "name": "2199-ended-drop",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "held = held.filter { $0.key.dir != dir || names.contains($0.key.name) }",
+   "new": "_ = names",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testAnEndedSessionDropsItsCounts (held(api) still 5; the restarted \"api\" shows 5)"
+  },
+  {
+   "name": "2199-dir-scope",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "$0.key.dir != dir || names.contains($0.key.name)",
+   "new": "names.contains($0.key.name)",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testAnEndedSessionDropsItsCounts (the other dir's entry is dropped by this dir's list)"
+  },
+  {
+   "name": "2199-note-cap",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "c.questions = min(max(q, 0), DchListRow.maxQuestions)",
+   "new": "c.questions = q",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testNoteCaps (100000 kept uncapped)"
+  },
+  {
+   "name": "2199-note-nothing",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "guard questions != nil || schedules != nil else { return }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testNoteCaps (note(web) with nothing adds an empty entry, held(web) != nil)"
+  },
+  {
+   "name": "2199-note-final",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "if p.final, let n = p.open,",
+   "new": "if let n = p.open,",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testXrayQuestionsReadIsNoted (the partial read is noted (count 2))"
+  },
+  {
+   "name": "2199-note-record",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "let dir = target.dir, !target.record {",
+   "new": "let dir = target.dir {",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testXrayQuestionsReadIsNoted (the History record read is noted)"
+  },
+  {
+   "name": "2199-open-schema",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if kind == .questions, t.schema == 1 { p.open = t.open }",
+   "new": "if kind == .questions { p.open = t.open }",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testParsedOpenCount (\"not json\" parses to schema nil and open 0, not nil)"
+  },
+  {
+   "name": "2199-open-kind",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if kind == .questions, t.schema == 1 { p.open = t.open }",
+   "new": "if t.schema == 1 { p.open = t.open }",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testParsedOpenCount (the Tasks parse gets open 1, not nil)"
+  }
+ ]
+}
