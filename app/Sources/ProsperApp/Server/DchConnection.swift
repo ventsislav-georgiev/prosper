@@ -2412,6 +2412,59 @@ struct DchSessionMeta: Equatable, Sendable {
         /// Plain text for a tooltip or accessibility label, never markup or a link.
         let title: String
 
+        /// #2051: the kit dch-bridge's per-PR status (prosper-agentkit 0.4.1+). Each is set only when the writer sent it
+        /// with the right type and a known value; nil or false is unknown or absent, never "passing" or "no threads".
+        enum CI: String, Equatable, Sendable { case pass, fail, pending }
+        enum Review: String, Equatable, Sendable { case approved, changesRequested = "changes_requested", required }
+        var ci: CI? = nil
+        var review: Review? = nil
+        /// Unresolved review threads, 0...maxThreads.
+        var threads: Int? = nil
+        var draft = false
+        /// `mergeable: "conflict"`.
+        var conflict = false
+        var autoMerge = false
+
+        static let maxThreads = 9999
+
+        /// #2051: the status keys of one `prs.open` item, each on its own: a wrong type or an unknown string drops that key only.
+        mutating func readStatus(_ e: [String: Any]) {
+            ci = (e["ci"] as? String).flatMap(CI.init(rawValue:))
+            review = (e["review"] as? String).flatMap(Review.init(rawValue:))
+            threads = DchSessionMeta.count(e["threads"]).map { min($0, Self.maxThreads) }
+            draft = Self.isTrue(e["draft"])
+            conflict = (e["mergeable"] as? String) == "conflict"
+            autoMerge = Self.isTrue(e["autoMerge"])
+        }
+
+        /// A JSON `true` only: JSONSerialization hands 1 and true over as the same NSNumber type, so the CFBoolean check.
+        static func isTrue(_ v: Any?) -> Bool {
+            guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
+            return n.boolValue
+        }
+
+        /// #2051: what "Copy repo#N" puts on the pasteboard, e.g. "prosper#2051" ("owner/repo#N" only when `repo` holds the
+        /// owner). From the URL when it is clickable, so it names what opens; else `repo` when it is a GitHub name (a pasted
+        /// newline would run in a terminal). nil with no `num`: the row gets no copy item.
+        var copyText: String? {
+            guard num != nil else { return nil }
+            let owner = repo.contains("/")
+            if let u = pullURL {
+                let p = u.path.split(separator: "/")
+                return owner ? "\(p[0])/\(p[1])#\(p[3])" : "\(p[1])#\(p[3])"
+            }
+            let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
+            guard let num, let name = parts.last, (1...2).contains(parts.count), parts.allSatisfy(Self.isName), name.count <= 100,
+                  parts.count == 1 || parts[0].count <= 39 else { return nil }
+            return "\(repo)#\(num)"
+        }
+
+        /// A GitHub owner or repo name: ASCII letters, digits and "-_.", never empty, "." or "..".
+        static func isName(_ s: Substring) -> Bool {
+            !s.isEmpty && s != "." && s != ".."
+                && s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0)) }
+        }
+
         /// `url` only when it is exactly `https://github.com/<owner>/<repo>/pull/<digits>`:
         /// no userinfo, port, query or fragment, owner/repo in GitHub's name charset
         /// and within GitHub's lengths (owner 39, repo 100), so the forwarded url is bounded.
@@ -2421,10 +2474,7 @@ struct DchSessionMeta: Equatable, Sendable {
                   c.user == nil, c.password == nil, c.port == nil, c.query == nil, c.fragment == nil
             else { return nil }
             let p = c.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
-            func name(_ s: Substring) -> Bool {
-                !s.isEmpty && s != "." && s != ".."
-                    && s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0)) }
-            }
+            func name(_ s: Substring) -> Bool { Self.isName(s) }
             guard p.count == 5, p[0].isEmpty, name(p[1]), name(p[2]), p[1].count <= 39, p[2].count <= 100, p[3] == "pull",
                   (1...9).contains(p[4].count), p[4].allSatisfy({ $0.isASCII && $0.isNumber })
             else { return nil }
@@ -2471,8 +2521,10 @@ struct DchSessionMeta: Equatable, Sendable {
             merged = Self.count(p["merged"])
             openPRs = ((p["open"] as? [Any]) ?? []).prefix(Self.maxOpenPRs).compactMap { e in
                 guard let e = e as? [String: Any] else { return nil }
-                return PR(url: e["url"] as? String ?? "", repo: e["repo"] as? String ?? "",
-                          num: Self.count(e["num"]), title: e["title"] as? String ?? "")
+                var pr = PR(url: e["url"] as? String ?? "", repo: e["repo"] as? String ?? "",
+                            num: Self.count(e["num"]), title: e["title"] as? String ?? "")
+                pr.readStatus(e)   // #2051
+                return pr
             }
             openTotal = Self.count(p["open_total"]).map { max($0, openPRs.count) }
         }

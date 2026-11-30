@@ -1,0 +1,214 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import ProsperApp
+
+/// #2051: the PRs tab's per-row status badges and Copy repo#N. The meta is untrusted (any program in the session can push
+/// it): each status key is read on its own, a wrong type or unknown string drops that key only, threads is clamped; an
+/// absent key shows nothing. Offscreen only: the copy goes to Pasteboard.swift's XCTest pasteboard, the one hosted view
+/// sits in a never-shown window. No dch runs.
+@MainActor
+final class XrayPRBadgeTests: XCTestCase {
+    static let base = #""url":"https://github.com/acme/repo/pull/12","repo":"acme/repo","num":12,"title":"Fix it""#
+
+    func meta(_ item: String) throws -> DchSessionMeta {
+        let json = #"{"prs":{"open":[{"# + Self.base + item + "}]}}"
+        return try XCTUnwrap(DchSessionMeta(json: try JSONSerialization.jsonObject(with: Data(json.utf8))), json)
+    }
+
+    func pr(_ item: String) throws -> DchSessionMeta.PR {
+        let m = try meta(item)
+        XCTAssertEqual(m.openPRs.count, 1, item)
+        return try XCTUnwrap(m.openPRs.first, item)
+    }
+
+    /// Red at TIP (PR has no status fields). Every key the kit's dch-bridge sends, each known value. Mutants 2051-ci-unread,
+    /// 2051-review-unread, 2051-draft-unread, 2051-conflict-unread, 2051-automerge-unread fail here.
+    func testParsesEveryStatusKey() throws {
+        let p = try pr(#","ci":"fail","review":"changes_requested","threads":2,"draft":true,"mergeable":"conflict","autoMerge":true"#)
+        XCTAssertEqual(p.ci, .fail)
+        XCTAssertEqual(p.review, .changesRequested)
+        XCTAssertEqual(p.threads, 2)
+        XCTAssertTrue(p.draft)
+        XCTAssertTrue(p.conflict)
+        XCTAssertTrue(p.autoMerge)
+        XCTAssertEqual(p.num, 12, "the old keys still read")
+        for (v, want) in [("pass", DchSessionMeta.PR.CI.pass), ("fail", .fail), ("pending", .pending)] {
+            XCTAssertEqual(try pr(#","ci":""# + v + #"""#).ci, want, v)
+        }
+        for (v, want) in [("approved", DchSessionMeta.PR.Review.approved), ("changes_requested", .changesRequested), ("required", .required)] {
+            XCTAssertEqual(try pr(#","review":""# + v + #"""#).review, want, v)
+        }
+    }
+
+    /// Red at TIP. Absent keys: unknown (nil, false), never passing or no threads. Mutant 2051-draft-any-number (draft read
+    /// as any NSNumber's boolValue) fails on `"draft":1`; 2051-conflict-any-string fails on `"mergeable":"clean"`.
+    func testAbsentWrongTypeAndUnknownStringDropOnlyThatKey() throws {
+        let none = try pr("")
+        XCTAssertTrue(none.ci == nil && none.review == nil && none.threads == nil, "absent: unknown")
+        XCTAssertFalse(none.draft || none.conflict || none.autoMerge)
+        let bad = try pr(#","ci":1,"review":"maybe","threads":"2","draft":1,"mergeable":"clean","autoMerge":"true""#)
+        XCTAssertTrue(bad.ci == nil, "a number is not a CI state")
+        XCTAssertTrue(bad.review == nil, "an unknown review string drops")
+        XCTAssertTrue(bad.threads == nil, "a string is not a count")
+        XCTAssertFalse(bad.draft, "1 is not true")
+        XCTAssertFalse(bad.conflict, "only \"conflict\" is a conflict")
+        XCTAssertFalse(bad.autoMerge, "a string is not true")
+        XCTAssertEqual(bad.url, "https://github.com/acme/repo/pull/12", "the rest of the item stays")
+        XCTAssertEqual(bad.title, "Fix it")
+        let mixed = try pr(#","ci":"PASS","review":"approved","threads":true,"draft":false,"autoMerge":1"#)
+        XCTAssertTrue(mixed.ci == nil, "case matters: an unknown string")
+        XCTAssertEqual(mixed.review, .approved, "a bad sibling does not drop a good key")
+        XCTAssertTrue(mixed.threads == nil, "a bool is not a count")
+        XCTAssertFalse(mixed.draft || mixed.autoMerge)
+        XCTAssertEqual(XrayPRBadge.of(bad), [], "nothing known: no badge")
+    }
+
+    /// Red at TIP. Mutant 2051-threads-unclamped (no upper bound) fails on the huge count.
+    func testThreadsIsBounded() throws {
+        XCTAssertEqual(try pr(#","threads":0"#).threads, 0)
+        XCTAssertEqual(try pr(#","threads":9999"#).threads, 9999)
+        XCTAssertEqual(try pr(#","threads":10000000000"#).threads, DchSessionMeta.PR.maxThreads)
+        XCTAssertEqual(try pr(#","threads":-3"#).threads, 0, "negative: none")
+        XCTAssertTrue(try pr(#","threads":2.5"#).threads == nil, "a fraction drops")
+    }
+
+    /// Red at TIP. Operator 2026-11-30: every known state shows, green, red or neutral. Mutants 2051-ci-pass-neutral,
+    /// 2051-ci-fail-neutral, 2051-ci-pending-bad, 2051-approved-neutral, 2051-changes-neutral, 2051-required-good,
+    /// 2051-conflict-neutral, 2051-threads-zero-shown fail here.
+    func testBadgeWordsAndToneForEveryState() {
+        typealias PR = DchSessionMeta.PR
+        func badges(_ edit: (inout PR) -> Void) -> [XrayPRBadge] {
+            var p = PR(url: "", repo: "acme/repo", num: 1, title: "")
+            edit(&p)
+            return XrayPRBadge.of(p)
+        }
+        let cases: [(String, (inout PR) -> Void, String, XrayPRBadge.Tone)] = [
+            ("ci pass", { $0.ci = .pass }, "CI passing", .good),
+            ("ci fail", { $0.ci = .fail }, "CI failing", .bad),
+            ("ci pending", { $0.ci = .pending }, "CI pending", .neutral),
+            ("approved", { $0.review = .approved }, "approved", .good),
+            ("changes", { $0.review = .changesRequested }, "changes requested", .bad),
+            ("required", { $0.review = .required }, "review required", .neutral),
+            ("1 thread", { $0.threads = 1 }, "1 unresolved thread", .neutral),
+            ("2 threads", { $0.threads = 2 }, "2 unresolved threads", .neutral),
+            ("conflict", { $0.conflict = true }, "merge conflict", .bad),
+            ("draft", { $0.draft = true }, "draft", .neutral),
+            ("auto-merge", { $0.autoMerge = true }, "auto-merge on", .neutral),
+        ]
+        for (name, edit, words, tone) in cases {
+            let b = badges(edit)
+            XCTAssertEqual(b.count, 1, name)
+            XCTAssertEqual(b.first?.words, words, name)
+            XCTAssertEqual(b.first?.tone, tone, name)
+            XCTAssertFalse(b.first?.help.isEmpty ?? true, "\(name): has help")
+            XCTAssertFalse(b.first?.symbol.isEmpty ?? true, "\(name): has a symbol")
+        }
+        XCTAssertEqual(badges { _ in }, [], "unknown: nothing")
+        XCTAssertEqual(badges { $0.threads = 0 }, [], "0 threads: nothing")
+        let all = badges {
+            $0.ci = .fail; $0.review = .approved; $0.threads = 3; $0.conflict = true; $0.draft = true; $0.autoMerge = true
+        }
+        XCTAssertEqual(all.map(\.words), ["CI failing", "approved", "3 unresolved threads", "merge conflict", "draft", "auto-merge on"],
+                       "the fixed order")
+    }
+
+    /// Red at TIP. The row's AX label reads the badges in words after what a click does; no badge: TIP's label exactly.
+    /// Mutant 2051-ax-no-badges fails here; 2051-row-no-badges (the row built without them) too.
+    func testRowLabelReadsTheBadges() throws {
+        var s = XrayBottomPaneTests.session()
+        s.meta = try meta(#","ci":"fail","threads":2"#)
+        let line = try XCTUnwrap(XrayBottomPRs(s).lines?.first)
+        XCTAssertEqual(line.openLabel, "Open repo#12 in the browser, CI failing, 2 unresolved threads")
+        s.meta = try meta(#","ci":"pass","review":"approved""#)
+        XCTAssertEqual(XrayBottomPRs(s).lines?.first?.openLabel, "Open repo#12 in the browser, CI passing, approved")
+        s.meta = try meta("")
+        XCTAssertEqual(XrayBottomPRs(s).lines?.first?.openLabel, "Open repo#12 in the browser")
+        XCTAssertEqual(XrayBottomPRs(s).lines?.first?.badges, [])
+    }
+
+    /// Red at TIP. A status change is a change of the row (the Equatable body re-runs); the same status is equal.
+    func testStatusIsPartOfTheRowsEquality() throws {
+        var a = XrayBottomPaneTests.session(), b = a
+        a.meta = try meta(#","ci":"pending""#)
+        b.meta = try meta(#","ci":"fail""#)
+        XCTAssertFalse(XrayBottomPRs(a) == XrayBottomPRs(b))
+        XCTAssertTrue(XrayBottomPRs(a) == XrayBottomPRs(a))
+        XCTAssertNotEqual(try pr(#","ci":"pending""#), try pr(#","ci":"fail""#), "PR stays Equatable on its status")
+    }
+
+    /// Red at TIP. Copy repo#N: owner/repo only when `repo` holds it; from the URL when it is clickable; a repo that is not a
+    /// GitHub name (a newline would run in a terminal) or a row with no num: no copy item. Mutants 2051-copy-no-num-guard
+    /// and 2051-copy-any-repo fail here.
+    func testCopyTextAndTheNoNumberRow() {
+        typealias PR = DchSessionMeta.PR
+        XCTAssertEqual(PR(url: "https://github.com/acme/prosper/pull/2051", repo: "acme/prosper", num: 2051, title: "").copyText, "acme/prosper#2051")
+        XCTAssertEqual(PR(url: "https://github.com/acme/prosper/pull/2051", repo: "prosper", num: 2051, title: "").copyText, "prosper#2051")
+        XCTAssertEqual(PR(url: "", repo: "prosper", num: 7, title: "").copyText, "prosper#7")
+        XCTAssertEqual(PR(url: "", repo: "acme/prosper", num: 7, title: "").copyText, "acme/prosper#7")
+        XCTAssertTrue(PR(url: "https://github.com/acme/prosper/pull/2051", repo: "prosper", num: nil, title: "").copyText == nil, "no num")
+        XCTAssertTrue(PR(url: "", repo: "prosper", num: nil, title: "").copyText == nil, "no num")
+        for bad in ["", "a\nb", "a b", "a/b/c", "../x", String(repeating: "a", count: 101), String(repeating: "o", count: 40) + "/r"] {
+            XCTAssertTrue(PR(url: "", repo: bad, num: 1, title: "").copyText == nil, "\(bad.debugDescription): not a repo name")
+        }
+        var s = XrayBottomPaneTests.session()
+        XCTAssertEqual(XrayBottomPRs(s).lines?.map(\.copy), ["acme/repo#12", "acme/repo#7"])
+        s.meta = DchSessionMeta(openPRs: [PR(url: "", repo: "prosper", num: nil, title: "")])
+        XCTAssertEqual(XrayBottomPRs(s).lines?.count, 0, "no num and no URL: no row at all (label is nil)")
+        s.meta = DchSessionMeta(openPRs: [PR(url: "https://github.com/acme/prosper/pull/5", repo: "prosper", num: nil, title: "")])
+        XCTAssertEqual(XrayBottomPRs(s).lines?.count, 1)
+        XCTAssertTrue(XrayBottomPRs(s).lines?.first?.copy == nil, "a row with no num gets no copy item")
+    }
+
+    /// Red at TIP (no XrayBottomList.copy). The copy goes through Pasteboard.swift: under XCTest its private pasteboard,
+    /// never the user's. Mutant 2051-copy-no-clear (setString without clearContents) fails here.
+    func testCopyWritesTheTestPasteboard() {
+        XCTAssertFalse(Pasteboard.general === NSPasteboard.general, "the private XCTest pasteboard")
+        Pasteboard.general.clearContents()
+        Pasteboard.general.setData(Data([1, 2]), forType: .png)
+        XrayBottomList.copy("prosper#2051")
+        XCTAssertEqual(Pasteboard.general.string(forType: .string), "prosper#2051")
+        XCTAssertTrue(Pasteboard.general.data(forType: .png) == nil, "the clip is replaced, not added to")
+    }
+
+    /// Red at TIP. The phone relay re-encodes PRs field by field (DchListRow.metaWire): the status keys never reach it, so
+    /// its wire output is byte-identical with or without them.
+    func testRelayWireIgnoresTheStatusKeys() {
+        func wire(_ item: String) -> String {
+            let json = #"[{"name":"a","meta_epoch":3,"meta":{"prs":{"open":[{"# + Self.base + item + #"}],"merged":1}}}]"#
+            let rows = DchCommand.parseListJSON(Data(json.utf8))
+            XCTAssertEqual(rows.count, 1)
+            guard let r = rows.first, let d = try? JSONSerialization.data(withJSONObject: r.metaWire, options: [.sortedKeys]) else { return "" }
+            return String(decoding: d, as: UTF8.self)
+        }
+        let plain = wire("")
+        XCTAssertFalse(plain.isEmpty)
+        XCTAssertEqual(wire(#","ci":"fail","review":"approved","threads":4,"draft":true,"mergeable":"conflict","autoMerge":true"#), plain)
+    }
+
+    /// Red at TIP. The badge inks are worked out once per surface (a memo), never per row or draw; neutral is the row's
+    /// secondary ink. Mutant 2051-ink-memo-off (no memo) fails the count.
+    func testBadgeInkIsMemoized() {
+        _ = XrayInk.statusInk(.good)
+        let n = XrayInk.statusResolves
+        for _ in 0..<50 { _ = XrayInk.statusInk(.good); _ = XrayInk.statusInk(.bad) }
+        XCTAssertEqual(XrayInk.statusResolves, n, "no re-check on an unchanged surface")
+        XCTAssertEqual(XrayInk.statusInk(.neutral), XrayInk.textSecondary)
+        XCTAssertNotEqual(XrayInk.statusInk(.good), XrayInk.statusInk(.bad))
+    }
+
+    /// Red at TIP. Drawn in a never-shown window (no opener: the plain line): the badges are read in words with the row.
+    func testDrawnRowReadsTheBadges() throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        var s = XrayBottomPaneTests.session()
+        s.meta = try meta(#","ci":"fail","mergeable":"conflict""#)
+        let (win, host) = AXTreeSupport.hosted(XrayBottomPRs(s), CGSize(width: 480, height: 200))
+        defer { win.contentView = nil; win.close() }
+        XCTAssertFalse(win.isVisible, "never shown")
+        let t = AXTreeSupport.poll(host) { $0.contains { $0.names.contains { $0.contains("CI failing") } } }
+        XCTAssertTrue(t.contains { $0.names.contains { $0.contains("CI failing") } }, "\(t.map(\.names))")
+        XCTAssertTrue(t.contains { $0.names.contains { $0.contains("merge conflict") } }, "\(t.map(\.names))")
+    }
+}
