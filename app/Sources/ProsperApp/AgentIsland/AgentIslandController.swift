@@ -1642,7 +1642,12 @@ final class AgentIslandController {
     /// is anchored to the line that opened it, so a click on the other line moves it there (one open at a time).
     func showPlanLimits(_ on: Bool, sidebar: Bool = false) {
         guard let store else { return }
-        guard on, sidebar ? windowWatching : store.expanded, store.planUsage != nil else { closePlanLimits(); return }
+        guard on, sidebar ? windowWatching : store.expanded, store.planUsage != nil else {
+            // #2202 QA n1: a close is its caller's only while that line owns the popover: the island's late onClose (its
+            // NSPopover finishing after the click that opened the sidebar's) leaves the sidebar's open. An open's refusal closes.
+            if on || store.planLimitsInSidebar == sidebar { closePlanLimits() }
+            return
+        }
         if store.planLimitsInSidebar != sidebar { store.planLimitsInSidebar = sidebar }
         readPlanLimits()
     }

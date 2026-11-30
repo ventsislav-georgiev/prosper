@@ -122,6 +122,9 @@ tag from the now-released section and put it on the new top draft.
   its pull requests; it says "Pull requests not reported by this session yet" until it does. (#2200)
 - A click on a pull request in the X-ray drawer's PRs tab opens it in the browser (GitHub pull
   request links only). (#2204)
+- The plan usage line on the Agent Island and in the Agents window sidebar now shows what is free
+  across all your pool accounts (for example "5h 114% · week 130%"), its tooltip lists each
+  account's free share, and the limits popover explains how the pooled figure is counted. (#2203)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
