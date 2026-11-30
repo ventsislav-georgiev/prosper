@@ -388,7 +388,7 @@ final class AgentPanePerfTests: XCTestCase {
             measure("xray.open alone: \(name)", host, before: { _ in
                 let p = XrayPanelModel(target: target, tab: .tasks)
                 p.now = { XrayPanelTasksTests.now }
-                if kept { p.apply(tasks: Self.tasks, memory: Self.memory, chapters: Self.chapters) }
+                if kept { p.apply(tasks: Self.tasks, memory: Self.memory, chapters: Self.chapters); XrayTaskFoldTests.unfold(p) }   // #2240: all 60 drawn
                 next = p
             }, after: { _ in XrayPanels.shared.open[pane] = nil; self.settle(host) }) { _ in XrayPanels.shared.open[pane] = next }
             XCTAssertFalse(win.isVisible, "never shown")
@@ -461,6 +461,7 @@ final class AgentPanePerfTests: XCTestCase {
         // the row model the list builds per body (XrayPanelView.taskList), 60 tasks: work per row, not layout
         let p = XrayPanelModel(target: target, tab: .tasks)
         p.apply(tasks: Self.tasks, memory: Self.memory, chapters: Self.chapters)
+        XrayTaskFoldTests.unfold(p)   // #2240: Pending and Done are folded by default
         defer { p.stop() }
         let tasks = p.taskLines.compactMap(\.task)
         XCTAssertTrue(tasks.count >= n, "\(tasks.count) tasks shown")

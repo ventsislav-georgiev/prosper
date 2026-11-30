@@ -467,22 +467,30 @@ final class XrayPanelModel: ObservableObject {
     var settle: CGFloat?
     /// #1972 (QA f2): the clock minute the Tasks and Memory ages were last sent for (XrayPoller tick).
     var agesMinute: Int?
-    @Published var filter = "" { didSet { if filter != oldValue { listChanged() } } }
+    @Published var filter = "" {
+        didSet {
+            if filter != oldValue { listChanged() }
+            forgetFilterClosed(.top)   // #2240
+        }
+    }
     @Published var filterFocused = false { didSet { if filterFocused { focusPane = .top } } }
     /// #2231 (operator 2026-11-30): the bottom pane's list (XrayPane(tab) == .bottom: Questions) has its own filter, so
     /// a keystroke there neither types into nor narrows the top tabs; it starts only that list at its top (bottomListGen).
     @Published var bottomFilter = "" {
         didSet {
             if bottomFilter != oldValue { bottomListGen &+= 1 }
-            if answeredFilterClosed, bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty { answeredFilterClosed = false }   // #2232
+            forgetFilterClosed(.bottom)   // #2232
         }
     }
     private(set) var bottomListGen = 0
     /// #2232 (operator 2026-11-30, "collapsed by default"): the Questions list's Answered section as the person left it,
     /// for this drawer's run only (never in defaults). A filter that matches inside it opens it (answeredShown).
-    @Published private(set) var answeredOpen = false
-    /// #2232: a click that closed Answered while the filter had opened it; the filter's clearing forgets it.
-    @Published private(set) var answeredFilterClosed = false
+    /// #2240: every folding group's (XrayFold.groups) as the person left it; absent: its default.
+    @Published private(set) var foldOpen: [XrayFold: Bool] = [:]
+    /// #2232: a click that closed a group while the filter had opened it; the filter's clearing forgets it.
+    @Published private(set) var foldFilterClosed: Set<XrayFold> = []
+    var answeredOpen: Bool { isOpen(Self.answeredFold) }
+    var answeredFilterClosed: Bool { foldFilterClosed.contains(Self.answeredFold) }
     /// #2156: the bottom field's focus (its view syncs it, as the drawer's does filterFocused), and the answer editor's.
     @Published var bottomFilterFocused = false { didSet { if bottomFilterFocused { focusPane = .bottom } } }
     @Published var answerFocused = false { didSet { if answerFocused { focusPane = XrayPane(.questions) } } }
@@ -1026,37 +1034,54 @@ final class XrayPanelModel: ObservableObject {
     /// new task above keeps the reader's row (XrayAnchoredScroll).
     /// #2227 (operator): a lone group whose count is the tab's says nothing the tab does not (Self.headed).
     /// #2230: headed on the unfiltered groups, with one groups pass (filtered from it, as shownGroups).
+    /// #2240: In progress, Pending and Done fold (XrayFold.groups).
     var taskLines: [XrayTaskLine] {
-        let all = tasks?.groups ?? []
-        return Self.lines(filtered(all, filter), row: "t:", headed: Self.headed(all, tabCount: count(.tasks)))
+        let all = tasks?.groups ?? [], shown = filtered(all, filter)
+        return Self.lines(shown, row: "t:", headed: Self.headed(all, tabCount: count(.tasks))) { self.foldShown(XrayFold(.tasks, $0), shown) }
     }
 
     /// #1974: the Questions list as drawn: "h:" a group's header, "q:" a question's id (unique), as taskLines.
     /// #2230: the #2227 rule over the Questions tab's count (open questions, the Open group's); #2232: Answered folds.
     var questionLines: [XrayTaskLine] {
         let all = questions?.questionGroups ?? [], shown = filtered(all, self[filter: XrayPane(.questions)])
-        return Self.lines(shown, row: "q:", headed: Self.headed(all, tabCount: count(.questions)),
-                          fold: (Self.answered, answeredShown(shown)))
+        return Self.lines(shown, row: "q:", headed: Self.headed(all, tabCount: count(.questions))) { self.foldShown(XrayFold(.questions, $0), shown) }
     }
 
     /// #2232: the Questions group that folds (its header is the control).
     static let answered = "Answered"
+    static let answeredFold = XrayFold(.questions, answered)
 
-    /// #2232: Answered shows its rows while the Questions filter matches inside it (`shown`: the filtered groups) unless
-    /// a click closed it then; otherwise as the person left it (answeredOpen).
-    func answeredShown(_ shown: [XrayTasks.Group]) -> Bool {
-        answeredMatching(shown) ? !answeredFilterClosed : answeredOpen
+    func answeredShown(_ shown: [XrayTasks.Group]) -> Bool { foldShown(Self.answeredFold, shown) ?? true }
+    func toggleAnswered() { toggleFold(Self.answeredFold) }
+
+    /// #2240: `f` as the person left it this run, else its default (XrayFold.groups; a group that does not fold: open).
+    func isOpen(_ f: XrayFold) -> Bool { foldOpen[f] ?? XrayFold.groups[f] ?? true }
+
+    /// #2232: a folding group shows its rows while its list's filter matches inside it (`shown`: the filtered groups)
+    /// unless a click closed it then; otherwise as the person left it (isOpen). nil: `f` does not fold.
+    func foldShown(_ f: XrayFold, _ shown: [XrayTasks.Group]) -> Bool? {
+        guard XrayFold.groups[f] != nil else { return nil }
+        return foldMatching(f, shown) ? !foldFilterClosed.contains(f) : isOpen(f)
     }
 
-    /// #2232: the Questions filter is typed and leaves answered questions in `shown` (an emptied group is gone).
-    private func answeredMatching(_ shown: [XrayTasks.Group]) -> Bool {
-        !bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty && shown.contains { $0.title == Self.answered }
+    /// #2232: the list's filter is typed and leaves rows of `f` in `shown` (an emptied group is gone).
+    private func foldMatching(_ f: XrayFold, _ shown: [XrayTasks.Group]) -> Bool {
+        !self[filter: XrayPane(f.tab)].trimmingCharacters(in: .whitespaces).isEmpty && shown.contains { $0.title == f.title }
     }
 
-    /// #2232: the Answered header's click: flips what the person sees (a filter's opening only until it clears). No
+    /// #2232: a folding header's click: flips what the person sees (a filter's opening only until it clears). No
     /// list generation moves: the reader's row is kept (XrayAnchoredScroll), as for a poll.
-    func toggleAnswered() {
-        if answeredMatching(shownQuestionGroups) { answeredFilterClosed.toggle() } else { answeredOpen.toggle() }
+    func toggleFold(_ f: XrayFold) {
+        guard XrayFold.groups[f] != nil else { return }
+        let shown = f.tab == .questions ? shownQuestionGroups : shownGroups
+        if foldMatching(f, shown) { foldFilterClosed.formSymmetricDifference([f]) } else { foldOpen[f] = !isOpen(f) }
+    }
+
+    /// #2232: a cleared (or blank) filter of `pane` forgets the clicks that closed what it had opened there.
+    private func forgetFilterClosed(_ pane: XrayPane) {
+        guard !foldFilterClosed.isEmpty, self[filter: pane].trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let kept = foldFilterClosed.filter { XrayPane($0.tab) != pane }
+        if kept.count != foldFilterClosed.count { foldFilterClosed = kept }
     }
 
     /// #2227 (operator, "repetition ... just removed as it is in the tab"): a list's group headers are drawn unless the
@@ -1071,17 +1096,20 @@ final class XrayPanelModel: ObservableObject {
         headed(all.map(\.tasks.count).filter { $0 > 0 }, tabCount: tabCount)
     }
 
-    /// `headed`: Self.headed over the unfiltered groups. `fold` (#2232): the group drawn as a disclosure: its header
-    /// always (the control, never dropped by the #2227 rule), its rows only while `open`.
+    /// `headed`: Self.headed over the unfiltered groups. `fold` (#2232): a group title's disclosure state (nil: a plain
+    /// group): its header is the control, its rows are built only while open (#2240: a folded group builds none).
+    /// #2240: a list without headers (the #2227 rule) draws every group open: no rows hide behind a missing header.
     private static func lines(_ groups: [XrayTasks.Group], row: String, headed: Bool,
-                              fold: (title: String, open: Bool)? = nil) -> [XrayTaskLine] {
+                              fold: (String) -> Bool? = { _ in nil }) -> [XrayTaskLine] {
         let lines = groups.flatMap { g in
-            let folds = g.title == fold?.title, open = !folds || fold?.open == true
+            let folds = headed ? fold(g.title) : nil, open = folds ?? true
             return (headed ? [XrayTaskLine(id: "h:" + g.title, header: "\(g.title) \(g.tasks.count)", task: nil,
-                                                    fold: folds ? open : nil)] : [])
+                                           fold: folds, group: folds == nil ? nil : g.title)] : [])
                 + (open ? g.tasks.map { t in XrayTaskLine(id: row + t.id, header: nil, task: t) } : [])
         }
-        return zip(XrayScrollAnchor.unique(lines.map(\.id)), lines).map { XrayTaskLine(id: $0, header: $1.header, task: $1.task, fold: $1.fold) }
+        return zip(XrayScrollAnchor.unique(lines.map(\.id)), lines).map {
+            XrayTaskLine(id: $0, header: $1.header, task: $1.task, fold: $1.fold, group: $1.group)
+        }
     }
 
     /// #1972: each shown prompt under a stable id: its dch anchor (from the same read), else its block id.
@@ -3258,8 +3286,8 @@ struct XrayPanelView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines) { l in
                         Group {
-                            if let h = l.header, let open = l.fold {   // #2232: a disclosure (Answered)
-                                Button { panel.toggleAnswered() } label: {
+                            if let h = l.header, let open = l.fold, let g = l.group {   // #2232: a disclosure (Answered); #2240: Tasks' groups
+                                Button { panel.toggleFold(XrayFold(tab, g)) } label: {
                                     HStack(spacing: sz(4)) {
                                         Image(systemName: open ? "chevron.down" : "chevron.right").font(Neon.font(XrayText.small))
                                             .foregroundStyle(XrayInk.textSecondary).accessibilityHidden(true)
@@ -3272,7 +3300,7 @@ struct XrayPanelView: View {
                                 .accessibilityAddTraits(.isHeader)
                                 .accessibilityLabel(h)
                                 .accessibilityValue(open ? "expanded" : "collapsed")
-                                .accessibilityHint(open ? "Hides the answered questions" : "Shows the answered questions")
+                                .accessibilityHint((open ? "Hides the " : "Shows the ") + (questions ? "answered questions" : g.lowercased() + " tasks"))
                             } else if let h = l.header {
                                 faint(h).padding(.top, sz(6)).accessibilityAddTraits(.isHeader)
                             } else if let t = l.task {
