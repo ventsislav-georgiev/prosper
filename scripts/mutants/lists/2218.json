@@ -1,0 +1,14 @@
+{
+ "entry": "2218",
+ "filter": "AgentWindowD1Tests/testAgentWindowNewSessionFormGroupPickerReadsGroupOnce",
+ "mutants": [
+  {
+   "name": "2218-doubled-group-label",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "a second accessibilityLabel read \"Group, Group\").\n                    .labelsHidden().pickerStyle(.menu).fixedSize()\n",
+   "new": "a second accessibilityLabel read \"Group, Group\").\n                    .labelsHidden().pickerStyle(.menu).fixedSize()\n                    .accessibilityLabel(AgentNewSession.groupLabel)\n",
+   "expect": "killed",
+   "note": "#2218: re-adds the Group picker's accessibilityLabel on top of its Picker title (read \"Group, Group\" at TIP, worker test1); the row that must fail is AgentWindowD1Tests/testAgentWindowNewSessionFormGroupPickerReadsGroupOnce (anchored with the #2218 comment line: the bare modifier line also sits on the On picker at ~:541; the worker mutate.py anchor was not unique)"
+  }
+ ]
+}
