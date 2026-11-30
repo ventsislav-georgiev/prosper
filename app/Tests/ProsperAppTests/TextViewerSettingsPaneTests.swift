@@ -228,8 +228,9 @@ final class TextViewerSettingsPaneTests: XCTestCase {
         let r = registry("tvpane-other")
         let (_, section) = try textViewerPage(r)
         let other = try XCTUnwrap(r.record(id: Self.otherID))
+        // #2246: was ready only with the button (the absence read here), so a green run always waited out the 5 s ceiling.
         let items = tree(ExtensionSettingsPane(registry: r, record: other, section: section),
-                         ready: { Self.has($0, Self.infoTitle) && Self.hasButton($0) })
+                         ready: AXTreeSupport.absence(shown: { Self.has($0, Self.infoTitle) }, wrong: { Self.hasButton($0) }))
         XCTAssertTrue(Self.has(items, Self.infoTitle), "the page rendered before absence is read")
         XCTAssertFalse(Self.hasButton(items), "no Default App section for \(Self.otherID)")
         XCTAssertEqual(fake.sets, 0)

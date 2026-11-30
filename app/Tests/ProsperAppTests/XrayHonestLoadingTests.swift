@@ -216,16 +216,24 @@ final class XrayHonestLoadingTests: XCTestCase {
         defer { restoreAX() }
         let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
         let t = XrayTarget(name: "api", dir: XrayBottomPaneTests.dir)
+        func has(_ tree: [AXTreeNode], _ want: String) -> Bool { tree.contains { $0.names.contains { $0.contains(want) } } }
         func reads(_ tab: XrayBottomTab, _ want: String) -> Bool {
             let (win, host) = AXTreeSupport.hosted(XrayBottomSession(store: store, target: t, tab: tab), CGSize(width: 480, height: 240))
             defer { win.contentView = nil; win.close() }
             XCTAssertFalse(win.isVisible, "never shown")
-            return AXTreeSupport.poll(host) { $0.contains { $0.names.contains { $0.contains(want) } } }.contains { $0.names.contains { $0.contains(want) } }
+            return has(AXTreeSupport.poll(host) { has($0, want) }, want)
         }
         XCTAssertFalse(store.listed)
         for tab in [XrayBottomTab.prs, .agents, .shells] {
             XCTAssertTrue(reads(tab, "Reading"), "\(tab): Reading… before the first listing")
-            XCTAssertFalse(reads(tab, "not known here"), "\(tab): never not known here before the first listing")
+            // #2246: was a second window polled for "not known here" to its 5 s ceiling (a green run always waited it out).
+            // Now a fresh window walked until "not known here" shows or "Reading" held for 8 walks (AXTreeSupport.absence),
+            // then read: the line the body would draw at once with the flag gone.
+            let (win, host) = AXTreeSupport.hosted(XrayBottomSession(store: store, target: t, tab: tab), CGSize(width: 480, height: 240))
+            defer { win.contentView = nil; win.close() }
+            let tree = AXTreeSupport.poll(host, until: AXTreeSupport.absence(shown: { has($0, "Reading") }, wrong: { has($0, "not known here") }))
+            XCTAssertFalse(win.isVisible, "never shown")
+            XCTAssertFalse(has(tree, "not known here"), "\(tab): never not known here before the first listing")
         }
         var empty = XrayBottomPaneTests.session()
         (empty.subagents, empty.shells, empty.meta) = ([], [], DchSessionMeta(openPRs: []))   // #2200: a known empty prs
