@@ -93,18 +93,26 @@
   {
    "name": "2199-open-schema",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if kind == .questions, t.schema == 1 { p.open = t.open }",
-   "new": "if kind == .questions { p.open = t.open }",
+   "old": "if kind == .questions, t.schema == 1 { p.open = t.tasks.filter",
+   "new": "if kind == .questions { p.open = t.tasks.filter",
    "expect": "killed",
-   "note": "#2199: the row that must fail is SessionKnownCountsTests/testParsedOpenCount (\"not json\" parses to schema nil and open 0, not nil)"
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testParsedOpenCount (\"not json\" parses to schema nil and open 0, not nil) (re-anchored past QA n2)"
   },
   {
    "name": "2199-open-kind",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if kind == .questions, t.schema == 1 { p.open = t.open }",
-   "new": "if t.schema == 1 { p.open = t.open }",
+   "old": "if kind == .questions, t.schema == 1 { p.open = t.tasks.filter",
+   "new": "if t.schema == 1 { p.open = t.tasks.filter",
    "expect": "killed",
-   "note": "#2199: the row that must fail is SessionKnownCountsTests/testParsedOpenCount (the Tasks parse gets open 1, not nil)"
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testParsedOpenCount (the Tasks parse gets open 1, not nil) (re-anchored past QA n2)"
+  },
+  {
+   "name": "2199-pending-only-to-open",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p.open = t.tasks.filter { $0.status == .pending }.count }",
+   "new": "p.open = t.open }",
+   "expect": "killed",
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testParsedOpenCount (new line: one active + one pending -> 1) (XrayTasks.open counts active + pending = 2)"
   }
  ]
 }
