@@ -133,8 +133,8 @@
   {
    "name": "2145-header-questions-toggles",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "return { AgentsNSWindow.xrayCountClicked(.questions, pane: pane, in: window?(pane) ?? AgentsNSWindow.window(of: pane)) }",
-   "new": "return { AgentsNSWindow.xrayClicked(pane: pane, in: window?(pane) ?? AgentsNSWindow.window(of: pane)) }",
+   "old": "        return { click(.questions) }\n",
+   "new": "        return { AgentsNSWindow.xrayClicked(pane: pane!, in: window?(pane!) ?? AgentsNSWindow.window(of: pane!)) }\n",
    "expect": "killed",
    "note": "AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane (the bottom pane stays on PRs; pressed again the drawer shuts); filter: AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane"
   }

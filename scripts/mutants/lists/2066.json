@@ -5,8 +5,8 @@
   {
    "name": "bottom-clamp-removed",
    "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "            return min(max(n.doubleValue, 0), 1)\n        }\n        set {\n            if let newValue { defaults.set(newValue, forKey: Keys.xrayBottomFraction) }",
-   "new": "            return n.doubleValue\n        }\n        set {\n            if let newValue { defaults.set(newValue, forKey: Keys.xrayBottomFraction) }",
+   "old": "            return min(max(n.doubleValue, 0), 1)\n",
+   "new": "            return n.doubleValue\n",
    "expect": "killed",
    "filter": "XrayBottomPaneTests/testFractionDefaultsAndStoredValuesReadClampedNeverTrap"
   },
@@ -41,14 +41,6 @@
    "new": "max(0, max(strip, total * fraction))",
    "expect": "killed",
    "filter": "XrayBottomPaneTests/testContentAboveKeepsItsFloorAtSmallDrawerHeights"
-  },
-  {
-   "name": "header-wired",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, questions:",
-   "new": "AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, show: { _ in }, questions:",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testHeaderCountGroupsArePlainWithTheGateOpen"
   },
   {
    "name": "handle-outside-clip",
