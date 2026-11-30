@@ -10,8 +10,10 @@ final class XrayHistoryRecordTests: XCTestCase {
 
     static let dir = "/tmp/dch-test"
     static func record(_ name: String = "api", file: String = "api", dir: String = dir) -> DchHistoryRecord {
-        DchHistoryRecord(key: AgentSessionKey(dir: dir, name: name), cwd: "/Users/example/api", ended: 1_790_000_000,
-                         end: "exit 0", file: file)
+        var r = DchHistoryRecord(key: AgentSessionKey(dir: dir, name: name), cwd: "/Users/example/api", ended: 1_790_000_000,
+                                 end: "exit 0", file: file)
+        r.agent = DchHistoryRecord.Agent(kind: "claude", sessionID: "0b7c2f3e-1111-2222-3333-444455556666")   // #2196: a Claude's record
+        return r
     }
     static func historyRow(_ r: DchHistoryRecord = record()) -> AgentSidebar.Row { AgentSidebar.row(r, now: 1_790_000_600) }
     static let gate = XrayTarget.recordMinimum

@@ -344,7 +344,7 @@ extension AgentWindowD1Tests {
         ThemeRuntime.scale = 1.0
         let restoreAX = AXTreeSupport.axOn()
         defer { restoreAX() }
-        let s = session("api", .idle)
+        let s = session("api", .idle, agent: "claude")
         let m = windowModel(store([s]))
         m.setVisible(true)
         defer { m.close() }

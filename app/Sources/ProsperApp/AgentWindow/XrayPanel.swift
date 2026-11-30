@@ -43,6 +43,7 @@ struct XrayTarget: Hashable {
     @MainActor static func of(_ row: AgentSidebar.Row?) -> XrayTarget? { of(row, version: XrayPanels.probed?.version) }
 
     static func of(_ row: AgentSidebar.Row?, version: [Int]?) -> XrayTarget? {
+        guard !shell(row) else { return nil }   // #2196: a shell pane has no X-ray
         let t = row?.session.map { XrayTarget(name: $0.key.name, dir: $0.key.dir) }
             ?? row?.remote.map { XrayTarget(name: "\($0.host):\($0.name)", dir: nil) }
             ?? row.flatMap { recordTarget($0, version: version) }
@@ -50,11 +51,20 @@ struct XrayTarget: Hashable {
         return t
     }
 
+    /// #2196 (operator 2026-11-30: "the whole new right sidebar is only for agentic sessions from claude and codex only"):
+    /// a live session AgentKind.of names no agent for (a shell, a dch that says neither) has no X-ray: no target, so no
+    /// drawer, menu item, key, count click or follow; the pane headers draw no button. The row is
+    /// rebuilt when dch reports an agent, so a Claude started in a shell gets X-ray then. Remote rows carry no agent: not judged.
+    static func shell(_ row: AgentSidebar.Row?) -> Bool {
+        row?.session.map { AgentSidebar.AgentKind.of($0) == nil } ?? false
+    }
+
     /// #2073: dch README "X-ray queries": "a History record name, `<file>.json`: that ended record ... answered from History
     /// only and never reads a live ring" (dch 1.174.0 adds ended Codex records; ended Claude ones read their transcript). A
     /// bare name would read a live session of that name first, so a record with no `file` (dch before 1.28.1) gets none.
     static func recordTarget(_ row: AgentSidebar.Row, version: [Int]?) -> XrayTarget? {
-        guard let r = row.record, row.host == nil, !AgentWindowModel.isRemote(r), !r.file.isEmpty,
+        // #2196: an ended shell's record (no Claude or Codex in it) has no X-ray either
+        guard let r = row.record, row.host == nil, !AgentWindowModel.isRemote(r), !r.file.isEmpty, r.agent != nil || r.codex != nil,
               version.map({ DchCommand.isAtLeast($0, recordMinimum) }) == true else { return nil }
         return XrayTarget(name: r.file + ".json", dir: r.key.dir, record: true)
     }

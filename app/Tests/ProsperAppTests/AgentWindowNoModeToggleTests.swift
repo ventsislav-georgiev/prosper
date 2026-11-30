@@ -25,9 +25,9 @@ final class AgentWindowNoModeToggleTests: XCTestCase {
         Preferences.defaults.set(stored, forKey: Self.oldKey)
         let api = AgentSessionKey(dir: "/tmp/dch-test", name: "api"), web = AgentSessionKey(dir: "/tmp/dch-test", name: "web")
         let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
-        var a = AgentSession(key: api, alias: "", activity: AgentWindowD1Tests.now - 60, state: .idle, agents: 0, version: "1.78.0")
+        var a = AgentSession(key: api, alias: "", activity: AgentWindowD1Tests.now - 60, state: .idle, agents: 0, version: "1.78.0", agent: "claude")
         a.cwd = Self.cwd
-        let w = AgentSession(key: web, alias: "", activity: AgentWindowD1Tests.now - 90, state: .idle, agents: 0, version: "1.78.0")
+        let w = AgentSession(key: web, alias: "", activity: AgentWindowD1Tests.now - 90, state: .idle, agents: 0, version: "1.78.0", agent: "claude")
         store.sessions = [a, w]
         let m = AgentWindowModel(lastLive: AgentLastLiveHome(), layouts: nil)
         m.now = { AgentWindowD1Tests.now }

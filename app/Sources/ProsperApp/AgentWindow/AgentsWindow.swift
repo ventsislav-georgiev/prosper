@@ -697,6 +697,8 @@ final class AgentsNSWindow: NSWindow {
     /// passes through) and no process. `fallback` (the chip's list): run when the read finds no Tasks tab.
     @discardableResult func toggleXray(on tab: XrayTab? = nil, fallback: (() -> Void)? = nil) -> Bool {
         guard let model, let dch = XrayPanels.dch() else { return false }
+        // #2196: a shell pane has no X-ray: the key passes through as below the gate, every other path does nothing
+        if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }
         let pane = model.layout.focused, panels = XrayPanels.shared
         let spName: StaticString = panels.open[pane] == nil ? "xray.open" : "xray.close"   // #2077
         let sp = Perf.signposter.beginInterval(spName)
@@ -769,11 +771,23 @@ final class AgentsNSWindow: NSWindow {
 
     /// #1476 (operator: "One for the window"): focus moved from `old` while its drawer was open: the drawer follows to the
     /// focused pane on the same tab (closed when that pane shows no session X-ray can read).
+    /// #2196: a shell pane hides the drawer (`xrayHidden`, its tab) instead of taking it; the next focus move from there
+    /// brings it to that pane as from an open drawer (another shell keeps it hidden, an empty pane drops it as today).
     func xrayFollow(from old: UUID) {
-        guard let model, old != model.layout.focused, let open = XrayPanels.shared.open[old] else { return }
-        XrayPanels.shared.close(old)
-        toggleXray(on: open.tab)
+        guard let model, old != model.layout.focused else { return }
+        let tab: XrayTab
+        if let open = XrayPanels.shared.open[old] {
+            XrayPanels.shared.close(old)
+            tab = open.tab
+        } else if let hidden = xrayHidden {
+            tab = hidden
+        } else { return }
+        xrayHidden = nil
+        if model.newSession == nil, XrayTarget.shell(model.selectedRow) { xrayHidden = tab; return }
+        toggleXray(on: tab)
     }
+    /// #2196: the drawer's tab while a shell pane has the focus (it was open on the pane focused before); nil: none hidden.
+    private(set) var xrayHidden: XrayTab?
 
     /// #2092 (#2055): the model's change of the focused pane or of the session it shows (AgentWindowModel.xrayShownChanged,
     /// told before the view update, so one click is one pass and the drawer's view stays): a focus move keeps #1476's
@@ -4710,7 +4724,8 @@ struct AgentCompactHeader: View {
                            chip: AgentStateChip(state: s.state, kind: AgentSidebar.AgentKind.of(s), ended: ended), ended: ended,
                            menu: AgentSessionMenuButton(store: ended ? nil : store, session: s, ask: ask, open: open, ended: ended,
                                                         panes: panes, pane: pane, keyPanes: keyPanes),
-                           xray: xrayPane.map { AgentXrayButton(pane: $0, target: XrayTarget.of(row)) }, switcher: switcher)
+                           xray: XrayTarget.shell(row) ? nil : xrayPane.map { AgentXrayButton(pane: $0, target: XrayTarget.of(row)) },
+                           switcher: switcher)   // #2196: a shell pane draws no X-ray button
     }
 
     var body: some View {
@@ -5205,7 +5220,8 @@ struct AgentSessionHeader: View {
             // push the line past the header, so they sit at the right edge, where the mode does not move them.
             titleSlot.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()
             if let todos = shownTodos { AgentTodosChip(todos: todos, open: todosOpen) }
-            if let xrayPane { AgentXrayButton(pane: xrayPane, target: XrayTarget.of(row)) }   // #1476: just before the "..."
+            // #1476: just before the "..."; #2196: none for a shell pane
+            if let xrayPane, !XrayTarget.shell(row) { AgentXrayButton(pane: xrayPane, target: XrayTarget.of(row)) }
             menuButton.background(XrayCardAnchor())   // #829: always last, fixed size; #1319: the list hangs from it
         }
     }

@@ -33,7 +33,7 @@ extension AgentWindowD1Tests {
         for scale: CGFloat in [0.7, 0.85, 1.0] {
             ThemeRuntime.scale = scale
             AgentPaneLayout.splitsEnabled = true
-            let m = windowModel(store([session("api", .idle), session("web", .idle)]))
+            let m = windowModel(store([session("api", .idle, agent: "claude"), session("web", .idle, agent: "claude")]))
             m.setVisible(true)
             defer { m.close() }
             m.adopt(paneLayout([paneTarget("api"), paneTarget("web")]))

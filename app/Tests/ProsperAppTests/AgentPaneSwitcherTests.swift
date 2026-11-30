@@ -241,7 +241,7 @@ extension AgentWindowD1Tests {
         for scale: CGFloat in [0.7, 0.85, 1.0] {
             ThemeRuntime.scale = scale
             XCTAssertEqual(ThemeRuntime.scale, scale, "the scale holds")
-            let s = session("api", .idle, alias: Self.headerTitle)
+            let s = session("api", .idle, alias: Self.headerTitle, agent: "claude")
             let m = windowModel(store([s]))
             m.setVisible(true)
             defer { m.close() }
@@ -278,7 +278,7 @@ extension AgentWindowD1Tests {
         for scale: CGFloat in [0.7, 0.85, 1.0] {
             ThemeRuntime.scale = scale
             XCTAssertEqual(ThemeRuntime.scale, scale, "the scale holds")
-            let m = windowModel(store([session("api", .idle)]))
+            let m = windowModel(store([session("api", .idle, agent: "claude")]))
             m.setVisible(true)
             defer { m.close() }
             let pane = m.layout.focused
@@ -310,7 +310,7 @@ extension AgentWindowD1Tests {
         let gate = AgentPaneLayout.splitsEnabled
         defer { AgentPaneLayout.splitsEnabled = gate }
         AgentPaneLayout.splitsEnabled = true
-        let m = windowModel(store([session("api", .idle), session("web", .idle)]))
+        let m = windowModel(store([session("api", .idle, agent: "claude"), session("web", .idle, agent: "claude")]))
         final class Spawns { var all: [AgentTerminalSpawn] = [] }
         let spawns = Spawns()
         m.remoteOffMain = false
@@ -414,7 +414,7 @@ extension AgentWindowD1Tests {
     @MainActor
     func testPaneSwitcherSwapOpensInTheHeaderMountedAfterTheFocus() throws {
         try withPaneMenu(true) {
-            let m = windowModel(store([session("api", .idle), session("web", .idle)]), layouts: layoutSuite())
+            let m = windowModel(store([session("api", .idle, agent: "claude"), session("web", .idle, agent: "claude")]), layouts: layoutSuite())
             defer { m.close() }
             m.adopt(paneLayout([paneTarget("api"), paneTarget("web")]))
             let b = try XCTUnwrap(m.layout.order.last)
