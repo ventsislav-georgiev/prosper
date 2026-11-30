@@ -174,3 +174,27 @@ final class AXTreeSupportTests: XCTestCase {
         XCTAssertEqual(enhanced(), false, "and off when it was off")
     }
 }
+
+/// #2246: raw pixel bytes of rendered bitmaps, to skip colorAt for pixels that cannot differ. colorAt(...).usingColorSpace(.sRGB)
+/// is a pure function of a pixel's bytes and its rep's format and colour space, so two pixels with the same bytes in reps
+/// of the same format read the same sRGB colour (a difference of 0) without the two NSColors a pixel the loops made.
+/// Callers fall back to colorAt for every pixel whose bytes differ, so every count is the one colorAt alone gives.
+struct PixelBytes {
+    private let a: UnsafeMutablePointer<UInt8>, b: UnsafeMutablePointer<UInt8>
+    private let rowA: Int, rowB: Int, size: Int
+
+    /// nil unless both reps are 8-bit, interleaved, of one pixel size, bitmap format and colour space.
+    init?(_ ra: NSBitmapImageRep, _ rb: NSBitmapImageRep? = nil) {
+        let rb = rb ?? ra
+        guard ra.bitsPerSample == 8, rb.bitsPerSample == 8, !ra.isPlanar, !rb.isPlanar,
+              ra.bitsPerPixel == rb.bitsPerPixel, ra.bitsPerPixel % 8 == 0, ra.bitmapFormat == rb.bitmapFormat,
+              ra.samplesPerPixel == rb.samplesPerPixel, ra.colorSpace == rb.colorSpace,
+              let a = ra.bitmapData, let b = rb.bitmapData else { return nil }
+        self.a = a; self.b = b; rowA = ra.bytesPerRow; rowB = rb.bytesPerRow; size = ra.bitsPerPixel / 8
+    }
+
+    /// Pixel (x, y) of the first rep has the same bytes as pixel (x2, y2) of the second (or of the first, given one).
+    func same(_ x: Int, _ y: Int, _ x2: Int, _ y2: Int) -> Bool {
+        memcmp(a + y * rowA + x * size, b + y2 * rowB + x2 * size, size) == 0
+    }
+}

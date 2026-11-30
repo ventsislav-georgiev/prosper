@@ -370,7 +370,7 @@ struct ExtensionRow: View {
                                 .help("Allow host.shell, the coding-agent, and destructive file ops. This extension could run any command as you — only grant configs you have read.")
                         }
                         PublishActions(publishing: publishing, published: publishedVersion, version: meta.version,
-                                       dir: registry.directory(id: record.id), model: confirmation, publish: publish)
+                                       dir: registry.directory(id: record.id), model: confirmation, publish: { _ = publish($0) })
                     } else {
                         Button("Trust", action: trust)
                             .rowAction(prominent: true)
@@ -501,19 +501,21 @@ struct ExtensionRow: View {
     }
 
     /// The confirmation's action (main actor) with the plan the person confirmed: exactly its members are packed.
-    /// Internal so a row can call it on a row value whose record no longer offers Publish.
-    func publish(_ plan: RemoteInstaller.PublishPlan) {
+    /// Internal so a row can call it on a row value whose record no longer offers Publish. Returns the upload's task,
+    /// nil when it refused before starting one (a test seam: tests await it instead of waiting out a ceiling).
+    @discardableResult
+    func publish(_ plan: RemoteInstaller.PublishPlan) -> Task<Void, Never>? {
         // #1182: a list still open over a row that stopped offering (untrusted, system, publishing, live) publishes
         // nothing; judged on this row and on the registry's current record (the closure holds the row of the press).
         guard offered, let now = registry.record(id: record.id),
-              Self.offers(now, publishing: publishing, published: publishedVersion) else { return }
-        guard let dir = registry.directory(id: record.id) else { return }
+              Self.offers(now, publishing: publishing, published: publishedVersion) else { return nil }
+        guard let dir = registry.directory(id: record.id) else { return nil }
         rowError = nil
         // R1182-e: the upload lists this record's fields; the folder's extension.toml (read by the plan) must still hold them.
-        if let why = plan.uploadRefusal(record.manifest) { rowError = why; return }
+        if let why = plan.uploadRefusal(record.manifest) { rowError = why; return nil }
         publishing = true
         let m = meta, listed = record.manifest, root = workRoot, call = publishCall
-        Task {
+        return Task {
             do {
                 try await Self.upload(listed, dir: dir, plan: plan, workRoot: root, publishCall: call)
                 await MainActor.run { publishing = false; publishedVersion = m.version }

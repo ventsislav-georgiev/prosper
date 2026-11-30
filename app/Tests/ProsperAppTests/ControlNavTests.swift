@@ -172,13 +172,13 @@ final class ControlNavTests: XCTestCase {
             XCTAssertTrue(win.firstResponder === apiView, "the keys in api's terminal")
             let keys = m.keyFocus
             let c = try ControlNav.nextNeedsYou()
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertEqual(m.layout.focused, web, "web shown and focused")
             XCTAssertFalse(win.firstResponder === webView, "the agent's jump never puts the keys in another session's terminal")
             XCTAssertEqual(m.keyFocus, keys, "keyFocus left as it was")
             XCTAssertFalse(m.keysStay)
             c.undo?()
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertEqual(m.layout.focused, api)
             XCTAssertFalse(win.firstResponder === apiView || win.firstResponder === webView, "the undo moves no keys")
 
@@ -186,11 +186,11 @@ final class ControlNavTests: XCTestCase {
             base.sidebarKeys(win)
             let before = win.firstResponder
             let d = try ControlNav.nextNeedsYou()
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertEqual(m.layout.focused, web)
             XCTAssertTrue(win.firstResponder === before && win.sidebarFocused, "the sidebar keeps the keys")
             d.undo?()
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertTrue(win.firstResponder === before && win.sidebarFocused, "and keeps them across the undo")
 
             // The person's ⌘J moves the keys into web's terminal, as before.
@@ -240,7 +240,7 @@ final class ControlNavTests: XCTestCase {
         try withOnePaneKeys { m, apiView, win, host in
             let layout = m.layout, selection = m.selection, keys = m.keyFocus, writes = m.layoutWrites
             refused(try ControlNav.nextNeedsYou(), ControlNav.noPane)
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertEqual(focusedName(m), "api", "the focused pane is not retargeted")
             XCTAssertEqual(m.layout, layout)
             XCTAssertTrue(m.selection == selection, "the row is unchanged")
@@ -258,7 +258,7 @@ final class ControlNavTests: XCTestCase {
         try withOnePaneKeys { m, _, _, host in
             let pane = m.layout.focused
             XCTAssertTrue(m.nextNeedsYou())
-            base.paneFocusSettle(host) { false }
+            base.paneFocusDrain(host)
             XCTAssertEqual(m.layout.focused, pane)
             XCTAssertEqual(focusedName(m), "web", "the key puts web into the focused pane")
         }

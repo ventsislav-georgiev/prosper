@@ -170,8 +170,10 @@ extension AgentWindowD1Tests {
         func differ(_ rep: NSBitmapImageRep, _ a: (x: Int, y: Int), _ b: (x: Int, y: Int), _ w: Int, _ h: Int) -> Int {
             guard max(a.x, b.x) + w <= rep.pixelsWide, max(a.y, b.y) + h <= rep.pixelsHigh else { return -1 }
             var n = 0
+            let bytes = PixelBytes(rep)   // #2246: same bytes, same colour: colorAt only where they differ
             for y in 0..<h {
                 for x in 0..<w {
+                    if bytes?.same(a.x + x, a.y + y, b.x + x, b.y + y) == true { continue }
                     guard let p = rep.colorAt(x: a.x + x, y: a.y + y)?.usingColorSpace(.sRGB),
                           let q = rep.colorAt(x: b.x + x, y: b.y + y)?.usingColorSpace(.sRGB) else { continue }
                     if abs(p.redComponent - q.redComponent) + abs(p.greenComponent - q.greenComponent)
@@ -460,8 +462,10 @@ extension AgentWindowD1Tests {
         func differ(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Int {
             guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh else { return -1 }
             var n = 0
+            let bytes = PixelBytes(a, b)   // #2246: same bytes, same colour: colorAt only where they differ
             for y in 0..<a.pixelsHigh {
                 for x in 0..<a.pixelsWide {
+                    if bytes?.same(x, y, x, y) == true { continue }
                     guard let p = a.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
                           let q = b.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                     if abs(p.redComponent - q.redComponent) + abs(p.greenComponent - q.greenComponent)

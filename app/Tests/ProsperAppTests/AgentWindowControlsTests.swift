@@ -374,10 +374,12 @@ extension AgentWindowD1Tests {
         let s = try XCTUnwrap(m.selectedRow?.session)
         /// Rows (pixels) where two renders differ.
         func diffRows(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> [Int] {
-            (0..<a.pixelsHigh).filter { y in
+            // #2246: same bytes, same colour: colorAt only where they differ (reps of one size only)
+            let bytes = a.pixelsWide == b.pixelsWide && a.pixelsHigh == b.pixelsHigh ? PixelBytes(a, b) : nil
+            return (0..<a.pixelsHigh).filter { y in
                 autoreleasepool {   // #1083: colorAt's NSColors drained per row
                     stride(from: 0, to: a.pixelsWide, by: 2).contains { x in
-                        a.colorAt(x: x, y: y) != b.colorAt(x: x, y: y)
+                        bytes?.same(x, y, x, y) != true && a.colorAt(x: x, y: y) != b.colorAt(x: x, y: y)
                     }
                 }
             }
@@ -400,9 +402,12 @@ extension AgentWindowD1Tests {
                 let rows = diffRows(plain, asked)
                 XCTAssertFalse(rows.isEmpty, "the card shows (\(label) \(scale))")
                 let area = try XCTUnwrap(m.paneAreaFrame(in: size), "premise: a pane area")
+                let bytes = plain.pixelsWide == asked.pixelsWide && plain.pixelsHigh == asked.pixelsHigh ? PixelBytes(plain, asked) : nil
                 let left = (0..<asked.pixelsHigh).contains { y in
-                    autoreleasepool {
-                        stride(from: 0, to: Int((area.minX - 1) * k), by: 2).contains { x in plain.colorAt(x: x, y: y) != asked.colorAt(x: x, y: y) }
+                    autoreleasepool {   // #2246: colorAt only where the bytes differ
+                        stride(from: 0, to: Int((area.minX - 1) * k), by: 2).contains { x in
+                            bytes?.same(x, y, x, y) != true && plain.colorAt(x: x, y: y) != asked.colorAt(x: x, y: y)
+                        }
                     }
                 }
                 XCTAssertFalse(left, "the sidebar stays put (\(label) \(scale))")
@@ -1007,8 +1012,10 @@ extension AgentWindowD1Tests {
         defer { m.close() }
         m.select(.history(h.id))
         func diffRows(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, from x0: Int) -> [Int] {
-            (0..<a.pixelsHigh).filter { y in
-                autoreleasepool { stride(from: x0, to: a.pixelsWide, by: 2).contains { a.colorAt(x: $0, y: y) != b.colorAt(x: $0, y: y) } }   // #1083
+            // #2246: same bytes, same colour: colorAt only where they differ (reps of one size only)
+            let bytes = a.pixelsWide == b.pixelsWide && a.pixelsHigh == b.pixelsHigh ? PixelBytes(a, b) : nil
+            return (0..<a.pixelsHigh).filter { y in
+                autoreleasepool { stride(from: x0, to: a.pixelsWide, by: 2).contains { bytes?.same($0, y, $0, y) != true && a.colorAt(x: $0, y: y) != b.colorAt(x: $0, y: y) } }   // #1083
             }
         }
         for scale: CGFloat in [1.0, 0.85, 0.7] {
@@ -1024,9 +1031,9 @@ extension AgentWindowD1Tests {
             let un = try render(AgentHistoryButtons(store: st, record: h, act: { _ in }), size: base, dark: true, margin: 0)
             let pi = try render(AgentHistoryButtons(store: st, record: pinned(h), act: { _ in }), size: base, dark: true, margin: 0)
             func rightEdges(_ rep: NSBitmapImageRep) -> [Int] {
-                let bg = rep.colorAt(x: 0, y: rep.pixelsHigh - 1)
+                let bg = rep.colorAt(x: 0, y: rep.pixelsHigh - 1), bytes = PixelBytes(rep)   // #2246: bg's bytes skip colorAt
                 return (0..<rep.pixelsHigh).map { y in
-                    autoreleasepool { (0..<rep.pixelsWide).last { rep.colorAt(x: $0, y: y) != bg } ?? -1 }   // #1083
+                    autoreleasepool { (0..<rep.pixelsWide).last { bytes?.same($0, y, 0, rep.pixelsHigh - 1) != true && rep.colorAt(x: $0, y: y) != bg } ?? -1 }   // #1083
                 }
             }
             // Rows whose ink reaches past the centre are the Remove pill's (the pin glyphs stay left of it).
