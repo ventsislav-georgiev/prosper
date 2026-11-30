@@ -1565,7 +1565,7 @@ struct XrayBottomView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // #2204: a PR row's click opens through the panel's openURL seam, read at the click (no panel: no action)
-                .environment(\.xrayBottomOpen, panel.map { p -> @MainActor (URL) -> Void in { [weak p] u in p?.openURL(u) } })
+                .environment(\.xrayBottomOpen, panel.map { XrayBottomOpener(panel: $0) })   // #2204 QA n1: Equatable, so no list re-runs per body
             }
         }
         .frame(height: XrayBottomPane.height(bottom.fraction, in: total), alignment: .top)
@@ -1670,6 +1670,23 @@ struct XrayLoadingLine: View {
     }
 }
 
+/// #2205 (operator): a drawer pane that is still reading and has no rows: the hand trace loader (#2143, Core Animation,
+/// its own Reduce Motion rule) centred in the pane, `text` faint under it; one AX element read as `text`. sz(40): the
+/// mark, its gap and the caption (~62 pt) fit the bottom pane at its smallest (~100 pt). It leaves the tree with the
+/// branch that draws it (rows or a final line), which stops its animation (viewDidMoveToWindow).
+struct XrayLoadingPane: View {
+    var text = XrayPanelModel.reading
+    var body: some View {
+        VStack(spacing: sz(6)) {
+            ProsperTraceLoader().frame(width: sz(40), height: sz(40))
+            Text(verbatim: text).font(Neon.font(XrayText.small, weight: .medium)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 /// #2066: one line, centred, in the secondary ink: a bottom tab's empty state.
 struct XrayBottomEmpty: View {
     let text: String
@@ -1692,7 +1709,7 @@ struct XrayBottomSession: View {
         if store.listed {
             XrayBottomLists.body(tab, XrayBottomLists.session(store.sessions, target), now: Date().timeIntervalSince1970)
         } else {   // #2183: before the island's first listing nothing is known yet: Reading…, never "not known here"
-            XrayLoadingLine(text: XrayPanelModel.reading).padding(sz(10)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            XrayLoadingPane()   // #2205: the loader centred in the pane
         }
     }
 }
@@ -1733,18 +1750,31 @@ struct XrayBottomLine: Equatable, Identifiable, Sendable {
     var url: URL? = nil
 }
 
-private struct XrayBottomOpenKey: EnvironmentKey { static var defaultValue: (@MainActor (URL) -> Void)? { nil } }
+/// #2204 QA n1: the bottom lists' opener, Equatable on the panel it calls. A closure never compares equal, so the one
+/// each XrayBottomView body built re-ran every list that reads it, past its Equatable wrapper, at each divider drag tick
+/// and theme publish. The panel is read at the click (weak: the opener keeps no closed panel alive).
+struct XrayBottomOpener: Equatable {
+    weak var panel: XrayPanelModel?
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.panel === b.panel }
+    @MainActor func callAsFunction(_ u: URL) { panel?.openURL(u) }
+}
+
+private struct XrayBottomOpenKey: EnvironmentKey { static var defaultValue: XrayBottomOpener? { nil } }
 
 extension EnvironmentValues {
     /// #2204: the bottom lists' link opener (XrayBottomView sets the panel's openURL seam; nil: rows stay plain text).
-    var xrayBottomOpen: (@MainActor (URL) -> Void)? {
+    var xrayBottomOpen: XrayBottomOpener? {
         get { self[XrayBottomOpenKey.self] }
         set { self[XrayBottomOpenKey.self] = newValue }
     }
 }
 
-/// #2146: a bottom tab's rows (nil: `unknown`, []: `empty`, with the `footer` after it), then a quiet `footer`.
+/// #2146: a bottom tab's rows (nil: `unknown`, []: `empty`), then a quiet `footer`. #2207 (operator): the footer is
+/// pinned to the pane's bottom edge under a hairline, outside the scrolling rows, so it stays while they scroll; the
+/// rows or the empty line take the space above it (no footer under `unknown`, as before).
 struct XrayBottomList: View {
+    /// Tests only: called on each body evaluation (#2204 QA n1).
+    @MainActor static var bodyProbe: (() -> Void)?
     let symbol: String
     let lines: [XrayBottomLine]?
     let empty: String
@@ -1753,17 +1783,23 @@ struct XrayBottomList: View {
     @Environment(\.xrayBottomOpen) var open
 
     var body: some View {
-        if let lines, !lines.isEmpty {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines) { row($0) }
-                    if let footer { Text(verbatim: footer).foregroundStyle(XrayInk.textSecondary).frame(height: sz(XrayText.rowHeight)) }
+        let _ = Self.bodyProbe?()
+        VStack(spacing: 0) {
+            if let lines, !lines.isEmpty {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) { ForEach(lines) { row($0) } }
+                        .font(Neon.font(XrayText.row))
+                        .padding(.horizontal, sz(10)).padding(.vertical, sz(XrayText.pad))
                 }
-                .font(Neon.font(XrayText.row))
-                .padding(.horizontal, sz(10)).padding(.vertical, sz(XrayText.pad))
+            } else {
+                XrayBottomEmpty(text: lines == nil ? unknown : empty)
             }
-        } else {
-            XrayBottomEmpty(text: lines == nil ? unknown : footer.map { "\(empty) · \($0)" } ?? empty)
+            if let footer, lines != nil {
+                Rectangle().fill(XrayInk.stroke).frame(height: 1)
+                Text(verbatim: footer).font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: sz(XrayText.rowHeight), alignment: .leading)
+                    .padding(.horizontal, sz(10))
+            }
         }
     }
 
@@ -2038,7 +2074,7 @@ struct XrayPanelView: View {
         if let only {
             // kept rows draw at once, as a kept top tab does (#1976)
             if panel.has(only) { rows(only) }
-            else if !panel.loaded || panel.loading(only) { XrayLoadingLine(text: XrayPanelModel.reading).padding(sz(10)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) }   // #2182, #2183
+            else if !panel.loaded || panel.loading(only) { XrayLoadingPane() }   // #2182, #2183; #2205: the loader centred
             else { XrayBottomEmpty(text: panel.emptyLines(only).joined(separator: " \u{00B7} ")) }
         } else {
             drawer
@@ -2088,14 +2124,14 @@ struct XrayPanelView: View {
 
     @ViewBuilder var content: some View {
         if !panel.loaded {
-            XrayLoadingLine(text: XrayPanelModel.reading).padding(sz(10))   // #2183: with its spinner
+            XrayLoadingPane()   // #2183; #2205: the loader centred in the pane
         } else {
             // #2090 (#2077 hotspot 7): every kept tab's list stays built, so a switch shows one that is there; the hidden
             // ones are invisible, take no click, no focus (disabled) and are not read by VoiceOver
             ZStack(alignment: .topLeading) {
                 ForEach(panel.keptTabs, id: \.self) { t in
                     let on = t == panel.tab
-                    XrayKeptList(on: on) { if panel.has(t) { rows(t) } else { empty(t) } }.equatable()
+                    XrayKeptList(on: on) { if panel.has(t) { rows(t) } else { empty(t, on: on) } }.equatable()
                         .opacity(on ? 1 : 0).allowsHitTesting(on).disabled(!on).accessibilityHidden(!on)
                 }
             }
@@ -2103,13 +2139,20 @@ struct XrayPanelView: View {
     }
 
     /// #2182: a top tab with no rows: "Reading…" until the open's reads answered, then its "No …" or "… unavailable".
-    func empty(_ t: XrayTab) -> some View {
-        VStack(alignment: .leading, spacing: sz(4)) {
-            ForEach(panel.emptyLines(t), id: \.self) { l in
-                if l == XrayPanelModel.reading { XrayLoadingLine(text: l) } else { faint(l) }   // #2183: the spinner with it
+    /// #2205: the shown tab's Reading… is the loader centred in the pane; a hidden kept tab's stays the plain line (opacity
+    /// 0 does not stop a CA animation: never two loaders in one pane).
+    @ViewBuilder func empty(_ t: XrayTab, on: Bool) -> some View {
+        let lines = panel.emptyLines(t)
+        if on && lines == [XrayPanelModel.reading] {
+            XrayLoadingPane()
+        } else {
+            VStack(alignment: .leading, spacing: sz(4)) {
+                ForEach(lines, id: \.self) { l in
+                    if l == XrayPanelModel.reading { XrayLoadingLine(text: l) } else { faint(l) }   // #2183: the spinner with it
+                }
             }
+            .padding(sz(10)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(sz(10)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     /// #2183: a tab's rows, under "Updating…" while they are not the whole list (XrayPanelModel.updating): one check per

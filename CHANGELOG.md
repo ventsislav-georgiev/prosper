@@ -125,6 +125,11 @@ tag from the now-released section and put it on the new top draft.
 - The plan usage line on the Agent Island and in the Agents window sidebar now shows what is free
   across all your pool accounts (for example "5h 114% · week 130%"), its tooltip lists each
   account's free share, and the limits popover explains how the pooled figure is counted. (#2203)
+- The X-ray drawer's panes (the X-ray tabs, the bottom Agents, Shells, PRs, Questions and Schedules
+  tabs, and the ref card) now show the Prosper hand loading animation centred in the pane while they
+  load, with "Reading…" under it. (#2205)
+- The PRs tab in the X-ray drawer now shows the merged pull request count as a footer pinned to the
+  bottom of the tab, so it stays in view while the open pull requests scroll. (#2207)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

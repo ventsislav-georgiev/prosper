@@ -156,12 +156,16 @@ struct XrayRefPopover: View {
             }
             strip
             filterField
-            ScrollView {
-                // #1760: lazy, so opening builds the rows on screen only (120 mentions: 150 ms eager at the first build)
-                LazyVStack(alignment: .leading, spacing: sz(8)) { tabBody(q) }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if context == nil && panel.refNote == nil {
+                XrayLoadingPane()   // #2205: the body still reading: the loader centred where the rows go
+            } else {
+                ScrollView {
+                    // #1760: lazy, so opening builds the rows on screen only (120 mentions: 150 ms eager at the first build)
+                    LazyVStack(alignment: .leading, spacing: sz(8)) { tabBody(q) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .modifier(AgentPaneProbe(kind: "xrayRefScroll"))   // tests only (#1816: the visible rect)
             }
-            .modifier(AgentPaneProbe(kind: "xrayRefScroll"))   // tests only (#1816: the visible rect)
             hairline
             HStack(spacing: sz(8)) {
                 if let c = context { footerRow(c) }
@@ -265,9 +269,7 @@ struct XrayRefPopover: View {
                 if rows.isEmpty { faint(q.isEmpty ? Self.empty(.memory, ref: entry.text) : Self.noMatch) }
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in richField(r.0.kindWord ?? "memory", r.1, plain: r.0.title, q) }
             }
-        } else if panel.refNote == nil {
-            faint("Reading\u{2026}")
-        }
+        }   // #2205: no context and no note: refBody draws XrayLoadingPane instead of this list
     }
 
     static let noMatch = "Nothing matches the filter"
