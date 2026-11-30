@@ -742,7 +742,7 @@ final class AgentWindowD1Tests: XCTestCase {
             session("prosper", .working, ago: 40, alias: "prosper — agent window", agents: 2,
                     meta: DchSessionMeta(openPRs: [pr(797), pr(801), pr(802)], merged: 3), path: convo.path),
             session("prosper-ios", .blocked, ago: 200, alias: "prosper-ios release with a very long session name that truncates"),
-            session("infra", .done, ago: 900),
+            session("infra", .done, ago: 900, agent: "claude"),   // #2196: a Claude row, so its header keeps the X-ray button (the rename matrix measures it)
             session("notes", .idle, ago: 86_400 * 3),
             session("qa-797", .working, ago: 15, agents: 1),
         ], history: [record("old-spike", ago: 7200), record("cdv2", ago: 86_400 * 2)], pattern: "qa-")
