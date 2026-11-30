@@ -1,0 +1,86 @@
+{
+ "entry": "2213",
+ "filter": "TextViewerSettingsPaneTests|ExtensionSettingsTests",
+ "mutants": [
+  {
+   "name": "2213-loader-always",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": "switch miss {\n                    case nil:",
+   "new": "switch Optional<RenderMiss>.none {\n                    case nil:",
+   "expect": "killed",
+   "note": "#2213: ExtensionSettingsPane.swift:44 `switch miss {` -> `switch Optional<RenderMiss>.none {` (loader forever, the TIP bug); the row that must fail is TextViewerSettingsPaneTests/testANilRenderEndsInNothingToShowAndNoLoader (no \"Nothing to show\", loader stays), TextViewerSettingsPaneTests/testAnErroringRenderShowsTheFailureAndNoLoader, TextViewerSettingsPaneTests/testASectionWithNothingYet... (after the hold opens: no final line, loader stays)"
+  },
+  {
+   "name": "2213-nil-keeps-loader",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": "case .nothing: if ui == nil { miss = .nothing }",
+   "new": "case .nothing: break",
+   "expect": "killed",
+   "note": "#2213: ExtensionSettingsPane.swift:80 `case .nothing: if ui == nil { miss = .nothing }` -> `case .nothing: break`; the row that must fail is TextViewerSettingsPaneTests/testANilRenderEndsInNothingToShowAndNoLoader and TextViewerSettingsPaneTests/testASectionWithNothingYet... (loader after a nil answer)"
+  },
+  {
+   "name": "2213-failed-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": "case .failed(let reason): if ui == nil { miss = .failed(reason) }",
+   "new": "case .failed: break",
+   "expect": "killed",
+   "note": "#2213: ExtensionSettingsPane.swift:81 `.failed` case -> `case .failed: break`; the row that must fail is TextViewerSettingsPaneTests/testAnErroringRenderShowsTheFailureAndNoLoader (no failure line, loader stays)"
+  },
+  {
+   "name": "2213-failed-as-nothing",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": "miss = .failed(reason)",
+   "new": "miss = .nothing",
+   "expect": "killed",
+   "note": "#2213: ExtensionSettingsPane.swift:81 `miss = .failed(reason)` -> `miss = .nothing`; the row that must fail is TextViewerSettingsPaneTests/testAnErroringRenderShowsTheFailureAndNoLoader (no \"Couldn't load this section\"; a false \"Nothing to show\")"
+  },
+  {
+   "name": "2213-in-flight-final",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": "if ui == nil { miss = nil }   // asking",
+   "new": "if ui == nil { miss = .nothing }   // asking",
+   "expect": "killed",
+   "note": "#2213: ExtensionSettingsPane.swift:74 `if ui == nil { miss = nil }` -> `miss = .nothing`; the row that must fail is TextViewerSettingsPaneTests/testASectionWithNothingYet... (0 loaders and \"Nothing to show\" while the render is held in flight)"
+  },
+  {
+   "name": "2213-nil-as-failed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "case .returned(nil): return .nothing",
+   "new": "case .returned(nil): return .failed(Self.renderFailed)",
+   "expect": "killed",
+   "note": "#2213: ExtensionRegistry.swift:1041 `.returned(nil): return .nothing` -> `return .failed(Self.renderFailed)`; the row that must fail is ExtensionSettingsTests/testRenderSettingsResultTellsAPageNothingAndAFailureApart (none != .nothing), TextViewerSettingsPaneTests/testANilRenderEndsInNothingToShowAndNoLoader"
+  },
+  {
+   "name": "2213-registry-failed-as-nothing",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "case .failed: return .failed(Self.renderFailed)",
+   "new": "case .failed: return .nothing",
+   "expect": "killed",
+   "note": "#2213: ExtensionRegistry.swift:1040 `case .failed: return .failed(...)` -> `return .nothing`; the row that must fail is ExtensionSettingsTests/testRenderSettingsResultTellsAPageNothingAndAFailureApart (boom), TextViewerSettingsPaneTests/testAnErroringRenderShowsTheFailureAndNoLoader"
+  },
+  {
+   "name": "2213-lane-throw-as-nil",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "failed: \\(String(describing: error), privacy: .public)\")\n            return .failed",
+   "new": "failed: \\(String(describing: error), privacy: .public)\")\n            return .returned(nil)",
+   "expect": "killed",
+   "note": "#2213: ExtensionRegistry.swift:317 callOnLane catch `return .failed` -> `return .returned(nil)`; the row that must fail is ExtensionSettingsTests/testRenderSettingsResultTellsAPageNothingAndAFailureApart (boom reads .nothing), TextViewerSettingsPaneTests/testAnErroringRenderShowsTheFailureAndNoLoader"
+  },
+  {
+   "name": "2213-decode-as-nothing",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "guard let ui = try? SettingsUI.decode(json: json) else { return .failed(Self.renderFailed) }",
+   "new": "guard let ui = try? SettingsUI.decode(json: json) else { return .nothing }",
+   "expect": "killed",
+   "note": "#2213: ExtensionRegistry.swift:1043 decode-failure `return .failed(...)` -> `return .nothing`; the row that must fail is ExtensionSettingsTests/testRenderSettingsResultTellsAPageNothingAndAFailureApart (bad)"
+  },
+  {
+   "name": "2213-not-live-as-nothing",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "record.isLive else { return .failed(Self.renderFailed) }",
+   "new": "record.isLive else { return .nothing }",
+   "expect": "killed",
+   "note": "#2213: ExtensionRegistry.swift:1034 not-live `return .failed(...)` -> `return .nothing`; the row that must fail is ExtensionSettingsTests/testRenderSettingsResultTellsAPageNothingAndAFailureApart (gone: unknown id)"
+  }
+ ]
+}
