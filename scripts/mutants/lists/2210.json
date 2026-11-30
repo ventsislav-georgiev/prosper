@@ -1,0 +1,94 @@
+{
+ "entry": "2210",
+ "filter": "XrayQuestionsRetryTests|XrayQuestionsTabTests|XrayTabsStayTests",
+ "mutants": [
+  {
+   "name": "2210-asked-needs-rows",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "let asked = below == .questions && XrayPanels.questionsTab()",
+   "new": "let asked = below == .questions && XrayPanels.questionsTab() && questions != nil",
+   "expect": "killed",
+   "note": "#2210: XrayPoller tick: asked adds \"&& questions != nil\" (base's guard); the row that must fail is XrayQuestionsRetryTests/testTransientFailureThenSuccessShowsRows, testEmptyListKeepsPolling (no read after a failure or an empty list: [2, 7] and [30] come back [])"
+  },
+  {
+   "name": "2210-no-backoff",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "guard questionsFails > 0 else { return quiet.spacing(\"q\", base: 30) }",
+   "new": "guard questionsFails < 0 else { return quiet.spacing(\"q\", base: 30) }",
+   "expect": "killed",
+   "note": "#2210: questionsInterval: guard questionsFails < 0 (backoff never used); the row that must fail is XrayQuestionsRetryTests/testTransientFailureThenSuccessShowsRows (the first retry lands at 30 s, not [2, 7])"
+  },
+  {
+   "name": "2210-failure-wipes-rows",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "            questionsFails = min(questionsFails + 1, Self.questionsBackoff.count + 1)\n",
+   "new": "            questionsFails = min(questionsFails + 1, Self.questionsBackoff.count + 1); put(\\.questions, nil)\n",
+   "expect": "killed",
+   "note": "#2210: .failed also does put(\\.questions, nil); the row that must fail is XrayQuestionsRetryTests/testFailureAfterRowsKeepsThem (also XrayQuestionsTabTests/testNoTabWithoutRows) (rows go on a failed poll)"
+  },
+  {
+   "name": "2210-unavailable-early",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "if questionsFails > Self.questionsBackoff.count, !has(.questions)",
+   "new": "if questionsFails >= Self.questionsBackoff.count, !has(.questions)",
+   "expect": "killed",
+   "note": "#2210: \">\" -> \">=\" on the retries-ran-out test; the row that must fail is XrayQuestionsRetryTests/testTransientFailureThenSuccessShowsRows (\"Questions unavailable\" after three failures, the row expects Reading\u2026)"
+  },
+  {
+   "name": "2210-refusal-is-failure",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p.outcome = r.status == 2 ? .refused : .failed",
+   "new": "p.outcome = r.status == 2 ? .failed : .failed",
+   "expect": "killed",
+   "note": "#2210: parse: exit 2 -> .failed; the row that must fail is XrayQuestionsRetryTests/testRefusalSaysUnavailable, testOutcomes (also XrayTabsStayTests/testBottomQuestionsAndSchedulesSayEmptyOrUnavailable) (a refusal stays Reading\u2026 / No questions and retries at 2 s)"
+  },
+  {
+   "name": "2210-refusal-fast-retry",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "        case .refused:\n            questionsFails = 0\n",
+   "new": "        case .refused:\n            questionsFails = 1\n",
+   "expect": "killed",
+   "note": "#2210: .refused sets questionsFails = 1; the row that must fail is XrayQuestionsRetryTests/testRefusalSaysUnavailable (also XrayQuestionsTabTests/testAnOlderDchsRefusalHidesTheTab) (a refusal is read again every 2 s)"
+  },
+  {
+   "name": "2210-warn-none-is-answer",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "t.tasks.isEmpty && t.source == \"none\" && t.headerWarn?.isEmpty == false ? .failed : .answer",
+   "new": "t.tasks.isEmpty && t.source == \"none\" && t.headerWarn?.isEmpty == false ? .answer : .answer",
+   "expect": "killed",
+   "note": "#2210: parse: \"source\":\"none\" + warn -> .answer; the row that must fail is XrayQuestionsRetryTests/testOutcomes (dch's own failure line read as an empty answer)"
+  },
+  {
+   "name": "2210-no-header-is-refusal",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p.outcome = t.schema == nil ? .failed :",
+   "new": "p.outcome = t.schema == nil ? .refused :",
+   "expect": "killed",
+   "note": "#2210: parse: schema nil -> .refused; the row that must fail is XrayQuestionsRetryTests/testOutcomes (garbage output not retried)"
+  },
+  {
+   "name": "2210-stale-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "h.stale == true else { return (false, nil) }",
+   "new": "h.stale == false else { return (false, nil) }",
+   "expect": "killed",
+   "note": "#2210: staleHeader: h.stale == false; the row that must fail is XrayQuestionsRetryTests/testStaleAgeShowsRowsAndTheLine (no \"Updated 5m ago\")"
+  },
+  {
+   "name": "2210-negative-age",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "$0.isFinite && $0 >= 0 && $0 <= 1e9",
+   "new": "$0.isFinite && $0 <= 1e9",
+   "expect": "killed",
+   "note": "#2210: staleHeader: drops \"$0 >= 0\"; the row that must fail is XrayQuestionsRetryTests/testStaleAgeShowsRowsAndTheLine (age -5 reads \"Updated 1m ago\", not \"Updated earlier\")"
+  },
+  {
+   "name": "2210-stale-counts",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "if p.final, !p.stale, let n = p.open",
+   "new": "if p.final, let n = p.open",
+   "expect": "killed",
+   "note": "#2210: noteCounts without \"!p.stale\"; the row that must fail is XrayQuestionsRetryTests/testStaleAgeShowsRowsAndTheLine (a cached answer notes a sidebar count (noted 1, expected 0))"
+  }
+ ]
+}
