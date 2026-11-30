@@ -538,8 +538,8 @@ struct AgentNewSessionView: View {
                         Text(verbatim: model.newSessionHostLabel(nil)).tag(String?.none)
                         ForEach(hosts, id: \.self) { h in Text(verbatim: model.newSessionHostLabel(h)).tag(Optional(h)) }
                     }
+                    // #2219: the Picker's title is the one name VoiceOver reads (a second accessibilityLabel read "On, On").
                     .labelsHidden().pickerStyle(.menu).fixedSize()
-                    .accessibilityLabel("On")
                 }
             }
             field("Folder", error: errors.folder) {

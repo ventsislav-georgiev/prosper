@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import ProsperApp
 
@@ -74,6 +75,25 @@ final class AgentWindowRemoteSpawnTests: XCTestCase {
             defer { m.close() }
             XCTAssertEqual(m.newSessionHosts, ["host-a", "host-b"])
             XCTAssertEqual(m.newSessionHostLabel(nil), "This Mac")
+        }
+    }
+
+    /// #2219: the On picker (shown with a remote host listed) is read as "On" once: its own name, apart from the row's static
+    /// "On" text. Offscreen (AXTreeSupport: a never-shown window, this process's AX flags put back). Red when the control
+    /// carries its name twice (the Picker title and an accessibilityLabel: "On, On", QA v969 n1), or no "On" control at all.
+    @MainActor
+    func testHostPickerReadsOnOnce() throws {
+        try withPrefs {
+            let (m, _, _) = model()
+            defer { m.close() }
+            XCTAssertEqual(m.newSessionHosts, ["host-a", "host-b"], "the picker is shown")
+            let form = try XCTUnwrap(m.newSession)
+            let tree = AXTreeSupport.tree(AgentNewSessionView(model: m, form: form), CGSize(width: 560, height: 520)) { t in
+                t.contains { $0.reads("On") && $0.role != "AXStaticText" }
+            }
+            let control = tree.filter { !$0.ignored && $0.role != "AXStaticText" }.flatMap(\.names).filter { $0 == "On" }
+            XCTAssertEqual(control, ["On"], "the On control is read once, apart from the row's text: \(tree.map { "\($0.role) \($0.names)" })")
+            print("AX2219 On: \(tree.filter { !$0.ignored && $0.names.contains("On") }.map { "\($0.role) \($0.names)" })")
         }
     }
 

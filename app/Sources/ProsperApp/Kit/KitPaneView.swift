@@ -321,7 +321,8 @@ struct KitPaneView: View {
     @ViewBuilder
     private func toggle(_ plan: [KitPaneControl], _ id: String, isOn: Binding<Bool>) -> some View {
         if let c = plan.first(where: { $0.id == id }) {
-            Toggle(c.title, isOn: isOn).toggleStyle(.switch).labelsHidden().disabled(!c.enabled).accessibilityLabel(c.label)
+            // #2219: the hidden title is the VoiceOver label, its one name (a title plus an accessibilityLabel read both).
+            Toggle(c.label, isOn: isOn).toggleStyle(.switch).labelsHidden().disabled(!c.enabled)
         }
     }
 

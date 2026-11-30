@@ -132,6 +132,25 @@ final class KitPaneViewTests: XCTestCase {
         XCTAssertTrue(boxes.allSatisfy { !$0.label.isEmpty && $0.label.contains($0.id.dropFirst("install:".count)) })
     }
 
+    /// #2219: each piece and tool switch is read by one name, its label ("Piece rules on", "Tool calm-note of piece tools on"),
+    /// once; the bare id is the row's drawn text, not a second name on the switch. Offscreen (AXTreeSupport). Red when the
+    /// switch carries a title and an accessibilityLabel both (labels hidden: VoiceOver read the two).
+    func testEachSwitchIsReadOnceByItsLabel() async throws {
+        let e = try kitPaneEnv()
+        let (m, _) = try await applied(e)
+        let switches = KitPaneView.controls(m).filter { $0.kind == .toggle }
+        XCTAssertTrue(switches.contains { $0.id == "tool:tools/calm-note" } && switches.contains { $0.id == "piece:rules" }, "\(switches.map(\.id))")
+        let tree = AXTreeSupport.tree(KitPaneView(model: m, opener: Opened().opener), CGSize(width: room(1), height: 1600)) { t in
+            switches.allSatisfy { c in t.contains { $0.reads(c.label) } }
+        }
+        let controls = tree.filter { !$0.ignored && $0.role != "AXStaticText" }
+        for c in switches {
+            XCTAssertEqual(controls.filter { $0.names.contains(c.label) }.map(\.names), [[c.label]],
+                           "\(c.id) is read once by its label: \(tree.filter { $0.names.contains(c.label) || $0.names.contains(c.title) }.map { "\($0.role) \($0.names)" })")
+        }
+        if let c = switches.first { print("AX2219 \(c.id): \(tree.filter { $0.names.contains(c.label) || $0.names.contains(c.title) }.map { "\($0.role) \($0.names)" })") }
+    }
+
     /// Untrusted (spec 4.9): no Apply, Repair, Update or Rollback anywhere in the controls, the row menus included;
     /// Remove stays; the pane says to trust it in Extensions. A never-applied untrusted kit offers no Apply either.
     func testUntrustedKitOffersNoApply() async throws {

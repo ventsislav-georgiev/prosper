@@ -412,6 +412,25 @@ final class AgentPoolUsageStatsTests: XCTestCase {
         }
     }
 
+    /// #2219: the Range and Group by pickers (segmented, labels hidden) are each read once, by their own title. Offscreen like the
+    /// row above. Red when a picker carries its name twice (its title and an accessibilityLabel, #2198's "Agent, Agent") or none.
+    func testRangeAndGroupByAreEachReadOnce() async throws {
+        let (m, _) = try fortnight()
+        await m.select(.fortnight)?.value
+        let words = ["Range", "Group by"]
+        let restore = AXTreeSupport.axOn()
+        defer { restore() }
+        let (win, host) = AXTreeSupport.hosted(AgentPoolUsageStatsSection(model: m).content.frame(width: 600), CGSize(width: 600, height: 2400))
+        defer { win.close() }
+        let tree = AXTreeSupport.poll(host) { t in words.allSatisfy { w in t.contains { $0.reads(w) && $0.role != "AXStaticText" } } }
+        XCTAssertFalse(win.isVisible, "never shown")
+        let names = tree.filter { !$0.ignored && $0.role != "AXStaticText" }.flatMap(\.names)
+        for w in words {
+            XCTAssertEqual(names.filter { $0 == w }, [w], "\(w) is read once: \(tree.filter { $0.names.contains(w) }.map { "\($0.role) \($0.names)" })")
+            print("AX2219 \(w): \(tree.filter { !$0.ignored && $0.names.contains(w) }.map { "\($0.role) \($0.names)" })")
+        }
+    }
+
     // #1896: chart legends wrap inside the card; Swift Charts' own legends are hidden.
     private func longNames(_ n: Int) -> [String] { (0..<n).map { "Example Limited \($0) \u{B7} " + ($0 % 2 == 0 ? "5 h" : "7 d") } }
 
