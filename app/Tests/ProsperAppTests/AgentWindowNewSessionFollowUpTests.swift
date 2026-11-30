@@ -418,7 +418,8 @@ extension AgentWindowD1Tests {
     // MARK: INFO-6, INFO-7
 
     /// QA #747 INFO-6, QA #826: VoiceOver reads the form's fields by name, not by placeholder (their label), and the
-    /// recents menu by its title. Read off the real accessibility tree: SwiftUI builds it in a never-shown window once
+    /// recents menu by its title, and (#2198) the Agent row once as "Agent" with its segments by name; the #1997
+    /// chevron Agent menu is gone. Read off the real accessibility tree: SwiftUI builds it in a never-shown window once
     /// this process (only) is asked to, as an AX client's attribute write would; both attributes are put back after.
     /// Named to run first in AgentWindowD1Tests.
     @MainActor
@@ -433,14 +434,18 @@ extension AgentWindowD1Tests {
             defer { win.close() }
             m.openNewSessionNamed()
             XCTAssertFalse(m.newSessionRecents.isEmpty, "the menu is enabled")
-            // The tree fills in on the run loop: poll for the form's three fields and its recents menu (the sidebar's own menu button is no signal), with a deadline.
+            // The tree fills in on the run loop: poll for the form's three fields, its recents menu (the sidebar's own menu button is no signal) and the Agent row, with a deadline.
             let tree = AXTreeSupport.poll(host) { t in
                 t.filter { $0.role == "AXTextField" }.count >= 3 && t.contains { $0.role == "AXMenuButton" && $0.title == "Recent folders" }
+                    && t.filter { $0.role == "AXRadioButton" }.count >= 3
             }
             print("#887 a11y tree:\n" + tree.map { "  \($0.role) label=\($0.label) title=\($0.title)" }.joined(separator: "\n"))
             XCTAssertEqual(tree.filter { $0.role == "AXTextField" }.map(\.label), ["Folder", "Name", "Command"])
-            XCTAssertEqual(tree.filter { $0.role == "AXMenuButton" }.map(\.title), ["Session list actions", "Recent folders", "Agent"],
-                           "#1997: the Command field's Agent menu")
+            XCTAssertEqual(tree.filter { $0.role == "AXMenuButton" }.map(\.title), ["Session list actions", "Recent folders"],
+                           "#2198: no chevron Agent menu beside Command")
+            // #2198: the segmented control reads "Agent" once (its row's label Text reads it too, as Folder's and Name's do).
+            XCTAssertEqual(tree.filter { $0.role == "AXRadioGroup" }.map(\.names), [["Agent"]], "#2198: the Agent row, named once")
+            XCTAssertEqual(tree.filter { $0.role == "AXRadioButton" }.map(\.names), [["Claude"], ["Codex"], ["Shell"]], "#2198: its segments")
             // #1429: the chevron's own symbol text ("go down") is not read after the title.
             let recents = tree.filter { $0.role == "AXMenuButton" && $0.title == "Recent folders" }
             XCTAssertEqual(recents.count, 1)
