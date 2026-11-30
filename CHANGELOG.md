@@ -169,6 +169,10 @@ tag from the now-released section and put it on the new top draft.
 - The X-ray drawer's PRs tab now shows each open pull request's status on its row (CI passing,
   failing or pending, approved, changes requested, review required, unresolved threads, merge
   conflict, draft, auto-merge on), and a right-click copies its repo#N. (#2051)
+- The X-ray drawer no longer says things twice: the Tasks list's title reads "Ledger  prosper"
+  instead of "Tasks · prosper ledger", a list with a single group drops the header that only
+  repeated the tab's count, and while you filter a quiet footer says how many rows match ("12 of
+  180"). (#2227)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

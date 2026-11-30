@@ -950,14 +950,23 @@ final class XrayPanelModel: ObservableObject {
     /// id went undrawn, and the operator saw an empty gap under "Pending" (op-1121-36).
     /// #1972: the ids are stable across polls ("h:" the group's title, "t:" the task's id; a repeat made unique), so a
     /// new task above keeps the reader's row (XrayAnchoredScroll).
-    var taskLines: [XrayTaskLine] { Self.lines(shownGroups, row: "t:") }
+    /// #2227 (operator): a lone group whose count is the tab's says nothing the tab does not (Self.headed).
+    var taskLines: [XrayTaskLine] { Self.lines(shownGroups, row: "t:", tabCount: count(.tasks)) }
 
     /// #1974: the Questions list as drawn: "h:" a group's header, "q:" a question's id (unique), as taskLines.
     var questionLines: [XrayTaskLine] { Self.lines(shownQuestionGroups, row: "q:") }
 
-    private static func lines(_ groups: [XrayTasks.Group], row: String) -> [XrayTaskLine] {
+    /// #2227 (operator, "repetition ... just removed as it is in the tab"): a list's group headers are drawn unless the
+    /// list has exactly one group and its count is the tab's count; with several groups each keeps its own count.
+    static func headed(_ counts: [Int], tabCount: Int?) -> Bool {
+        !(counts.count == 1 && counts.first == tabCount)
+    }
+
+    /// `tabCount`: the tab's count for Self.headed; nil keeps every header (Questions, unchanged by #2227).
+    private static func lines(_ groups: [XrayTasks.Group], row: String, tabCount: Int? = nil) -> [XrayTaskLine] {
+        let headed = Self.headed(groups.map(\.tasks.count), tabCount: tabCount)
         let lines = groups.flatMap { g in
-            [XrayTaskLine(id: "h:" + g.title, header: "\(g.title) \(g.tasks.count)", task: nil)]
+            (headed ? [XrayTaskLine(id: "h:" + g.title, header: "\(g.title) \(g.tasks.count)", task: nil)] : [])
                 + g.tasks.map { t in XrayTaskLine(id: row + t.id, header: nil, task: t) }
         }
         return zip(XrayScrollAnchor.unique(lines.map(\.id)), lines).map { XrayTaskLine(id: $0, header: $1.header, task: $1.task) }
@@ -976,9 +985,12 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// #1972: the Memory list as drawn, one stable id per line: "h:" a group's header, "m:" a memory's id.
+    /// #2227: no header over a lone group that holds the whole tab (Self.headed).
     var memoryLines: [(id: String, header: String?, item: XrayMemory.Item?)] {
-        let lines = shownMemory.flatMap { g in
-            [(id: "h:" + g.title, header: Optional("\(g.title) \(g.items.count)"), item: XrayMemory.Item?.none)]
+        let groups = shownMemory
+        let headed = Self.headed(groups.map(\.items.count), tabCount: count(.memory))
+        let lines = groups.flatMap { g in
+            (headed ? [(id: "h:" + g.title, header: Optional("\(g.title) \(g.items.count)"), item: XrayMemory.Item?.none)] : [])
                 + g.items.map { (id: "m:" + $0.id, header: String?.none, item: Optional($0)) }
         }
         return zip(XrayScrollAnchor.unique(lines.map(\.id)), lines).map { (id: $0, header: $1.header, item: $1.item) }
@@ -1037,10 +1049,23 @@ final class XrayPanelModel: ObservableObject {
         return w
     }
 
-    /// "Tasks \u{00B7} <title>" for a command list; nil otherwise.
-    var listTitle: String? {
-        guard tasks?.source == "command", let t = tasks?.sessionTitle, !t.isEmpty else { return nil }
-        return "Tasks \u{00B7} \(t)"
+    /// A command list's title (#2227: no "Tasks \u{00B7}", the tab says it); nil otherwise.
+    var listTitle: XrayListTitle? {
+        guard tasks?.source == "command", let t = tasks?.sessionTitle else { return nil }
+        return XrayListTitle(t)
+    }
+
+    /// #2227 (operator): while a filter is typed, the quiet "<shown> of <total>" line under a list; none otherwise.
+    func filterNote(shown: Int, total: Int) -> [String] {
+        filter.trimmingCharacters(in: .whitespaces).isEmpty ? [] : ["\(shown) of \(total)"]
+    }
+    /// The Tasks list's: the task lines drawn (`lines`: taskLines, read once by the view) of every task listed.
+    func taskFilterNote(_ lines: [XrayTaskLine]) -> [String] {
+        filterNote(shown: lines.reduce(0) { $0 + ($1.task == nil ? 0 : 1) }, total: (tasks?.groups ?? []).reduce(0) { $0 + $1.tasks.count })
+    }
+    /// The Memory list's: the memory lines drawn (`lines`: memoryLines) of the tab's count (every row).
+    func memoryFilterNote(_ lines: [(id: String, header: String?, item: XrayMemory.Item?)]) -> [String] {
+        filterNote(shown: lines.reduce(0) { $0 + ($1.item == nil ? 0 : 1) }, total: count(.memory))
     }
 
     /// #1566 (design 3.9, 5.5): the header's second line: dch's corpus label, then a shell's "counts in the last N
@@ -2748,12 +2773,14 @@ struct XrayPanelView: View {
     }
 
     var tasksTab: some View {   // #1945, #1948: memoised on the model; one filter pass
-        taskList(panel.taskLines, cols: panel.taskCols, filterLabel: "Filter tasks", title: panel.listTitle, footer: panel.footer)
+        let lines = panel.taskLines   // #2227: the shown count from the lines drawn, no second filter pass
+        return taskList(lines, cols: panel.taskCols, filterLabel: "Filter tasks", title: panel.listTitle,
+                        footer: panel.taskFilterNote(lines) + panel.footer)
     }
 
     /// The Tasks list; #1974: the Questions tab's too (its own lines, widths and filter label).
     /// #2024: the Questions list adds the Answer slot on every row (the button on Open rows) and the editor under the rows.
-    func taskList(_ lines: [XrayTaskLine], cols: XrayTaskCols, filterLabel: String, title: String?, footer: [String],
+    func taskList(_ lines: [XrayTaskLine], cols: XrayTaskCols, filterLabel: String, title: XrayListTitle?, footer: [String],
                   questions: Bool = false) -> some View {
         let answers = questions && panel.answerShown, tab: XrayTab = questions ? .questions : .tasks
         return VStack(alignment: .leading, spacing: sz(4)) {
@@ -2762,7 +2789,7 @@ struct XrayPanelView: View {
                 .font(Neon.font(XrayText.row))
                 .focused($filterFocus, equals: tab)
                 .accessibilityLabel(filterLabel)
-            if let t = title { Text(verbatim: t).font(Neon.font(XrayText.row, weight: .semibold)).lineLimit(1) }
+            if let t = title { listTitle(t) }   // #2227
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines) { l in
@@ -2927,14 +2954,57 @@ struct XrayPanelView: View {
                 .scrollTargetLayout()
             }
             .modifier(XrayAnchoredScroll(panel: panel, tab: .memory, shown: .init(gen: panel.listGen, ids: lines.map(\.id))))   // #1972, #1979
-            ForEach(panel.goneFooter, id: \.self) { faint($0) }
+            // #2227: "<shown> of <total>" while a filter is typed (the tab and a lone group say no count)
+            ForEach(panel.memoryFilterNote(lines) + panel.goneFooter, id: \.self) { faint($0) }
         }
         .padding(sz(10))
+    }
+
+    /// #2227 (operator): "Ledger  prosper": a small secondary "Ledger", then the name in the primary colour, medium;
+    /// any other title as-is in the faint caption style. VoiceOver reads one element ("Ledger, prosper").
+    @ViewBuilder func listTitle(_ t: XrayListTitle) -> some View {
+        Group {
+            if let label = t.label {
+                HStack(spacing: sz(6)) {
+                    faint(label)
+                    Text(verbatim: t.name).font(Neon.font(XrayText.row, weight: .medium)).foregroundStyle(XrayInk.textPrimary).lineLimit(1)
+                }
+            } else {
+                faint(t.name)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(t.spoken)
     }
 
     func faint(_ s: String) -> some View {
         Text(verbatim: s).font(Neon.font(XrayText.small, weight: .medium)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
     }
+}
+
+/// #2227 (operator, "more like ledger: prosper"): the Tasks list's command title. "<name> ledger" (the tasks command's
+/// own title, already OutsideText-cleaned) splits into the "Ledger" label and the name; any other title is the name alone.
+struct XrayListTitle: Equatable {
+    let label: String?
+    let name: String
+
+    /// nil for an empty or blank title (nothing to draw).
+    init?(_ title: String) {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return nil }
+        let suffix = " ledger"
+        // t starts with a non-blank, so " ledger" at its end leaves a non-empty name ("ledger" alone does not match)
+        if t.lowercased().hasSuffix(suffix) {
+            label = "Ledger"
+            name = String(t.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+        } else {
+            label = nil
+            name = t
+        }
+    }
+
+    /// VoiceOver: "Ledger, prosper"; the title itself otherwise.
+    var spoken: String { label.map { "\($0), \(name)" } ?? name }
 }
 
 /// #2090: a kept tab's list. Re-evaluated while it shows and when it shows or hides; a hidden one stays as drawn (a
