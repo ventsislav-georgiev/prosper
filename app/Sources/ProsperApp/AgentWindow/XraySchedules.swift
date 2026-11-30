@@ -22,7 +22,7 @@ struct XraySchedules: Equatable {
         var next: Date?
         var expires: Date?
         var fires: Int
-        /// dch 1.235.0: the prompt was cut at 8 KiB (`"cut":true`); the card ends it "\n…".
+        /// dch 1.235.0: the prompt was cut at 8 KiB (`"cut":true`); the card ends it "\n…" unless the 400-character cap already ended it "…".
         var cut = false
         /// dch 1.235.0: seconds Claude Code's delay puts `next` after the plain cron time (`human`); nil from an older dch.
         var jitter: Int? = nil
@@ -289,7 +289,7 @@ struct XrayScheduleCard: View {
     static func fields(_ s: XraySchedules.Schedule, now: Date) -> [(label: String, value: String)] {
         let r = XrayScheduleRow(s, now: now)
         let pairs: [(String, String?)] = [
-            ("Prompt", s.prompt.map { XraySchedules.promptText($0) + (s.cut ? "\n…" : "") }), ("Kind", r.kind), ("Status", r.status),
+            ("Prompt", s.prompt.map { p in let t = XraySchedules.promptText(p); return t + (s.cut && !t.hasSuffix("…") ? "\n…" : "") }), ("Kind", r.kind), ("Status", r.status),
             ("Schedule", s.human ?? s.cron), ("Recurring", s.recurring ? "yes" : "no"), ("Durable", s.durable ? "yes" : "no"),
             ("Next", when(s.next, countdown: r.countdown).map { $0 + later(s.jitter) }), ("Expires", when(s.expires)), ("Fires", String(s.fires)),
         ]

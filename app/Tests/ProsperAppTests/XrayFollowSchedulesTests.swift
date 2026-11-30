@@ -435,6 +435,14 @@ final class XrayFollowSchedulesTests: XCTestCase {
         XCTAssertEqual(XrayScheduleRow(s, now: Self.base).prompt, "a")
     }
 
+    func testLongCutPromptHasOneMarker() throws {
+        let s = try XCTUnwrap(parsed(#","cut":true"#, prompt: String(repeating: "x", count: 500)))
+        let v = try XCTUnwrap(XrayScheduleCard.fields(s, now: Self.base).first?.value)
+        XCTAssertTrue(v.hasSuffix("…"))
+        XCTAssertFalse(v.contains("…\n…"))
+        XCTAssertEqual(v.count, 400)
+    }
+
     func testJitterWording() throws {
         func next(_ j: String) throws -> String {
             let s = try XCTUnwrap(parsed(#","jitter_s":"# + j, prompt: "p"))
