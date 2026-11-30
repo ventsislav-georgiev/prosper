@@ -1,0 +1,206 @@
+{
+ "entry": "2223",
+ "filter": "XrayAutoMergeTests",
+ "mutants": [
+  {
+   "name": "2223-method-merge-first",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "squash ? .squash : merge ? .merge : rebase ? .rebase : nil",
+   "new": "merge ? .merge : squash ? .squash : rebase ? .rebase : nil",
+   "expect": "killed",
+   "note": "GitHubCLI.method: merge before squash: testMethodChoiceAndStrictLookup (all allowed gives .merge)"
+  },
+  {
+   "name": "2223-repo-any-number",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "guard let n = o[k] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }",
+   "new": "guard let n = o[k] as? NSNumber else { return nil }",
+   "expect": "killed",
+   "note": "lookup flag(): drop the CFBoolean check: testMethodChoiceAndStrictLookup (\"autoMergeAllowed\":1 parses)"
+  },
+  {
+   "name": "2223-path-intel-first",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "static let candidates = [\"/opt/homebrew/bin/gh\", \"/usr/local/bin/gh\"]",
+   "new": "static let candidates = [\"/usr/local/bin/gh\", \"/opt/homebrew/bin/gh\"]",
+   "expect": "killed",
+   "note": "candidates order swapped: testGhPathPick (all executable picks /usr/local/bin/gh)"
+  },
+  {
+   "name": "2223-exec-no-regular",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "stat(path, &st) == 0 && st.st_mode & S_IFMT == S_IFREG && access(path, X_OK) == 0",
+   "new": "stat(path, &st) == 0 && access(path, X_OK) == 0",
+   "expect": "killed",
+   "note": "isExecutableFile: drop the S_IFREG check: testGhPathPick (a 0755 directory reads executable)"
+  },
+  {
+   "name": "2223-failure-ignores-status",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "        guard o.status != 0 else { return nil }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "failure(): drop \"guard o.status != 0\": testResultMapping (exit 0 with stderr \"warning\" reads as a failure)"
+  },
+  {
+   "name": "2223-item-no-gh-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if gh == .missing { return .installGh }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "item(): drop the gh == .missing branch: testMenuItemAndItsDisabledReasons (.turn(true) not .installGh)"
+  },
+  {
+   "name": "2223-item-repo-off-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if !on, let repo = GitHubCLI.target(url)?.repo, repoOff.contains(repo) { return .repoOff }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "item(): drop the repoOff branch (anchor now target(url)?.repo): testMenuItemAndItsDisabledReasons (.turn(true) not .repoOff)"
+  },
+  {
+   "name": "2223-repo-off-allows-merge",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard let m = repos[t.repo], m.autoMergeAllowed else",
+   "new": "guard let m = repos[t.repo] else",
+   "expect": "killed",
+   "note": "turn(): drop \"m.autoMergeAllowed\" from the guard after the lookup: testMenuItemAndItsDisabledReasons (an enable follows: argv [lookup, enable] not [lookup])"
+  },
+  {
+   "name": "2223-failure-sets-override",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let failure { line = failure } else { override = on }",
+   "new": "line = failure; override = on",
+   "expect": "killed",
+   "note": "XrayAutoMergeRow.finish sets override on failure too: testFailureAndNoAnswerShowUnderTheRow (shown true after a failure)"
+  },
+  {
+   "name": "2223-override-never-drops",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard override == meta else { return false }\n",
+   "new": "        guard false else { return false }\n",
+   "expect": "killed",
+   "note": "XrayAutoMergeRow.seen never drops: testOverrideDropsWhenMetaAgreesAndOneRunAtATime (seen(meta:true) false)"
+  },
+  {
+   "name": "2223-two-runs",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if pending != nil { return false }   // one run at a time\n        (pending, line) = (on, nil)\n",
+   "new": "        (pending, line) = (on, nil)\n",
+   "expect": "killed",
+   "note": "XrayAutoMergeRow.begin: drop the pending check (anchor reworded, see report): testOverrideDropsWhenMetaAgreesAndOneRunAtATime (second begin true)"
+  },
+  {
+   "name": "2223-no-id-cache",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if ids[k] == nil {\n",
+   "new": "        if true {\n",
+   "expect": "killed",
+   "note": "turn(): \"if ids[k] == nil\" -> \"if true\": testToggleRunsGhAndFlipsTheBadge (the turn-off re-runs the lookup: 6 argv not 5 after the second PR; runs 8 not 6)"
+  },
+  {
+   "name": "2223-off-runs-enable",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard on else { return await call(path, GitHubCLI.disableArgs(id: id),",
+   "new": "guard on else { return await call(path, GitHubCLI.enableArgs(id: id, method: .squash),",
+   "expect": "killed",
+   "note": "turn(): turn-off sends enableArgs(.squash) instead of disableArgs: testTurnOffLooksUpTheIdThenDisables (argv [lookup, enable] not [lookup, disable])"
+  },
+  {
+   "name": "2223-number-as-string",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "\"-F\", \"number=\\(t.number)\"",
+   "new": "\"-f\", \"number=\\(t.number)\"",
+   "expect": "killed",
+   "note": "lookupArgs: \"-F\" number -> \"-f\": testGraphQLArgsForLookupOnAndOff (argv differs; the -F pair check)"
+  },
+  {
+   "name": "2223-method-lowercase",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "case squash = \"SQUASH\", merge = \"MERGE\", rebase = \"REBASE\"",
+   "new": "case squash, merge, rebase",
+   "expect": "killed",
+   "note": "Method raw values squash/merge/rebase instead of SQUASH/MERGE/REBASE: testGraphQLArgsForLookupOnAndOff (method=squash)"
+  },
+  {
+   "name": "2223-enable-via-pr-merge",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "[\"api\", \"graphql\", \"-f\", \"query=\\(enableMutation)\"",
+   "new": "[\"pr\", \"merge\", \"-f\", \"query=\\(enableMutation)\"",
+   "expect": "killed",
+   "note": "enableArgs starts [\"pr\", \"merge\", ...]: testNoArgvIsPrMerge ((\"pr\",\"merge\") found) and testGraphQLArgsForLookupOnAndOff"
+  },
+  {
+   "name": "2223-number-any-text",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "guard !n.isEmpty, n.utf8.allSatisfy({ $0 >= UInt8(ascii: \"0\") && $0 <= UInt8(ascii: \"9\") }), Int32(n) != nil",
+   "new": "guard !n.isEmpty, Int32(n) != nil",
+   "expect": "killed",
+   "note": "target(): drop the ASCII digit check: testBadNumberRunsNothing (\"+12\" and \"-1\" give a target)"
+  },
+  {
+   "name": "2223-number-no-bound",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "$0 <= UInt8(ascii: \"9\") }), Int32(n) != nil",
+   "new": "$0 <= UInt8(ascii: \"9\") })",
+   "expect": "killed",
+   "note": "target(): drop Int32(n) != nil: testBadNumberRunsNothing (\"2147483648\" gives a target; two runs start)"
+  },
+  {
+   "name": "2223-id-may-be-empty",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "as? String, !id.isEmpty else { return nil }",
+   "new": "as? String else { return nil }",
+   "expect": "killed",
+   "note": "lookup(): drop !id.isEmpty: testMethodChoiceAndStrictLookup (lookup(id: \"\") parses)"
+  },
+  {
+   "name": "2223-errors-ignored",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "        if let m = errorMessage(o.out) { return line(m) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "failure(): drop the stdout errors check: testGraphQLErrorsArrayMessage (stderr \"gh: Resource not accessible (HTTP 403)\" shown instead)"
+  },
+  {
+   "name": "2223-errors-only-on-failure",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "        if let m = errorMessage(o.out) { return line(m) }\n        guard o.status != 0 else { return nil }\n",
+   "new": "        guard o.status != 0 else { return nil }\n        if let m = errorMessage(o.out) { return line(m) }\n",
+   "expect": "killed",
+   "note": "failure(): status check before the errors check: testGraphQLErrorsArrayMessage (errors at exit 0 read as done)"
+  },
+  {
+   "name": "2223-no-clean-mapping",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "said.range(of: \"clean status\", options: .caseInsensitive) != nil ? readyNow : OutsideText.shown(said, max: 80)",
+   "new": "OutsideText.shown(said, max: 80)",
+   "expect": "killed",
+   "note": "line(): no \"clean status\" mapping: testCleanStatusReadsReadyToMergeNow (GitHub's own words shown)"
+  },
+  {
+   "name": "2223-clean-case-sensitive",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "options: .caseInsensitive) != nil ? readyNow",
+   "new": "options: []) != nil ? readyNow",
+   "expect": "killed",
+   "note": "line(): options [] instead of .caseInsensitive: testCleanStatusReadsReadyToMergeNow (\"CLEAN STATUS\" on stderr not mapped)"
+  },
+  {
+   "name": "2223-known-off-still-reads",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if on, repos[t.repo]?.autoMergeAllowed == false { return XrayAutoMergeItem.repoOffText }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "turn(): drop the known-off early return: testMenuItemAndItsDisabledReasons (the sibling PR runs a lookup: 2 argv not 1)"
+  },
+  {
+   "name": "2223-enable-no-method-pick",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "GitHubCLI.enableArgs(id: id, method: method)",
+   "new": "GitHubCLI.enableArgs(id: id, method: .squash)",
+   "expect": "killed",
+   "note": "turn(): enable always .squash: testToggleRunsGhAndFlipsTheBadge (method=SQUASH not REBASE)"
+  }
+ ]
+}

@@ -69,7 +69,7 @@
   {
    "name": "2204-no-a11y-label",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                .accessibilityLabel(l.openLabel)   // #2051: the badges in words\n",
+   "old": "                        .accessibilityLabel(shown.openLabel)   // #2051: the badges in words\n",
    "new": "",
    "expect": "killed",
    "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (no element reads \"Open repo#12 in the browser\" (XCTUnwrap fails))"
@@ -85,8 +85,8 @@
   {
    "name": "2204-open-without-panel",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        if let url = l.url, let open {\n",
-   "new": "        if let url = l.url, let open = open ?? { _ in } {\n",
+   "old": "                if let open {\n",
+   "new": "                if let open = open ?? { _ in } {\n",
    "expect": "killed",
    "note": "#2204: the row that must fail is XrayBottomPaneTests/testPRRowWithoutAnOpenerIsPlainText (with no panel the row becomes a button \"Open repo#12 \u2026\")"
   },
