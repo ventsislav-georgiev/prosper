@@ -34,10 +34,10 @@
   {
    "name": "skip_tasks",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "case .tasks, .questions: let t = XrayTasks.parse(r.out); (p.tasks, p.final) = (tasksTab(t), t.final)",
-   "new": "case .tasks, .questions: break",
+   "old": "let t = XrayTasks.parse(r.out); (p.tasks, p.final) = (tasksTab(t), t.final)",
+   "new": "let t = XrayTasks.parse(Data())",
    "expect": "killed",
-   "note": " (re-anchored past #2183)"
+   "note": " (re-anchored past #2183) (re-anchored past #2199)"
   }
  ]
 }

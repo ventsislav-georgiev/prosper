@@ -77,18 +77,18 @@
   {
    "name": "q-list-drop",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "groupManual: row.groupManual, questions: edit ? nil : row.questions,",
+   "old": "groupManual: row.groupManual, questions: edit ? nil : counts[row.name]?.questions,",
    "new": "groupManual: row.groupManual,",
    "expect": "killed",
-   "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: api reads nil"
+   "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: api reads nil (re-anchored past #2199)"
   },
   {
    "name": "q-list-edit-keeps",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "questions: edit ? nil : row.questions,",
-   "new": "questions: row.questions,",
+   "old": "questions: edit ? nil : counts[row.name]?.questions,",
+   "new": "questions: counts[row.name]?.questions,",
    "expect": "killed",
-   "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: editor session gets 4"
+   "note": "SessionQuestionsCountTests/testIslandListCarriesTheCountAndAnEditSessionGetsNone: editor session gets 4 (re-anchored past #2199)"
   },
   {
    "name": "q-answering-drop",
