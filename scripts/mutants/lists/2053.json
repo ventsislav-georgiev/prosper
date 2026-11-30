@@ -1,0 +1,142 @@
+{
+ "entry": "2053",
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "2053-argv-json",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "args = [\"--view-agent\", key.name, id ?? \"main\", \"--json\"]",
+   "new": "args = [\"--view-agent\", key.name, id ?? \"main\"]",
+   "expect": "killed",
+   "note": "#2053: args without \"--json\"; the row that must fail: testViewAgentRunsExactlyTheDocumentedArgvThroughTheSeam (args line)"
+  },
+  {
+   "name": "2053-short-bound",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "nonisolated static let viewAgentTimeout: TimeInterval = 15",
+   "new": "nonisolated static let viewAgentTimeout: TimeInterval = DchCommand.islandTimeout",
+   "expect": "killed",
+   "note": "#2053: viewAgentTimeout = DchCommand.islandTimeout; the row that must fail: testTheSwitchBoundCoversDchsDialogDrive (== 15); also the argv row's timeouts line"
+  },
+  {
+   "name": "2053-guard-name-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard !key.name.isEmpty, !key.name.hasPrefix(\"-\") else { return .refused(\"not a session",
+   "new": "guard !key.name.hasPrefix(\"-\") else { return .refused(\"not a session",
+   "expect": "killed",
+   "note": "#2053: name guard loses !key.name.isEmpty; the row that must fail: testGuardsNeverRunDch (\"empty name\": the recorder answers switched)"
+  },
+  {
+   "name": "2053-guard-name-flag",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard !key.name.isEmpty, !key.name.hasPrefix(\"-\") else { return .refused(\"not a session",
+   "new": "guard !key.name.isEmpty else { return .refused(\"not a session",
+   "expect": "killed",
+   "note": "#2053: name guard loses !key.name.hasPrefix(\"-\"); the row that must fail: testGuardsNeverRunDch (\"flag-like name\")"
+  },
+  {
+   "name": "2053-guard-id-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard !id.isEmpty, !id.hasPrefix(\"-\"), id != \"main\" else",
+   "new": "guard !id.hasPrefix(\"-\"), id != \"main\" else",
+   "expect": "killed",
+   "note": "#2053: id guard loses !id.isEmpty; the row that must fail: testGuardsNeverRunDch (\"empty id\")"
+  },
+  {
+   "name": "2053-guard-id-flag",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard !id.isEmpty, !id.hasPrefix(\"-\"), id != \"main\" else",
+   "new": "guard !id.isEmpty, id != \"main\" else",
+   "expect": "killed",
+   "note": "#2053: id guard loses !id.hasPrefix(\"-\"); the row that must fail: testGuardsNeverRunDch (\"flag-like id\")"
+  },
+  {
+   "name": "2053-guard-id-main",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard !id.isEmpty, !id.hasPrefix(\"-\"), id != \"main\" else",
+   "new": "guard !id.isEmpty, !id.hasPrefix(\"-\") else",
+   "expect": "killed",
+   "note": "#2053: id guard loses id != \"main\"; the row that must fail: testGuardsNeverRunDch (\"an id that reads as main\")"
+  },
+  {
+   "name": "2053-busy-as-refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "case \"refused\" where reason == \"busy\": return .busy",
+   "new": "// busy case dropped",
+   "expect": "killed",
+   "note": "#2053: the busy case dropped (busy reads as \"Couldn't switch\"); the row that must fail: testResultMapping (busy line)"
+  },
+  {
+   "name": "2053-any-result-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "case \"switched\": return .shown(target)",
+   "new": "case _ where !r.isEmpty: return .shown(target)",
+   "expect": "killed",
+   "note": "#2053: every non-empty result read as switched; the row that must fail: testResultMapping (busy, timeout, not_listed lines)"
+  },
+  {
+   "name": "2053-noanswer-as-refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard let out else { return .unanswered }",
+   "new": "guard let out else { return .refused(\"dch did not answer\") }",
+   "expect": "killed",
+   "note": "#2053: no answer read as a refusal; the row that must fail: testResultMapping (\"no answer in the bound\")"
+  },
+  {
+   "name": "2053-unanswered-keeps-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .unanswered: (shown, line) = (nil, AgentWindowModel.viewAgentNoAnswer)",
+   "new": "case .unanswered: line = AgentWindowModel.viewAgentNoAnswer",
+   "expect": "killed",
+   "note": "#2053: no answer keeps the last shown view; the row that must fail: testSwitchStateIsHonest (\"never a false final\")"
+  },
+  {
+   "name": "2053-begin-twice",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard pending == nil else { return false }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2053: begin's in-flight guard dropped; the row that must fail: testSwitchStateIsHonest (\"one switch at a time\"); testSwitchModelRunsOnceAndLandsTheAnswer (runs == 1)"
+  },
+  {
+   "name": "2053-late-finish",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard pending != nil else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2053: finish's in-flight guard dropped; the row that must fail: testSwitchStateIsHonest (\"a late answer with nothing in flight\")"
+  },
+  {
+   "name": "2053-viewable-any-state",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static func viewable(_ a: DchSubagent) -> Bool { a.state == \"running\" && !a.id.isEmpty }",
+   "new": "static func viewable(_ a: DchSubagent) -> Bool { !a.id.isEmpty }",
+   "expect": "killed",
+   "note": "#2053: a background row with an id becomes clickable; the row that must fail: testClickabilityByStateAndSession (axLabel map)"
+  },
+  {
+   "name": "2053-viewable-no-id",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static func viewable(_ a: DchSubagent) -> Bool { a.state == \"running\" && !a.id.isEmpty }",
+   "new": "static func viewable(_ a: DchSubagent) -> Bool { a.state == \"running\" }",
+   "expect": "killed",
+   "note": "#2053: a running row without an id becomes clickable; the row that must fail: testClickabilityByStateAndSession (axLabel map)"
+  },
+  {
+   "name": "2053-codex-switchable",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static func switchable(_ s: AgentSession) -> Bool { s.subagents != nil && s.agent != \"codex\" }",
+   "new": "static func switchable(_ s: AgentSession) -> Bool { s.subagents != nil }",
+   "expect": "killed",
+   "note": "#2053: Codex sessions switchable; the row that must fail: testClickabilityByStateAndSession (\"Codex: no switching\")"
+  },
+  {
+   "name": "2053-eq-no-main",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "a.finished == b.finished && a.main == b.main }",
+   "new": "a.finished == b.finished }",
+   "expect": "killed",
+   "note": "#2053: XrayBottomAgents == ignores main; the row that must fail: testClickabilityByStateAndSession (\"the Main row is part of the list's equality\")"
+  }
+ ]
+}
