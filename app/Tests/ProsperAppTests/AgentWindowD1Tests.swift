@@ -681,12 +681,30 @@ final class AgentWindowD1Tests: XCTestCase {
             let h = NSHostingView(rootView: root)
             h.frame = CGRect(origin: .zero, size: CGSize(width: size.width + margin, height: size.height + margin))
             h.layoutSubtreeIfNeeded()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            Self.settleUntilDrawn(h)
             h.layoutSubtreeIfNeeded()
             let rep = try XCTUnwrap(h.bitmapImageRepForCachingDisplay(in: h.bounds))
             h.cacheDisplay(in: h.bounds, to: rep)
             return rep
         }
+    }
+
+    /// #2248: no fixed 0.15 s settle. The run loop turns in 5 ms slices until two turns in a row handle nothing (no
+    /// main-queue block, no Task hop, no other source: what an onAppear or onChange hands to the next turn) and leave no
+    /// view in the tree needing layout or display (a state write SwiftUI applies in its run-loop observer re-marks it),
+    /// bounded by the old 0.15 s. Two, not one: a margin for a slower runner, 5 ms a render. Layer flags are not read
+    /// (unlike snapshot(_:backing:)): a hosting view never put in a window keeps its layers' needsDisplay set, so a
+    /// layer test never clears and every render ran to the bound (measured).
+    @MainActor
+    static func settleUntilDrawn(_ v: NSView) {
+        func pending(_ v: NSView) -> Bool { v.needsLayout || v.needsDisplay || v.subviews.contains(where: pending) }
+        let deadline = Date().addingTimeInterval(0.15)
+        var quiet = 0
+        repeat {
+            let handled = CFRunLoopRunInMode(.defaultMode, 0.005, true) == .handledSource
+            quiet = handled || pending(v) ? 0 : quiet + 1
+            v.layoutSubtreeIfNeeded()
+        } while quiet < 2 && Date() < deadline
     }
 
     /// Pixels in the margin that differ from the canvas: content drawn past its frame.
