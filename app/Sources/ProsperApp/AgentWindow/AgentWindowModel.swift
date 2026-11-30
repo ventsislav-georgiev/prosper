@@ -1397,6 +1397,14 @@ final class AgentWindowModel: ObservableObject {
         guard let store, let q = AgentWindowControls.storeQuestion(store) else { return }
         AgentWindowControls.answer(q.kind, yes, island: island())
     }
+    /// #2202: the sidebar's plan usage line opens (true) or closes the island's #1898 popover, through its one open path.
+    func showPlanLimits(_ on: Bool) { island().showPlanLimits(on, sidebar: true) }
+    /// #2202: the popover's link from the sidebar: the popover closes, then Settings at the Account pool pane (the island's opener).
+    func openPoolSettings() {
+        let c = island()
+        c.showPlanLimits(false, sidebar: true)
+        c.openPoolSettings()
+    }
     /// Told when the window shows or hides, so the island keeps the store current
     /// (it holds activity-only lists back while nothing shows them).
     var onVisible: (Bool) -> Void = { AgentIslandController.shared.windowWatching = $0 }

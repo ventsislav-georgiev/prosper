@@ -210,6 +210,7 @@ final class AgentIslandController {
         didSet {
             if windowWatching { flushDeferred() }
             if windowWatching, !oldValue { refreshHistory() }
+            if !windowWatching, store?.planLimitsInSidebar == true { closePlanLimits() }   // #2202: its popover goes with the window
         }
     }
     /// #797: the store was built or dropped (the Agents window rebinds).
@@ -1637,9 +1638,12 @@ final class AgentIslandController {
     }
 
     /// #1898: the plan usage line's popover opens (read now) or closes. Only while the line is drawn.
-    func showPlanLimits(_ on: Bool) {
+    /// #2202: `sidebar`: the Agents window sidebar's line (drawn while the window shows, the island open or not); the popover
+    /// is anchored to the line that opened it, so a click on the other line moves it there (one open at a time).
+    func showPlanLimits(_ on: Bool, sidebar: Bool = false) {
         guard let store else { return }
-        guard on, store.expanded, store.planUsage != nil else { closePlanLimits(); return }
+        guard on, sidebar ? windowWatching : store.expanded, store.planUsage != nil else { closePlanLimits(); return }
+        if store.planLimitsInSidebar != sidebar { store.planLimitsInSidebar = sidebar }
         readPlanLimits()
     }
 
@@ -1662,6 +1666,7 @@ final class AgentIslandController {
     /// #1898/#1899: the popover closes; its pace read in flight is dropped and the next open reads afresh.
     private func closePlanLimits() {
         store?.planLimits = nil
+        if store?.planLimitsInSidebar == true { store?.planLimitsInSidebar = false }   // #2202: the next open picks its line
         paceTask?.cancel()
         paceTask = nil
         paceSamples = nil
@@ -1679,7 +1684,7 @@ final class AgentIslandController {
         if on, store.sessions.isEmpty, !store.history.isEmpty { store.historyTab = true }
         if on { readPlanUsage() }   // #1537: before layout(), the line's row counts in the size
         if !on {
-            closePlanLimits()   // #1898: the popover goes with the island
+            if !store.planLimitsInSidebar { closePlanLimits() }   // #1898: the popover goes with the island (#2202: not the sidebar's)
             store.focusKey = nil   // #1536: the next open picks its own
             store.notices = [:]; store.cards = [:]; readAt = [:]
             store.dropQuestions()

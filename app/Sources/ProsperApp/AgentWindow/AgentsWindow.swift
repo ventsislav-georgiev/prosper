@@ -1242,6 +1242,61 @@ struct AgentSidebarModeSwitch: View {
     }
 }
 
+/// #2202 (operator 2026-11-30): the island's plan usage line ("5h 42% · week 10%") at the right of the sidebar's mode switch:
+/// its words, spoken label and help (AgentIslandView.planLineHelp), in the sidebar's secondary text; nothing while the
+/// island's line is none (no data, the line off). A click opens the island's #1898 popover (planLimitsPopover) anchored
+/// here, through the controller's one open path (AgentWindowModel.showPlanLimits). Observes only the store's line and
+/// popover values, not the whole store, so a publish that changes neither never redraws it; no read or timer of its own
+/// (the island's tick keeps planUsage current while this window shows).
+struct AgentSidebarPlanLine: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let store: AgentIslandStore
+    let model: AgentWindowModel
+    @State private var usage: AgentPlanUsage?
+    @State private var limits: AgentPlanLimits?
+    @State private var here = false
+
+    init(store: AgentIslandStore, model: AgentWindowModel) {
+        self.store = store
+        self.model = model
+        _usage = State(initialValue: store.planUsage)
+        _limits = State(initialValue: store.planLimits)
+        _here = State(initialValue: store.planLimitsInSidebar)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {   // not Group: its modifiers would reach no child while the line is none
+            if let u = usage { line(u) }
+        }
+        .onReceive(store.$planUsage) { if usage != $0 { usage = $0 } }
+        .onReceive(store.$planLimits) { if limits != $0 { limits = $0 } }
+        .onReceive(store.$planLimitsInSidebar) { if here != $0 { here = $0 } }
+    }
+
+    private func line(_ u: AgentPlanUsage) -> some View {
+        let open = here && limits != nil
+        return Button { model.showPlanLimits(!open) } label: { Self.label(u) }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: u.help()))
+        .help(Text(verbatim: AgentIslandView.planLineHelp(u)))
+        .planLimitsPopover(open ? limits : nil, arrowEdge: .top, onClose: { model.showPlanLimits(false) },
+                           onSettings: { model.openPoolSettings() })
+        .padding(.trailing, sz(14)).padding(.vertical, sz(6))
+    }
+
+    /// The drawn line: the island's words (AgentPlanUsage.text) in the sidebar's secondary text, #2034's mark leading.
+    static func label(_ u: AgentPlanUsage) -> some View {
+        HStack(spacing: sz(4)) {
+            if let k = u.other { Image(systemName: k.symbol).font(Neon.font(9.5, weight: .medium)) }
+            Text(verbatim: u.text).font(Neon.font(10.5).monospacedDigit())
+        }
+        .foregroundStyle(Neon.textSecondary)
+        .lineLimit(1)
+        .fixedSize()
+        .contentShape(Rectangle())
+    }
+}
+
 /// #1379 Slide: a pointer tracker that never takes a click (no hit). `edge`: the window's left hover area, whose enter or
 /// move (true) and exit (false) go to the model's dwell and hide (#1458); else behind the slid-in sidebar, whose exit
 /// slides it out. Tests call the handlers directly.
@@ -1406,7 +1461,17 @@ struct AgentSidebarContent: View, Equatable {
             Spacer(minLength: 0)
             // #829 G0: the dir strip's fixed slot under the list (QA #665 INFO-4/5: the list ends above it).
             if let store = model.store { AgentDirStatusStrip(store: store) }
-            AgentSidebarModeSwitch.Drawn(model: model, mode: inputs.mode).equatable()   // #1474: at the very bottom, in every mode
+            // #1474: at the very bottom, in every mode. #2202: the plan usage line at the row's right end where both fit
+            // whole (Full, Slide's slid-in sidebar); else (Mini's rail) the switch alone, never squeezed.
+            let modeSwitch = AgentSidebarModeSwitch.Drawn(model: model, mode: inputs.mode).equatable()
+            if let store = model.store {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) { modeSwitch; AgentSidebarPlanLine(store: store, model: model) }
+                    modeSwitch
+                }
+            } else {
+                modeSwitch
+            }
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }

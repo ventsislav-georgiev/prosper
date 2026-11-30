@@ -399,6 +399,8 @@ final class AgentIslandStore: ObservableObject {
     @Published var planUsage: AgentPlanUsage?
     /// #1898: the line's popover: every pool account's limits while it is open; nil: closed.
     @Published var planLimits: AgentPlanLimits?
+    /// #2202: the open popover is anchored to the Agents window sidebar's line, not the island's (one open at a time).
+    @Published var planLimitsInSidebar = false
     /// #1537: the tab row is drawn for the tabs or for the plan usage at its right end.
     var showsTabRow: Bool { showsTabs || planUsage != nil }
     /// #581: the collapsed island shows with a live session, or with none but
@@ -1097,10 +1099,14 @@ struct AgentIslandView: View {
     /// #1898: the hint a click on the line gives, after its help.
     static let planLimitsHint = "Show all accounts' limits"
 
+    /// #1898: the line's help: its spoken words, then the click's hint. #2202: the sidebar's line has the same.
+    static func planLineHelp(_ u: AgentPlanUsage) -> String { u.help() + "\n" + planLimitsHint }
+
     /// #1537: dim like the header counts. #1898: a plain button that opens every pool account's limits in a popover (read only).
+    /// #2202: the popover is this line's only while it is not the sidebar's; a click here moves it here.
     func planUsageLine(_ u: AgentPlanUsage) -> some View {
-        let help = u.help()
-        return Button { onPlanLimits(store.planLimits == nil) } label: {
+        let open = store.planLimits != nil && !store.planLimitsInSidebar
+        return Button { onPlanLimits(!open) } label: {
             // #2034: the mark leads, so the right-anchored figures stay where they are when it appears.
             HStack(spacing: 4) {
                 if let k = u.other { Image(systemName: k.symbol).font(.system(size: 10, weight: .medium)) }
@@ -1112,12 +1118,9 @@ struct AgentIslandView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: help))
-        .help(Text(verbatim: help + "\n" + Self.planLimitsHint))
-        .popover(isPresented: Binding(get: { store.planLimits != nil }, set: { if !$0 { onPlanLimits(false) } }), arrowEdge: .bottom) {
-            AgentPlanLimitsView(limits: store.planLimits ?? AgentPlanLimits(pool: nil, accounts: []),
-                                now: Date().timeIntervalSince1970, onSettings: onPoolSettings)
-        }
+        .accessibilityLabel(Text(verbatim: u.help()))
+        .help(Text(verbatim: Self.planLineHelp(u)))
+        .planLimitsPopover(open ? store.planLimits : nil, arrowEdge: .bottom, onClose: { onPlanLimits(false) }, onSettings: onPoolSettings)
     }
 
     private func tab(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -1905,6 +1908,18 @@ struct AgentIslandComposer: View {
     /// #1452: Follow theme on, #1375's themed field; off, TIP's white draft with no card (the placeholder in the system's ink).
     static var draftInk: Color { AgentIslandInk.follows ? Neon.textPrimary : Neon.faded(.white, 0.9) }
     static var fieldFill: Color { AgentIslandInk.follows ? AgentIslandRow.cardFill : .clear }
+}
+
+extension View {
+    /// #1898: the plan usage line's popover, shown while `limits` is non-nil; its dismissal is `onClose`. #2202: the one
+    /// attachment of AgentPlanLimitsView, for the island's line and the Agents window sidebar's.
+    func planLimitsPopover(_ limits: AgentPlanLimits?, arrowEdge: Edge, onClose: @escaping () -> Void,
+                           onSettings: @escaping () -> Void) -> some View {
+        popover(isPresented: Binding(get: { limits != nil }, set: { if !$0 { onClose() } }), arrowEdge: arrowEdge) {
+            AgentPlanLimitsView(limits: limits ?? AgentPlanLimits(pool: nil, accounts: []),
+                                now: Date().timeIntervalSince1970, onSettings: onSettings)
+        }
+    }
 }
 
 /// #1898: the plan usage line's popover: the pool's free share on top, then one row per account, most urgent first
