@@ -1711,23 +1711,6 @@ struct XrayLoadingLine: View {
     }
 }
 
-/// #2205 (operator): a drawer pane that is still reading and has no rows: the hand trace loader (#2143, Core Animation,
-/// its own Reduce Motion rule) centred in the pane, `text` faint under it; one AX element read as `text`. sz(40): the
-/// mark, its gap and the caption (~62 pt) fit the bottom pane at its smallest (~100 pt). It leaves the tree with the
-/// branch that draws it (rows or a final line), which stops its animation (viewDidMoveToWindow).
-struct XrayLoadingPane: View {
-    var text = XrayPanelModel.reading
-    var body: some View {
-        VStack(spacing: sz(6)) {
-            ProsperTraceLoader().frame(width: sz(40), height: sz(40))
-            Text(verbatim: text).font(Neon.font(XrayText.small, weight: .medium)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
 /// #2066: one line, centred, in the secondary ink: a bottom tab's empty state.
 struct XrayBottomEmpty: View {
     let text: String
@@ -1750,7 +1733,7 @@ struct XrayBottomSession: View {
         if store.listed {
             XrayBottomLists.body(tab, XrayBottomLists.session(store.sessions, target), now: Date().timeIntervalSince1970)
         } else {   // #2183: before the island's first listing nothing is known yet: Reading…, never "not known here"
-            XrayLoadingPane()   // #2205: the loader centred in the pane
+            ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)   // #2205: the loader centred in the pane
         }
     }
 }
@@ -2115,7 +2098,7 @@ struct XrayPanelView: View {
         if let only {
             // kept rows draw at once, as a kept top tab does (#1976)
             if panel.has(only) { rows(only) }
-            else if !panel.loaded || panel.loading(only) { XrayLoadingPane() }   // #2182, #2183; #2205: the loader centred
+            else if !panel.loaded || panel.loading(only) { ProsperLoadingPane(text: XrayPanelModel.reading, xray: true) }   // #2182, #2183; #2205: the loader centred
             else { XrayBottomEmpty(text: panel.emptyLines(only).joined(separator: " \u{00B7} ")) }
         } else {
             drawer
@@ -2165,7 +2148,7 @@ struct XrayPanelView: View {
 
     @ViewBuilder var content: some View {
         if !panel.loaded {
-            XrayLoadingPane()   // #2183; #2205: the loader centred in the pane
+            ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)   // #2183; #2205: the loader centred in the pane
         } else {
             // #2090 (#2077 hotspot 7): every kept tab's list stays built, so a switch shows one that is there; the hidden
             // ones are invisible, take no click, no focus (disabled) and are not read by VoiceOver
@@ -2185,7 +2168,7 @@ struct XrayPanelView: View {
     @ViewBuilder func empty(_ t: XrayTab, on: Bool) -> some View {
         let lines = panel.emptyLines(t)
         if on && lines == [XrayPanelModel.reading] {
-            XrayLoadingPane()
+            ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)
         } else {
             VStack(alignment: .leading, spacing: sz(4)) {
                 ForEach(lines, id: \.self) { l in

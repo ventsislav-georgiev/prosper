@@ -157,7 +157,7 @@ struct XrayRefPopover: View {
             strip
             filterField
             if context == nil && panel.refNote == nil {
-                XrayLoadingPane()   // #2205: the body still reading: the loader centred where the rows go
+                ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)   // #2205: the body still reading: the loader centred where the rows go
             } else {
                 ScrollView {
                     // #1760: lazy, so opening builds the rows on screen only (120 mentions: 150 ms eager at the first build)
@@ -269,7 +269,7 @@ struct XrayRefPopover: View {
                 if rows.isEmpty { faint(q.isEmpty ? Self.empty(.memory, ref: entry.text) : Self.noMatch) }
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in richField(r.0.kindWord ?? "memory", r.1, plain: r.0.title, q) }
             }
-        }   // #2205: no context and no note: refBody draws XrayLoadingPane instead of this list
+        }   // #2205: no context and no note: refBody draws ProsperLoadingPane instead of this list
     }
 
     static let noMatch = "Nothing matches the filter"
@@ -545,7 +545,7 @@ struct XrayExtensionBlock: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(lines.joined(separator: ", "))
             if case nil = card.outcome {
-                XrayLoadingPane()   // #2211: still reading: the loader centred where the rows go
+                ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)   // #2211: still reading: the loader centred where the rows go
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: sz(6)) { block }
