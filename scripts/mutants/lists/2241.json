@@ -1,0 +1,70 @@
+{
+ "entry": "2241",
+ "filter": "XrayBottomTabCountTests",
+ "mutants": [
+  {
+   "name": "2241-no-session-title",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "} else if let store, t.xray == nil {",
+   "new": "} else if let store, t.xray == nil, false {",
+   "expect": "killed",
+   "note": "must fail: testStripReadsTheCountsAndAPublishRedrawsOnlyTheTitles; the strip falls back to bare names: \"Pull requests, 2 open\" never read"
+  },
+  {
+   "name": "2241-agents-all-states",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .agents: return s.subagents?.filter(\\.live).count",
+   "new": "case .agents: return s.subagents?.count",
+   "expect": "killed",
+   "note": "must fail: testKnownListsCountTheirRows; 4 (done one counted) vs the 3 rows listed"
+  },
+  {
+   "name": "2241-prs-unlabelled",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "$0.hasPRs ? $0.openPRs.filter { $0.label != nil }.count : nil",
+   "new": "$0.hasPRs ? $0.openPRs.count : nil",
+   "expect": "killed",
+   "note": "must fail: testPRsCountNeverTheMergedFooterNorAnUnlistedPR; \"PRs 2\" vs the 1 row the list shows"
+  },
+  {
+   "name": "2241-prs-merged",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "$0.hasPRs ? $0.openPRs.filter { $0.label != nil }.count : nil",
+   "new": "$0.hasPRs ? $0.openPRs.filter { $0.label != nil }.count + ($0.merged ?? 0) : nil",
+   "expect": "killed",
+   "note": "must fail: testPRsCountNeverTheMergedFooterNorAnUnlistedPR, testKnownListsCountTheirRows; the footer's 141 / 3 counted"
+  },
+  {
+   "name": "2241-prs-unknown-zero",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "$0.hasPRs ? $0.openPRs.filter { $0.label != nil }.count : nil",
+   "new": "$0.hasPRs ? $0.openPRs.filter { $0.label != nil }.count : 0",
+   "expect": "killed",
+   "note": "must fail: testUnknownListsShowTheNameAlone; #2200: \"PRs 0\" for an unreported list"
+  },
+  {
+   "name": "2241-unknown-zero",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard let s else { return nil }\n        switch t {\n        case .agents:",
+   "new": "        guard let s else { return 0 }\n        switch t {\n        case .agents:",
+   "expect": "killed",
+   "note": "must fail: testUnknownListsShowTheNameAlone; no session reads \"PRs 0\", \"Agents 0\""
+  },
+  {
+   "name": "2241-zero-hidden",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "-> String { n.map { \"\\(t.rawValue) \\($0)\" } ?? t.rawValue }",
+   "new": "-> String { n.flatMap { $0 > 0 ? \"\\(t.rawValue) \\($0)\" : nil } ?? t.rawValue }",
+   "expect": "killed",
+   "note": "must fail: testKnownEmptyListsCountZero; known empty reads \"PRs\", not \"PRs 0\" (Questions 0 rule)"
+  },
+  {
+   "name": "2241-spoken-bare",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "n.map { \"\\(t.spoken), \\($0) \\(t == .prs ? \"open\" : \"running\")\" } ?? t.spoken",
+   "new": "t.spoken",
+   "expect": "killed",
+   "note": "must fail: testKnownListsCountTheirRows, testKnownEmptyListsCountZero; VoiceOver loses the count"
+  }
+ ]
+}
