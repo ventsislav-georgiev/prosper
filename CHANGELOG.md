@@ -197,7 +197,7 @@ tag from the now-released section and put it on the new top draft.
   heading to open or shut it, and a filter match opens it. (#2240)
 - X-ray: the PRs, Agents and Shells tabs show their count like Questions and Schedules. (#2241)
 - X-ray Schedules shows a scheduled prompt's lines apart, marks a prompt dch cut, and says how much
-  later a cron runs than its plain time.
+  later a cron runs than its plain time. (#2258)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
