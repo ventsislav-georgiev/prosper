@@ -1,0 +1,182 @@
+{
+ "entry": "2051",
+ "filter": "XrayPRBadgeTests",
+ "mutants": [
+  {
+   "name": "2051-ci-unread",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "ci = (e[\"ci\"] as? String).flatMap(CI.init(rawValue:))",
+   "new": "ci = nil",
+   "expect": "killed",
+   "note": "#2051: DchConnection readStatus: ci = nil; must fail: XrayPRBadgeTests/testParsesEveryStatusKey (p.ci nil, not .fail)"
+  },
+  {
+   "name": "2051-review-unread",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "review = (e[\"review\"] as? String).flatMap(Review.init(rawValue:))",
+   "new": "review = nil",
+   "expect": "killed",
+   "note": "#2051: review = nil; must fail: testParsesEveryStatusKey (review nil)"
+  },
+  {
+   "name": "2051-draft-unread",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "draft = Self.isTrue(e[\"draft\"])",
+   "new": "draft = false",
+   "expect": "killed",
+   "note": "#2051: draft = false; must fail: testParsesEveryStatusKey (draft false)"
+  },
+  {
+   "name": "2051-conflict-unread",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "conflict = (e[\"mergeable\"] as? String) == \"conflict\"",
+   "new": "conflict = false",
+   "expect": "killed",
+   "note": "#2051: conflict = false; must fail: testParsesEveryStatusKey (conflict false)"
+  },
+  {
+   "name": "2051-conflict-any-string",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "conflict = (e[\"mergeable\"] as? String) == \"conflict\"",
+   "new": "conflict = (e[\"mergeable\"] as? String) != nil",
+   "expect": "killed",
+   "note": "#2051: conflict = (mergeable as? String) != nil; must fail: testAbsentWrongTypeAndUnknownStringDropOnlyThatKey (\"clean\" read as conflict)"
+  },
+  {
+   "name": "2051-automerge-unread",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "autoMerge = Self.isTrue(e[\"autoMerge\"])",
+   "new": "autoMerge = false",
+   "expect": "killed",
+   "note": "#2051: autoMerge = false; must fail: testParsesEveryStatusKey (autoMerge false)"
+  },
+  {
+   "name": "2051-draft-any-number",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }",
+   "new": "guard let n = v as? NSNumber else { return false }",
+   "expect": "killed",
+   "note": "#2051: isTrue drops the CFBoolean check; must fail: testAbsentWrongTypeAndUnknownStringDropOnlyThatKey (\"draft\":1 and \"autoMerge\":1 read true)"
+  },
+  {
+   "name": "2051-threads-unclamped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "threads = DchSessionMeta.count(e[\"threads\"]).map { min($0, Self.maxThreads) }",
+   "new": "threads = DchSessionMeta.count(e[\"threads\"])",
+   "expect": "killed",
+   "note": "#2051: threads = count(...) with no min(_, maxThreads); must fail: testThreadsIsBounded (10000000000 != 9999)"
+  },
+  {
+   "name": "2051-copy-no-num-guard",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            guard num != nil else { return nil }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2051: copyText: drop `guard num != nil`; must fail: testCopyTextAndTheNoNumberRow (URL row with num nil gets \"prosper#2051\"; the row's copy is set)"
+  },
+  {
+   "name": "2051-copy-any-repo",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let num, let name = parts.last, (1...2).contains(parts.count), parts.allSatisfy(Self.isName), name.count <= 100,\n                  parts.count == 1 || parts[0].count <= 39 else { return nil }",
+   "new": "guard let num else { return nil }",
+   "expect": "killed",
+   "note": "#2051: copyText: repo name checks gone (guard let num only); must fail: testCopyTextAndTheNoNumberRow (\"a\\nb\", \"a b\", \"a/b/c\", \"../x\", long names copy)"
+  },
+  {
+   "name": "2051-relay-sends-ci",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let n = Int(p[3]) { o[\"num\"] = n }",
+   "new": "if let n = Int(p[3]) { o[\"num\"] = n }; if let c = pr.ci { o[\"ci\"] = c.rawValue }",
+   "expect": "killed",
+   "note": "#2051: metaWire adds o[\"ci\"]; must fail: testRelayWireIgnoresTheStatusKeys (wire differs from the plain one)"
+  },
+  {
+   "name": "2051-ci-pass-neutral",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .ci(.pass), .review(.approved): .good\n",
+   "new": "        case .ci(.pass): .neutral\n        case .ci(.pass), .review(.approved): .good\n",
+   "expect": "killed",
+   "note": "#2051: tone: case .ci(.pass): .neutral first; must fail: testBadgeWordsAndToneForEveryState (\"ci pass\" tone)"
+  },
+  {
+   "name": "2051-ci-fail-neutral",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .ci(.pass), .review(.approved): .good\n",
+   "new": "        case .ci(.fail): .neutral\n        case .ci(.pass), .review(.approved): .good\n",
+   "expect": "killed",
+   "note": "#2051: tone: case .ci(.fail): .neutral first; must fail: testBadgeWordsAndToneForEveryState (\"ci fail\")"
+  },
+  {
+   "name": "2051-ci-pending-bad",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .ci(.pass), .review(.approved): .good\n",
+   "new": "        case .ci(.pending): .bad\n        case .ci(.pass), .review(.approved): .good\n",
+   "expect": "killed",
+   "note": "#2051: tone: case .ci(.pending): .bad first; must fail: testBadgeWordsAndToneForEveryState (\"ci pending\")"
+  },
+  {
+   "name": "2051-approved-neutral",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .ci(.pass), .review(.approved): .good\n",
+   "new": "        case .review(.approved): .neutral\n        case .ci(.pass), .review(.approved): .good\n",
+   "expect": "killed",
+   "note": "#2051: tone: case .review(.approved): .neutral first; must fail: testBadgeWordsAndToneForEveryState (\"approved\")"
+  },
+  {
+   "name": "2051-changes-neutral",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .ci(.pass), .review(.approved): .good\n",
+   "new": "        case .review(.changesRequested): .neutral\n        case .ci(.pass), .review(.approved): .good\n",
+   "expect": "killed",
+   "note": "#2051: tone: case .review(.changesRequested): .neutral first; must fail: testBadgeWordsAndToneForEveryState (\"changes\")"
+  },
+  {
+   "name": "2051-required-good",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .ci(.pass), .review(.approved): .good\n",
+   "new": "        case .review(.required): .good\n        case .ci(.pass), .review(.approved): .good\n",
+   "expect": "killed",
+   "note": "#2051: tone: case .review(.required): .good first; must fail: testBadgeWordsAndToneForEveryState (\"required\")"
+  },
+  {
+   "name": "2051-conflict-neutral",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .ci(.pass), .review(.approved): .good\n",
+   "new": "        case .conflict: .neutral\n        case .ci(.pass), .review(.approved): .good\n",
+   "expect": "killed",
+   "note": "#2051: tone: case .conflict: .neutral first; must fail: testBadgeWordsAndToneForEveryState (\"conflict\")"
+  },
+  {
+   "name": "2051-threads-zero-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let n = pr.threads, n > 0 { b.append(.threads(n)) }",
+   "new": "if let n = pr.threads { b.append(.threads(n)) }",
+   "expect": "killed",
+   "note": "#2051: XrayPRBadge.of: threads shown at 0; must fail: testBadgeWordsAndToneForEveryState (\"0 threads: nothing\")"
+  },
+  {
+   "name": "2051-ax-no-badges",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "([\"Open \\(title) in the browser\"] + badges.map(\\.words))",
+   "new": "([\"Open \\(title) in the browser\"])",
+   "expect": "killed",
+   "note": "#2051: openLabel without the badge words; must fail: testRowLabelReadsTheBadges"
+  },
+  {
+   "name": "2051-row-no-badges",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "badges: XrayPRBadge.of(pr), copy: pr.copyText",
+   "new": "badges: [], copy: pr.copyText",
+   "expect": "killed",
+   "note": "#2051: XrayBottomPRs builds rows with badges: []; must fail: testRowLabelReadsTheBadges, testStatusIsPartOfTheRowsEquality, testDrawnRowReadsTheBadges"
+  },
+  {
+   "name": "2051-ink-memo-off",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let memo = statusMemo, memo.surface == s, memo.primary == p { m = memo }",
+   "new": "if let memo = statusMemo, memo.surface == s, memo.primary == p, Self.statusResolves < 0 { m = memo }",
+   "expect": "killed",
+   "note": "#2051: statusInk memo never hits; must fail: testBadgeInkIsMemoized (statusResolves grows)"
+  }
+ ]
+}
