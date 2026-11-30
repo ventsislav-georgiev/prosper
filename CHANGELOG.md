@@ -185,7 +185,7 @@ tag from the now-released section and put it on the new top draft.
   list above it; Command-F goes to the filter of the pane you last used, and opening an answer puts
   the cursor in the answer field. (#2231, #2156)
 - X-ray Questions: the Answered section is now collapsed by default behind a clickable "Answered N"
-  header; typing a filter that matches answered questions opens it until the filter is cleared.
+  header; typing a filter that matches answered questions opens it until the filter is cleared. (#2232)
 - X-ray's PRs tab says how old its pull request status is: once the kit's last GitHub check is more
   than five minutes old, a "Status from <age> ago" line shows above the rows and their CI and review
   badges dim (needs prosper-agentkit 0.4.4).
