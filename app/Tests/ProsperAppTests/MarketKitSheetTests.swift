@@ -394,6 +394,31 @@ final class MarketKitSheetTests: XCTestCase {
         i.closeSheet()
     }
 
+    /// #2206: while the kit downloads the sheet has nothing to show: ONE hand trace loader (not the system spinner),
+    /// still read as "Preparing kit"; it leaves the tree when the contents come. Hosted in a never-shown window.
+    /// Red at TIP (ProgressView: no ProsperTraceLoaderView); mutant 2206-kit-spinner fails here.
+    func testPreparingSheetDrawsTheTraceLoaderUntilReady() async {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let f = fake()
+        f.hold = true
+        let i = MarketInstaller(seams: f.seams)
+        i.install(pkg(kitID, kind: "kit"))
+        guard let m = i.kitSheet else { return XCTFail("no sheet") }
+        let (win, host) = AXTreeSupport.hosted(MarketKitSheetView(model: m, onInstall: {}, onCancel: {}), CGSize(width: 600, height: 400))
+        defer { win.contentView = nil; win.close() }
+        XCTAssertEqual(XrayDrawerLoaderTests.loaders(host, want: 1).count, 1, "one loader while preparing")
+        let tree = AXTreeSupport.poll(host) { $0.contains { $0.named(MarketKitText.preparingLabel) } }
+        XCTAssertTrue(tree.contains { $0.named(MarketKitText.preparingLabel) }, "\(tree.map(\.names))")
+        XCTAssertFalse(win.isVisible, "never shown")
+        f.hold = false
+        await m.task?.value
+        XCTAssertEqual(m.phase, .ready)
+        XCTAssertEqual(XrayDrawerLoaderTests.loaders(host, want: 0).count, 0, "ready: the loader left the tree")
+        i.closeSheet()
+    }
+
     // MARK: through the registry (fake download and listing under the row's tempDir)
 
     private func registry(_ root: URL, source: URL, detail: MarketClient.PackageDetail) -> ExtensionRegistry {

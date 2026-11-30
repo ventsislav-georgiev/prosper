@@ -130,6 +130,9 @@ tag from the now-released section and put it on the new top draft.
   load, with "Reading…" under it. (#2205)
 - The PRs tab in the X-ray drawer now shows the merged pull request count as a footer pinned to the
   bottom of the tab, so it stays in view while the open pull requests scroll. (#2207)
+- Loading screens across Prosper (the launcher while a command works, extension windows and settings
+  pages that are still loading, the marketplace list and the kit install sheet) now show the Prosper
+  hand loader instead of the system spinner. (#2206)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
