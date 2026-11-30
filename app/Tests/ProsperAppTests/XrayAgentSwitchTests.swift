@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
@@ -243,6 +244,98 @@ final class XrayAgentSwitchTests: XCTestCase {
         let a = XrayBottomAgents(s, now: 10_000)
         XCTAssertEqual(a.lines?.compactMap(\.agent).first?.viewing, "a1")
         XCTAssertEqual(a.main?.agent?.viewing, "a1")
+    }
+
+    /// #2233: red at TIP (view was `viewing ?? shown`, so the stale "a1" won). Right after a switch lands, dch's old
+    /// `viewing` does not hold the eye; once dch reports a different value the eye follows dch again. Mutants
+    /// 2233-no-hold (`held &&` dropped to false), 2233-hold-always (`viewing == seen` to true), 2233-begin-no-seen
+    /// (begin drops `viewing`) and 2233-refused-holds (finish sets held for any answer) fail their lines.
+    func testTheEyeMarksAFreshSwitchUntilDchMoves() {
+        var st = XrayAgentSwitch()
+        XCTAssertTrue(st.begin("a2", viewing: "a1"))
+        XCTAssertEqual(st.view("a1"), "a1", "in flight: dch's view stands")
+        st.finish(.shown("a2"))
+        XCTAssertEqual(st.view("a1"), "a2", "the lag: dch still says a1, the eye is on the switch")
+        XCTAssertEqual(st.view("a2"), "a2", "dch caught up")
+        XCTAssertEqual(st.view("main"), "main", "hand-back: dch reports a new value, the eye follows dch")
+        var m = XrayAgentSwitch()
+        XCTAssertTrue(m.begin("a2", viewing: "main"))
+        m.finish(.shown("a2"))
+        XCTAssertEqual(m.view("main"), "a2", "the lag from main")
+        XCTAssertEqual(m.view(nil), "a2", "dch stops saying: the last switch")
+        var r = XrayAgentSwitch()
+        XCTAssertTrue(r.begin("a2", viewing: "a1"))
+        r.finish(.refused("no such agent"))
+        XCTAssertEqual(r.view("a1"), "a1", "refused: dch's view, unchanged")
+        var b = XrayAgentSwitch()
+        XCTAssertTrue(b.begin("a2", viewing: "a1"))
+        b.finish(.busy)
+        XCTAssertEqual(b.view("a1"), "a1", "busy: unchanged")
+    }
+
+    /// #2233: the row passes its session's `viewing` into the switch (2233-run-no-viewing fails it).
+    func testSwitchModelRecordsTheViewingItBeganOn() async {
+        let sw = XrayAgentSwitchModel()
+        sw.run("a2", viewing: "a1") { .shown("a2") }
+        XCTAssertEqual(sw.state.seen, "a1")
+        for _ in 0..<200 where sw.state.pending != nil { await Task.yield() }
+        XCTAssertEqual(sw.state.view("a1"), "a2")
+    }
+
+    /// #2233 round 2: red under round 1 (no saw; `held` never cleared, so view("a1") stayed "a2"). Once dch reports a
+    /// value other than `seen` after a landed switch, `held` ends for good: the user's switch back to a1 inside Claude
+    /// Code moves the eye to a1. Mutants 2233-saw-same-clears, 2233-saw-no-inflight, 2233-saw-not-held-writes and
+    /// 2233-saw-keeps-held fail their lines.
+    func testTheEyeFollowsDchBackOnceItMoved() {
+        var st = XrayAgentSwitch()
+        XCTAssertTrue(st.begin("a2", viewing: "a1"))
+        st.finish(.shown("a2"))
+        XCTAssertFalse(st.saw("a1"), "the lag: dch reports nothing new, nothing written")
+        XCTAssertEqual(st.view("a1"), "a2", "the lag: the eye on the switch")
+        XCTAssertTrue(st.saw("a2"), "dch caught up: held ends")
+        XCTAssertFalse(st.held)
+        XCTAssertFalse(st.saw("a2"), "the same value again writes nothing")
+        XCTAssertFalse(st.saw("a1"), "back to seen: held already ended, nothing written")
+        XCTAssertEqual(st.view("a1"), "a1", "the user switched back inside Claude Code: the eye follows dch")
+        var r = XrayAgentSwitch()   // dch moves before the switch's answer lands
+        XCTAssertTrue(r.begin("a2", viewing: "a1"))
+        XCTAssertTrue(r.saw("a2"), "in flight: dch's new value becomes seen")
+        XCTAssertEqual(r.seen, "a2")
+        r.finish(.shown("a2"))
+        XCTAssertTrue(r.saw("a1"), "after the landed switch, back to a1 ends held")
+        XCTAssertEqual(r.view("a1"), "a1")
+        var n = XrayAgentSwitch()   // no switch from Prosper: saw never writes
+        XCTAssertFalse(n.saw("a1"))
+        XCTAssertTrue(n == XrayAgentSwitch())
+        var f = XrayAgentSwitch()   // a refused switch never holds
+        XCTAssertTrue(f.begin("a2", viewing: "a1"))
+        f.finish(.refused("no such agent"))
+        let before = f
+        XCTAssertFalse(f.saw("main"))
+        XCTAssertTrue(f == before)
+    }
+
+    /// #2233 round 2: the model writes `state` (one publish) only when saw changes it; polls and redraws with the same
+    /// `viewing` publish nothing (2233-model-always-writes fails the counts).
+    func testSwitchModelSawPublishesOnlyOnChange() async {
+        let sw = XrayAgentSwitchModel()
+        var published = 0
+        let sink = sw.objectWillChange.sink { _ in published += 1 }   // main actor
+        defer { sink.cancel() }
+        for _ in 0..<50 { sw.saw("a1") }
+        XCTAssertEqual(published, 0, "no switch: nothing published")
+        sw.run("a2", viewing: "a1") { .shown("a2") }
+        for _ in 0..<200 where sw.state.pending != nil { await Task.yield() }
+        XCTAssertTrue(sw.state.held)
+        let landed = published
+        for _ in 0..<50 { sw.saw("a1") }
+        XCTAssertEqual(published, landed, "dch lags: the same value publishes nothing")
+        XCTAssertEqual(sw.state.view("a1"), "a2")
+        for _ in 0..<50 { sw.saw("a2") }
+        XCTAssertEqual(published, landed + 1, "dch caught up: one publish, then none")
+        sw.saw("a1")
+        XCTAssertEqual(published, landed + 1, "back to seen: nothing published")
+        XCTAssertEqual(sw.state.view("a1"), "a1", "the eye follows dch back")
     }
 
     /// #2222: red at TIP (Main followed any live row). The Main row in each case. Mutants 2222-main-no-viewable (the
