@@ -26,6 +26,7 @@ final class XrayPaneFilterTests: XCTestCase {
     /// Questions emptied Tasks too, and "ship" typed on top emptied Questions.
     func testEachPaneFiltersOnlyItsOwnList() {
         let p = panel()
+        XrayTaskFoldTests.unfold(p)   // #2240: Pending and Done are folded by default
         let tasks = taskIds(p), questions = questionIds(p)
         XCTAssertEqual(tasks.count, 4)
         XCTAssertEqual(questions.count, 3, "#2232: the answered one is under its collapsed header")

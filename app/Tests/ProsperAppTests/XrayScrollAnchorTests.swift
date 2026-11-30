@@ -127,6 +127,7 @@ final class XrayScrollAnchorTests: XCTestCase {
         let p = XrayPanelModel(target: XrayTarget(name: "api", dir: "/tmp/dch-test"), tab: .tasks)
         p.now = { XrayPanelTasksTests.now }
         p.take((0, XrayPanelTasksTests.tasksOut))
+        XrayTaskFoldTests.unfold(p)   // #2240: Pending and Done are folded by default
         let old = p.taskLines.map(\.id)
         XCTAssertEqual(old, ["h:In progress", "t:1", "h:Pending", "t:12", "t:13", "h:Done", "t:9"])
         p.topRow = "t:13"

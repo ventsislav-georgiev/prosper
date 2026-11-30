@@ -117,6 +117,7 @@ final class XrayPanelTasksTests: XCTestCase {
     /// task right after its header.
     func testTaskLinesHaveOneIdEachAndEachGroupsRowsFollowItsHeader() {
         let p = panel()
+        XrayTaskFoldTests.unfold(p)   // #2240: Pending and Done are folded by default
         let lines = p.taskLines
         XCTAssertEqual(lines.map(\.id), ["h:In progress", "t:1", "h:Pending", "t:12", "t:13", "h:Done", "t:9"])   // #1972: stable ids
         XCTAssertEqual(Set(lines.map(\.id)).count, lines.count, "no id twice")
