@@ -141,6 +141,9 @@ tag from the now-released section and put it on the new top draft.
   list shown is an older copy ("Updated 5m ago"). (#2210)
 - The phone no longer says "No open pull requests" for a session whose open PRs it is not allowed to
   show; it now shows how many are open. (#2212)
+- Extension settings: a dynamic section whose extension has nothing to show now says "Nothing to
+  show", and one whose render fails says "Couldn't load this section", instead of showing the loader
+  forever. (#2213)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

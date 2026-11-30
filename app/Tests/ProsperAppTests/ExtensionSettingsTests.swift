@@ -297,6 +297,39 @@ final class ExtensionSettingsTests: XCTestCase {
         return (registry, fake)
     }
 
+    /// #2213: the render result tells a page, nothing and a failure apart, through real lane calls (no seam).
+    /// Red at TIP (no renderSettingsResult); mutants 2213-nil-as-failed, 2213-registry-failed-as-nothing,
+    /// 2213-lane-throw-as-nil, 2213-decode-as-nothing and 2213-not-live-as-nothing each fail one line here.
+    @MainActor
+    func testRenderSettingsResultTellsAPageNothingAndAFailureApart() async throws {
+        let (registry, _) = try makeDynRegistry()
+        let systemRoot = tempDir()
+        try RenderMissExtension.write(in: systemRoot)
+        let miss = ExtensionRegistry(systemDir: systemRoot, userDir: tempDir(), hostVersion: "2.0.0",
+                                     defaults: scratchDefaults("set-test-miss"), services: SettingsFakeServices())
+        miss.discover()
+        XCTAssertTrue(miss.record(id: RenderMissExtension.id) != nil, "the test extension was discovered")
+
+        let page = await registry.renderSettingsResult(extensionID: "com.test.dynsettings", sectionID: "items")
+        guard case .ui(let ui) = page else { return XCTFail("a page: \(page)") }
+        XCTAssertEqual(ui.sections.first?.rows.first?.kind, "records")
+
+        let id = RenderMissExtension.id
+        let none = await miss.renderSettingsResult(extensionID: id, sectionID: "nil")
+        XCTAssertEqual(none, .nothing, "settings_render returned nil")
+        let boom = await miss.renderSettingsResult(extensionID: id, sectionID: "boom")
+        XCTAssertEqual(boom, .failed(ExtensionRegistry.renderFailed), "settings_render threw")
+        let bad = await miss.renderSettingsResult(extensionID: id, sectionID: "bad")
+        XCTAssertEqual(bad, .failed(ExtensionRegistry.renderFailed), "an answer that is no settings tree")
+        let gone = await miss.renderSettingsResult(extensionID: "com.test.nosuch", sectionID: "nil")
+        XCTAssertEqual(gone, .failed(ExtensionRegistry.renderFailed), "no live extension")
+
+        // The old SettingsUI? contract for its other callers: nothing and a failure both read as nil.
+        let oldNone = await miss.renderSettingsAsync(extensionID: id, sectionID: "nil")
+        let oldBoom = await miss.renderSettingsAsync(extensionID: id, sectionID: "boom")
+        XCTAssertTrue(oldNone == nil && oldBoom == nil)
+    }
+
     @MainActor
     func testDynamicSectionRoundTrip() async throws {
         let (registry, fake) = try makeDynRegistry()
