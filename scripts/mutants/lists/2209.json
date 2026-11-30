@@ -1,0 +1,30 @@
+{
+ "entry": "2209",
+ "filter": "DchListParseTests/testMetaWire",
+ "mutants": [
+  {
+   "name": "2209-drop-knownEmpty",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard !open.isEmpty || knownEmpty ||",
+   "new": "guard !open.isEmpty ||",
+   "expect": "killed",
+   "note": "#2209: the row that must fail is testMetaWireKnownEmptyIsOpenEmptyOthersStayUnknown (known empty: open []) and testMetaWireOpenTotalAloneKeepsTheMeta"
+  },
+  {
+   "name": "2209-knownEmpty-ignores-hasPRs",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let knownEmpty = meta.hasPRs && meta.openPRs.isEmpty",
+   "new": "let knownEmpty = meta.openPRs.isEmpty",
+   "expect": "killed",
+   "note": "#2209: the row that must fail is testMetaWireKnownEmptyIsOpenEmptyOthersStayUnknown (no prs object / prs not an object: no meta key)"
+  },
+  {
+   "name": "2209-knownEmpty-after-filter",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let knownEmpty = meta.hasPRs && meta.openPRs.isEmpty",
+   "new": "let knownEmpty = meta.hasPRs && open.isEmpty",
+   "expect": "killed",
+   "note": "#2209: the row that must fail is testMetaWireKnownEmptyIsOpenEmptyOthersStayUnknown (all-filtered row) and testMetaWireAbsentWhenNothingSurvives"
+  }
+ ]
+}
