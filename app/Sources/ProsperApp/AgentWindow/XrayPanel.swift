@@ -1886,7 +1886,7 @@ enum XrayPRBadge: Equatable, Sendable {
         case .threads(let n): n == 1 ? "1 unresolved review thread" : "\(n) unresolved review threads"
         case .conflict: "Merge conflict with the base branch"
         case .draft: "Draft pull request"
-        case .autoMerge: "Auto-merge is on (read only)"
+        case .autoMerge: "Auto-merge is on"   // #2223: the row's menu turns it off
         }
     }
 
@@ -1938,18 +1938,233 @@ struct XrayPRBadges: View {
 }
 
 /// #2051: a PR row's right-click "Copy repo#N" (StableMenu.swift's stableContextMenu, #2104); a row with no number (or
-/// any other tab's row) gets no menu at all.
+/// any other tab's row) gets no menu at all. #2223: a PR row with a pullURL also gets its auto-merge item.
 struct XrayCopyMenu: ViewModifier {
     let copy: String?
+    /// #2223: the auto-merge item (nil: none) and what its click runs (the turn it names).
+    var merge: XrayAutoMergeItem? = nil
+    var toggle: (Bool) -> Void = { _ in }
+
+    struct Entries: Equatable { let copy: String?; let merge: XrayAutoMergeItem? }
+    enum Verb { case copy(String), merge(Bool) }
 
     @ViewBuilder func body(content: Content) -> some View {
-        if let copy {
-            content.stableContextMenu(XrayBottomList.copyMenuID, entries: copy, run: { (c: String) in XrayBottomList.copy(c) }) { c, run in
-                Button("Copy \(c)") { run(c) }
+        if copy != nil || merge != nil {
+            content.stableContextMenu(XrayBottomList.copyMenuID, entries: Entries(copy: copy, merge: merge), run: { (v: Verb) in
+                switch v {
+                case .copy(let c): XrayBottomList.copy(c)
+                case .merge(let on): toggle(on)
+                }
+            }) { e, run in
+                if let c = e.copy { Button("Copy \(c)") { run(.copy(c)) } }
+                if let m = e.merge {
+                    Button(m.title) { if case .turn(let on) = m { run(.merge(on)) } }.disabled(!m.enabled)
+                }
             }
         } else {
             content
         }
+    }
+}
+
+/// #2223: a PR row's auto-merge menu item, from the meta's state, the row's own run and what is known of gh and the repo.
+enum XrayAutoMergeItem: Equatable, Sendable {
+    /// "Turn on auto-merge" (true) or "Turn off auto-merge" (false).
+    case turn(Bool)
+    case installGh, repoOff, working
+
+    static let installText = "Install GitHub CLI (gh) to set auto-merge"
+    static let repoOffText = "Auto-merge is off for this repo"
+
+    var title: String {
+        switch self {
+        case .turn(true): "Turn on auto-merge"
+        case .turn(false): "Turn off auto-merge"
+        case .installGh: Self.installText
+        case .repoOff: Self.repoOffText
+        case .working: "Setting auto-merge…"
+        }
+    }
+    var enabled: Bool { if case .turn = self { true } else { false } }
+}
+
+/// #2223: one PR row's auto-merge state, pure so the flow is tested without a view. `override` is what Prosper's own
+/// last good run set (the badge shows it at once) until the meta says the same; one run at a time.
+struct XrayAutoMergeRow: Equatable {
+    private(set) var override: Bool?
+    /// The turn in flight (true: on).
+    private(set) var pending: Bool?
+    /// The last run's failure, under the row.
+    private(set) var line: String?
+
+    /// What the badge shows: Prosper's own last good run, else the meta.
+    func shown(meta: Bool) -> Bool { override ?? meta }
+    /// A click: true when the run starts now (a click while one runs does nothing).
+    mutating func begin(_ on: Bool) -> Bool {
+        if pending != nil { return false }   // one run at a time
+        (pending, line) = (on, nil)
+        return true
+    }
+    /// The run's end: nil the turn took (the override), else its one-line reason.
+    mutating func finish(_ failure: String?) {
+        guard let on = pending else { return }
+        pending = nil
+        if let failure { line = failure } else { override = on }
+    }
+    /// The meta's value arrived: once it agrees, the override drops (true when this changed anything).
+    mutating func seen(meta: Bool) -> Bool {
+        guard override == meta else { return false }
+        override = nil
+        return true
+    }
+    /// The in-flight line, else the failure.
+    var status: String? {
+        pending.map { $0 ? "Turning on auto-merge…" : "Turning off auto-merge…" } ?? line
+    }
+}
+
+/// #2223: the PRs tab's auto-merge toggle for the app's run: each row's state by its pull URL, whether gh is installed
+/// (looked up off main when the tab shows, until found), each repo's merge settings and each PR's node id (read once,
+/// at a pull URL's first turn).
+/// Publishes only on a click's start and end or a probe's change: no timer, no poll.
+@MainActor final class XrayAutoMerge: ObservableObject {
+    static let shared = XrayAutoMerge()
+    enum GH: Equatable { case unknown, found(String), missing }
+    @Published private(set) var rows: [String: XrayAutoMergeRow] = [:]
+    @Published private(set) var gh = GH.unknown
+    /// Repos whose settings say auto-merge is not allowed.
+    @Published private(set) var repoOff: Set<String> = []
+    /// Each repo's merge settings, read with a pull URL's first turn (a failed read is not kept).
+    private(set) var repos: [String: GitHubCLI.RepoMerge] = [:]
+    /// Each pull URL's node id, read once per app run with its repo's settings (a failed read is not kept).
+    private(set) var ids: [String: String] = [:]
+    private var probing = false
+    /// Seams: gh's runner (none under XCTest) and the file check behind GitHubCLI.path.
+    var run: GitHubCLI.Run = GitHubCLI.run
+    var isExecutableFile: @Sendable (String) -> Bool = { GitHubCLI.isExecutableFile($0) }
+    var env: [String: String] = GitHubCLI.appEnv
+    /// Tests only: the gh runs started (each a counted unit of work).
+    private(set) var runs = 0
+
+    /// The row's menu item: none without a pullURL; disabled with no gh, while running, or for a repo that does not
+    /// allow auto-merge (turning off stays offered: it was allowed when set).
+    func item(_ url: URL?, meta: Bool) -> XrayAutoMergeItem? {
+        guard let url else { return nil }
+        if gh == .missing { return .installGh }
+        let row = rows[url.absoluteString] ?? XrayAutoMergeRow()
+        if row.pending != nil { return .working }
+        let on = row.shown(meta: meta)
+        if !on, let repo = GitHubCLI.target(url)?.repo, repoOff.contains(repo) { return .repoOff }
+        return .turn(!on)
+    }
+
+    /// The meta's value for `url`'s row: drops an override it now agrees with (no publish otherwise).
+    func seen(_ url: URL, meta: Bool) {
+        let k = url.absoluteString
+        guard var r = rows[k], r.override == meta else { return }
+        _ = r.seen(meta: meta)
+        rows[k] = r
+    }
+
+    /// Looks gh up off main unless already found (so an install is seen the next time the tab shows).
+    func probe() async {
+        if case .found = gh { return }
+        guard !probing else { return }
+        probing = true
+        defer { probing = false }
+        let check = isExecutableFile
+        let p = await Task.detached(priority: .utility) { GitHubCLI.path(isExecutableFile: check) }.value
+        let now: GH = p.map { .found($0) } ?? .missing
+        if gh != now { gh = now }
+    }
+
+    /// One click: turns `url`'s auto-merge on or off through GitHub's own mutation (gh api graphql), off main; the first
+    /// turn of a pull URL reads its repo's settings and its node id first. The row shows the run, then the badge flips or
+    /// the reason shows. It never merges or enqueues the PR now.
+    func toggle(_ url: URL, on: Bool) async {
+        let k = url.absoluteString
+        var row = rows[k] ?? XrayAutoMergeRow()
+        guard row.begin(on) else { return }
+        rows[k] = row
+        let failure = await turn(url, on: on)
+        row = rows[k] ?? row
+        row.finish(failure)
+        rows[k] = row
+    }
+
+    /// The run itself: nil when it took, else the row's line.
+    private func turn(_ url: URL, on: Bool) async -> String? {
+        if gh == .unknown { await probe() }
+        guard case .found(let path) = gh else { return XrayAutoMergeItem.installText }
+        guard let t = GitHubCLI.target(url) else { return "not a GitHub pull request" }
+        if on, repos[t.repo]?.autoMergeAllowed == false { return XrayAutoMergeItem.repoOffText }
+        let k = url.absoluteString
+        if ids[k] == nil {
+            switch await call(path, GitHubCLI.lookupArgs(t), { GitHubCLI.lookupAnswer($0) }) {
+            case .failure(let f): return f.line
+            case .success(let l):
+                repos[t.repo] = l.repo
+                ids[k] = l.id
+                if !l.repo.autoMergeAllowed { repoOff.insert(t.repo) }
+            }
+        }
+        guard let id = ids[k] else { return GitHubCLI.unexpected }
+        guard on else { return await call(path, GitHubCLI.disableArgs(id: id), { GitHubCLI.failure($0) }) }
+        guard let m = repos[t.repo], m.autoMergeAllowed else { return XrayAutoMergeItem.repoOffText }
+        guard let method = m.method else { return "no merge method is allowed for this repo" }
+        return await call(path, GitHubCLI.enableArgs(id: id, method: method), { GitHubCLI.failure($0) })
+    }
+
+    /// One gh run and the reading of its answer, both off main.
+    private func call<T: Sendable>(_ path: String, _ args: [String], _ read: @escaping @Sendable (GitHubCLI.Output?) -> T) async -> T {
+        runs += 1
+        let run = run, env = env
+        return await Task.detached(priority: .utility) { read(run(path, args, env, GitHubCLI.timeout)) }.value
+    }
+}
+
+/// #2223: a PR row with a pullURL: the #2204 link (or the plain line with no opener), its badges with the auto-merge
+/// override, the auto-merge item in its menu and the run's line under it.
+struct XrayPRRow: View {
+    let l: XrayBottomLine
+    let url: URL
+    let list: XrayBottomList
+    @ObservedObject var merge: XrayAutoMerge
+    @Environment(\.xrayBottomOpen) var open
+
+    var body: some View {
+        let meta = l.badges.contains(.autoMerge), row = merge.rows[url.absoluteString]
+        let shown = Self.line(l, autoMerge: row?.shown(meta: meta) ?? meta)
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if let open {
+                    Button { open(url) } label: { list.line(shown).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .pointerStyle(.link)
+                        .help(l.detail)
+                        .accessibilityLabel(shown.openLabel)   // #2051: the badges in words
+                        .accessibilityAddTraits(.isButton)
+                } else {
+                    list.line(shown)
+                }
+            }
+            .modifier(XrayCopyMenu(copy: l.copy, merge: merge.item(url, meta: meta),
+                                   toggle: { [merge, url] on in Task { await merge.toggle(url, on: on) } }))
+            if let status = row?.status {
+                Text(verbatim: status).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
+                    .padding(.leading, sz(18))
+            }
+        }
+        .onChange(of: meta, initial: true) { _, m in merge.seen(url, meta: m) }
+    }
+
+    /// The row as drawn: its badges with auto-merge as `autoMerge` says (kept in the badges' fixed place, last).
+    static func line(_ l: XrayBottomLine, autoMerge: Bool) -> XrayBottomLine {
+        guard l.badges.contains(.autoMerge) != autoMerge else { return l }
+        var s = l
+        s.badges.removeAll { $0 == .autoMerge }
+        if autoMerge { s.badges.append(.autoMerge) }
+        return s
     }
 }
 
@@ -2147,14 +2362,8 @@ struct XrayBottomList: View {
     /// #2204: a row with a url is a plain button (one click, no confirm) with the pointing hand, its help the detail (a PR's
     /// title); without one, or with no opener, the read-only line.
     @ViewBuilder func row(_ l: XrayBottomLine) -> some View {
-        if let url = l.url, let open {
-            Button { open(url) } label: { line(l).contentShape(Rectangle()) }
-                .buttonStyle(.plain)
-                .pointerStyle(.link)
-                .help(l.detail)
-                .accessibilityLabel(l.openLabel)   // #2051: the badges in words
-                .accessibilityAddTraits(.isButton)
-                .modifier(XrayCopyMenu(copy: l.copy))
+        if let url = l.url {
+            XrayPRRow(l: l, url: url, list: self, merge: XrayAutoMerge.shared)   // #2204 link, #2223 auto-merge
         } else {
             line(l).modifier(XrayCopyMenu(copy: l.copy))
         }
@@ -2539,6 +2748,7 @@ struct XrayBottomPRs: View, Equatable {
         let _ = XrayBottomLists.bodyProbe?("prs")
         XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,
                        footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)
+            .task { await XrayAutoMerge.shared.probe() }   // #2223: gh looked up off main when the tab shows, until found
     }
 }
 
