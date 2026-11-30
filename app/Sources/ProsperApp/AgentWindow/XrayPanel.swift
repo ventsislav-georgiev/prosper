@@ -2266,9 +2266,24 @@ struct XrayAgentSwitch: Equatable {
     /// The target the last switch named, the row `line` sits under.
     private(set) var last: String?
     private(set) var line: String?
+    /// #2233: dch's `viewing` as last reported before the last switch landed, and whether that switch landed (`.shown`)
+    /// with dch reporting nothing new since (`saw` clears it for good, until the next begin).
+    private(set) var seen: String?
+    private(set) var held = false
 
     /// #2222: the view the eye and the AX value "Shown" mark: dch's `viewing` when it says, else Prosper's last switch.
-    func view(_ viewing: String?) -> String? { viewing ?? shown }
+    /// #2233: after Prosper's own switch lands, dch's `viewing` still names the old view until its next poll: while it
+    /// equals `seen`, the eye marks the switch; once dch reports anything else (`saw`), dch again, even back to `seen`.
+    func view(_ viewing: String?) -> String? { held && viewing == seen ? shown : viewing ?? shown }
+    /// #2233: dch reported `viewing`. In flight, a new value becomes `seen` (dch moved before the switch landed); after
+    /// a landed switch, any value other than `seen` ends `held` for good. True only when the state changed.
+    mutating func saw(_ viewing: String?) -> Bool {
+        guard viewing != seen else { return false }
+        if pending != nil { seen = viewing; return true }
+        guard held else { return false }
+        held = false
+        return true
+    }
     /// #2222: whether `ref`'s row shows: always, unless it is the whenAway Main row; that one while Prosper's last switch
     /// shows a subagent, and while its own switch runs or its answer line stands (so the answer is never dropped).
     func shows(_ ref: XrayAgentRef) -> Bool {
@@ -2277,16 +2292,16 @@ struct XrayAgentSwitch: Equatable {
     }
 
     /// A click: true when the switch runs now (a click while one runs does nothing).
-    mutating func begin(_ target: String) -> Bool {
+    mutating func begin(_ target: String, viewing: String? = nil) -> Bool {
         guard pending == nil else { return false }
-        (pending, last, line) = (target, target, nil)
+        (pending, last, line, seen, held) = (target, target, nil, viewing, false)
         return true
     }
     mutating func finish(_ r: XrayAgentView) {
         guard pending != nil else { return }
         pending = nil
         switch r {
-        case .shown(let t): (shown, line) = (t, nil)
+        case .shown(let t): (shown, line, held) = (t, nil, true)
         case .busy: line = Self.busy
         case .refused(let why, let main):
             line = "Couldn't switch: \(why)"
@@ -2300,9 +2315,16 @@ struct XrayAgentSwitch: Equatable {
 @MainActor final class XrayAgentSwitchModel: ObservableObject {
     @Published private(set) var state = XrayAgentSwitch()
     /// Runs `go` once for `target` unless a switch is already in flight; its answer lands in `state`.
-    func run(_ target: String, _ go: @escaping @MainActor () async -> XrayAgentView) {
-        guard state.begin(target) else { return }
+    func run(_ target: String, viewing: String? = nil, _ go: @escaping @MainActor () async -> XrayAgentView) {
+        guard state.begin(target, viewing: viewing) else { return }
         Task { @MainActor in let r = await go(); self.state.finish(r) }
+    }
+    /// #2233: dch's `viewing` as a row sees it (on appear and on each change); writes `state` (one publish) only when
+    /// that changes it, so a poll or a redraw with the same value publishes nothing. Every row of the panel shares this
+    /// model and the session's one `viewing`, so the first row's call does the work and the rest are no-ops.
+    func saw(_ viewing: String?) {
+        var s = state
+        if s.saw(viewing) { state = s }
     }
 }
 
@@ -2546,12 +2568,13 @@ struct XrayAgentRow<Label: View>: View {
                         .padding(.leading, sz(16))
                 }
             }
+            .onChange(of: ref.viewing, initial: true) { _, v in sw.saw(v) }   // #2233: on appear too (moved while closed)
         }
     }
 
     func run() {
         let open = open, key = ref.key, id = ref.id
-        sw.run(ref.target) { await open.view(key, id) }
+        sw.run(ref.target, viewing: ref.viewing) { await open.view(key, id) }
     }
 }
 
