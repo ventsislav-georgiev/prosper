@@ -1,0 +1,78 @@
+{
+ "entry": "2202",
+ "filter": "AgentIslandPlanLimitsTests/testSidebarOpensThroughTheControllerAndKeepsItsOwnPopover|AgentSidebarPlanLineTests",
+ "mutants": [
+  {
+   "name": "2202-sidebar-open-ignores-window",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "guard on, sidebar ? windowWatching : store.expanded, store.planUsage != nil else",
+   "new": "guard on, sidebar ? true : store.expanded, store.planUsage != nil else",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is testSidebarOpensThroughTheControllerAndKeepsItsOwnPopover \"the window hidden: no sidebar line, no popover\" (opens with the window hidden)"
+  },
+  {
+   "name": "2202-island-collapse-closes-sidebar",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if !store.planLimitsInSidebar { closePlanLimits() }",
+   "new": "if !store.planLimitsInSidebar || true { closePlanLimits() }",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is same row, \"the island collapsing leaves the sidebar's popover open\""
+  },
+  {
+   "name": "2202-window-hide-keeps-popover",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if !windowWatching, store?.planLimitsInSidebar == true { closePlanLimits() }",
+   "new": "if !windowWatching, store?.planLimitsInSidebar == true, false { closePlanLimits() }",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is same row, \"the window hid: its popover goes\""
+  },
+  {
+   "name": "2202-close-keeps-anchor",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if store?.planLimitsInSidebar == true { store?.planLimitsInSidebar = false }",
+   "new": "if false { store?.planLimitsInSidebar = false }",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is same row, \"closed: the next open picks its line\" (flag stays true)"
+  },
+  {
+   "name": "2202-open-keeps-old-anchor",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if store.planLimitsInSidebar != sidebar { store.planLimitsInSidebar = sidebar }",
+   "new": "if false { store.planLimitsInSidebar = sidebar }",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is same row, \"anchored to the sidebar's line\""
+  },
+  {
+   "name": "2202-sidebar-line-not-live",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".onReceive(store.$planUsage) { if usage != $0 { usage = $0 } }",
+   "new": ".onReceive(store.$planUsage) { _ in }",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is AgentSidebarPlanLineTests/testNoLineWithNoDataAndItFollowsTheStore \"the store's line arrived: drawn\""
+  },
+  {
+   "name": "2202-sidebar-words-not-text",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "Text(verbatim: u.text).font(Neon.font(10.5).monospacedDigit())",
+   "new": "Text(verbatim: u.plan).font(Neon.font(10.5).monospacedDigit())",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is AgentSidebarPlanLineTests/testLineReadsTheIslandsWordsLabelAndHelp \"the drawn words\""
+  },
+  {
+   "name": "2202-sidebar-help-no-hint",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": ".help(Text(verbatim: AgentIslandView.planLineHelp(u)))",
+   "new": ".help(Text(verbatim: u.help()))",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is same row, help == AgentIslandView.planLineHelp(u) and == the island's"
+  },
+  {
+   "name": "2202-mini-no-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "HStack(spacing: 0) { modeSwitch; AgentSidebarPlanLine(store: store, model: model) }\n                    modeSwitch\n",
+   "new": "HStack(spacing: 0) { modeSwitch; AgentSidebarPlanLine(store: store, model: model) }\n",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is AgentSidebarPlanLineTests/testFullDrawsItOnTheSwitchRowMiniDoesNot \"Mini's rail: no line\" (ViewThatFits takes its last child when none fits)"
+  }
+ ]
+}

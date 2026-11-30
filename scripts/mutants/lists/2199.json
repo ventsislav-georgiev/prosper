@@ -11,6 +11,14 @@
    "note": "#2199: the row that must fail is SessionKnownCountsTests/testListRowWithoutTheKeyKeepsTheLastListCount (2nd poll without key has no X-ray entry, so nil instead of 3)"
   },
   {
+   "name": "2199-list-carry-schedules",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "schedules: r.schedules ?? x?.schedules ?? b?.schedules",
+   "new": "schedules: r.schedules ?? x?.schedules",
+   "expect": "killed",
+   "note": "#2199 (QA n3): the row that must fail is SessionKnownCountsTests/testListRowWithoutTheKeyKeepsTheLastListCount (\"no key: the last schedules count stays\")"
+  },
+  {
    "name": "2199-xray-carry",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "r.questions ?? x?.questions ?? b?.questions",
