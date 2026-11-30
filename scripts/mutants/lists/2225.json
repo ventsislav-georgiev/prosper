@@ -1,0 +1,14 @@
+{
+ "entry": "2225",
+ "filter": "XrayDrawerLoaderTests/testAHiddenLoaderIsNotCounted|TextViewerSettingsPaneTests",
+ "mutants": [
+  {
+   "name": "2225-hidden-counted",
+   "file": "app/Tests/ProsperAppTests/XrayDrawerLoaderTests.swift",
+   "old": "        guard !v.isHidden else { return [] }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "loaders(in:) counts hidden subtrees again: testAHiddenLoaderIsNotCounted 3 != 1, and the four TextViewerSettingsPaneTests rows 1 != 0"
+  }
+ ]
+}
