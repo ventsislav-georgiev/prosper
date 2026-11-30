@@ -41,9 +41,10 @@ struct XrayMemory: Equatable {
     var doneWarn: String?
     var droppedCount: Int
     /// #2183 (dch #783, README "Complete or not"): the whole list as dch knows it, an empty one included: the header's
-    /// partial false and a done line, which for a command-sourced list (`source` "command") also says nothing dropped (a
-    /// cut run shows only there). A header with no "partial" key (an older dch) reads false, as before: final.
-    var final: Bool { !partial && !(source == "command" && droppedCount > 0) }
+    /// partial false and a done line. The done line's dropped (lines dch skipped, rows past its cap) and its warn (a
+    /// command's 5 s or 32 MB stop) are stable per run and never make a list not final. A header with no "partial" key
+    /// (an older dch) reads false, as before: final.
+    var final: Bool { !partial }
     /// Lines left out here: over 64 KB, past the row limit, or not valid JSON for any line kind.
     var skippedLines: Int
     var items: [Item]
