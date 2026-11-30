@@ -105,8 +105,9 @@ final class AgentIslandDefaultEffortTests: XCTestCase {
     }
 
     /// The row on the real accessibility tree of a never-shown window, at two scales: named "Default effort", showing the
-    /// saved level (or "Claude Code picks"), between the Default model field and the Pairs field (the Default model row
-    /// was the New session section's last). The Default model field is unchanged (still a text field, named).
+    /// saved level (or "Claude Code picks"), under the Default model field: the model field sits between the Codex
+    /// command field and it (#2246: was the Pairs field, gone since #1820, so the walk waited out its 5 s ceiling and the
+    /// order check never ran). The Default model field is unchanged (still a text field, named).
     @MainActor
     func testSettingsRowSitsUnderDefaultModelAndShowsTheSavedPick() {
         withSavedPrefs {
@@ -122,12 +123,12 @@ final class AgentIslandDefaultEffortTests: XCTestCase {
                         t.first { $0.named("Default effort") && $0.role != "AXStaticText" && $0.named(shown) }
                     }
                     func model(_ t: [AXTreeNode]) -> AXTreeNode? { t.first { $0.label == "Default model" && $0.role == "AXTextField" } }
-                    func pairs(_ t: [AXTreeNode]) -> AXTreeNode? { t.first { $0.label == "Sidekick suffix" && $0.role == "AXTextField" } }
+                    func codex(_ t: [AXTreeNode]) -> AXTreeNode? { t.first { $0.label == "Codex command" && $0.role == "AXTextField" } }
                     let size = CGSize(width: sz(560), height: sz(1000))
                     let tree = AXTreeSupport.tree(AgentIslandPane().frame(width: size.width).preferredColorScheme(.dark), size) {
-                        effort($0) != nil && model($0) != nil && pairs($0) != nil
+                        effort($0) != nil && model($0) != nil && codex($0) != nil
                     }
-                    let e = effort(tree), m = model(tree), p = pairs(tree)
+                    let e = effort(tree), m = model(tree), c = codex(tree)
                     if e == nil {   // only on failure: what the tree held, for the log
                         print("#1454 FRAMES \(stored) at \(scale): " + tree.filter { !($0.label + $0.title + $0.value).isEmpty }
                             .map { "\($0.role)|\($0.label)|\($0.title)|\($0.value)" }.joined(separator: " ; "))
@@ -135,9 +136,10 @@ final class AgentIslandDefaultEffortTests: XCTestCase {
                     XCTAssertTrue(e != nil, "the effort picker, named, showing \(shown) at \(scale)")
                     XCTAssertTrue(tree.contains { $0.role == "AXStaticText" && $0.named("Default effort") }, "the row's title at \(scale)")
                     XCTAssertEqual(m?.value, "claude-example-1", "the Default model field as before at \(scale)")
-                    guard let ef = e?.frame, let mf = m?.frame, let pf = p?.frame else { continue }
-                    XCTAssertGreaterThan((mf.midY - ef.midY) * (ef.midY - pf.midY), 0,
-                                         "between Default model and the Pairs field at \(scale)")
+                    XCTAssertNotNil(c, "the Codex command field, the order check's other end, at \(scale)")
+                    guard let ef = e?.frame, let mf = m?.frame, let cf = c?.frame else { continue }
+                    XCTAssertGreaterThan((cf.midY - mf.midY) * (mf.midY - ef.midY), 0,
+                                         "under Default model (Codex command, Default model, Default effort) at \(scale)")
                 }
             }
         }

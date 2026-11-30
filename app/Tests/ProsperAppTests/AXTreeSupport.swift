@@ -106,6 +106,18 @@ enum AXTreeSupport {
         return tree
     }
 
+    /// #2246: an `until` for a row that reads an ABSENCE (a poll for the thing itself always ran to the 5 s ceiling on a
+    /// green run): done at once when `wrong` shows (the caller then reads it and fails), else once `shown` (the page
+    /// drew) has held on `passes` walks: at least passes x 50 ms of run loop after the body drew, for a late wrong one.
+    static func absence(shown: @escaping ([AXTreeNode]) -> Bool, wrong: @escaping ([AXTreeNode]) -> Bool,
+                        passes: Int = 8) -> ([AXTreeNode]) -> Bool {
+        var n = 0
+        return { t in
+            if shown(t) { n += 1 }
+            return wrong(t) || n >= passes
+        }
+    }
+
     /// One device pixel in points for `win`: 1 / its backingScaleFactor, never more than 1 (no factor: 1). A layout is
     /// rounded to the pixel, so a "one rounding step" tolerance is this, not a literal 0.5 (that is one pixel at 2x only;
     /// the CI runner's display backs at 1x, where a pixel is 1 pt).
