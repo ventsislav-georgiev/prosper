@@ -308,7 +308,7 @@ extension AgentWindowD1Tests {
             m.pickNewSessionAgent(.codex)
             XCTAssertEqual(m.newSession?.command, "codex --search", "Codex: its setting")
             m.pickNewSessionAgent(.shell)
-            XCTAssertEqual(m.newSession?.command, "", "Login shell: empty")
+            XCTAssertEqual(m.newSession?.command, "", "Shell: empty")
             m.pickNewSessionAgent(.claude)
             XCTAssertEqual(m.newSession?.command, "headroom wrap claude --chrome", "Claude: its setting")
             Preferences.agentIslandNewSessionCommand = ""
@@ -318,7 +318,7 @@ extension AgentWindowD1Tests {
             m.pickNewSessionAgent(.claude)
             XCTAssertEqual(m.newSession?.command, "claude", "Claude unset: claude (the form open already ran the inference)")
             m.pickNewSessionAgent(.shell)
-            XCTAssertEqual(m.newSession?.command, "", "Login shell: empty")
+            XCTAssertEqual(m.newSession?.command, "", "Shell: empty")
             m.pickNewSessionAgent(.codex)
             m.setNewSessionCommand("codex --oss")
             XCTAssertEqual(m.newSession?.command, "codex --oss", "a hand edit after a pick stays")

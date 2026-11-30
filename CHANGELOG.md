@@ -112,7 +112,7 @@ tag from the now-released section and put it on the new top draft.
   rest); double-click the divider to go back to it after a drag. (#2201)
 - New session form: an always-visible Agent choice (Claude | Codex | Shell) above Command sets the
   command for you and shows which agent the typed command runs; it replaces the small menu beside
-  the Command field (#2198)
+  the Command field. (#2198)
 - The open questions count on a session row no longer disappears a few seconds after it shows: a
   count Prosper already knows stays until dch reports a new one. (#2199)
 
