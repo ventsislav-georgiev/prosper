@@ -41,6 +41,14 @@
    "new": "EmptyView()",
    "expect": "killed",
    "note": "#2203: the row that must fail is AgentIslandPlanLimitsTests/testCardsAndCompactRowsSpeakTheSameWords (the tree has no poolExplanation)"
+  },
+  {
+   "name": "2203-no-week-pool",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "old": "u.weekPool = AgentPoolCore.headroom(live, claim: \"seven_day\", at: now)",
+   "new": "_ = live",
+   "expect": "killed",
+   "note": "#2203 (QA INFO v957): the row that must fail is AgentIslandPlanUsageTests/testPoolLineSumsEveryAccountsFreeShareAndTheHelpListsEachAccount (week 92%, the current account's own, not the pooled 130%)"
   }
  ]
 }
