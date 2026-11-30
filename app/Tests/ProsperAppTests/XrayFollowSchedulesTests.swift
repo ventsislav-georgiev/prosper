@@ -411,6 +411,55 @@ final class XrayFollowSchedulesTests: XCTestCase {
         XCTAssertTrue(v.hasPrefix("abcdxx") && v.count == 400 && v.hasSuffix("…"))
     }
 
+    /// dch 1.235.0: a row line with the new keys, parsed the way the follow parses it.
+    private func parsed(_ extra: String, prompt: String = "check CI") -> XraySchedules.Schedule? {
+        let line = #"{"schedule":{"id":"c1","kind":"cron","status":"pending","recurring":true,"cron":"*/10 * * * *","human":"every 10 minutes","durable":false,"prompt":""# + prompt
+            + #"","next":""# + Self.iso(600) + "\"" + extra + #","expires":null,"fires":1}}"#
+        return XraySchedules.parse([Data(line.utf8)]).schedules.first
+    }
+
+    func testMultiLinePromptRowIsFirstLineCardKeepsLines() throws {
+        let s = try XCTUnwrap(parsed("", prompt: "line one\\nline two"))
+        XCTAssertEqual(XrayScheduleRow(s, now: Self.base).prompt, "line one")
+        XCTAssertEqual(XrayScheduleRow(s, now: Self.base).spoken, "cron, every 10 minutes, pending, recurring, line one, in 10m")
+        XCTAssertEqual(XrayScheduleCard.fields(s, now: Self.base).first?.value, "line one\nline two")
+        let lead = try XCTUnwrap(parsed("", prompt: "\\n\\n  \\nfirst\\n\\n\\nsecond"))
+        XCTAssertEqual(XrayScheduleRow(lead, now: Self.base).prompt, "first")
+        XCTAssertEqual(XrayScheduleCard.fields(lead, now: Self.base).first?.value, "first\nsecond")
+    }
+
+    func testCutPromptEndsWithMarkerOnTheCardOnly() throws {
+        let s = try XCTUnwrap(parsed(#","cut":true"#, prompt: "a\\nb"))
+        XCTAssertTrue(s.cut)
+        XCTAssertEqual(XrayScheduleCard.fields(s, now: Self.base).first?.value, "a\nb\n…")
+        XCTAssertEqual(XrayScheduleRow(s, now: Self.base).prompt, "a")
+    }
+
+    func testJitterWording() throws {
+        func next(_ j: String) throws -> String {
+            let s = try XCTUnwrap(parsed(#","jitter_s":"# + j, prompt: "p"))
+            return try XCTUnwrap(XrayScheduleCard.fields(s, now: Self.base).first { $0.label == "Next" }).value
+        }
+        for j in ["0", "59", "null", "-5", "\"x\"", "1e400"] { XCTAssertFalse(try next(j).contains("later"), j) }
+        XCTAssertTrue(try next("60").hasSuffix("(in 10m) · runs about 1 min later"))
+        XCTAssertTrue(try next("600").hasSuffix("· runs about 10 min later"))
+        XCTAssertTrue(try next("5340").hasSuffix("· runs about 89 min later"))
+        XCTAssertTrue(try next("5400").hasSuffix("· runs about 1 h 30 min later"))
+        XCTAssertTrue(try next("7200").hasSuffix("· runs about 2 h later"))
+        XCTAssertNotNil(parsed(#","jitter_s":"x""#), "a bad jitter keeps the row")
+        XCTAssertNil(try XCTUnwrap(parsed(#","jitter_s":-5"#)).jitter)
+        XCTAssertEqual(try XCTUnwrap(parsed(#","jitter_s":1e30"#)).jitter, 31_536_000)
+    }
+
+    func testPreviousIdToleratedAndOldRowUnchanged() throws {
+        let s = try XCTUnwrap(parsed("", prompt: "check CI"))
+        XCTAssertEqual(s.prompt, "check CI"); XCTAssertFalse(s.cut); XCTAssertNil(s.jitter)
+        let line = #"{"schedule":{"id":"c2","kind":"cron","status":"pending","recurring":true,"durable":false,"prompt":"p","next":null,"jitter_s":null,"expires":null,"fires":2,"previous_id":"c1"}}"#
+        let n = try XCTUnwrap(XraySchedules.parse([Data(line.utf8)]).schedules.first)
+        XCTAssertEqual(n.id, "c2"); XCTAssertEqual(n.fires, 2)
+        XCTAssertEqual(XrayScheduleCard.fields(s, now: Self.base).first { $0.label == "Next" }?.value.hasSuffix("(in 10m)"), true)
+    }
+
     /// Red if the row has no click action or the panel does not go through its presenter.
     func testActivatingARowPresentsTheCard() {
         let shown = XrayPanelMemoryTests.Shown()
