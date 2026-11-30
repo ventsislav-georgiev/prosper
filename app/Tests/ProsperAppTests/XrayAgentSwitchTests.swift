@@ -60,6 +60,14 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(AgentWindowModel.viewAgentNoAnswer, "dch did not answer in 15 s")
     }
 
+    /// #2222: red at TIP (no dchViewAgentCap). dch 1.233.0 ends --view-agent itself by 12 s, its close rule inside, so
+    /// Prosper's bound sits above it and never kills dch mid-drive. Mutant 2222-bound-at-cap (viewAgentTimeout = 12) fails
+    /// the `>` line.
+    func testTheSwitchBoundSitsAboveDchsOwnCap() {
+        XCTAssertEqual(AgentWindowModel.dchViewAgentCap, 12)
+        XCTAssertTrue(AgentWindowModel.viewAgentTimeout > AgentWindowModel.dchViewAgentCap)
+    }
+
     /// One row per guard, so each guard's mutant (2053-guard-name-empty, -name-flag, -id-empty, -id-flag, -id-main)
     /// fails its own line: nothing dch would misread ever runs.
     func testGuardsNeverRunDch() async {
@@ -94,6 +102,10 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(map(#"{"name":"api","result":"refused","reason":"","detail":""}"#), .refused("dch could not switch"))
         XCTAssertEqual(map(#"{"name":"api","result":"refused","reason":"ambiguous","detail":"two rows; view moved to main"}"#),
                        .refused("two rows; view moved to main", main: true))
+        // #2222: dch 1.233.0's answer to the first SIGTERM is a refusal like any other (mutant 2222-interrupted-unanswered)
+        XCTAssertEqual(map(#"{"name":"api","result":"refused","reason":"interrupted","detail":""}"#), .refused("interrupted"))
+        XCTAssertEqual(map(#"{"name":"api","result":"refused","reason":"interrupted","detail":"view moved to main"}"#),
+                       .refused("view moved to main", main: true))
         XCTAssertEqual(map(nil), .unanswered, "no answer in the bound")
         XCTAssertEqual(map("api: switched"), .refused("unexpected answer from dch"))
         XCTAssertEqual(map(#"{"name":"api","result":"already_main"}"#, "a1"), .refused("unexpected answer from dch"))
@@ -149,7 +161,8 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertTrue(codex.main == nil)
         var none = Self.session()
         none.subagents = []
-        XCTAssertTrue(XrayBottomAgents(none, now: 10_000).main == nil, "no rows: no Main")
+        // #2222: no rows and no `viewing`: Main only while Prosper's own last switch left a subagent shown
+        XCTAssertEqual(XrayBottomAgents(none, now: 10_000).main?.agent?.whenAway, true, "no rows: Main only after a switch away")
         none.subagents = nil
         XCTAssertTrue(XrayBottomAgents(none, now: 10_000).main == nil, "unknown: no Main")
         XCTAssertTrue(XrayBottomAgents(nil, now: 10_000).main == nil)
@@ -160,6 +173,129 @@ final class XrayAgentSwitchTests: XCTestCase {
         let (x, y) = (XrayBottomAgents(bgClaude, now: 10_000), XrayBottomAgents(bgCodex, now: 10_000))
         XCTAssertEqual(x.lines, y.lines)
         XCTAssertFalse(x == y, "the Main row is part of the list's equality")
+    }
+
+    // MARK: #2221 run_in_background, #2222 viewing
+
+    /// #2221: red at TIP (no runInBackground). A JSON true or false only; absent or any other type is nil (unknown).
+    /// Mutant 2221-rib-any-number (the CFBoolean check dropped) fails the `1` line.
+    func testRunInBackgroundParse() throws {
+        let json = #"[{"state":"running","id":"t","run_in_background":true},{"state":"running","id":"f","run_in_background":false},"#
+            + #"{"state":"running","id":"a"},{"state":"running","id":"n","run_in_background":1},"#
+            + #"{"state":"running","id":"s","run_in_background":"true"},{"state":"running","id":"z","run_in_background":null}]"#
+        let list = DchSubagent.list(try JSONSerialization.jsonObject(with: Data(json.utf8)))
+        XCTAssertEqual(list?.count, 6)
+        XCTAssertEqual(list?.first?.runInBackground, true)
+        XCTAssertEqual(list?.dropFirst().first?.runInBackground, false)
+        XCTAssertTrue(list?.dropFirst(2).first?.runInBackground == nil, "absent: unknown")
+        XCTAssertTrue(list?.dropFirst(3).first?.runInBackground == nil, "a number is not a bool")
+        XCTAssertTrue(list?.dropFirst(4).first?.runInBackground == nil, "a string is not a bool")
+        XCTAssertTrue(list?.last?.runInBackground == nil, "null is not a bool")
+    }
+
+    /// #2221: red at TIP (the foreground row clickable). A running subagent dch says ran in the foreground is plain (no
+    /// click, no "Show"); a backgrounded one and an unknown one (older dch) stay clickable. Mutant 2221-viewable-ignores-rib
+    /// (the `!= false` check dropped) fails the false line; 2221-viewable-needs-true (`== true`) fails the absent line.
+    func testForegroundSubagentIsPlain() {
+        var s = Self.session()
+        s.subagents = [DchSubagent(state: "running", id: "f1", type: "Explore", description: "Foreground", started: 9_300, runInBackground: false),
+                       DchSubagent(state: "running", id: "b1", type: "Explore", description: "Backgrounded", started: 9_200, runInBackground: true),
+                       DchSubagent(state: "running", id: "u1", type: "Explore", description: "Unknown", started: 9_100)]
+        let a = XrayBottomAgents(s, now: 10_000)
+        XCTAssertEqual(a.lines?.map(\.detail), ["Foreground", "Backgrounded", "Unknown"])
+        XCTAssertEqual(a.lines?.map { $0.agent?.axLabel }, [nil, "Show Backgrounded", "Show Unknown"])
+        XCTAssertFalse(XrayBottomAgents.viewable(DchSubagent(state: "running", id: "f1", runInBackground: false)))
+        XCTAssertTrue(XrayBottomAgents.viewable(DchSubagent(state: "running", id: "u1")))
+        // only foreground rows and no `viewing`: Main only after Prosper switched away
+        s.subagents = [DchSubagent(state: "running", id: "f1", type: "Explore", description: "Foreground", started: 9_300, runInBackground: false)]
+        XCTAssertEqual(XrayBottomAgents(s, now: 10_000).main?.agent?.whenAway, true)
+    }
+
+    /// #2222: red at TIP (no DchListRow.viewing). A non-empty string of at most 64 characters OutsideText leaves whole;
+    /// anything else nil. Mutants 2222-viewing-no-cap, 2222-viewing-unsafe and 2222-viewing-empty fail their lines.
+    func testViewingParse() {
+        XCTAssertEqual(DchListRow.viewing("a1b2c3"), "a1b2c3")
+        XCTAssertEqual(DchListRow.viewing("main"), "main")
+        XCTAssertEqual(DchListRow.viewing(String(repeating: "a", count: 64))?.count, 64)
+        XCTAssertTrue(DchListRow.viewing(String(repeating: "a", count: 65)) == nil, "over 64 characters")
+        XCTAssertTrue(DchListRow.viewing("a\u{7}1") == nil, "a control character")
+        XCTAssertTrue(DchListRow.viewing("a\u{202E}1") == nil, "a format character")
+        XCTAssertTrue(DchListRow.viewing("") == nil, "empty")
+        XCTAssertTrue(DchListRow.viewing(7) == nil, "not a string")
+        XCTAssertTrue(DchListRow.viewing(nil) == nil, "absent")
+        let rows = DchCommand.parseListJSON(Data(#"[{"name":"api","alias":"","viewing":"a1"},{"name":"old","alias":""}]"#.utf8))
+        XCTAssertEqual(rows.first?.viewing, "a1")
+        XCTAssertTrue(rows.last?.viewing == nil, "an older dch: unknown")
+    }
+
+    /// #2222: red at TIP (no view(_:)). dch's `viewing`, when it says, marks the view over Prosper's last switch; absent,
+    /// the last switch as before (the unanswered reset stays: testSwitchStateIsHonest). Mutant 2222-eye-last-switch-first
+    /// (`shown ?? viewing`) fails the second line; the rows carry the session's viewing (2222-ref-no-viewing).
+    func testTheEyeFollowsViewingOverTheLastSwitch() {
+        var st = XrayAgentSwitch()
+        XCTAssertTrue(st.begin("a1"))
+        st.finish(.shown("a1"))
+        XCTAssertEqual(st.view(nil), "a1", "dch did not say: Prosper's last switch")
+        XCTAssertEqual(st.view("main"), "main", "dch says main: the eye moves to Main")
+        XCTAssertEqual(XrayAgentSwitch().view("a2"), "a2", "known without a switch from Prosper")
+        var s = Self.session()
+        s.viewing = "a1"
+        let a = XrayBottomAgents(s, now: 10_000)
+        XCTAssertEqual(a.lines?.compactMap(\.agent).first?.viewing, "a1")
+        XCTAssertEqual(a.main?.agent?.viewing, "a1")
+    }
+
+    /// #2222: red at TIP (Main followed any live row). The Main row in each case. Mutants 2222-main-no-viewable (the
+    /// viewable term dropped), 2222-main-away-only-true (`away == true`), 2222-main-never-whenaway (whenAway false) and
+    /// 2222-shows-always (shows' guard returns true) fail their lines.
+    func testTheMainRowInEachCase() {
+        var bg = Self.session()   // a background row only: nothing clickable
+        bg.subagents = [DchSubagent(state: "background", id: "a2", type: "worker-sonnet", description: "Watch CI", started: 9_500)]
+        var s = Self.session()   // a1 running, clickable
+        s.viewing = "main"
+        XCTAssertEqual(XrayBottomAgents(s, now: 10_000).main?.agent?.whenAway, false, "a clickable row: Main, whatever dch says")
+        bg.viewing = "main"
+        XCTAssertTrue(XrayBottomAgents(bg, now: 10_000).main == nil, "nothing clickable and dch says main: no Main")
+        bg.viewing = "a2"
+        XCTAssertEqual(XrayBottomAgents(bg, now: 10_000).main?.agent?.whenAway, false, "dch says a subagent shows: Main")
+        bg.subagents = []
+        XCTAssertEqual(XrayBottomAgents(bg, now: 10_000).main?.agent?.whenAway, false, "even with no rows left: the way back")
+        bg.viewing = nil
+        let away = XrayBottomAgents(bg, now: 10_000).main?.agent
+        XCTAssertEqual(away?.whenAway, true, "dch did not say: Main as Prosper's own switch says")
+        var st = XrayAgentSwitch()
+        guard let away else { return XCTFail("no Main row") }
+        XCTAssertFalse(st.shows(away), "nothing switched: no Main")
+        XCTAssertTrue(st.begin("a2"))
+        XCTAssertTrue(st.shows(away) == false, "a subagent switch in flight is not the Main row's")
+        st.finish(.shown("a2"))
+        XCTAssertTrue(st.shows(away), "Prosper switched to a subagent: Main")
+        XCTAssertTrue(st.begin("main"))
+        st.finish(.shown("main"))
+        XCTAssertFalse(st.shows(away), "back on main: no Main")
+        XCTAssertTrue(st.shows(XrayAgentRef(key: Self.key, id: nil, name: "Main")), "a plain Main row always shows")
+        var codex = Self.session(agent: "codex")
+        codex.viewing = "a1"
+        XCTAssertTrue(XrayBottomAgents(codex, now: 10_000).main == nil, "Codex: no switching")
+    }
+
+    /// #2222: with no subagent rows left, the Main row stands above the empty line so the drawer can go back. Mutant
+    /// 2222-empty-no-lead (the lead dropped from the empty branch) fails here. Offscreen, no dch.
+    func testHostedMainRowStaysWithNoRows() {
+        var s = Self.session()
+        s.subagents = []
+        s.viewing = "a1"
+        let a = XrayBottomAgents(s, now: 10_000)
+        let p = XrayPanelModel(target: XrayTarget(name: "api", dir: Self.dir), tab: .tasks)
+        p.viewAgent = { _, _ in .busy }
+        let restore = AXTreeSupport.axOn()
+        defer { restore() }
+        let (win, host) = AXTreeSupport.hosted(XrayBottomList(symbol: "cpu", lines: a.lines, empty: XrayBottomAgents.empty, unknown: "", lead: a.main)
+            .environment(\.xrayBottomOpen, XrayBottomOpener(panel: p)), CGSize(width: 480, height: 240))
+        defer { win.contentView = nil; win.close() }
+        let tree = AXTreeSupport.poll(host) { $0.contains { $0.reads("Show Main") } }
+        XCTAssertTrue(tree.contains { $0.reads("Show Main") })
+        XCTAssertTrue(tree.contains { $0.reads(XrayBottomAgents.empty) })
     }
 
     /// Remote, ended and History targets reach no session, so no rows and no switching (XrayBottomLists.session).

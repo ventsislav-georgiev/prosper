@@ -1480,9 +1480,13 @@ final class AgentWindowModel: ObservableObject {
     var viewAgentRun: @Sendable (_ args: [String], _ env: [String: String], _ timeout: TimeInterval) -> Data? = { args, env, timeout in
         NSClassFromString("XCTestCase") == nil ? DchCommand.runIsland(args: args, env: env, timeout: timeout) : nil
     }
-    /// #2053: the switch's bound, not `islandTimeout` (4 s): dch waits up to 5 s for the /tasks dialog (DCH_VIEW_MS) and
-    /// up to 3 s for each key it verifies (the Down presses, `f`, the close), and killing dch mid-drive could leave the
-    /// dialog open. 15 s covers the dialog plus a few keys at their bounds; a normal switch takes about a second.
+    /// #2222: dch 1.233.0's own hard total cap on `--view-agent`, in seconds: navigation stops at 9 s and its close rule
+    /// runs inside the rest, then dch answers `timeout` (the cap in `detail`).
+    nonisolated static let dchViewAgentCap: TimeInterval = 12
+    /// #2053: the switch's bound, not `islandTimeout` (4 s); a normal switch takes about a second. #2222: dch 1.233.0 caps
+    /// `--view-agent` at dchViewAgentCap (12 s) with its close rule inside, so 15 s sits above dch's own end and Prosper
+    /// never kills dch mid-drive (which could leave the /tasks dialog open). An older dch has no cap: past 15 s it is
+    /// killed as before. A SIGTERM to dch 1.233.0 runs the close rule and answers `interrupted`, read as any refusal.
     nonisolated static let viewAgentTimeout: TimeInterval = 15
     /// #2053: what the drawer says when dch gave no answer inside `viewAgentTimeout`: not a failure (the view may well
     /// have switched).

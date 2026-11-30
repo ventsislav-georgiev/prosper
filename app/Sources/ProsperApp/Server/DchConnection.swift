@@ -2185,6 +2185,9 @@ struct DchListRow: Equatable, Sendable {
     /// #2146: dch 1.195's `subagents` (DchSubagent.list), every state, in dch's order; nil when the key is not an array (an
     /// older dch, a non-Claude or --remote row): the X-ray Agents tab says it does not know. runningSubagents counts the same array.
     var subagents: [DchSubagent]? = nil
+    /// #2222: dch 1.233.0's `viewing` (DchListRow.viewing(_:)): the agentId Claude Code's main view shows, "main" for the
+    /// main conversation; nil when the key is left out (unknown, an older dch) or not a clean short string.
+    var viewing: String? = nil
     /// #1558: dch 1.101's `shells` (DchShell.list), newest first; nil when the key is left out (an older dch, no Claude,
     /// a --remote row): the row stays as before.
     var shells: [DchShell]? = nil
@@ -2205,6 +2208,15 @@ struct DchListRow: Equatable, Sendable {
     var schedules: Int? = nil
     /// #2159: the cap on `schedules`, as maxQuestions.
     static let maxSchedules = 9_999
+
+    /// #2222: the cap on `viewing` (an agentId or "main"; dch's ids are far shorter).
+    static let maxViewing = 64
+    /// #2222: a non-empty string of at most maxViewing characters that OutsideText.shown leaves whole (no control, format
+    /// or other unseen scalar); anything else is nil, so the drawer falls back to Prosper's own last switch.
+    static func viewing(_ v: Any?) -> String? {
+        guard let s = v as? String, !s.isEmpty, s.count <= maxViewing, OutsideText.shown(s, max: maxViewing) == s else { return nil }
+        return s
+    }
 
     /// #2138: a JSON whole number >= 0, capped at maxQuestions; a bool, a float, a string, a negative number or no key is nil.
     static func questionsCount(_ v: Any?) -> Int? {
@@ -2375,6 +2387,10 @@ struct DchSubagent: Equatable, Sendable {
     var description = ""
     /// Epoch seconds; nil when left out or not a whole number >= 0.
     var started: Int? = nil
+    /// #2221: dch 1.232.0's `run_in_background`: true when the Agent call was backgrounded, false exactly when
+    /// `--view-agent` refuses it ("runs in the foreground (not in /tasks)"), nil when dch left it out (unknown, an older dch)
+    /// or it is not a JSON bool.
+    var runInBackground: Bool? = nil
 
     /// The rule DchListRow.runningSubagents counts by: "running" or "background".
     var live: Bool { state == "running" || state == "background" }
@@ -2387,8 +2403,17 @@ struct DchSubagent: Equatable, Sendable {
         return Array(a.lazy.compactMap { DchSubagent(json: $0) }.prefix(DchListRow.maxAgents))
     }
 
-    init(state: String, id: String = "", type: String = "", description: String = "", started: Int? = nil) {
+    init(state: String, id: String = "", type: String = "", description: String = "", started: Int? = nil,
+         runInBackground: Bool? = nil) {
         (self.state, self.id, self.type, self.description, self.started) = (state, id, type, description, started)
+        self.runInBackground = runInBackground
+    }
+
+    /// #2221: a JSON true or false only (JSONSerialization hands 1 and true over as the same NSNumber type, so the
+    /// CFBoolean check, as DchSessionMeta.PR.isTrue); any other type is nil.
+    static func jsonBool(_ v: Any?) -> Bool? {
+        guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+        return n.boolValue
     }
 
     init?(json: Any?) {
@@ -2397,7 +2422,8 @@ struct DchSubagent: Equatable, Sendable {
         // a plain JSON integer (never a bool or a fraction), >= 0
         let n = o["started"] as? NSNumber
         let started = n.flatMap { CFGetTypeID($0) == CFBooleanGetTypeID() ? nil : $0 as? Int }.flatMap { $0 >= 0 ? $0 : nil }
-        self.init(state: state, id: text(o["id"]), type: text(o["type"]), description: text(o["description"]), started: started)
+        self.init(state: state, id: text(o["id"]), type: text(o["type"]), description: text(o["description"]), started: started,
+                  runInBackground: Self.jsonBool(o["run_in_background"]))
     }
 }
 
@@ -2827,7 +2853,8 @@ enum DchCommand {
                               metaEpoch: DchSessionMeta.count(o["meta_epoch"]) ?? 0,
                               version: o["version"] as? String ?? "",
                               autoAllowed: DchAutoAllowed(json: o["auto_allowed"]),
-                              cwd: o["cwd"] as? String ?? "", harness: harness, subagents: DchSubagent.list(o["subagents"]), shells: DchShell.list(o["shells"]),
+                              cwd: o["cwd"] as? String ?? "", harness: harness, subagents: DchSubagent.list(o["subagents"]),
+                              viewing: DchListRow.viewing(o["viewing"]), shells: DchShell.list(o["shells"]),
                               agent: DchListRow.agent(o["agent"]),
                               group: DchListRow.groupName(o["group"]), groupManual: DchListRow.groupName(o["group_manual"]),
                               questions: DchListRow.questionsCount(o["questions"]),
