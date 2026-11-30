@@ -63,11 +63,12 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// QA R2066a F1 (ruling b): the header's count groups stay plain counts, gate open or closed, until #2051-#2053 fill
-    /// the tabs. Red at fd8165c5 (AgentHeaderCounts drew "Show subagents"/"Show shells" buttons with the gate open);
-    /// mutant header-wired fails it.
+    /// #2228 (operator 2026-11-27: each count icon opens the drawer at its tab; #2051-#2053 filled the tabs, so QA R2066a
+    /// F1's hold is over): with the gate open the header's agents and shells groups are "Show subagents"/"Show shells"
+    /// buttons, their words the value; merged stays a plain count; with the gate closed all are plain. Red at TIP (the
+    /// header passed no `show`: plain counts). Mutant 2228-header-unwired (the header's `show:` dropped) fails it.
     @MainActor
-    func testHeaderCountGroupsArePlainWithTheGateOpen() throws {
+    func testHeaderCountGroupsAreButtonsOnlyWithTheGateOpen() throws {
         _ = ThemeStore.shared   // #1510
         let saved = ThemeRuntime.scale
         defer { ThemeRuntime.scale = saved }
@@ -98,8 +99,10 @@ extension AgentWindowD1Tests {
         try xrayButtonSeams([1, 78, 0]) { _ in
             let t = tree()
             for (label, words) in groups {
-                XCTAssertFalse(t.contains { $0.label == label && !$0.ignored }, "gate open: no \(label) button in \(t.map(\.names))")
-                XCTAssertTrue(t.contains { $0.reads(words) && $0.role != "AXButton" }, "gate open: \(words) as a plain count")
+                let b = t.filter { $0.label == label && !$0.ignored }
+                XCTAssertEqual(b.count, 1, "gate open: one \(label) button in \(t.map(\.names))")
+                XCTAssertEqual(b.first?.role, "AXButton", label)
+                XCTAssertEqual(b.first?.value, words, "\(label): its words the value")
             }
             XCTAssertTrue(t.contains { $0.reads("3 merged pull requests") && $0.role != "AXButton" }, "merged: a plain count")
             XCTAssertFalse(t.contains { $0.label == "Show pull requests" }, "the header draws no open PRs group (AgentRowSymbolsTests)")
@@ -138,5 +141,181 @@ extension AgentWindowD1Tests {
         let without = tree(nil)
         XCTAssertFalse(without.contains { $0.role == "AXButton" }, "the sidebar's groups: no button")
         XCTAssertTrue(without.contains { $0.reads("1 open pull request") })
+    }
+
+    /// #2228: the closure the pane header builds for its agents, shells and open PRs groups (AgentSessionHeader.countClick)
+    /// focuses its pane and opens that pane's drawer at the group's tab, unfolded; no pane or the gate closed: no closure.
+    /// Red at TIP (no countClick). Mutant 2228-header-tab-fixed (the closure always opens Questions) fails the tab lines.
+    @MainActor
+    func testHeaderCountClosureOpensEachTab() throws {
+        try withBottomPane {
+            let b = XrayBottomPane.shared
+            try xrayButtonSeams([1, 78, 0]) { _ in
+                try xrayButtonSplit { m, win, api, web in
+                    let panels = XrayPanels.shared, row = try XCTUnwrap(m.selectedRow)
+                    b.tab = .questions
+                    XCTAssertEqual(m.layout.focused, api, "control: api focused")
+                    let click = try XCTUnwrap(AgentSessionHeader.countClick(row, pane: web, window: { _ in win }), "gate open: buttons")
+                    click(.shells)
+                    XCTAssertEqual(m.layout.focused, web, "the click focuses its own pane")
+                    let open = panels.open[web]
+                    XCTAssertEqual(open?.target.name, "web", "the drawer opens for web's session")
+                    XCTAssertEqual(b.tab, .shells, "at Shells")
+                    b.dragged(by: 10_000, in: 600)
+                    b.ended()
+                    XCTAssertTrue(b.collapsed, "control: folded")
+                    click(.agents)
+                    XCTAssertTrue(open != nil && panels.open[web] === open, "an open drawer stays open (no toggle)")
+                    XCTAssertEqual(b.tab, .agents, "at Agents")
+                    XCTAssertFalse(b.collapsed, "unfolded")
+                    click(.prs)
+                    XCTAssertEqual(b.tab, .prs, "at PRs")
+                    XCTAssertTrue(AgentSessionHeader.countClick(row, pane: nil) == nil, "no pane: plain counts")
+                    panels.open = [:]
+                }
+            }
+            try xrayButtonSeams(nil) { _ in
+                try xrayButtonSplit { m, _, _, web in
+                    let row = try XCTUnwrap(m.selectedRow)
+                    XCTAssertTrue(AgentSessionHeader.countClick(row, pane: web) == nil, "gate closed: plain counts")
+                }
+            }
+        }
+    }
+
+    /// #2228 (operator 2026-11-30: "clicking agents or shells does nothing"): a sidebar row's count group click
+    /// (AgentSidebarRowView.countClick, the row built with its window's model) puts the row's session in view as the row's
+    /// click does (web's pane takes the focus) and opens that pane's drawer at the group's tab, unfolded; again on an open
+    /// drawer: the same drawer, the new tab. Gate closed: the click is the row's click alone (web selected, its pane
+    /// focused) and opens no drawer (review R2228a: never a dead click). Red at TIP (no countClick). Mutant
+    /// 2228-sidebar-no-select (model.click dropped) fails both focus lines.
+    @MainActor
+    func testSidebarCountClickOpensTheDrawerAtItsTab() throws {
+        try withBottomPane {
+            let b = XrayBottomPane.shared
+            try xrayButtonSeams([1, 78, 0]) { _ in
+                try xrayButtonSplit { m, win, api, web in
+                    let panels = XrayPanels.shared
+                    let row = try XCTUnwrap(m.rows.first { $0.session?.key.name == "web" }, "web's sidebar row")
+                    b.tab = .questions
+                    XCTAssertEqual(m.layout.focused, api, "control: api focused")
+                    let click = try XCTUnwrap(AgentSidebarRowView.countClick(row, model: m), "a button")
+                    click(.shells)
+                    XCTAssertEqual(m.layout.focused, web, "the pane showing the row's session takes the focus")
+                    let open = panels.open[web]
+                    XCTAssertEqual(open?.target.name, "web", "the drawer opens for web's session")
+                    XCTAssertTrue(panels.open[api] == nil, "one drawer per window")
+                    XCTAssertEqual(b.tab, .shells, "at Shells")
+                    b.dragged(by: 10_000, in: 600)
+                    b.ended()
+                    XCTAssertTrue(b.collapsed, "control: folded")
+                    click(.agents)
+                    XCTAssertTrue(open != nil && panels.open[web] === open, "an open drawer stays open (no toggle)")
+                    XCTAssertEqual(b.tab, .agents, "at Agents")
+                    XCTAssertFalse(b.collapsed, "unfolded")
+                    click(.prs)
+                    XCTAssertEqual(b.tab, .prs, "at PRs")
+                    panels.open = [:]
+                }
+            }
+            try xrayButtonSeams(nil) { _ in
+                try xrayButtonSplit { m, win, api, web in
+                    let row = try XCTUnwrap(m.rows.first { $0.session?.key.name == "web" })
+                    b.tab = .questions
+                    let click = try XCTUnwrap(AgentSidebarRowView.countClick(row, model: m))
+                    XCTAssertEqual(m.layout.focused, api, "control: api focused")
+                    click(.agents)
+                    XCTAssertEqual(m.layout.focused, web, "gate closed: the row's click still selects web (its pane focused)")
+                    XCTAssertEqual(m.selectedRow?.session?.key.name, "web", "gate closed: web selected")
+                    XCTAssertTrue(XrayPanels.shared.open.isEmpty, "gate closed: no drawer")
+                    XCTAssertEqual(b.tab, .questions, "and no tab change")
+                }
+            }
+        }
+    }
+
+    /// #2228: the sidebar row is one AX element (children ignored), so its count groups' buttons are its actions, named
+    /// "Show <words> in X-ray", one per group with a tab (merged has none), the open PRs from the row's count; a row with
+    /// no model (the island's) has none; pressing one runs the click (web's drawer at Shells). The drawn groups are buttons
+    /// ("Show shells", its words the value) with a model, plain counts without. Red at TIP (no actions, no buttons).
+    /// Mutant 2228-sidebar-actions-empty fails the actions line; 2228-sidebar-row-unwired (the detail line's `show:`
+    /// dropped) fails the drawn button lines.
+    @MainActor
+    func testSidebarRowCountActionsNameEachTab() throws {
+        _ = ThemeStore.shared   // #1510
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        try withBottomPane {
+            try xrayButtonSeams([1, 78, 0]) { _ in
+                try xrayButtonSplit { m, _, _, web in
+                    var row = try XCTUnwrap(m.rows.first { $0.session?.key.name == "web" })
+                    row.agents = 2
+                    row.shells = [DchShell(id: "1", pid: 1, started: 0, command: "make")]
+                    row.merged = 3
+                    row.prCount = 1
+                    let names = ["Show 2 agents in X-ray", "Show 1 running shell in X-ray", "Show 1 open pull request in X-ray"]
+                    XCTAssertEqual(Set(AgentSidebarRowView.countTabs(row).map(\.name)), Set(names))
+                    XCTAssertEqual(AgentSidebarRowView.countTabs(row).first { $0.name == names[1] }?.tab, .shells)
+                    XCTAssertEqual(AgentSidebarRowView.countTabs(row).first { $0.name == names[2] }?.tab, .prs)
+                    @MainActor func actions(_ v: AgentSidebarRowView) -> [NSAccessibilityCustomAction] {
+                        let (w, host) = AXTreeSupport.hosted(v.frame(width: 320, height: 60), CGSize(width: 320, height: 60))
+                        defer { w.contentView = nil; w.close() }
+                        var got: [NSAccessibilityCustomAction] = []
+                        let end = Date().addingTimeInterval(5)
+                        while got.isEmpty && Date() < end {
+                            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+                            got = rowActions(host).filter { $0.name.hasSuffix(" in X-ray") }
+                        }
+                        XCTAssertFalse(w.isVisible, "never shown")
+                        return got
+                    }
+                    let with = actions(AgentSidebarRowView(row: row, selected: false, model: m))
+                    XCTAssertEqual(Set(with.map(\.name)), Set(names), "the row's actions")
+                    XCTAssertTrue(actions(AgentSidebarRowView(row: row, selected: false)).isEmpty, "no model: no actions")
+                    // The drawn groups (the row's detail line hosted alone, outside the row's one element): buttons with a model.
+                    @MainActor func drawn(_ v: AgentSidebarRowView) -> [AXTreeNode] {
+                        let (w, host) = AXTreeSupport.hosted(v.detailLine([], open: row.prCount).frame(width: 320, height: 30),
+                                                             CGSize(width: 320, height: 30))
+                        defer { w.contentView = nil; w.close() }
+                        let t = AXTreeSupport.poll(host) { $0.contains { $0.reads("3 merged pull requests") } }
+                        XCTAssertFalse(w.isVisible, "never shown")
+                        return t
+                    }
+                    let t = drawn(AgentSidebarRowView(row: row, selected: false, model: m))
+                    for (label, words) in [("Show subagents", "2 agents"), ("Show shells", "1 running shell"), ("Show pull requests", "1 open pull request")] {
+                        let b = t.filter { $0.label == label && !$0.ignored }
+                        XCTAssertEqual(b.count, 1, "the drawn \(label) button in \(t.map(\.names))")
+                        XCTAssertEqual(b.first?.role, "AXButton", label)
+                        XCTAssertEqual(b.first?.value, words, label)
+                    }
+                    XCTAssertTrue(t.contains { $0.reads("3 merged pull requests") && $0.role != "AXButton" }, "merged: a plain count")
+                    XCTAssertFalse(drawn(AgentSidebarRowView(row: row, selected: false)).contains { $0.role == "AXButton" }, "no model: plain counts")
+                    let shells = with.first { $0.name == names[1] }
+                    _ = shells?.handler?()
+                    XCTAssertEqual(XrayPanels.shared.open[web]?.target.name, "web", "the action opens web's drawer")
+                    XCTAssertEqual(XrayBottomPane.shared.tab, .shells, "at Shells")
+                    XrayPanels.shared.open = [:]
+                }
+            }
+        }
+    }
+
+    /// #2196 kept: a shell's row and a shell pane's header draw plain counts (no closure); xrayCountClicked's own guard
+    /// stays (testShellPaneOpenPathsDoNothingAndTheKeyPassesThrough). Mutant 2228-sidebar-shell-wired (the shell guard
+    /// dropped) fails the sidebar line.
+    @MainActor
+    func testShellCountGroupsStayPlain() throws {
+        try xrayButtonSeams([1, 78, 0]) { fake in
+            try shellPaneSplit { m, win, _, web in
+                m.focusPane(web)
+                let row = try XCTUnwrap(m.selectedRow)
+                XCTAssertTrue(XrayTarget.shell(row), "control: web is a shell")
+                XCTAssertTrue(AgentSidebarRowView.countClick(row, model: m) == nil, "the shell's row: plain counts")
+                XCTAssertTrue(AgentSessionHeader.countClick(row, pane: web, window: { _ in win }) == nil, "the shell's header: plain counts")
+                XCTAssertTrue(AgentSidebarRowView(row: row, selected: false, model: m).countShow == nil, "the row draws no button")
+                XCTAssertTrue(XrayPanels.shared.open.isEmpty, "no drawer")
+                XCTAssertTrue(fake.calls.isEmpty, "no X-ray read ran")
+            }
+        }
     }
 }

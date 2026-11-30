@@ -179,6 +179,8 @@ tag from the now-released section and put it on the new top draft.
 - The X-ray drawer's pull request list can now turn GitHub auto-merge on or off for a PR from its
   right-click menu, using your installed GitHub CLI (gh); it says why when gh is missing or the repo
   does not allow auto-merge. (#2223)
+- Clicking the agents, shells or open pull requests count on a sidebar row or in a session's header
+  now opens the X-ray drawer at that tab, as the questions count already did. (#2228)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
