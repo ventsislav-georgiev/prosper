@@ -230,7 +230,13 @@ final class XrayDrawerLoaderTests: XCTestCase {
         await card.task?.value
         XCTAssertTrue(card.outcome != nil, "control: answered")
         XCTAssertEqual(Self.loaders(host, want: 0).count, 0, "answered: no loader")
-        XCTAssertFalse(Self.readsReading(host), "answered: no Reading…")
+        // #2246: an absence (a poll for "Reading…" ran to 5 s): the loader is drawn only while card.outcome is nil, and
+        // outcome is set once (XrayExtensionCard's task, already ended above) and never cleared, so nothing can bring it back.
+        let title = { (t: [AXTreeNode]) in t.contains { $0.names.contains("Login retries") } }
+        let reading = { (t: [AXTreeNode]) in t.contains { $0.names.contains(XrayPanelModel.reading) } }
+        let answered = AXTreeSupport.poll(host, until: AXTreeSupport.absence(shown: title, wrong: reading))
+        XCTAssertTrue(title(answered), "answered: the card's title")
+        XCTAssertFalse(reading(answered), "answered: no Reading…")
         XCTAssertFalse(win.isVisible, "never shown")
     }
 

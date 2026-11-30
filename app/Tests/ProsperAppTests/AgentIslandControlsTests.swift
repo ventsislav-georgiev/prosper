@@ -4349,8 +4349,11 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(store.actions[a.key], AgentIsland.killingText)
         XCTAssertEqual(c.killedRows[a.key], "Pausing…", "the running text it cut through, held")
         h.open.signal()
-        settle(c) { !c.runner.hasJob(d) && store.actions[d] != AgentIsland.restartAllRunningText }
         let restarted = AgentIsland.Verb.restart.done
+        // #2246: the dir job is reaped but its done waits for the held Kill (#991, parked), so the dir keeps its running
+        // text here: wait for the reap and the row's line instead (waiting for the dir's text ran out 5 s every run).
+        settle(c) { !c.runner.hasJob(d) && c.killedRows[a.key] == restarted }
+        XCTAssertEqual(store.actions[d], AgentIsland.restartAllRunningText, "the dir's result waits for the Kill")
         XCTAssertEqual(c.killedRows[a.key], restarted, "Restart all's result, held back")
         XCTAssertEqual(store.actions[a.key], AgentIsland.killingText, "while the Kill runs")
         h.killGate.signal()
