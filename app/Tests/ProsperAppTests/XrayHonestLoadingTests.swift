@@ -228,7 +228,7 @@ final class XrayHonestLoadingTests: XCTestCase {
             XCTAssertFalse(reads(tab, "not known here"), "\(tab): never not known here before the first listing")
         }
         var empty = XrayBottomPaneTests.session()
-        (empty.subagents, empty.shells, empty.meta) = ([], [], nil)
+        (empty.subagents, empty.shells, empty.meta) = ([], [], DchSessionMeta(openPRs: []))   // #2200: a known empty prs
         store.sessions = [empty]
         XCTAssertTrue(store.listed)
         for (tab, line) in [(XrayBottomTab.prs, XrayBottomPRs.empty), (.agents, XrayBottomAgents.empty), (.shells, XrayBottomShells.empty)] {

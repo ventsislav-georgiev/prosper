@@ -141,6 +141,12 @@ final class SessionKnownCountsTests: XCTestCase {
         XCTAssertTrue(XrayPanelModel.parse(.questions, (0, nd([Self.header, done(0, 0)]))).open == 0, "no row: 0, known")
         XCTAssertTrue(XrayPanelModel.parse(.questions, (0, Data("not json".utf8))).open == nil, "no header: unknown")
         XCTAssertTrue(XrayPanelModel.parse(.tasks, (0, nd([Self.header, Self.question, done(1, 0)]))).open == nil, "Tasks: none")
+        // #2199 QA n2: dch's list counts pending questions only: an active one is not noted (mutant 2199-pending-only-to-open)
+        let active = Self.question.replacingOccurrences(of: #""id":"OQ-3""#, with: #""id":"OQ-4""#)
+            .replacingOccurrences(of: #""status":"pending""#, with: #""status":"active""#)
+        XCTAssertNotEqual(active, Self.question)
+        XCTAssertTrue(XrayPanelModel.parse(.questions, (0, nd([Self.header, active, Self.question, done(2, 0)]))).open == 1,
+                      "one active and one pending: 1, as dch's list")
     }
 
     /// Red at TIP (take noted nothing). A whole read of a live local session goes to noteCounts; a partial read, a

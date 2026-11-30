@@ -118,6 +118,10 @@ tag from the now-released section and put it on the new top draft.
 - The Agent Sessions sidebar now shows your plan usage ("5h 48% · week 8%") at the bottom right,
   next to the sidebar mode buttons; click it to open the same account limits popup as the island.
   (#2202)
+- The X-ray drawer's PRs tab no longer says "No pull requests" for a session that has not reported
+  its pull requests; it says "Pull requests not reported by this session yet" until it does. (#2200)
+- A click on a pull request in the X-ray drawer's PRs tab opens it in the browser (GitHub pull
+  request links only). (#2204)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
