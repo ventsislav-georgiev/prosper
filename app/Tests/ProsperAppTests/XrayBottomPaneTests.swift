@@ -212,17 +212,71 @@ final class XrayBottomPaneTests: XCTestCase {
     }
 
     /// Red at TIP. Mutant prs-merged-dropped (merged read as 0) fails: the open PRs as repo#N "open" in the meta's order,
-    /// then the merged count; no PRs: []; merged only: the "No open pull requests" line.
+    /// then the merged count; no PRs: []; merged only: the "No open pull requests" line. #2200: a prs object with open []
+    /// is the known empty list (was: meta nil, now unknown).
     func testPRsListOpenThenMerged() {
         let p = XrayBottomPRs(Self.session())
         XCTAssertEqual(p.lines?.map(\.title), ["repo#12", "repo#7"])
         XCTAssertEqual(p.lines?.map(\.label), ["open", "open"])
         XCTAssertEqual(p.merged, 3)
         var none = Self.session()
-        none.meta = nil
+        none.meta = DchSessionMeta(openPRs: [])
         XCTAssertEqual(XrayBottomPRs(none).lines, [])
         XCTAssertEqual(XrayBottomPRs(none).merged, 0)
         XCTAssertTrue(XrayBottomPRs(nil).lines == nil)
+    }
+
+    /// #2200 (operator: perf-1 with 10 open PRs read "No pull requests" while the kit's dch-bridge was off). Red at TIP on
+    /// every unknown line (meta nil and a meta without `prs` gave [] and "No pull requests"). Mutants 2200-meta-nil-empty,
+    /// 2200-no-prs-known and 2200-parse-always-known fail here; a `prs` object with open [] stays the known empty list.
+    func testPRsWithoutAPRsObjectAreUnknownNeverNone() throws {
+        var s = Self.session()
+        s.meta = nil
+        XCTAssertTrue(XrayBottomPRs(s).lines == nil, "no meta: unknown")
+        XCTAssertEqual(XrayBottomPRs(s).unknownText, XrayBottomPRs.unreported)
+        for json in [#"{}"#, #"{"tasks":[]}"#, #"{"prs":[]}"#, #"{"prs":null}"#] {
+            let m = try XCTUnwrap(DchSessionMeta(json: try JSONSerialization.jsonObject(with: Data(json.utf8))), json)
+            XCTAssertFalse(m.hasPRs, "\(json): no prs object")
+            s.meta = m
+            XCTAssertTrue(XrayBottomPRs(s).lines == nil, "\(json): unknown")
+            XCTAssertEqual(XrayBottomPRs(s).unknownText, XrayBottomPRs.unreported, json)
+        }
+        for json in [#"{"prs":{"open":[]}}"#, #"{"prs":{}}"#, #"{"prs":{"open":[],"merged":0,"open_total":0}}"#] {
+            let m = try XCTUnwrap(DchSessionMeta(json: try JSONSerialization.jsonObject(with: Data(json.utf8))), json)
+            XCTAssertTrue(m.hasPRs, "\(json): a prs object")
+            s.meta = m
+            XCTAssertEqual(XrayBottomPRs(s).lines, [], "\(json): the known empty list")
+        }
+        XCTAssertEqual(XrayBottomPRs(nil).unknownText, XrayBottomPRs.unknown, "no session: not known here")
+        XCTAssertFalse(XrayBottomPRs.unreported.hasPrefix("No"), "never a No … line while unknown")
+        // the PR count icon: no open count at all (no 0) for an unknown list
+        s.meta = nil
+        XCTAssertFalse(XrayBottomPRs(s) == XrayBottomPRs(nil), "the unknown line is part of the body's equality")
+        XCTAssertEqual(AgentSidebar.row(s, details: .all, now: Self.now).prCount, 0)
+        XCTAssertFalse(AgentSidebar.row(s, details: .all, now: Self.now).countWords.contains { $0.contains("open pull request") })
+    }
+
+    /// #2200: drawn from the store: a live session with no meta reads the unreported line, never "No pull requests"; a
+    /// prs object with open [] reads "No pull requests". Through AX in a never-shown window.
+    func testPRsUnknownAndEmptyLinesDrawFromTheStore() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+        let t = XrayTarget(name: "api", dir: Self.dir)
+        for (meta, want, not) in [(nil, XrayBottomPRs.unreported, XrayBottomPRs.empty),
+                                  (DchSessionMeta(openPRs: [], hasPRs: false), XrayBottomPRs.unreported, XrayBottomPRs.empty),
+                                  (DchSessionMeta(openPRs: []), XrayBottomPRs.empty, XrayBottomPRs.unreported)] {
+            var s = Self.session()
+            s.meta = meta
+            store.sessions = [s]
+            let (win, host) = AXTreeSupport.hosted(XrayBottomSession(store: store, target: t, tab: .prs), CGSize(width: 480, height: 240))
+            defer { win.contentView = nil; win.close() }
+            let tree = AXTreeSupport.poll(host) { $0.contains { $0.reads(want) } }
+            XCTAssertTrue(tree.contains { $0.reads(want) }, "\(want) in \(tree.map(\.names))")
+            XCTAssertFalse(tree.contains { $0.reads(not) }, "never \(not)")
+            XCTAssertFalse(win.isVisible, "never shown")
+        }
     }
 
     /// Red at TIP. Each body drawn from the store for the target: its rows (the background label, the merged line), its
@@ -261,7 +315,7 @@ final class XrayBottomPaneTests: XCTestCase {
                 }
             }
             var empty = Self.session()
-            (empty.subagents, empty.shells, empty.meta) = ([], [], nil)
+            (empty.subagents, empty.shells, empty.meta) = ([], [], DchSessionMeta(openPRs: []))   // #2200: a known empty prs
             store.sessions = [empty]
             for (tab, line) in [(XrayBottomTab.agents, XrayBottomAgents.empty), (.shells, XrayBottomShells.empty), (.prs, XrayBottomPRs.empty)] {
                 for target in [t, XrayTarget(name: "host:api", dir: nil)] {
@@ -273,6 +327,94 @@ final class XrayBottomPaneTests: XCTestCase {
                 }
             }
         }
+    }
+
+    // MARK: - #2204: a PR row opens its pull request
+
+    /// Every AX object under `host` whose label is `label` (KVC: a SwiftUI button's label can be an attributed string).
+    func objects(_ host: NSView, label: String) -> [NSObject] {
+        var out: [NSObject] = []
+        func walk(_ e: Any, depth: Int) {
+            guard depth < 60, let o = e as? NSObject else { return }
+            if o.responds(to: Selector(("accessibilityLabel"))) {
+                let v = o.value(forKey: "accessibilityLabel")
+                if ((v as? String) ?? (v as? NSAttributedString)?.string) == label { out.append(o) }
+            }
+            for k in o.value(forKey: "accessibilityChildren") as? [Any] ?? [] { walk(k, depth: depth + 1) }
+        }
+        walk(host, depth: 0)
+        return out
+    }
+
+    /// AX press (no event is built or posted): the hosted, never-shown view's own tree.
+    func press(_ o: NSObject) -> Bool {
+        let sel = NSSelectorFromString("accessibilityPerformPress")
+        guard o.responds(to: sel) else { return false }
+        if let p = o as? NSAccessibilityProtocol { return p.accessibilityPerformPress() }
+        _ = o.perform(sel)
+        return true
+    }
+
+    /// #2204 (operator: "clicking on a pr here does not open it in browser?"). Red at TIP (rows had no action). A row with
+    /// an allowlisted pullURL is a button "Open repo#12 in the browser" whose help is the PR's title; a press calls the
+    /// panel's openURL seam (a recorder; nothing opens) once with that URL. A non-github URL stays plain text (no button,
+    /// nothing opened). Mutants 2204-no-url, 2204-any-url and 2204-no-a11y-label fail here.
+    func testPRRowPressOpensItsPullURLThroughThePanelSeam() throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        try withClearedKeys {
+            let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+            var s = Self.session()
+            s.meta = DchSessionMeta(openPRs: [
+                DchSessionMeta.PR(url: "https://github.com/acme/repo/pull/12", repo: "acme/repo", num: 12, title: "Fix the parser"),
+                DchSessionMeta.PR(url: "https://github.com.evil.example/acme/repo/pull/7", repo: "acme/repo", num: 7, title: "PR 7"),
+            ], merged: 0)
+            XCTAssertEqual(XrayBottomPRs(s).lines?.map(\.url?.absoluteString), ["https://github.com/acme/repo/pull/12", nil],
+                           "only the allowlisted pullURL")
+            store.sessions = [s]
+            let t = XrayTarget(name: "api", dir: Self.dir)
+            let panel = XrayPanelModel(target: t, tab: .tasks)
+            defer { panel.stop() }
+            var opened: [URL] = []
+            panel.openURL = { opened.append($0) }
+            let b = XrayBottomPane.shared, saved = b.tab
+            defer { b.tab = saved; b.reset() }
+            b.reset()
+            b.tab = .prs
+            let (win, host) = AXTreeSupport.hosted(XrayBottomView(bottom: b, panel: panel, target: t, store: store, total: 600),
+                                                   CGSize(width: 480, height: 600))
+            defer { win.contentView = nil; win.close() }
+            let open12 = "Open repo#12 in the browser"
+            let tree = AXTreeSupport.poll(host) { n in n.contains { $0.reads(open12) } && n.contains { $0.names.contains { $0.contains("repo#7") } } }
+            let button = try XCTUnwrap(tree.first { $0.reads(open12) }, "\(tree.map(\.names))")
+            XCTAssertEqual(button.help, "Fix the parser", "the help is the PR's title")
+            XCTAssertFalse(tree.contains { $0.names.contains { $0.hasPrefix("Open repo#7") } }, "a non-github url: no button")
+            XCTAssertTrue(opened.isEmpty, "nothing opens before a press")
+            let pressable = objects(host, label: open12).filter { $0.responds(to: NSSelectorFromString("accessibilityPerformPress")) }
+            XCTAssertEqual(pressable.count, 1, "one pressable element for the row")
+            if let o = pressable.first { XCTAssertTrue(press(o), "pressed") }
+            for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+            XCTAssertEqual(opened.map(\.absoluteString), ["https://github.com/acme/repo/pull/12"], "through the panel's seam, once")
+            XCTAssertFalse(win.isVisible, "never shown")
+        }
+    }
+
+    /// #2204: with no opener (no panel: XrayBottomSession alone) a PR row stays the read-only line: no button, no seam.
+    /// Mutant 2204-open-without-panel (the row ignores a missing opener) fails here.
+    func testPRRowWithoutAnOpenerIsPlainText() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+        store.sessions = [Self.session()]
+        let (win, host) = AXTreeSupport.hosted(XrayBottomSession(store: store, target: XrayTarget(name: "api", dir: Self.dir), tab: .prs),
+                                               CGSize(width: 480, height: 240))
+        defer { win.contentView = nil; win.close() }
+        let tree = AXTreeSupport.poll(host) { $0.contains { $0.names.contains { $0.contains("repo#12") } } }
+        XCTAssertTrue(tree.contains { $0.names.contains { $0.contains("repo#12") } }, "drawn: \(tree.map(\.names))")
+        XCTAssertFalse(tree.contains { $0.names.contains { $0.hasPrefix("Open repo#") } }, "no button without an opener")
+        XCTAssertFalse(win.isVisible, "never shown")
     }
 
     /// Red at TIP (no store input). Mutant agents-eq-false (the Equatable == always false) fails: a store publish that

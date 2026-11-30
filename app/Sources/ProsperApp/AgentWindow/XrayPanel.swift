@@ -593,7 +593,9 @@ final class XrayPanelModel: ObservableObject {
         switch kind {
         case .tasks, .questions:
             let t = XrayTasks.parse(r.out); (p.tasks, p.final) = (tasksTab(t), t.final)
-            if kind == .questions, t.schema == 1 { p.open = t.open }   // #2199
+            // #2199 (QA n2): dch's list `questions` counts pending rows only (an `active` question is not counted there), so the
+            // noted count is the pending ones, not XrayTasks.open (active + pending)
+            if kind == .questions, t.schema == 1 { p.open = t.tasks.filter { $0.status == .pending }.count }
         case .memory: p.memory = XrayMemory.parse(r.out); p.final = p.memory?.final ?? true; if p.memory?.count == 0 { p.memory = nil }
         case .refs: p.refs = XrayRefs.parse(r.out)
         case .chapters:
@@ -1562,6 +1564,8 @@ struct XrayBottomView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // #2204: a PR row's click opens through the panel's openURL seam, read at the click (no panel: no action)
+                .environment(\.xrayBottomOpen, panel.map { p -> @MainActor (URL) -> Void in { [weak p] u in p?.openURL(u) } })
             }
         }
         .frame(height: XrayBottomPane.height(bottom.fraction, in: total), alignment: .top)
@@ -1725,6 +1729,18 @@ struct XrayBottomLine: Equatable, Identifiable, Sendable {
     var detail = ""
     var label: String? = nil
     var age: String? = nil
+    /// #2204: the row's click opens it (a PR's allowlisted pullURL only); nil: plain text.
+    var url: URL? = nil
+}
+
+private struct XrayBottomOpenKey: EnvironmentKey { static var defaultValue: (@MainActor (URL) -> Void)? { nil } }
+
+extension EnvironmentValues {
+    /// #2204: the bottom lists' link opener (XrayBottomView sets the panel's openURL seam; nil: rows stay plain text).
+    var xrayBottomOpen: (@MainActor (URL) -> Void)? {
+        get { self[XrayBottomOpenKey.self] }
+        set { self[XrayBottomOpenKey.self] = newValue }
+    }
 }
 
 /// #2146: a bottom tab's rows (nil: `unknown`, []: `empty`, with the `footer` after it), then a quiet `footer`.
@@ -1734,6 +1750,7 @@ struct XrayBottomList: View {
     let empty: String
     let unknown: String
     var footer: String? = nil
+    @Environment(\.xrayBottomOpen) var open
 
     var body: some View {
         if let lines, !lines.isEmpty {
@@ -1750,7 +1767,22 @@ struct XrayBottomList: View {
         }
     }
 
-    func row(_ l: XrayBottomLine) -> some View {
+    /// #2204: a row with a url is a plain button (one click, no confirm) with the pointing hand, its help the detail (a PR's
+    /// title); without one, or with no opener, the read-only line.
+    @ViewBuilder func row(_ l: XrayBottomLine) -> some View {
+        if let url = l.url, let open {
+            Button { open(url) } label: { line(l).contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .help(l.detail)
+                .accessibilityLabel("Open \(l.title) in the browser")
+                .accessibilityAddTraits(.isButton)
+        } else {
+            line(l)
+        }
+    }
+
+    func line(_ l: XrayBottomLine) -> some View {
         HStack(spacing: sz(6)) {
             Image(systemName: symbol).foregroundStyle(XrayInk.textSecondary).accessibilityHidden(true)
             Text(verbatim: l.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1)
@@ -1824,29 +1856,35 @@ struct XrayBottomShells: View, Equatable {
 }
 
 /// #2146: the session's pull requests from its meta: each open one as repo#N, then the merged count (the meta keeps no
-/// merged links). Read only: the actions come with #2051.
+/// merged links). #2204: a row with an allowlisted pullURL opens it; the other actions come with #2051.
 struct XrayBottomPRs: View, Equatable {
     static let empty = "No pull requests"
     static let noneOpen = "No open pull requests"
     static let unknown = "Pull requests are not known here: a remote or ended session."
+    /// #2200: a live session whose meta has no `prs` object (no meta, or the kit's dch-bridge off): unknown, never "No …".
+    static let unreported = "Pull requests not reported by this session yet"
     let lines: [XrayBottomLine]?
     let merged: Int
+    /// The line while `lines` is nil.
+    let unknownText: String
 
     init(_ s: AgentSession?) {
         merged = max(0, s?.meta?.merged ?? 0)
-        lines = s.map { s in
-            (s.meta?.openPRs ?? []).enumerated().compactMap { i, pr in
+        unknownText = s == nil ? Self.unknown : Self.unreported
+        lines = s?.meta.flatMap { m in
+            guard m.hasPRs else { return nil }
+            return m.openPRs.enumerated().compactMap { i, pr in
                 pr.label.map { XrayBottomLine(id: "\(i) \($0)", title: OutsideText.shown($0, max: 120),
-                                              detail: OutsideText.shown(pr.title, max: 160), label: "open") }
+                                              detail: OutsideText.shown(pr.title, max: 160), label: "open", url: pr.pullURL) }
             }
         }
     }
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.merged == b.merged }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.merged == b.merged && a.unknownText == b.unknownText }
 
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("prs")
-        XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: Self.unknown,
+        XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,
                        footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)
     }
 }

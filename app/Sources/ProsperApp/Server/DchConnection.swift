@@ -2427,6 +2427,9 @@ struct DchSessionMeta: Equatable, Sendable {
     /// Every open PR, uncapped (kit 0.4.2's `prs.open_total`; `open` holds at most 50). Never below
     /// `openPRs.count`; nil when dch did not send a whole number.
     var openTotal: Int?
+    /// #2200: dch sent a `prs` object (an empty `open` included): the PR list is known. False when the key is missing or
+    /// not an object (the kit's dch-bridge off, an older writer): unknown, never "no pull requests".
+    var hasPRs = false
 
     /// dch caps `prs.open` at 50; so does the decode, whatever the writer sent.
     static let maxOpenPRs = 50
@@ -2442,6 +2445,7 @@ struct DchSessionMeta: Equatable, Sendable {
     init?(json: Any?) {
         guard let o = json as? [String: Any] else { return nil }
         if let p = o["prs"] as? [String: Any] {
+            hasPRs = true
             merged = Self.count(p["merged"])
             openPRs = ((p["open"] as? [Any]) ?? []).prefix(Self.maxOpenPRs).compactMap { e in
                 guard let e = e as? [String: Any] else { return nil }
@@ -2452,8 +2456,8 @@ struct DchSessionMeta: Equatable, Sendable {
         }
     }
 
-    init(openPRs: [PR] = [], merged: Int? = nil, openTotal: Int? = nil) {
-        (self.openPRs, self.merged) = (openPRs, merged)
+    init(openPRs: [PR] = [], merged: Int? = nil, openTotal: Int? = nil, hasPRs: Bool = true) {
+        (self.openPRs, self.merged, self.hasPRs) = (openPRs, merged, hasPRs)
         self.openTotal = openTotal.map { max($0, openPRs.count) }
     }
 }
