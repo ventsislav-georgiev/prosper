@@ -1,0 +1,46 @@
+{
+ "entry": "2237",
+ "filter": "XrayAutoMergeTests",
+ "mutants": [
+  {
+   "name": "2237-drop-clean",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "mergeQueue && [\"CLEAN\", \"HAS_HOOKS\", \"UNSTABLE\"].contains(state)",
+   "new": "mergeQueue && [\"HAS_HOOKS\", \"UNSTABLE\"].contains(state)",
+   "expect": "killed",
+   "note": "enqueuesNow list loses CLEAN; testMergeQueueReadyPRIsNeverEnqueued (queue CLEAN runs enable)"
+  },
+  {
+   "name": "2237-drop-has-hooks",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "mergeQueue && [\"CLEAN\", \"HAS_HOOKS\", \"UNSTABLE\"].contains(state)",
+   "new": "mergeQueue && [\"CLEAN\", \"UNSTABLE\"].contains(state)",
+   "expect": "killed",
+   "note": "list loses HAS_HOOKS; same row"
+  },
+  {
+   "name": "2237-drop-unstable",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "mergeQueue && [\"CLEAN\", \"HAS_HOOKS\", \"UNSTABLE\"].contains(state)",
+   "new": "mergeQueue && [\"CLEAN\", \"HAS_HOOKS\"].contains(state)",
+   "expect": "killed",
+   "note": "list loses UNSTABLE; same row"
+  },
+  {
+   "name": "2237-drop-unknown-refusal",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if stillChecking { return GitHubCLI.stillChecking }",
+   "new": "        if false { return GitHubCLI.stillChecking }",
+   "expect": "killed",
+   "note": "`if false { return GitHubCLI.stillChecking }`; same row (queue UNKNOWN runs enable)"
+  },
+  {
+   "name": "2237-still-checking-no-queue",
+   "file": "app/Sources/ProsperApp/Server/GitHubCLI.swift",
+   "old": "var stillChecking: Bool { mergeQueue && state == \"UNKNOWN\" }",
+   "new": "var stillChecking: Bool { state == \"UNKNOWN\" }",
+   "expect": "killed",
+   "note": "stillChecking = state == \"UNKNOWN\"; testMergeQueueFieldsAreStrict (queue false UNKNOWN stillChecking true) and the no-queue UNKNOWN row (refused, no enable)"
+  }
+ ]
+}
