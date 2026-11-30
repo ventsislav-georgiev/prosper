@@ -179,6 +179,8 @@ tag from the now-released section and put it on the new top draft.
 - The X-ray drawer's pull request list can now turn GitHub auto-merge on or off for a PR from its
   right-click menu, using your installed GitHub CLI (gh); it says why when gh is missing or the repo
   does not allow auto-merge. (#2223)
+- On a branch that uses a merge queue, turning auto-merge on for a pull request that can already merge
+  no longer queues it at once; the row says to add it to the merge queue on GitHub instead. (#2234)
 - Clicking the agents, shells or open pull requests count on a sidebar row or in a session's header
   now opens the X-ray drawer at that tab, as the questions count already did. (#2228)
 - X-ray: the Questions filter in the bottom pane now filters only the questions, never the Tasks
