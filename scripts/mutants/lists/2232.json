@@ -4,19 +4,19 @@
  "mutants": [
   {
    "name": "2232-answered-open-default",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "@Published private(set) var answeredOpen = false",
-   "new": "@Published private(set) var answeredOpen = true",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "XrayFold(.questions, \"Answered\"): false",
+   "new": "XrayFold(.questions, \"Answered\"): true",
    "expect": "killed",
-   "note": "answeredOpen = false -> = true; XrayQuestionsTabTests/testAnsweredIsCollapsedByDefault (OQ-1 drawn, \"Answered 1 open\")"
+   "note": "answeredOpen = false -> = true; XrayQuestionsTabTests/testAnsweredIsCollapsedByDefault (OQ-1 drawn, \"Answered 1 open\") Re-anchored at #2240 (one fold path)."
   },
   {
    "name": "2232-no-fold",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "fold: (Self.answered, answeredShown(shown)))",
-   "new": "fold: nil)",
+   "old": "        return Self.lines(shown, row: \"q:\", headed: Self.headed(all, tabCount: count(.questions))) { self.foldShown(XrayFold(.questions, $0), shown) }",
+   "new": "        return Self.lines(shown, row: \"q:\", headed: Self.headed(all, tabCount: count(.questions)))",
    "expect": "killed",
-   "note": "questionLines fold: (Self.answered, answeredShown(shown)) -> fold: nil; testAnsweredIsCollapsedByDefault (plain header \"Answered 1 -\", OQ-1 drawn)"
+   "note": "questionLines fold: (Self.answered, answeredShown(shown)) -> fold: nil; testAnsweredIsCollapsedByDefault (plain header \"Answered 1 -\", OQ-1 drawn) Re-anchored at #2240 (one fold path)."
   },
   {
    "name": "2232-fold-rows-kept",
@@ -29,42 +29,42 @@
   {
    "name": "2232-toggle-noop",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if answeredMatching(shownQuestionGroups) { answeredFilterClosed.toggle() } else { answeredOpen.toggle() }",
+   "old": "if foldMatching(f, shown) { foldFilterClosed.formSymmetricDifference([f]) } else { foldOpen[f] = !isOpen(f) }",
    "new": "_ = 0",
    "expect": "killed",
-   "note": "toggleAnswered body -> _ = 0; testTheHeaderTogglesAnswered (answeredOpen stays false)"
+   "note": "toggleAnswered body -> _ = 0; testTheHeaderTogglesAnswered (answeredOpen stays false) Re-anchored at #2240 (one fold path)."
   },
   {
    "name": "2232-toggle-always-choice",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if answeredMatching(shownQuestionGroups) { answeredFilterClosed.toggle() } else { answeredOpen.toggle() }",
-   "new": "answeredOpen.toggle()",
+   "old": "if foldMatching(f, shown) { foldFilterClosed.formSymmetricDifference([f]) } else { foldOpen[f] = !isOpen(f) }",
+   "new": "foldOpen[f] = !isOpen(f)",
    "expect": "killed",
-   "note": "toggleAnswered -> answeredOpen.toggle(); testClearingTheFilterRestoresTheChoice (\"a click shuts what the filter opened\": lines keep q:OQ-1; answeredOpen flips)"
+   "note": "toggleAnswered -> answeredOpen.toggle(); testClearingTheFilterRestoresTheChoice (\"a click shuts what the filter opened\": lines keep q:OQ-1; answeredOpen flips) Re-anchored at #2240 (one fold path)."
   },
   {
    "name": "2232-auto-expand-never",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "answeredMatching(shown) ? !answeredFilterClosed : answeredOpen",
-   "new": "answeredOpen",
+   "old": "return foldMatching(f, shown) ? !foldFilterClosed.contains(f) : isOpen(f)",
+   "new": "return isOpen(f)",
    "expect": "killed",
-   "note": "answeredShown -> answeredOpen; testAFilterMatchingInsideAnsweredOpensIt ([\"h:Answered\"] only under \"flag\")"
+   "note": "answeredShown -> answeredOpen; testAFilterMatchingInsideAnsweredOpensIt ([\"h:Answered\"] only under \"flag\") Re-anchored at #2240 (one fold path)."
   },
   {
    "name": "2232-matching-ignores-shown",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "!bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty && shown.contains { $0.title == Self.answered }",
-   "new": "!bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty",
+   "old": "!self[filter: XrayPane(f.tab)].trimmingCharacters(in: .whitespaces).isEmpty && shown.contains { $0.title == f.title }",
+   "new": "!self[filter: XrayPane(f.tab)].trimmingCharacters(in: .whitespaces).isEmpty",
    "expect": "killed",
-   "note": "drop `&& shown.contains { $0.title == Self.answered }`; testAFilterMatchingNothingInAnsweredLeavesItShut (answeredShown true under \"port\"; the click goes to the override, answeredOpen stays false)"
+   "note": "drop `&& shown.contains { $0.title == Self.answered }`; testAFilterMatchingNothingInAnsweredLeavesItShut (answeredShown true under \"port\"; the click goes to the override, answeredOpen stays false) Re-anchored at #2240 (one fold path)."
   },
   {
    "name": "2232-override-kept",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if answeredFilterClosed, bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty { answeredFilterClosed = false }",
-   "new": "_ = 0",
+   "old": "            forgetFilterClosed(.bottom)   // #2232",
+   "new": "            _ = 0   // #2232",
    "expect": "killed",
-   "note": "bottomFilter didSet reset of answeredFilterClosed -> _ = 0; testClearingTheFilterRestoresTheChoice (last step: a new \"flag\" comes up shut)"
+   "note": "bottomFilter didSet reset of answeredFilterClosed -> _ = 0; testClearingTheFilterRestoresTheChoice (last step: a new \"flag\" comes up shut) Re-anchored at #2240 (one fold path)."
   },
   {
    "name": "2230-questions-headed-always",
