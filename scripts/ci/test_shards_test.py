@@ -92,6 +92,13 @@ class PartitionTests(unittest.TestCase):
             ts.partition = orig
         self.assertTrue(any("Zeta" in p for p in problems), problems)
 
+    def test_check_flags_test_ids_it_cannot_shard(self):
+        # A Swift Testing id and a nested class would be in no shard: check must say so.
+        odd = ["ProsperAppTests/freeFunc()", "ProsperAppTests.Outer.Inner/testX"]
+        problems = ts.check(LIST + odd, classes_of(LIST), TIMINGS, 2)
+        self.assertEqual(sorted(p for p in problems if "unparsed" in p),
+                         sorted(f"unparsed test line {o!r}" for o in odd), problems)
+
 
 class RegexTests(unittest.TestCase):
     def test_regex_matches_exactly_its_classes(self):
