@@ -390,5 +390,63 @@ extension AgentWindowD1Tests {
         XCTAssertEqual(Set(new.box.seen.keys), ["w 200"], "the old window's frame is dropped: \(new.box.seen.keys.sorted())")
         XCTAssertFalse(old.win.isVisible || new.win.isVisible, "never on screen")
     }
+
+    /// One part `width.w` wide plus, while `extra.w` > 0, a second part that many points wide: shown after the probe was set,
+    /// it builds a fresh observer in a tree that already exists.
+    struct ProbedPair: View {
+        @ObservedObject var width: ProbedWidth
+        @ObservedObject var extra: ProbedWidth
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear.frame(width: width.w, height: 10).modifier(AgentSidebarRowProbe(kind: "part", title: "x"))
+                if extra.w > 0 { Color.clear.frame(width: extra.w, height: 10).modifier(AgentSidebarRowProbe(kind: "part", title: "y")) }
+            }
+            .frame(width: 400, height: 40, alignment: .topLeading).coordinateSpace(.named(agentSidebarRowSpace))
+        }
+    }
+
+    /// #2238 (#2235 left 1): two earlier rigs stay alive while a later rig sets the row probe. (a) The probed rig's window
+    /// lays out again before the later rig's window exists; (b) a window built while no probe was set shows a new part
+    /// after the later rig hosts its own, so a fresh observer is built in a tree that was never stamped. The later rig
+    /// hears only its own window both times. Red at the parent: (a) AgentsWindow.swift `return s == generation || root ===
+    /// newest` (the old window is still the newest tree: "w 300" reaches the box); (b) `stamp(root, anchor.born)` stamps the
+    /// unstamped old tree with the new generation ("w 50" reaches the box). Never on screen.
+    @MainActor
+    func testPaneCostAnEarlierRigsTreeNeverReportsIntoALaterRigWhateverTheOrder() {
+        defer { AgentSidebarRowView.probe = nil }
+        func host(_ w: CGFloat) -> (width: ProbedWidth, extra: ProbedWidth, win: NSWindow, host: NSView) {
+            let width = ProbedWidth(w), extra = ProbedWidth(0)
+            let (win, host) = AXTreeSupport.hosted(ProbedPair(width: width, extra: extra), CGSize(width: 400, height: 40))
+            for _ in 0..<3 { settle(host) }
+            return (width, extra, win, host)
+        }
+        AgentSidebarRowView.probe = nil
+        let quiet = host(70)   // built while no probe is set: no observer, never reported
+        defer { quiet.win.contentView = nil; quiet.win.close() }
+        let first = PaneProbeBox()
+        AgentSidebarRowView.probe = { _, _, r in first.seen["w \(Int(r.width))"] = r }
+        let probed = host(100)
+        defer { probed.win.contentView = nil; probed.win.close() }
+        XCTAssertEqual(Set(first.seen.keys), ["w 100"], "premise: the first rig hears its window")
+
+        let box = PaneProbeBox()
+        AgentSidebarRowView.probe = { _, _, r in box.seen["w \(Int(r.width))"] = r }
+        var before = agentProbeCallbacks
+        probed.width.w = 300   // (a) the earlier window lays out again before the later rig's window exists
+        for _ in 0..<3 { settle(probed.host) }
+        XCTAssertGreaterThan(agentProbeCallbacks, before, "premise: the earlier window's observer ran")
+        XCTAssertTrue(box.seen.isEmpty, "(a) nothing from an earlier window: \(box.seen.keys.sorted())")
+
+        let mine = host(200)
+        defer { mine.win.contentView = nil; mine.win.close() }
+        XCTAssertEqual(Set(box.seen.keys), ["w 200"], "the later rig hears its window: \(box.seen.keys.sorted())")
+        before = agentProbeCallbacks
+        quiet.extra.w = 50   // (b) a fresh observer in a tree built before the probe was set
+        probed.extra.w = 60   // and one in the earlier probed tree
+        for _ in 0..<3 { settle(quiet.host); settle(probed.host); settle(mine.host) }
+        XCTAssertGreaterThan(agentProbeCallbacks, before, "premise: the fresh observers ran")
+        XCTAssertEqual(Set(box.seen.keys), ["w 200"], "(b) only the later rig's own frame: \(box.seen.keys.sorted())")
+        XCTAssertFalse(quiet.win.isVisible || probed.win.isVisible || mine.win.isVisible, "never on screen")
+    }
 }
 #endif

@@ -2464,27 +2464,36 @@ struct AgentMiniTipLabel: View {
     #endif
 }
 
-/// #2168 tests: which hosted tree a static geometry probe hears. Every set of the probe starts a generation. An observer's
-/// anchor is born in the generation its modifier was built in, and stamps its tree (its window's content view) with it
-/// when it first moves into a window. A report counts from a tree stamped in the current generation or from the newest
-/// tree, so a window left from an earlier rig (alive, or closed and re-rendering) never reports into a later rig's probe,
-/// and a rig that sets the probe again over its own live window still hears it. A tree not in a window yet goes by the
-/// anchor's birth.
-/// shortcut: an old tree's reports before the new rig's tree is in its window still count (it is the newest then); two
-/// trees stamped under one probe set both count.
+/// #2168, #2238 tests: which hosted tree a static geometry probe hears. A tree is its window's content view. Every set of
+/// the probe (didSet, renew) marks every tree alive then as old: each app window's content view and every tree an
+/// observer has reported from. A report counts only from a tree that is not old (made after the probe was set, so the
+/// rig's own) or that the rig claimed after setting the probe (a rig that sets it over its own live window). So a window
+/// left from an earlier rig, alive or laying out again or building a fresh observer, never reports into a later rig's
+/// probe, whatever the callback order. A report from an observer not in a window yet waits on its anchor and is sent
+/// when the anchor moves into a window whose tree counts.
+/// shortcut: an old tree that never reported and is not any window's content view (a bare hosting view, or one whose
+/// window was already freed) is not known as old; upgrade to an explicit per-rig claim if a rig ever hosts so.
 @MainActor final class AgentProbeOwner {
-    private var generation = 0
-    private let stamps = NSMapTable<NSView, NSNumber>.weakToStrongObjects()
-    private weak var newest: NSView?
+    private let seen = NSHashTable<NSView>.weakObjects()
+    private var old = NSHashTable<NSView>.weakObjects()
+    private let claimed = NSHashTable<NSView>.weakObjects()
     nonisolated init() {}
-    /// Called by the probe's didSet.
-    func renew() { generation &+= 1 }
+    /// Called by the probe's didSet: every tree alive now is old.
+    func renew() {
+        let o = NSHashTable<NSView>.weakObjects()
+        for v in seen.allObjects { o.add(v) }
+        for w in NSApplication.shared.windows { if let v = w.contentView { o.add(v) } }
+        old = o
+        claimed.removeAllObjects()
+    }
+    /// Tests: a rig that set the probe over its own live window (`view` or any view in it) hears that window.
+    func claim(_ view: NSView) { claimed.add(view.window?.contentView ?? view) }
 
     final class Anchor: NSView {
-        let born: Int
         weak var owner: AgentProbeOwner?
+        /// The latest report made while the anchor was not in a window; sent once it is in one whose tree counts.
+        var pending: (() -> Void)?
         init(_ owner: AgentProbeOwner) {
-            born = owner.generation
             self.owner = owner
             super.init(frame: .zero)
             isHidden = true
@@ -2492,22 +2501,19 @@ struct AgentMiniTipLabel: View {
         required init?(coder: NSCoder) { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let root = window?.contentView { owner?.stamp(root, born) }
+            guard let owner, let root = window?.contentView else { return }
+            owner.seen.add(root)
+            if let p = pending { pending = nil; if owner.counts(root) { p() } }
         }
     }
 
-    @discardableResult private func stamp(_ root: NSView, _ born: Int) -> Int {
-        if let s = stamps.object(forKey: root)?.intValue { return s }
-        stamps.setObject(NSNumber(value: born), forKey: root)
-        if born == generation { newest = root }
-        return born
-    }
+    private func counts(_ root: NSView) -> Bool { !old.contains(root) || claimed.contains(root) }
 
-    func owns(_ anchor: Anchor) -> Bool {
-        var root: NSView = anchor
-        if let content = anchor.window?.contentView { root = content } else { while let up = root.superview { root = up } }
-        let s = root === anchor ? anchor.born : stamp(root, anchor.born)
-        return s == generation || root === newest
+    /// Whether a report from `anchor` counts now: nil while the anchor is in no window (its tree is not known yet).
+    func owns(_ anchor: Anchor) -> Bool? {
+        guard let root = anchor.window?.contentView else { return nil }
+        seen.add(root)
+        return counts(root)
     }
 }
 
@@ -2531,7 +2537,11 @@ struct AgentProbeReport<T: Equatable & Sendable>: ViewModifier {
     func body(content: Content) -> some View {
         content.background(Host(view: anchor)).onGeometryChange(for: T.self, of: of) { v in
             agentProbeCalled()
-            if owner.owns(anchor) { action(v) }
+            switch owner.owns(anchor) {
+            case true?: anchor.pending = nil; action(v)
+            case false?: anchor.pending = nil
+            case nil: anchor.pending = { [action] in action(v) }
+            }
         }
     }
 }
