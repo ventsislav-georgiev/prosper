@@ -60,7 +60,7 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(AgentWindowModel.viewAgentNoAnswer, "dch did not answer in 15 s")
     }
 
-    /// #2222: red at TIP (no dchViewAgentCap). dch 1.233.0 ends --view-agent itself by 12 s, its close rule inside, so
+    /// #2222: red at TIP (no dchViewAgentCap). dch 1.232.0 ends --view-agent itself by 12 s, its close rule inside, so
     /// Prosper's bound sits above it and never kills dch mid-drive. Mutant 2222-bound-at-cap (viewAgentTimeout = 12) fails
     /// the `>` line.
     func testTheSwitchBoundSitsAboveDchsOwnCap() {
@@ -102,7 +102,7 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(map(#"{"name":"api","result":"refused","reason":"","detail":""}"#), .refused("dch could not switch"))
         XCTAssertEqual(map(#"{"name":"api","result":"refused","reason":"ambiguous","detail":"two rows; view moved to main"}"#),
                        .refused("two rows; view moved to main", main: true))
-        // #2222: dch 1.233.0's answer to the first SIGTERM is a refusal like any other (mutant 2222-interrupted-unanswered)
+        // #2222: dch 1.232.0's answer to the first SIGTERM is a refusal like any other (mutant 2222-interrupted-unanswered)
         XCTAssertEqual(map(#"{"name":"api","result":"refused","reason":"interrupted","detail":""}"#), .refused("interrupted"))
         XCTAssertEqual(map(#"{"name":"api","result":"refused","reason":"interrupted","detail":"view moved to main"}"#),
                        .refused("view moved to main", main: true))

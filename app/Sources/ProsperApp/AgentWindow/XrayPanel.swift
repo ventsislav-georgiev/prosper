@@ -1982,7 +1982,7 @@ struct XrayAgentRef: Equatable, Sendable {
     let id: String?
     /// The row as shown (OutsideText), for "Show <name>".
     let name: String
-    /// #2222: the session's `viewing` (dch 1.233.0): when set, the view Claude Code shows, over Prosper's last switch.
+    /// #2222: the session's `viewing` (dch 1.232.0): when set, the view Claude Code shows, over Prosper's last switch.
     var viewing: String? = nil
     /// #2222: the Main row offered only while Prosper's own last switch left a subagent shown (dch did not say
     /// `viewing` and no subagent row is clickable), so the drawer can always go back.
