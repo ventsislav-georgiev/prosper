@@ -1,0 +1,14 @@
+{
+ "entry": "2211",
+ "filter": "XrayDrawerLoaderTests/testExtensionCardDrawsOneLoaderWhileItReads",
+ "mutants": [
+  {
+   "name": "2211-ext-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "if case nil = card.outcome {",
+   "new": "if false {",
+   "expect": "killed",
+   "note": "#2211: the extension card never takes the loader branch; the row that must fail is XrayDrawerLoaderTests/testExtensionCardDrawsOneLoaderWhileItReads (0 loaders, want 1)"
+  }
+ ]
+}
