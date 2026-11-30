@@ -166,6 +166,9 @@ tag from the now-released section and put it on the new top draft.
   switch did not go through. (#2053)
 - Shells tab: CRLF output no longer reads as blank lines, and a failed Stop explains dch's reason in
   plain words. (#2220)
+- The X-ray drawer's PRs tab now shows each open pull request's status on its row (CI passing,
+  failing or pending, approved, changes requested, review required, unresolved threads, merge
+  conflict, draft, auto-merge on), and a right-click copies its repo#N. (#2051)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

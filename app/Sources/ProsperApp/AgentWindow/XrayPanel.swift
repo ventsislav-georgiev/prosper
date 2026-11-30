@@ -1801,6 +1801,154 @@ struct XrayBottomLine: Equatable, Identifiable, Sendable {
     var shell: XrayShellRef? = nil
     /// #2053: an Agents row a click switches Claude Code's view to (a running subagent with an id, or Main); nil: plain.
     var agent: XrayAgentRef? = nil
+    /// #2051: a PR row's known states, drawn before `label`; none when the writer sent none.
+    var badges: [XrayPRBadge] = []
+    /// #2051: a PR row's "repo#N" for its context menu's Copy; nil: no copy item.
+    var copy: String? = nil
+
+    /// #2051: a linked row's AX label: what a click does, then each badge in words ("…, CI failing, 2 unresolved threads").
+    var openLabel: String { (["Open \(title) in the browser"] + badges.map(\.words)).joined(separator: ", ") }
+}
+
+/// #2051: one known state of an open PR (DchSessionMeta.PR's status keys), as a small symbol on its row. An absent key
+/// makes no badge (unknown is never shown as passing or as no threads).
+enum XrayPRBadge: Equatable, Sendable {
+    case ci(DchSessionMeta.PR.CI)
+    case review(DchSessionMeta.PR.Review)
+    case threads(Int)
+    case conflict, draft, autoMerge
+
+    /// good: green, bad: red, neutral: the row's secondary ink (XrayInk.statusInk).
+    enum Tone: Equatable, Sendable { case good, bad, neutral }
+
+    /// Every known state, in a fixed order: CI, review, threads (only > 0), conflict, draft, auto-merge.
+    static func of(_ pr: DchSessionMeta.PR) -> [XrayPRBadge] {
+        var b: [XrayPRBadge] = []
+        if let c = pr.ci { b.append(.ci(c)) }
+        if let r = pr.review { b.append(.review(r)) }
+        if let n = pr.threads, n > 0 { b.append(.threads(n)) }
+        if pr.conflict { b.append(.conflict) }
+        if pr.draft { b.append(.draft) }
+        if pr.autoMerge { b.append(.autoMerge) }
+        return b
+    }
+
+    /// The AX words, read in the row's label.
+    var words: String {
+        switch self {
+        case .ci(.pass): "CI passing"
+        case .ci(.fail): "CI failing"
+        case .ci(.pending): "CI pending"
+        case .review(.approved): "approved"
+        case .review(.changesRequested): "changes requested"
+        case .review(.required): "review required"
+        case .threads(let n): n == 1 ? "1 unresolved thread" : "\(n) unresolved threads"
+        case .conflict: "merge conflict"
+        case .draft: "draft"
+        case .autoMerge: "auto-merge on"
+        }
+    }
+
+    /// The badge's help (tooltip).
+    var help: String {
+        switch self {
+        case .ci(.pass): "CI checks passed"
+        case .ci(.fail): "CI checks failed"
+        case .ci(.pending): "CI checks are running"
+        case .review(.approved): "Approved"
+        case .review(.changesRequested): "Changes requested"
+        case .review(.required): "Review required"
+        case .threads(let n): n == 1 ? "1 unresolved review thread" : "\(n) unresolved review threads"
+        case .conflict: "Merge conflict with the base branch"
+        case .draft: "Draft pull request"
+        case .autoMerge: "Auto-merge is on (read only)"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .ci(.pass): "checkmark.circle.fill"
+        case .ci(.fail): "xmark.circle.fill"
+        case .ci(.pending): "clock"
+        case .review(.approved): "checkmark.seal.fill"
+        case .review(.changesRequested): "exclamationmark.bubble.fill"
+        case .review(.required): "person.badge.clock"
+        case .threads: "text.bubble"
+        case .conflict: "exclamationmark.triangle.fill"
+        case .draft: "pencil"
+        case .autoMerge: "arrow.triangle.merge"
+        }
+    }
+
+    /// Operator 2026-11-30: every known state shows; CI pass and approved green, CI fail, changes requested and a conflict
+    /// red (each blocks the merge), the rest neutral.
+    var tone: Tone {
+        switch self {
+        case .ci(.pass), .review(.approved): .good
+        case .ci(.fail), .review(.changesRequested), .conflict: .bad
+        case .ci(.pending), .review(.required), .threads, .draft, .autoMerge: .neutral
+        }
+    }
+}
+
+/// #2051: a PR row's badges: each a symbol (threads with its count) in its tone, with its help; read in words.
+struct XrayPRBadges: View {
+    let badges: [XrayPRBadge]
+
+    var body: some View {
+        HStack(spacing: sz(4)) {
+            ForEach(Array(badges.enumerated()), id: \.offset) { _, b in
+                HStack(spacing: sz(2)) {
+                    Image(systemName: b.symbol)
+                    if case .threads(let n) = b { Text(verbatim: "\(n)").monospacedDigit() }
+                }
+                .foregroundStyle(XrayInk.statusInk(b.tone))
+                .fixedSize()
+                .help(b.help)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(b.words)
+            }
+        }
+    }
+}
+
+/// #2051: a PR row's right-click "Copy repo#N" (StableMenu.swift's stableContextMenu, #2104); a row with no number (or
+/// any other tab's row) gets no menu at all.
+struct XrayCopyMenu: ViewModifier {
+    let copy: String?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let copy {
+            content.stableContextMenu(XrayBottomList.copyMenuID, entries: copy, run: { (c: String) in XrayBottomList.copy(c) }) { c, run in
+                Button("Copy \(c)") { run(c) }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// #2051: a PR badge's ink. Green and red are the island's done green and a red of the same weight, each drawn only where
+/// it reads on the drawer's surface as a mark (3:1), else textPrimary; checked once per surface or ink change (a memo, never
+/// per row or draw). Neutral is the row's secondary ink.
+extension XrayInk {
+    static let goodHue = Color(red: 0.4, green: 0.75, blue: 0.45)
+    static let badHue = Color(red: 1.0, green: 0.36, blue: 0.36)
+    private static var statusMemo: (surface: Color, primary: Color, good: Color, bad: Color)?
+    /// Tests only: how many times the badge inks were checked against the surface (a memo miss).
+    static var statusResolves = 0
+
+    static func statusInk(_ tone: XrayPRBadge.Tone) -> Color {
+        guard tone != .neutral else { return textSecondary }
+        let (s, p) = (surface, textPrimary)
+        let m: (surface: Color, primary: Color, good: Color, bad: Color)
+        if let memo = statusMemo, memo.surface == s, memo.primary == p { m = memo } else {
+            m = (s, p, AgentIslandInk.readable(goodHue, on: s, else: p, dim: true), AgentIslandInk.readable(badHue, on: s, else: p, dim: true))
+            statusMemo = m
+            statusResolves += 1
+        }
+        return tone == .good ? m.good : m.bad
+    }
 }
 
 /// #2053: what an Agents row's click names: the live local Claude session and the subagent id (nil: back to main).
@@ -1961,11 +2109,20 @@ struct XrayBottomList: View {
                 .buttonStyle(.plain)
                 .pointerStyle(.link)
                 .help(l.detail)
-                .accessibilityLabel("Open \(l.title) in the browser")
+                .accessibilityLabel(l.openLabel)   // #2051: the badges in words
                 .accessibilityAddTraits(.isButton)
+                .modifier(XrayCopyMenu(copy: l.copy))
         } else {
-            line(l)
+            line(l).modifier(XrayCopyMenu(copy: l.copy))
         }
+    }
+
+    static let copyMenuID = "xray.pr.copy"
+
+    /// #2051: through Pasteboard.swift (a private pasteboard under XCTest), never NSPasteboard.general directly.
+    static func copy(_ text: String) {
+        Pasteboard.general.clearContents()
+        Pasteboard.general.setString(text, forType: .string)
     }
 
     func line(_ l: XrayBottomLine) -> some View {
@@ -1974,6 +2131,7 @@ struct XrayBottomList: View {
             Text(verbatim: l.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1)
             if !l.detail.isEmpty { Text(verbatim: l.detail).foregroundStyle(XrayInk.textSecondary).lineLimit(1).truncationMode(.tail) }
             Spacer(minLength: sz(4))
+            if !l.badges.isEmpty { XrayPRBadges(badges: l.badges) }   // #2051: before the "open" label
             if let label = l.label { Text(verbatim: label).foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
             if let age = l.age { Text(verbatim: age).monospacedDigit().foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
         }
@@ -2299,7 +2457,7 @@ struct XrayShellOutput: View {
 }
 
 /// #2146: the session's pull requests from its meta: each open one as repo#N, then the merged count (the meta keeps no
-/// merged links). #2204: a row with an allowlisted pullURL opens it; the other actions come with #2051.
+/// merged links). #2204: a row with an allowlisted pullURL opens it. #2051: its status badges and Copy repo#N.
 struct XrayBottomPRs: View, Equatable {
     static let empty = "No pull requests"
     static let noneOpen = "No open pull requests"
@@ -2318,7 +2476,8 @@ struct XrayBottomPRs: View, Equatable {
             guard m.hasPRs else { return nil }
             return m.openPRs.enumerated().compactMap { i, pr in
                 pr.label.map { XrayBottomLine(id: "\(i) \($0)", title: OutsideText.shown($0, max: 120),
-                                              detail: OutsideText.shown(pr.title, max: 160), label: "open", url: pr.pullURL) }
+                                              detail: OutsideText.shown(pr.title, max: 160), label: "open", url: pr.pullURL,
+                                              badges: XrayPRBadge.of(pr), copy: pr.copyText) }   // #2051
             }
         }
     }
