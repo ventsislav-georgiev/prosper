@@ -1,0 +1,38 @@
+{
+ "entry": "2191",
+ "filter": "XrayLookTests/testTheSelectedTabIsTheSelectedKeycapLook",
+ "mutants": [
+  {
+   "name": "2191-oldfill",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static func fill(_ selected: Bool) -> Color { selected ? Neon.blue : .clear }",
+   "new": "static func fill(_ selected: Bool) -> Color { selected ? XrayInk.accentRing.opacity(0.2) : .clear }",
+   "expect": "killed",
+   "note": "#2191: the row that must fail is XrayLookTests/testTheSelectedTabIsTheSelectedKeycapLook (\"fill: Neon.blue\")"
+  },
+  {
+   "name": "2191-noborder",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".overlay(Capsule().strokeBorder(selected ? Self.edge : .clear, lineWidth: 1))",
+   "new": "",
+   "expect": "killed",
+   "note": "#2191: the row that must fail is XrayLookTests/testTheSelectedTabIsTheSelectedKeycapLook (\"the 1 pt border\" anchor count)"
+  },
+  {
+   "name": "2191-oldtext",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "selected ? Neon.bgTop : XrayInk.textSecondary",
+   "new": "selected ? XrayInk.textPrimary : XrayInk.textSecondary",
+   "expect": "killed",
+   "note": "#2191: the row that must fail is XrayLookTests/testTheSelectedTabIsTheSelectedKeycapLook (\"text: bgTop\")"
+  },
+  {
+   "name": "2191-bottomnohelper",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".xrayTabLabel(selected: t == bottom.tab)",
+   "new": ".foregroundStyle(XrayInk.textSecondary)",
+   "expect": "killed",
+   "note": "#2191: the row that must fail is XrayLookTests/testTheSelectedTabIsTheSelectedKeycapLook (the bottom strip helper anchor count)"
+  }
+ ]
+}
