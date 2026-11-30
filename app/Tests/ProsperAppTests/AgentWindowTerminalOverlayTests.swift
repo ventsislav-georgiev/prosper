@@ -32,8 +32,8 @@ extension AgentWindowD1Tests {
             let b = Seen()
             box = b
             // #2235: only this rig's model's panes. A window left from an earlier rig (another model, alive until its
-            // pool drains) that lays out again under this probe brings a fresh observer born in this probe's generation,
-            // which AgentProbeOwner counts; its frame (1000x680's 698x633) then stood as a 720x460 rig's first read.
+            // pool drains) that lays out again under this probe once wrote its frame (1000x680's 698x633) as a 720x460
+            // rig's first read; AgentProbeOwner drops such a tree since #2238, and this filter stays as a second guard.
             AgentPaneArea.probe = { [weak m] kind, pane, r in
                 if let m, m.layout.panes.contains(where: { $0.id == pane }) { b.d[kind] = r }
             }

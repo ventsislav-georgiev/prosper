@@ -29,11 +29,11 @@ extension AgentWindowD1Tests {
         return box.seen
     }
 
-    func assertSame(_ a: CGRect?, _ b: CGRect?, _ why: String, line: UInt = #line) {
+    func assertSame(_ a: CGRect?, _ b: CGRect?, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
         let pixel = MainActor.assumeIsolated { AXTreeSupport.devicePixel }   // callers are tests on main; CI backs at 1x (a pixel is 1 pt there, 0.5 pt at 2x): never a literal 0.5
-        guard let a, let b else { return XCTFail("missing frame (\(why))", line: line) }
+        guard let a, let b else { return XCTFail("missing frame (\(why))", file: file, line: line) }
         for (x, y) in [(a.minX, b.minX), (a.minY, b.minY), (a.width, b.width), (a.height, b.height)] {
-            XCTAssertEqual(x, y, accuracy: pixel, "\(why): \(a) vs \(b)", line: line)
+            XCTAssertEqual(x, y, accuracy: pixel, "\(why): \(a) vs \(b)", file: file, line: line)
         }
     }
 

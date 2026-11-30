@@ -79,6 +79,7 @@ final class AgentSwitchDiagTests: XCTestCase {
         let sub = m.objectWillChange.sink { _ in sends += 1 }
         defer { sub.cancel(); AgentPaneArea.probe = nil }
         AgentPaneArea.probe = { k, _, _ in parts[k, default: 0] += 1 }
+        AgentPaneArea.probeOwner.claim(v)   // #2238: set over this rig's own live window
         perf.settle(v)
         parts = [:]
         Self.layouts = [:]; Self.sizes = [:]

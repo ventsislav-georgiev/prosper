@@ -120,6 +120,7 @@ final class AgentMiniNamesTests: XCTestCase {
             let box = AgentWindowD1Tests.PaneProbeBox()
             AgentSidebarRowView.probe = { kind, _, r in box.seen[kind] = r }
             defer { AgentSidebarRowView.probe = nil }
+            if let c = win.contentView { AgentSidebarRowView.probeOwner.claim(c) }   // #2238: set over this rig's own window
             modes.settle(win)
             XCTAssertFalse(win.isVisible, "built, never shown")
             let row = try XCTUnwrap(m.sections.flatMap(\.rows).first { $0.title == Self.long }, "\(m.sections.map(\.title))")
