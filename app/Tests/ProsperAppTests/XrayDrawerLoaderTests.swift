@@ -9,8 +9,12 @@ import XCTest
 /// never-shown windows; the loader views are counted in the hosting view's subview tree. Fakes only, no dch, no event.
 @MainActor
 final class XrayDrawerLoaderTests: XCTestCase {
+    /// #2225: a hidden subtree is skipped. A lazy SwiftUI stack (NeonScroll's LazyVStack) keeps a swapped-out
+    /// representable's AppKitPlatformViewHost under the document view, hidden with alpha 0: not drawn, and the loader
+    /// in it runs no animation (restart() stops on a hidden ancestor). Counting it read as a loader next to the answer.
     static func loaders(in v: NSView) -> [ProsperTraceLoaderView] {
-        (v as? ProsperTraceLoaderView).map { [$0] } ?? v.subviews.flatMap { loaders(in: $0) }
+        guard !v.isHidden else { return [] }
+        return (v as? ProsperTraceLoaderView).map { [$0] } ?? v.subviews.flatMap { loaders(in: $0) }
     }
 
     /// Lays `host` out until it holds `want` loaders (5 s ceiling, one run-loop pump per pass), then returns them.
@@ -228,6 +232,23 @@ final class XrayDrawerLoaderTests: XCTestCase {
         XCTAssertEqual(Self.loaders(host, want: 0).count, 0, "answered: no loader")
         XCTAssertFalse(Self.readsReading(host), "answered: no Reading…")
         XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    /// #2225: the count is of drawn loaders. A loader under a hidden ancestor (what a lazy stack keeps of a swapped-out
+    /// loader), or hidden itself, is not counted; a shown one beside it is. Mutant 2225-hidden-counted fails here.
+    func testAHiddenLoaderIsNotCounted() {
+        _ = ThemeStore.shared
+        let root = NSView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let kept = NSView(frame: root.bounds)
+        kept.isHidden = true
+        kept.addSubview(ProsperTraceLoaderView(frame: CGRect(x: 0, y: 0, width: 32, height: 32)))
+        let selfHidden = ProsperTraceLoaderView(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
+        selfHidden.isHidden = true
+        let shown = ProsperTraceLoaderView(frame: CGRect(x: 40, y: 0, width: 32, height: 32))
+        for v in [kept, selfHidden, shown] { root.addSubview(v) }
+        let found = Self.loaders(in: root)
+        XCTAssertEqual(found.count, 1, "only the shown loader")
+        XCTAssertTrue(found.first === shown)
     }
 }
 
