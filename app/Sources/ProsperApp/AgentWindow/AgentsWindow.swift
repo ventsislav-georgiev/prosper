@@ -760,8 +760,7 @@ final class AgentsNSWindow: NSWindow {
     /// #2066: a header count group (agents, shells, open PRs): that pane takes the focus, its drawer opens for the session it
     /// shows through toggleXray (or stays open: no toggle), and the bottom pane shows `tab`, unfolded. Below the gate or
     /// with no session: nothing (the header draws no button then). #2145: the header's open questions group (#2138) calls
-    /// it with .questions.
-    // shortcut: agents, shells and PRs not wired to the header until #2051-#2053 fill the tabs (QA R2066a F1)
+    /// it with .questions. #2228: the header's and the sidebar rows' agents, shells and open PRs groups call it with theirs.
     @MainActor static func xrayCountClicked(_ tab: XrayBottomTab, pane: UUID, in win: AgentsNSWindow?) {
         guard let win, let m = win.model else { return }
         if pane != m.layout.focused { m.focusPane(pane) }
@@ -2252,6 +2251,42 @@ struct AgentSidebarRowView: View, Equatable {
         }
     }
 
+    /// #2228: the count groups' click (agents, shells, open PRs, questions: their bottom tab); nil (no model: the island's
+    /// row; a shell's row, #2196): plain counts.
+    var countShow: (@MainActor (XrayBottomTab) -> Void)? { model.flatMap { Self.countClick(row, model: $0) } }
+
+    /// #2228 (operator 2026-11-27: each count icon opens the drawer at its tab): the row's session into the window as the
+    /// row's click puts it (a pane that shows it takes the focus, else the focused pane shows it), then that pane's drawer
+    /// at `tab` (xrayCountClicked). The click always selects (review R2228a: an icon drawn as a button is never dead); the
+    /// gate and the target are read at the click, as the row observes no X-ray gate (its probe lands after the rows draw),
+    /// so with the gate closed or no target it is the row's click alone.
+    @MainActor static func countClick(_ row: AgentSidebar.Row, model: AgentWindowModel) -> (@MainActor (XrayBottomTab) -> Void)? {
+        guard !XrayTarget.shell(row) else { return nil }   // #2196: a shell has no drawer
+        return { [weak model] tab in
+            guard let model else { return }
+            model.click(row.id)   // the row's own click, first and always
+            guard AgentXrayButton.offReason(XrayTarget.of(row)) == nil else { return }
+            let pane = model.layout.focused
+            AgentsNSWindow.xrayCountClicked(tab, pane: pane, in: XrayPanels.window(pane))   // the focused pane's window (#1352)
+        }
+    }
+
+    /// #2228: the count groups with a bottom tab, as the row's VoiceOver actions ("Show 2 agents in X-ray"): the element
+    /// ignores its children, so the groups' buttons are actions on it, as the PR chips are. The open PRs from the row's
+    /// count whichever variant draws.
+    static func countTabs(_ row: AgentSidebar.Row) -> [(name: String, tab: XrayBottomTab)] {
+        (row.counts + (row.prCount > 0 ? [(AgentSidebar.Count.open, row.prCount)] : [])).compactMap { c, n in
+            XrayBottomTab(c).map { (name: "Show \(c.words(n)) in X-ray", tab: $0) }
+        }
+    }
+
+    var countActions: some View {
+        let show = countShow
+        return ForEach(Array((show == nil ? [] : Self.countTabs(row)).enumerated()), id: \.offset) { _, g in
+            Button(g.name) { show?(g.tab) }
+        }
+    }
+
     /// #1379 Mini: the state mark, #1539 the name cut to the rail's width with its Command number as a superscript
     /// (rows 1-9 with Shortcut on), and the needs-you mark (blocked or done); the full row's words are its tooltip and its one
     /// VoiceOver label, and the hover shows the whole name beside the row after `AgentMiniTip.delay` (`hover`).
@@ -2275,7 +2310,7 @@ struct AgentSidebarRowView: View, Equatable {
         .accessibilityLabel(accessibilityWords)
         .help(accessibilityWords)   // on the one element, so VoiceOver's help reads it too
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityActions { prActions }
+        .accessibilityActions { prActions; countActions }   // #2228
     }
 
     var fullBody: some View {
@@ -2307,7 +2342,7 @@ struct AgentSidebarRowView: View, Equatable {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityWords)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityActions { prActions }
+        .accessibilityActions { prActions; countActions }   // #2228
         // #1110: drawn over the row's chip column (outside the row's element, so it is read with its own name and help);
         // no number, no chip. #1345: centred on the two lines (the column's x, the text block's y).
         .overlayPreferenceValue(AgentDigitChipSlot.self) { slot in
@@ -2914,7 +2949,7 @@ extension AgentSidebarRowView {
             }
             AgentCountGroups(counts: row.counts + (open > 0 ? [(AgentSidebar.Count.open, open)] : []), size: 10.5,
                              quiet: ink(.quiet), open: ink(.blue), tinted: true, ownCard: inks != nil, selected: selected,
-                             help: row.countHelp)
+                             help: row.countHelp, show: countShow)   // #2228
             ForEach(Array(Self.chipLinks(chips, row.prLinks).enumerated()), id: \.offset) { _, entry in
                 let pr = entry.text
                 let chip = Text(pr).font(Neon.font(9.5, weight: .medium, design: .monospaced))
@@ -3069,8 +3104,8 @@ struct AgentCountGroups: View {
     var selected = false
     /// #1558: a group's help in place of its words (the shells group's list); VoiceOver keeps the words.
     var help: [AgentSidebar.Count: String] = [:]
-    /// #2066: the pane header's: a click on the agents, shells or open PRs group (a button) opens the drawer at that tab;
-    /// nil (the sidebar rows, or the X-ray gate closed): no group is clickable.
+    /// #2066: a click on the agents, shells or open PRs group (a button) opens the drawer at that tab (#2228: the pane
+    /// header's and the sidebar rows'); nil (the island, a shell's row, the header with the X-ray gate closed): plain counts.
     var show: (@MainActor (XrayBottomTab) -> Void)? = nil
     /// #2138: the pane header's: a click on the open questions group (a "Show questions" button) opens the drawer with the
     /// bottom pane at Questions (#2145); nil (the sidebar rows, the island, the X-ray gate closed): a plain count.
@@ -3199,13 +3234,13 @@ struct AgentCountGroups: View {
                     .fixedSize()
                     if g.0 == .questions, let questions {   // #2138: a button, its count words the value
                         Button { questions() } label: { group.contentShape(Rectangle()) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).pointerStyle(.link)   // #2228: the hand, as every count button
                             .accessibilityLabel(Self.showQuestions)
                             .accessibilityValue(g.0.words(g.1))
                             .help(g.0.words(g.1))
                     } else if let show, let tab = XrayBottomTab(g.0) {   // #2066: a button, its count words the value
                         Button { show(tab) } label: { group.contentShape(Rectangle()) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).pointerStyle(.link)   // #2228
                             .accessibilityLabel(tab.showLabel)
                             .accessibilityValue(g.0.words(g.1))
                             .help(help[g.0] ?? g.0.words(g.1))
@@ -5141,8 +5176,16 @@ struct AgentSessionHeader: View {
     /// X-ray cannot read the row's session): a plain count. `window` (rows put theirs; nil: the pane's).
     @MainActor static func questionsClick(_ row: AgentSidebar.Row, pane: UUID?,
                                           window: (@MainActor (UUID) -> AgentsNSWindow?)? = nil) -> (@MainActor () -> Void)? {
+        guard let click = countClick(row, pane: pane, window: window) else { return nil }
+        return { click(.questions) }
+    }
+
+    /// #2228 (#2066, held back by QA R2066a F1 until #2051-#2053 filled the tabs): the agents, shells and open PRs groups'
+    /// click: that pane's drawer at the group's bottom tab; nil (no pane, or X-ray cannot read the row's session): plain counts.
+    @MainActor static func countClick(_ row: AgentSidebar.Row, pane: UUID?,
+                                      window: (@MainActor (UUID) -> AgentsNSWindow?)? = nil) -> (@MainActor (XrayBottomTab) -> Void)? {
         guard let pane, AgentXrayButton.offReason(XrayTarget.of(row)) == nil else { return nil }
-        return { AgentsNSWindow.xrayCountClicked(.questions, pane: pane, in: window?(pane) ?? AgentsNSWindow.window(of: pane)) }
+        return { tab in AgentsNSWindow.xrayCountClicked(tab, pane: pane, in: window?(pane) ?? AgentsNSWindow.window(of: pane)) }
     }
 
     /// #1103: the header's padding above and below its one line. The content view starts under the titlebar
@@ -5184,7 +5227,9 @@ struct AgentSessionHeader: View {
                             Text("\u{00B7}").accessibilityHidden(true)   // after the chip
                             // #1239: under the Rename field.
                             // #2138: the open questions group opens Questions (#2145: the bottom pane's) while X-ray can read this pane's session.
-                            AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, questions: Self.questionsClick(row, pane: xrayPane))
+                            // #2228: the agents and shells groups open their tabs the same way.
+                            AgentCountGroups(counts: row.counts, size: 11, help: row.countHelp, show: Self.countClick(row, pane: xrayPane),
+                                             questions: Self.questionsClick(row, pane: xrayPane))
                                 .modifier(AgentHeaderRenameHidden(renaming: renaming))
                             if let ago {
                                 if !row.counts.isEmpty { Text("·").accessibilityHidden(true) }   // a count never runs into "4m ago"
