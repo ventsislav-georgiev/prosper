@@ -1,0 +1,46 @@
+{
+ "entry": "2217",
+ "filter": "TextViewerSettingsPaneTests",
+ "mutants": [
+  {
+   "name": "2217-guard-as-failed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "guard self.epoch(spec.extensionID) == epoch else { return .superseded }",
+   "new": "guard self.epoch(spec.extensionID) == epoch else { return .failed }",
+   "expect": "killed",
+   "note": "#2217: ExtensionRegistry.swift:270  guard self.epoch(spec.extensionID) == epoch else { return .superseded }  ->  ... { return .failed }  (TIP's behaviour); the row that must fail is TextViewerSettingsPaneTests/testARenderSupersededByAReloadEndsInTheReRenderedAnswer (the pane ends in \"Couldn't load this section\"; asks stay 2)"
+  },
+  {
+   "name": "2217-superseded-not-retried",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "guard retry else { return .failed(Self.renderFailed) }",
+   "new": "guard false else { return .failed(Self.renderFailed) }",
+   "expect": "killed",
+   "note": "#2217: ExtensionRegistry.swift:1055  guard retry else { return .failed(Self.renderFailed) }  ->  guard false else { ... }; the row that must fail is TextViewerSettingsPaneTests/testARenderSupersededByAReloadEndsInTheReRenderedAnswer (failure line, asks 2 not 3)"
+  },
+  {
+   "name": "2217-retry-unbounded",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "sectionID: sectionID, state: state, retry: false)",
+   "new": "sectionID: sectionID, state: state, retry: true)",
+   "expect": "killed",
+   "note": "#2217: ExtensionRegistry.swift:1056  ..., state: state, retry: false)  ->  ..., state: state, retry: true); the row that must fail is TextViewerSettingsPaneTests/testASupersededRenderIsAskedAgainOnlyOnce (a fifth ask runs on the third epoch and answers .nothing; asks 5)"
+  },
+  {
+   "name": "2217-retry-on-failure",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "case .failed: return .failed(Self.renderFailed)",
+   "new": "case .failed: return await renderSettingsResult(extensionID: extensionID, sectionID: sectionID, state: state, retry: false)",
+   "expect": "killed",
+   "note": "#2217: ExtensionRegistry.swift:1053  case .failed: return .failed(Self.renderFailed)  ->  case .failed: return await renderSettingsResult(..., retry: false); the row that must fail is TextViewerSettingsPaneTests/testARealFailureIsNotAskedAgain (asks 2 not 1)"
+  },
+  {
+   "name": "2217-triangle-shown",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSettingsPane.swift",
+   "old": ".accessibilityHidden(true)",
+   "new": ".accessibilityHidden(false)",
+   "expect": "killed",
+   "note": "#2217: ExtensionSettingsPane.swift:56  .accessibilityHidden(true)  ->  .accessibilityHidden(false); the row that must fail is TextViewerSettingsPaneTests/testTheFailureLineReadsAsItsTextOnly (one more AXImage on the failure pane than on the \"Nothing to show\" pane; and/or a symbol name is read)"
+  }
+ ]
+}
