@@ -212,6 +212,11 @@ struct MarketplaceRootView: View {
 
     private var installedIDs: Set<String> { Set(registry.records.map(\.id)) }
 
+    static let loadingPackages = "Loading packages\u{2026}"
+    /// #2206: the list area draws the loader only while the first page loads (no rows, no error yet); a next page keeps
+    /// the small spinner under the rows.
+    static func listLoading(empty: Bool, loading: Bool, error: String?) -> Bool { empty && loading && error == nil }
+
     var body: some View {
         // Build the installed-id set once per render, not once per row (a computed
         // property re-scans every reference) — keeps a 500-package list cheap.
@@ -306,6 +311,11 @@ struct MarketplaceRootView: View {
                                              : "No packages match \u{201C}\(model.query)\u{201D}.")
                         .font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
                         .frame(maxWidth: .infinity).padding(.vertical, sz(40))
+                }
+                // #2206: the list has nothing yet while the first page loads: the hand trace loader in the list area.
+                if Self.listLoading(empty: model.packages.isEmpty, loading: model.loading, error: model.error) {
+                    ProsperLoadingPane(text: Self.loadingPackages, size: 40)
+                        .fixedSize(horizontal: false, vertical: true).padding(.vertical, sz(40))
                 }
                 if model.loading && !model.packages.isEmpty {
                     ProgressView().controlSize(.small)

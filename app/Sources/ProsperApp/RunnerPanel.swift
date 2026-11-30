@@ -1550,8 +1550,9 @@ private struct RunnerView: View {
             // ── Result list or loading (empty input → single line, nothing here)
             if model.showSpinner && model.outcome == nil {
                 NeonDivider()
-                ProgressView()
-                    .frame(maxWidth: .infinity, alignment: .center)
+                // #2206: the result area has nothing yet: the hand trace loader, not the system spinner.
+                ProsperLoadingPane(size: 32)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, sz(20))
             } else if case .extView(let node) = model.outcome {
                 NeonDivider()
@@ -1762,16 +1763,10 @@ private struct RunnerView: View {
     private func extViewInline(node: ExtensionViewNode, rows: [ResultRow]) -> some View {
         switch node {
         case .loading(let n):
-            VStack(spacing: sz(12)) {
-                ProgressView().controlSize(.large)
-                if let t = n.title {
-                    Text(t).font(Neon.font(14, weight: .medium)).foregroundColor(Neon.textPrimary)
-                }
-                if let s = n.subtitle {
-                    Text(s).font(Neon.font(12)).foregroundColor(Neon.textSecondary)
-                }
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, sz(28))
+            // #2206: the inline view has nothing yet: the hand trace loader with the node's title and subtitle.
+            ProsperLoadingPane(text: n.title ?? ProsperLoadingPane.loading, detail: n.subtitle, size: 48)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, sz(28))
 
         case .detail(let n):
             ScrollView {

@@ -63,6 +63,18 @@ private struct LoadingRender: View {
     let node: LoadingNode
 
     var body: some View {
+        if node.clampedProgress == nil {
+            // #2206: indeterminate: the window has nothing yet: the hand trace loader, centred, title and subtitle kept.
+            ProsperLoadingPane(text: node.title ?? ProsperLoadingPane.loading, detail: node.subtitle, size: 56)
+                .padding(sz(32))
+                .transition(.opacity)
+        } else {
+            determinate
+        }
+    }
+
+    /// A determinate bar stays the system control (a known fraction, not an area with nothing yet).
+    private var determinate: some View {
         VStack(spacing: sz(14)) {
             if let p = node.clampedProgress {
                 // Progressive / determinate.
@@ -74,12 +86,6 @@ private struct LoadingRender: View {
                 Text("\(Int((p * 100).rounded()))%")
                     .font(Neon.font(.caption, design: .rounded).monospacedDigit())
                     .foregroundColor(Neon.textSecondary)
-            } else {
-                // Infinite / indeterminate.
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .controlSize(.large)
-                    .tint(Neon.blue)
             }
             if let title = node.title {
                 Text(title).font(Neon.font(.headline)).foregroundColor(Neon.textPrimary)

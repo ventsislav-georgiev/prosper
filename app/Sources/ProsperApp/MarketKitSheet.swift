@@ -224,7 +224,9 @@ struct MarketKitSheetView: View {
     @ViewBuilder private var content: some View {
         switch model.phase {
         case .preparing, .installing:
-            ProgressView().controlSize(.small).accessibilityLabel(MarketKitText.preparingLabel)
+            // #2206: the sheet has nothing to show yet: the hand trace loader, read as before.
+            ProsperLoadingPane(text: MarketKitText.preparingLabel, size: 32)
+                .fixedSize(horizontal: false, vertical: true).padding(.vertical, sz(16))
         case .refused(let why), .failed(let why):
             Text(verbatim: OutsideText.shown(why, max: 600)).font(Neon.font(.caption)).foregroundStyle(Neon.magenta)
         case .ready, .installed:

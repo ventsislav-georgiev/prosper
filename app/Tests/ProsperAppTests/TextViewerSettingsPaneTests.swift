@@ -126,4 +126,33 @@ final class TextViewerSettingsPaneTests: XCTestCase {
         XCTAssertFalse(Self.hasButton(items), "and the Text Viewer's is not")
         XCTAssertEqual(fake.sets, 0)
     }
+
+    /// #2206: a section with nothing rendered yet (a dynamic section whose render gives nothing back: Paste Plain has
+    /// no settings_render) draws ONE hand trace loader read as "Loading…", not the system spinner; a page that
+    /// rendered (the static Text Viewer page) draws none. Never-shown windows. Red at TIP (ProgressView); mutant
+    /// 2206-settings-spinner fails here.
+    func testASectionWithNothingYetDrawsTheTraceLoaderAndARenderedPageNone() throws {
+        _ = install()
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let r = registry("tvpane-loader")
+        let (record, section) = try textViewerPage(r)
+        let dynamic = SettingsSection(id: "dyn", title: "Dynamic", icon: nil, accent: nil, subtitle: nil, placement: nil,
+                                      dynamic: true, controls: nil)
+        let other = try XCTUnwrap(r.record(id: Self.otherID))   // no settings_render: its render gives nothing back
+        let (win, host) = AXTreeSupport.hosted(ExtensionSettingsPane(registry: r, record: other, section: dynamic),
+                                               CGSize(width: 600, height: 600))
+        defer { win.contentView = nil; win.close() }
+        XCTAssertEqual(XrayDrawerLoaderTests.loaders(host, want: 1).count, 1, "one loader while the section has nothing")
+        let tree = AXTreeSupport.poll(host) { $0.contains { $0.named(ProsperLoadingPane.loading) } }
+        XCTAssertTrue(tree.contains { $0.named(ProsperLoadingPane.loading) }, "spoken Loading…: \(tree.map(\.names))")
+        XCTAssertFalse(win.isVisible, "never shown")
+
+        let (win2, host2) = AXTreeSupport.hosted(ExtensionSettingsPane(registry: r, record: record, section: section),
+                                                 CGSize(width: 600, height: 1600))
+        defer { win2.contentView = nil; win2.close() }
+        _ = AXTreeSupport.poll(host2) { Self.has($0, Self.infoTitle) }
+        XCTAssertEqual(XrayDrawerLoaderTests.loaders(host2, want: 0).count, 0, "a rendered page: no loader")
+    }
 }

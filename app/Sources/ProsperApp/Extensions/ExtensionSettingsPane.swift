@@ -35,7 +35,8 @@ struct ExtensionSettingsPane: View {
                     PaneTitle(title: section.title, accent: section.accent,
                               subtitle: section.subtitle ?? "")
                     if let header { header }
-                    ProgressView().controlSize(.small)
+                    // #2206: the section has nothing yet: the hand trace loader, not the system spinner.
+                    ProsperLoadingPane(size: 32).fixedSize(horizontal: false, vertical: true).padding(.vertical, sz(24))
                     if let pageFooter { pageFooter }
                 }
             }
