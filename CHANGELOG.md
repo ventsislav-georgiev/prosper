@@ -161,6 +161,9 @@ tag from the now-released section and put it on the new top draft.
   pickers and the kit pane's piece and tool switches by their name once instead of twice. (#2219)
 - The X-ray drawer's Shells tab now shows each running shell's recent output when you click its row,
   and a Stop button (with an inline confirm) that ends that one shell through dch. (#2052)
+- In the X-ray drawer's Agents tab, clicking a running subagent switches Claude Code's own terminal
+  view to that subagent, and the Main row switches back; the drawer says when Claude is busy or the
+  switch did not go through. (#2053)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

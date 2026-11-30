@@ -720,6 +720,7 @@ final class AgentsNSWindow: NSWindow {
         p.close = { panels.remembered[target] = false; panels.close(pane) }   // #2055: the panel's own close is the person's too
         p.fallback = fallback
         p.stopShell = { [weak model] key, id in await model?.stopShell(key, id: id) ?? "the window closed" }   // #2052
+        p.viewAgent = { [weak model] key, id in await model?.viewAgent(key, id: id) ?? .refused("the window closed") }   // #2053
         p.isCurrent = { [weak model, weak p] in
             guard let model, let p else { return false }
             return panels.open[pane] === p && model.newSession == nil && XrayTarget.of(model.selectedRow) == target
