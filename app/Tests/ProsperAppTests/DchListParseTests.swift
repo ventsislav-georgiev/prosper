@@ -349,14 +349,14 @@ final class DchListParseTests: XCTestCase {
         XCTAssertTrue(r.metaWire.isEmpty, "an empty meta sends no keys")
     }
 
-    /// #522: nothing left after filtering (no allowlisted PR, no merged count) means no
-    /// meta and no meta_epoch, as with no meta at all. #772: tasks alone counts as nothing.
+    /// #522: no PR fact at all means no meta and no meta_epoch, as with no meta at all. #772: tasks alone counts as
+    /// nothing. #2212: PRs the allowlist all dropped are a fact: their count goes out, no rows.
     func testMetaWireAbsentWhenNothingSurvives() {
         let r = row("""
         [{"name":"a","meta_epoch":9,"meta":{"tasks":{"total":"7"},"prs":{"open":[{"url":"javascript:alert(1)","num":1}]}}}]
         """)
         XCTAssertNotNil(r.meta)
-        XCTAssertTrue(r.metaWire.isEmpty)
+        XCTAssertEqual(wire(r), #"{"meta":{"prs":{"open_total":1}},"meta_epoch":9}"#)
         XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"merged":0}}}]"#)), #"{"meta":{"prs":{"merged":0,"open":[]}}}"#)
         XCTAssertTrue(row(#"[{"name":"a","meta_epoch":9,"meta":{"tasks":{"done":1,"total":2,"in_progress":3,"queued":0}}}]"#).metaWire.isEmpty,
                       "#772: a meta with only tasks sends no meta and no meta_epoch")
@@ -365,7 +365,8 @@ final class DchListParseTests: XCTestCase {
     }
 
     /// #2209: a known-empty PR list (a prs object, no open PR) goes out as open [] (merged/open_total as known); a meta
-    /// without a prs object, or whose open PRs the allowlist ALL dropped, sends no meta key (unknown, never "none").
+    /// without a prs object sends no meta key (unknown, never "none"). #2212: open PRs the allowlist ALL dropped go
+    /// out as their count with no open key, never open [].
     func testMetaWireKnownEmptyIsOpenEmptyOthersStayUnknown() {
         let empty = row(#"[{"name":"a","meta_epoch":4,"meta":{"prs":{"open":[]}}}]"#)
         XCTAssertEqual(wire(empty), #"{"meta":{"prs":{"open":[]}},"meta_epoch":4}"#, "known empty: open []")
@@ -377,11 +378,11 @@ final class DchListParseTests: XCTestCase {
         XCTAssertTrue(row(#"[{"name":"a","meta":{"prs":"x"}}]"#).metaWire["meta"] == nil, "prs not an object: unknown")
         let filtered = row(#"[{"name":"a","meta_epoch":4,"meta":{"prs":{"open":[{"url":"javascript:alert(1)","num":1}]}}}]"#)
         XCTAssertEqual(filtered.meta?.openPRs.count, 1)
-        XCTAssertTrue(filtered.metaWire["meta"] == nil && filtered.metaWire["meta_epoch"] == nil,
-                      "every open PR dropped by the allowlist: unknown, never none")
+        XCTAssertEqual(wire(filtered), #"{"meta":{"prs":{"open_total":1}},"meta_epoch":4}"#,
+                       "#2212: every open PR dropped by the allowlist: the count, never none")
         XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open":[{"url":"javascript:alert(1)"},{"url":"https://github.com/o/r/pull/7","title":"ok"}]}}}]"#)),
-                       #"{"meta":{"prs":{"open":[{"num":7,"repo":"o\/r","title":"ok","url":"https:\/\/github.com\/o\/r\/pull\/7"}]}}}"#,
-                       "mixed: only the allowlisted one")
+                       #"{"meta":{"prs":{"open":[{"num":7,"repo":"o\/r","title":"ok","url":"https:\/\/github.com\/o\/r\/pull\/7"}],"open_total":2}}}"#,
+                       "mixed: only the allowlisted one, #2212: the dropped one still counted")
     }
 
     func testMetaWireDropsNonAllowlistedPRs() {
@@ -392,7 +393,32 @@ final class DchListParseTests: XCTestCase {
           {"url":"https://github.com.evil.example/o/r/pull/8","repo":"o/r","num":8,"title":"x"}]}}}]
         """)
         XCTAssertEqual(r.meta?.openPRs.count, 3)
-        XCTAssertEqual(wire(r), #"{"meta":{"prs":{"open":[{"num":7,"repo":"o\/r","title":"ok","url":"https:\/\/github.com\/o\/r\/pull\/7"}]}}}"#)
+        XCTAssertEqual(wire(r), #"{"meta":{"prs":{"open":[{"num":7,"repo":"o\/r","title":"ok","url":"https:\/\/github.com\/o\/r\/pull\/7"}],"open_total":3}}}"#)
+    }
+
+    /// #2212 (QA v960 INFO 3): open PRs the allowlist all dropped never go out as open [] (the phone's "No open pull
+    /// requests"), merged or open_total known or not: no open key, open_total = dch's count (the phone's "+N more
+    /// open"). A truly empty list stays open []; merged alone is kept.
+    func testMetaWireAllowlistEmptiedListIsNotNone() {
+        let bad = #"{"url":"javascript:alert(1)","num":1}"#, bad2 = #"{"url":"https://github.com.evil.example/o/r/pull/8"}"#
+        let merged = row(#"[{"name":"a","meta_epoch":4,"meta":{"prs":{"open":["# + bad + #"],"merged":4}}}]"#)
+        XCTAssertEqual(wire(merged), #"{"meta":{"prs":{"merged":4,"open_total":1}},"meta_epoch":4}"#, "merged known: count, no open []")
+        let prs = (merged.metaWire["meta"] as? [String: Any])?["prs"] as? [String: Any]
+        XCTAssertTrue(prs?["open"] == nil, "no open key at all")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open":["# + bad + #"],"open_total":5}}}]"#)),
+                       #"{"meta":{"prs":{"open_total":5}}}"#, "dch's open_total wins over the list")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open":["# + bad + "," + bad2 + #"]}}}]"#)),
+                       #"{"meta":{"prs":{"open_total":2}}}"#, "nothing else known: still the count, not unknown")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open":["# + bad + #",{"url":"https://github.com/o/r/pull/7"}],"open_total":9}}}]"#)),
+                       #"{"meta":{"prs":{"open":[{"num":7,"repo":"o\/r","title":"","url":"https:\/\/github.com\/o\/r\/pull\/7"}],"open_total":9}}}"#,
+                       "mixed with dch's total: dch's total, not the list's 2")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open":[],"merged":3}}}]"#)), #"{"meta":{"prs":{"merged":3,"open":[]}}}"#,
+                       "truly empty: open [] stays")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"merged":2}}}]"#)), #"{"meta":{"prs":{"merged":2,"open":[]}}}"#,
+                       "merged alone is kept")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open":[{"url":"https://github.com/o/r/pull/7"}]}}}]"#)),
+                       #"{"meta":{"prs":{"open":[{"num":7,"repo":"o\/r","title":"","url":"https:\/\/github.com\/o\/r\/pull\/7"}]}}}"#,
+                       "nothing dropped: no open_total added")
     }
 
     func testMetaWireTruncatesRepoAndTitle() {

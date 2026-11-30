@@ -2240,8 +2240,8 @@ struct DchListRow: Equatable, Sendable {
     static let maxCwdBytes = 512
 
     /// The phone's `meta`/`meta_epoch` row keys, re-encoded from the decoded fields
-    /// (never dch's raw JSON); empty when there is no meta or nothing survives the
-    /// filter. The phone is a second untrusted-text consumer: only allowlisted PR URLs
+    /// (never dch's raw JSON); empty when there is no meta or it holds no PR fact.
+    /// The phone is a second untrusted-text consumer: only allowlisted PR URLs
     /// go out, repo/title truncated.
     var metaWire: [String: Any] {
         guard let meta else { return [:] }
@@ -2257,11 +2257,17 @@ struct DchListRow: Equatable, Sendable {
             return o
         }
         // #2209: dch sent a prs object with no open PR at all: known empty, goes out as open [] so the phone can tell
-        // "none" from "not reported". Judged on the list BEFORE the allowlist: a list the filter emptied stays unknown.
+        // "none" from "not reported". Judged on the list BEFORE the allowlist: a list the filter emptied is not "none".
         let knownEmpty = meta.hasPRs && meta.openPRs.isEmpty
-        // Nothing left after filtering: no meta key at all, as with no meta.
-        guard !open.isEmpty || knownEmpty || meta.merged != nil || meta.openTotal != nil else { return [:] }
-        prs["open"] = open
+        // No PR fact at all: no meta key, as with no meta. #2212: judged on dch's list, so PRs the allowlist all
+        // dropped still go out as their count.
+        guard !meta.openPRs.isEmpty || knownEmpty || meta.merged != nil || meta.openTotal != nil else { return [:] }
+        // #2212: a list the allowlist emptied never goes out as open [] ("none"): the key stays out, and open_total
+        // below carries the count, which the phone shows as "+N more open" with no rows.
+        if !open.isEmpty || knownEmpty { prs["open"] = open }
+        // #2212: rows dropped by the allowlist still count: open_total is never below dch's own list, so the phone's
+        // count is not short. dch's open_total wins below (DchSessionMeta already raised it to the list).
+        if open.count < meta.openPRs.count { prs["open_total"] = meta.openPRs.count }
         if let v = meta.openTotal { prs["open_total"] = v }
         if let v = meta.merged { prs["merged"] = v }
         m["prs"] = prs
