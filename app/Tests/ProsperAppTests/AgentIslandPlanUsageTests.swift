@@ -58,15 +58,16 @@ final class AgentIslandPlanUsageTests: XCTestCase {
     func testValuesAndResetsAreFormatted() throws {
         let u = try XCTUnwrap(AgentPlanUsage(util: ["five_hour": 0.416, "seven_day": 0.1, "seven_day_opus": 0.9], at: now - 60,
                                              reset: ["five_hour": 1_800_007_200, "seven_day": 1_800_259_200], now: now))
-        XCTAssertEqual(u.text, "5h 42% \u{00B7} week 10%")
-        XCTAssertEqual(u.help(timeZone: utc), "Claude plan usage (Agent Account Pool, current account)\n"
-                       + "Session limit: 42% used, resets Fri 10:00\nWeekly limit: 10% used, resets Mon 08:00")
+        // #2203: free, not used (no pool given: the current account's own 1 - used).
+        XCTAssertEqual(u.text, "5h 58% \u{00B7} week 90%")
+        XCTAssertEqual(u.help(timeZone: utc), "Claude plan, free on the current account: 5h 58% \u{00B7} week 90%\n"
+                       + "Session limit: 58% free, resets Fri 10:00\nWeekly limit: 90% free, resets Mon 08:00")
     }
 
     func testOneLimitAloneAndNoResetAreFormatted() throws {
         let u = try XCTUnwrap(AgentPlanUsage(util: ["seven_day": 1.0], at: now - 60, reset: [:], now: now))
-        XCTAssertEqual(u.text, "week 100%")
-        XCTAssertEqual(u.help(timeZone: utc), "Claude plan usage (Agent Account Pool, current account)\nWeekly limit: 100% used")
+        XCTAssertEqual(u.text, "week 0%")
+        XCTAssertEqual(u.help(timeZone: utc), "Claude plan, free on the current account: week 0%\nWeekly limit: 0% free")
     }
 
     // MARK: - Stale is dropped
@@ -75,7 +76,7 @@ final class AgentIslandPlanUsageTests: XCTestCase {
         let u = try XCTUnwrap(AgentPlanUsage(util: ["five_hour": 0.9, "seven_day": 0.3], at: now - 60,
                                              reset: ["five_hour": Int(now), "seven_day": 1_800_259_200], now: now))
         XCTAssertTrue(u.session == nil, "the session window rolled over at its reset (now == reset): dropped")
-        XCTAssertEqual(u.text, "week 30%")
+        XCTAssertEqual(u.text, "week 70%")
         XCTAssertTrue(AgentPlanUsage(util: ["five_hour": 0.9], at: now - 60, reset: ["five_hour": Int(now) - 1], now: now) == nil,
                       "the only value stale: nothing drawn")
     }
@@ -160,6 +161,85 @@ final class AgentIslandPlanUsageTests: XCTestCase {
 
     // MARK: - The pool's accessor
 
+    @MainActor private func runtime() -> AgentPoolRuntime {
+        let dir = tempDir()
+        var cfg = AgentPoolServiceConfig()
+        cfg.port = 0
+        cfg.upstream = URL(string: "http://127.0.0.1:9")!
+        let defaults: UserDefaults = XCTestDefaults(suiteName: "prosper-plan-usage-\(UUID().uuidString)")!
+        XCTAssertTrue(defaults is XCTestDefaults, "the scratch in-memory suite, never the app's")
+        return AgentPoolRuntime(directory: dir.appendingPathComponent("ccpool"), secrets: AgentPoolMemorySecrets(), config: cfg,
+                                vaultURL: dir.appendingPathComponent("old"), defaults: defaults, probeBase: cfg.upstream,
+                                logger: AgentPoolCapturingLogger())
+    }
+
+    /// #2203: `label`'s sample (5h and week used) with both resets after `now` (Fri 10:00 and Mon 08:00 UTC), so the
+    /// fixed clock keeps them fresh whatever the sample's wall-clock epoch.
+    @MainActor private func record(_ rt: AgentPoolRuntime, _ label: String, _ id: String, five: String, week: String) {
+        rt.store.recordUsage(id: id, limits: AgentPoolCore.parseLimits(["anthropic-ratelimit-unified-5h-utilization": five,
+                                                                     "anthropic-ratelimit-unified-7d-utilization": week]).limits)
+        rt.store.mutate { $0.accounts[label]?.reset = ["five_hour": 1_800_007_200, "seven_day": 1_800_259_200] }
+    }
+
+    private static let explanation = "Each account's free share, summed: 100% is one account's full window"
+
+    // MARK: - #2203: the pooled free figures (the popover's FREE ACROSS ACCOUNTS), the help per account
+
+    @MainActor func testPoolLineSumsEveryAccountsFreeShareAndTheHelpListsEachAccount() throws {
+        let rt = runtime()
+        let idA = try rt.store.addAccount(label: "alpha", token: "example-token-a", secrets: rt.secrets)
+        let idB = try rt.store.addAccount(label: "beta", token: "example-token-b", secrets: rt.secrets)
+        let idC = try rt.store.addAccount(label: "gamma", token: "example-token-c", secrets: rt.secrets)
+        _ = try rt.store.addAccount(label: "delta", token: "example-token-d", secrets: rt.secrets)
+        rt.store.mutate { $0.current = "alpha"; $0.accounts["gamma"]?.cooldown = ["five_hour": Int(now) + 3600] }
+        XCTAssertTrue(rt.planUsage(now: now) == nil, "no data: no line")
+        record(rt, "alpha", idA, five: "0.48", week: "0.08")
+        record(rt, "beta", idB, five: "0.38", week: "0.62")
+        record(rt, "gamma", idC, five: "0.1", week: "0.1")
+        let u = try XCTUnwrap(rt.planUsage(now: now))
+        XCTAssertEqual(u.text, "5h 114% \u{00B7} week 130%", "52% + 62% and 92% + 38%; benched gamma and sampleless delta add nothing")
+        XCTAssertFalse(u.text.contains("free"), "the operator's ruling: no word on the line")
+        XCTAssertEqual(u.help(timeZone: utc), [
+            "Claude plan, free across all pool accounts: 5h 114% \u{00B7} week 130%",
+            Self.explanation,
+            "beta: 5h 62% free (resets Fri 10:00), week 38% free (resets Mon 08:00)",
+            "alpha: 5h 52% free (resets Fri 10:00), week 92% free (resets Mon 08:00)",
+            "gamma: benched until 09:00",
+            "delta: no recent data"].joined(separator: "\n"))
+        // One source: the popover's pool words over the same memory.
+        let pool = try XCTUnwrap(rt.planLimits(now: now).pool)
+        XCTAssertEqual(AgentPlanLimits.poolParts(pool).map { "\($0.name) \($0.free)" }.joined(separator: " \u{00B7} "), u.text)
+    }
+
+    @MainActor func testSingleAccountLineIsItsOwnFreeShare() throws {
+        let rt = runtime()
+        let id = try rt.store.addAccount(label: "alpha", token: "example-token-a", secrets: rt.secrets)
+        rt.store.mutate { $0.current = "alpha" }
+        record(rt, "alpha", id, five: "0.48", week: "0.08")
+        let u = try XCTUnwrap(rt.planUsage(now: now))
+        XCTAssertEqual(u.text, "5h 52% \u{00B7} week 92%", "100 - used")
+        XCTAssertEqual(u.help(timeZone: utc), ["Claude plan, free across all pool accounts: 5h 52% \u{00B7} week 92%", Self.explanation,
+                                               "alpha: 5h 52% free (resets Fri 10:00), week 92% free (resets Mon 08:00)"].joined(separator: "\n"))
+    }
+
+    @MainActor func testABenchedCurrentAccountAddsNothingAndSaysItsBench() throws {
+        let rt = runtime()
+        let idA = try rt.store.addAccount(label: "alpha", token: "example-token-a", secrets: rt.secrets)
+        let idB = try rt.store.addAccount(label: "beta", token: "example-token-b", secrets: rt.secrets)
+        rt.store.mutate { $0.current = "alpha"; $0.accounts["alpha"]?.cooldown = ["five_hour": Int(now) + 3600] }
+        record(rt, "alpha", idA, five: "0.95", week: "0.2")
+        record(rt, "beta", idB, five: "0.38", week: "0.62")
+        let u = try XCTUnwrap(rt.planUsage(now: now))
+        XCTAssertEqual(u.text, "5h 62% \u{00B7} week 38%", "the benched account's share is not free (the pool's rule)")
+        XCTAssertEqual(u.help(timeZone: utc), ["Claude plan, free across all pool accounts: 5h 62% \u{00B7} week 38%", Self.explanation,
+                                               "alpha: benched until 09:00",
+                                               "beta: 5h 62% free (resets Fri 10:00), week 38% free (resets Mon 08:00)"].joined(separator: "\n"))
+    }
+
+    func testThePopoversExplanationLineWords() {
+        XCTAssertEqual(AgentPlanUsage.poolExplanation, Self.explanation)
+    }
+
     @MainActor func testRuntimeReadsTheCurrentAccountsSampleAndResets() throws {
         let dir = tempDir()
         var cfg = AgentPoolServiceConfig()
@@ -184,5 +264,8 @@ final class AgentIslandPlanUsageTests: XCTestCase {
         XCTAssertEqual(u.sessionReset, Int(t) + 3600, "the current account's reset stamp")
         XCTAssertEqual(u.week, 0.5)
         XCTAssertTrue(u.weekReset == nil)
+        // #2203: alpha 10% + beta 75% free; only beta reports a week.
+        XCTAssertEqual(u.text, "5h 85% \u{00B7} week 50%")
+        XCTAssertEqual(u.accounts.map(\.label), ["alpha", "beta"])
     }
 }

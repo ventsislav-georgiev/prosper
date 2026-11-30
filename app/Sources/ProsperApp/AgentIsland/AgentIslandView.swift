@@ -2016,7 +2016,15 @@ struct AgentPlanLimitsView: View {
         }
     }
 
+    /// #2203: the pool's rows, then one line saying what the figures are (AgentPlanUsage.poolExplanation, the line's help's words).
     private func poolBlock(_ pool: String, title: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            poolRows(pool, title: title)
+            dim(AgentPlanUsage.poolExplanation).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func poolRows(_ pool: String, title: String?) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: "FREE ACROSS ACCOUNTS")
                 .font(.system(size: 9, weight: .semibold)).tracking(0.6).foregroundStyle(Neon.faded(.white, 0.6))

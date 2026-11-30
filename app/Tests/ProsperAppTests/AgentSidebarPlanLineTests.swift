@@ -24,7 +24,7 @@ final class AgentSidebarPlanLineTests: XCTestCase {
     /// The sidebar's line reads the island's words, and its spoken label and help are the island line's own.
     func testLineReadsTheIslandsWordsLabelAndHelp() throws {
         let u = try usage()
-        XCTAssertEqual(u.text, "5h 15% \u{00B7} week 99%")
+        XCTAssertEqual(u.text, "5h 85% \u{00B7} week 1%")
         let words = AXTreeSupport.tree(AgentSidebarPlanLine.label(u), CGSize(width: 300, height: 30)) { t in t.contains { $0.reads(u.text) } }
         XCTAssertTrue(words.contains { $0.reads(u.text) }, "the drawn words: \(words.map { "\($0.role) \($0.names)" })")
         let store = d1.store([d1.session("api", .idle)], history: [d1.record("work")])

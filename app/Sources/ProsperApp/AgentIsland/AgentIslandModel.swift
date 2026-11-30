@@ -1543,6 +1543,12 @@ struct AgentPlanUsage: Equatable, Sendable {
     var plan = "Claude"
     /// #2034: the agent mark drawn before the line when it shows another harness than the focused row's; nil: the same harness.
     var other: AgentSidebar.AgentKind?
+    /// #2203: the pooled free shares of the line's harness (the pool core's headroom at now: the popover's FREE ACROSS ACCOUNTS
+    /// figures; 1.0 = one account's whole window); nil: not given, the window reads the current account's own 1 - used.
+    var sessionPool: Double?
+    var weekPool: Double?
+    /// #2203: every pool account of the line's harness (its 5h and week limits only), for the help; empty: the current account alone.
+    var accounts: [AgentPlanLimits.Account] = []
 
     static let sessionWindow: Double = 5 * 3600
     static let weekWindow: Double = 7 * 86400
@@ -1570,25 +1576,40 @@ struct AgentPlanUsage: Equatable, Sendable {
 
     static func percent(_ u: Double) -> String { "\(Int((u * 100).rounded()))%" }
 
-    /// The island's line, the pool pane's words: "5h 42% · week 10%".
+    /// #2203: what the line draws, always free (never used): the pooled share when known, else the current account's 1 - used.
+    /// A window shows only while the current account has a fresh value for it (the #1537 stale rule keeps the line's gate).
+    var sessionFree: Double? { session.map { sessionPool ?? max(0, 1 - $0) } }
+    var weekFree: Double? { week.map { weekPool ?? max(0, 1 - $0) } }
+
+    /// The island's line (#2203: free, the popover's pool words, no "free" word: the operator's ruling): "5h 114% · week 130%".
     var text: String {
-        [session.map { "5h \(Self.percent($0))" }, week.map { "week \(Self.percent($0))" }]
+        [sessionFree.map { "5h \(Self.percent($0))" }, weekFree.map { "week \(Self.percent($0))" }]
             .compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
-    /// The help (and spoken) text: what each figure is and when it resets.
+    /// #2203: the popover's FREE ACROSS ACCOUNTS line and the help's second line: what the pooled figure is.
+    static let poolExplanation = "Each account's free share, summed: 100% is one account's full window"
+
+    /// The help (and spoken) text: what the figures are, then (#2203) each pool account's free share and reset, a benched
+    /// one its bench; with no account list, the current account's windows.
     func help(timeZone: TimeZone = .current) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = timeZone
-        f.dateFormat = "EEE HH:mm"
-        func line(_ name: String, _ u: Double?, _ r: Int?) -> String? {
-            guard let u else { return nil }
-            return "\(name): \(Self.percent(u)) used" + (r.map { ", resets \(f.string(from: Date(timeIntervalSince1970: Double($0))))" } ?? "")
+        func clock(_ r: Int) -> String { AgentPlanLimits.clock(r, format: "EEE HH:mm", timeZone: timeZone) }
+        guard !accounts.isEmpty else {
+            func line(_ name: String, _ u: Double?, _ r: Int?) -> String? {
+                u.map { "\(name): \(Self.percent($0)) free" + (r.map { ", resets \(clock($0))" } ?? "") }
+            }
+            return (["\(plan) plan, free on the current account: \(text)"]
+                    + [line("Session limit", sessionFree, sessionReset), line("Weekly limit", weekFree, weekReset)].compactMap { $0 })
+                .joined(separator: "\n")
         }
-        return (["\(plan) plan usage (Agent Account Pool, current account)"]
-                + [line("Session limit", session, sessionReset), line("Weekly limit", week, weekReset)].compactMap { $0 })
-            .joined(separator: "\n")
+        let rows = accounts.map { a -> String in
+            if let b = a.benchedUntil { return "\(a.label): \(AgentPlanLimits.benchedText(b, timeZone: timeZone))" }
+            guard !a.limits.isEmpty else { return "\(a.label): \(AgentPlanLimits.noData)" }
+            return "\(a.label): " + a.limits.map { l in
+                "\(l.name) \(Self.percent(max(0, 1 - l.util))) free" + (l.reset.map { " (resets \(clock($0)))" } ?? "")
+            }.joined(separator: ", ")
+        }
+        return (["\(plan) plan, free across all pool accounts: \(text)", Self.poolExplanation] + rows).joined(separator: "\n")
     }
 }
 

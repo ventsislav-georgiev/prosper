@@ -189,6 +189,8 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         let tree = AXTreeSupport.tree(view, CGSize(width: 340, height: 400)) { t in spoken.allSatisfy { s in t.contains { $0.reads(s) } } }
         for s in spoken { XCTAssertTrue(tree.contains { $0.reads(s) }, "one element per account: \(s)") }
         XCTAssertTrue(tree.contains { $0.reads("Free across all accounts: 5h 85% (more at Fri 09:00)") }, "the pool speaks one sentence")
+        // #2203: the pool block's one explanation line, after its rows (the line's help's second line).
+        XCTAssertTrue(tree.contains { $0.reads(AgentPlanUsage.poolExplanation) }, "the explanation: \(tree.map(\.names))")
     }
 
     // MARK: - #1899: the pace, "<name> runs out in ~<time> · <day> at this pace" before the reset
@@ -311,6 +313,12 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         // free, more when its week resets; gamma (no sample, benched) adds nothing.
         let at = { AgentPoolPaneModel.timeText($0, timeZone: rt.model.timeZone) }
         XCTAssertEqual(l.pool, "5h 85% (more at \(at(Int(t) + 3600))) \u{00B7} week 50% (more at \(at(Int(t) + 3 * 86400)))")
+        // #2203: the line reads these same pool figures (one source), and its help names every account.
+        let u = try XCTUnwrap(rt.planUsage(now: t))
+        XCTAssertEqual(u.text, "5h 85% \u{00B7} week 50%")
+        XCTAssertEqual(AgentPlanLimits.poolParts(l.pool ?? "").map { "\($0.name) \($0.free)" }.joined(separator: " \u{00B7} "), u.text)
+        XCTAssertEqual(u.accounts.map(\.label), l.accounts.map(\.label), "the popover's accounts, in its order")
+        XCTAssertTrue(u.help().contains("gamma: benched until "), u.help())
     }
 
     // #1907: an account whose sample has no reset (a probe without reset headers): its share is used in the pool line for
@@ -494,6 +502,37 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         c.windowWatching = false
     }
 
+    /// #2202 QA n1: the island's late onClose (its NSPopover finishing after the click that opened the sidebar's) is a
+    /// close from a line that does not own the popover: the sidebar's stays open and anchored; its own close still closes.
+    @MainActor func testTheIslandsCloseLeavesTheSidebarsPopoverOpen() throws {
+        let saved = Preferences.defaults.object(forKey: "agentIslandShowPlanUsage")
+        defer { if let v = saved { Preferences.defaults.set(v, forKey: "agentIslandShowPlanUsage") } else { Preferences.defaults.removeObject(forKey: "agentIslandShowPlanUsage") } }
+        Preferences.agentIslandShowPlanUsage = true
+        let t = Date().timeIntervalSince1970
+        let usage = AgentPlanUsage(util: ["five_hour": 0.42], at: t, reset: [:], now: t)
+        let value = AgentPlanLimits(pool: nil, accounts: [account("api", current: true, util: ["five_hour": 0.42])])
+        let c = controller({ usage }, limits: { value })
+        let store = try XCTUnwrap(c.store)
+        let m = AgentWindowD1Tests().windowModel(store)
+        defer { m.close() }
+        m.island = { c }
+        c.setExpanded(true)
+        c.windowWatching = true
+        m.showPlanLimits(true)
+        XCTAssertTrue(store.planLimitsInSidebar && store.planLimits == value, "open on the sidebar")
+        c.showPlanLimits(false)
+        XCTAssertEqual(store.planLimits, value, "the island's close: not its popover, left open")
+        XCTAssertTrue(store.planLimitsInSidebar, "still anchored to the sidebar's line")
+        m.showPlanLimits(false)
+        XCTAssertTrue(store.planLimits == nil && !store.planLimitsInSidebar, "the sidebar's own close closes it")
+        c.showPlanLimits(true)
+        c.showPlanLimits(false, sidebar: true)
+        XCTAssertTrue(store.planLimits != nil && !store.planLimitsInSidebar, "and the other way: the sidebar's close leaves the island's")
+        c.showPlanLimits(false)
+        XCTAssertTrue(store.planLimits == nil, "the island's own close closes it")
+        c.windowWatching = false
+    }
+
     @MainActor func testPoolOffNeverOpens() throws {
         let c = controller({ nil }, limits: { XCTFail("never read with the pool off"); return nil })
         c.setExpanded(true)
@@ -531,7 +570,7 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
             t.contains { $0.reads("History (1)") }
         }
         XCTAssertTrue(tree.contains { $0.reads("History (1)") }, "the row was drawn")
-        XCTAssertFalse(tree.contains { n in n.names.contains { $0.contains("Claude plan usage") } }, "no line, no button")
+        XCTAssertFalse(tree.contains { n in n.names.contains { $0.contains("Claude plan,") } }, "no line, no button")
     }
 
     @MainActor func testPopoverReadsEveryAccountAndHoldsOnlyTheSettingsLink() throws {
@@ -628,7 +667,7 @@ extension AgentIslandPlanLimitsTests {
         let u = try XCTUnwrap(rt.planUsage(now: t, harness: "codex"))
         XCTAssertEqual(u.session, 0.4)
         XCTAssertEqual(u.plan, "Codex")
-        XCTAssertTrue(u.help().hasPrefix("Codex plan usage"))
+        XCTAssertTrue(u.help().hasPrefix("Codex plan,"))
     }
 
     @MainActor func testNoCodexAccountGivesNoCodexGroup() throws {
@@ -644,7 +683,7 @@ extension AgentIslandPlanLimitsTests {
         let u = try XCTUnwrap(rt.planUsage(now: t, harness: "claude"))
         XCTAssertEqual(u.session, 0.3)
         XCTAssertEqual(u.plan, "Claude")
-        XCTAssertTrue(u.help().hasPrefix("Claude plan usage"))
+        XCTAssertTrue(u.help().hasPrefix("Claude plan,"))
     }
 
     /// A current that names an account of another harness is not that harness's line.
@@ -820,7 +859,7 @@ extension AgentIslandPlanLimitsTests {
         c.readPlanUsage()
         var marked = codex; marked.other = .codex   // #2034
         XCTAssertEqual(store.planUsage, marked, "no focused row, no Claude account: the Codex line")
-        XCTAssertTrue(store.planUsage?.help().hasPrefix("Codex plan usage") == true)
+        XCTAssertTrue(store.planUsage?.help().hasPrefix("Codex plan,") == true)
         store.planUsage = nil
         store.focusKey = store.sessions.first?.key
         c.readPlanUsage()

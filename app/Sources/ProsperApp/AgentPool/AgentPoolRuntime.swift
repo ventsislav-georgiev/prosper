@@ -165,11 +165,27 @@ final class AgentPoolRuntime {
     func planUsage(now: Double, harness: String = ClaudeHarness.id) -> AgentPlanUsage? {
         let st = store.snapshot
         guard let label = st.currents[harness], let account = st.accounts[label], account.harness == harness,
-              let sample = store.usageSample(label) else { return nil }
-        var u = AgentPlanUsage(util: sample.util, at: sample.at, reset: account.reset, now: now)
-        u?.plan = Self.planTitles[harness] ?? harness
+              let sample = store.usageSample(label),
+              var u = AgentPlanUsage(util: sample.util, at: sample.at, reset: account.reset, now: now) else { return nil }
+        u.plan = Self.planTitles[harness] ?? harness
+        // #2203: the pooled free figures (planLimits' pool cells: AgentPoolCore.headroom over the same LiveAccounts) and each
+        // account, from the same memory the tick already reads: one pass over the harness's accounts, no file, no network.
+        var live: [AgentPoolCore.LiveAccount] = []
+        for l in st.order {
+            guard let acct = st.accounts[l], acct.harness == harness else { continue }
+            let s = l == label ? sample : store.usageSample(l)
+            live.append(.init(util: s?.util ?? [:], reset: acct.reset, spent: acct.cooldown, at: s?.at ?? now))
+            u.accounts.append(.init(label: l, isCurrent: l == label, util: s?.util ?? [:], at: s?.at, reset: acct.reset,
+                                    cooldown: acct.cooldown, claims: Self.lineClaims, now: now, harness: harness))
+        }
+        u.accounts = AgentPlanLimits.sorted(u.accounts)
+        u.sessionPool = AgentPoolCore.headroom(live, claim: "five_hour", at: now)
+        u.weekPool = AgentPoolCore.headroom(live, claim: "seven_day", at: now)
         return u
     }
+
+    /// #2203: the line's two windows, in its words, for the help's account rows.
+    static let lineClaims: [(claim: String, name: String)] = [("five_hour", "5h"), ("seven_day", "week")]
 
     /// #2011: the island's harnesses in group order, with their titles.
     static let planHarnesses: [any PoolHarness] = [ClaudeHarness(), AgentPoolCodexHarness()]
