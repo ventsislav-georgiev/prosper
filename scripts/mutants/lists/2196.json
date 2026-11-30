@@ -1,0 +1,62 @@
+{
+ "entry": "2196",
+ "filter": "AgentWindowD1Tests/test(ShellPane|FocusOnAShellPane)",
+ "mutants": [
+  {
+   "name": "2196-target-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard !shell(row) else { return nil }   // #2196: a shell pane has no X-ray",
+   "new": "",
+   "expect": "killed",
+   "note": "#2196: the row that must fail is testShellPaneHasNoXrayTargetAndClaudeAndCodexDo (\"shell: no target\")"
+  },
+  {
+   "name": "2196-record-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!r.file.isEmpty, r.agent != nil || r.codex != nil,",
+   "new": "!r.file.isEmpty,",
+   "expect": "killed",
+   "note": "#2196: the row that must fail is testShellPaneHasNoXrayTargetAndClaudeAndCodexDo (\"an ended shell's record\")"
+  },
+  {
+   "name": "2196-compact-button",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "xray: XrayTarget.shell(row) ? nil : xrayPane.map",
+   "new": "xray: xrayPane.map",
+   "expect": "killed",
+   "note": "#2196: the row that must fail is testShellPaneHeaderDrawsNoXrayButtonAndAgentPanesDo (compact header)"
+  },
+  {
+   "name": "2196-session-button",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if let xrayPane, !XrayTarget.shell(row) { AgentXrayButton",
+   "new": "if let xrayPane { AgentXrayButton",
+   "expect": "killed",
+   "note": "#2196: the row that must fail is testShellPaneHeaderDrawsNoXrayButtonAndAgentPanesDo (session header)"
+  },
+  {
+   "name": "2196-key-swallowed",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2196: the row that must fail is testShellPaneOpenPathsDoNothingAndTheKeyPassesThrough (\"Shift-Command-X passes through\")"
+  },
+  {
+   "name": "2196-follow-retargets",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if model.newSession == nil, XrayTarget.shell(model.selectedRow) { xrayHidden = tab; return }",
+   "new": "",
+   "expect": "killed",
+   "note": "#2196: the row that must fail is testFocusOnAShellPaneHidesTheDrawerAndTheNextAgentPaneTakesIt (\"hidden, on its tab\")"
+  },
+  {
+   "name": "2196-hidden-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "} else if let hidden = xrayHidden {",
+   "new": "} else if false, let hidden = xrayHidden {",
+   "expect": "killed",
+   "note": "#2196: the row that must fail is testFocusOnAShellPaneHidesTheDrawerAndTheNextAgentPaneTakesIt (\"it comes back for the agent pane\")"
+  }
+ ]
+}
