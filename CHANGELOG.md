@@ -144,6 +144,9 @@ tag from the now-released section and put it on the new top draft.
 - Extension settings: a dynamic section whose extension has nothing to show now says "Nothing to
   show", and one whose render fails says "Couldn't load this section", instead of showing the loader
   forever. (#2213)
+- X-ray Questions: when the questions list cannot be refreshed after a few retries, it now says how
+  old the shown list is ("Updated 5m ago"), also under "No questions"; a kept list dch marks stale
+  is no longer mistaken for a failure. (#2215)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

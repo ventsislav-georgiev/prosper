@@ -468,6 +468,10 @@ final class XrayPanelModel: ObservableObject {
     /// #2210 (dch #789): the shown Questions rows are dch's cached answer from this time (now less its "age");
     /// .distantPast: stale with no age; nil: fresh. The faint "Updated 5m ago" line (questionsFooter).
     @Published var questionsStaleSince: Date?
+    /// #2215 (QA n1): when the shown Questions answer was good (now at a fresh answer, a stale one's since); nil before
+    /// any answer. A failure past the retries puts it in questionsStaleSince, so kept rows or a kept "No questions"
+    /// say how old they are; the next answer sets both again.
+    var questionsGoodAt: Date?
     var quiet = XrayQuiet()   // #1636: the poller's idle backoff (XrayPoller.swift)
     var failed = false
     var failedMtime: Date?
@@ -613,10 +617,12 @@ final class XrayPanelModel: ObservableObject {
             // noted count is the pending ones, not XrayTasks.open (active + pending)
             if kind == .questions, t.schema == 1 { p.open = t.tasks.filter { $0.status == .pending }.count }
             // #2210: no header is a failed read (retried); another schema a refusal; dch's own failure line is a failure
+            // #2215 (dch 1.231.0): a stale kept answer also carries the failed run's warn, and a kept empty list's source
+            // is "none": stale is read first, and a stale answer (rows or none) is an answer
             if kind == .questions {
-                p.outcome = t.schema == nil ? .failed : t.schema != 1 ? .refused
-                    : t.tasks.isEmpty && t.source == "none" && t.headerWarn?.isEmpty == false ? .failed : .answer
                 (p.stale, p.age) = staleHeader(r.out)
+                p.outcome = t.schema == nil ? .failed : t.schema != 1 ? .refused
+                    : !p.stale && t.tasks.isEmpty && t.source == "none" && t.headerWarn?.isEmpty == false ? .failed : .answer
             }
         case .memory: p.memory = XrayMemory.parse(r.out); p.final = p.memory?.final ?? true; if p.memory?.count == 0 { p.memory = nil }
         case .refs: p.refs = XrayRefs.parse(r.out)
@@ -631,9 +637,18 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// #2210 (dch #789): the first line's "stale" and "age" (seconds). One decode of that line alone (at most
-    /// XrayTasks.maxLine bytes), off main with the parse; a malformed or absent pair reads fresh, as an older dch's.
+    /// XrayTasks.maxLine bytes), off main with the parse; a malformed or absent stale reads fresh, as an older dch's.
+    /// #2215 (QA INFO 1): each key decoded on its own, so a malformed age (a string) keeps stale:true ("Updated earlier").
     nonisolated static func staleHeader(_ out: Data) -> (stale: Bool, age: Int?) {
-        struct Head: Decodable { let stale: Bool?; let age: Double? }
+        struct Head: Decodable {
+            let stale: Bool?, age: Double?
+            enum K: String, CodingKey { case stale, age }
+            init(from d: Decoder) throws {
+                let c = try d.container(keyedBy: K.self)
+                stale = try? c.decodeIfPresent(Bool.self, forKey: .stale)   // try? flattens: a wrong type is nil
+                age = try? c.decodeIfPresent(Double.self, forKey: .age)
+            }
+        }
         let end = out.firstIndex(of: 0x0A) ?? out.endIndex
         guard out.distance(from: out.startIndex, to: end) <= XrayTasks.maxLine,
               let h = try? JSONDecoder().decode(Head.self, from: out[out.startIndex..<end]), h.stale == true else { return (false, nil) }
@@ -1050,7 +1065,9 @@ final class XrayPanelModel: ObservableObject {
     func emptyLines(_ t: XrayTab) -> [String] {
         if t == .search { return ["Search unavailable"] + (searchGone.map { [$0] } ?? []) }   // has(.search) is searchable
         if loading(t) { return [Self.reading] }   // "No …" only after an answer with none
-        return heard.contains(t) && !unavailable.contains(t) ? [Self.noRows[t] ?? ""] : ["\(t.rawValue) unavailable"]
+        // #2215: a kept "No questions" says how old it is, as kept rows do (questionsUpdated)
+        return heard.contains(t) && !unavailable.contains(t) ? [Self.noRows[t] ?? ""] + (t == .questions ? questionsUpdated : [])
+            : ["\(t.rawValue) unavailable"]
     }
     static let reading = "Reading\u{2026}"
     static let updatingText = "Updating\u{2026}"
@@ -1064,10 +1081,12 @@ final class XrayPanelModel: ObservableObject {
 
     /// #2210 (dch #789): the Questions list's footer: "Updated 5m ago" (the rows' age, XrayTaskRow.age, moving with the
     /// ticker's minute) while they are dch's cached answer, then goneFooter.
-    var questionsFooter: [String] {
-        guard let s = questionsStaleSince else { return goneFooter }
+    var questionsFooter: [String] { questionsUpdated + goneFooter }
+    /// #2215: that "Updated <age> ago" line alone (none while the answer is fresh); also under a kept "No questions".
+    var questionsUpdated: [String] {
+        guard let s = questionsStaleSince else { return [] }
         let a = s == .distantPast ? nil : XrayTaskRow.age(s, now: now())?.short
-        return [a.map { "Updated \($0) ago" } ?? "Updated earlier"] + goneFooter
+        return [a.map { "Updated \($0) ago" } ?? "Updated earlier"]
     }
 
     /// Esc: clears the filter, then closes.
