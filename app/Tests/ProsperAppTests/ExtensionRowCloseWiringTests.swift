@@ -277,7 +277,15 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
         let list = try XCTUnwrap(wait(host) { $0.first { $0.isButton("Publish 2 files") } }, "the list did not open")
         change(record)
         XCTAssertTrue(press(list.object))
-        _ = waitForCall(calls)
+        // #2246: done on an upload, else once the list is gone with no publish spinner on 8 walks (a 5 s wait for a call
+        // ran out on every refusal). The press runs confirm() -> publish(_:) at once; publish sets `publishing` (the
+        // spinner) before its upload task and clears it only after the call, so a refusal leaves nothing to come later.
+        var quiet = 0
+        _ = wait(host) { t -> Bool? in
+            if !calls.all.isEmpty { return true }
+            if !t.contains(where: { $0.isButton("Publish 2 files") || $0.role == "AXProgressIndicator" }) { quiet += 1 }
+            return quiet >= 8 ? true : nil
+        }
         XCTAssertFalse(window.isVisible, "never shown")
         return items(host)
     }
@@ -306,14 +314,6 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
         let done = expectation(description: "the publish task ended")
         Task { await task.value; done.fulfill() }
         wait(for: [done], timeout: 10)
-    }
-
-    /// Runs the main run loop until `calls` holds an upload, or 5 s (a ceiling, not a wait).
-    @MainActor
-    private func waitForCall(_ calls: PublishCalls) -> Bool {
-        let deadline = Date().addingTimeInterval(5)
-        while calls.all.isEmpty && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
-        return !calls.all.isEmpty
     }
 
     /// Hosts ExtensionRow for a trusted user extension (local 1.0.0, never fetched yet), opens its list with the
