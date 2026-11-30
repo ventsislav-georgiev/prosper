@@ -1,6 +1,6 @@
 {
  "entry": "1974",
- "filter": "XrayQuestionsTabTests|XrayOpenFastTests",
+ "filter": "XrayQuestionsTabTests|XrayOpenFastTests|XrayQuestionsRetryTests/testHiddenTabDoesNotRetry",
  "mutants": [
   {
    "name": "q-no-question-key",
@@ -61,10 +61,10 @@
   {
    "name": "q-poll-always",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "let asked = below == .questions && questions != nil",
-   "new": "let asked = questions != nil",
+   "old": "let asked = below == .questions && XrayPanels.questionsTab()",
+   "new": "let asked = XrayPanels.questionsTab()",
    "expect": "killed",
-   "note": "#2145: anchor moved (Questions polls on below, its own clock)."
+   "note": "#2145: anchor moved (Questions polls on below, its own clock). #2210: re-anchored (asked no longer needs rows)."
   },
   {
    "name": "q-poll-never",

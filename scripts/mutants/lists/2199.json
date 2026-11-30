@@ -77,10 +77,10 @@
   {
    "name": "2199-note-final",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "if p.final, let n = p.open,",
-   "new": "if let n = p.open,",
+   "old": "if p.final, !p.stale, let n = p.open,",
+   "new": "if !p.stale, let n = p.open,",
    "expect": "killed",
-   "note": "#2199: the row that must fail is SessionKnownCountsTests/testXrayQuestionsReadIsNoted (the partial read is noted (count 2))"
+   "note": "#2199: the row that must fail is SessionKnownCountsTests/testXrayQuestionsReadIsNoted (the partial read is noted (count 2)) #2210: re-anchored (the stale gate)."
   },
   {
    "name": "2199-note-record",
