@@ -13,10 +13,18 @@
   {
    "name": "1804-no-login-tty",
    "file": "app/Sources/ProsperApp/Server/PtyChild.swift",
-   "old": "            _ = login_tty(aslave)\n",
+   "old": "            if login_tty(aslave) != 0 { _exit(1) }   // like forkpty; else the held slave means no EOF ever\n",
    "new": "\n",
    "expect": "killed",
-   "note": "#1804: the rows that must fail are the PtyChildTests pwd rows (testExplicitDirIsTheChildsCwd and the others): pwd writes to the inherited stdout, the master reads nothing"
+   "note": "#1804: the rows that must fail are the PtyChildTests pwd rows; they fail by timeout/hang, not an empty read: with the parent holding the slave, a child without login_tty writes to the inherited stdout and the master never sees EOF (re-anchored past QA n1)"
+  },
+  {
+   "name": "1804-login-tty-check-inverted",
+   "file": "app/Sources/ProsperApp/Server/PtyChild.swift",
+   "old": "if login_tty(aslave) != 0 { _exit(1) }",
+   "new": "if login_tty(aslave) == 0 { _exit(1) }",
+   "expect": "killed",
+   "note": "#1804 QA n1: the rows that must fail are the PtyChildTests pwd rows (every child exits 1 before exec)"
   }
  ]
 }
