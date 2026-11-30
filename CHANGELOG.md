@@ -113,6 +113,8 @@ tag from the now-released section and put it on the new top draft.
 - New session form: an always-visible Agent choice (Claude | Codex | Shell) above Command sets the
   command for you and shows which agent the typed command runs; it replaces the small menu beside
   the Command field (#2198)
+- The open questions count on a session row no longer disappears a few seconds after it shows: a
+  count Prosper already knows stays until dch reports a new one. (#2199)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
