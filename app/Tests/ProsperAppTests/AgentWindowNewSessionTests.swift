@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import ProsperApp
 
@@ -291,13 +292,13 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// #1997: the Command menu (Claude, Codex, Login shell): each pick sets the whole field from its setting, set and
+    /// #1997 (#2198: the Agent row's segments Claude, Codex, Shell): each pick sets the whole field from its setting, set and
     /// unset (claude, codex; the shell: empty); a later hand edit runs for this form only, and Start saves neither
     /// setting. Red at base: no menu (pickNewSessionAgent).
     @MainActor
     func testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting() {
         withNewSessionPrefs {
-            XCTAssertEqual(AgentNewSession.Agent.allCases.map(\.rawValue), ["Claude", "Codex", "Login shell"])
+            XCTAssertEqual(AgentNewSession.Agent.allCases.map(\.rawValue), ["Claude", "Codex", "Shell"], "#2198: the segments, in order")
             Preferences.agentIslandNewSessionCommand = "headroom wrap claude --chrome"
             Preferences.agentIslandCodexCommand = "codex --search"
             let spawns = SpawnCalls(), m = newSessionModel(store([]), spawns)
@@ -328,6 +329,60 @@ extension AgentWindowD1Tests {
             XCTAssertTrue(Preferences.defaults.object(forKey: "agentIslandCodexCommand") == nil, "the edit is not saved as Codex's")
             XCTAssertTrue(Preferences.defaults.object(forKey: "agentIslandNewSessionCommand") == nil, "nor as Claude's")
             XCTAssertEqual(Preferences.agentWindowNewSessionFolder, "/Users/example/api", "the folder is still kept")
+        }
+    }
+
+    /// #2198: the segment the Command field selects: an interactive Claude (a wrapper too) Claude, an interactive Codex
+    /// (headroom wrap too) Codex, empty or blank Shell, anything else (a print-mode claude, a codex subcommand) none.
+    /// Red at base: no AgentNewSession.agent.
+    func testAgentWindowNewSessionAgentRowSelectionFollowsTheCommand() {
+        let cases: [(String, AgentNewSession.Agent?)] = [
+            ("claude", .claude), ("claude --chrome", .claude), ("headroom wrap claude --chrome", .claude),
+            ("/usr/local/bin/claude --name x", .claude),
+            ("codex", .codex), ("codex --search", .codex), ("headroom wrap codex", .codex),
+            ("", .shell), ("   ", .shell),
+            ("node x.js", nil), ("/bin/zsh", nil), ("claude -p 'one shot'", nil), ("codex exec x", nil), ("vim", nil),
+        ]
+        for (command, want) in cases {
+            XCTAssertTrue(AgentNewSession.agent(for: command) == want, "\(command) selects \(want?.rawValue ?? "none")")
+        }
+    }
+
+    /// #2198: the Agent row's binding on the form: it reads the field (the form opens on Claude), a segment's pick sets
+    /// the field from that agent's setting as pickNewSessionAgent does, a typed command moves the selection, a custom
+    /// one selects none, and a set of none leaves the field as typed. Red at base: no AgentNewSessionAgentPicker.
+    @MainActor
+    func testAgentWindowNewSessionAgentRowPickSetsTheCommandAndFollowsIt() {
+        withNewSessionPrefs {
+            Preferences.agentIslandNewSessionCommand = "headroom wrap claude --chrome"
+            Preferences.agentIslandCodexCommand = "codex --search"
+            let spawns = SpawnCalls(), m = newSessionModel(store([]), spawns)
+            defer { m.close() }
+            m.openNewSessionNamed(folder: "/Users/example/api")
+            // What the view builds on each redraw: the field as it is now.
+            @MainActor func row() -> Binding<AgentNewSession.Agent?> {
+                AgentNewSessionAgentPicker.selection(command: m.newSession?.command ?? "?") { m.pickNewSessionAgent($0) }
+            }
+            XCTAssertTrue(row().wrappedValue == .claude, "opens on Claude")
+            row().wrappedValue = .codex
+            XCTAssertEqual(m.newSession?.command, "codex --search", "Codex: its setting")
+            XCTAssertTrue(row().wrappedValue == .codex)
+            row().wrappedValue = .shell
+            XCTAssertEqual(m.newSession?.command, "", "Shell: empty")
+            XCTAssertTrue(row().wrappedValue == .shell)
+            row().wrappedValue = .claude
+            XCTAssertEqual(m.newSession?.command, "headroom wrap claude --chrome", "Claude: its setting")
+            XCTAssertTrue(row().wrappedValue == .claude, "a wrapper that runs claude is Claude")
+            m.setNewSessionCommand("codex --oss")
+            XCTAssertTrue(row().wrappedValue == .codex, "a typed codex selects Codex")
+            m.setNewSessionCommand("claude")
+            XCTAssertTrue(row().wrappedValue == .claude, "a typed claude selects Claude")
+            m.setNewSessionCommand("  ")
+            XCTAssertTrue(row().wrappedValue == .shell, "a blank field selects Shell")
+            m.setNewSessionCommand("node x.js")
+            XCTAssertTrue(row().wrappedValue == nil, "a custom command selects none")
+            row().wrappedValue = nil
+            XCTAssertEqual(m.newSession?.command, "node x.js", "no segment: the field stays as typed")
         }
     }
 

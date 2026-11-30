@@ -110,6 +110,9 @@ tag from the now-released section and put it on the new top draft.
   hides while a shell pane has the focus and comes back on the next agent pane. (#2196)
 - X-ray: the drawer opens split 50/50 between the X-ray tabs and the bottom tabs (PRs, Questions and the
   rest); double-click the divider to go back to it after a drag. (#2201)
+- New session form: an always-visible Agent choice (Claude | Codex | Shell) above Command sets the
+  command for you and shows which agent the typed command runs; it replaces the small menu beside
+  the Command field (#2198)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

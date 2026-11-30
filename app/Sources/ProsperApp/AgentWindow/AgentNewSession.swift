@@ -236,12 +236,23 @@ enum AgentNewSession {
     struct Recent: Equatable { var shown: String; var set: String }
     static let recentsMenuID = "agent.newSession.recents"
 
-    /// #1997: the Command menu beside the field. The form opens on Claude; a pick sets the whole field.
-    enum Agent: String, CaseIterable { case claude = "Claude", codex = "Codex", shell = "Login shell" }
-    static let agentsMenuID = "agent.newSession.agents"
-    static let agentsMenuTitle = "Agent"
+    /// #1997: the agents a pick sets the whole Command field to. The form opens on Claude. #2198: the Agent row's
+    /// segments (always shown above Command) replace #1997's chevron menu beside the field.
+    enum Agent: String, CaseIterable { case claude = "Claude", codex = "Codex", shell = "Shell" }
+    static let agentLabel = "Agent"
 
-    /// #1997: what a pick sets: the Settings command, else the agent's binary; Login shell: empty. Claude's unset
+    /// #2198: the segment the Command field selects: empty (after trim) the shell; a command the prompt hints read as
+    /// an interactive Claude or Codex (newSessionClaude / newSessionCodex's rules, a wrapper included) that agent;
+    /// anything else none. withModel adds flags only to an argv that is already an interactive Claude, so the plain
+    /// words decide the same as the form's argv.
+    static func agent(for command: String) -> Agent? {
+        let words = AgentIsland.shellWords(command)
+        if words.isEmpty { return .shell }
+        if AgentIsland.isInteractiveClaude(words) { return .claude }
+        return AgentIsland.isInteractiveCodex(words) ? .codex : nil
+    }
+
+    /// #1997: what a pick sets: the Settings command, else the agent's binary; Shell: empty. Claude's unset
     /// setting is plain claude: the form open already ran the #606 inference, which stores what it finds.
     static func command(for a: Agent) -> String {
         switch a {
@@ -261,8 +272,8 @@ enum AgentNewSession {
         }
     }
 
-    static func recentFoldersChevron(_ title: String = "Recent folders") -> NSImage {
-        NSImage(systemSymbolName: "chevron.down", accessibilityDescription: title) ?? NSImage()
+    static func recentFoldersChevron() -> NSImage {
+        NSImage(systemSymbolName: "chevron.down", accessibilityDescription: "Recent folders") ?? NSImage()
     }
 
     /// The menu's label around `chevron` (the tests draw the old symbol image through it too).
@@ -430,28 +441,35 @@ struct AgentRecentFoldersMenu: View {
     }
 }
 
-/// #1997: the New session form's Command menu (Claude, Codex, Login shell), built like the Recent folders one.
-struct AgentCommandMenu: View {
-    @ObservedObject var liveTheme = ThemeStore.shared
-    let choose: (AgentNewSession.Agent) -> Void
+/// #2198: the New session form's Agent row: Claude | Codex | Shell, always shown. The selected segment follows the
+/// Command field (AgentNewSession.agent); a pick sets the field (pickNewSessionAgent). Fixed size: a native segmented
+/// control ignores the UI scale, so an sz() frame would clip it below 1.0.
+struct AgentNewSessionAgentPicker: View {
+    let command: String
+    let pick: @MainActor @Sendable (AgentNewSession.Agent) -> Void
 
     var body: some View {
-        StableMenu(AgentNewSession.agentsMenuID, entries: AgentNewSession.Agent.allCases, run: choose) { all, run in
-            ForEach(all, id: \.self) { a in Button(a.rawValue) { run(a) } }
-        } label: { _ in
-            AgentNewSession.recentFoldersLabel(Image(nsImage: AgentNewSession.recentFoldersChevron(AgentNewSession.agentsMenuTitle)))
+        Picker(AgentNewSession.agentLabel, selection: Self.selection(command: command, pick: pick)) {
+            ForEach(AgentNewSession.Agent.allCases, id: \.self) { a in Text(verbatim: a.rawValue).tag(Optional(a)) }
         }
+        .labelsHidden().pickerStyle(.segmented).fixedSize()
+        .accessibilityLabel(AgentNewSession.agentLabel)
+    }
+
+    /// The segment `command` selects; a pick of a segment calls `pick` (none: nothing, the field stays as typed).
+    static func selection(command: String, pick: @escaping @MainActor @Sendable (AgentNewSession.Agent) -> Void) -> Binding<AgentNewSession.Agent?> {
+        Binding(get: { AgentNewSession.agent(for: command) }, set: { if let a = $0 { pick(a) } })
     }
 }
 
 extension View {
     /// The Recent folders menu's style, size and names (#887), shared with the #1429 pixel row.
-    func recentFoldersMenuStyle(disabled: Bool, title: String = "Recent folders") -> some View {
+    func recentFoldersMenuStyle(disabled: Bool) -> some View {
         menuStyle(.borderlessButton).menuIndicator(.hidden)
             .frame(width: sz(18), height: sz(18))
             .disabled(disabled)
-            .help(title)
-            .accessibilityLabel(title)
+            .help("Recent folders")
+            .accessibilityLabel("Recent folders")
     }
 }
 
@@ -554,15 +572,17 @@ struct AgentNewSessionView: View {
                     .accessibilityLabel(AgentNewSession.groupLabel)
                 }
             }
+            // #2198: always shown, above Command. No error slot (a pick cannot fail): the row adds the control's height only.
+            HStack(alignment: .firstTextBaseline, spacing: sz(8)) {
+                Text(AgentNewSession.agentLabel).font(Neon.font(11.5)).foregroundStyle(Neon.textSecondary).frame(width: sz(64), alignment: .leading)
+                AgentNewSessionAgentPicker(command: form.command) { model.pickNewSessionAgent($0) }
+                    .disabled(form.starting != nil)
+            }
             field("Command", error: nil) {
                 VStack(alignment: .leading, spacing: sz(4)) {
-                    HStack(spacing: sz(6)) {
-                        TextField("Empty: your login shell", text: Binding(get: { form.command }, set: { model.setNewSessionCommand($0) }))
-                            .focused($focus, equals: .command)
-                            .accessibilityLabel("Command")
-                        AgentCommandMenu { model.pickNewSessionAgent($0) }
-                            .recentFoldersMenuStyle(disabled: false, title: AgentNewSession.agentsMenuTitle)
-                    }
+                    TextField("Empty: your login shell", text: Binding(get: { form.command }, set: { model.setNewSessionCommand($0) }))
+                        .focused($focus, equals: .command)
+                        .accessibilityLabel("Command")
                     let runs = model.newSessionRuns
                     HStack(spacing: sz(6)) {
                         Text(verbatim: "Runs: " + runs).font(Neon.font(10.5, design: .monospaced)).foregroundStyle(Neon.textSecondary)
