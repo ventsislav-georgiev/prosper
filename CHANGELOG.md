@@ -164,6 +164,8 @@ tag from the now-released section and put it on the new top draft.
 - In the X-ray drawer's Agents tab, clicking a running subagent switches Claude Code's own terminal
   view to that subagent, and the Main row switches back; the drawer says when Claude is busy or the
   switch did not go through. (#2053)
+- Shells tab: CRLF output no longer reads as blank lines, and a failed Stop explains dch's reason in
+  plain words. (#2220)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

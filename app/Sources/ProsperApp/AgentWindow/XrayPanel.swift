@@ -2167,10 +2167,15 @@ enum XrayShellTail {
     nonisolated static func read(_ path: String) -> String? {
         guard let b = bytes(path) else { return nil }
         var s = String(decoding: b, as: UTF8.self)
-        if b.count == maxBytes, let nl = s.firstIndex(of: "\n") { s = String(s[s.index(after: nl)...]) }   // a cut first line
-        var lines = stripEscapes(s).split(separator: "\n", omittingEmptySubsequences: false).map { l in
+        if b.count == maxBytes, let nl = s.unicodeScalars.firstIndex(of: "\n") {   // a cut first line (CRLF is one Character: scalars)
+            s = String(s.unicodeScalars[s.unicodeScalars.index(after: nl)...])
+        }
+        // on scalars: String treats "\r\n" as one Character, so a Character split on "\n" never sees a CRLF
+        var lines = stripEscapes(s).unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { l in
+            // CRLF: the one "\r" before the newline ends the line, it redraws nothing (#2220)
+            let l = l.last == "\r" ? l.dropLast() : l
             // a carriage return redraws the line: what a terminal shows is the text after the last one
-            OutsideText.shown(String(l.split(separator: "\r", omittingEmptySubsequences: false).last ?? ""), max: 300)
+            return OutsideText.shown(String(String.UnicodeScalarView(l.split(separator: "\r", omittingEmptySubsequences: false).last ?? [])), max: 300)
         }
         while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() }
         return lines.suffix(maxLines).joined(separator: "\n")
