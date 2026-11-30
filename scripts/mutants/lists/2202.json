@@ -73,6 +73,14 @@
    "new": "HStack(spacing: 0) { modeSwitch; AgentSidebarPlanLine(store: store, model: model) }\n",
    "expect": "killed",
    "note": "#2202: the row that must fail is AgentSidebarPlanLineTests/testFullDrawsItOnTheSwitchRowMiniDoesNot \"Mini's rail: no line\" (ViewThatFits takes its last child when none fits)"
+  },
+  {
+   "name": "2202-close-unscoped",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if on || store.planLimitsInSidebar == sidebar { closePlanLimits() }",
+   "new": "closePlanLimits()",
+   "expect": "killed",
+   "note": "#2202: the row that must fail is AgentIslandPlanLimitsTests/testTheIslandsCloseLeavesTheSidebarsPopoverOpen (the island's close closes the sidebar's popover)"
   }
  ]
 }

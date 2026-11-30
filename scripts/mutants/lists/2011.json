@@ -61,16 +61,18 @@
   {
    "name": "plan-title",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
-   "old": "u?.plan = Self.planTitles[harness] ?? harness",
+   "old": "u.plan = Self.planTitles[harness] ?? harness",
    "new": "_ = harness",
-   "expect": "killed"
+   "expect": "killed",
+   "note": "(re-anchored past #2203)"
   },
   {
    "name": "help-plan",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
-   "old": "\"\\(plan) plan usage (Agent Account Pool, current account)\"",
-   "new": "\"Claude plan usage (Agent Account Pool, current account)\"",
-   "expect": "killed"
+   "old": "\"\\(plan) plan, free across all pool accounts",
+   "new": "\"Claude plan, free across all pool accounts",
+   "expect": "killed",
+   "note": "(re-anchored past #2203)"
   },
   {
    "name": "account-harness",
