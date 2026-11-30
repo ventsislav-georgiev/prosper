@@ -1,0 +1,30 @@
+{
+ "entry": "2236",
+ "filter": "XrayPaneFilterTests",
+ "mutants": [
+  {
+   "name": "2236-focus-term-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if pane == .bottom, answerQuestion != nil, answerFocused || self[filter: pane].isEmpty {",
+   "new": "if pane == .bottom, answerQuestion != nil, false || self[filter: pane].isEmpty {",
+   "expect": "killed",
+   "note": "`answerFocused ||` -> `false ||`; testEscInTheFocusedEditorCancelsItWhateverTheFilterHolds (editor focused, filter \"port\": answer kept)"
+  },
+  {
+   "name": "2236-empty-term-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if pane == .bottom, answerQuestion != nil, answerFocused || self[filter: pane].isEmpty {",
+   "new": "if pane == .bottom, answerQuestion != nil, answerFocused {",
+   "expect": "killed",
+   "note": "gate answerFocused only; testEscInTheBottomFilterWithTextKeepsTheAnswer (second Esc with an empty filter closes instead of cancelling)"
+  },
+  {
+   "name": "2236-gate-reverted",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if pane == .bottom, answerQuestion != nil, answerFocused || self[filter: pane].isEmpty {",
+   "new": "if pane == .bottom, answerQuestion != nil {",
+   "expect": "killed",
+   "note": "gate answerQuestion only (the #2156 n1 shape); testEscInTheBottomFilterWithTextKeepsTheAnswer (first Esc drops the typed answer)"
+  }
+ ]
+}
