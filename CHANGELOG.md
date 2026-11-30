@@ -193,8 +193,8 @@ tag from the now-released section and put it on the new top draft.
   badges dim; it needs prosper-agentkit 0.4.4. (#2229)
 - X-ray: each session's drawer stays open or closed as you left it across Prosper restarts; the
   Settings checkbox only sets how new sessions start. (#2239)
-- X-ray Tasks: Pending and Done fold away by default with In progress open; click a heading to open
-  or shut it, and a filter match opens it.
+- X-ray Tasks: Pending, Done and Dropped fold away by default with only In progress open; click a
+  heading to open or shut it, and a filter match opens it. (#2240)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
