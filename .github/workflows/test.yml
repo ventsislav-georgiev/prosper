@@ -12,7 +12,8 @@
 # suite stays serial INSIDE each job: the shared state (defaults, pasteboard seam) is per process, and every shard is its own
 # process on its own runner.
 #
-# Shards: every shard lists the built tests (`swift test list`) and runs
+# Shards: every shard lists the built tests (the toolchain's swiftpm-xctest-helper, the
+# program `swift test list` runs; same lines, same order) and runs
 # scripts/ci/test_shards.py, which deals the tests into 5 parts by the committed
 # per-class seconds in scripts/ci/test-timings.json (greedy longest-first into the
 # lightest shard, unknown classes at the median weight, ties by name), so all shards
@@ -21,8 +22,14 @@
 # the per-test seconds in scripts/ci/test-method-timings.json (new methods at the
 # per-test median), and its shards' filters list its methods; other classes stay whole.
 # Before testing, `plan --check` proves every listed test is in exactly one shard and
-# each shard's filter matches exactly its own tests; a planner bug fails red instead of
-# dropping tests. Estimate from run 46456458470: ~466 s per shard (4 shards: ~582 s).
+# each shard's filter matches exactly its own tests, and that the -XCTest list each shard
+# hands xctest holds every test the --skip regex leaves exactly once; a planner bug fails
+# red instead of dropping tests.
+# No SwiftPM after the Build step (#2256): Plan and Test run the helper and xctest
+# directly, as `swift test --skip-build` does (same -XCTest list, same DYLD paths). Each
+# `swift test` loaded the package again (13-20 s) and re-planned the build, and the tree
+# shard 1 saved after it relinked ProsperApp and the test bundle in every next Build (~60 s).
+# Estimate from run 46456458470: ~466 s per shard (4 shards: ~582 s).
 # Regenerate both timing files after a big test-time shift, from a green run's job log
 # (timestamped lines are fine):
 #   python3 -I -B scripts/ci/test_shards.py timings job.log \
@@ -30,7 +37,7 @@
 #
 # Headless-safe test suite (#172).
 #
-# Runs `swift test` on the same xcode-27 image as release.yml, minus the suites
+# Runs the XCTest suite on the same xcode-27 image as release.yml, minus the suites
 # that cannot pass on a GitHub-hosted runner (the --skip regex below, from the
 # #172 survey of all 198 test classes):
 #   - LogitProcessorTests: runs MLX GPU kernels, which need the default.metallib
@@ -136,9 +143,13 @@ jobs:
 
       - name: Shard planner self-test
         # Before the build: a broken planner fails in seconds, not after a 10 min build.
+        # Shard 1 only (#2256): the scripts are the same on every shard, and every shard's
+        # Plan step still runs the planner's --check.
+        if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/test_shards_test.py
 
       - name: Source mtimes self-test
+        if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/restore_mtimes_test.py
 
       - name: Restore source mtimes
@@ -154,6 +165,13 @@ jobs:
         id: build
         working-directory: app
         timeout-minutes: 25
+        env:
+          # A fixed Set/Dictionary order inside SwiftPM (#2256). Each re-plan ("Planning
+          # build") put ProsperApp's and the test bundle's binary-target link flags
+          # (-framework Sparkle, -framework llama, -lghostty) in a per-process random order,
+          # so the link commands changed and both products relinked with 0 files compiled
+          # (~60 s; local proof: a forced re-plan relinked 2 of 2 times without it, 0 of 3 with it).
+          SWIFT_DETERMINISTIC_HASHING: "1"
         run: |
           # --build-system native: the backend scripts/build.sh ships with (the
           # swiftbuild default links against SDK 14.0, see build.sh).
@@ -174,14 +192,21 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
+          # The --skip regex (#172 survey); see the header comment for each group.
+          SKIP: 'LogitProcessorTests|ScreenToolsTests/test(VisionOCR|Prewarm|RejectedRequest|Accurate)|AutocompleteContinuationTests/test(CompleteButUnspacedWordStillGetsItsSpace|LastWordEchoWithStraySpaceStripped|NewWordAfterCompleteWordGetsSpaced|NewWordWhenModelAlreadySpacedStaysSingleSpaced|MidWordContinuationNoSpace|MidWordWholeWordRepeatLowercaseDeduped|MidWordContinuationFromBareFragment|MidWordNewWordAgainstUnfinishedFragmentSuppressed|WholeRestatementStripped)|AutocompleteWordBoundaryTests/test(NewWordAfterCompleteWordGetsSpace|MidWordContinuationKeepsNoSpace|CrossLanguageGlueStillGetsSpace)|CompletionCandidatesTests/testDeriveIncludesTypoCorrection|CoreBridgeSanitizeTests/testRussianOnlyWordGate|RussianGateFragmentTests/testStandaloneRussianWordStillRejected|MidWordCyrillicTests/|ModelIdleUnloaderTests/test(FireWithDefaultUnloadActionDrivesRealTeardown|UnloadIdleEnginesIsSafeAndIdempotentWithNothingLoaded|MallocPressureReliefIsCallableAndFast)|(ExtensionPerf|StatsHotPathBudget|AutocompleteHotPathBudget|RemoteWakeCorePerf)Tests/|/test\w*(HotPath|Performance|_perf|IsFast|(BiasesLookup|Builder)IsCheap|ScalesLinearlyWith|(Under|Meets|Lookup|Render|Perf|Accumulation|Index|Frames|DidMove)Budget|DispatchBudgetAborts)'
         run: |
-          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
-          swift test list --skip-build --disable-keychain --build-system native --force-resolved-versions > "$RUNNER_TEMP/tests.txt"
-          plan=(python3 -I -B ../scripts/ci/test_shards.py plan --list "$RUNNER_TEMP/tests.txt" --timings ../scripts/ci/test-timings.json --test-timings ../scripts/ci/test-method-timings.json --count "$SHARDS")
+          # The list `swift test list --skip-build` prints, without its package load: the
+          # helper it runs, with the DYLD paths it sets (XCTest.framework, the built dylibs).
+          P="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
+          HELPER="$(dirname "$(xcrun -f swift)")/../libexec/swift/pm/swiftpm-xctest-helper"
+          DYLD_FRAMEWORK_PATH="$P/Library/Frameworks:$P/Library/PrivateFrameworks" DYLD_LIBRARY_PATH="$PWD/.build/debug:$P/usr/lib" \
+            "$HELPER" .build/debug/ProsperPackageTests.xctest "$RUNNER_TEMP/tests.json"
+          python3 -I -B ../scripts/ci/test_shards.py list "$RUNNER_TEMP/tests.json" --out "$RUNNER_TEMP/tests.txt"
+          plan=(python3 -I -B ../scripts/ci/test_shards.py plan --list "$RUNNER_TEMP/tests.txt" --timings ../scripts/ci/test-timings.json --test-timings ../scripts/ci/test-method-timings.json --count "$SHARDS" --skip "$SKIP")
           "${plan[@]}" --check
-          FILTER=$("${plan[@]}" --index "$SHARD" --summary "$RUNNER_TEMP/shard.txt")
+          # The -XCTest list `swift test --filter <shard regex> --skip "$SKIP"` would pass.
+          "${plan[@]}" --index "$SHARD" --summary "$RUNNER_TEMP/shard.txt" --selectors "$RUNNER_TEMP/selectors.txt" > /dev/null
           cat "$RUNNER_TEMP/shard.txt"
-          echo "filter=$FILTER" >> "$GITHUB_OUTPUT"
 
       - name: Test
         id: test
@@ -193,15 +218,17 @@ jobs:
           # Line-buffered xctest output through the tee pipe, so the last test
           # that started is in the log when the step is killed.
           NSUnbufferedIO: "YES"
-          FILTER: ${{ steps.plan.outputs.filter }}
-          # The --skip regex (#172 survey); see the header comment for each group.
-          SKIP: 'LogitProcessorTests|ScreenToolsTests/test(VisionOCR|Prewarm|RejectedRequest|Accurate)|AutocompleteContinuationTests/test(CompleteButUnspacedWordStillGetsItsSpace|LastWordEchoWithStraySpaceStripped|NewWordAfterCompleteWordGetsSpaced|NewWordWhenModelAlreadySpacedStaysSingleSpaced|MidWordContinuationNoSpace|MidWordWholeWordRepeatLowercaseDeduped|MidWordContinuationFromBareFragment|MidWordNewWordAgainstUnfinishedFragmentSuppressed|WholeRestatementStripped)|AutocompleteWordBoundaryTests/test(NewWordAfterCompleteWordGetsSpace|MidWordContinuationKeepsNoSpace|CrossLanguageGlueStillGetsSpace)|CompletionCandidatesTests/testDeriveIncludesTypoCorrection|CoreBridgeSanitizeTests/testRussianOnlyWordGate|RussianGateFragmentTests/testStandaloneRussianWordStillRejected|MidWordCyrillicTests/|ModelIdleUnloaderTests/test(FireWithDefaultUnloadActionDrivesRealTeardown|UnloadIdleEnginesIsSafeAndIdempotentWithNothingLoaded|MallocPressureReliefIsCallableAndFast)|(ExtensionPerf|StatsHotPathBudget|AutocompleteHotPathBudget|RemoteWakeCorePerf)Tests/|/test\w*(HotPath|Performance|_perf|IsFast|(BiasesLookup|Builder)IsCheap|ScalesLinearlyWith|(Under|Meets|Lookup|Render|Perf|Accumulation|Index|Frames|DidMove)Budget|DispatchBudgetAborts)'
         run: |
-          # Same backend as Build. Serial, not --parallel: suites share process-wide
-          # state (defaults, pasteboard seam). --filter is this shard's classes and
-          # methods of a split class (matched against "Module.Class/testMethod").
+          # The xctest run `swift test --skip-build --filter --skip` makes, minus its package
+          # load and re-planning (#2256): the bundle Build made, the Plan step's -XCTest list
+          # (this shard's tests minus the skips), and the environment swift test sets. Serial,
+          # not --parallel: suites share process-wide state (defaults, pasteboard seam). A
+          # failed or crashed test exits non-zero, as under swift test.
           SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
-          swift test --skip-build --disable-keychain --build-system native --force-resolved-versions --filter "$FILTER" --skip "$SKIP" 2>&1 | tee test.log
+          P="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
+          XCTEST="$(xcrun -f xctest)"
+          SWIFT_TESTING_ENABLED=0 DYLD_FRAMEWORK_PATH="$P/Library/Frameworks:$P/Library/PrivateFrameworks" DYLD_LIBRARY_PATH="$PWD/.build/debug:$P/usr/lib" \
+            "$XCTEST" -XCTest "$(cat "$RUNNER_TEMP/selectors.txt")" .build/debug/ProsperPackageTests.xctest 2>&1 | tee test.log
           exit "${PIPESTATUS[0]}"
 
       - name: Plugin host test (bun pin)

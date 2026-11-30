@@ -16,9 +16,20 @@ shards agree on the partition without a plan job:
         python3 -I -B scripts/ci/test_shards.py timings job.log \
           --out scripts/ci/test-timings.json --tests-out scripts/ci/test-method-timings.json
 
+  list JSON [--out FILE]
+      The test list `swift test list` prints (lines "Module.Class/testMethod", the
+      same lines in the same order), from the JSON of the toolchain's
+      swiftpm-xctest-helper, the program `swift test list` runs on macOS (#2256: no
+      SwiftPM package load, and no `swift test` re-planning that left the cached
+      tree relinking on the next build).
+
   plan --list FILE --timings FILE --test-timings FILE --count N --index I [--summary FILE]
+       [--skip REGEX --selectors FILE]
       Prints the --filter regex for shard I of N (1-based). FILE is the output
-      of `swift test list` (lines "Module.Class/testMethod"). The units are whole
+      of `swift test list` or `list` (lines "Module.Class/testMethod").
+      --selectors writes the shard's tests that the regex matches and --skip does
+      not, comma-joined in list order: the -XCTest argument `swift test --filter
+      REGEX --skip SKIP` hands xctest (both match by regex search on the line). The units are whole
       classes, except that a class whose seconds exceed half the per-shard mean
       (total / N * 0.5) is split into one unit per listed method, weighed by the
       per-test timings, so one heavy class cannot set the floor. Greedy
@@ -30,7 +41,9 @@ shards agree on the partition without a plan job:
   plan ... --count N --check
       Computes all N partitions and fails (exit 1) unless every listed test is in
       exactly one shard and each shard's regex matches exactly its own tests'
-      lines of FILE, or when a test line cannot be parsed.
+      lines of FILE, or when a test line cannot be parsed. With --skip, also
+      unless every listed test the skip regex leaves is in exactly one shard's
+      selectors and every skipped one in none.
 """
 
 import argparse
@@ -163,7 +176,31 @@ def shard_regex(members):
     return "^" + (parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")")
 
 
-def check(lines, timings, test_timings, count):
+def list_from_helper(data):
+    """"Module.Class/method" lines from swiftpm-xctest-helper's JSON (nested {"name", "tests"} suites, tests are
+    leaves without "tests"), in its order: the order `swift test list` prints them in."""
+    def walk(node):
+        for child in node.get("tests", []):
+            if "tests" in child:
+                yield from walk(child)
+            else:
+                yield f"{node['name']}/{child['name']}"
+    return list(walk(data))
+
+
+def selectors(lines, regex, skip=None):
+    """The tests of `lines` the shard regex matches and `skip` does not, deduplicated in list order: what
+    `swift test --filter regex --skip skip` runs (SwiftPM searches both regexes in "Module.Class/method")."""
+    rx = re.compile(regex)
+    sk = re.compile(skip) if skip else None
+    out = []
+    for s in dict.fromkeys(line.strip() for line in lines):
+        if TEST_LINE.match(s) and rx.search(s) and not (sk and sk.search(s)):
+            out.append(s)
+    return out
+
+
+def check(lines, timings, test_timings, count, skip=None):
     """Problems (empty when sound) with the N-way partition of the listed tests."""
     problems = []
     stripped = [s.strip() for s in lines]
@@ -185,6 +222,17 @@ def check(lines, timings, test_timings, count):
         hit = [i for i, rx in enumerate(regexes, 1) if rx.search(f"{m}.{c}/{t}")]
         if len(own) != 1 or hit != own:
             problems.append(f"{m}.{c}/{t} owned by shards {own}, matched by {hit}")
+    if skip is not None:
+        sk = re.compile(skip)
+        picked = {}
+        for i, (_, members) in enumerate(shards, 1):
+            for s in selectors(stripped, shard_regex(members), skip):
+                picked.setdefault(s, []).append(i)
+        for m, c, t in tests:
+            s = f"{m}.{c}/{t}"
+            want = [] if sk.search(s) else [owner.get((m, c, None), owner.get((m, c, t), [None]))[0]]
+            if picked.get(s, []) != want:
+                problems.append(f"{s} selected by shards {picked.get(s, [])}, expected {want}")
     return problems
 
 
@@ -195,6 +243,9 @@ def main(argv=None):
     t.add_argument("log")
     t.add_argument("--out")
     t.add_argument("--tests-out")
+    li = sub.add_parser("list")
+    li.add_argument("json")
+    li.add_argument("--out")
     p = sub.add_parser("plan")
     p.add_argument("--list", required=True)
     p.add_argument("--timings", required=True)
@@ -203,7 +254,23 @@ def main(argv=None):
     p.add_argument("--index", type=int)
     p.add_argument("--summary")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--skip", help="regex of tests no shard runs (swift test --skip)")
+    p.add_argument("--selectors", help="write the shard's comma-joined xctest -XCTest argument here")
     a = ap.parse_args(argv)
+
+    if a.cmd == "list":
+        with open(a.json, encoding="utf-8") as f:
+            lines = list_from_helper(json.load(f))
+        if not lines:
+            print(f"::error::no tests in {a.json}", file=sys.stderr)
+            return 1
+        text = "".join(f"{line}\n" for line in lines)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text)
+        else:
+            sys.stdout.write(text)
+        return 0
 
     if a.cmd == "timings":
         with open(a.log, encoding="utf-8", errors="replace") as f:
@@ -235,7 +302,7 @@ def main(argv=None):
         print("::error::--count must be >= 1", file=sys.stderr)
         return 2
     if a.check:
-        problems = check(lines, timings, test_timings, a.count)
+        problems = check(lines, timings, test_timings, a.count, a.skip)
         for msg in problems[:50]:
             print(f"::error::shard plan: {msg}", file=sys.stderr)
         if problems:
@@ -247,6 +314,13 @@ def main(argv=None):
         return 2
     load, members = partition(tests, timings, test_timings, a.count)[a.index - 1]
     regex = shard_regex(members)
+    if a.selectors:
+        picked = selectors(lines, regex, a.skip)
+        if not picked:
+            print(f"::error::shard {a.index} selects no test", file=sys.stderr)
+            return 1
+        with open(a.selectors, "w", encoding="utf-8") as f:
+            f.write(",".join(picked))
     if a.summary:
         whole = [c for _, c, t in members if t is None]
         split = sorted({c for _, c, t in members if t is not None})

@@ -152,6 +152,36 @@ class PartitionTests(unittest.TestCase):
         self.assertEqual(sorted(problems), sorted(f"unparsed test line {o!r}" for o in odd), problems)
 
 
+    def test_check_with_skip_passes_and_flags_a_selector_bug(self):
+        skip = r"Foo/testAlpha|/testBeta$"
+        for n in range(1, 7):
+            self.assertEqual(ts.check(LIST, TIMINGS, TEST_TIMINGS, n, skip), [], f"N={n}")
+        orig = ts.selectors
+        try:
+            ts.selectors = lambda lines, regex, skip=None: orig(lines, regex, None)  # skip ignored
+            problems = ts.check(LIST, TIMINGS, TEST_TIMINGS, 3, skip)
+        finally:
+            ts.selectors = orig
+        self.assertIn("ProsperAppTests.Foo/testAlpha selected by shards", "\n".join(problems))
+
+
+class SelectorTests(unittest.TestCase):
+    def test_list_from_helper_json(self):
+        data = {"name": "All Tests", "tests": [{"name": "ProsperPackageTests.xctest", "tests": [
+            {"name": "ProsperAppTests.Zed", "tests": [{"name": "testB"}, {"name": "testA"}]},
+            {"name": "ProsperAppTests.Alpha", "tests": [{"name": "testOne"}]},
+            {"name": "ProsperAppTests.Empty", "tests": []}]}]}
+        self.assertEqual(ts.list_from_helper(data),
+                         ["ProsperAppTests.Zed/testB", "ProsperAppTests.Zed/testA", "ProsperAppTests.Alpha/testOne"])
+
+    def test_selectors_are_the_regex_matches_minus_skip_in_list_order(self):
+        regex = ts.shard_regex([("ProsperAppTests", "Foo", None), ("ProsperAppTests", "Big", "testFoo")])
+        got = ts.selectors(LIST + ["ProsperAppTests.Foo/testAlpha"], regex, r"Foo/testBeta")
+        self.assertEqual(got, ["ProsperAppTests.Foo/testAlpha", "ProsperAppTests.Big/testFoo"])
+        self.assertEqual(ts.selectors(LIST, regex), ["ProsperAppTests.Foo/testAlpha", "ProsperAppTests.Foo/testBeta",
+                                                     "ProsperAppTests.Big/testFoo"])
+
+
 class RegexTests(unittest.TestCase):
     def test_regex_matches_exactly_its_tests(self):
         for n in range(1, 7):
@@ -236,6 +266,39 @@ class CliTests(unittest.TestCase):
             self.assertTrue(regex.startswith("^") and "Big/(?:" in regex, regex)
             with open(summ) as f:
                 self.assertRegex(f.read(), r"^Shard 1/3: \d+ whole classes \(\d+ without a timing, median weight\) \+ \d+ methods of Big, estimated")
+
+    def test_list_then_selectors_end_to_end(self):
+        with tempfile.TemporaryDirectory() as d:
+            hj, lst, tim, ttim = (os.path.join(d, n) for n in ("h.json", "list.txt", "t.json", "tt.json"))
+            tests = [line.split(".", 1)[1].split("/") for line in TESTS]
+            classes = {}
+            for c, m in tests:
+                classes.setdefault(c, []).append({"name": m})
+            with open(hj, "w") as f:
+                json.dump({"name": "All Tests", "tests": [{"name": "B.xctest", "tests": [
+                    {"name": f"ProsperAppTests.{c}", "tests": ms} for c, ms in classes.items()]}]}, f)
+            with open(tim, "w") as f:
+                json.dump(TIMINGS, f)
+            with open(ttim, "w") as f:
+                json.dump(TEST_TIMINGS, f)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ts.main(["list", hj, "--out", lst]), 0)
+                base = ["plan", "--list", lst, "--timings", tim, "--test-timings", ttim, "--count", "3", "--skip", "Tiny/"]
+                self.assertEqual(ts.main(base + ["--check"]), 0)
+                picked = []
+                for i in (1, 2, 3):
+                    sel = os.path.join(d, f"sel{i}")
+                    self.assertEqual(ts.main(base + ["--index", str(i), "--selectors", sel]), 0)
+                    with open(sel) as f:
+                        picked += f.read().split(",")
+            with open(lst) as f:
+                self.assertEqual(sorted(f.read().split()), sorted(TESTS))
+            self.assertEqual(sorted(picked), sorted(t for t in TESTS if "Tiny/" not in t))
+            with open(hj, "w") as f:
+                json.dump({"name": "All Tests", "tests": []}, f)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ts.main(["list", hj, "--out", lst]), 1)
 
     def test_timings_writes_both_files(self):
         with tempfile.TemporaryDirectory() as d:
