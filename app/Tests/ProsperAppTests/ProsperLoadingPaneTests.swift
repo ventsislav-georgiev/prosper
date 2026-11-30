@@ -30,6 +30,18 @@ final class ProsperLoadingPaneTests: XCTestCase {
         XCTAssertFalse(win.isVisible, "never shown")
     }
 
+    /// #2214: the X-ray sites keep the drawer's own caption (XrayText.small medium) and ink; the default pane keeps Neon's.
+    /// Mutants 2214-xray-flag-off and 2214-xray-flag-flipped fail here.
+    func testXrayStyleKeepsTheDrawersCaptionAndInk() {
+        let x = ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)
+        let d = ProsperLoadingPane(text: XrayPanelModel.reading)
+        XCTAssertTrue(x.captionFont == Neon.font(XrayText.small, weight: .medium), "xray: the drawer caption")
+        XCTAssertTrue(x.ink == XrayInk.textSecondary, "xray: the drawer ink")
+        XCTAssertTrue(d.captionFont == Neon.font(.caption, weight: .medium), "default: the Neon caption")
+        XCTAssertTrue(d.ink == Neon.textSecondary, "default: the Neon ink")
+        XCTAssertTrue(x.captionFont != d.captionFont, "the two looks differ")
+    }
+
     /// An extension window's indeterminate loading node: one centred loader, read as its title and subtitle (was the
     /// large system spinner: red at TIP). A determinate node keeps the system bar (no loader); a detail node has none.
     /// Mutant 2206-render-spinner fails here.
