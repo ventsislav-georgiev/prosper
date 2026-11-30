@@ -9,7 +9,7 @@ restored build tree recompiled every own file (run 46456458470: 604 s).
            had when the cached tree was built (the stamp's per-file record, else
            a fixed old time); files changed between the stamp's commit and HEAD
            get a fresh "now", which no build record holds. No stamp, an
-           unreachable commit or a Package.swift / Package.resolved change keeps
+           unreachable commit, another image/SDK/compiler or a Package change keeps
            the checkout's mtimes: a full own-file build, as before.
   stamp    (after the build): records HEAD and every tracked file's mtime that
            is not the fixed old time into app/.build, so it travels with the cache.
@@ -45,6 +45,19 @@ def stamp_path(root, sub):
     return os.path.join(root, sub, ".build", "ci-source-stamp.json")
 
 
+def toolchain():
+    """The runner image, SDK build and compiler the tree is built with. A stamp from another one means a full
+    build: the any-image restore-key can hand over a tree built against another SDK (QA v1001)."""
+    def out(*cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=60).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    return {"image": os.environ.get("ImageVersion", ""),
+            "sdk": out("xcrun", "--sdk", "macosx", "--show-sdk-build-version"),
+            "swift": out("swift", "--version")}
+
+
 def has_commit(root, sha):
     return git(root, "cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
 
@@ -59,6 +72,9 @@ def plan(root, sub, log=print):
             raise ValueError("bad stamp")
     except (OSError, ValueError, KeyError, TypeError) as e:
         log(f"restore_mtimes: full build: no usable stamp ({e})")
+        return None
+    if st.get("toolchain") != toolchain():
+        log(f"restore_mtimes: full build: the tree was built by another image, SDK or compiler ({st.get('toolchain')})")
         return None
     if not has_commit(root, sha):
         # Shallow checkout: fetch just the stamped commit; on failure build in full.
@@ -110,7 +126,7 @@ def stamp(root, sub):
     path = stamp_path(root, sub)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w") as f:
-        json.dump({"commit": head, "mtimes": mt}, f, sort_keys=True)
+        json.dump({"commit": head, "mtimes": mt, "toolchain": toolchain()}, f, sort_keys=True)
     os.replace(path + ".tmp", path)
     print(f"restore_mtimes: stamped {head} ({len(mt)} recorded mtimes)")
 
