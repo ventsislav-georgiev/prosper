@@ -61,8 +61,8 @@
   {
    "name": "filter-no-bump",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "@Published var filter = \"\" { didSet { if filter != oldValue { listChanged() } } }",
-   "new": "@Published var filter = \"\"",
+   "old": "            if filter != oldValue { listChanged() }\n            forgetFilterClosed(.top)   // #2240",
+   "new": "            forgetFilterClosed(.top)   // #2240",
    "expect": "killed"
   },
   {
@@ -89,8 +89,8 @@
   {
    "name": "bump-always",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "@Published var filter = \"\" { didSet { if filter != oldValue { listChanged() } } }",
-   "new": "@Published var filter = \"\" { didSet { listChanged() } }",
+   "old": "            if filter != oldValue { listChanged() }\n            forgetFilterClosed(.top)   // #2240",
+   "new": "            listChanged()\n            forgetFilterClosed(.top)   // #2240",
    "expect": "killed"
   },
   {

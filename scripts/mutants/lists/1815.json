@@ -12,7 +12,7 @@
   {
    "name": "header-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "(headed ? [XrayTaskLine(id: \"h:\" + g.title, header: \"\\(g.title) \\(g.tasks.count)\", task: nil,\n                                                    fold: folds ? open : nil)] : [])\n                + ",
+   "old": "(headed ? [XrayTaskLine(id: \"h:\" + g.title, header: \"\\(g.title) \\(g.tasks.count)\", task: nil,\n                                           fold: folds, group: folds == nil ? nil : g.title)] : [])\n                + ",
    "new": "",
    "expect": "killed"
   },

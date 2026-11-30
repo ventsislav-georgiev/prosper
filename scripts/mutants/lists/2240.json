@@ -1,0 +1,78 @@
+{
+ "entry": "2240",
+ "filter": "XrayTaskFoldTests|XrayQuestionsTabTests|XrayPanelTasksTests",
+ "mutants": [
+  {
+   "name": "2240-pending-default-open",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "XrayFold(.tasks, \"Pending\"): false",
+   "new": "XrayFold(.tasks, \"Pending\"): true",
+   "expect": "killed",
+   "note": "Pending opens by default: testInProgressIsOpenAndPendingAndDoneAreFoldedByDefault ('Pending 2 open', t:12/t:13 drawn)."
+  },
+  {
+   "name": "2240-done-default-open",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "XrayFold(.tasks, \"Done\"): false,",
+   "new": "XrayFold(.tasks, \"Done\"): true,",
+   "expect": "killed",
+   "note": "Done opens by default: testInProgressIsOpenAndPendingAndDoneAreFoldedByDefault ('Done 1 open', t:9 drawn)."
+  },
+  {
+   "name": "2240-dropped-default-open",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "XrayFold(.tasks, \"Dropped\"): false]",
+   "new": "XrayFold(.tasks, \"Dropped\"): true]",
+   "expect": "killed",
+   "note": "Dropped opens by default (operator: only In progress open): testAClickOpensAndShutsAGroup's Dropped default assert."
+  },
+  {
+   "name": "2240-tasks-no-fold",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "{ self.foldShown(XrayFold(.tasks, $0), shown) }",
+   "new": "{ _ in nil }",
+   "expect": "killed",
+   "note": "Tasks pass no fold: plain headers, every row drawn (testInProgressIsOpenAndPendingAndDoneAreFoldedByDefault)."
+  },
+  {
+   "name": "2240-top-filter-never-forgets",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "forgetFilterClosed(.top)   // #2240",
+   "new": "_ = 0",
+   "expect": "killed",
+   "note": "The Tasks filter's clearing keeps a click's close: testAFilterMatchInsideFoldedPendingOpensItUntilCleared ('a new filter opens it again' comes up shut)."
+  },
+  {
+   "name": "2240-forget-every-pane",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let kept = foldFilterClosed.filter { XrayPane($0.tab) != pane }",
+   "new": "let kept = Set<XrayFold>()",
+   "expect": "killed",
+   "note": "One pane's filter clearing forgets every pane's closes: testAnsweredAndTheTasksGroupsAreSeparate."
+  },
+  {
+   "name": "2240-headless-group-folds",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let folds = headed ? fold(g.title) : nil, open = folds ?? true",
+   "new": "let folds = fold(g.title), open = folds ?? true",
+   "expect": "killed",
+   "note": "A headerless (#2227) group folds, hiding its rows: testALoneGroupWithoutAHeaderShowsItsRows; XrayPanelTasksTests/testALoneGroupHoldingTheTabsCountHasNoHeader."
+  },
+  {
+   "name": "2240-toggle-skips-tasks",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if foldMatching(f, shown) { foldFilterClosed.formSymmetricDifference([f]) } else { foldOpen[f] = !isOpen(f) }",
+   "new": "if f.tab == .tasks { return }; if foldMatching(f, shown) { foldFilterClosed.formSymmetricDifference([f]) } else { foldOpen[f] = !isOpen(f) }",
+   "expect": "killed",
+   "note": "A click on a Tasks header does nothing: testAClickOpensAndShutsAGroup (Pending stays shut)."
+  },
+  {
+   "name": "2240-toggle-reads-question-groups",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let shown = f.tab == .questions ? shownQuestionGroups : shownGroups",
+   "new": "let shown = shownQuestionGroups",
+   "expect": "killed",
+   "note": "A Tasks click reads the Questions groups: testAFilterMatchInsideFoldedPendingOpensItUntilCleared ('a click shuts what the filter opened')."
+  }
+ ]
+}
