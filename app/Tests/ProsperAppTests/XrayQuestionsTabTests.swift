@@ -91,14 +91,133 @@ final class XrayQuestionsTabTests: XCTestCase {
     func testLinesHaveStableIds() {
         let p = panel()
         p.takeQuestions((0, Self.out))
-        XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2", "q:OQ-3", "h:Answered", "q:OQ-1", "h:Dropped", "q:OQ-4"])
+        XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2", "q:OQ-3", "h:Answered", "h:Dropped", "q:OQ-4"])
         XCTAssertEqual(p.questionLines.first?.header, "Open 2")
         p.bottomFilter = "port"   // #2231: the bottom pane's own filter
         XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2"])
-        let twice = XrayPanelTasksTests.ndjson([Self.header, Self.rows[0], Self.rows[0], Self.done])
+        let twice = XrayPanelTasksTests.ndjson([Self.header, Self.rows[0], Self.rows[0], Self.rows[1], Self.done])
         p.bottomFilter = ""
         p.takeQuestions((0, twice))
-        XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2", "q:OQ-2\u{1F}2"])
+        p.toggleAnswered()
+        XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2", "q:OQ-2\u{1F}2", "h:Answered", "q:OQ-1"])
+    }
+
+    // MARK: #2232 the Answered section folds; #2230 the no-repeat rule
+
+    func headers(_ p: XrayPanelModel) -> [String] {
+        p.questionLines.compactMap { l in l.header.map { "\($0) \(l.fold.map { $0 ? "open" : "shut" } ?? "-")" } }
+    }
+
+    /// #2232 (operator 2026-11-30: "collapsed by default"): only the "Answered 1" header, a disclosure that is shut;
+    /// Open and Dropped are plain headers with their rows. Red at TIP: OQ-1 drawn under a plain header.
+    func testAnsweredIsCollapsedByDefault() {
+        let p = panel()
+        p.takeQuestions((0, Self.out))
+        XCTAssertFalse(p.answeredOpen)
+        XCTAssertEqual(headers(p), ["Open 2 -", "Answered 1 shut", "Dropped 1 -"])
+        XCTAssertFalse(p.questionLines.contains { $0.task?.id == "OQ-1" })
+        XCTAssertEqual(p.questionLines.compactMap(\.task?.id), ["OQ-2", "OQ-3", "OQ-4"], "Open and Dropped unchanged")
+    }
+
+    /// #2232: a click opens and shuts it, per drawer model (a new one starts shut: nothing in defaults), and moves no
+    /// list generation (the reader's row is kept). Red at TIP: no toggleAnswered.
+    func testTheHeaderTogglesAnswered() {
+        let p = panel()
+        p.takeQuestions((0, Self.out))
+        let gens = (p.paneGen(.questions), p.paneGen(.tasks))
+        p.toggleAnswered()
+        XCTAssertTrue(p.answeredOpen)
+        XCTAssertEqual(headers(p), ["Open 2 -", "Answered 1 open", "Dropped 1 -"])
+        XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2", "q:OQ-3", "h:Answered", "q:OQ-1", "h:Dropped", "q:OQ-4"])
+        XCTAssertTrue(p.paneGen(.questions) == gens.0 && p.paneGen(.tasks) == gens.1, "no list moved to its top")
+        let other = panel()
+        other.takeQuestions((0, Self.out))
+        XCTAssertFalse(other.answeredOpen, "another drawer starts shut")
+        p.toggleAnswered()
+        XCTAssertEqual(headers(p), ["Open 2 -", "Answered 1 shut", "Dropped 1 -"])
+    }
+
+    /// #2232: a Questions filter that matches inside Answered opens it with its matches; the choice is not changed.
+    /// Red with answeredShown ignoring the filter: OQ-1 stays hidden under "Answered 1".
+    func testAFilterMatchingInsideAnsweredOpensIt() {
+        let p = panel()
+        p.takeQuestions((0, Self.out))
+        p.bottomFilter = "flag"
+        XCTAssertEqual(p.questionLines.map(\.id), ["h:Answered", "q:OQ-1"])
+        XCTAssertEqual(headers(p), ["Answered 1 open"])
+        XCTAssertFalse(p.answeredOpen, "the person's choice is untouched")
+        XCTAssertEqual(p.questionFilterNote(p.questionLines), ["1 of 4"])
+        p.filter = "flag"
+        p.bottomFilter = ""
+        XCTAssertEqual(headers(p), ["Open 2 -", "Answered 1 shut", "Dropped 1 -"], "the top filter opens nothing here")
+    }
+
+    /// #2232: a filter that matches nothing in Answered opens nothing, and a click then is the person's choice (it
+    /// shows once the filter clears). Red with `matching` ignoring the shown groups: the click went to the filter's
+    /// override and Answered came back shut.
+    func testAFilterMatchingNothingInAnsweredLeavesItShut() {
+        let p = panel()
+        p.takeQuestions((0, Self.out))
+        p.bottomFilter = "port"
+        XCTAssertFalse(p.answeredShown(p.shownQuestionGroups))
+        XCTAssertEqual(p.questionLines.map(\.id), ["h:Open", "q:OQ-2"])
+        p.toggleAnswered()
+        XCTAssertTrue(p.answeredOpen)
+        p.bottomFilter = ""
+        XCTAssertEqual(headers(p), ["Open 2 -", "Answered 1 open", "Dropped 1 -"])
+    }
+
+    /// #2232: clearing the filter returns Answered to the person's state, open or shut; a click while the filter had
+    /// opened it shuts it until the filter clears. Red with the override kept past a cleared filter (the next match
+    /// came up shut) or written to answeredOpen (the choice flipped).
+    func testClearingTheFilterRestoresTheChoice() {
+        let p = panel()
+        p.takeQuestions((0, Self.out))
+        p.bottomFilter = "flag"
+        p.bottomFilter = ""
+        XCTAssertEqual(headers(p), ["Open 2 -", "Answered 1 shut", "Dropped 1 -"], "shut again: the default")
+        p.toggleAnswered()
+        p.bottomFilter = "flag"
+        p.toggleAnswered()
+        XCTAssertEqual(p.questionLines.map(\.id), ["h:Answered"], "a click shuts what the filter opened")
+        XCTAssertTrue(p.answeredOpen, "the choice is kept")
+        p.bottomFilter = " "
+        XCTAssertEqual(headers(p), ["Open 2 -", "Answered 1 open", "Dropped 1 -"], "a blank filter is none: the choice")
+        p.toggleAnswered()
+        p.bottomFilter = "flag"
+        XCTAssertEqual(headers(p), ["Answered 1 open"], "a new filter opens it again")
+    }
+
+    /// #2230: the #2227 rule over the Questions tab's count (open questions = the Open group's): a lone Open group has
+    /// no header, and none comes back while filtering; a lone Answered group (tab 0) keeps its header, the control.
+    /// Red at TIP: questionLines passed tabCount nil, so "Open 2" sat under "Questions 2".
+    func testALoneOpenGroupHasNoHeader() {
+        let p = panel()
+        p.takeQuestions((0, XrayPanelTasksTests.ndjson([Self.header, Self.rows[0], Self.rows[2], Self.done])))
+        XCTAssertEqual(p.title(.questions), "Questions 2")
+        XCTAssertEqual(p.questionLines.map(\.id), ["q:OQ-2", "q:OQ-3"])
+        p.bottomFilter = "port"
+        XCTAssertEqual(p.questionLines.map(\.id), ["q:OQ-2"], "#2230 INFO 1: no header while typing")
+        XCTAssertEqual(p.questionFilterNote(p.questionLines), ["1 of 2"])
+        p.bottomFilter = ""
+        p.takeQuestions((0, XrayPanelTasksTests.ndjson([Self.header, Self.rows[1], Self.done])))
+        XCTAssertEqual(p.title(.questions), "Questions 0")
+        XCTAssertEqual(headers(p), ["Answered 1 shut"], "the lone Answered header stays, shut")
+    }
+
+    /// #2230: "<shown> of <total>" (every question) while the Questions filter is typed; the top filter adds none.
+    /// Red at TIP: no questionFilterNote; red with filterNote reading the top filter for every pane.
+    func testQuestionFilterNoteReadsTheBottomFilter() {
+        let p = panel()
+        p.takeQuestions((0, Self.out))
+        XCTAssertEqual(p.questionFilterNote(p.questionLines), [])
+        p.filter = "port"
+        XCTAssertEqual(p.questionFilterNote(p.questionLines), [], "a top filter is not this list's")
+        p.filter = ""
+        p.bottomFilter = "port"
+        XCTAssertEqual(p.questionFilterNote(p.questionLines), ["1 of 4"])
+        p.bottomFilter = "nothing like it"
+        XCTAssertEqual(p.questionFilterNote(p.questionLines), ["0 of 4"])
     }
 
     /// The widths are built once per change, not per body.

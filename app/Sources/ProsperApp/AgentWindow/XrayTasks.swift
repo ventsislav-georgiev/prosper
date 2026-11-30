@@ -232,4 +232,6 @@ struct XrayTaskLine: Identifiable, Equatable {
     let id: String
     let header: String?
     let task: XrayTasks.Task?
+    /// #2232: a header drawn as a disclosure: true expanded, false collapsed; nil a plain header or a row.
+    var fold: Bool? = nil
 }

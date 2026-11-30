@@ -28,7 +28,7 @@ final class XrayPaneFilterTests: XCTestCase {
         let p = panel()
         let tasks = taskIds(p), questions = questionIds(p)
         XCTAssertEqual(tasks.count, 4)
-        XCTAssertEqual(questions.count, 4)
+        XCTAssertEqual(questions.count, 3, "#2232: the answered one is under its collapsed header")
         p.bottomFilter = "port"
         XCTAssertEqual(questionIds(p), ["OQ-2"], "the bottom list narrows")
         XCTAssertEqual(taskIds(p), tasks, "the top list does not")
@@ -90,6 +90,27 @@ final class XrayPaneFilterTests: XCTestCase {
         XCTAssertEqual(closed, 0)
         p.escape(.bottom)
         XCTAssertEqual(closed, 1, "an empty filter: Esc closes, as on top")
+    }
+
+    /// #2156 (QA #1486 n1): Esc while the answer editor is open cancels the answer and keeps the drawer; the next Esc
+    /// (an empty filter) closes it. Red at TIP: escape(.bottom) went straight to close().
+    func testEscInTheAnswerEditorCancelsItFirst() throws {
+        XrayPanels.probed = DchCommand.Binary(path: "/fake/dch", version: XrayPanelModel.answerDch)
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        p.now = { XrayChaptersTests.base }
+        p.takeQuestions((0, XrayAnswerTests.out()))
+        p.below = { .questions }
+        var closed = 0
+        p.close = { closed += 1 }
+        let q = try XCTUnwrap(p.questions?.tasks.first { $0.id == "OQ-7" })
+        p.openAnswer(q)
+        XCTAssertTrue(p.answerQuestion?.id == "OQ-7")
+        p.escape(.bottom)
+        XCTAssertTrue(p.answerQuestion == nil, "the answer is cancelled")
+        XCTAssertFalse(p.answerFocused)
+        XCTAssertEqual(closed, 0, "the drawer stays")
+        p.escape(.bottom)
+        XCTAssertEqual(closed, 1, "then an empty filter: Esc closes")
     }
 
     /// Focus is per pane: the bottom's flag never sets the top's, nor the reverse; each notes the pane that had it.

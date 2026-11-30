@@ -193,6 +193,15 @@ final class XrayPanelTasksTests: XCTestCase {
         XCTAssertTrue(XrayPanelModel.headed([3], tabCount: nil), "no tab count: kept")
     }
 
+    /// #2230 (QA INFO 1): the header is decided on the unfiltered groups, so a filter that narrows the lone group never
+    /// brings "Pending 1" back beside "1 of 2". Red at TIP: headed() read the filtered count (1, not the tab's 2).
+    func testALoneGroupStaysHeaderlessWhileFiltering() {
+        let p = panel((0, Self.ndjson([Self.header, Self.rows[1], Self.rows[2], Self.done])))
+        p.filter = "ship"
+        XCTAssertEqual(p.taskLines.map(\.id), ["t:13"], "no header comes back")
+        XCTAssertEqual(p.taskFilterNote(p.taskLines), ["1 of 2"])
+    }
+
     /// #2227: while a filter is typed, the footer says "<shown> of <total>" (every listed task); none without one.
     /// Red at TIP: no taskFilterNote.
     func testFilterFooterSaysShownOfTotal() {

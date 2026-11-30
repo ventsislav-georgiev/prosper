@@ -184,6 +184,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: the Questions filter in the bottom pane now filters only the questions, never the Tasks
   list above it; Command-F goes to the filter of the pane you last used, and opening an answer puts
   the cursor in the answer field. (#2231, #2156)
+- X-ray Questions: the Answered section is now collapsed by default behind a clickable "Answered N"
+  header; typing a filter that matches answered questions opens it until the filter is cleared.
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

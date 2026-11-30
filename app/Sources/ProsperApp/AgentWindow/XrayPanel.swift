@@ -445,8 +445,18 @@ final class XrayPanelModel: ObservableObject {
     @Published var filterFocused = false { didSet { if filterFocused { focusPane = .top } } }
     /// #2231 (operator 2026-11-30): the bottom pane's list (XrayPane(tab) == .bottom: Questions) has its own filter, so
     /// a keystroke there neither types into nor narrows the top tabs; it starts only that list at its top (bottomListGen).
-    @Published var bottomFilter = "" { didSet { if bottomFilter != oldValue { bottomListGen &+= 1 } } }
+    @Published var bottomFilter = "" {
+        didSet {
+            if bottomFilter != oldValue { bottomListGen &+= 1 }
+            if answeredFilterClosed, bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty { answeredFilterClosed = false }   // #2232
+        }
+    }
     private(set) var bottomListGen = 0
+    /// #2232 (operator 2026-11-30, "collapsed by default"): the Questions list's Answered section as the person left it,
+    /// for this drawer's run only (never in defaults). A filter that matches inside it opens it (answeredShown).
+    @Published private(set) var answeredOpen = false
+    /// #2232: a click that closed Answered while the filter had opened it; the filter's clearing forgets it.
+    @Published private(set) var answeredFilterClosed = false
     /// #2156: the bottom field's focus (its view syncs it, as the drawer's does filterFocused), and the answer editor's.
     @Published var bottomFilterFocused = false { didSet { if bottomFilterFocused { focusPane = .bottom } } }
     @Published var answerFocused = false { didSet { if answerFocused { focusPane = XrayPane(.questions) } } }
@@ -985,10 +995,39 @@ final class XrayPanelModel: ObservableObject {
     /// #1972: the ids are stable across polls ("h:" the group's title, "t:" the task's id; a repeat made unique), so a
     /// new task above keeps the reader's row (XrayAnchoredScroll).
     /// #2227 (operator): a lone group whose count is the tab's says nothing the tab does not (Self.headed).
-    var taskLines: [XrayTaskLine] { Self.lines(shownGroups, row: "t:", tabCount: count(.tasks)) }
+    /// #2230: headed on the unfiltered groups, with one groups pass (filtered from it, as shownGroups).
+    var taskLines: [XrayTaskLine] {
+        let all = tasks?.groups ?? []
+        return Self.lines(filtered(all, filter), row: "t:", headed: Self.headed(all, tabCount: count(.tasks)))
+    }
 
     /// #1974: the Questions list as drawn: "h:" a group's header, "q:" a question's id (unique), as taskLines.
-    var questionLines: [XrayTaskLine] { Self.lines(shownQuestionGroups, row: "q:") }
+    /// #2230: the #2227 rule over the Questions tab's count (open questions, the Open group's); #2232: Answered folds.
+    var questionLines: [XrayTaskLine] {
+        let all = questions?.questionGroups ?? [], shown = filtered(all, self[filter: XrayPane(.questions)])
+        return Self.lines(shown, row: "q:", headed: Self.headed(all, tabCount: count(.questions)),
+                          fold: (Self.answered, answeredShown(shown)))
+    }
+
+    /// #2232: the Questions group that folds (its header is the control).
+    static let answered = "Answered"
+
+    /// #2232: Answered shows its rows while the Questions filter matches inside it (`shown`: the filtered groups) unless
+    /// a click closed it then; otherwise as the person left it (answeredOpen).
+    func answeredShown(_ shown: [XrayTasks.Group]) -> Bool {
+        answeredMatching(shown) ? !answeredFilterClosed : answeredOpen
+    }
+
+    /// #2232: the Questions filter is typed and leaves answered questions in `shown` (an emptied group is gone).
+    private func answeredMatching(_ shown: [XrayTasks.Group]) -> Bool {
+        !bottomFilter.trimmingCharacters(in: .whitespaces).isEmpty && shown.contains { $0.title == Self.answered }
+    }
+
+    /// #2232: the Answered header's click: flips what the person sees (a filter's opening only until it clears). No
+    /// list generation moves: the reader's row is kept (XrayAnchoredScroll), as for a poll.
+    func toggleAnswered() {
+        if answeredMatching(shownQuestionGroups) { answeredFilterClosed.toggle() } else { answeredOpen.toggle() }
+    }
 
     /// #2227 (operator, "repetition ... just removed as it is in the tab"): a list's group headers are drawn unless the
     /// list has exactly one group and its count is the tab's count; with several groups each keeps its own count.
@@ -996,14 +1035,23 @@ final class XrayPanelModel: ObservableObject {
         !(counts.count == 1 && counts.first == tabCount)
     }
 
-    /// `tabCount`: the tab's count for Self.headed; nil keeps every header (Questions, unchanged by #2227).
-    private static func lines(_ groups: [XrayTasks.Group], row: String, tabCount: Int? = nil) -> [XrayTaskLine] {
-        let headed = Self.headed(groups.map(\.tasks.count), tabCount: tabCount)
+    /// #2230 (QA INFO 1): decided on the unfiltered groups (`all`, an empty one skipped as the list skips it), so a
+    /// header neither comes nor goes while a filter is typed.
+    static func headed(_ all: [XrayTasks.Group], tabCount: Int?) -> Bool {
+        headed(all.map(\.tasks.count).filter { $0 > 0 }, tabCount: tabCount)
+    }
+
+    /// `headed`: Self.headed over the unfiltered groups. `fold` (#2232): the group drawn as a disclosure: its header
+    /// always (the control, never dropped by the #2227 rule), its rows only while `open`.
+    private static func lines(_ groups: [XrayTasks.Group], row: String, headed: Bool,
+                              fold: (title: String, open: Bool)? = nil) -> [XrayTaskLine] {
         let lines = groups.flatMap { g in
-            (headed ? [XrayTaskLine(id: "h:" + g.title, header: "\(g.title) \(g.tasks.count)", task: nil)] : [])
-                + g.tasks.map { t in XrayTaskLine(id: row + t.id, header: nil, task: t) }
+            let folds = g.title == fold?.title, open = !folds || fold?.open == true
+            return (headed ? [XrayTaskLine(id: "h:" + g.title, header: "\(g.title) \(g.tasks.count)", task: nil,
+                                                    fold: folds ? open : nil)] : [])
+                + (open ? g.tasks.map { t in XrayTaskLine(id: row + t.id, header: nil, task: t) } : [])
         }
-        return zip(XrayScrollAnchor.unique(lines.map(\.id)), lines).map { XrayTaskLine(id: $0, header: $1.header, task: $1.task) }
+        return zip(XrayScrollAnchor.unique(lines.map(\.id)), lines).map { XrayTaskLine(id: $0, header: $1.header, task: $1.task, fold: $1.fold) }
     }
 
     /// #1972: each shown prompt under a stable id: its dch anchor (from the same read), else its block id.
@@ -1022,7 +1070,7 @@ final class XrayPanelModel: ObservableObject {
     /// #2227: no header over a lone group that holds the whole tab (Self.headed).
     var memoryLines: [(id: String, header: String?, item: XrayMemory.Item?)] {
         let groups = shownMemory
-        let headed = Self.headed(groups.map(\.items.count), tabCount: count(.memory))
+        let headed = Self.headed((memory?.groups ?? []).map(\.items.count).filter { $0 > 0 }, tabCount: count(.memory))   // #2230: unfiltered
         let lines = groups.flatMap { g in
             (headed ? [(id: "h:" + g.title, header: Optional("\(g.title) \(g.items.count)"), item: XrayMemory.Item?.none)] : [])
                 + g.items.map { (id: "m:" + $0.id, header: String?.none, item: Optional($0)) }
@@ -1090,9 +1138,15 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// #2227 (operator): while a filter is typed, the quiet "<shown> of <total>" line under a list; none otherwise.
-    /// #2231: the top pane's filter (Tasks and Memory, the two lists with a note, draw there; never the bottomFilter).
-    func filterNote(shown: Int, total: Int) -> [String] {
-        filter.trimmingCharacters(in: .whitespaces).isEmpty ? [] : ["\(shown) of \(total)"]
+    /// #2231: the filter of the pane that draws the list (`pane`: Tasks and Memory the top's; #2230 Questions the bottom's).
+    func filterNote(shown: Int, total: Int, pane: XrayPane = .top) -> [String] {
+        let filter = self[filter: pane]
+        return filter.trimmingCharacters(in: .whitespaces).isEmpty ? [] : ["\(shown) of \(total)"]
+    }
+    /// #2230: the Questions list's: the question lines drawn (`lines`: questionLines) of every question listed, through
+    /// the bottom pane's filter.
+    func questionFilterNote(_ lines: [XrayTaskLine]) -> [String] {
+        filterNote(shown: lines.count(where: { $0.task != nil }), total: questions?.tasks.count ?? 0, pane: XrayPane(.questions))
     }
     /// The Tasks list's: the task lines drawn (`lines`: taskLines, read once by the view) of every task listed.
     func taskFilterNote(_ lines: [XrayTaskLine]) -> [String] {
@@ -1156,7 +1210,10 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// Esc: clears the filter, then closes. #2156: the pane's own filter (an Esc in the bottom pane leaves the top's).
+    /// #2156 (QA #1486 n1): an Esc in the bottom pane while the answer editor is open cancels the answer first (the
+    /// editor has no Esc of its own), never closing the drawer under it.
     func escape(_ pane: XrayPane = .top) {
+        if pane == .bottom, answerQuestion != nil { cancelAnswer(); return }
         if self[filter: pane].isEmpty { close() } else { self[filter: pane] = "" }
     }
 
@@ -3071,11 +3128,15 @@ struct XrayPanelView: View {
         case .refs: refsTab
         case .prompts: promptsTab
         case .schedules: schedulesTab
-        case .questions:
-            taskList(panel.questionLines, cols: panel.questionCols, filterLabel: "Filter questions", title: nil, footer: panel.questionsFooter,
-                     questions: true)
+        case .questions: questionsTab
         case .tasks: tasksTab
         }
+    }
+
+    var questionsTab: some View {   // #2230: the shown count from the lines drawn, as tasksTab
+        let lines = panel.questionLines
+        return taskList(lines, cols: panel.questionCols, filterLabel: "Filter questions", title: nil,
+                        footer: panel.questionFilterNote(lines) + panel.questionsFooter, questions: true)
     }
 
     var tasksTab: some View {   // #1945, #1948: memoised on the model; one filter pass
@@ -3100,7 +3161,22 @@ struct XrayPanelView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines) { l in
                         Group {
-                            if let h = l.header {
+                            if let h = l.header, let open = l.fold {   // #2232: a disclosure (Answered)
+                                Button { panel.toggleAnswered() } label: {
+                                    HStack(spacing: sz(4)) {
+                                        Image(systemName: open ? "chevron.down" : "chevron.right").font(Neon.font(XrayText.small))
+                                            .foregroundStyle(XrayInk.textSecondary).accessibilityHidden(true)
+                                        faint(h)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.top, sz(6))
+                                .accessibilityAddTraits(.isHeader)
+                                .accessibilityLabel(h)
+                                .accessibilityValue(open ? "expanded" : "collapsed")
+                                .accessibilityHint(open ? "Hides the answered questions" : "Shows the answered questions")
+                            } else if let h = l.header {
                                 faint(h).padding(.top, sz(6)).accessibilityAddTraits(.isHeader)
                             } else if let t = l.task {
                                 XrayTaskRowView(row: XrayTaskRow(t, now: panel.now()), cols: cols,
