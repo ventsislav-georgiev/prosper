@@ -1,0 +1,54 @@
+{
+ "entry": "2212",
+ "filter": "DchListParseTests/testMetaWire",
+ "mutants": [
+  {
+   "name": "2212-open-key-always",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "        if !open.isEmpty || knownEmpty { prs[\"open\"] = open }\n",
+   "new": "        prs[\"open\"] = open\n",
+   "expect": "killed",
+   "note": "#2212: `if !open.isEmpty || knownEmpty { prs[\"open\"] = open }` -> `prs[\"open\"] = open`; the row that must fail is testMetaWireAllowlistEmptiedListIsNotNone, \"merged known: count, no open []\" (the QA v960 case sends open [] again); also testMetaWireAbsentWhenNothingSurvives"
+  },
+  {
+   "name": "2212-open-key-drops-knownEmpty",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "        if !open.isEmpty || knownEmpty { prs[\"open\"] = open }\n",
+   "new": "        if !open.isEmpty { prs[\"open\"] = open }\n",
+   "expect": "killed",
+   "note": "#2212: same line -> `if !open.isEmpty { prs[\"open\"] = open }`; the row that must fail is testMetaWireKnownEmptyIsOpenEmptyOthersStayUnknown \"known empty: open []\" and the new row's \"truly empty: open [] stays\" (known none loses its open [])"
+  },
+  {
+   "name": "2212-no-dropped-count",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "        if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2212: delete `if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }`; the row that must fail is testMetaWireAllowlistEmptiedListIsNotNone first assert (wire is {\"merged\":4}: count lost, phone reads 0)"
+  },
+  {
+   "name": "2212-count-is-wire-list",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "        if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }\n",
+   "new": "        if open.count < meta.openPRs.count { prs[\"open_total\"] = open.count }\n",
+   "expect": "killed",
+   "note": "#2212: that line's `= meta.openPRs.count` -> `= open.count`; the row that must fail is testMetaWireAllowlistEmptiedListIsNotNone (open_total 0 instead of 1/2)"
+  },
+  {
+   "name": "2212-dropped-count-beats-dch",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "        if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }\n        if let v = meta.openTotal { prs[\"open_total\"] = v }\n",
+   "new": "        if let v = meta.openTotal { prs[\"open_total\"] = v }\n        if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }\n",
+   "expect": "killed",
+   "note": "#2212: swap the two open_total lines (dch's openTotal written first, the list count after); the row that must fail is testMetaWireAllowlistEmptiedListIsNotNone \"dch's open_total wins over the list\" (1 instead of 5) and \"mixed with dch's total\" (2 instead of 9)"
+  },
+  {
+   "name": "2212-guard-after-filter",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard !meta.openPRs.isEmpty || knownEmpty ||",
+   "new": "guard !open.isEmpty || knownEmpty ||",
+   "expect": "killed",
+   "note": "#2212: `guard !meta.openPRs.isEmpty || knownEmpty ||` -> `guard !open.isEmpty || knownEmpty ||`; the row that must fail is testMetaWireAllowlistEmptiedListIsNotNone \"nothing else known: still the count\" (wire {}), testMetaWireAbsentWhenNothingSurvives first assert"
+  }
+ ]
+}
