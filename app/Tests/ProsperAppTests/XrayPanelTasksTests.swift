@@ -145,8 +145,65 @@ final class XrayPanelTasksTests: XCTestCase {
         XCTAssertTrue(p.listTitle == nil)
         let command = panel((0, Self.ndjson([#"{"schema":1,"source":"command","title":"Example Org ledger","partial":false}"#,
                                              Self.rows[1], Self.done])))
-        XCTAssertEqual(command.listTitle, "Tasks \u{00B7} Example Org ledger")
+        XCTAssertEqual(command.listTitle, XrayListTitle("Example Org ledger"), "#2227: no \"Tasks \u{00B7}\"")
         XCTAssertEqual(XrayTaskRow.age(Self.now.addingTimeInterval(600), now: Self.now)?.short, "1m", "a future date reads as now")
+    }
+
+    // MARK: #2227 headers that say nothing twice
+
+    /// #2227 (operator: "repeating word Tasks here ... more like ledger: prosper"). Red at TIP: listTitle was the string
+    /// "Tasks \u{00B7} dch ledger" (no XrayListTitle).
+    func testListTitleSplitsALedgerIntoItsLabelAndName() {
+        XCTAssertEqual(XrayListTitle("dch ledger").map { [$0.label ?? "-", $0.name] }, ["Ledger", "dch"])
+        XCTAssertEqual(XrayListTitle("prosper ledger").map { [$0.label ?? "-", $0.name] }, ["Ledger", "prosper"])
+        XCTAssertEqual(XrayListTitle("Example Org Ledger").map { [$0.label ?? "-", $0.name] }, ["Ledger", "Example Org"], "any case")
+        XCTAssertEqual(XrayListTitle("Sprint board").map { [$0.label ?? "-", $0.name] }, ["-", "Sprint board"], "as-is")
+        XCTAssertEqual(XrayListTitle("ledger").map { [$0.label ?? "-", $0.name] }, ["-", "ledger"], "no name: as-is")
+        XCTAssertEqual(XrayListTitle("my ledgers").map { [$0.label ?? "-", $0.name] }, ["-", "my ledgers"], "a word, not a suffix")
+        XCTAssertTrue(XrayListTitle("") == nil, "an empty title draws nothing")
+        XCTAssertTrue(XrayListTitle("   ") == nil, "a blank one neither")
+        let p = panel((0, Self.ndjson([#"{"schema":1,"source":"command","title":"dch ledger","partial":false}"#, Self.rows[1], Self.done])))
+        XCTAssertEqual(p.listTitle?.label, "Ledger")
+        XCTAssertEqual(p.listTitle?.name, "dch")
+        let empty = panel((0, Self.ndjson([#"{"schema":1,"source":"command","title":"","partial":false}"#, Self.rows[1], Self.done])))
+        XCTAssertTrue(empty.listTitle == nil, "an empty command title: no title line")
+        XCTAssertTrue(panel().listTitle == nil, "not a command list")
+    }
+
+    /// #2227: VoiceOver reads the title as one element, "Ledger, prosper"; any other title as itself.
+    func testListTitleIsSpokenAsOneElement() {
+        XCTAssertEqual(XrayListTitle("prosper ledger")?.spoken, "Ledger, prosper")
+        XCTAssertEqual(XrayListTitle("Sprint board")?.spoken, "Sprint board")
+    }
+
+    /// #2227 (operator: "repetition ... just removed as it is in the tab"). One group whose count is the tab's: no header.
+    /// Red at TIP: lines drew "Pending 2" over the "Tasks 2" tab.
+    func testALoneGroupHoldingTheTabsCountHasNoHeader() {
+        let p = panel((0, Self.ndjson([Self.header, Self.rows[1], Self.rows[2], Self.done])))
+        XCTAssertEqual(p.title(.tasks), "Tasks 2")
+        XCTAssertEqual(p.shownGroups.map(\.title), ["Pending"])
+        XCTAssertEqual(p.taskLines.map(\.id), ["t:12", "t:13"], "no header line")
+        let several = panel()
+        XCTAssertEqual(several.taskLines.compactMap(\.header), ["In progress 1", "Pending 2", "Done 1"], "several groups keep their counts")
+        let doneOnly = panel((0, Self.ndjson([Self.header, Self.rows[3], Self.done])))
+        XCTAssertEqual(doneOnly.taskLines.compactMap(\.header), ["Done 1"], "a lone Done group is not the tab's open count")
+        XCTAssertTrue(XrayPanelModel.headed([2, 1], tabCount: 2), "two groups")
+        XCTAssertFalse(XrayPanelModel.headed([3], tabCount: 3), "one group, the tab's count")
+        XCTAssertTrue(XrayPanelModel.headed([1], tabCount: 3), "one group, another count")
+        XCTAssertTrue(XrayPanelModel.headed([3], tabCount: nil), "no tab count: kept")
+    }
+
+    /// #2227: while a filter is typed, the footer says "<shown> of <total>" (every listed task); none without one.
+    /// Red at TIP: no taskFilterNote.
+    func testFilterFooterSaysShownOfTotal() {
+        let p = panel()
+        XCTAssertEqual(p.taskFilterNote(p.taskLines), [], "no filter, no line")
+        p.filter = "ship"
+        XCTAssertEqual(p.taskFilterNote(p.taskLines), ["1 of 4"])
+        p.filter = "   "
+        XCTAssertEqual(p.taskFilterNote(p.taskLines), [], "a blank filter is none")
+        p.filter = "nothing like it"
+        XCTAssertEqual(p.taskFilterNote(p.taskLines), ["0 of 4"])
     }
 
     // MARK: filter

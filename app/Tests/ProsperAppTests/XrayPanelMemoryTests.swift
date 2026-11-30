@@ -50,6 +50,27 @@ final class XrayPanelMemoryTests: XCTestCase {
         XCTAssertEqual(none.shownMemory.map(\.title), ["Memories"], "empty groups omitted")
     }
 
+    /// #2227 (operator: "Memories 180" under the "Memory 180" tab). Red at TIP: memoryLines drew "Memories 1" over "Memory 1".
+    func testALoneGroupHoldingTheTabsCountHasNoHeader() {
+        let one = panel(memory: XrayPanelTasksTests.ndjson([Self.header, Self.rows[2], Self.done]))
+        XCTAssertEqual(one.title(.memory), "Memory 1")
+        XCTAssertEqual(one.memoryLines.map(\.id), ["m:m3"], "no header line")
+        XCTAssertEqual(panel().memoryLines.compactMap(\.header), ["This session 2", "Memories 1", "Instructions 2"],
+                       "several groups keep their counts")
+    }
+
+    /// #2227: "<shown> of <total>" while a filter is typed; with a filter that leaves one group, that group's header
+    /// stays (its count is not the tab's). Red at TIP: no memoryFilterNote.
+    func testFilterFooterSaysShownOfTotal() {
+        let p = panel()
+        XCTAssertEqual(p.memoryFilterNote(p.memoryLines), [])
+        p.filter = "instructions"
+        XCTAssertEqual(p.memoryFilterNote(p.memoryLines), ["2 of 5"])
+        XCTAssertEqual(p.memoryLines.compactMap(\.header), ["Instructions 2"], "2 is not the tab's 5")
+        p.filter = "nothing like it"
+        XCTAssertEqual(p.memoryFilterNote(p.memoryLines), ["0 of 5"])
+    }
+
     func testRowTexts() {
         let r = rows(panel())
         XCTAssertEqual(r.map(\.title), ["Prefers short replies", "Uses the staging API", "Runs zsh", "AGENTS.md", "CLAUDE.md"])
