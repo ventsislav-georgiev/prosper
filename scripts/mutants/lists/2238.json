@@ -1,0 +1,30 @@
+{
+ "entry": "2238",
+ "filter": "AgentWindowD1Tests/testPaneCost(AnEarlierRigs|AnOldWindow)|AgentMiniNamesTests/testMiniTipShowsTheFullNameAfterTheDelayAndGoesOnHoverEnd",
+ "mutants": [
+  {
+   "name": "2238-counts-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    private func counts(_ root: NSView) -> Bool { !old.contains(root) || claimed.contains(root) }\n",
+   "new": "    private func counts(_ root: NSView) -> Bool { true }\n",
+   "expect": "killed",
+   "note": "Every tree counts: AgentWindowD1Tests/testPaneCostAnEarlierRigsTreeNeverReportsIntoALaterRigWhateverTheOrder (a) 'w 300' and (b) 'w 50'/'w 60' reach the later rig's box."
+  },
+  {
+   "name": "2238-no-window-snapshot",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        for w in NSApplication.shared.windows { if let v = w.contentView { o.add(v) } }\n",
+   "new": "\n",
+   "expect": "killed",
+   "note": "renew no longer marks app windows old: (b) the quiet window built with no probe set never reported, so 'w 50' reaches the box in AgentWindowD1Tests/testPaneCostAnEarlierRigsTreeNeverReportsIntoALaterRigWhateverTheOrder."
+  },
+  {
+   "name": "2238-claim-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    func claim(_ view: NSView) { claimed.add(view.window?.contentView ?? view) }\n",
+   "new": "    func claim(_ view: NSView) {}\n",
+   "expect": "killed",
+   "note": "A claim does nothing: AgentMiniNamesTests/testMiniTipShowsTheFullNameAfterTheDelayAndGoesOnHoverEnd sets the probe over its own built window and never hears miniTip (XCTUnwrap fails)."
+  }
+ ]
+}
