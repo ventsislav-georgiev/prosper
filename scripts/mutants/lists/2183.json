@@ -29,10 +29,10 @@
   {
    "name": "2183-tasks-final-ignores-partial",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
-   "old": "var final: Bool { !partial && ",
-   "new": "var final: Bool { true && ",
+   "old": "var final: Bool { !partial }",
+   "new": "var final: Bool { true }",
    "expect": "killed",
-   "note": "#2183: the row that must fail is testPartialBlockWithRowsIsUpdatingWithNoCount (title \"Tasks 2\"), testFastFirstPaintThenFullReset"
+   "note": "#2183: the row that must fail is testPartialBlockWithRowsIsUpdatingWithNoCount (title \"Tasks 2\"), testFastFirstPaintThenFullReset (re-anchored past QA n1)"
   },
   {
    "name": "2183-missing-key-reads-partial",
@@ -72,7 +72,7 @@
    "old": "loading(tab) || updating(tab) ? tab.rawValue",
    "new": "loading(tab) ? tab.rawValue",
    "expect": "killed",
-   "note": "#2183: the row that must fail is XrayHonestLoadingTests.testPartialBlockWithRowsIsUpdatingWithNoCount (title \"Tasks 2\"), testKeptRowsUpdateUntilTheFirstFinalAnswer, testCommandSourcedCutRunStaysUpdating"
+   "note": "#2183: the row that must fail is XrayHonestLoadingTests.testPartialBlockWithRowsIsUpdatingWithNoCount (title \"Tasks 2\"), testKeptRowsUpdateUntilTheFirstFinalAnswer"
   },
   {
    "name": "2183-snapshot-complete-ignored",
@@ -89,14 +89,6 @@
    "new": ")",
    "expect": "killed",
    "note": "#2183: the row that must fail is testFastFirstPaintThenFullReset (Prompts stays Updating after the full reset)"
-  },
-  {
-   "name": "2183-command-dropped-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
-   "old": "!partial && !(source == \"command\" && droppedCount > 0)",
-   "new": "!partial",
-   "expect": "killed",
-   "note": "#2183: the row that must fail is testCommandSourcedCutRunStaysUpdating"
   },
   {
    "name": "2183-unconditional-prompts-mark",
@@ -129,6 +121,14 @@
    "new": "final: true)",
    "expect": "killed",
    "note": "#2183: the row that must fail is testPartialSchedulesBlock"
+  },
+  {
+   "name": "2183-command-dropped-not-final",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "var final: Bool { !partial }",
+   "new": "var final: Bool { !partial && !(source == \"command\" && droppedCount > 0) }",
+   "expect": "killed",
+   "note": "#2183 QA n1: the row that must fail is XrayHonestLoadingTests/testCommandSourcedListWithDroppedLinesIsFinal (a stray skipped line kept Questions Updating)"
   }
  ]
 }
