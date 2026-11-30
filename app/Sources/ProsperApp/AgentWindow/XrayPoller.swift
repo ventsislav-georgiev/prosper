@@ -136,6 +136,7 @@ extension XrayPanelModel {
             put(\.questions, p.tasks)
             let since: Date? = p.stale ? p.age.map { now().addingTimeInterval(-TimeInterval($0)) } ?? Date.distantPast : nil
             put(\.questionsStaleSince, since)
+            questionsGoodAt = since ?? now()   // #2215: the shown answer's time, for a failure past the retries
             mark(.questions, false, final: p.final)
             // #2199: a whole read of a live local session is a count the sidebar row keeps; a partial one, a failure, a
             // cached (stale, #2210) one, or a remote or History target is none
@@ -148,6 +149,8 @@ extension XrayPanelModel {
         case .failed:
             questionsFails = min(questionsFails + 1, Self.questionsBackoff.count + 1)
             if questionsFails > Self.questionsBackoff.count, !has(.questions), !heard.contains(.questions) { mark(.questions, true) }
+            // #2215 (QA n1): past the 2/5/15 s retries, the answer still shown (rows or "No questions") says its age
+            if questionsFails > Self.questionsBackoff.count, let t = questionsGoodAt { put(\.questionsStaleSince, t) }
         }
     }
 

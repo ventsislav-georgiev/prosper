@@ -182,6 +182,90 @@ final class XrayQuestionsRetryTests: XCTestCase {
         XCTAssertEqual(p.questionsFooter, [])
     }
 
+    /// #2215 (QA n1): after an answer, failures keep the rows with no line through the 2/5/15 s retries; the fourth
+    /// failure (past them) says "Updated <age> ago" from the last good answer's time; the next answer clears it, and
+    /// later failures count from that newer answer (52 s: "1m", not the first answer's 134 s "2m"). Red at base: no
+    /// failure ever set questionsStaleSince (XrayPoller.swift:149, only the 2210 unavailable check), footer [].
+    func testFailurePastTheRetriesSaysTheAnswersAge() async {
+        let r = Runner((0, Q.out))
+        await opened(r) { p, clock in
+            XCTAssertEqual(p.questionsFooter, [])
+            r.questions = (1, Data())
+            let a = await ticks(p, clock, r, 1, 37)
+            XCTAssertEqual(a, [30, 32, 37], "three failures: the retries")
+            XCTAssertEqual(p.questionsFooter, [], "no line during the 2/5/15 s retries")
+            let b = await ticks(p, clock, r, 38, 52)
+            XCTAssertEqual(b, [52], "the fourth failure, past the retries")
+            XCTAssertEqual(p.questionsFooter, ["Updated 1m ago"], "the rows say how old they are")
+            XCTAssertEqual(p.title(.questions), "Questions 2", "the rows stay")
+            r.questions = (0, Q.out)
+            let c = await ticks(p, clock, r, 53, 82)
+            XCTAssertEqual(c, [82])
+            XCTAssertEqual(p.questionsFooter, [], "the next answer clears it")
+            r.questions = (3, Data())   // exit 3: stdout write
+            let d = await ticks(p, clock, r, 83, 133)
+            XCTAssertEqual(d, [112, 114, 119])
+            XCTAssertEqual(p.questionsFooter, [], "retries again: no line")
+            _ = await ticks(p, clock, r, 134, 134)
+            XCTAssertEqual(p.questionsFooter, ["Updated 1m ago"], "from the newer answer (82 s), not the open's")
+        }
+    }
+
+    /// #2215: a kept "No questions" (an empty list) past the retries says its age under the line too (a false none
+    /// says so). Red at base: emptyLines gave the "No questions" line alone (XrayPanel.swift:1053).
+    func testEmptyListPastTheRetriesSaysItsAge() async {
+        let r = Runner((0, Self.empty))
+        await opened(r) { p, clock in
+            r.questions = (-1, Data())   // a timeout
+            _ = await ticks(p, clock, r, 1, 37)
+            XCTAssertEqual(p.emptyLines(.questions), ["No questions in this session."], "retries: no line")
+            _ = await ticks(p, clock, r, 38, 200)
+            XCTAssertEqual(p.emptyLines(.questions), ["No questions in this session.", "Updated 3m ago"])
+        }
+    }
+
+    /// #2215 (QA INFO 1): "stale":true with an age of the wrong type is still stale ("Updated earlier"). Red at base:
+    /// one Decodable for both keys (XrayPanel.swift:636) threw on the string, so stale read false and the footer was [].
+    func testStaleWithABadAgeIsStillStale() {
+        let h = #"{"schema":1,"session":"api","source":"command","title":"example questions","partial":false,"cached":true,"age":"300","stale":true}"#
+        XCTAssertTrue(XrayPanelModel.staleHeader(XrayPanelTasksTests.ndjson([h, Q.done])) == (true, nil))
+        let p = panel()
+        p.takeQuestions((0, XrayPanelTasksTests.ndjson([h] + Q.rows + [Q.done])))
+        XCTAssertEqual(p.questionsFooter, ["Updated earlier"])
+        let s = #"{"schema":1,"source":"command","partial":false,"age":300,"stale":"true"}"#
+        XCTAssertTrue(XrayPanelModel.staleHeader(XrayPanelTasksTests.ndjson([s, Q.done])) == (false, nil), "only a boolean true is stale")
+    }
+
+    /// #2215: dch 1.231.0's exact headers (dch.c xr_qs_print, xray.c xr_tasks_print): a stale kept answer carries the
+    /// failed run's warn, and a kept empty list's source is "none"; both are answers, never failures. A fresh kept one
+    /// ("cached", "age", no stale) is a plain answer. Red at base: the stale empty one read as .failed
+    /// (XrayPanel.swift:618: empty, source none, warn), so it stayed Reading… and was retried at 2 s.
+    func testDchStaleShapesAreAnswers() {
+        let rows = #"{"schema":1,"session":"api","session_id":"s-1","source":"command","title":"example questions","partial":false,"cached":true,"age":200,"stale":true,"warn":"questions_command: exit 1"}"#
+        let none = #"{"schema":1,"session":"api","session_id":"s-1","source":"none","title":null,"partial":false,"cached":true,"age":200,"stale":true,"warn":"questions_command: stopped early after 5 s"}"#
+        let fresh = #"{"schema":1,"session":"api","session_id":"s-1","source":"command","title":"example questions","partial":false,"cached":true,"age":3}"#
+        let empty = #"{"done":true,"count":0,"dropped":0}"#
+        let was = XrayPanelModel.noteCounts
+        defer { XrayPanelModel.noteCounts = was }
+        XrayPanelModel.noteCounts = { _, _ in }   // the fresh one's sidebar count goes nowhere
+        let withRows = XrayPanelTasksTests.ndjson([rows] + Q.rows + [Q.done]), noRows = XrayPanelTasksTests.ndjson([none, empty])
+        XCTAssertEqual(XrayPanelModel.parse(.questions, (0, withRows)).outcome, .answer)
+        XCTAssertEqual(XrayPanelModel.parse(.questions, (0, noRows)).outcome, .answer, "a stale kept empty list")
+        XCTAssertEqual(XrayPanelModel.parse(.questions, (0, XrayPanelTasksTests.ndjson([fresh] + Q.rows + [Q.done]))).outcome, .answer)
+        let p = panel()
+        p.takeQuestions((0, withRows))
+        XCTAssertEqual(p.title(.questions), "Questions 2")
+        XCTAssertEqual(p.questionsFooter, ["Updated 3m ago"])
+        p.takeQuestions((0, noRows))
+        XCTAssertFalse(p.has(.questions))
+        XCTAssertEqual(p.questionsFails, 0, "an answer, not a failure")
+        XCTAssertEqual(p.emptyLines(.questions), ["No questions in this session.", "Updated 3m ago"])
+        for _ in 0...3 { p.takeQuestions((1, Data())) }   // past the retries: still the kept answer's own age
+        XCTAssertEqual(p.emptyLines(.questions), ["No questions in this session.", "Updated 3m ago"])
+        p.takeQuestions((0, XrayPanelTasksTests.ndjson([fresh] + Q.rows + [Q.done])))
+        XCTAssertEqual(p.questionsFooter, [], "fresh kept: no line")
+    }
+
     /// The outcomes, from parse: exit 2 and another schema are refusals; other exits, a timeout, over the cap, no
     /// header and dch's "source":"none" with a warn are failures; rows, an empty list and "none" with no warn answer.
     func testOutcomes() {
