@@ -1,0 +1,62 @@
+{
+ "entry": "2205",
+ "filter": "XrayDrawerLoaderTests|XrayHonestLoadingTests/testBottomSessionListsReadBeforeTheFirstListing",
+ "mutants": [
+  {
+   "name": "2205-session-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayLoadingPane()   // #2205: the loader centred in the pane",
+   "new": "XrayLoadingLine(text: XrayPanelModel.reading)",
+   "expect": "killed",
+   "note": "#2205: XrayBottomSession draws XrayLoadingLine again; the row that must fail is XrayDrawerLoaderTests/testBottomSessionListsDrawOneCentredLoaderUntilTheFirstListing (0 loaders, want 1); also testBottomSessionLoaderLeavesTheTreeAtTheListing"
+  },
+  {
+   "name": "2205-only-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "{ XrayLoadingPane() }   // #2182, #2183; #2205",
+   "new": "{ XrayLoadingLine(text: XrayPanelModel.reading) }   // #2182, #2183; #2205",
+   "expect": "killed",
+   "note": "#2205: XrayPanelView(only:) reading branch draws XrayLoadingLine; the row that must fail is XrayDrawerLoaderTests/testBottomQuestionsDrawOneLoaderUntilTheAnswer (0 loaders)"
+  },
+  {
+   "name": "2205-content-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayLoadingPane()   // #2183; #2205: the loader centred in the pane",
+   "new": "XrayLoadingLine(text: XrayPanelModel.reading)",
+   "expect": "killed",
+   "note": "#2205: top drawer content !loaded draws XrayLoadingLine; the row that must fail is XrayDrawerLoaderTests/testTopDrawerDrawsOneLoaderWhileTheShownTabReads (first count 0)"
+  },
+  {
+   "name": "2205-empty-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if on && lines == [XrayPanelModel.reading] {",
+   "new": "if false && lines == [XrayPanelModel.reading] {",
+   "expect": "killed",
+   "note": "#2205: empty(t,on:) never takes the loader branch (`if false && ...`); the row that must fail is XrayDrawerLoaderTests/testTopDrawerDrawsOneLoaderWhileTheShownTabReads (\"loaded, Tasks reading: one loader\" gets 0)"
+  },
+  {
+   "name": "2205-ref-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "if context == nil && panel.refNote == nil {",
+   "new": "if false && context == nil && panel.refNote == nil {",
+   "expect": "killed",
+   "note": "#2205: ref card never takes the loader branch; the row that must fail is XrayDrawerLoaderTests/testRefCardBodyDrawsOneLoaderUntilItsContext (0 loaders; also no \"Reading…\" read since tabBody's line went)"
+  },
+  {
+   "name": "2205-pane-no-a11y",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        .accessibilityLabel(text)\n        .frame(maxWidth: .infinity, maxHeight: .infinity)\n",
+   "new": "        .accessibilityLabel(\"\")\n        .frame(maxWidth: .infinity, maxHeight: .infinity)\n",
+   "expect": "killed",
+   "note": "#2205: XrayLoadingPane's accessibilityLabel(\"\"); the row that must fail is XrayDrawerLoaderTests/testBottomSessionListsDrawOneCentredLoaderUntilTheFirstListing (readsReading false; children are .ignore) and XrayHonestLoadingTests/testBottomSessionListsReadBeforeTheFirstListing"
+  },
+  {
+   "name": "2205-pane-topleading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        .accessibilityLabel(text)\n        .frame(maxWidth: .infinity, maxHeight: .infinity)\n",
+   "new": "        .accessibilityLabel(text)\n        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)\n",
+   "expect": "killed",
+   "note": "#2205: XrayLoadingPane frame alignment .topLeading; the row that must fail is XrayDrawerLoaderTests/testBottomSessionListsDrawOneCentredLoaderUntilTheFirstListing (assertCentred x off by ~200 pt)"
+  }
+ ]
+}

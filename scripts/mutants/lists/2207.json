@@ -1,0 +1,22 @@
+{
+ "entry": "2207",
+ "filter": "XrayBottomFooterTests|XrayBottomPaneTests",
+ "mutants": [
+  {
+   "name": "2207-footer-hidden",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let footer, lines != nil {",
+   "new": "if let footer, lines == nil {",
+   "expect": "killed",
+   "note": "#2207: `if let footer, lines == nil` (footer never drawn with rows); the row that must fail is XrayBottomFooterTests/testMergedCountIsAFooterPinnedToThePaneBottom (count read 0 times)"
+  },
+  {
+   "name": "2207-footer-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)",
+   "new": "footer: AgentSidebar.Count.merged.words(merged))",
+   "expect": "killed",
+   "note": "#2207: PRs footer with merged 0 (\"0 merged pull requests\"); the row that must fail is XrayBottomFooterTests/testNoFooterWithNoMergedPR"
+  }
+ ]
+}
