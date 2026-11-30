@@ -290,8 +290,8 @@ struct AgentPoolUsageStatsSection: View {
                     Picker("Range", selection: Binding(get: { model.span }, set: { model.select($0) })) {
                         ForEach(AgentPoolUsageStatsModel.Span.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    // #2219: the Picker's title is the one name VoiceOver reads (a second accessibilityLabel read it twice).
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .accessibilityLabel("Range")
                     Button(model.loading ? "Reading\u{2026}" : "Refresh") { model.reload() }
                         .buttonStyle(.neon).fixedSize().disabled(model.loading)
                 }
@@ -327,8 +327,8 @@ struct AgentPoolUsageStatsSection: View {
                         Picker("Group by", selection: $model.grouping) {
                             ForEach(AgentPoolUsageStatsModel.Grouping.allCases.filter { $0 != .harness || s.hasHarnessSplit }) { Text($0.rawValue).tag($0) }
                         }
+                        // #2219: the title is the one name (as Range above).
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
-                        .accessibilityLabel("Group by")
                     }
                     // An element with no role (AXUnknown, a plain shape's too) is served with its label but no AXValue; as an
                     // image it keeps both (testAnElementOnAChartKeepsItsValueProbe).

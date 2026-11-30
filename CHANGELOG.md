@@ -157,6 +157,8 @@ tag from the now-released section and put it on the new top draft.
   runs past the form's edge at the smallest UI size. (#2198)
 - Fixed the New session form's Group picker being read out twice ("Group, Group") by VoiceOver.
   (#2218)
+- VoiceOver now reads the New session "On" host picker, the Usage history "Range" and "Group by"
+  pickers and the kit pane's piece and tool switches by their name once instead of twice. (#2219)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
