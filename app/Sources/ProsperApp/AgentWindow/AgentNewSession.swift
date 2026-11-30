@@ -442,18 +442,28 @@ struct AgentRecentFoldersMenu: View {
 }
 
 /// #2198: the New session form's Agent row: Claude | Codex | Shell, always shown. The selected segment follows the
-/// Command field (AgentNewSession.agent); a pick sets the field (pickNewSessionAgent). Fixed size: a native segmented
-/// control ignores the UI scale, so an sz() frame would clip it below 1.0.
+/// Command field (AgentNewSession.agent); a pick sets the field (pickNewSessionAgent). A native segmented control
+/// ignores the UI scale, so an sz() frame would clip it below 1.0, and it does not shrink below its natural width: the
+/// regular size where that fits, else the small, else (the form at UI scale 0.7, where its text is about 8 pt) the mini
+/// control size: the segments' text stays as large as the form's, and the row never draws past the form.
+/// VoiceOver's one name for it is the Picker's title (an accessibilityLabel on top read "Agent, Agent").
 struct AgentNewSessionAgentPicker: View {
     let command: String
     let pick: @MainActor @Sendable (AgentNewSession.Agent) -> Void
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            picker.fixedSize()
+            picker.controlSize(.small).fixedSize()
+            picker.controlSize(.mini).fixedSize()
+        }
+    }
+
+    private var picker: some View {
         Picker(AgentNewSession.agentLabel, selection: Self.selection(command: command, pick: pick)) {
             ForEach(AgentNewSession.Agent.allCases, id: \.self) { a in Text(verbatim: a.rawValue).tag(Optional(a)) }
         }
-        .labelsHidden().pickerStyle(.segmented).fixedSize()
-        .accessibilityLabel(AgentNewSession.agentLabel)
+        .labelsHidden().pickerStyle(.segmented)
     }
 
     /// The segment `command` selects; a pick of a segment calls `pick` (none: nothing, the field stays as typed).

@@ -521,8 +521,9 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// #2198: VoiceOver reads the row as "Agent" and each segment by its name. Offscreen (AXTreeSupport: a never-shown
-    /// window, this process's AX flags put back). Red at base: no row; under a changed accessibilityLabel: no "Agent".
+    /// #2198: VoiceOver reads the row as "Agent", once, and each segment by its name. Offscreen (AXTreeSupport: a
+    /// never-shown window, this process's AX flags put back). Red at base: no row; under a changed Picker title: no
+    /// "Agent"; with an accessibilityLabel on top of the title (the first #2198 build): "Agent, Agent".
     @MainActor
     func testAgentWindowNewSessionFormAgentRowReadsAgent() {
         let words = ["Agent", "Claude", "Codex", "Shell"]
@@ -530,6 +531,8 @@ extension AgentWindowD1Tests {
             words.allSatisfy { w in t.contains { $0.reads(w) } }
         }
         for w in words { XCTAssertTrue(tree.contains { $0.reads(w) }, "\(w) is read: \(tree.map(\.names))") }
+        XCTAssertEqual(tree.filter { !$0.ignored }.flatMap(\.names).filter { $0.localizedCaseInsensitiveContains("Agent") }, ["Agent"],
+                       "the row's name is read once: \(tree.map(\.names))")
     }
 
     // MARK: The terminal under the form

@@ -153,6 +153,8 @@ tag from the now-released section and put it on the new top draft.
 - An extension's settings section that was loading while the extension reloaded now shows its page
   instead of "Couldn't load this section", and VoiceOver reads that failure message without the
   warning icon's name first. (#2217)
+- The New session form's Agent row (Claude | Codex | Shell) is named once by VoiceOver and no longer
+  runs past the form's edge at the smallest UI size. (#2198)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
