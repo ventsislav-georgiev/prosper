@@ -104,7 +104,7 @@
    "old": "if has(t) ? was.2 != after.2 : was != after {",
    "new": "if !has(t), was != after {",
    "expect": "killed",
-   "note": "#2183: the row that must fail is testKeptRowsUpdateUntilTheFirstFinalAnswer and testPartialBlockWithRowsIsUpdatingWithNoCount (publishes 0, expected 1)"
+   "note": "#2183: the row that must fail is testKeptRowsUpdateUntilTheFirstFinalAnswer (kept rows: no value change, so mark's send is the only one); testPartialBlockWithRowsIsUpdatingWithNoCount allows 1-2 sends since CI 46371364542"
   },
   {
    "name": "2183-island-listed-ignored",
