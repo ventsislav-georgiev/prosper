@@ -316,8 +316,10 @@ final class AgentPoolSocketTests: XCTestCase {
         wait(for: [first], timeout: 5)
         l.cancel()
         wait(for: [gone], timeout: 5)
+        // .cancelled runs on q after any handler already running or resumed before the cancel, so this count is final for those.
+        let before = calls.count
         Thread.sleep(forTimeInterval: 0.3)
-        XCTAssertEqual(calls.count, 1, "no accept after the cancel")
+        XCTAssertEqual(calls.count, before, "no accept after the cancel is applied")
     }
 }
 
