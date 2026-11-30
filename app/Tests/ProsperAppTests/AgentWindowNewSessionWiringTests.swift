@@ -535,6 +535,27 @@ extension AgentWindowD1Tests {
                        "the row's name is read once: \(tree.map(\.names))")
     }
 
+    /// #2218: the Group picker (a .menu Picker, shown with a group to pick) is read as "Group" once: its own name, apart from
+    /// the row's static "Group" text. Offscreen like the Agent row above. Red when the control carries its name twice (the
+    /// Picker title and an accessibilityLabel: "Group, Group", #2198's first build), or no "Group" control at all.
+    @MainActor
+    func testAgentWindowNewSessionFormGroupPickerReadsGroupOnce() throws {
+        try withNewSessionPrefs {
+            let st = store([]), spawns = SpawnCalls(), m = wiringModel(st, spawns)
+            defer { m.close() }
+            st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 196, 0])
+            st.sessionGroups = [SessionGroup(id: "w1", name: "Work", pattern: "zzz")]
+            m.openNewSessionNamed()
+            XCTAssertEqual(m.newSessionGroups.map(\.name), ["Work"], "the picker is shown")
+            let form = try XCTUnwrap(m.newSession)
+            let tree = AXTreeSupport.tree(AgentNewSessionView(model: m, form: form), CGSize(width: 560, height: 520)) { t in
+                t.contains { $0.reads("Work") || $0.reads("Group") && $0.role != "AXStaticText" }
+            }
+            let control = tree.filter { !$0.ignored && $0.role != "AXStaticText" }.flatMap(\.names).filter { $0.localizedCaseInsensitiveContains("Group") }
+            XCTAssertEqual(control, ["Group"], "the Group control is read once, apart from the row's text: \(tree.map { "\($0.role) \($0.names)" })")
+        }
+    }
+
     // MARK: The terminal under the form
 
     /// Item 6, w5: the form opened over a selected live session in Terminal mode detaches its terminal (the view leaves
