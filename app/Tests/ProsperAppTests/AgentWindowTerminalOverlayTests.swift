@@ -31,7 +31,12 @@ extension AgentWindowD1Tests {
             // Before the host is made: the probe modifier attaches its observer only while the probe is set.
             let b = Seen()
             box = b
-            AgentPaneArea.probe = { kind, _, r in b.d[kind] = r }
+            // #2235: only this rig's model's panes. A window left from an earlier rig (another model, alive until its
+            // pool drains) that lays out again under this probe brings a fresh observer born in this probe's generation,
+            // which AgentProbeOwner counts; its frame (1000x680's 698x633) then stood as a 720x460 rig's first read.
+            AgentPaneArea.probe = { [weak m] kind, pane, r in
+                if let m, m.layout.panes.contains(where: { $0.id == pane }) { b.d[kind] = r }
+            }
             let built = AgentWindowStyleTests.makeStandardWindow(m)
             host = built.contentViewController ?? NSViewController()
             built.contentViewController = nil   // the hosting controller moves into the forced-backing window
@@ -161,6 +166,32 @@ extension AgentWindowD1Tests {
             }
         }
     }
+
+    // MARK: The rig hears only its own model's panes (#2235)
+
+    /// #2235 (CI 46432075445: a 720x460 rig read 698x633, a 1000x680 window's terminal, then a fresh rig read its own
+    /// 418x413): a frame reported into the static probe from a pane outside the rig's model (what an earlier rig's window
+    /// laying out again sends) is dropped, and the rig keeps its own terminal, inside its window. Red at the parent: the
+    /// foreign frame stands, as the rig's own terminal does not move again to replace it.
+    @MainActor
+    func testOverlayRigDropsAFrameFromAPaneOutsideItsModel() throws {
+        try withModePref {
+            let (m, _, _) = try overlayModel()
+            defer { m.close() }
+            let size = CGSize(width: 720, height: 460)
+            let rig = OverlayRig(m, size: size, backing: 2)
+            defer { rig.close() }
+            rig.settle(self)
+            guard let own = rig.seen["terminal"] else { return XCTFail("the rig's own terminal reports a frame") }
+            XCTAssertLessThanOrEqual(own.maxX, size.width + 0.5, "inside the window: \(own)")
+            XCTAssertLessThanOrEqual(own.maxY, size.height + 0.5, "inside the window: \(own)")
+            AgentPaneArea.probe?("terminal", UUID(), CGRect(x: 0, y: 47, width: 698, height: 633))   // another model's pane
+            rig.settle(self)
+            assertSame(rig.seen["terminal"], own, "a pane outside the rig's model replaced its terminal")
+            XCTAssertFalse(rig.win.isVisible, "never on screen")
+        }
+    }
+
     // The header's height across the Transcript/Terminal toggle: testAgentWindowToggleMovesNeitherHeaderNorSidebar
     // (AgentWindowTerminalModeTests) already measures it; not repeated here.
 }
