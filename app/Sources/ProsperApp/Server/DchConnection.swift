@@ -2256,8 +2256,11 @@ struct DchListRow: Equatable, Sendable {
             if let n = Int(p[3]) { o["num"] = n }
             return o
         }
+        // #2209: dch sent a prs object with no open PR at all: known empty, goes out as open [] so the phone can tell
+        // "none" from "not reported". Judged on the list BEFORE the allowlist: a list the filter emptied stays unknown.
+        let knownEmpty = meta.hasPRs && meta.openPRs.isEmpty
         // Nothing left after filtering: no meta key at all, as with no meta.
-        guard !open.isEmpty || meta.merged != nil || meta.openTotal != nil else { return [:] }
+        guard !open.isEmpty || knownEmpty || meta.merged != nil || meta.openTotal != nil else { return [:] }
         prs["open"] = open
         if let v = meta.openTotal { prs["open_total"] = v }
         if let v = meta.merged { prs["merged"] = v }

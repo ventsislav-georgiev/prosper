@@ -335,7 +335,8 @@ final class DchListParseTests: XCTestCase {
         let r = row(#"[{"name":"a","meta_epoch":3,"meta":{"prs":{"open_total":60}}}]"#)
         XCTAssertEqual(wire(r), #"{"meta":{"prs":{"open":[],"open_total":60}},"meta_epoch":3}"#)
         XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open_total":0}}}]"#)), #"{"meta":{"prs":{"open":[],"open_total":0}}}"#)
-        XCTAssertTrue(row(#"[{"name":"a","meta":{"prs":{"open_total":"x"}}}]"#).metaWire.isEmpty)
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open_total":"x"}}}]"#)), #"{"meta":{"prs":{"open":[]}}}"#,
+                       "#2209: a prs object with a bad open_total is a known-empty list: open [], no open_total")
     }
 
     func testMetaWireAbsentWithoutMeta() {
@@ -344,7 +345,7 @@ final class DchListParseTests: XCTestCase {
         XCTAssertEqual(r.metaEpoch, 5)
         XCTAssertTrue(r.metaWire.isEmpty)
         r.metaEpoch = 0
-        r.meta = DchSessionMeta()
+        r.meta = DchSessionMeta(hasPRs: false)
         XCTAssertTrue(r.metaWire.isEmpty, "an empty meta sends no keys")
     }
 
@@ -361,6 +362,26 @@ final class DchListParseTests: XCTestCase {
                       "#772: a meta with only tasks sends no meta and no meta_epoch")
         XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"tasks":{},"prs":{"open":[{"url":"https://github.com/o/r/pull/1"}]}}}]"#)),
                        #"{"meta":{"prs":{"open":[{"num":1,"repo":"o\/r","title":"","url":"https:\/\/github.com\/o\/r\/pull\/1"}]}}}"#)
+    }
+
+    /// #2209: a known-empty PR list (a prs object, no open PR) goes out as open [] (merged/open_total as known); a meta
+    /// without a prs object, or whose open PRs the allowlist ALL dropped, sends no meta key (unknown, never "none").
+    func testMetaWireKnownEmptyIsOpenEmptyOthersStayUnknown() {
+        let empty = row(#"[{"name":"a","meta_epoch":4,"meta":{"prs":{"open":[]}}}]"#)
+        XCTAssertEqual(wire(empty), #"{"meta":{"prs":{"open":[]}},"meta_epoch":4}"#, "known empty: open []")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{}}}]"#)), #"{"meta":{"prs":{"open":[]}}}"#, "prs {} is a prs object")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open":[],"merged":3,"open_total":0}}}]"#)),
+                       #"{"meta":{"prs":{"merged":3,"open":[],"open_total":0}}}"#, "merged/open_total as known")
+        XCTAssertTrue(row(#"[{"name":"a","meta_epoch":4,"meta":{"tasks":{"total":2}}}]"#).metaWire["meta"] == nil,
+                      "no prs object: unknown, no key")
+        XCTAssertTrue(row(#"[{"name":"a","meta":{"prs":"x"}}]"#).metaWire["meta"] == nil, "prs not an object: unknown")
+        let filtered = row(#"[{"name":"a","meta_epoch":4,"meta":{"prs":{"open":[{"url":"javascript:alert(1)","num":1}]}}}]"#)
+        XCTAssertEqual(filtered.meta?.openPRs.count, 1)
+        XCTAssertTrue(filtered.metaWire["meta"] == nil && filtered.metaWire["meta_epoch"] == nil,
+                      "every open PR dropped by the allowlist: unknown, never none")
+        XCTAssertEqual(wire(row(#"[{"name":"a","meta":{"prs":{"open":[{"url":"javascript:alert(1)"},{"url":"https://github.com/o/r/pull/7","title":"ok"}]}}}]"#)),
+                       #"{"meta":{"prs":{"open":[{"num":7,"repo":"o\/r","title":"ok","url":"https:\/\/github.com\/o\/r\/pull\/7"}]}}}"#,
+                       "mixed: only the allowlisted one")
     }
 
     func testMetaWireDropsNonAllowlistedPRs() {
