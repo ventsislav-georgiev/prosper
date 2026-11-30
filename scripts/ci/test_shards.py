@@ -28,7 +28,7 @@ import re
 import sys
 
 TEST_LINE = re.compile(r"^(\w+)\.(\w+)/\S")
-NESTED_LINE = re.compile(r"^\w+(?:\.\w+){2,}/\S")  # Module.Outer.Inner/test: a class TEST_LINE cannot read
+NESTED_LINE = re.compile(r"^\w+(?:\.\w+)*/\S")  # any test id; one TEST_LINE cannot read (Module.Outer.Inner/t, Module/f()) is in no shard
 SUITE_END = re.compile(r"Test Suite '([^']+)' (?:passed|failed) at ")
 EXECUTED = re.compile(r"Executed \d+ tests?, .* in ([0-9.]+) \(")
 AGGREGATES = {"All tests", "Selected tests", "debug.xctest"}
@@ -114,9 +114,9 @@ def check(lines, classes, timings, count):
         where = seen.get(mc, [])
         if len(where) != 1:
             problems.append(f"{mc[0]}.{mc[1]} in shards {where}")
-    # A listed test the parser cannot read (a nested class "M.Outer.Inner/t") would be in no
+    # A listed test the parser cannot read (a nested class "M.Outer.Inner/t", a Swift Testing "M/f()") would be in no
     # shard and never run: fail on it instead.
-    problems += [f"unparsed test line {s.strip()!r}" for s in lines if NESTED_LINE.match(s.strip())]
+    problems += [f"unparsed test line {s.strip()!r}" for s in lines if NESTED_LINE.match(s.strip()) and not TEST_LINE.match(s.strip())]
     tests = [s.strip() for s in lines if TEST_LINE.match(s.strip())]
     for i, (_, members) in enumerate(shards, 1):
         rx = re.compile(shard_regex(members))
