@@ -1,0 +1,22 @@
+{
+ "entry": "2214",
+ "filter": "ProsperLoadingPaneTests",
+ "mutants": [
+  {
+   "name": "2214-xray-font-off",
+   "file": "app/Sources/ProsperApp/ProsperLoadingPane.swift",
+   "old": "var captionFont: Font { xray ? Neon.font(XrayText.small, weight: .medium) : Neon.font(.caption, weight: .medium) }",
+   "new": "var captionFont: Font { Neon.font(.caption, weight: .medium) }",
+   "expect": "killed",
+   "note": "#2214: the X-ray sites lose the drawer caption; the row that must fail is ProsperLoadingPaneTests/testXrayStyleKeepsTheDrawersCaptionAndInk"
+  },
+  {
+   "name": "2214-xray-flag-flipped",
+   "file": "app/Sources/ProsperApp/ProsperLoadingPane.swift",
+   "old": "var captionFont: Font { xray ? Neon.font(XrayText.small",
+   "new": "var captionFont: Font { !xray ? Neon.font(XrayText.small",
+   "expect": "killed",
+   "note": "#2214: the two looks swap; the row that must fail is ProsperLoadingPaneTests/testXrayStyleKeepsTheDrawersCaptionAndInk"
+  }
+ ]
+}
