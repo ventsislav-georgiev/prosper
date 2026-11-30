@@ -125,10 +125,10 @@
   {
    "name": "2156-esc-answer-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        if pane == .bottom, answerQuestion != nil { cancelAnswer(); return }\n",
+   "old": "        if pane == .bottom, answerQuestion != nil, answerFocused || self[filter: pane].isEmpty { cancelAnswer(); return }\n",
    "new": "",
    "expect": "killed",
-   "note": "drop `if pane == .bottom, answerQuestion != nil { cancelAnswer(); return }`; XrayPaneFilterTests/testEscInTheAnswerEditorCancelsItFirst (closed == 1 on the first Esc, answer kept)"
+   "note": "drop `if pane == .bottom, answerQuestion != nil { cancelAnswer(); return }`; XrayPaneFilterTests/testEscInTheAnswerEditorCancelsItFirst (closed == 1 on the first Esc, answer kept) (#2236: the gate now also needs answerFocused or an empty filter; the whole line dropped)"
   }
  ]
 }
