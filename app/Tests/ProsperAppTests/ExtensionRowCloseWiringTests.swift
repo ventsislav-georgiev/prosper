@@ -96,7 +96,9 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
         let calls = PublishCalls()
         let after = try pressListPublish(calls) { $0.trusted = false }
         XCTAssertEqual(calls.all, [], "an untrusted row published")
-        XCTAssertFalse(after.contains { $0.role == "AXProgressIndicator" }, "the row shows a publish running")
+        // The spinner is drawn only on a trusted row, so on this untrusted one it cannot show (a forced `publishing`
+        // stayed green here, R2246c); calls.all above is what fails when publish skips its guard (mutant red, R2246c).
+        XCTAssertFalse(after.contains { $0.isBusy }, "the row shows a publish running")
     }
 
     /// Control: the same press over a row that still offers uploads once, with the manifest's id and version.
@@ -280,10 +282,12 @@ final class ExtensionRowCloseWiringTests: XCTestCase {
         // #2246: done on an upload, else once the list is gone with no publish spinner on 8 walks (a 5 s wait for a call
         // ran out on every refusal). The press runs confirm() -> publish(_:) at once; publish sets `publishing` (the
         // spinner) before its upload task and clears it only after the call, so a refusal leaves nothing to come later.
+        // R2246c: a publish that skips its guard uploads inside this window (calls.all red); the spinner leg only
+        // matters on a trusted row, where the spinner is drawn.
         var quiet = 0
         _ = wait(host) { t -> Bool? in
             if !calls.all.isEmpty { return true }
-            if !t.contains(where: { $0.isButton("Publish 2 files") || $0.role == "AXProgressIndicator" }) { quiet += 1 }
+            if !t.contains(where: { $0.isButton("Publish 2 files") || $0.isBusy }) { quiet += 1 }
             return quiet >= 8 ? true : nil
         }
         XCTAssertFalse(window.isVisible, "never shown")
@@ -428,6 +432,8 @@ private struct CloseWiringAXItem {
     let names: [String]
     func named(_ n: String) -> Bool { names.contains(n) }
     func isButton(_ n: String) -> Bool { role == "AXButton" && named(n) }
+    /// A ProgressView spinner: macOS reads it as AXBusyIndicator (QA R2246c; AXProgressIndicator never matched).
+    var isBusy: Bool { role == "AXBusyIndicator" || role == "AXProgressIndicator" }
 }
 
 /// The record the row is drawn with (main actor); a row swaps it to change the row's input.
