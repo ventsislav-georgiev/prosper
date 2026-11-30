@@ -53,23 +53,23 @@
   {
    "name": "2204-no-url",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "label: \"open\", url: pr.pullURL) }",
-   "new": "label: \"open\") }",
+   "old": "label: \"open\", url: pr.pullURL,",
+   "new": "label: \"open\",",
    "expect": "killed",
    "note": "#2204: the row that must fail is XrayBottomPaneTests/testPRRowPressOpensItsPullURLThroughThePanelSeam (no row url: no button, nothing opened)"
   },
   {
    "name": "2204-any-url",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "label: \"open\", url: pr.pullURL) }",
-   "new": "label: \"open\", url: URL(string: pr.url)) }",
+   "old": "label: \"open\", url: pr.pullURL,",
+   "new": "label: \"open\", url: URL(string: pr.url),",
    "expect": "killed",
    "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (the lines url assertion and \"a non-github url: no button\") (the github.com.evil.example url gets a url and a button)"
   },
   {
    "name": "2204-no-a11y-label",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                .accessibilityLabel(\"Open \\(l.title) in the browser\")\n",
+   "old": "                .accessibilityLabel(l.openLabel)   // #2051: the badges in words\n",
    "new": "",
    "expect": "killed",
    "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (no element reads \"Open repo#12 in the browser\" (XCTUnwrap fails))"
