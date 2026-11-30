@@ -181,6 +181,9 @@ tag from the now-released section and put it on the new top draft.
   does not allow auto-merge. (#2223)
 - Clicking the agents, shells or open pull requests count on a sidebar row or in a session's header
   now opens the X-ray drawer at that tab, as the questions count already did. (#2228)
+- X-Ray: the Questions filter in the bottom pane now filters only the questions, never the Tasks
+  list above it; Command-F goes to the filter of the pane you last used, and opening an answer puts
+  the cursor in the answer field. (#2231, #2156)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

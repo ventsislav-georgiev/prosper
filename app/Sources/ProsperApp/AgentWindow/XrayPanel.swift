@@ -29,6 +29,14 @@ enum XrayTab: String, CaseIterable {
     }
 }
 
+/// #2231: the drawer's two panes, each with its own filter and focus: the top strip's tabs and the bottom pane's list.
+enum XrayPane: Hashable {
+    case top, bottom
+
+    /// The pane that draws `t`'s list (XrayTab.top).
+    init(_ t: XrayTab) { self = t.top ? .top : .bottom }
+}
+
 /// The session a read names: a local one by name in its socket dir, a remote one as "host:name" (design 3.5).
 struct XrayTarget: Hashable {
     let name: String
@@ -434,7 +442,16 @@ final class XrayPanelModel: ObservableObject {
     /// #1972 (QA f2): the clock minute the Tasks and Memory ages were last sent for (XrayPoller tick).
     var agesMinute: Int?
     @Published var filter = "" { didSet { if filter != oldValue { listChanged() } } }
-    @Published var filterFocused = false
+    @Published var filterFocused = false { didSet { if filterFocused { focusPane = .top } } }
+    /// #2231 (operator 2026-11-30): the bottom pane's list (XrayPane(tab) == .bottom: Questions) has its own filter, so
+    /// a keystroke there neither types into nor narrows the top tabs; it starts only that list at its top (bottomListGen).
+    @Published var bottomFilter = "" { didSet { if bottomFilter != oldValue { bottomListGen &+= 1 } } }
+    private(set) var bottomListGen = 0
+    /// #2156: the bottom field's focus (its view syncs it, as the drawer's does filterFocused), and the answer editor's.
+    @Published var bottomFilterFocused = false { didSet { if bottomFilterFocused { focusPane = .bottom } } }
+    @Published var answerFocused = false { didSet { if answerFocused { focusPane = XrayPane(.questions) } } }
+    /// #2156: the pane that last had focus (a field, the editor or the drawer itself); ⌘F's target (findPane).
+    private(set) var focusPane: XrayPane = .top
     /// The task whose card was asked for last (the presenter shows it).
     @Published private(set) var card: XrayTasks.Task?
     /// #1352: the memory whose card was asked for last.
@@ -825,6 +842,22 @@ final class XrayPanelModel: ObservableObject {
         (topRow, topOffset, settle) = (nil, 0, nil)
     }
 
+    /// #2231: the filter of the pane that draws a tab's list (the field binds it, its rows and note read it).
+    subscript(filter pane: XrayPane) -> String {
+        get { pane == .top ? filter : bottomFilter }
+        set { if pane == .top { filter = newValue } else { bottomFilter = newValue } }
+    }
+
+    /// #2231: a list's filter generation: the top's (filter, chips, tab switch) or the bottom pane's (its filter only).
+    func paneGen(_ t: XrayTab) -> Int { XrayPane(t) == .top ? listGen : bottomListGen }
+
+    /// #2156: a pane took focus (the drawer view itself: XrayPanelView's drawerFocus).
+    func noteFocus(_ pane: XrayPane) { focusPane = pane }
+
+    /// #2156: where ⌘F (or "/") puts the keys: the pane that last had focus while it shows a filter (the bottom one only
+    /// at Questions, unfolded: `below`), else the top.
+    var findPane: XrayPane { focusPane == .bottom && below() == .questions ? .bottom : .top }
+
     /// #1979: the shown list went from `old` to `new`: its top after a filter or chip change, else the reader's row.
     func shownChanged(old: XrayScrollAnchor.Shown, new: XrayScrollAnchor.Shown) -> XrayScrollAnchor.Move? {
         if old.gen != new.gen { (topRow, topOffset, settle) = (nil, 0, nil); return .top }
@@ -934,12 +967,13 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// The groups with the filter applied; an empty group goes, with or without a filter (#1381, as Memory's).
-    var shownGroups: [XrayTasks.Group] { filtered(tasks?.groups ?? []) }
+    var shownGroups: [XrayTasks.Group] { filtered(tasks?.groups ?? [], filter) }
 
     /// #1974: the Questions tab's groups (Open, Answered, Dropped) with the filter applied, as shownGroups.
-    var shownQuestionGroups: [XrayTasks.Group] { filtered(questions?.questionGroups ?? []) }
+    /// #2231: through the bottom pane's own filter (the pane that draws it).
+    var shownQuestionGroups: [XrayTasks.Group] { filtered(questions?.questionGroups ?? [], self[filter: XrayPane(.questions)]) }
 
-    private func filtered(_ groups: [XrayTasks.Group]) -> [XrayTasks.Group] {
+    private func filtered(_ groups: [XrayTasks.Group], _ filter: String) -> [XrayTasks.Group] {
         let q = filter.trimmingCharacters(in: .whitespaces)
         return groups.map { XrayTasks.Group(title: $0.title, tasks: $0.tasks.filter { Self.matches($0, q) }) }
             .filter { !$0.tasks.isEmpty }
@@ -1056,6 +1090,7 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// #2227 (operator): while a filter is typed, the quiet "<shown> of <total>" line under a list; none otherwise.
+    /// #2231: the top pane's filter (Tasks and Memory, the two lists with a note, draw there; never the bottomFilter).
     func filterNote(shown: Int, total: Int) -> [String] {
         filter.trimmingCharacters(in: .whitespaces).isEmpty ? [] : ["\(shown) of \(total)"]
     }
@@ -1120,15 +1155,17 @@ final class XrayPanelModel: ObservableObject {
         return [a.map { "Updated \($0) ago" } ?? "Updated earlier"]
     }
 
-    /// Esc: clears the filter, then closes.
-    func escape() {
-        if filter.isEmpty { close() } else { filter = "" }
+    /// Esc: clears the filter, then closes. #2156: the pane's own filter (an Esc in the bottom pane leaves the top's).
+    func escape(_ pane: XrayPane = .top) {
+        if self[filter: pane].isEmpty { close() } else { self[filter: pane] = "" }
     }
 
-    /// Command-F, or "/" outside the field, puts the keys in the filter.
+    /// Command-F, or "/" outside every field (the filters and the answer editor), puts the keys in a filter: #2156 the
+    /// one of findPane.
     func key(_ chars: String, command: Bool) -> Bool {
-        guard command ? chars.lowercased() == "f" : chars == "/" && !filterFocused else { return false }
-        filterFocused = true
+        guard command ? chars.lowercased() == "f" : chars == "/" && !filterFocused && !bottomFilterFocused && !answerFocused
+        else { return false }
+        if findPane == .bottom { bottomFilterFocused = true } else { filterFocused = true }
         return true
     }
 
@@ -2893,16 +2930,24 @@ struct XrayPanelView: View {
     /// #2145: the bottom pane's Questions or Schedules list alone (no strip, no keys: the drawer's own view has them).
     var only: XrayTab?
     @FocusState private var filterFocus: XrayTab?   // #2090: the shown tab's field (kept tabs each have one)
+    @FocusState private var drawerFocus: Bool   // #2156: the drawer itself took focus (findPane: the top)
 
     /// #2145: a bottom tab's line while the panel has none of its rows (or no panel).
     static func none(_ t: XrayBottomTab) -> String { t == .schedules ? "No schedules in this session." : "No questions in this session." }
 
     @ViewBuilder var body: some View {
         if let only {
-            // kept rows draw at once, as a kept top tab does (#1976)
-            if panel.has(only) { rows(only) }
-            else if !panel.loaded || panel.loading(only) { ProsperLoadingPane(text: XrayPanelModel.reading, xray: true) }   // #2182, #2183; #2205: the loader centred
-            else { XrayBottomEmpty(text: panel.emptyLines(only).joined(separator: " \u{00B7} ")) }
+            Group {
+                // kept rows draw at once, as a kept top tab does (#1976)
+                if panel.has(only) { rows(only) }
+                else if !panel.loaded || panel.loading(only) { ProsperLoadingPane(text: XrayPanelModel.reading, xray: true) }   // #2182, #2183; #2205: the loader centred
+                else { XrayBottomEmpty(text: panel.emptyLines(only).joined(separator: " \u{00B7} ")) }
+            }
+            // #2156: the bottom pane's own keys and focus, as the drawer's (its filter, never the top's)
+            .onExitCommand { panel.escape(.bottom) }
+            .onKeyPress { k in panel.key(k.characters, command: k.modifiers.contains(.command)) ? .handled : .ignored }
+            .onChange(of: panel.bottomFilterFocused) { _, v in filterFocus = v ? only : nil }
+            .onChange(of: filterFocus) { _, v in panel.bottomFilterFocused = v != nil }
         } else {
             drawer
         }
@@ -2942,11 +2987,13 @@ struct XrayPanelView: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .focusable()
+        .focused($drawerFocus)
         .focusEffectDisabled()
-        .onExitCommand { panel.escape() }
+        .onExitCommand { panel.escape(.top) }
         .onKeyPress { k in panel.key(k.characters, command: k.modifiers.contains(.command)) ? .handled : .ignored }
         .onChange(of: panel.filterFocused) { _, v in filterFocus = v ? panel.tab : nil }
         .onChange(of: filterFocus) { _, v in panel.filterFocused = v != nil }
+        .onChange(of: drawerFocus) { _, v in if v { panel.noteFocus(.top) } }
     }
 
     @ViewBuilder var content: some View {
@@ -3020,7 +3067,7 @@ struct XrayPanelView: View {
                   questions: Bool = false) -> some View {
         let answers = questions && panel.answerShown, tab: XrayTab = questions ? .questions : .tasks
         return VStack(alignment: .leading, spacing: sz(4)) {
-            TextField("Filter", text: $panel.filter)
+            TextField("Filter", text: $panel[filter: XrayPane(tab)])   // #2231: the drawing pane's own filter
                 .textFieldStyle(.roundedBorder)
                 .font(Neon.font(XrayText.row))
                 .focused($filterFocus, equals: tab)
@@ -3045,7 +3092,7 @@ struct XrayPanelView: View {
             }
             // #2024: an inset, so opening the editor or a new status line moves no row (the list's bottom edge only)
             .safeAreaInset(edge: .bottom, spacing: 0) { if questions { XrayAnswerEditor(panel: panel) } }
-            .modifier(XrayAnchoredScroll(panel: panel, tab: tab, shown: .init(gen: panel.listGen, ids: lines.map(\.id))))   // #1972, #1979
+            .modifier(XrayAnchoredScroll(panel: panel, tab: tab, shown: .init(gen: panel.paneGen(tab), ids: lines.map(\.id))))   // #1972, #1979; #2231
             ForEach(footer, id: \.self) { faint($0) }
         }
         .padding(sz(10))

@@ -123,12 +123,14 @@ extension XrayPanelModel {
         if answerQuestion?.id != t.id { answerText = "" }
         answerQuestion = t
         (answerLine, answerLineUntil) = (nil, nil)
+        answerFocused = true   // #2156: the editor takes the keys (XrayAnswerEditor syncs its field)
     }
 
     func cancelAnswer() {
         answerQuestion = nil
         answerText = ""
         (answerLine, answerLineUntil) = (nil, nil)
+        answerFocused = false   // #2156
     }
 
     /// A chip replaces the field's text with its whole text.
@@ -195,6 +197,7 @@ extension XrayPanelModel {
 struct XrayAnswerEditor: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var panel: XrayPanelModel
+    @FocusState private var focused: Bool   // #2156: synced with panel.answerFocused, as the filters' fields
 
     var body: some View {
         if let q = panel.answerQuestion {
@@ -211,6 +214,11 @@ struct XrayAnswerEditor: View {
                     .font(Neon.font(XrayText.row))
                     .lineLimit(3, reservesSpace: true)   // a fixed height: typing never moves the line under it
                     .accessibilityLabel("Answer to question \(q.id)")
+                    .focused($focused)
+                    // #2156: an open takes the keys (the editor appears with answerFocused already set: onAppear)
+                    .onAppear { if panel.answerFocused { focused = true } }
+                    .onChange(of: panel.answerFocused) { _, v in focused = v }
+                    .onChange(of: focused) { _, v in panel.answerFocused = v }
                 HStack(spacing: sz(6)) {
                     status
                     Spacer(minLength: sz(4))
