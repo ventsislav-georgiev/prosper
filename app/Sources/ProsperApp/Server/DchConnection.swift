@@ -2525,6 +2525,9 @@ struct DchSessionMeta: Equatable, Sendable {
     /// Every open PR, uncapped (kit 0.4.2's `prs.open_total`; `open` holds at most 50). Never below
     /// `openPRs.count`; nil when dch did not send a whole number.
     var openTotal: Int?
+    /// #2229: kit 0.4.4's `prs.checked`: when the kit last read every listed PR's status from gh (epoch seconds). nil
+    /// before a good read, from an older kit, or for anything but a whole number in 0...now + maxCheckedAhead.
+    var checked: Int?
     /// #2200: dch sent a `prs` object (an empty `open` included): the PR list is known. False when the key is missing or
     /// not an object (the kit's dch-bridge off, an older writer): unknown, never "no pull requests".
     var hasPRs = false
@@ -2539,12 +2542,23 @@ struct DchSessionMeta: Equatable, Sendable {
         return max(0, i)
     }
 
-    /// nil when `json` is not an object (dch's null, a missing key).
-    init?(json: Any?) {
+    /// #2229: how far past this Mac's clock a `checked` stamp may be (the kit runs on this Mac: a little skew only).
+    static let maxCheckedAhead: TimeInterval = 3600
+
+    /// #2229: a JSON integer in 0...now + maxCheckedAhead (never a bool, fraction, string or a negative); else nil.
+    static func checked(_ v: Any?, now: TimeInterval) -> Int? {
+        guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), let i = v as? Int, i >= 0,
+              TimeInterval(i) <= now + maxCheckedAhead else { return nil }
+        return i
+    }
+
+    /// nil when `json` is not an object (dch's null, a missing key). `now`: this Mac's clock, for `checked`'s bound.
+    init?(json: Any?, now: TimeInterval = Date().timeIntervalSince1970) {
         guard let o = json as? [String: Any] else { return nil }
         if let p = o["prs"] as? [String: Any] {
             hasPRs = true
             merged = Self.count(p["merged"])
+            checked = Self.checked(p["checked"], now: now)   // #2229
             openPRs = ((p["open"] as? [Any]) ?? []).prefix(Self.maxOpenPRs).compactMap { e in
                 guard let e = e as? [String: Any] else { return nil }
                 var pr = PR(url: e["url"] as? String ?? "", repo: e["repo"] as? String ?? "",
@@ -2556,8 +2570,8 @@ struct DchSessionMeta: Equatable, Sendable {
         }
     }
 
-    init(openPRs: [PR] = [], merged: Int? = nil, openTotal: Int? = nil, hasPRs: Bool = true) {
-        (self.openPRs, self.merged, self.hasPRs) = (openPRs, merged, hasPRs)
+    init(openPRs: [PR] = [], merged: Int? = nil, checked: Int? = nil, openTotal: Int? = nil, hasPRs: Bool = true) {
+        (self.openPRs, self.merged, self.hasPRs, self.checked) = (openPRs, merged, hasPRs, checked)
         self.openTotal = openTotal.map { max($0, openPRs.count) }
     }
 }

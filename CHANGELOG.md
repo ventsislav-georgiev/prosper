@@ -186,6 +186,9 @@ tag from the now-released section and put it on the new top draft.
   the cursor in the answer field. (#2231, #2156)
 - X-ray Questions: the Answered section is now collapsed by default behind a clickable "Answered N"
   header; typing a filter that matches answered questions opens it until the filter is cleared.
+- X-ray's PRs tab says how old its pull request status is: once the kit's last GitHub check is more
+  than five minutes old, a "Status from <age> ago" line shows above the rows and their CI and review
+  badges dim (needs prosper-agentkit 0.4.4).
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

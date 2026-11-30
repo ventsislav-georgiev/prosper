@@ -836,6 +836,10 @@ final class XrayPanelModel: ObservableObject {
         if m != agesMinute { agesMinute = m; objectWillChange.send() }
     }
 
+    /// #2229: on this ticker (no timer of its own): the bottom pane's clock minute while its PRs tab shows, so a PR status
+    /// read goes stale on screen in an idle session. One publish per minute at most, whatever the number of drawers.
+    func prsTick(_ pane: XrayBottomPane = .shared) { pane.prsTick(minute()) }
+
     /// #1972: after the shown list's ids went from `old` to `new`: the row to put back at the top and (#1979) the points
     /// past its top, armed in `settle` (nil: leave the scroll).
     func restoreTop(old: [String], new: [String]) -> XrayScrollAnchor.Top? {
@@ -1701,6 +1705,18 @@ final class XrayBottomPane: ObservableObject {
         fraction = h < Self.strip + Self.snap ? 0 : min(1, h / total)
     }
 
+    /// #2229: the clock minute while the PRs tab shows (the drawer's ticker, XrayPanelModel.prsTick); the PRs list's
+    /// "Status from <age> ago" is drawn from it. Published only when it changes.
+    @Published private(set) var minute = 0
+    /// Tests only: how many times `minute` was published (the work of the tick: one per minute at most).
+    private(set) var minutePublishes = 0
+
+    func prsTick(_ m: Int) {
+        guard shown == .prs, m != minute else { return }
+        minute = m
+        minutePublishes += 1
+    }
+
     /// The drag is over: the fraction is written once.
     func ended() {
         start = nil
@@ -1743,7 +1759,7 @@ struct XrayBottomView: View {
                 Group {
                     switch bottom.tab {
                     case .agents, .shells, .prs:
-                        if let store { XrayBottomSession(store: store, target: target, tab: bottom.tab) } else { XrayBottomLists.body(bottom.tab, nil, now: 0) }
+                        if let store { XrayBottomSession(store: store, target: target, tab: bottom.tab, minute: bottom.minute) } else { XrayBottomLists.body(bottom.tab, nil, now: 0) }
                     case .questions, .schedules:
                         if let panel, let t = bottom.tab.xray { XrayPanelView(panel: panel, only: t) } else { XrayBottomEmpty(text: XrayPanelView.none(bottom.tab)) }
                     }
@@ -1872,6 +1888,9 @@ struct XrayBottomSession: View {
     @ObservedObject var store: AgentIslandStore
     let target: XrayTarget?
     let tab: XrayBottomTab
+    /// #2229: the PRs tab's clock minute (XrayBottomPane.prsTick): a new one evaluates this body again, so the status
+    /// age moves; the lists are Equatable, so only a changed age line draws.
+    var minute = 0
 
     var body: some View {
         if store.listed {
@@ -1896,7 +1915,7 @@ enum XrayBottomLists {
         switch tab {
         case .agents: XrayBottomAgents(s, now: now).equatable()
         case .shells: XrayBottomShells(s, now: now).equatable()
-        case .prs: XrayBottomPRs(s).equatable()
+        case .prs: XrayBottomPRs(s, now: now).equatable()
         case .questions, .schedules: EmptyView()
         }
     }
@@ -1924,6 +1943,11 @@ struct XrayBottomLine: Equatable, Identifiable, Sendable {
     var badges: [XrayPRBadge] = []
     /// #2051: a PR row's "repo#N" for its context menu's Copy; nil: no copy item.
     var copy: String? = nil
+    /// #2229: a PR row whose status read is old ("7 minutes ago"): its CI and review badges dim, its AX value says so.
+    var stale: String? = nil
+
+    /// #2229: the row's AX value: the status read's age while it is stale, else none.
+    var axValue: String { stale.map { "Status from \($0)" } ?? "" }
 
     /// #2051: a linked row's AX label: what a click does, then each badge in words ("…, CI failing, 2 unresolved threads").
     var openLabel: String { (["Open \(title) in the browser"] + badges.map(\.words)).joined(separator: ", ") }
@@ -2001,6 +2025,14 @@ enum XrayPRBadge: Equatable, Sendable {
 
     /// Operator 2026-11-30: every known state shows; CI pass and approved green, CI fail, changes requested and a conflict
     /// red (each blocks the merge), the rest neutral.
+    /// #2229: a CI or review badge: GitHub's answer at the kit's last read, so it dims when that read is old.
+    var fromStatus: Bool {
+        switch self {
+        case .ci, .review: true
+        default: false
+        }
+    }
+
     var tone: Tone {
         switch self {
         case .ci(.pass), .review(.approved): .good
@@ -2013,6 +2045,11 @@ enum XrayPRBadge: Equatable, Sendable {
 /// #2051: a PR row's badges: each a symbol (threads with its count) in its tone, with its help; read in words.
 struct XrayPRBadges: View {
     let badges: [XrayPRBadge]
+    /// #2229: the status read is old: CI and review draw in the neutral (secondary) ink, never green or red.
+    var dim = false
+
+    /// #2229: a badge's tone as drawn: CI and review neutral while dimmed, every other badge as it is.
+    static func tone(_ b: XrayPRBadge, dim: Bool) -> XrayPRBadge.Tone { dim && b.fromStatus ? .neutral : b.tone }
 
     var body: some View {
         HStack(spacing: sz(4)) {
@@ -2021,7 +2058,7 @@ struct XrayPRBadges: View {
                     Image(systemName: b.symbol)
                     if case .threads(let n) = b { Text(verbatim: "\(n)").monospacedDigit() }
                 }
-                .foregroundStyle(XrayInk.statusInk(b.tone))
+                .foregroundStyle(XrayInk.statusInk(Self.tone(b, dim: dim)))
                 .fixedSize()
                 .help(b.help)
                 .accessibilityElement(children: .ignore)
@@ -2173,8 +2210,9 @@ struct XrayAutoMergeRow: Equatable {
     }
 
     /// One click: turns `url`'s auto-merge on or off through GitHub's own mutation (gh api graphql), off main; the first
-    /// turn of a pull URL reads its repo's settings and its node id first. The row shows the run, then the badge flips or
-    /// the reason shows. It never merges or enqueues the PR now.
+    /// turn of a pull URL, and (#2234) every turn on, reads its repo's settings and its node id first. The row shows the
+    /// run, then the badge flips or the reason shows. It never merges or enqueues the PR now: a ready PR on a merge-queue
+    /// branch gets `readyNowQueue` and no mutation.
     func toggle(_ url: URL, on: Bool) async {
         let k = url.absoluteString
         var row = rows[k] ?? XrayAutoMergeRow()
@@ -2193,18 +2231,22 @@ struct XrayAutoMergeRow: Equatable {
         guard let t = GitHubCLI.target(url) else { return "not a GitHub pull request" }
         if on, repos[t.repo]?.autoMergeAllowed == false { return XrayAutoMergeItem.repoOffText }
         let k = url.absoluteString
-        if ids[k] == nil {
+        var enqueuesNow = false
+        // #2234: a turn on reads the PR's merge state fresh (a cached read could say not ready while it is ready now)
+        if on || ids[k] == nil {
             switch await call(path, GitHubCLI.lookupArgs(t), { GitHubCLI.lookupAnswer($0) }) {
             case .failure(let f): return f.line
             case .success(let l):
                 repos[t.repo] = l.repo
                 ids[k] = l.id
                 if !l.repo.autoMergeAllowed { repoOff.insert(t.repo) }
+                enqueuesNow = l.enqueuesNow
             }
         }
         guard let id = ids[k] else { return GitHubCLI.unexpected }
         guard on else { return await call(path, GitHubCLI.disableArgs(id: id), { GitHubCLI.failure($0) }) }
         guard let m = repos[t.repo], m.autoMergeAllowed else { return XrayAutoMergeItem.repoOffText }
+        if enqueuesNow { return GitHubCLI.readyNowQueue }   // #2234: the mutation would enqueue it at once
         guard let method = m.method else { return "no merge method is allowed for this repo" }
         return await call(path, GitHubCLI.enableArgs(id: id, method: method), { GitHubCLI.failure($0) })
     }
@@ -2237,6 +2279,7 @@ struct XrayPRRow: View {
                         .pointerStyle(.link)
                         .help(l.detail)
                         .accessibilityLabel(shown.openLabel)   // #2051: the badges in words
+                        .accessibilityValue(shown.axValue)   // #2229: "Status from 7 minutes ago" while stale
                         .accessibilityAddTraits(.isButton)
                 } else {
                     list.line(shown)
@@ -2436,6 +2479,8 @@ struct XrayBottomList: View {
     let lines: [XrayBottomLine]?
     let empty: String
     let unknown: String
+    /// #2229: one quiet line above the rows while there are any (the PRs tab's "Status from 7m ago").
+    var header: String? = nil
     var footer: String? = nil
     /// #2053: a row above the others while there are any (the Agents tab's Main).
     var lead: XrayBottomLine? = nil
@@ -2444,6 +2489,11 @@ struct XrayBottomList: View {
     var body: some View {
         let _ = Self.bodyProbe?()
         VStack(spacing: 0) {
+            if let header, let lines, !lines.isEmpty {
+                Text(verbatim: header).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, sz(10)).padding(.top, sz(XrayText.pad))
+            }
             if let lines, !lines.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -2499,12 +2549,13 @@ struct XrayBottomList: View {
             Text(verbatim: l.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1)
             if !l.detail.isEmpty { Text(verbatim: l.detail).foregroundStyle(XrayInk.textSecondary).lineLimit(1).truncationMode(.tail) }
             Spacer(minLength: sz(4))
-            if !l.badges.isEmpty { XrayPRBadges(badges: l.badges) }   // #2051: before the "open" label
+            if !l.badges.isEmpty { XrayPRBadges(badges: l.badges, dim: l.stale != nil) }   // #2051: before the "open" label; #2229 dim
             if let label = l.label { Text(verbatim: label).foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
             if let age = l.age { Text(verbatim: age).monospacedDigit().foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
         }
         .frame(height: sz(XrayText.rowHeight))   // #1956's one row height
         .accessibilityElement(children: .combine)
+        .accessibilityValue(l.axValue)   // #2229: a stale PR row says its status age
     }
 }
 
@@ -2845,26 +2896,43 @@ struct XrayBottomPRs: View, Equatable {
     let merged: Int
     /// The line while `lines` is nil.
     let unknownText: String
+    /// #2229: "Status from 7m ago" above the rows while the kit's last status read is older than `staleAfter`; nil else.
+    let status: String?
 
-    init(_ s: AgentSession?) {
+    /// #2229: a status read older than this is said and its badges dim.
+    static let staleAfter: TimeInterval = 300
+
+    /// #2229: the age of the kit's last status read (`checked`, epoch seconds) at `now`, once it is past `staleAfter`;
+    /// nil when fresh or unknown (an older kit, no good read yet): no line, badges as they are.
+    static func statusAge(_ checked: Int?, now: TimeInterval) -> (short: String, spoken: String)? {
+        guard let checked else { return nil }
+        let at = TimeInterval(checked)
+        guard now - at > staleAfter else { return nil }
+        return XrayTaskRow.age(Date(timeIntervalSince1970: at), now: Date(timeIntervalSince1970: now))
+    }
+
+    init(_ s: AgentSession?, now: TimeInterval = Date().timeIntervalSince1970) {
         merged = max(0, s?.meta?.merged ?? 0)
         unknownText = s == nil ? Self.unknown : Self.unreported
+        let age = s?.meta.flatMap { $0.hasPRs ? Self.statusAge($0.checked, now: now) : nil }   // #2229: once per list
+        status = age.map { "Status from \($0.short) ago" }
         lines = s?.meta.flatMap { m in
             guard m.hasPRs else { return nil }
             return m.openPRs.enumerated().compactMap { i, pr in
                 pr.label.map { XrayBottomLine(id: "\(i) \($0)", title: OutsideText.shown($0, max: 120),
                                               detail: OutsideText.shown(pr.title, max: 160), label: "open", url: pr.pullURL,
-                                              badges: XrayPRBadge.of(pr), copy: pr.copyText) }   // #2051
+                                              badges: XrayPRBadge.of(pr), copy: pr.copyText, stale: age?.spoken) }   // #2051, #2229
             }
         }
     }
 
+    /// #2229: `status` moves only with the rows' `stale`, which `lines` holds.
     nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.merged == b.merged && a.unknownText == b.unknownText }
 
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("prs")
         XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,
-                       footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)
+                       header: status, footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)
             .task { await XrayAutoMerge.shared.probe() }   // #2223: gh looked up off main when the tab shows, until found
     }
 }
