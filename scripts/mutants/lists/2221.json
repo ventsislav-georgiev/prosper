@@ -1,0 +1,126 @@
+{
+ "entry": "2221",
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "2221-viewable-ignores-rib",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "a.state == \"running\" && !a.id.isEmpty && a.runInBackground != false }",
+   "new": "a.state == \"running\" && !a.id.isEmpty }",
+   "expect": "killed",
+   "note": "viewable drops `&& runInBackground != false`: testForegroundSubagentIsPlain (the foreground row gets \"Show Foreground\")"
+  },
+  {
+   "name": "2221-viewable-needs-true",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "&& a.runInBackground != false }",
+   "new": "&& a.runInBackground == true }",
+   "expect": "killed",
+   "note": "`!= false` -> `== true`: testForegroundSubagentIsPlain (+ testClickabilityByStateAndSession) (the unknown (older dch) row turns plain)"
+  },
+  {
+   "name": "2221-rib-any-number",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }",
+   "new": "guard let n = v as? NSNumber else { return nil }",
+   "expect": "killed",
+   "note": "jsonBool drops the CFBoolean check: testRunInBackgroundParse (`1` parses as true)"
+  },
+  {
+   "name": "2222-bound-at-cap",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "nonisolated static let viewAgentTimeout: TimeInterval = 15",
+   "new": "nonisolated static let viewAgentTimeout: TimeInterval = 12",
+   "expect": "killed",
+   "note": "viewAgentTimeout 15 -> 12: testTheSwitchBoundSitsAboveDchsOwnCap (+ testTheSwitchBoundCoversDchsDialogDrive) (12 > 12 is false)"
+  },
+  {
+   "name": "2222-interrupted-unanswered",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        case \"refused\" where reason == \"busy\": return .busy\n",
+   "new": "        case \"refused\" where reason == \"busy\": return .busy\n        case \"refused\" where reason == \"interrupted\": return .unanswered\n",
+   "expect": "killed",
+   "note": "refused/interrupted mapped to .unanswered: testResultMapping (interrupted must read as a refusal)"
+  },
+  {
+   "name": "2222-viewing-no-cap",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "!s.isEmpty, s.count <= maxViewing, OutsideText",
+   "new": "!s.isEmpty, OutsideText",
+   "expect": "killed",
+   "note": "the 64-char cap dropped: testViewingParse (the 65-char string is kept)"
+  },
+  {
+   "name": "2222-viewing-unsafe",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": ", OutsideText.shown(s, max: maxViewing) == s else { return nil }",
+   "new": " else { return nil }",
+   "expect": "killed",
+   "note": "the OutsideText check dropped: testViewingParse (the control/format strings are kept)"
+  },
+  {
+   "name": "2222-viewing-empty",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let s = v as? String, !s.isEmpty, s.count",
+   "new": "guard let s = v as? String, s.count",
+   "expect": "killed",
+   "note": "the isEmpty check dropped: testViewingParse (\"\" is kept)"
+  },
+  {
+   "name": "2222-eye-last-switch-first",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "func view(_ viewing: String?) -> String? { viewing ?? shown }",
+   "new": "func view(_ viewing: String?) -> String? { shown ?? viewing }",
+   "expect": "killed",
+   "note": "view(_:) returns shown ?? viewing: testTheEyeFollowsViewingOverTheLastSwitch (view(\"main\") answers \"a1\")"
+  },
+  {
+   "name": "2222-ref-no-viewing",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "name: detail.isEmpty ? title : detail, viewing: s.viewing) : nil)",
+   "new": "name: detail.isEmpty ? title : detail) : nil)",
+   "expect": "killed",
+   "note": "subagent refs built without viewing: testTheEyeFollowsViewingOverTheLastSwitch (row ref viewing nil)"
+  },
+  {
+   "name": "2222-main-no-viewable",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "main = switching && (viewable || away != false)",
+   "new": "main = switching && (away != false)",
+   "expect": "killed",
+   "note": "Main ignores clickable rows: testTheMainRowInEachCase (+ testClickabilityByStateAndSession) (viewing \"main\" with a1 clickable: no Main)"
+  },
+  {
+   "name": "2222-main-away-only-true",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "main = switching && (viewable || away != false)",
+   "new": "main = switching && (viewable || away == true)",
+   "expect": "killed",
+   "note": "`away != false` -> `away == true`: testTheMainRowInEachCase, testForegroundSubagentIsPlain, testClickabilityByStateAndSession (viewing absent, nothing clickable: no Main row at all)"
+  },
+  {
+   "name": "2222-main-never-whenaway",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "whenAway: !viewable && away == nil)) : nil",
+   "new": "whenAway: false)) : nil",
+   "expect": "killed",
+   "note": "whenAway always false: testTheMainRowInEachCase, testForegroundSubagentIsPlain (whenAway expected true)"
+  },
+  {
+   "name": "2222-shows-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard ref.whenAway else { return true }\n",
+   "new": "        return true\n",
+   "expect": "killed",
+   "note": "shows(_:) always true: testTheMainRowInEachCase (\"nothing switched: no Main\" line)"
+  },
+  {
+   "name": "2222-empty-no-lead",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                if let lead, lines != nil {",
+   "new": "                if let lead, lines == nil {",
+   "expect": "killed",
+   "note": "the empty branch's lead condition inverted: testHostedMainRowStaysWithNoRows (no \"Show Main\" in the AX tree (hosted, offscreen, no dch))"
+  }
+ ]
+}

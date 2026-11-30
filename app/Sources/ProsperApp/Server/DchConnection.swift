@@ -2185,7 +2185,7 @@ struct DchListRow: Equatable, Sendable {
     /// #2146: dch 1.195's `subagents` (DchSubagent.list), every state, in dch's order; nil when the key is not an array (an
     /// older dch, a non-Claude or --remote row): the X-ray Agents tab says it does not know. runningSubagents counts the same array.
     var subagents: [DchSubagent]? = nil
-    /// #2222: dch 1.233.0's `viewing` (DchListRow.viewing(_:)): the agentId Claude Code's main view shows, "main" for the
+    /// #2222: dch 1.232.0's `viewing` (DchListRow.viewing(_:)): the agentId Claude Code's main view shows, "main" for the
     /// main conversation; nil when the key is left out (unknown, an older dch) or not a clean short string.
     var viewing: String? = nil
     /// #1558: dch 1.101's `shells` (DchShell.list), newest first; nil when the key is left out (an older dch, no Claude,
