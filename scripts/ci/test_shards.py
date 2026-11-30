@@ -1,25 +1,36 @@
 #!/usr/bin/env python3
-"""Test shard planner for .github/workflows/test.yml (#2244). Stdlib only.
+r"""Test shard planner for .github/workflows/test.yml (#2244, #2247). Stdlib only.
 
 Every shard job runs the same deterministic plan over the same inputs, so all
 shards agree on the partition without a plan job:
 
-  timings <log> [--out FILE]
-      Per-class seconds from a CI test log ("Test Suite 'X' passed|failed at"
-      followed by "Executed N tests ... in T (" lines), as JSON rounded to 0.1.
-      Regenerate scripts/ci/test-timings.json from a green run's job log:
-        python3 -I -B scripts/ci/test_shards.py timings job.log --out scripts/ci/test-timings.json
+  timings <log> [--out FILE] [--tests-out FILE]
+      From a CI test log: per-class seconds ("Test Suite 'X' passed|failed at"
+      followed by "Executed N tests ... in T (" lines) to --out (or stdout), and
+      per-test seconds ("Test Case '-[Module.Class method]' passed|failed|skipped
+      (T seconds)") as "Class/method" to --tests-out. Both JSON, rounded to 0.1;
+      the per-test file keeps only classes over TESTS_MIN_SHARE of the suite
+      (the only ones a plan can split) and leaves out tests under 0.05 s
+      (they weigh the per-test default, see plan). Regenerate both from a green run's job log
+      (timestamped lines are fine):
+        python3 -I -B scripts/ci/test_shards.py timings job.log \
+          --out scripts/ci/test-timings.json --tests-out scripts/ci/test-method-timings.json
 
-  plan --list FILE --timings FILE --count N --index I [--summary FILE]
+  plan --list FILE --timings FILE --test-timings FILE --count N --index I [--summary FILE]
       Prints the --filter regex for shard I of N (1-based). FILE is the output
-      of `swift test list` (lines "Module.Class/testMethod"). Greedy
-      longest-first into the lightest shard; classes missing from the timings
-      get the median weight; ties break by name, then by shard index.
+      of `swift test list` (lines "Module.Class/testMethod"). The units are whole
+      classes, except that a class whose seconds exceed half the per-shard mean
+      (total / N * 0.5) is split into one unit per listed method, weighed by the
+      per-test timings, so one heavy class cannot set the floor. Greedy
+      longest-first into the lightest shard; a class missing from the class
+      timings gets the class median; a method missing from the per-test timings
+      gets the per-test median over the listed tests (a test left out of the file
+      counts at OMITTED_MS there); ties break by name, then by shard index.
 
-  plan --list FILE --timings FILE --count N --check
-      Computes all N partitions and fails (exit 1) unless every listed class is
-      in exactly one shard and each shard's regex matches exactly its own
-      classes' lines of FILE.
+  plan ... --count N --check
+      Computes all N partitions and fails (exit 1) unless every listed test is in
+      exactly one shard and each shard's regex matches exactly its own tests'
+      lines of FILE, or when a test line cannot be parsed.
 """
 
 import argparse
@@ -27,11 +38,21 @@ import json
 import re
 import sys
 
-TEST_LINE = re.compile(r"^(\w+)\.(\w+)/\S")
-NESTED_LINE = re.compile(r"^\w+(?:\.\w+)*/\S")  # any test id; one TEST_LINE cannot read (Module.Outer.Inner/t, Module/f()) is in no shard
+# A test id SwiftPM's --filter sees: "Module.Class/method", the XCTest selector name with no "()" (the log's
+# "Test Case '-[Module.Class method]'" lines). Anything else listed (a Swift Testing "Module/f()", a nested
+# "Module.Outer.Inner/t") is in no shard and fails --check.
+TEST_LINE = re.compile(r"^(\w+)\.(\w+)/(\w+)$")
+NESTED_LINE = re.compile(r"^\w+(?:\.\w+)*/\S")  # any test id; one TEST_LINE cannot read is in no shard
 SUITE_END = re.compile(r"Test Suite '([^']+)' (?:passed|failed) at ")
 EXECUTED = re.compile(r"Executed \d+ tests?, .* in ([0-9.]+) \(")
+TEST_CASE = re.compile(r"Test Case '-\[\w+\.(\w+) (\w+)\]' (?:passed|failed|skipped) \(([0-9.]+) seconds\)")
 AGGREGATES = {"All tests", "Selected tests", "debug.xctest"}
+SPLIT_FRACTION = 0.5  # split a class above this share of the per-shard mean
+# Per-test rows only for classes over 2% of the suite: a class splits above total / N * 0.5, i.e. 10% of the
+# suite at 5 shards, so this keeps the file small (572 rows, not 2703) with room for any N up to 25 and for drift
+# between regenerations.
+TESTS_MIN_SHARE = 0.02
+OMITTED_MS = 5  # a test under 0.05 s, left out of the per-test file (run 46456458470: 7318 such, mean 5 ms)
 
 
 def parse_timings(lines):
@@ -52,79 +73,118 @@ def parse_timings(lines):
     return dict(sorted(out.items()))
 
 
+def parse_test_timings(lines, class_timings):
+    """"Class/method" -> seconds (0.1) from xctest test-case end lines, for the classes over TESTS_MIN_SHARE of
+    the suite in `class_timings`; tests under 0.05 s left out.
+
+    A test reported twice (xctest repeats failures in its closing summary) counts once, at its longest.
+    """
+    floor = sum(class_timings.values()) * TESTS_MIN_SHARE
+    out = {}
+    for line in lines:
+        m = TEST_CASE.search(line)
+        if m:
+            if class_timings.get(m.group(1), 0.0) <= floor:
+                continue
+            key = f"{m.group(1)}/{m.group(2)}"
+            out[key] = max(out.get(key, 0.0), float(m.group(3)))
+    return {k: round(v, 1) for k, v in sorted(out.items()) if round(v, 1) >= 0.1}
+
+
 def parse_list(lines):
-    """Sorted unique (module, class) pairs from `swift test list` output."""
+    """Sorted unique (module, class, method) triples from `swift test list` output."""
     found = set()
     for line in lines:
         m = TEST_LINE.match(line.strip())
         if m:
-            found.add((m.group(1), m.group(2)))
+            found.add(m.groups())
     return sorted(found)
 
 
-def tenths(seconds):
-    return int(round(float(seconds) * 10))
+def ms(seconds):
+    return int(round(float(seconds) * 1000))
 
 
-def median_tenths(timings):
-    vals = sorted(tenths(v) for v in timings.values())
-    if not vals:
-        return 10  # shortcut: 1 s per class with an empty timings file; only on a fresh repo
-    return vals[len(vals) // 2]
+def median(vals, empty):
+    vals = sorted(vals)
+    return vals[len(vals) // 2] if vals else empty
 
 
-def partition(classes, timings, count):
-    """Greedy LPT: list of `count` shards, each (load in tenths, [(module, class)])."""
+def units(tests, timings, test_timings, count):
+    """[(weight ms, (module, class, method or None))]: whole classes, and the methods of each split class."""
     if count < 1:
         raise ValueError("count must be >= 1")
-    default = median_tenths(timings)
-    weighted = sorted(
-        ((tenths(timings[c]) if c in timings else default, m, c) for m, c in set(classes)),
-        key=lambda t: (-t[0], t[2], t[1]),
-    )
+    tests = sorted(set(tests))
+    # shortcut: 1 s per class with an empty timings file; only on a fresh repo
+    class_default = median((ms(v) for v in timings.values()), 1000)
+    test_default = median((ms(test_timings[f"{c}/{t}"]) if f"{c}/{t}" in test_timings else OMITTED_MS for _, c, t in tests), OMITTED_MS)
+    classes = sorted({(m, c) for m, c, _ in tests})
+    weight = {mc: ms(timings[mc[1]]) if mc[1] in timings else class_default for mc in classes}
+    threshold = sum(weight.values()) / count * SPLIT_FRACTION
+    out = [(w, (m, c, None)) for (m, c), w in weight.items() if w <= threshold]
+    out += [
+        (ms(test_timings[f"{c}/{t}"]) if f"{c}/{t}" in test_timings else test_default, (m, c, t))
+        for m, c, t in tests
+        if weight[(m, c)] > threshold
+    ]
+    return out
+
+
+def partition(tests, timings, test_timings, count):
+    """Greedy LPT: list of `count` shards, each (load in ms, sorted [(module, class, method or None)])."""
+    weighted = sorted(units(tests, timings, test_timings, count), key=lambda u: (-u[0], u[1][1], u[1][2] or "", u[1][0]))
     shards = [[0, []] for _ in range(count)]
-    for w, m, c in weighted:
+    for w, u in weighted:
         lightest = min(range(count), key=lambda i: (shards[i][0], i))
         shards[lightest][0] += w
-        shards[lightest][1].append((m, c))
-    return [(load, sorted(members)) for load, members in shards]
+        shards[lightest][1].append(u)
+    return [(load, sorted(members, key=lambda u: (u[0], u[1], u[2] or ""))) for load, members in shards]
 
 
 def shard_regex(members):
-    """Anchored regex matching "Module.Class/..." for exactly these classes."""
-    by_module = {}
-    for m, c in members:
-        by_module.setdefault(m, []).append(c)
-    if not by_module:
+    r"""Anchored regex matching "Module.Class/method" for exactly these units.
+
+    Whole classes: ^Module\.(?:A|B)/ (any method). A split class lists its methods, end-anchored so
+    testFoo does not take testFooBar: Module\.Class/(?:testA|testB)$.
+    """
+    by_module, split = {}, {}
+    for m, c, t in members:
+        if t is None:
+            by_module.setdefault(m, []).append(c)
+        else:
+            split.setdefault((m, c), []).append(t)
+    parts = []
+    if by_module:
+        mods = [rf"{m}\.(?:{'|'.join(sorted(cs))})" for m, cs in sorted(by_module.items())]
+        parts.append((mods[0] if len(mods) == 1 else "(?:" + "|".join(mods) + ")") + "/")
+    parts += [rf"{m}\.{c}/(?:{'|'.join(sorted(ts))})$" for (m, c), ts in sorted(split.items())]
+    if not parts:
         return "^$"  # matches no test line
-    parts = [rf"{m}\.(?:{'|'.join(sorted(cs))})" for m, cs in sorted(by_module.items())]
-    body = parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")"
-    return f"^{body}/"
+    return "^" + (parts[0] if len(parts) == 1 else "(?:" + "|".join(parts) + ")")
 
 
-def check(lines, classes, timings, count):
-    """Problems (empty when sound) with the N-way partition of `classes`."""
+def check(lines, timings, test_timings, count):
+    """Problems (empty when sound) with the N-way partition of the listed tests."""
     problems = []
-    shards = partition(classes, timings, count)
-    seen = {}
-    for i, (_, members) in enumerate(shards, 1):
-        for mc in members:
-            seen.setdefault(mc, []).append(i)
-    for mc in classes:
-        where = seen.get(mc, [])
-        if len(where) != 1:
-            problems.append(f"{mc[0]}.{mc[1]} in shards {where}")
+    stripped = [s.strip() for s in lines]
     # A listed test the parser cannot read (a nested class "M.Outer.Inner/t", a Swift Testing "M/f()") would be in no
     # shard and never run: fail on it instead.
-    problems += [f"unparsed test line {s.strip()!r}" for s in lines if NESTED_LINE.match(s.strip()) and not TEST_LINE.match(s.strip())]
-    tests = [s.strip() for s in lines if TEST_LINE.match(s.strip())]
+    problems += [f"unparsed test line {s!r}" for s in stripped if NESTED_LINE.match(s) and not TEST_LINE.match(s)]
+    tests = parse_list(stripped)
+    shards = partition(tests, timings, test_timings, count)
+    owner = {}
     for i, (_, members) in enumerate(shards, 1):
-        rx = re.compile(shard_regex(members))
-        own = set(members)
-        for t in tests:
-            m = TEST_LINE.match(t)
-            if bool(rx.search(t)) != ((m.group(1), m.group(2)) in own):
-                problems.append(f"shard {i} regex wrong for {t}")
+        for u in members:
+            owner.setdefault(u, []).append(i)
+    for u, where in owner.items():
+        if len(where) != 1:
+            problems.append(f"unit {u} in shards {where}")
+    regexes = [re.compile(shard_regex(members)) for _, members in shards]
+    for m, c, t in tests:
+        own = sorted(set(owner.get((m, c, None), []) + owner.get((m, c, t), [])))
+        hit = [i for i, rx in enumerate(regexes, 1) if rx.search(f"{m}.{c}/{t}")]
+        if len(own) != 1 or hit != own:
+            problems.append(f"{m}.{c}/{t} owned by shards {own}, matched by {hit}")
     return problems
 
 
@@ -134,9 +194,11 @@ def main(argv=None):
     t = sub.add_parser("timings")
     t.add_argument("log")
     t.add_argument("--out")
+    t.add_argument("--tests-out")
     p = sub.add_parser("plan")
     p.add_argument("--list", required=True)
     p.add_argument("--timings", required=True)
+    p.add_argument("--test-timings", required=True)
     p.add_argument("--count", type=int, required=True)
     p.add_argument("--index", type=int)
     p.add_argument("--summary")
@@ -145,46 +207,57 @@ def main(argv=None):
 
     if a.cmd == "timings":
         with open(a.log, encoding="utf-8", errors="replace") as f:
-            data = parse_timings(f)
-        text = json.dumps(data, indent=1, sort_keys=True) + "\n"
-        if a.out:
-            with open(a.out, "w", encoding="utf-8") as f:
-                f.write(text)
-        else:
-            sys.stdout.write(text)
-        print(f"{len(data)} classes, {sum(data.values()):.1f} s", file=sys.stderr)
+            lines = f.read().splitlines()
+        classes = parse_timings(lines)
+        for data, path, what in ((classes, a.out, "classes"), (parse_test_timings(lines, classes), a.tests_out, "tests")):
+            if what == "tests" and not path:
+                continue
+            text = json.dumps(data, indent=1, sort_keys=True) + "\n"
+            if path:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+            else:
+                sys.stdout.write(text)
+            print(f"{len(data)} {what}, {sum(data.values()):.1f} s", file=sys.stderr)
         return 0
 
     with open(a.list, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     with open(a.timings, encoding="utf-8") as f:
         timings = json.load(f)
-    classes = parse_list(lines)
-    if not classes:
+    with open(a.test_timings, encoding="utf-8") as f:
+        test_timings = json.load(f)
+    tests = parse_list(lines)
+    if not tests:
         print(f"::error::no Module.Class/test lines in {a.list}", file=sys.stderr)
         return 1
     if a.count < 1:
         print("::error::--count must be >= 1", file=sys.stderr)
         return 2
     if a.check:
-        problems = check(lines, classes, timings, a.count)
+        problems = check(lines, timings, test_timings, a.count)
         for msg in problems[:50]:
             print(f"::error::shard plan: {msg}", file=sys.stderr)
         if problems:
             return 1
-        print(f"shard plan ok: {len(classes)} classes in exactly one of {a.count} shards")
+        print(f"shard plan ok: {len(tests)} tests in exactly one of {a.count} shards")
         return 0
     if a.index is None or not 1 <= a.index <= a.count:
         print("::error::--index must be in 1..--count", file=sys.stderr)
         return 2
-    load, members = partition(classes, timings, a.count)[a.index - 1]
+    load, members = partition(tests, timings, test_timings, a.count)[a.index - 1]
     regex = shard_regex(members)
     if a.summary:
-        unknown = sum(1 for _, c in members if c not in timings)
+        whole = [c for _, c, t in members if t is None]
+        split = sorted({c for _, c, t in members if t is not None})
+        n_split = sum(1 for _, _, t in members if t is not None)
+        unknown = sum(1 for c in whole if c not in timings)
         with open(a.summary, "w", encoding="utf-8") as f:
             f.write(
-                f"Shard {a.index}/{a.count}: {len(members)} of {len(classes)} classes, "
-                f"estimated {load / 10:.1f} s ({unknown} without a timing, median weight)\n"
+                f"Shard {a.index}/{a.count}: {len(whole)} whole classes"
+                f" ({unknown} without a timing, median weight)"
+                + (f" + {n_split} methods of {', '.join(split)}" if split else "")
+                + f", estimated {load / 1000:.1f} s, filter {len(regex)} chars\n"
             )
     print(regex)
     return 0
