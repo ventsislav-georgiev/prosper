@@ -363,8 +363,8 @@ final class XrayLookTests: XCTestCase {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/AgentWindow")
         let want: [(String, String, Int)] = [("XrayPanel.swift", ".foregroundStyle(XrayInk.accentInk)", 2),
-                                             // #2066: the bottom pane's tab capsule is the 4th
-                                             ("XrayPanel.swift", "XrayInk.accentRing.opacity", 4),
+                                             // #2066: the bottom pane's tab capsule was the 4th; #2191: both strips left
+                                             ("XrayPanel.swift", "XrayInk.accentRing.opacity", 2),   // #2191: the two tab strips use XrayTabLabelStyle
                                              ("XrayAnswer.swift", "XrayInk.accentRing.opacity", 2),
                                              // #2049: the cards' rich text, the ref card's tabs and sentence, the chapter
                                              // card's ref underline, all in the card panel on XrayInk.surface
@@ -399,6 +399,23 @@ final class XrayLookTests: XCTestCase {
             XCTAssertTrue(fg.map { !same($0, Neon.blue) } ?? false, "link text: not the dark accent")
             XCTAssertTrue(bg.map { same($0, XrayInk.accentRing.opacity(0.24)) } ?? false, "highlight: accentRing")
             XCTAssertTrue(bg.map { !same($0, Neon.blue.opacity(0.24)) } ?? false, "highlight: not the dark accent")
+        }
+    }
+
+    /// #2191: the selected tab (both strips, through the one style) is the keycap's look; an unselected one keeps the clear fill.
+    func testTheSelectedTabIsTheSelectedKeycapLook() throws {
+        typealias S = XrayTabLabelStyle
+        XCTAssertTrue(same(S.fill(true), Neon.blue), "fill: Neon.blue")
+        XCTAssertTrue(same(S.text(true), Neon.bgTop), "text: bgTop")
+        XCTAssertTrue(same(S.edge, Neon.faded(Neon.blue, 0.9)), "edge: faded blue 0.9")
+        XCTAssertTrue(same(S.fill(false), .clear), "unselected: clear")
+        XCTAssertTrue(same(S.text(false), XrayInk.textSecondary), "unselected: secondary text")
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/AgentWindow/XrayPanel.swift")
+        let src = try String(contentsOf: dir, encoding: .utf8)
+        XCTAssertEqual(src.components(separatedBy: ".overlay(Capsule().strokeBorder(selected ? Self.edge : .clear, lineWidth: 1))").count - 1, 1, "the 1 pt border")
+        for use in [".xrayTabLabel(selected: t == tab)", ".xrayTabLabel(selected: t == bottom.tab)"] {
+            XCTAssertEqual(src.components(separatedBy: use).count - 1, 1, use)
         }
     }
 }

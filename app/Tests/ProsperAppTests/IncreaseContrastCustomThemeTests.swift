@@ -228,7 +228,8 @@ final class IncreaseContrastCustomThemeTests: XCTestCase {
     /// The palette-colour sites (a custom theme can make these faint) are exactly the ones the table covers.
     func testFadedSitesAreTheKnownOnes() throws {
         let palette: Set<String> = ["ClipboardPanel.swift|Neon.blue", "SettingsTheme.swift|accent", "SettingsTheme.swift|Neon.blue",
-                                    "AgentsWindow.swift|Neon.blue", "AgentsWindow.swift|tint", "RunnerPanel.swift|Neon.blue"]
+                                    "AgentsWindow.swift|Neon.blue", "AgentsWindow.swift|tint", "RunnerPanel.swift|Neon.blue",
+                                    "XrayPanel.swift|Neon.blue"]   // #2191: the selected tab's edge
         let fixed: Set<String> = ["StatsPopupView.swift|Neon.textSecondary", "SettingsTheme.swift|Neon.textSecondary",
                                   "AgentsWindow.swift|Neon.textSecondary", "AgentIslandView.swift|.white",
                                   // #1452: the island's own-look path (follows off): fixed white / ownDeny inks

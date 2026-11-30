@@ -104,6 +104,7 @@ tag from the now-released section and put it on the new top draft.
 - Remote Terminal: a command that exits at once no longer loses its output.
 - X-ray: a list still loading shows a spinner and says Reading… or Updating…, never "No …" or a
   count that is not final yet. (#2183)
+- X-ray: the selected drawer tab is highlighted like the selected session's shortcut key.
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

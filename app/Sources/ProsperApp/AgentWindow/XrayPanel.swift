@@ -1576,9 +1576,8 @@ struct XrayBottomView: View {
         Button { bottom.show(t) } label: {
             Text(verbatim: title)
                 .font(Neon.font(10.5, weight: .medium))
-                .foregroundStyle(t == bottom.tab ? XrayInk.textPrimary : XrayInk.textSecondary)
                 .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
-                .background(Capsule().fill(t == bottom.tab ? XrayInk.accentRing.opacity(0.2) : .clear))
+                .xrayTabLabel(selected: t == bottom.tab)
                 .contentShape(Capsule())
                 .fixedSize()
         }
@@ -2446,9 +2445,8 @@ struct XrayTabStrip: View, Equatable {
                 Button { select(t) } label: {
                     Text(verbatim: counts ? item.title : t.rawValue)
                         .font(Neon.font(10.5, weight: .medium))
-                        .foregroundStyle(t == tab ? XrayInk.textPrimary : XrayInk.textSecondary)
                         .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
-                        .background(Capsule().fill(t == tab ? XrayInk.accentRing.opacity(0.2) : .clear))
+                        .xrayTabLabel(selected: t == tab)
                         .contentShape(Capsule())
                         .fixedSize()
                 }
@@ -2463,6 +2461,26 @@ struct XrayTabStrip: View, Equatable {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("X-Ray tabs")
     }
+}
+
+/// #2191: a tab label in either strip. Selected = the selected session's shortcut keycap (AgentDigitChip): solid accent fill,
+/// dark text, 1 pt accent edge. Neon.blue, not blueBright: a theme that sets only its accent leaves blueBright at the default cyan.
+struct XrayTabLabelStyle: ViewModifier {
+    let selected: Bool
+    static func fill(_ selected: Bool) -> Color { selected ? Neon.blue : .clear }
+    static func text(_ selected: Bool) -> Color { selected ? Neon.bgTop : XrayInk.textSecondary }
+    static var edge: Color { Neon.faded(Neon.blue, 0.9) }
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(Self.text(selected))
+            .background(Capsule().fill(Self.fill(selected)))
+            .overlay(Capsule().strokeBorder(selected ? Self.edge : .clear, lineWidth: 1))
+    }
+}
+
+extension View {
+    func xrayTabLabel(selected: Bool) -> some View { modifier(XrayTabLabelStyle(selected: selected)) }
 }
 
 /// #1945: the drawer list's text sizes (at UI scale 1.0, through Neon.font): rows and filters, the small headers and
