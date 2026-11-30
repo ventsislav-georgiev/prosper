@@ -103,9 +103,9 @@ final class XrayAutoMergeTests: XCTestCase {
         XCTAssertEqual(GitHubCLI.method(squash: false, merge: false, rebase: true), .rebase)
         XCTAssertTrue(GitHubCLI.method(squash: false, merge: false, rebase: false) == nil)
         XCTAssertEqual(GitHubCLI.lookup(Data(Self.repoView.utf8)),
-                       GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: true, method: .squash), id: Self.id))
+                       GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: true, method: .squash), id: Self.id, state: "BLOCKED"))
         XCTAssertEqual(GitHubCLI.lookup(Data(Self.lookup(auto: false, squash: false).utf8)),
-                       GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: false, method: .merge), id: Self.id))
+                       GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: false, method: .merge), id: Self.id, state: "BLOCKED"))
         let bad = [
             #"{"data":{"repository":{"autoMergeAllowed":1,"squashMergeAllowed":true,"mergeCommitAllowed":true,"rebaseMergeAllowed":true,"pullRequest":{"id":"PR_1"}}}}"#,
             #"{"data":{"repository":{"autoMergeAllowed":true,"squashMergeAllowed":true,"mergeCommitAllowed":true,"pullRequest":{"id":"PR_1"}}}}"#,
@@ -120,7 +120,7 @@ final class XrayAutoMergeTests: XCTestCase {
         for b in bad { XCTAssertTrue(GitHubCLI.lookup(Data(b.utf8)) == nil, b) }
         XCTAssertEqual(GitHubCLI.lookupAnswer(Self.ok(bad[0])), .failure(GitHubCLI.Failed(line: "unexpected answer from gh")))
         XCTAssertEqual(GitHubCLI.lookupAnswer(Self.ok(Self.repoView)),
-                       .success(GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: true, method: .squash), id: Self.id)))
+                       .success(GitHubCLI.Lookup(repo: GitHubCLI.RepoMerge(autoMergeAllowed: true, method: .squash), id: Self.id, state: "BLOCKED")))
     }
 
     /// Red at TIP. A missing or non-bool flag in the lookup ends the turn with "unexpected answer from gh": no mutation
