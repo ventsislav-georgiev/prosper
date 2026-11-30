@@ -1,0 +1,102 @@
+{
+ "entry": "2200",
+ "filter": "XrayBottomPaneTests|XrayHonestLoadingTests/testBottomSessionListsReadBeforeTheFirstListing",
+ "mutants": [
+  {
+   "name": "2200-parse-always-known",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "    var hasPRs = false\n",
+   "new": "    var hasPRs = true\n",
+   "expect": "killed",
+   "note": "#2200: the row that must fail is XrayBottomPaneTests/testPRsWithoutAPRsObjectAreUnknownNeverNone (the `{}`, tasks-only, prs:[] and prs:null metas read hasPRs true and [] lines)"
+  },
+  {
+   "name": "2200-memberwise-unknown",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "openTotal: Int? = nil, hasPRs: Bool = true)",
+   "new": "openTotal: Int? = nil, hasPRs: Bool = false)",
+   "expect": "killed",
+   "note": "#2200: the row that must fail is XrayBottomPaneTests/testPRsListOpenThenMerged (and testPRsUnknownAndEmptyLinesDrawFromTheStore 3rd case, testEachListDrawsFromTheStore, XrayHonestLoadingTests/testBottomSessionListsReadBeforeTheFirstListing) (DchSessionMeta(openPRs: []) becomes unknown: lines nil, not [])"
+  },
+  {
+   "name": "2200-no-prs-known",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            guard m.hasPRs else { return nil }\n",
+   "new": "            guard m.hasPRs || true else { return nil }\n",
+   "expect": "killed",
+   "note": "#2200: the row that must fail is testPRsWithoutAPRsObjectAreUnknownNeverNone, testPRsUnknownAndEmptyLinesDrawFromTheStore (2nd case) (a meta without prs lists [] -> \"No pull requests\")"
+  },
+  {
+   "name": "2200-meta-nil-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        lines = s?.meta.flatMap { m in\n",
+   "new": "        lines = s.map { $0.meta ?? DchSessionMeta() }.flatMap { m in\n",
+   "expect": "killed",
+   "note": "#2200: the row that must fail is testPRsWithoutAPRsObjectAreUnknownNeverNone (meta nil row), testPRsUnknownAndEmptyLinesDrawFromTheStore (1st case) (no meta reads as the known empty list (the TIP behaviour))"
+  },
+  {
+   "name": "2200-unreported-to-unknown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        unknownText = s == nil ? Self.unknown : Self.unreported\n",
+   "new": "        unknownText = Self.unknown\n",
+   "expect": "killed",
+   "note": "#2200: the row that must fail is testPRsWithoutAPRsObjectAreUnknownNeverNone, testPRsUnknownAndEmptyLinesDrawFromTheStore (a live local session says \"not known here: a remote or ended session\")"
+  },
+  {
+   "name": "2200-eq-drops-unknown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "a.lines == b.lines && a.merged == b.merged && a.unknownText == b.unknownText }",
+   "new": "a.lines == b.lines && a.merged == b.merged }",
+   "expect": "killed",
+   "note": "#2200: the row that must fail is testPRsWithoutAPRsObjectAreUnknownNeverNone (\"part of the body's equality\") (two bodies differing only in their unknown line compare equal (the .equatable() body would keep a stale line))"
+  },
+  {
+   "name": "2204-no-url",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "label: \"open\", url: pr.pullURL) }",
+   "new": "label: \"open\") }",
+   "expect": "killed",
+   "note": "#2204: the row that must fail is XrayBottomPaneTests/testPRRowPressOpensItsPullURLThroughThePanelSeam (no row url: no button, nothing opened)"
+  },
+  {
+   "name": "2204-any-url",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "label: \"open\", url: pr.pullURL) }",
+   "new": "label: \"open\", url: URL(string: pr.url)) }",
+   "expect": "killed",
+   "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (the lines url assertion and \"a non-github url: no button\") (the github.com.evil.example url gets a url and a button)"
+  },
+  {
+   "name": "2204-no-a11y-label",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                .accessibilityLabel(\"Open \\(l.title) in the browser\")\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (no element reads \"Open repo#12 in the browser\" (XCTUnwrap fails))"
+  },
+  {
+   "name": "2204-no-help",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                .help(l.detail)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (help == \"Fix the parser\") (AXHelp empty)"
+  },
+  {
+   "name": "2204-open-without-panel",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if let url = l.url, let open {\n",
+   "new": "        if let url = l.url, let open = open ?? { _ in } {\n",
+   "expect": "killed",
+   "note": "#2204: the row that must fail is XrayBottomPaneTests/testPRRowWithoutAnOpenerIsPlainText (with no panel the row becomes a button \"Open repo#12 \u2026\")"
+  },
+  {
+   "name": "2204-env-not-set",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "panel.map { p -> @MainActor (URL) -> Void in { [weak p] u in p?.openURL(u) } })",
+   "new": "nil)",
+   "expect": "killed",
+   "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (the drawer's rows never get the opener: no button)"
+  }
+ ]
+}
