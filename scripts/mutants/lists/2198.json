@@ -1,6 +1,6 @@
 {
  "entry": "2198",
- "filter": "AgentWindowD1Tests/testAgentWindowNewSession(AgentRow|FormAgentRow)",
+ "filter": "AgentWindowD1Tests/(testAgentWindowNewSessionAgentRow|testAgentWindowNewSessionFormAgentRow|testAgentWindowNewSessionFormFitsTheMinimumWindowWithFixedSlots|testAccessibilityTreeReadsTheNewSessionFormByName)",
  "mutants": [
   {
    "name": "2198-agent-empty-shell",
@@ -59,14 +59,6 @@
    "note": "#2198: the row that must fail is ...PickSetsTheCommandAndFollowsIt (a set of none leaves \"node x.js\")"
   },
   {
-   "name": "2198-a11y-label",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
-   "old": ".accessibilityLabel(AgentNewSession.agentLabel)",
-   "new": ".accessibilityLabel(\"Mode\")",
-   "expect": "killed",
-   "note": "#2198: the row that must fail is testAgentWindowNewSessionFormAgentRowReadsAgent (no node reads \"Agent\"). NOTE: deleting the line instead may survive, because the Picker's own title is also \"Ag"
-  },
-  {
    "name": "2198-form-pick-wiring",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
    "old": "AgentNewSessionAgentPicker(command: form.command) { model.pickNewSessionAgent($0) }",
@@ -81,6 +73,38 @@
    "new": "AgentNewSessionAgentPicker(command: \"claude\") { model.pickNewSessionAgent($0) }",
    "expect": "killed",
    "note": "#2198: the row that must fail is ...FormAgentRowPicksAndFollowsTheCommand (after the pick, segment 0, want 1)"
+  },
+  {
+   "name": "2198-a11y-double",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "        .labelsHidden().pickerStyle(.segmented)\n    }",
+   "new": "        .labelsHidden().pickerStyle(.segmented)\n        .accessibilityLabel(AgentNewSession.agentLabel)\n    }",
+   "expect": "killed",
+   "note": "#2198 CI fix: re-adds .accessibilityLabel(agentLabel) on top of the Picker title; the rows that must fail are testAgentWindowNewSessionFormAgentRowReadsAgent ([\"Agent, Agent\"], CI 46412669583) and testAccessibilityTreeReadsTheNewSessionFormByName"
+  },
+  {
+   "name": "2198-a11y-title",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "Picker(AgentNewSession.agentLabel, selection: Self.selection(command: command, pick: pick)) {",
+   "new": "Picker(\"Mode\", selection: Self.selection(command: command, pick: pick)) {",
+   "expect": "killed",
+   "note": "#2198 CI fix: Picker title \"Agent\" -> \"Mode\" (the one VoiceOver name); the row that must fail is testAgentWindowNewSessionFormAgentRowReadsAgent (no node reads \"Agent\"). Replaces 2198-a11y-label, whose anchor is gone"
+  },
+  {
+   "name": "2198-fit-no-mini",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "            picker.controlSize(.mini).fixedSize()\n",
+   "new": "            picker.controlSize(.small).fixedSize()\n",
+   "expect": "killed",
+   "note": "#2198 CI fix: the mini fallback -> a second small one; the row that must fail is testAgentWindowNewSessionFormFitsTheMinimumWindowWithFixedSlots at 0.7 (worker test2: ink at the trailing edge)"
+  },
+  {
+   "name": "2198-fit-regular-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "            picker.controlSize(.small).fixedSize()\n            picker.controlSize(.mini).fixedSize()\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2198 CI fix: drops the small and mini fallbacks; the row that must fail is testAgentWindowNewSessionFormFitsTheMinimumWindowWithFixedSlots at 0.7 (CI: ink at (234, 103, 10, 24))"
   }
  ]
 }
