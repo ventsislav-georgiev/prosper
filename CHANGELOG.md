@@ -176,6 +176,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray drawer, Agents tab: a subagent that runs in the foreground (which Claude Code cannot switch
   to) is no longer offered as a click, the eye marks the view Claude Code really shows, and a Main
   row stays while a subagent view is on screen so you can always switch back. (#2221, #2222)
+- The X-ray drawer's pull request list can now turn GitHub auto-merge on or off for a PR from its
+  right-click menu, using your installed GitHub CLI (gh); it says why when gh is missing or the repo
+  does not allow auto-merge. (#2223)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
