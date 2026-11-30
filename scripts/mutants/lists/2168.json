@@ -5,18 +5,18 @@
   {
    "name": "2168-owner-always",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        return s == generation || root === newest\n",
-   "new": "        return true\n",
+   "old": "    private func counts(_ root: NSView) -> Bool { !old.contains(root) || claimed.contains(root) }\n",
+   "new": "    private func counts(_ root: NSView) -> Bool { true }\n",
    "expect": "killed",
-   "note": "#2168: the row that must fail is AgentWindowD1Tests/testPaneCostAnOldWindowNeverReportsIntoALaterRigsProbe"
+   "note": "#2168: the row that must fail is AgentWindowD1Tests/testPaneCostAnOldWindowNeverReportsIntoALaterRigsProbe Re-anchored at #2238 (AgentProbeOwner rewritten): every tree counts."
   },
   {
    "name": "2168-no-renew",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "    func renew() { generation &+= 1 }\n",
-   "new": "    func renew() {}\n",
+   "old": "        old = o\n",
+   "new": "\n",
    "expect": "killed",
-   "note": "#2168: the row that must fail is AgentWindowD1Tests/testPaneCostAnOldWindowNeverReportsIntoALaterRigsProbe"
+   "note": "#2168: the row that must fail is AgentWindowD1Tests/testPaneCostAnOldWindowNeverReportsIntoALaterRigsProbe Re-anchored at #2238: renew never marks the live trees old."
   }
  ]
 }
