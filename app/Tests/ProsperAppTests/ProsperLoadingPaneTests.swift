@@ -71,6 +71,62 @@ final class ProsperLoadingPaneTests: XCTestCase {
         XCTAssertEqual(XrayDrawerLoaderTests.loaders(host3, want: 0).count, 0, "content came: no loader")
     }
 
+    /// #2216: the launcher's result area keeps the height it had before #2206. Both shapes are hosted offscreen (never
+    /// shown) as at the site: the old `ProgressView()` with its frame and padding, and RunnerResultLoader, the view the
+    /// site draws. The captioned pane is taller (what QA saw), and the caption stays the AX label. Mutants
+    /// 2216-runner-size, 2216-runner-padding and 2216-runner-caption fail here.
+    func testRunnerResultAreaKeepsTheOldSpinnerHeight() {
+        _ = ThemeStore.shared
+        func h<V: View>(_ v: V) -> CGFloat { NSHostingView(rootView: v.frame(width: 600)).fittingSize.height }
+        let old = h(ProgressView().frame(maxWidth: .infinity, alignment: .center).padding(.vertical, sz(20)))
+        let new = h(RunnerResultLoader())
+        let captioned = h(ProsperLoadingPane(size: ProsperLoadingPane.spinnerSide).fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, sz(20)))
+        print("#2216 result area heights: old \(old) new \(new) captioned \(captioned)")
+        XCTAssertGreaterThan(old, sz(40), "the old shape laid out with its padding")
+        XCTAssertLessThanOrEqual(abs(new - old), 0.5, "result area: new \(new) vs old \(old)")
+        XCTAssertGreaterThan(captioned, new + 5, "the caption is what made it taller: \(captioned) vs \(new)")
+
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let (win, host) = hosted(RunnerResultLoader(), CGSize(width: 600, height: 120))
+        defer { win.contentView = nil; win.close() }
+        XCTAssertEqual(XrayDrawerLoaderTests.loaders(host, want: 1).count, 1, "one loader")
+        let tree = AXTreeSupport.poll(host) { $0.contains { $0.named(ProsperLoadingPane.loading) } }
+        XCTAssertTrue(tree.contains { $0.named(ProsperLoadingPane.loading) }, "still read as Loading: \(tree.map(\.names))")
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    /// #2216: the pane's caption wraps, centred, with `lineLimit: nil`; the default stays one line. Hosted at a narrow
+    /// width: a long title makes the wrapping pane taller. Mutant 2216-pane-limit-ignored fails here.
+    func testLongExtensionTitleWrapsAndTheDefaultCaptionStaysOneLine() {
+        _ = ThemeStore.shared
+        let long = String(repeating: "A very long extension title ", count: 6)
+        func h(_ p: ProsperLoadingPane) -> CGFloat {
+            NSHostingView(rootView: p.frame(width: 240).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        }
+        let one = h(ProsperLoadingPane(text: long, size: 40))
+        let wrap = h(ProsperLoadingPane(text: long, size: 40, lineLimit: nil))
+        XCTAssertGreaterThan(wrap, one + 20, "wrapping shows more lines: \(wrap) vs \(one)")
+        let short = h(ProsperLoadingPane(text: "Loading", size: 40))
+        XCTAssertLessThanOrEqual(abs(one - short), 0.5, "the default stays one line: \(one) vs \(short)")
+    }
+
+    /// #2216: an extension window's loading node shows its whole title (it wrapped as a headline before #2206): the
+    /// renderer hosted at a narrow width grows with a long title. Mutant 2216-title-one-line fails here.
+    func testExtensionLoadingNodeWrapsALongTitle() {
+        _ = ThemeStore.shared
+        let long = String(repeating: "A very long extension title ", count: 6)
+        func h(_ title: String) -> CGFloat {
+            let v = ExtensionRenderedView(node: .spinner(title, subtitle: "from the example feed"), onAction: { _, _, _ in })
+            return NSHostingView(rootView: v.frame(width: 240).fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        }
+        let shortH = h("Fetching rates")
+        let longH = h(long)
+        XCTAssertGreaterThan(shortH, 0, "laid out")
+        XCTAssertGreaterThan(longH, shortH + 20, "the long title wraps: \(longH) vs \(shortH)")
+    }
+
     /// The marketplace list draws the loader only while its first page loads (no rows, no error); a next page keeps
     /// the small spinner under the rows, an error shows instead. The root view fetches on appear (network), so the
     /// branch is read through its predicate. Mutant 2206-market-predicate fails here.
