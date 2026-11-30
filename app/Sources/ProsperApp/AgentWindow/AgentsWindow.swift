@@ -719,6 +719,7 @@ final class AgentsNSWindow: NSWindow {
         if !p.tabs.contains(p.tab) { p.tab = .tasks }   // #2182: a stored tab whose gate is off: decided here at open, never by a read
         p.close = { panels.remembered[target] = false; panels.close(pane) }   // #2055: the panel's own close is the person's too
         p.fallback = fallback
+        p.stopShell = { [weak model] key, id in await model?.stopShell(key, id: id) ?? "the window closed" }   // #2052
         p.isCurrent = { [weak model, weak p] in
             guard let model, let p else { return false }
             return panels.open[pane] === p && model.newSession == nil && XrayTarget.of(model.selectedRow) == target

@@ -118,10 +118,54 @@ final class DchShellsTests: XCTestCase {
         XCTAssertEqual(shells.count, 3, "the null-id monitor is kept, so the count is right")
         XCTAssertEqual(shells.map(\.monitor), [true, true, false])
         XCTAssertEqual(shells.first, DchShell(id: "m2", pid: 5002, started: 1784995200, command: "tail -f build.log",
-                                              description: "Watch the build", monitor: true))
+                                              description: "Watch the build", monitor: true,
+                                              output: "/Users/example/m2.output", pgid: 5002))   // #2052: both now read
         XCTAssertTrue(shells.dropFirst().first?.id == .some(nil), "id null: kept with no id")
         XCTAssertEqual(shells.dropFirst().first?.pid, 5001)
         XCTAssertTrue(shells.last?.id == "b7x1" && shells.last?.monitor == false, "a Bash shell is never a monitor")
+    }
+
+    /// #2052: dch's `output` (the shell's .output file) and `pgid`, on a Bash shell and a null-id monitor. Red at TIP (no
+    /// output or pgid fields).
+    func testOutputAndPgidDecodeOnBothShapesAndANullId() throws {
+        let json = """
+        [{"name":"api","shells":[
+          {"id":"b7x1","pid":4242,"started":1784995100,"command":"swift test","background":true,
+           "output":"/Users/example/.claude/tasks/b7x1.output","pgid":4240},
+          {"id":null,"pid":5001,"started":1784995150,"command":"tail -f build.log","monitor":true,
+           "output":"/Users/example/.claude/tasks/m1.output"},
+          {"id":"b6z9","pid":4001,"started":1784994900,"command":"sleep 30"}]}]
+        """
+        let shells = try XCTUnwrap(rows(json).first?.shells)
+        XCTAssertEqual(shells.count, 3)
+        XCTAssertEqual(shells.first, DchShell(id: "b7x1", pid: 4242, started: 1784995100, command: "swift test", background: true,
+                                              output: "/Users/example/.claude/tasks/b7x1.output", pgid: 4240))
+        XCTAssertTrue(shells.dropFirst().first?.id == .some(nil), "null id kept")
+        XCTAssertEqual(shells.dropFirst().first?.output, "/Users/example/.claude/tasks/m1.output")
+        XCTAssertTrue(shells.dropFirst().first?.pgid == nil, "no pgid key: the pid leads its group")
+        XCTAssertTrue(shells.last?.output == nil && shells.last?.pgid == nil, "an older dch: neither key")
+    }
+
+    /// #2052: a bad `output` or `pgid` drops alone (the shell stays). Mutants 2052-output-relative, 2052-output-nul,
+    /// 2052-output-pathmax and 2052-pgid-range each fail one line here.
+    func testBadOutputOrPgidDropsAloneAndKeepsTheShell() throws {
+        let long = "/" + String(repeating: "a", count: Int(PATH_MAX))
+        func shell(_ extra: String) throws -> DchShell {
+            let json = #"[{"name":"api","shells":[{"id":"b1","pid":41,"started":9000,"command":"npm test","#
+            return try XCTUnwrap(rows(json + extra + "}]}]").first?.shells?.first, extra)
+        }
+        for v in [#""tasks/b1.output""#, #""""#, #""/Users/example/a\u0000b.output""#, "\"\(long)\"", "5", "null", "true"] {
+            let sh = try shell(#""pgid":7,"output":"# + v)
+            XCTAssertTrue(sh.output == nil, "output \(v.prefix(40)) dropped")
+            XCTAssertEqual(sh.pgid, 7, "the rest kept")
+        }
+        XCTAssertTrue(DchShell.outputPath("/Users/example/a\u{0}b.output") == nil, "a NUL")
+        XCTAssertTrue(DchShell.outputPath(long) == nil, "past PATH_MAX")
+        let fits = "/" + String(repeating: "a", count: Int(PATH_MAX) - 1)
+        XCTAssertEqual(DchShell.outputPath(fits), fits, "PATH_MAX bytes: kept")
+        for v in ["0", "-4", "2147483648", "true", #""4240""#, "4.5"] {
+            XCTAssertTrue(try shell(#""pgid":"# + v).pgid == nil, "pgid \(v) dropped")
+        }
     }
 
     /// Only a JSON null id stands for "no id"; any other non-text id still drops the element, and only a JSON true

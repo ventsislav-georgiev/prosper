@@ -1437,6 +1437,34 @@ final class AgentWindowModel: ObservableObject {
     var remoteRun: @Sendable (_ args: [String], _ env: [String: String]) -> Data? = { args, env in
         NSClassFromString("XCTestCase") == nil ? DchCommand.runIsland(args: args, env: env) : nil
     }
+    /// #2052: the Shells tab's Stop, `dch --stop-shell <name> <id> --json` (dch re-checks the shell and ends its tree;
+    /// Prosper never signals a pid itself), through the island's bounded runner; none under XCTest.
+    var stopShellRun: @Sendable (_ args: [String], _ env: [String: String], _ timeout: TimeInterval) -> Data? = { args, env, timeout in
+        NSClassFromString("XCTestCase") == nil ? DchCommand.runIsland(args: args, env: env, timeout: timeout) : nil
+    }
+    /// #2052: the stop's bound, not `islandTimeout` (4 s): dch's --stop-shell re-checks the shell and waits for its process
+    /// tree to end (about 3 s, longer under load), and killing dch mid-way can abort the stop.
+    nonisolated static let stopShellTimeout: TimeInterval = 15
+    /// #2052: what the row says when dch gave no answer inside `stopShellTimeout`: not a failure (the shell may well have
+    /// stopped; the next list refresh drops its row if so).
+    nonisolated static let stopShellNoAnswer = "dch did not answer in \(Int(stopShellTimeout)) s"
+    /// #2052: stops one shell of the live local session `key` by its dch id, the run off main; nil once dch says it
+    /// stopped, else the short reason the row shows after "Couldn't stop: ". A name or id dch would read as a flag never runs.
+    func stopShell(_ key: AgentSessionKey, id: String) async -> String? {
+        guard !key.name.isEmpty, !key.name.hasPrefix("-"), !id.isEmpty, !id.hasPrefix("-") else { return "not a shell dch can name" }
+        let run = stopShellRun, args = ["--stop-shell", key.name, id, "--json"], env = AgentIsland.listEnv(dir: key.dir)
+        return Self.stopShellReason(await Task.detached(priority: .utility) { run(args, env, Self.stopShellTimeout) }.value)
+    }
+    /// #2052: dch's one `--json` line `{"name","id","result":"ok|failed","reason"}`: nil for "ok"; else its reason, or
+    /// what went wrong (no answer in the runner's bound, or not that line).
+    nonisolated static func stopShellReason(_ out: Data?) -> String? {
+        guard let out else { return stopShellNoAnswer }
+        guard out.count <= 4096, let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], let r = o["result"] as? String
+        else { return "unexpected answer from dch" }
+        if r == "ok" { return nil }
+        let why = (o["reason"] as? String).map { OutsideText.shown($0, max: 60) } ?? ""
+        return why.isEmpty ? "dch could not stop it" : why
+    }
     /// Where that call runs: off main in the app; under XCTest inline, so a fake's answer is in at once.
     var remoteOffMain = NSClassFromString("XCTestCase") == nil
     /// Monotonic seconds for the remote call's spacing (tests set it).
