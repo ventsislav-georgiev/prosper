@@ -1,0 +1,62 @@
+{
+ "entry": "2215",
+ "filter": "XrayQuestionsRetryTests",
+ "mutants": [
+  {
+   "name": "2215-hint-during-retries",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "if questionsFails > Self.questionsBackoff.count, let t = questionsGoodAt",
+   "new": "if questionsFails >= Self.questionsBackoff.count, let t = questionsGoodAt",
+   "expect": "killed",
+   "note": "#2215: XrayPoller.swift: \"if questionsFails > Self.questionsBackoff.count, let t = questionsGoodAt\" -> \">=\"; must fail: XrayQuestionsRetryTests/testFailurePastTheRetriesSaysTheAnswersAge (\"no line during the 2/5/15 s retries\": the 3rd failure shows \"Updated 1m ago\");"
+  },
+  {
+   "name": "2215-no-hint",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "let t = questionsGoodAt { put(\\.questionsStaleSince, t) }",
+   "new": "let t = questionsGoodAt { _ = t }",
+   "expect": "killed",
+   "note": "#2215: XrayPoller.swift: \"{ put(\\.questionsStaleSince, t) }\" -> \"{ _ = t }\"; must fail: testFailurePastTheRetriesSaysTheAnswersAge (footer [] after the 4th failure), testEmptyListPastTheRetriesSaysItsAge."
+  },
+  {
+   "name": "2215-first-answer-time",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "questionsGoodAt = since ?? now()",
+   "new": "questionsGoodAt = questionsGoodAt ?? since ?? now()",
+   "expect": "killed",
+   "note": "#2215: XrayPoller.swift: \"questionsGoodAt = since ?? now()\" -> \"questionsGoodAt = questionsGoodAt ?? since ?? now()\"; must fail: testFailurePastTheRetriesSaysTheAnswersAge (last assert reads \"Updated 2m ago\", the open's 134 s, not 52 s from the newer answer)."
+  },
+  {
+   "name": "2215-stale-time-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "questionsGoodAt = since ?? now()",
+   "new": "questionsGoodAt = now()",
+   "expect": "killed",
+   "note": "#2215: XrayPoller.swift: \"questionsGoodAt = since ?? now()\" -> \"questionsGoodAt = now()\"; must fail: testDchStaleShapesAreAnswers (after 4 failures the kept stale none reads \"Updated 1m ago\", not its own \"3m\")."
+  },
+  {
+   "name": "2215-empty-no-hint",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "+ (t == .questions ? questionsUpdated : [])",
+   "new": "+ (t == .questions ? [] : [])",
+   "expect": "killed",
+   "note": "#2215: XrayPanel.swift emptyLines: \"+ (t == .questions ? questionsUpdated : [])\" -> \"+ (t == .questions ? [] : [])\"; must fail: testEmptyListPastTheRetriesSaysItsAge, testDchStaleShapesAreAnswers (the \"Updated 3m ago\" line missing under \"No questions\")."
+  },
+  {
+   "name": "2215-stale-is-failed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ": !p.stale && t.tasks.isEmpty",
+   "new": ": t.tasks.isEmpty",
+   "expect": "killed",
+   "note": "#2215: XrayPanel.swift parse: \": !p.stale && t.tasks.isEmpty\" -> \": t.tasks.isEmpty\"; must fail: testDchStaleShapesAreAnswers (dch's stale kept empty list, source none + warn, reads .failed)."
+  },
+  {
+   "name": "2215-age-drops-stale",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "age = try? c.decodeIfPresent(Double.self, forKey: .age)",
+   "new": "age = try c.decodeIfPresent(Double.self, forKey: .age)",
+   "expect": "killed",
+   "note": "#2215: XrayPanel.swift staleHeader: \"age = try? c.decodeIfPresent(Double.self, forKey: .age)\" -> \"age = try c.decodeIfPresent(...)\"; must fail: testStaleWithABadAgeIsStillStale (a string age throws, the whole header decode fails, stale false, footer [])."
+  }
+ ]
+}
