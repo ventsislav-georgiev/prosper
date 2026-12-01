@@ -907,16 +907,20 @@ final class XrayPanelModel: ObservableObject {
     /// #2259: `t` shows a whole answer: its rows (not cut), or with none its "No …" line.
     func whole(_ t: XrayTab) -> Bool { has(t) ? !cut.contains(t) : heard.contains(t) && !unavailable.contains(t) }
 
-    /// #2259 (QA n1): `t`'s source is read no more while this panel is open: Prompts / Refs refused, Tasks over the cap
-    /// (#1407), Schedules once the follow (its only reader) ended. Questions has its own line (#2215).
+    /// #2259 (QA n1): `t`'s source is read no more while this panel is open: Prompts / Refs / Memory refused, Tasks failed or over
+    /// the cap (#1407), Schedules once the follow (its only reader) ended. Questions has its own line (#2215).
     func stopped(_ t: XrayTab) -> Bool {
         switch t {
-        case .prompts, .refs: refused.contains(t)
-        case .tasks: tasksRefused
+        case .prompts, .refs, .memory: refused.contains(t)
+        case .tasks: tasksStopped
         case .schedules: follow?.running != true
-        case .memory, .questions, .search: false
+        case .questions, .search: false
         }
     }
+
+    /// #2259 (QA n1): the Tasks poll's stop, shared by the tick and stopped(.tasks): over the cap (#1407), or a failed
+    /// read with dch's mtime unmoved (design 3.9). One stat of the dch path per call.
+    var tasksStopped: Bool { tasksRefused || failed && dch.flatMap(mtime) == failedMtime }
 
     /// #2259 (QA n1): over kept rows whose source stopped (stopped(_:)): "Updated <age> ago", the age of the list's
     /// landing (landedAt, XrayTaskRow.age as questionsUpdated, moving with the ticker's minute), "Updated earlier" with
@@ -3600,7 +3604,7 @@ struct XrayPanelView: View {
             }
             .modifier(XrayAnchoredScroll(panel: panel, tab: .memory, shown: .init(gen: panel.listGen, ids: lines.map(\.id))))   // #1972, #1979
             // #2227: "<shown> of <total>" while a filter is typed (the tab and a lone group say no count)
-            ForEach(panel.memoryFilterNote(lines) + panel.goneFooter, id: \.self) { faint($0) }
+            ForEach(panel.memoryFilterNote(lines) + panel.staleLine(.memory) + panel.goneFooter, id: \.self) { faint($0) }
         }
         .padding(sz(10))
     }
