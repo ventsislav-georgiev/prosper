@@ -207,6 +207,9 @@ tag from the now-released section and put it on the new top draft.
   working". (#2260)
 - The X-ray drawer keeps a shown list under "Updating…" until the new one is whole, on every tab,
   instead of flipping back to "Reading…"; a failed refresh keeps the list. (#2259)
+- X-ray: a list the drawer can no longer refresh while it is open (Prompts or Refs refused, Tasks
+  over the size limit, Schedules after the live follow ended) now says how old it is ("Updated 5m
+  ago") instead of looking current. (#2259)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

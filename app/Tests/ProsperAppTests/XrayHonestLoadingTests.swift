@@ -625,4 +625,92 @@ final class XrayHonestLoadingTests: XCTestCase {
             p.stop()
         }
     }
+
+    /// QA n1 (#2259): a kept list whose source this panel reads no more (Prompts refused, Tasks over the cap, Schedules
+    /// once the follow ended) says how old it is, as Questions' #2215 line: "Updated <age> ago" from when that list
+    /// landed, "Updated earlier" with no time known; none while the source still polls (Tasks' exit 2) and none with no
+    /// rows (unavailable). Red with staleLine returning [] (the kept list reads as current).
+    func testAStoppedSourceSaysHowOldTheKeptListIs() async throws {
+        let remote = XrayTarget(name: "example-host:api", dir: nil)
+        let c = XrayChaptersTests(), clock = XrayChaptersTests.Clock(), run = XrayChaptersTests.Run(), q = c.panel(remote, clock)
+        await c.open(q, run)
+        XCTAssertTrue(q.has(.prompts), "control: Prompts shown")
+        XCTAssertEqual(q.staleLine(.prompts), [], "still polled: no line")
+        run.chapters = (6, Data())
+        await c.tick(q, clock, at: 5 * 60)
+        XCTAssertNotNil(q.dchChapters, "control: exit 6 keeps the list (R3)")
+        XCTAssertEqual(q.staleLine(.prompts), ["Updated 5m ago"], "the age of the list that landed at the open")
+        clock.t = XrayChaptersTests.base + 2 * 3600
+        XCTAssertEqual(q.staleLine(.prompts), ["Updated 2h ago"], "it moves with the clock")
+        q.select(.prompts)
+        clock.t += 60
+        XCTAssertGreaterThan(publishes(q) { q.tick() }, 0, "the ticker redraws it each minute")
+        q.stop()
+        let gone = c.panel(remote, XrayChaptersTests.Clock()), r2 = XrayChaptersTests.Run()
+        r2.chapters = (6, Data())
+        await c.open(gone, r2)
+        XCTAssertEqual(gone.emptyLines(.prompts), ["Prompts unavailable"], "refused with no rows: unavailable")
+        XCTAssertEqual(gone.staleLine(.prompts), [])
+        gone.stop()
+
+        var at = XrayChaptersTests.base
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        p.now = { at }
+        p.take((0, XrayPanelTasksTests.tasksOut))
+        at += 3 * 60
+        p.take((2, Data()))
+        XCTAssertNotNil(p.tasks, "control: a transient failure keeps the list")
+        XCTAssertEqual(p.staleLine(.tasks), [], "exit 2: the source still polls (on the mtime), no line")
+        p.take((XrayPanels.overCap, Data()))
+        XCTAssertNotNil(p.tasks, "control: over the cap keeps the list")
+        XCTAssertEqual(p.staleLine(.tasks), ["Updated 3m ago"], "#1407: no Tasks read again")
+        XCTAssertEqual(p.footer.first, "Updated 3m ago", "drawn in the Tasks footer")
+        let k = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        k.seed(XrayPanels.Kept(tasks: XrayPanelModel.tasksTab((0, XrayPanelTasksTests.tasksOut)), anchors: [:]))
+        k.take((XrayPanels.overCap, Data()))
+        XCTAssertEqual(k.staleLine(.tasks), ["Updated earlier"], "kept from the last panel: no land time")
+
+        let s = S()
+        try await s.withFollow { fake, panels in
+            let sc = XrayFollowTests.Clock(), p = await s.panel(panels, clock: sc)
+            s.send(fake, [XrayFollowTests.snapshot()] + S.schedules([S.cron("c1")]))
+            XCTAssertNotNil(p.schedules, "control: a schedule shown")
+            XCTAssertEqual(p.staleLine(.schedules), [], "the follow still reads it")
+            fake.end(1, 0)
+            sc.t = XrayChaptersTests.base + 10 * 60
+            p.tick()
+            await p.reading?.value
+            XCTAssertNotNil(p.schedules, "control: the ended follow's schedules stay")
+            XCTAssertEqual(p.staleLine(.schedules), ["Updated 10m ago"], "the follow was its only reader")
+            p.stop()
+        }
+    }
+
+    /// QA n2 and INFO 1 (#2259): a follow that ends leaves a new-query search in flight ("Reading…" until it answers,
+    /// takeSearch / cancel settle it), and its replay never puts its older block over a newer whole one-shot answer
+    /// held for the block (the one-shot's rows stay, "Updating…" goes). Red with the tick's .search skip gone (no
+    /// Reading…, no hits) or takeFollow's awaitFollow skip gone (the follow's ["1", "2"] come back).
+    func testAnEndedFollowKeepsASearchInFlightAndANewerOneShot() async throws {
+        let t = T()
+        try await t.withFollow { fake, panels in
+            let clock = T.Clock()
+            let p = t.panel(panels, clock: clock)
+            await t.open(p, XrayChaptersTests.Run().run)
+            t.send(fake, [XrayFollowTests.snapshot()] + Self.tasks(partial: false, ["1", "2"]) + Self.memory(partial: false, ["m1"]))
+            XCTAssertEqual(p.tasks?.tasks.map(\.id), ["1", "2"], "control: the follow's block")
+            p.take((0, Self.ndjson(Self.tasks(partial: false, ["9"]))))
+            XCTAssertEqual(p.tasks?.tasks.map(\.id), ["9"], "control: a newer whole one-shot swaps in")
+            XCTAssertTrue(p.updating(.tasks) && p.awaitFollow.contains(.tasks), "control: held for the follow's block")
+            p.searchable = true
+            p.mark(.search, false, final: false)   // runSearch's new query: no hits, its read in flight
+            XCTAssertTrue(p.searchReading, "control: Reading…")
+            fake.end(1, 0)
+            await t.tick(p, clock, at: 1)
+            XCTAssertNil(p.follow, "control: the ended follow left the panel")
+            XCTAssertEqual(p.tasks?.tasks.map(\.id), ["9"], "INFO 1: the newer one-shot stays")
+            XCTAssertFalse(p.updating(.tasks), "and settles")
+            XCTAssertTrue(p.searchReading, "n2: the search in flight still says Reading…")
+            p.stop()
+        }
+    }
 }
