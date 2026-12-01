@@ -295,6 +295,11 @@ enum AgentWindowText {
     /// #1953: the command pill's Run: a command over more than one line or with a hidden character.
     static let runOneLine = "Only a one-line command with no hidden characters can run from here"
     static let ran = "Sent"
+    /// #2260: Run's "!" text typed and Enter pressed while dch said working: Claude Code queues it (dch's working can be a
+    /// redraw, so the text does not claim a turn is running).
+    static let ranQueued = "Sent. If Claude is working, it runs once the current step ends"
+    /// #2260: Run refused: Claude's input (the composer) holds text, so nothing is typed over it.
+    static let runComposerText = "Claude's input has text. Send or clear it first, then Run"
     /// #1953: the pane's key has no live row in the list.
     static let notRunning = "This session isn't running"
     static let noScreen = "This dch can't confirm a message. Open in terminal"
@@ -614,6 +619,11 @@ struct AgentWindowDriver: Sendable {
         if let why = refusal(shown, lite: AgentWindowText.noScreen, codex: codex) { return .failed(why) }
         let head = Self.head(text), before = Self.count(head, in: shown)
         if let why = Self.sayFailure(Self.sayReply(io.say(key, text)), shell: text.hasPrefix("!")) { return .failed(why) }
+        return confirm(head, before: before)
+    }
+
+    /// After a `--say` dch took: Claude started working (or asks something), or `head` shows on screen more than `before`.
+    private func confirm(_ head: String, before: Int) -> AgentWindowOutcome {
         for _ in 0..<confirmReads {
             pause(confirmStep)
             let st = status()
@@ -621,6 +631,30 @@ struct AgentWindowDriver: Sendable {
             if Self.count(head, in: io.read(key)) > before { return .done }
         }
         return .failed(AgentWindowText.unconfirmed)
+    }
+
+    /// #2260: Claude Code's composer (`composer`: a "❯" row between rules) is on `screen`; false for a dialog, bash mode's
+    /// "!" glyph or a half repaint. Whether it is empty is dch's --say gate's call: a plain read has no dim attribute, so
+    /// Claude Code's dim placeholder or prompt suggestion in an empty box reads as text here.
+    static func composerShown(_ screen: String) -> Bool {
+        composer(AgentPrompt.unframe(screen.split(separator: "\n", omittingEmptySubsequences: false))) != nil
+    }
+
+    /// #2260: the command pill's Run ("! <command>", AgentWindowInteraction.runText), on Claude's screen, never dch's state
+    /// (a redraw reads as working): the read right before it shows no prompt or dialog and an empty read fails closed
+    /// (`refusal`), and Claude's composer is on screen (`composerShown`). dch's --say types only into an empty composer
+    /// (its gate tells a dim placeholder from typed text): its "draft" skip is `runComposerText`. Claude Code takes typed
+    /// input during a turn and queues it, so a working session gets it too (`ranQueued`, as dch's --say returns once Enter
+    /// took it); else confirmed as `send`.
+    func run(_ text: String) -> AgentWindowOutcome {
+        let shown = io.read(key)
+        if let why = refusal(shown, lite: AgentWindowText.noScreen) { return .failed(why) }
+        guard Self.composerShown(shown) else { return .failed(AgentWindowText.unconfirmed) }
+        let busy = status() == "working"
+        let head = Self.head(text), before = Self.count(head, in: shown), reply = Self.sayReply(io.say(key, text))
+        if reply?.result == "skipped", reply?.reason == "draft" { return .failed(AgentWindowText.runComposerText) }
+        if let why = Self.sayFailure(reply, shell: true) { return .failed(why) }
+        return busy ? .answered(AgentWindowText.ranQueued) : confirm(head, before: before)
     }
 
     /// dch's `--say --json` line for the session: (result, reason); nil for no answer or
@@ -1289,10 +1323,11 @@ final class AgentWindowInteraction: ObservableObject {
     // MARK: The command pill's Run (#1953)
 
     /// Why Run is off for the pane's own session `s` (its live row now, any pane, focused or not; nil: no live row), nil
-    /// while it may run: idle or done only.
+    /// while it may run. #2260: a Claude row is never off for its state (the driver's `run` reads its screen); a Codex
+    /// row (no composer read for Codex here) only while idle or done, as before.
     func runOff(_ s: AgentSession?) -> String? {
         guard let s else { return AgentWindowText.notRunning }
-        if s.state == .idle || s.state == .done { return nil }
+        if !AgentIsland.runsCodex(s, records: []) || s.state == .idle || s.state == .done { return nil }
         return AgentWindowText.named(s.state == .blocked ? AgentWindowText.blocked : AgentWindowText.working,
                                      codex: AgentIsland.runsCodex(s, records: []))
     }
@@ -1303,15 +1338,19 @@ final class AgentWindowInteraction: ObservableObject {
         return "! " + t
     }
 
-    /// Run: "! <command>" as one message to the pane's own session `session`, the way send() does (the row lock, not-in-front, busy,
-    /// then the driver's idle/done gate, screen refusal and confirm reads). Every outcome goes to `tell` ("Sent" on success).
+    /// Run: "! <command>" as one message to the pane's own session `session` (the row lock, not-in-front, busy). #2260: a
+    /// Claude row through the driver's `run` (an empty composer, no prompt on screen; working or not); a Codex row as
+    /// before, the driver's `send` (idle/done gate, screen refusal, confirm reads). Every outcome goes to `tell`.
     func run(_ command: String, session: AgentSession?, tell: @escaping @MainActor (String) -> Void) {
         if let why = runOff(session) { return tell(why) }
         guard let s = session else { return }
         guard let text = Self.runText(command) else { return tell(AgentWindowText.runOneLine) }
-        let d = driver(s)
-        act(s, prompt: nil, run: { io in d(io).send(text) }, tell: { r in
-            if case .failed(let why) = r { tell(why) } else { tell(AgentWindowText.ran) }
+        let d = driver(s), codex = AgentIsland.runsCodex(s, records: [])
+        act(s, prompt: nil, run: { io in codex ? d(io).send(text) : d(io).run(text) }, tell: { r in
+            switch r {
+            case .failed(let why), .answered(let why): tell(why)
+            case .done: tell(AgentWindowText.ran)
+            }
         })
     }
 

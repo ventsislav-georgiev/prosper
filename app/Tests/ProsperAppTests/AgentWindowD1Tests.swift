@@ -133,14 +133,14 @@ final class AgentWindowD1Tests: XCTestCase {
     // MARK: - The mapping rides on the island's own --ls-json read
 
     /// #1959 (QA R1953 n2): the window terminal's Run answers (runOff / run) read the store's live row: a live idle row may
-    /// run, a working one says why, a key with no row or no key is off, and a closed window is off for every row.
+    /// run, a working one too (#2260), a key with no row or no key is off, and a closed window is off for every row.
     @MainActor
     func testRunWiringReadsTheLiveRowAndIsOffForAMissingRowOrAClosedWindow() {
         let idle = session("api", .idle), busy = session("api-qa", .working)
         let m = windowModel(store([idle, busy]))
         let t = m.windowTerminal
         XCTAssertTrue(t.runOff(idle.key) == nil, "live idle row: Run on")
-        XCTAssertEqual(t.runOff(busy.key), AgentWindowText.working)
+        XCTAssertTrue(t.runOff(busy.key) == nil, "#2260: a working Claude row too (the screen decides)")
         let gone = AgentSessionKey(dir: "/tmp/dch-test", name: "gone")
         XCTAssertEqual(t.runOff(gone), AgentWindowText.notRunning, "no row")
         XCTAssertEqual(t.runOff(nil), AgentWindowText.notRunning, "no key")

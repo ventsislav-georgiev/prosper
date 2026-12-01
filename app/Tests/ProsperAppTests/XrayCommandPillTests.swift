@@ -472,22 +472,18 @@ final class XrayCommandPillTests: XCTestCase {
         XCTAssertTrue(cond(), what)
     }
 
-    /// Red if Run sends without the "! " prefix, through anything but one --say, while working or blocked, with no live
-    /// row, only for the followed session (R1: a side-by-side pane's own idle session runs too), or says nothing on success.
-    func testRunSendsBangCommandOnlyWhileIdleOrDone() {
+    /// Red if Run sends without the "! " prefix, through anything but one --say, with no live row, only for the followed
+    /// session (R1: a side-by-side pane's own idle session runs too), or says nothing on success. #2260: a Claude row's
+    /// list state (working, blocked) never turns Run off.
+    func testRunSendsBangCommandToThePanesSession() {
         let f = Fake(statuses: ["idle", "working"])
         let i = interaction(f)
         var told: [String] = []
-        for (state, why) in [(AgentState.working, AgentWindowText.working), (.blocked, AgentWindowText.blocked)] {
-            XCTAssertEqual(i.runOff(session(state)), why)
-            i.run("ls -la", session: session(state)) { told.append($0) }
-            XCTAssertFalse(i.busy)
-            XCTAssertEqual(told.last, why)
-        }
+        for state in [AgentState.working, .blocked, .idle, .done] { XCTAssertNil(i.runOff(session(state)), "\(state)") }
         XCTAssertEqual(i.runOff(nil), AgentWindowText.notRunning, "no live row: off")
         i.run("ls -la", session: nil) { told.append($0) }
         XCTAssertEqual(told.last, AgentWindowText.notRunning)
-        XCTAssertEqual(f.lock.withLock { f.says }, [], "nothing typed while working, blocked or with no live row")
+        XCTAssertEqual(f.lock.withLock { f.says }, [], "nothing typed with no live row")
         // the followed (focused) session is another one: the pane's own idle session still runs
         i.follow(AgentSession(key: AgentSessionKey(dir: Self.key.dir, name: "focused"), alias: "", activity: 1, state: .idle, agents: 0))
         XCTAssertTrue(i.runOff(session(.idle)) == nil)
@@ -495,7 +491,93 @@ final class XrayCommandPillTests: XCTestCase {
         until("ran") { !i.busy }
         XCTAssertEqual(f.lock.withLock { f.says }, ["! ls -la"])
         XCTAssertEqual(told.last, AgentWindowText.ran)
-        XCTAssertTrue(i.runOff(session(.done)) == nil, "done too")
+    }
+
+    // #2260: Run gates on Claude's screen (an empty composer, no prompt), never on dch's busy state.
+
+    static let draftScreen = "⏺ Done.\n\n" + AgentWindowInteractionTests.rule + "\n❯ fix the build\n" + AgentWindowInteractionTests.rule
+
+    func runVia(_ f: Fake, _ state: AgentState = .idle, foreground: Bool? = nil) -> [String] {
+        let i = interaction(f)
+        var told: [String] = [], s = session(state)
+        s.claudeForeground = foreground
+        i.run("gh pr merge 588", session: s) { told.append($0) }
+        until("answered") { !told.isEmpty }
+        return told
+    }
+
+    /// (a) Red if an idle session with an empty composer does not get "! <command>" typed or says anything but Sent.
+    func testRunIdleEmptyComposerSends() {
+        let f = Fake(statuses: ["idle", "working"])
+        XCTAssertEqual(runVia(f), [AgentWindowText.ran])
+        XCTAssertEqual(f.lock.withLock { f.says }, ["! gh pr merge 588"])
+    }
+
+    /// (b) the bug: red if a session dch (or the list) reports working, with an empty composer, is refused instead of
+    /// getting the command typed, or the notice claims anything but the queued wording.
+    func testRunWhileWorkingWithAnEmptyComposerSends() {
+        let f = Fake(statuses: ["working"])
+        XCTAssertEqual(runVia(f, .working), [AgentWindowText.ranQueued])
+        XCTAssertEqual(f.lock.withLock { f.says }, ["! gh pr merge 588"])
+        let d = AgentWindowDriver(key: Self.key, io: Fake(statuses: ["working"]).io, pause: { _ in })
+        XCTAssertEqual(d.run("! ls"), .answered(AgentWindowText.ranQueued))
+    }
+
+    /// (c) Red if dch's --say "draft" skip (its gate saw typed, not dim, text in the composer) says anything but
+    /// runComposerText, or anything but that one --say reached the session (no key, no Enter after it).
+    func testRunRefusesWhenDchSaysTheComposerHasADraft() {
+        for (state, st) in [(AgentState.idle, "idle"), (.working, "working")] {
+            let f = Fake(statuses: [st], screens: [Self.draftScreen],
+                         reply: #"{"name":"s","result":"skipped","reason":"draft","detail":""}"#)
+            XCTAssertEqual(runVia(f, state), [AgentWindowText.runComposerText], st)
+            XCTAssertEqual(f.lock.withLock { f.says }, ["! gh pr merge 588"], "\(st): dch's say, the only write")
+            XCTAssertEqual(f.lock.withLock { f.keys }, [], "\(st): no key after it")
+        }
+    }
+
+    /// (c2) the placeholder case: red if text the plain read shows in the box (Claude Code's dim placeholder or prompt
+    /// suggestion) refuses on Prosper's side instead of going to dch, whose gate said empty (ok): sent.
+    func testRunSendsWhenTheReadShowsTextButDchTypesIt() {
+        let placeholder = "⏺ Done.\n\n" + AgentWindowInteractionTests.rule + "\n❯ Try \"fix lint errors\"\n"
+            + AgentWindowInteractionTests.rule
+        let f = Fake(statuses: ["idle", "working"], screens: [placeholder])
+        XCTAssertEqual(runVia(f), [AgentWindowText.ran])
+        XCTAssertEqual(f.lock.withLock { f.says }, ["! gh pr merge 588"])
+        XCTAssertTrue(AgentWindowDriver.composerShown(AgentWindowInteractionTests.idleScreen))
+        XCTAssertTrue(AgentWindowDriver.composerShown(Self.draftScreen))
+        XCTAssertFalse(AgentWindowDriver.composerShown("⏺ Done.\n! ls\n"), "no composer")
+    }
+
+    /// (d) Red if a permission card, a plan approval or a question on screen does not refuse as before, or anything is typed.
+    func testRunRefusesAPromptOnScreen() {
+        let screens = [AgentWindowInteractionTests.permission(), AgentWindowInteractionTests.planScreen(caret: 1),
+                       AgentWindowInteractionTests.singleScreen(caret: 1)]
+        for screen in screens {
+            let f = Fake(statuses: ["working"], screens: [screen])
+            XCTAssertEqual(runVia(f, .working), [AgentWindowText.promptShown], screen)
+            XCTAssertEqual(f.lock.withLock { f.says }, [], screen)
+        }
+    }
+
+    /// (e) Red if an empty read (dch timed out), a dch with no mirror, or a screen with no composer types anything.
+    func testRunFailsClosedOnAnEmptyOrFailedRead() {
+        let f = Fake(statuses: ["idle"], screens: [""])
+        XCTAssertEqual(runVia(f), [AgentWindowText.unconfirmed])
+        let g = Fake(statuses: ["idle"], screens: [""])
+        g.lite = true
+        XCTAssertEqual(runVia(g), [AgentWindowText.noScreen])
+        let h = Fake(statuses: ["idle"], screens: ["⏺ Done.\n"])
+        XCTAssertEqual(runVia(h), [AgentWindowText.unconfirmed], "no composer on screen")
+        for x in [f, g, h] { XCTAssertEqual(x.lock.withLock { x.says }, []) }
+    }
+
+    /// (f) Red if a session whose Claude is not in front (the list's claudeForeground false) gets anything typed.
+    func testRunRefusesWhenClaudeIsNotInFront() {
+        let f = Fake(statuses: ["idle"])
+        XCTAssertEqual(runVia(f, .working, foreground: false), [AgentWindowText.notForeground])
+        XCTAssertEqual(f.lock.withLock { f.says }, [])
+        let g = Fake(statuses: ["idle"], reply: #"{"name":"s","result":"failed","reason":"not_foreground","detail":""}"#)
+        XCTAssertEqual(runVia(g), [AgentWindowText.notForeground], "dch's own not_foreground")
     }
 
     /// Red if a command over two lines, or with a tab or a hidden character, is cleaned and sent instead of refused whole.
@@ -512,8 +594,8 @@ final class XrayCommandPillTests: XCTestCase {
         XCTAssertEqual(AgentWindowInteraction.runText(" make all "), "! make all")
     }
 
-    /// Red if dch's "draft" skip of a "!" text reads as a draft in the composer instead of Claude's shell mode, or a plain
-    /// message's draft notice changed.
+    /// Red if dch's "draft" skip of a "!" text sent as a message reads as a draft in the composer instead of Claude's shell
+    /// mode, or a plain message's draft notice changed. #2260: Run says its composer text (runComposerText).
     func testADraftSkipOfARunIsShellMode() {
         let draft = #"{"name":"s","result":"skipped","reason":"draft","detail":""}"#
         let f = Fake(statuses: ["idle"], reply: draft)
@@ -526,7 +608,7 @@ final class XrayCommandPillTests: XCTestCase {
         var told: [String] = []
         i.run("ls", session: session(.idle)) { told.append($0) }
         until("refused") { !i.busy }
-        XCTAssertEqual(told, [AgentWindowText.shellMode])
+        XCTAssertEqual(told, [AgentWindowText.runComposerText])
     }
 
     /// #1962/#1966: red if a "!" text dch took back out (detail "taken back out") says anything but shellNotRun, a "!" text it could not
