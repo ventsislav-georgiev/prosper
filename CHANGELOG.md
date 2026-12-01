@@ -205,6 +205,8 @@ tag from the now-released section and put it on the new top draft.
 - Run on a command line in Agent Sessions sends it whenever Claude's input is empty, even while
   Claude works (Claude Code queues it); with text in the input it says so instead of "Claude is
   working". (#2260)
+- The X-ray drawer keeps a shown list under "Updating…" until the new one is whole, on every tab,
+  instead of flipping back to "Reading…"; a failed refresh keeps the list. (#2259)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

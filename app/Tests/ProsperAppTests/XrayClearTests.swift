@@ -326,7 +326,7 @@ final class XrayClearTests: XCTestCase {
             + " \u{00B7} counts in the last 500 rows"
         XCTAssertEqual(p.corpusLine, want)
         p.takeChapters((1, Data()))
-        XCTAssertTrue(p.corpusLine == nil, "a failed read keeps no label")
+        XCTAssertEqual(p.corpusLine, want, "#2259 (R3): a failed read keeps the shown list, its label with it")
         let fake = XrayFollowTests.Fake(), follow = XrayPanels.follow, ok = XrayPanels.followOK
         defer { (XrayPanels.follow, XrayPanels.followOK) = (follow, ok) }
         (XrayPanels.follow, XrayPanels.followOK) = (fake.follow, { true })

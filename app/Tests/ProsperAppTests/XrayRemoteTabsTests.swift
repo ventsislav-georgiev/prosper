@@ -99,7 +99,8 @@ final class XrayRemoteTabsTests: XCTestCase {
         XCTAssertEqual(run.tasksReads, 3, "Memory shown: no Tasks poll")
     }
 
-    /// Exit 4, 7 and a remote -1: the rows are kept and the footer says "host unreachable"; exit 1 and 6: no Tasks tab.
+    /// Exit 4, 7 and a remote -1: the rows are kept and the footer says "host unreachable"; exit 1 and 6: #2259 (R3) the
+    /// rows are kept too (they went to "Tasks unavailable" before), with no footer label and no Updating….
     func testExitLabelsOnATasksPoll() async throws {
         for (code, kept) in [(Int32(4), true), (7, true), (-1, true), (1, false), (6, false)] {
             let clock = Clock(), run = Run(), p = try panel(clock)
@@ -107,12 +108,12 @@ final class XrayRemoteTabsTests: XCTestCase {
             XCTAssertFalse(p.footer.contains(Self.label))
             run.tasks = (code, Data())
             await tick(p, clock, at: 15)
-            XCTAssertEqual(p.tasks?.tasks.count, kept ? 4 : nil, "exit \(code)")
-            XCTAssertEqual(p.tabs.filter(p.has), kept ? [.tasks, .memory] : [.memory], "exit \(code)")
+            XCTAssertEqual(p.tasks?.tasks.count, 4, "exit \(code): #2259 (R3) the shown list stays")
+            XCTAssertFalse(p.updating(.tasks), "exit \(code)")
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory], "exit \(code)")
             XCTAssertEqual(p.unreachable, kept, "exit \(code)")
             XCTAssertEqual(p.footer.contains(Self.label), kept, "exit \(code): \(p.footer)")
             XCTAssertEqual(p.tab, .tasks, "#2182: exit \(code): the shown tab stays")
-            if !kept { XCTAssertEqual(p.emptyLines(.tasks), ["Tasks unavailable"], "exit \(code)") }
         }
     }
 
@@ -182,20 +183,21 @@ final class XrayRemoteTabsTests: XCTestCase {
         await open(q, r2)
         r2.tasks = (1, Data("dch: the host's dch does not know --tasks\n".utf8))
         await tick(q, c2, at: 15)
-        XCTAssertTrue(q.tasks == nil, "a poll that does not know: the tab goes")
-        XCTAssertEqual(q.tabs.filter(q.has), [.memory])
+        XCTAssertNotNil(q.tasks, "#2259 (R3): a poll that does not know keeps the shown list")
+        XCTAssertEqual(q.tabs.filter(q.has), [.tasks, .memory])
         for s in [30.0, 45] { await tick(q, c2, at: s) }
         XCTAssertEqual(r2.tasksReads, 2, "no Tasks tab shown: no poll")
     }
 
-    /// Exit 6 on a poll removes the Tasks tab for good (no further Tasks read); the Memory tab stays.
+    /// Exit 6 on a poll: #2259 (R3) the shown Tasks list stays (it went before), no Updating…; the Memory tab stays.
     func testExitSixRemovesTheTab() async throws {
         let clock = Clock(), run = Run(), p = try panel(clock)
         await open(p, run)
         run.tasks = (6, Data())
         await tick(p, clock, at: 15)
-        XCTAssertTrue(p.tasks == nil, "exit 6: no Tasks tab")
-        XCTAssertEqual(p.tabs.filter(p.has), [.memory])
+        XCTAssertEqual(p.tasks?.tasks.count, 4, "exit 6: the shown list stays")
+        XCTAssertFalse(p.updating(.tasks))
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
         XCTAssertEqual(p.memory?.count, 1)
     }
 

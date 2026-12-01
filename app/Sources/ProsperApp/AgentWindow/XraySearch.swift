@@ -193,6 +193,11 @@ extension XrayPanelModel {
         guard let dch, let run else { return }
         cancel()
         searchNote = nil
+        // #2259: the same query again keeps its hits under "Updating…" until it answers (R2); another query's hits are
+        // not its answer: they go, "Reading…" until it answers (as the phone)
+        if searchedQuery != query { put(\.search, nil) }
+        searchedQuery = query
+        mark(.search, false, final: false)
         let env = target.env, (text, input) = target.viaStdin(query, version: XrayPanels.probed?.version)
         let scoped = searchScoped
         let a = target.searchArgs(text, scope: scoped ? "project" : nil), plain = target.searchArgs(text), remote = target.dir == nil
@@ -213,7 +218,10 @@ extension XrayPanelModel {
     /// As take: exit 4 or 7 (or a remote -1) keeps the last hits and says "host unreachable"; exit 1 (the host's dch does
     /// not know --search, or no corpus) or 6 (refused) leaves no Search tab; any other answer replaces the hits, and a
     /// failed one (exit 2, 3, a local -1, bad JSON) says so. #1407: an over-cap answer (overCap) says it was too large.
+    /// #2259 (R2, R3): an answer swaps the hits in one step; a failed or over-cap one keeps the shown hits (the same
+    /// query's: runSearch cleared another's) and says so.
     func takeSearch(_ r: (status: Int32, out: Data)) {
+        keepShown(.search)   // #2259: the read is over: no "Updating…"
         if unreached(r.status) { unreachable = true; return }
         unreachable = false
         if r.status == 1 || r.status == 6 {
@@ -223,9 +231,9 @@ extension XrayPanelModel {
             return
         }
         // #1407: this answer was too large; unlike exit 6 (the host never answers this form) another text may fit, so the tab stays
-        if r.status == XrayPanels.overCap { (search, searchNote) = (nil, XraySearch.tooLarge); return }
-        search = r.status == 0 ? XraySearch.parse(r.out) : nil
-        if search == nil { searchNote = "The search failed" }
+        if r.status == XrayPanels.overCap { searchNote = XraySearch.tooLarge; return }
+        guard r.status == 0, let hits = XraySearch.parse(r.out) else { searchNote = "The search failed"; return }
+        search = hits
     }
 
     /// The Search tab's faint lines: dch's "more" and "partial", then "host unreachable".

@@ -103,7 +103,8 @@ final class XrayFollowTests: XCTestCase {
         }
     }
 
-    /// Red with reset-keeps-old: the six chapters stay through the reset.
+    /// #2259 (R2): the reset's empty state keeps the six chapters under "Updating…"; its snapshot replaces them in one
+    /// step. Red with the snapshot after a reset not replacing the old list.
     func testResetClearsThenTheSnapshotRefills() async throws {
         try await withFollow { fake, panels in
             let p = panel(panels)
@@ -111,8 +112,9 @@ final class XrayFollowTests: XCTestCase {
             fake.send(1, Self.snapshot())
             XCTAssertEqual(p.dchChapters?.count, 6)
             fake.send(1, Self.reset)
-            XCTAssertEqual(p.dchChapters?.count, 0, "reset drops everything")
-            XCTAssertTrue(p.chapterAnchors.isEmpty)
+            XCTAssertEqual(p.dchChapters?.count, 6, "#2259: the reset's empty state never replaces the list")
+            XCTAssertTrue(p.updating(.prompts))
+            XCTAssertTrue(p.follow?.state?.chapters?.isEmpty == true, "control: the reset dropped the follow's state")
             fake.send(1, Self.snapshot(#"{"schema":1,"chapters":[{"anchor":"f9:0","i":1,"title":"After the clear","kind":"prompt"}],"refs":[]}"#))
             XCTAssertEqual(p.dchChapters?.map(\.title), ["After the clear"])
             XCTAssertEqual(p.chapterAnchors, ["f9:0": 1])

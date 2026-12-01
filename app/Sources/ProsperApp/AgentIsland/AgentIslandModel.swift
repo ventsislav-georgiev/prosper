@@ -881,9 +881,12 @@ enum AgentIsland {
                 // #1109 R9: a Text Viewer editor session shows an untrusted file's bytes: never Needs input (idle on the
                 // island and to the phone) and never a Claude Code (#935's auto-allow test reads claudeSessionID).
                 let edit = TerminalEditor.isEditSession(row.name)
+                // #2259 (R3): a listing with no `prs` object (unknown) keeps the PR list the last one showed
+                let kept = before[AgentSessionKey(dir: dir, name: row.name)]?.meta
+                let meta = row.meta?.hasPRs != true && kept?.hasPRs == true ? kept : row.meta
                 let s = AgentSession(key: AgentSessionKey(dir: dir, name: row.name), alias: row.alias,
                              activity: TimeInterval(row.activityEpoch), state: edit ? .idle : AgentState(dch: row.state),
-                             agents: row.agents, meta: row.meta, version: row.version, metaEpoch: row.metaEpoch,
+                             agents: row.agents, meta: meta, version: row.version, metaEpoch: row.metaEpoch,
                              autoAllowed: row.autoAllowed,
                              claudeSessionID: edit ? nil : mapping[row.name]?.sessionID,
                              transcriptPath: edit ? nil : mapping[row.name]?.path,
