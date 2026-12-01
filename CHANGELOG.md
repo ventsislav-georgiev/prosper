@@ -227,6 +227,8 @@ tag from the now-released section and put it on the new top draft.
   and 15 seconds. (#2268)
 - Agent Sessions: a new session's terminal takes the keyboard when it opens, also when the X-ray drawer had it or the
   pane moves into the session's row a moment later; no click before typing. (#2272)
+- Agent Sessions: dragging a session onto a sidebar group (or Sessions) moves it there again; the
+  drop was silently ignored. (#2274)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

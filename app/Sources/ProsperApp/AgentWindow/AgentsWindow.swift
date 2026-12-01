@@ -4001,7 +4001,12 @@ struct AgentPaneArea: View {
 extension UTType {
     /// #1492 (QA m1, i1): a sidebar row's drag: Prosper's own type and no text, so no text field or other app takes it as
     /// text and a session name never leaves as text. Not declared in Info.plist: it only travels inside Prosper.
-    static var agentRow: UTType { UTType(exportedAs: "eu.illegible.prosper.agent-row") }
+    /// #2274: a dynamic type ("dyn.…") that conforms to public.data by its own identifier. The undeclared
+    /// "eu.illegible.prosper.agent-row" conformed to nothing outside this process's UTType value, so SwiftUI's drop
+    /// targets (registered for public.data and public.item: every sidebar group) never matched it, and a dropped row's
+    /// data never loaded; only the terminal's own AppKit drop, which asks for the exact type, took it.
+    static let agentRow = UTType(tag: "eu-illegible-prosper-agent-row", tagClass: .filenameExtension, conformingTo: .data)
+        ?? UTType(exportedAs: "eu.illegible.prosper.agent-row")
 }
 
 extension NSPasteboard.PasteboardType {
