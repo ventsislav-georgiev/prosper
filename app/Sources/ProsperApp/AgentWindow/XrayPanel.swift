@@ -928,10 +928,10 @@ final class XrayPanelModel: ObservableObject {
     /// landing (landedAt, XrayTaskRow.age as questionsUpdated, moving with the ticker's minute), "Updated earlier" with
     /// none known (rows kept from the last panel). Nothing while the source still polls or with no rows ("unavailable").
     func staleLine(_ t: XrayTab) -> [String] {
-        // #2268: Tasks past its 2/5/15 s retries with every read failing says its age too (as Questions, #2215)
-        // (cut rows, a failed read's past the retries, say "Updating…" instead)
-        guard t == .schedules ? schedules != nil : has(t),
-              stopped(t) || t == .tasks && tasksFails > Self.questionsBackoff.count && !cut.contains(t) else { return [] }
+        // #2268: Tasks past its 2/5/15 s retries with every read failing says its age too (as Questions, #2215); cut rows
+        // never do (#2280: they say "Updating…")
+        guard t == .schedules ? schedules != nil : has(t), !cut.contains(t),
+              stopped(t) || t == .tasks && tasksFails > Self.questionsBackoff.count else { return [] }
         let a = landedAt[t].flatMap { XrayTaskRow.age($0, now: now())?.short }
         return [a.map { "Updated \($0) ago" } ?? "Updated earlier"]
     }

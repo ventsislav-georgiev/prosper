@@ -231,6 +231,8 @@ tag from the now-released section and put it on the new top draft.
   drop was silently ignored. (#2274)
 - Agent Sessions: dragging a pane no longer shows drop zones that would change nothing (its own
   pane, or a spot that leaves the layout as it is); those zones are refused. (#2275)
+- X-ray: a partial list still being read no longer says "Updated earlier" when its source stops
+  answering. (#2280)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

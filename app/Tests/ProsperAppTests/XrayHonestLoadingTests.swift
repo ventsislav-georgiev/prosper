@@ -723,6 +723,59 @@ final class XrayHonestLoadingTests: XCTestCase {
         p.stop()
     }
 
+    /// #2280 (QA v1060): cut rows (a partial list that never landed whole) never say "Updated earlier" once their source
+    /// stops: the rows draw under "Updating…", so the footer line would contradict it. Tasks refused (over the cap) after
+    /// a cut one-shot read, Tasks failed with dch's mtime unmoved before a follow's cut block lands, Prompts and Memory
+    /// refused after cut rows; a whole list that then stops still says its age. Red with staleLine's guard not excluding cut.
+    func testCutRowsNeverSayUpdatedEarlierOnceStopped() async throws {
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        p.take((0, Self.ndjson(Self.tasks(partial: true, ["1"]))))
+        XCTAssertTrue(p.cut.contains(.tasks), "control: cut rows")
+        p.tasksRefused = true
+        XCTAssertTrue(p.tasksStopped, "control: stopped")
+        XCTAssertEqual(p.staleLine(.tasks), [], "(a) cut Tasks rows, then over the cap")
+
+        let m = XrayPanelModel(target: XrayChaptersTests.local, tab: .memory)
+        m.take(XrayPanelModel.parse(.memory, (0, Self.ndjson(Self.memory(partial: true, ["m1"])))))
+        XCTAssertTrue(m.cut.contains(.memory), "control: cut Memory rows")
+        m.take(XrayPanelModel.parse(.memory, (6, Data())))
+        XCTAssertTrue(m.stopped(.memory), "control: Memory refused")
+        XCTAssertNotNil(m.memory)
+        XCTAssertEqual(m.staleLine(.memory), [], "(c) cut Memory rows, then refused")
+
+        let t = T()
+        try await t.withFollow { fake, panels in
+            let clock = T.Clock()
+            let f = t.panel(panels, clock: clock)
+            await t.open(f, Self.partialReads)
+            t.send(fake, [Self.rangeSnapshot] + Self.tasks(partial: true, ["5", "6"]))
+            XCTAssertTrue(f.cut.contains(.prompts), "control: cut Prompts rows")
+            f.take(XrayPanelModel.parse(.chapters, (6, Data())))
+            XCTAssertTrue(f.stopped(.prompts), "control: Prompts refused")
+            XCTAssertEqual(f.staleLine(.prompts), [], "(c) cut Prompts rows, then refused")
+            fake.end(1, 0)
+            await t.tick(f, clock, at: 1)
+            XCTAssertEqual(f.tasks?.tasks.map(\.id), ["5", "6"], "control: the follow's cut block shows")
+            XCTAssertTrue(f.cut.contains(.tasks))
+            f.failed = true   // a failed read, dch's mtime unmoved (the tick's own read answered it away)
+            f.failedMtime = XrayChaptersTests.base
+            XCTAssertTrue(f.tasksStopped, "control: failed with the mtime unmoved")
+            XCTAssertEqual(f.staleLine(.tasks), [], "(b) a failed set before the follow's cut block landed")
+            f.stop()
+        }
+
+        let w = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        w.take((0, XrayPanelTasksTests.tasksOut))
+        w.take((XrayPanels.overCap, Data()))
+        XCTAssertFalse(w.cut.contains(.tasks))
+        XCTAssertEqual(w.staleLine(.tasks).count, 1, "(d) a whole list that stops still says its age")
+        XCTAssertTrue(w.staleLine(.tasks).first?.hasPrefix("Updated") == true, "\(w.staleLine(.tasks))")
+        let k = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        k.seed(XrayPanels.Kept(tasks: XrayPanelModel.tasksTab((0, XrayPanelTasksTests.tasksOut)), anchors: [:]))
+        k.take((XrayPanels.overCap, Data()))
+        XCTAssertEqual(k.staleLine(.tasks), ["Updated earlier"], "(d) kept rows: no land time")
+    }
+
     /// QA n2 and INFO 1 (#2259): a follow that ends leaves a new-query search in flight ("Reading…" until it answers,
     /// takeSearch / cancel settle it), and its replay never puts its older block over a newer whole one-shot answer
     /// held for the block (the one-shot's rows stay, "Updating…" goes). Red with the tick's .search skip gone (no
