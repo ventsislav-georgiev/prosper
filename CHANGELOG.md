@@ -233,8 +233,8 @@ tag from the now-released section and put it on the new top draft.
   pane, or a spot that leaves the layout as it is); those zones are refused. (#2275)
 - X-ray: a partial list still being read no longer says "Updated earlier" when its source stops
   answering. (#2280)
-- closing the X-ray drawer (its x or Shift-Cmd-X) while it had the keyboard hands it back to the
-  focused pane's terminal; no click before typing.
+- Agent Sessions: closing the X-ray drawer (its x or Shift-Cmd-X) while it had the keyboard hands it
+  back to the focused pane's terminal; no click before typing. (#2276)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
