@@ -827,6 +827,16 @@ final class AgentsNSWindow: NSWindow {
         if shown.target == nil || XrayPanels.shared.open[shown.pane]?.target != shown.target { makeFirstResponder(nil) }
     }
 
+    /// #2276 (QA v1055 INFO 2): a panel closed (Shift-Command-X, its x, a follow or a session change: XrayPanels.close)
+    /// while the drawer held the keys: dropDrawerKeys' rule gives them to the window and, with no terminal landing to take
+    /// them, the focused pane's does (focusSelection: none under the form, a rename or an ended row). A field editor, the
+    /// sidebar or a drawer still on the focused pane keeps them.
+    func drawerClosed() {
+        guard firstResponder === contentView, !sidebarFocused else { return }
+        dropDrawerKeys()
+        if firstResponder === self { model?.focusSelection() }
+    }
+
     /// #2055: the focused pane shows another session (or none): the drawer takes the window's one state (#2263:
     /// XrayPanels.drawerOpen). Nothing to show: closed, the state kept for the next session that can show it.
     func xrayShown() {

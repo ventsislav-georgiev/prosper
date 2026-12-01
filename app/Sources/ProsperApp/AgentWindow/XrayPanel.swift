@@ -118,7 +118,11 @@ final class XrayPanels: ObservableObject {
         }
     }
 
-    func close(_ pane: UUID) { open[pane] = nil }
+    /// #2276: every panel close passes here; the window gives back the keys the drawer held.
+    func close(_ pane: UUID) {
+        open[pane] = nil
+        Self.window(pane)?.drawerClosed()
+    }
 
     /// #2093: what a pane's X-ray views observe for that pane's entry in `open`; sent before the entry changes.
     final class Slot: ObservableObject {}
