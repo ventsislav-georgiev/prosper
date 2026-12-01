@@ -1239,8 +1239,10 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
         if owner?.focusPending == true { owner?.focus() }
         // #2058: back in the window it left with the keys, in the same pass, while nothing else took them: they stay here.
         // #2272: or moved by a slot's hold holding them, however many turns its new slot took to reach the window.
-        if let w = window, keysLeft == ObjectIdentifier(w) || keysCarried, w.firstResponder === w,
-           (w as? AgentsNSWindow)?.sidebarFocused != true {
+        // #2272 r2: the root hosting view holding them is nobody either: SwiftUI parks its focus there (the X-ray drawer's
+        // .focusable(), or none) when the start's form field leaves a key window. A field editor or another view keeps them.
+        if let w = window, keysLeft == ObjectIdentifier(w) || keysCarried,
+           w.firstResponder === w || w.firstResponder === w.contentView, (w as? AgentsNSWindow)?.sidebarFocused != true {
             AgentsNSWindow.focus(self)
         }
         keysLeft = nil
@@ -1759,6 +1761,7 @@ final class AgentTerminalHostSlot: NSView {
         // #2272: the keys of the view shown here before, or of `v` itself moving in from another slot (a started pane's
         // terminal re-parented into its landed row's slot).
         let keys = subviews.contains { window?.firstResponder === $0 } || v.window.map { $0.firstResponder === v } == true
+        v.keysCarried = false   // #2272 r2 (QA v1053 INFO 1): a carry whose slot never landed ends with the next hold
         subviews.forEach { $0.removeFromSuperview() }
         v.frame = bounds
         v.autoresizingMask = [.width, .height]

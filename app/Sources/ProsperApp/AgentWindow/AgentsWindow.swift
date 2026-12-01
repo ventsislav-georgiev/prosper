@@ -811,10 +811,20 @@ final class AgentsNSWindow: NSWindow {
     /// left no drawer in the window (it left an empty or shell pane, or one that could show none) while the state is open
     /// opens it on the new pane; a drawer the follow moved is left as it is.
     func followXray(_ old: AgentWindowModel.XrayShown, _ new: AgentWindowModel.XrayShown) {
+        defer { dropDrawerKeys() }
         guard old.pane != new.pane else { xrayShown(); return }
         xrayFollow(from: old.pane)
         let panels = XrayPanels.shared
         if panels.drawerOpen, let model, model.layout.order.allSatisfy({ panels.open[$0] == nil }) { xrayShown() }
+    }
+
+    /// #2272 r2 (operator, beta.14): the drawer held the keys (its .focusable() body: the root hosting view first responder,
+    /// no field editor) and the focus or session change left no drawer on the focused pane: the keys go to the window
+    /// before the view update removes it, so SwiftUI strands none there; the start's or the pick's terminal takes them.
+    private func dropDrawerKeys() {
+        guard firstResponder === contentView, let model else { return }
+        let shown = model.xrayShown
+        if shown.target == nil || XrayPanels.shared.open[shown.pane]?.target != shown.target { makeFirstResponder(nil) }
     }
 
     /// #2055: the focused pane shows another session (or none): the drawer takes the window's one state (#2263:

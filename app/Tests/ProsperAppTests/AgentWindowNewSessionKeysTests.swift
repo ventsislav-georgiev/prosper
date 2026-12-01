@@ -173,4 +173,132 @@ extension AgentWindowD1Tests {
             XCTAssertFalse(win.isVisible, "never shown")
         }
     }
+
+    /// #2272 r2 (QA v1053): SwiftUI parks its focus on the window's root hosting view (the X-ray drawer's .focusable(), or
+    /// none) when the start's form field leaves a key window, so the hosting view, not the window, is first responder when
+    /// the carried terminal lands: the keys still come back to it. A field the person focused after the start keeps them.
+    /// Old line that makes it red: viewDidMoveToWindow's gate `w.firstResponder === w` alone.
+    @MainActor
+    func testNewSessionKeysTakeBackFromTheRootHostingView() {
+        for other in ["host", "field"] {
+            let rig = AgentTerminalTests.Rig()
+            let c = rig.c
+            let size = NSRect(x: 0, y: 0, width: 800, height: 500)
+            let win = CaretWindow(contentRect: size, styleMask: [.titled], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            let root = NSHostingView(rootView: Color.clear.focusable())
+            root.frame = size
+            let started = AgentTerminalHostSlot(frame: size), landed = AgentTerminalHostSlot(frame: size)
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+            root.addSubview(started)
+            root.addSubview(field)
+            win.contentView = root
+            defer { c.attach(nil); win.contentView = nil; win.close() }
+            let v = AgentTerminalRepresentable.mount(c, in: started)
+            XCTAssertTrue(win.makeFirstResponder(v))
+            _ = AgentTerminalRepresentable.mount(c, in: landed)   // the row's slot, built before it is inserted
+            XCTAssertTrue(v.keysCarried, "\(other): the keys carried")
+            if other == "host" {
+                XCTAssertTrue(win.makeFirstResponder(root), "SwiftUI's hand-off: the hosting view takes the keys")
+            } else {
+                XCTAssertTrue(win.makeFirstResponder(field))
+            }
+            started.removeFromSuperview()
+            root.addSubview(landed)
+            XCTAssertTrue(v.window === win)
+            if other == "host" {
+                XCTAssertTrue(win.firstResponder === v, "the keys back in the terminal (has \(String(describing: win.firstResponder)))")
+            } else {
+                XCTAssertTrue(field.currentEditor().map { win.firstResponder === $0 } ?? false, "the field keeps the keys it took")
+            }
+            XCTAssertFalse(v.keysCarried, "\(other): nothing left carried")
+            XCTAssertFalse(win.isVisible, "never shown")
+        }
+    }
+
+    /// #2272 r2 (QA v1053): the real window: right after the form's Start, SwiftUI's hand-off of the leaving Name field's
+    /// focus to the root hosting view (what the drawer's focus claim makes it), then the session lands: the new terminal
+    /// has the keys.
+    @MainActor
+    func testNewSessionKeysAfterFocusParkedOnTheHostingView() throws {
+        try withNewSessionPrefs {
+            let spawns = SpawnCalls(), r = keysRig(spawns, sidebar: false)
+            defer { r.m.close(); r.win.close() }
+            XCTAssertTrue(r.win.performKeyEquivalent(with: cmdN(r.win)))
+            settle(r.host)
+            let fields = formFields(r.host)
+            XCTAssertEqual(fields.count, 3, "the form is up")
+            guard fields.count == 3 else { return }
+            r.m.pickNewSessionAgent(.shell)
+            settle(r.host)
+            let editor = try XCTUnwrap(fields[1].currentEditor() as? NSTextView)
+            editor.insertText("web", replacementRange: editor.selectedRange())
+            settle(r.host)
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            XCTAssertEqual(spawns.calls.count, 1, "Return started")
+            XCTAssertTrue(r.win.makeFirstResponder(r.host), "SwiftUI's hand-off: the hosting view takes the keys")
+            try landAndCheckKeys(r, spawns, "focus parked on the hosting view")
+        }
+    }
+
+    /// #2272 r2 (QA v1053 INFO 1): a carry whose slot is dropped before it lands ends there: the terminal's next landing,
+    /// through a hold that moved no keys, takes none.
+    /// Old line that makes it red: hold without `v.keysCarried = false` (the flag stayed until some landing).
+    @MainActor
+    func testNewSessionKeysCarryEndsWithADroppedSlot() {
+        let rig = AgentTerminalTests.Rig()
+        let c = rig.c
+        let size = NSRect(x: 0, y: 0, width: 800, height: 500)
+        let win = CaretWindow(contentRect: size, styleMask: [.titled], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        let root = NSView(frame: size), started = AgentTerminalHostSlot(frame: size)
+        root.addSubview(started)
+        win.contentView = root
+        defer { c.attach(nil); win.contentView = nil; win.close() }
+        let v = AgentTerminalRepresentable.mount(c, in: started)
+        XCTAssertTrue(win.makeFirstResponder(v))
+        _ = AgentTerminalRepresentable.mount(c, in: AgentTerminalHostSlot(frame: size))   // carried; this slot never lands
+        XCTAssertTrue(v.keysCarried)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))   // a main turn: the one-pass keysLeft is gone
+        XCTAssertTrue(win.makeFirstResponder(nil), "the window keeps the keys meanwhile")
+        let later = AgentTerminalHostSlot(frame: size)
+        _ = AgentTerminalRepresentable.mount(c, in: later)   // a later mount, moving no keys
+        XCTAssertFalse(v.keysCarried, "the dropped slot's carry ended")
+        root.addSubview(later)
+        XCTAssertTrue(v.window === win)
+        XCTAssertTrue(win.firstResponder === win, "no keys taken (has \(String(describing: win.firstResponder)))")
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    /// #2272 r2 (operator, beta.14: the X-ray drawer closes as the new pane takes the focus; with it closed the keys
+    /// land): the drawer's focus (the root hosting view first responder) goes to the window when the model's focus or
+    /// session change leaves no drawer on the focused pane (followXray, told before the view update), so the start's
+    /// terminal takes the keys. A field editor keeps them. Old line that makes it red: followXray without dropDrawerKeys.
+    @MainActor
+    func testNewSessionKeysDrawerFocusLeavesWithTheDrawer() throws {
+        let drawerOpen = XrayPanels.shared.drawerOpen
+        XrayPanels.shared.drawerOpen = false   // no panel opens on the shown session: the drawer is gone
+        defer { XrayPanels.shared.drawerOpen = drawerOpen }
+        for field in [false, true] {
+            try withNewSessionPrefs {
+                let spawns = SpawnCalls(), r = keysRig(spawns, sidebar: false)
+                defer { r.m.close(); r.win.close() }
+                let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+                if field {
+                    r.host.addSubview(tf)
+                    XCTAssertTrue(r.win.makeFirstResponder(tf))
+                } else {
+                    XCTAssertTrue(r.win.makeFirstResponder(r.host), "the drawer's focus: the hosting view has the keys")
+                }
+                r.win.followXray(r.m.xrayShown, r.m.xrayShown)   // the change that closed the drawer, as the model tells it
+                if field {
+                    XCTAssertTrue(tf.currentEditor().map { r.win.firstResponder === $0 } ?? false, "the field keeps the keys")
+                    return
+                }
+                XCTAssertTrue(r.win.firstResponder === r.win, "the window, not the gone drawer (has \(String(describing: r.win.firstResponder)))")
+                XCTAssertTrue(r.win.performKeyEquivalent(with: shiftCmdN(r.win)))
+                try landAndCheckKeys(r, spawns, "drawer focus, shift-cmd-N")
+            }
+        }
+    }
 }
