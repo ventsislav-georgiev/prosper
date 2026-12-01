@@ -13,16 +13,8 @@
   {
    "name": "dock-no-restore",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        panels.remembered[target] = true   // #2055\n",
+   "old": "        panels.drawerOpen = true   // #2263\n",
    "new": "\n",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayDock"
-  },
-  {
-   "name": "dock-new-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "remembered[target] ?? Preferences.xrayOpenWithNewSessions }",
-   "new": "remembered[target] ?? false }",
    "expect": "killed",
    "filter": "AgentWindowD1Tests/testXrayDock"
   },
@@ -37,7 +29,7 @@
   {
    "name": "dock-close-not-remembered",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "p.close = { panels.remembered[target] = false; panels.close(pane) }",
+   "old": "p.close = { panels.drawerOpen = false; panels.close(pane) }",
    "new": "p.close = { panels.close(pane) }",
    "expect": "killed",
    "filter": "AgentWindowD1Tests/testXrayDock"
@@ -49,6 +41,12 @@
    "new": "    private var start: CGFloat?",
    "expect": "killed",
    "filter": "XrayRemoteChipTests/testXrayDockDragEndPublishesTheSettledWidth|XrayRemoteChipTests/testXrayDockDragResizesTheTerminalOnceAtItsEnd"
+  }
+ ],
+ "retired": [
+  {
+   "name": "dock-new-ignored",
+   "note": "#2263: the \"open with new sessions\" setting removed (one drawer state for the window)"
   }
  ]
 }

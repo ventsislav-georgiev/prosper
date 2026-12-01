@@ -102,10 +102,8 @@ extension AgentWindowD1Tests {
     /// target). Mutant xray-shell-key-swallowed (toggleXray's shell guard dropped) fails the key line.
     @MainActor
     func testShellPaneOpenPathsDoNothingAndTheKeyPassesThrough() throws {
-        let openNew = Preferences.xrayOpenWithNewSessions
-        defer { Preferences.xrayOpenWithNewSessions = openNew }
-        Preferences.xrayOpenWithNewSessions = true   // a restore would open any session's drawer
         try xrayButtonSeams([1, 78, 0]) { fake in
+            XrayPanels.shared.drawerOpen = true   // #2263: a restore would open any session's drawer (put back by the seams)
             try shellPaneSplit { m, win, _, web in
                 let panels = XrayPanels.shared
                 m.focusPane(web)
@@ -125,6 +123,7 @@ extension AgentWindowD1Tests {
                 win.xrayShown()
                 XCTAssertTrue(panels.open.isEmpty, "no path opened a drawer")
                 XCTAssertTrue(fake.calls.isEmpty, "no X-ray read ran")
+                XCTAssertTrue(panels.drawerOpen, "#2263: the shell flipped nothing")
             }
         }
     }

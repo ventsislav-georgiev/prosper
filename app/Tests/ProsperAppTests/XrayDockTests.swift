@@ -153,23 +153,15 @@ extension XrayRemoteChipTests {
 }
 
 extension AgentWindowD1Tests {
-    /// One pane on an offscreen AgentsNSWindow (never shown) holding "api" and "web", the X-ray seams on fakes; the
-    /// remembered states and the new-session setting put back after.
+    /// One pane on an offscreen AgentsNSWindow (never shown) holding "api", "web" and the shell "sh", the X-ray seams on
+    /// fakes; the window's drawer state starts at `drawerOpen` and is put back after (xrayButtonSeams).
     @MainActor
-    func xrayDockWindow(openWithNew: Bool?, _ body: (AgentWindowModel, AgentsNSWindow, AgentSession, AgentSession) throws -> Void) throws {
-        let savedNew = Preferences.defaults.object(forKey: "xrayOpenWithNewSessions")
-        defer {
-            Preferences.defaults.set(savedNew, forKey: "xrayOpenWithNewSessions")
-            XrayPanels.shared.remembered = [:]
-        }
+    func xrayDockWindow(drawerOpen: Bool, _ body: (AgentWindowModel, AgentsNSWindow, AgentSession, AgentSession) throws -> Void) throws {
         XCTAssertFalse(Preferences.defaults === UserDefaults.standard, "a private defaults store")
-        if let openWithNew { Preferences.xrayOpenWithNewSessions = openWithNew } else {   // #2144: nil, the key unset
-            Preferences.defaults.removeObject(forKey: "xrayOpenWithNewSessions")
-        }
-        XrayPanels.shared.remembered = [:]
         try xrayButtonSeams([1, 78, 0]) { _ in
+            XrayPanels.shared.drawerOpen = drawerOpen
             let api = session("api", .idle, agent: "claude"), web = session("web", .idle, agent: "claude")
-            let m = windowModel(store([api, web]))
+            let m = windowModel(store([api, web, session("sh", .idle, agent: "")]))
             m.setVisible(true)
             defer { m.close() }
             let win = AgentsNSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 600), styleMask: [.titled],
@@ -185,75 +177,83 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// Red at 00fefbad (no xrayShown; the pane's panel stayed on api, undrawn, and web never opened its own). Open on api,
-    /// the pane shows web (never opened: closed), back on api: open again; closed by its own X on api, it stays closed
-    /// when api comes back. Mutant dock-no-restore.
+    /// #2263 (operator: "when i open it, for it to stay open while switching sessions, and when i close it, for it to stay
+    /// closed"): one state for the window. Opened on api, web opens too; closed by its own X on web, api stays closed;
+    /// opened by the key on web, api opens. The shell "sh" shows none and flips nothing: the next session takes the state.
+    /// Mutant 2263-per-session (xrayShown reads a per-session value again) fails the "web too" line.
     @MainActor
-    func testXrayDockEachSessionKeepsItsDrawerState() throws {
-        try xrayDockWindow(openWithNew: false) { m, win, api, web in
+    func testXrayDockTheDrawerStateIsOneForTheWindow() throws {
+        try xrayDockWindow(drawerOpen: false) { m, win, api, web in
             let panels = XrayPanels.shared, pane = m.layout.focused
+            let sh = AgentSessionKey(dir: api.key.dir, name: "sh")
             m.select(.live(api.key))
+            win.xrayShown()
+            XCTAssertTrue(panels.open[pane] == nil, "control: closed")
             XCTAssertTrue(win.toggleXray())
             XCTAssertEqual(panels.open[pane]?.target.name, "api")
             m.select(.live(web.key))
             win.xrayShown()
-            XCTAssertTrue(panels.open[pane] == nil, "web was never opened: closed (api's panel stops)")
+            XCTAssertEqual(panels.open[pane]?.target.name, "web", "opened on api: web too")
+            m.select(.live(sh))
+            win.xrayShown()
+            XCTAssertTrue(panels.open[pane] == nil, "a shell shows no drawer")
+            XCTAssertTrue(panels.drawerOpen, "the shell flipped nothing")
             m.select(.live(api.key))
             win.xrayShown()
-            XCTAssertEqual(panels.open[pane]?.target.name, "api", "back on api: open again")
-            panels.open[pane]?.close()   // the panel's own X
+            XCTAssertEqual(panels.open[pane]?.target.name, "api", "back from the shell: open")
             m.select(.live(web.key))
             win.xrayShown()
+            panels.open[pane]?.close()   // the panel's own X, on web
             m.select(.live(api.key))
             win.xrayShown()
-            XCTAssertTrue(panels.open[pane] == nil, "closed on api by the person: stays closed")
+            XCTAssertTrue(panels.open[pane] == nil, "closed on web: api stays closed")
+            m.select(.live(sh))
+            win.xrayShown()
+            m.select(.live(web.key))
+            win.xrayShown()
+            XCTAssertTrue(panels.open[pane] == nil, "web, through the shell: still closed")
+            XCTAssertTrue(win.toggleXray(), "the key opens it on web")
+            m.select(.live(api.key))
+            win.xrayShown()
+            XCTAssertEqual(panels.open[pane]?.target.name, "api", "opened on web: api too")
         }
     }
 
-    /// Red at 00fefbad (no setting). On: a session shown for the first time opens with its drawer; one the person closed
-    /// stays closed. Off: closed. Mutant dock-new-ignored.
+    /// #2263 (review r1): a focus move is a switch too. Open: focus leaves the shell pane (no drawer there) for the agent
+    /// pane and the drawer opens on it. Closed: the same moves open nothing. Through the model (makeWindow's wiring).
+    /// Mutant 2263-focus-no-fallback (followXray's fallback dropped) fails the "opens there" line.
     @MainActor
-    func testXrayDockNewSessionsOpenWithTheDrawerWhenSet() throws {
+    func testXrayDockAFocusMoveFromAPaneWithNoDrawerTakesTheWindowState() throws {
         for on in [true, false] {
-            try xrayDockWindow(openWithNew: on) { m, win, api, web in
-                let panels = XrayPanels.shared, pane = m.layout.focused
-                m.select(.live(web.key))
-                win.xrayShown()
-                XCTAssertEqual(panels.open[pane]?.target.name, on ? "web" : nil, "a newly shown session, setting \(on)")
-                if on {
-                    XCTAssertTrue(win.toggleXray(), "the person closes web's")
-                    m.select(.live(api.key))
-                    win.xrayShown()
-                    XCTAssertEqual(panels.open[pane]?.target.name, "api", "api, new too, opens")
-                    m.select(.live(web.key))
-                    win.xrayShown()
-                    XCTAssertTrue(panels.open[pane] == nil, "web, closed by the person, stays closed")
+            try xrayButtonSeams([1, 78, 0]) { _ in
+                try shellPaneSplit { m, win, api, web in
+                    let panels = XrayPanels.shared
+                    panels.drawerOpen = on
+                    m.xrayShownChanged = { [weak win] in win?.followXray($0, $1) }   // #2092: makeWindow's wiring
+                    m.focusPane(web)
+                    XCTAssertTrue(panels.open.isEmpty, "the shell pane shows none, state \(on)")
+                    XCTAssertEqual(panels.drawerOpen, on, "the shell flipped nothing")
+                    m.focusPane(api)
+                    XCTAssertEqual(panels.open[api]?.target.name, on ? "api" : nil, "focus on the agent pane: opens there iff open (\(on))")
+                    XCTAssertTrue(panels.open[web] == nil)
                 }
             }
         }
     }
 
-    /// #2144 (operator: "still see no docked drawer by default?"): with the setting never stored, a session with no
-    /// remembered state opens docked with its drawer; one the person closed stays closed when it comes back. Red at base
-    /// 4cf1ce25 (Preferences.xrayOpenWithNewSessions read false unset: web opened nothing). Mutant 2144-default-off.
+    /// The state decides every session shown, never seen ones too (#2144: the default is open, XrayRememberedTests).
     @MainActor
-    func testXrayDockASessionWithNoStateOpensByDefault() throws {
-        try xrayDockWindow(openWithNew: nil) { m, win, api, web in
-            let panels = XrayPanels.shared, pane = m.layout.focused
-            XCTAssertTrue(Preferences.defaults.object(forKey: "xrayOpenWithNewSessions") == nil, "control: unset")
-            XCTAssertTrue(Preferences.xrayOpenWithNewSessions, "unset reads on")
-            XCTAssertTrue(panels.docked, "control: docked by default")
-            m.select(.live(web.key))
-            win.xrayShown()
-            XCTAssertEqual(panels.open[pane]?.target.name, "web", "web, no state: open")
-            XCTAssertTrue(win.toggleXray(), "the person closes web's")
-            XCTAssertEqual(panels.remembered[XrayTarget(name: web.key.name, dir: web.key.dir)], false, "remembered closed")
-            m.select(.live(api.key))
-            win.xrayShown()
-            XCTAssertEqual(panels.open[pane]?.target.name, "api", "api, no state: open")
-            m.select(.live(web.key))
-            win.xrayShown()
-            XCTAssertTrue(panels.open[pane] == nil, "web, closed by the person: remembered state wins")
+    func testXrayDockAShownSessionTakesTheWindowState() throws {
+        for on in [true, false] {
+            try xrayDockWindow(drawerOpen: on) { m, win, api, web in
+                let panels = XrayPanels.shared, pane = m.layout.focused
+                for s in [web, api] {
+                    m.select(.live(s.key))
+                    win.xrayShown()
+                    XCTAssertEqual(panels.open[pane]?.target.name, on ? s.key.name : nil, "\(s.key.name), state \(on)")
+                }
+                XCTAssertTrue(panels.docked, "control: docked by default")
+            }
         }
     }
 
@@ -275,27 +275,15 @@ extension AgentWindowD1Tests {
 
     /// #2068 (supervisor gap, QA R2055a): red without the new call (mutant dock-first-not-applied: makeWindow's
     /// `model.firstShown` line gone): the area's onChange sees only later changes, so the session focused when the window
-    /// first shows kept a closed drawer whatever its remembered state or the setting. The model's first selection lands
-    /// at setVisible(true) on a window AgentsWindow.makeWindow built (never shown). Remembered wins over the setting.
+    /// first shows kept a closed drawer whatever the window's drawer state (#2263). The model's first selection lands
+    /// at setVisible(true) on a window AgentsWindow.makeWindow built (never shown).
     @MainActor
     func testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState() throws {
-        // (api's remembered state, Open the X-ray drawer with new sessions, the drawer open)
-        // #2144: (nil, nil, true): the setting unset (the default), no state: the first session opens (red at base 4cf1ce25);
-        // (false, nil, false): closed by the person, the default does not reopen it
-        for (remembered, openWithNew, want) in [(true, false, true), (false, true, false), (nil, true, true), (nil, false, false),
-                                                (nil, nil, true), (false, nil, false)] as [(Bool?, Bool?, Bool)] {
-            let savedNew = Preferences.defaults.object(forKey: "xrayOpenWithNewSessions")
-            defer {
-                Preferences.defaults.set(savedNew, forKey: "xrayOpenWithNewSessions")
-                XrayPanels.shared.remembered = [:]
-            }
-            XCTAssertFalse(Preferences.defaults === UserDefaults.standard, "a private defaults store")
-            if let openWithNew { Preferences.xrayOpenWithNewSessions = openWithNew } else {
-                Preferences.defaults.removeObject(forKey: "xrayOpenWithNewSessions")
-            }
+        // #2263: the window's drawer state, open or closed
+        for open in [true, false] {
             try xrayButtonSeams([1, 78, 0]) { _ in
-                let api = session("api", .idle, agent: "claude"), why = "remembered \(String(describing: remembered)), new \(String(describing: openWithNew))"
-                XrayPanels.shared.remembered = remembered.map { [XrayTarget(name: api.key.name, dir: api.key.dir): $0] } ?? [:]
+                let api = session("api", .idle, agent: "claude"), why = "drawer state \(open)"
+                XrayPanels.shared.drawerOpen = open
                 let m = windowModel(store([api]))
                 defer { m.close() }
                 m.terminal.spawn = { _, _ in AgentTerminalTests.FakeChild() }
@@ -309,7 +297,7 @@ extension AgentWindowD1Tests {
                 m.setVisible(true)
                 if m.selection == nil { m.select(.live(api.key)) }   // the first fill's pick, else the person's: either lands first
                 XCTAssertEqual(m.selection, .live(api.key), "control: the window shows api")
-                XCTAssertEqual(XrayPanels.shared.open[m.layout.focused]?.target.name, want ? "api" : nil, why)
+                XCTAssertEqual(XrayPanels.shared.open[m.layout.focused]?.target.name, open ? "api" : nil, why)
                 XCTAssertFalse(win.isVisible, "never shown")
             }
         }
@@ -317,18 +305,18 @@ extension AgentWindowD1Tests {
 
     /// #2068 round 2 (QA R2068a n1): the first window after launch shows its session before warm's probe lands (probed nil,
     /// the gate closed): toggleXray refused and the one-shot firstShown is spent. Red without publish's post (mutant
-    /// dock-gate-open-not-applied, XrayPanel.swift publish): the drawer of api, remembered open, stays closed once the
+    /// dock-gate-open-not-applied, XrayPanel.swift publish): the drawer, open for the window (#2263), stays closed once the
     /// gate opens. Controls: a nil or below-gate publish opens nothing; a later publish (each window open probes again)
     /// leaves the drawer the person closed closed.
     @MainActor
     func testXrayDockTheGateOpeningLateAppliesTheOpeningSessionsDrawerState() throws {
         let saved = XrayPanels.probed
-        defer { XrayPanels.probed = saved; XrayPanels.shared.remembered = [:] }
+        defer { XrayPanels.probed = saved }
         try xrayButtonSeams([1, 78, 0]) { _ in
             XrayPanels.dch = { if case .ok(let path) = XrayTabs.gate(XrayPanels.probed) { path } else { nil } }   // the product's
             XrayPanels.probed = nil
-            let api = session("api", .idle, agent: "claude"), t = XrayTarget(name: api.key.name, dir: api.key.dir)
-            XrayPanels.shared.remembered = [t: true]
+            let api = session("api", .idle, agent: "claude")
+            XrayPanels.shared.drawerOpen = true
             let m = windowModel(store([api]))
             defer { m.close() }
             m.terminal.spawn = { _, _ in AgentTerminalTests.FakeChild() }
@@ -393,11 +381,11 @@ extension AgentWindowD1Tests {
     }
 
     /// #2068 n2 (QA R2055a): the session changed THROUGH THE MODEL (the sidebar's pick), never a direct xrayShown call: the
-    /// window's followXray (#2092: told by the model, wired here as makeWindow wires it) applies the new session's state.
+    /// window's followXray (#2092: told by the model, wired here as makeWindow wires it) applies the window's state (#2263).
     /// Red with followXray's `else { xrayShown() }` gone (mutant dock-onchange-unwired): api's panel stays open over web.
     @MainActor
     func testXrayDockASessionChangeThroughTheModelTakesItsDrawerState() throws {
-        try xrayDockWindow(openWithNew: false) { m, win, api, web in
+        try xrayDockWindow(drawerOpen: false) { m, win, api, web in
             let panels = XrayPanels.shared, pane = m.layout.focused
             m.select(.live(api.key))
             let host = xrayDockArea(m, win, CGSize(width: 1200, height: 600))
@@ -408,11 +396,12 @@ extension AgentWindowD1Tests {
             XCTAssertTrue(win.toggleXray())
             XCTAssertEqual(panels.open[pane]?.target.name, "api")
             m.select(.live(web.key))
-            XrayRemoteChipTests.layOut(host, until: { panels.open[pane] == nil })
-            XCTAssertTrue(panels.open[pane] == nil, "web, never opened: closed")
+            XrayRemoteChipTests.layOut(host, until: { panels.open[pane]?.target.name == "web" })
+            XCTAssertEqual(panels.open[pane]?.target.name, "web", "web takes the open drawer")
+            XCTAssertTrue(win.toggleXray(), "the person closes it on web")
             m.select(.live(api.key))
-            XrayRemoteChipTests.layOut(host, until: { panels.open[pane] != nil })
-            XCTAssertEqual(panels.open[pane]?.target.name, "api", "back on api: open again")
+            XrayRemoteChipTests.layOut(host, until: { m.selection == .live(api.key) })   // the follow is the model's: already done
+            XCTAssertTrue(panels.open[pane] == nil, "back on api: closed")
         }
     }
 }

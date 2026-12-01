@@ -1,0 +1,30 @@
+{
+ "entry": "2263",
+ "filter": "XrayRememberedTests|AgentWindowD1Tests/testXrayDock",
+ "mutants": [
+  {
+   "name": "2263-per-session",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if let target, panels.drawerOpen {",
+   "new": "if let target, panels.open[pane]?.target == target {",
+   "expect": "killed",
+   "note": "The switch ignores the window's state (only a drawer already on this session stays): testXrayDockTheDrawerStateIsOneForTheWindow (\"opened on api: web too\")."
+  },
+  {
+   "name": "2263-no-seed",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true",
+   "new": "object(forKey: Keys.xrayDrawerOpen) as? Bool ?? true",
+   "expect": "killed",
+   "note": "The old setting is not carried over (the seed reads the unset new key: always on): testTheFirstReadSeedsFromTheOldSettingAndRemovesTheOldKeys (the \"off\" line)."
+  },
+  {
+   "name": "2263-focus-no-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if panels.drawerOpen, let model, model.layout.order.allSatisfy({ panels.open[$0] == nil }) { xrayShown() }",
+   "new": "if false, let model, model.layout.order.allSatisfy({ panels.open[$0] == nil }) { xrayShown() }",
+   "expect": "killed",
+   "note": "A focus move from a pane with no drawer leaves it closed though the state is open: testXrayDockAFocusMoveFromAPaneWithNoDrawerTakesTheWindowState (the 'opens there' line)."
+  }
+ ]
+}

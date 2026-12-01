@@ -501,9 +501,10 @@ enum Preferences {
         static let xrayBottomTab = "xrayBottomTab"
         // #2055: whether the X-ray drawer docks beside the terminal (the terminal makes room); on unless set off; per Mac, not in SyncedKeys.
         static let xrayDocked = "xrayDocked"
-        // #2055: whether a session newly shown in a pane opens with its X-ray drawer; off unless set on; per Mac, not in SyncedKeys.
+        // #2263: whether the Agent Sessions window's X-ray drawer is open, one value for every session; per Mac, not in SyncedKeys.
+        static let xrayDrawerOpen = "xrayDrawerOpen"
+        // #2263: gone (#2055's "open with new sessions" setting, #2239's per-session choices); read once by xrayDrawerOpen's seed, then removed.
         static let xrayOpenWithNewSessions = "xrayOpenWithNewSessions"
-        // #2239: each session's X-ray drawer open/closed choice (JSON, oldest first, capped); per Mac, not in SyncedKeys.
         static let xrayRemembered = "xrayRemembered"
         // #1923: the Agent Sessions Full sidebar's dragged width in points at UI scale 1.0; per Mac, not in SyncedKeys.
         static let agentSidebarWidth = "agentSidebarWidth"
@@ -1610,25 +1611,19 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Keys.xrayDocked) }
     }
 
-    /// #2055: a session newly shown in a pane (one with no remembered drawer state) opens with its drawer. #2144: on unless
-    /// set off (operator: "still see no docked drawer by default?").
-    static var xrayOpenWithNewSessions: Bool {
-        get { defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Keys.xrayOpenWithNewSessions) }
-    }
-
-    /// #2239: a session's drawer choice, stored by the target's identity (what XrayTarget hashes on).
-    struct XrayChoice: Codable, Equatable {
-        var name: String
-        var dir: String?
-        var record: Bool
-        var open: Bool
-    }
-
-    /// #2239: the drawer choices, oldest first. Outside data (another build or a hand edit): undecodable reads as none.
-    static var xrayRemembered: [XrayChoice] {
-        get { defaults.data(forKey: Keys.xrayRemembered).flatMap { try? JSONDecoder().decode([XrayChoice].self, from: $0) } ?? [] }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Keys.xrayRemembered) }
+    /// #2263: the X-ray drawer is open or closed for the whole Agent Sessions window, whichever session it shows. Unset (the
+    /// first read after #2263): seeded from the dropped "open with new sessions" setting (on unless set off, #2144), and that
+    /// key and #2239's per-session store are removed, once.
+    static var xrayDrawerOpen: Bool {
+        get {
+            if let v = defaults.object(forKey: Keys.xrayDrawerOpen) as? Bool { return v }
+            let v = defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true
+            defaults.set(v, forKey: Keys.xrayDrawerOpen)
+            defaults.removeObject(forKey: Keys.xrayOpenWithNewSessions)
+            defaults.removeObject(forKey: Keys.xrayRemembered)
+            return v
+        }
+        set { defaults.set(newValue, forKey: Keys.xrayDrawerOpen) }
     }
 
     /// #1473: the X-ray drawer's width in points at UI scale 1.0, nil when unset (the default). Outside data (another build

@@ -18,21 +18,21 @@ final class XrayDrawerFollowTests: XCTestCase {
     /// 2 panes (api, web, api focused) in a makeWindow window at 1600x900, scale 1, the gate on, the X-ray seams faked;
     /// all put back after.
     func rig(_ body: (AgentWindowModel, AgentsNSWindow, NSView, UUID, UUID) throws -> Void) throws {
-        let d = Preferences.defaults, keys = ["agentWindowStyle", "xrayBottomTab", "xrayBottomFraction", "xrayOpenWithNewSessions"]
+        let d = Preferences.defaults, keys = ["agentWindowStyle", "xrayBottomTab", "xrayBottomFraction"]
         XCTAssertFalse(d === UserDefaults.standard, "a private defaults store")
         let saved = keys.map { d.object(forKey: $0) }
-        Preferences.xrayOpenWithNewSessions = false   // #2144: these rows open the drawer themselves (the default opens it)
         let theme = (ThemeRuntime.scale, ThemeRuntime.opacity, ThemeRuntime.frost), gate = AgentPaneLayout.splitsEnabled
         let seams = (XrayPanels.dch, XrayPanels.run, XrayPanels.model, XrayPanels.window, XrayPanels.chaptersRead, XrayPanels.keepRows)
-        let remembered = XrayPanels.shared.remembered
+        let drawerOpen = XrayPanels.shared.drawerOpen
         defer {
             for (k, v) in zip(keys, saved) { if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } }
             (ThemeRuntime.scale, ThemeRuntime.opacity, ThemeRuntime.frost) = theme
             AgentPaneLayout.splitsEnabled = gate
             XrayPanels.shared.open = [:]
             (XrayPanels.dch, XrayPanels.run, XrayPanels.model, XrayPanels.window, XrayPanels.chaptersRead, XrayPanels.keepRows) = seams
-            XrayPanels.shared.remembered = remembered
+            XrayPanels.shared.drawerOpen = drawerOpen
         }
+        XrayPanels.shared.drawerOpen = false   // #2144, #2263: these rows open the drawer themselves (the default opens it)
         (ThemeRuntime.scale, ThemeRuntime.opacity, ThemeRuntime.frost) = (1, 1, false)
         AgentPaneLayout.splitsEnabled = true
         let m = d1.windowModel(d1.store([d1.session("api", .idle, agent: "claude"), d1.session("web", .idle, agent: "claude")]))
@@ -86,7 +86,7 @@ final class XrayDrawerFollowTests: XCTestCase {
             XCTAssertTrue(panels.open[api] == nil, "before any layout: api's panel went")
             XCTAssertEqual(panels.open[web]?.target.name, "web", "before any layout: the drawer is web's")
             XCTAssertEqual(panels.open[web]?.tab, .tasks, "on the same tab")
-            XCTAssertEqual(panels.remembered[target("api")], true, "api's drawer state is kept (not closed by the person)")
+            XCTAssertTrue(panels.drawerOpen, "the window's drawer state is kept (not closed by the person)")
             settle(v)
             let after = drawerViews(win)
             XCTAssertEqual(after.count, 1, "one drawer")

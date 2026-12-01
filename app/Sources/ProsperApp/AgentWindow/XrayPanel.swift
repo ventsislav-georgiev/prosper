@@ -136,38 +136,11 @@ final class XrayPanels: ObservableObject {
         didSet { if docked != oldValue { Preferences.xrayDocked = docked } }
     }
 
-    /// #2055: each session's drawer as the person left it, open or closed (toggleXray, the panel's close). #2239: kept in
-    /// Preferences.xrayRemembered, loaded here and written on every change (the one place: didSet), so a restart keeps it.
-    var remembered: [XrayTarget: Bool] = [:] { didSet { store(oldValue) } }
-
-    /// #2239: the most choices kept; past it the least recently changed is dropped.
-    /// shortcut: a plain cap on the count; a session's choice older than the last 200 reads as new again.
-    static let rememberedCap = 200
-    /// The keys of `remembered`, least recently changed first.
-    private var recency: [XrayTarget] = []
-
-    init() {   // init: didSet does not run, so the loaded choices are not written back
-        for c in Preferences.xrayRemembered.suffix(Self.rememberedCap) {
-            let t = XrayTarget(name: c.name, dir: c.dir, record: c.record)
-            if remembered.updateValue(c.open, forKey: t) == nil { recency.append(t) }
-        }
+    /// #2263: the drawer is open or closed for the whole window (Shift-Command-X, the pane's button, the panel's close);
+    /// every session shown takes it. Kept in Preferences.xrayDrawerOpen (written on a change, the one place: didSet).
+    var drawerOpen = Preferences.xrayDrawerOpen {
+        didSet { if drawerOpen != oldValue { Preferences.xrayDrawerOpen = drawerOpen } }
     }
-
-    private func store(_ old: [XrayTarget: Bool]) {
-        recency.removeAll { remembered[$0] == nil }
-        for (t, v) in remembered where old[t] != v { recency.removeAll { $0 == t }; recency.append(t) }
-        if recency.count > Self.rememberedCap {
-            for t in recency.prefix(recency.count - Self.rememberedCap) { remembered[t] = nil }   // in didSet: no second didSet
-            recency.removeFirst(recency.count - Self.rememberedCap)
-        }
-        Preferences.xrayRemembered = recency.compactMap { t in
-            remembered[t].map { Preferences.XrayChoice(name: t.name, dir: t.dir, record: t.record, open: $0) }
-        }
-    }
-
-    /// #2055: `target` is shown in a pane: open when its drawer was open there last; a session with no remembered state
-    /// opens when "Open the X-ray drawer with new sessions" is on.
-    func wants(_ target: XrayTarget) -> Bool { remembered[target] ?? Preferences.xrayOpenWithNewSessions }
 
     /// #1416: the one --ref read in flight (XrayRefCard.swift runRef / closeRef); a new one or a card close cancels it.
     var refReading: Task<Void, Never>?
