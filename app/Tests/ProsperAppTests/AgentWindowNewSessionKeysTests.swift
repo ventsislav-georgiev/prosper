@@ -301,4 +301,49 @@ extension AgentWindowD1Tests {
             }
         }
     }
+
+    /// #2276 (QA v1055 INFO 2): the drawer held the keys (the root hosting view first responder, as its .focusable() makes
+    /// it in a key window) and closes with no pane or session change, by Shift-Command-X (toggleXray) or by its x (the
+    /// panel's close): the focused pane's terminal takes them, no click. A field editor or the sidebar holding them keeps
+    /// them. Old line that makes it red: XrayPanels.close without the window's drawerClosed (the keys stay on the
+    /// hosting view), or drawerClosed without dropDrawerKeys or focusSelection, or without its sidebar guard.
+    @MainActor
+    func testDrawerCloseGivesTheKeysToTheFocusedTerminal() throws {
+        for way in ["shift-cmd-X", "x", "field", "sidebar"] {
+            try xrayButtonSeams([1, 78, 0]) { _ in
+                try withNewSessionPrefs {
+                    let spawns = SpawnCalls(), r = keysRig(spawns, sidebar: false)
+                    defer { r.m.close(); r.win.close() }
+                    XrayPanels.model = { [weak m = r.m] _ in m }
+                    XrayPanels.window = { [weak win = r.win] _ in win }
+                    let pane = r.m.layout.focused
+                    XCTAssertTrue(r.win.toggleXray(on: .tasks), "\(way): the drawer opens")
+                    settle(r.host)
+                    let panel = try XCTUnwrap(XrayPanels.shared.open[pane], "\(way): the drawer is open")
+                    let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+                    if way == "field" {
+                        r.host.addSubview(tf)
+                        XCTAssertTrue(r.win.makeFirstResponder(tf))
+                    } else {
+                        XCTAssertTrue(r.win.makeFirstResponder(r.host), "\(way): the drawer's focus: the hosting view has the keys")
+                        if way == "sidebar" { r.win.sidebarFocused = true }
+                    }
+                    if way == "x" { panel.close() } else { XCTAssertTrue(r.win.toggleXray(), "\(way): Shift-Command-X closes") }
+                    XCTAssertTrue(XrayPanels.shared.open[pane] == nil, "\(way): the drawer closed")
+                    switch way {
+                    case "field":
+                        XCTAssertTrue(tf.currentEditor().map { r.win.firstResponder === $0 } ?? false, "the field keeps the keys")
+                    case "sidebar":
+                        XCTAssertTrue(r.win.firstResponder === r.host, "the sidebar's keys stay put")
+                        XCTAssertTrue(r.win.sidebarFocused, "the sidebar keeps the focus")
+                    default:
+                        XCTAssertFalse(r.win.firstResponder === r.win.contentView, "\(way): no keys left on the hosting view")
+                        XCTAssertTrue(r.win.firstResponder === r.m.terminal.view,
+                                      "\(way): the focused pane's terminal has the keys (has \(String(describing: r.win.firstResponder)))")
+                    }
+                    XCTAssertFalse(r.win.isVisible, "never shown")
+                }
+            }
+        }
+    }
 }
