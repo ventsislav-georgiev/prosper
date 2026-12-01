@@ -2127,18 +2127,23 @@ struct XrayBottomLine: Equatable, Identifiable, Sendable {
 enum XrayPRBadge: Equatable, Sendable {
     case ci(DchSessionMeta.PR.CI)
     case review(DchSessionMeta.PR.Review)
-    case threads(Int)
+    /// Unresolved threads; #2266 `of`: every review thread, when the kit sent it (its help says "2 of 4").
+    case threads(Int, of: Int? = nil)
+    /// #2266: approving reviewers; conversation and inline comments. Shown only above 0, neutral.
+    case approvals(Int), comments(Int)
     case conflict, draft, autoMerge
 
     /// good: green, bad: red, neutral: the row's secondary ink (XrayInk.statusInk).
     enum Tone: Equatable, Sendable { case good, bad, neutral }
 
-    /// Every known state, in a fixed order: CI, review, threads (only > 0), conflict, draft, auto-merge.
+    /// Every known state, in a fixed order: CI, review, approvals, threads, comments (each only > 0), conflict, draft, auto-merge.
     static func of(_ pr: DchSessionMeta.PR) -> [XrayPRBadge] {
         var b: [XrayPRBadge] = []
         if let c = pr.ci { b.append(.ci(c)) }
         if let r = pr.review { b.append(.review(r)) }
-        if let n = pr.threads, n > 0 { b.append(.threads(n)) }
+        if let n = pr.approvals, n > 0 { b.append(.approvals(n)) }   // #2266
+        if let n = pr.threads, n > 0 { b.append(.threads(n, of: pr.threadsTotal.flatMap { $0 >= n ? $0 : nil })) }
+        if let n = pr.comments, n > 0 { b.append(.comments(n)) }   // #2266
         if pr.conflict { b.append(.conflict) }
         if pr.draft { b.append(.draft) }
         if pr.autoMerge { b.append(.autoMerge) }
@@ -2154,7 +2159,9 @@ enum XrayPRBadge: Equatable, Sendable {
         case .review(.approved): "approved"
         case .review(.changesRequested): "changes requested"
         case .review(.required): "review required"
-        case .threads(let n): n == 1 ? "1 unresolved thread" : "\(n) unresolved threads"
+        case .threads(let n, _): n == 1 ? "1 unresolved thread" : "\(n) unresolved threads"
+        case .approvals(let n): n == 1 ? "1 approval" : "\(n) approvals"
+        case .comments(let n): n == 1 ? "1 comment" : "\(n) comments"
         case .conflict: "merge conflict"
         case .draft: "draft"
         case .autoMerge: "auto-merge on"
@@ -2170,7 +2177,10 @@ enum XrayPRBadge: Equatable, Sendable {
         case .review(.approved): "Approved"
         case .review(.changesRequested): "Changes requested"
         case .review(.required): "Review required"
-        case .threads(let n): n == 1 ? "1 unresolved review thread" : "\(n) unresolved review threads"
+        case .threads(let n, nil): n == 1 ? "1 unresolved review thread" : "\(n) unresolved review threads"
+        case .threads(let n, let t?): "\(n) of \(t) review \(t == 1 ? "thread" : "threads") unresolved"
+        case .approvals(let n): n == 1 ? "1 approval" : "\(n) approvals"
+        case .comments(let n): n == 1 ? "1 conversation or inline comment" : "\(n) conversation and inline comments"
         case .conflict: "Merge conflict with the base branch"
         case .draft: "Draft pull request"
         case .autoMerge: "Auto-merge is on"   // #2223: the row's menu turns it off
@@ -2186,6 +2196,8 @@ enum XrayPRBadge: Equatable, Sendable {
         case .review(.changesRequested): "exclamationmark.bubble.fill"
         case .review(.required): "person.badge.clock"
         case .threads: "text.bubble"
+        case .approvals: "person.fill.checkmark"
+        case .comments: "bubble.left"
         case .conflict: "exclamationmark.triangle.fill"
         case .draft: "pencil"
         case .autoMerge: "arrow.triangle.merge"
@@ -2195,10 +2207,19 @@ enum XrayPRBadge: Equatable, Sendable {
     /// Operator 2026-11-30: every known state shows; CI pass and approved green, CI fail, changes requested and a conflict
     /// red (each blocks the merge), the rest neutral.
     /// #2229: a CI or review badge: GitHub's answer at the kit's last read, so it dims when that read is old.
+    /// #2266: approvals and comments come from the same read (already neutral; their help gets the age).
     var fromStatus: Bool {
         switch self {
-        case .ci, .review: true
+        case .ci, .review, .approvals, .comments: true
         default: false
+        }
+    }
+
+    /// The count drawn beside the symbol (threads, #2266 approvals and comments); nil: the symbol alone.
+    var count: Int? {
+        switch self {
+        case .threads(let n, _), .approvals(let n), .comments(let n): n
+        default: nil
         }
     }
 
@@ -2206,7 +2227,7 @@ enum XrayPRBadge: Equatable, Sendable {
         switch self {
         case .ci(.pass), .review(.approved): .good
         case .ci(.fail), .review(.changesRequested), .conflict: .bad
-        case .ci(.pending), .review(.required), .threads, .draft, .autoMerge: .neutral
+        case .ci(.pending), .review(.required), .threads, .approvals, .comments, .draft, .autoMerge: .neutral
         }
     }
 }
@@ -2221,7 +2242,7 @@ struct XrayPRBadges: View {
     /// #2229: a badge's tone as drawn: CI and review neutral while dimmed, every other badge as it is.
     static func tone(_ b: XrayPRBadge, dim: Bool) -> XrayPRBadge.Tone { dim && b.fromStatus ? .neutral : b.tone }
 
-    /// #2265: a badge's tooltip; a dimmed CI or review badge says its status is old ("… (status from 12 minutes ago)").
+    /// #2265: a badge's tooltip; a dimmed CI, review (#2266 approvals, comments) badge says its status is old ("… (status from 12 minutes ago)").
     static func help(_ b: XrayPRBadge, stale: String?) -> String {
         guard b.fromStatus, let stale else { return b.help }
         return "\(b.help) (status from \(stale))"
@@ -2232,7 +2253,7 @@ struct XrayPRBadges: View {
             ForEach(Array(badges.enumerated()), id: \.offset) { _, b in
                 HStack(spacing: sz(2)) {
                     Image(systemName: b.symbol)
-                    if case .threads(let n) = b { Text(verbatim: "\(n)").monospacedDigit() }
+                    if let n = b.count { Text(verbatim: "\(n)").monospacedDigit() }
                 }
                 .foregroundStyle(XrayInk.statusInk(Self.tone(b, dim: stale != nil)))
                 .fixedSize()
