@@ -62,6 +62,10 @@ struct XrayTasks: Equatable {
     /// command's 5 s or 32 MB stop) are stable per run and never make a list not final. A header with no "partial" key
     /// (an older dch) reads false, as before: final.
     var final: Bool { !partial }
+    /// #2268 (dch 1.243.0): dch's warn that the session's tasks_command failed (its exit, a signal, the 5 s wall, a cap,
+    /// no valid row), on the header (no command row: dch's built-in list or none) or the done line (the command's rows,
+    /// cut short); nil: none. dch exits 0 then, so this warn is the only sign the list is not the command's.
+    var commandWarn: String? { [headerWarn, doneWarn].lazy.compactMap { $0 }.first { $0.hasPrefix("tasks_command:") } }
     /// Lines left out here: over 64 KB, past 50000 rows, or not valid JSON for any line kind.
     var skippedLines: Int
     var tasks: [Task]

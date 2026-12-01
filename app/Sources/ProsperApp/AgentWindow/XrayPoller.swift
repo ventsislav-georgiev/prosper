@@ -20,6 +20,10 @@ import AppKit
 // (a non-zero exit but 2, a timeout, no header, dch's own failure line) keeps the rows and is read again at 2, 5, then
 // 15 s, then the 30 s cadence; a refusal (exit 2, another schema) and an empty list keep the 30 s poll. All of it only
 // while the bottom pane shows Questions (hidden: no read at all).
+// #2268 (operator 2026-12-01, a large remote Tasks list flipping to Claude's own list and to "Tasks unavailable"): Tasks
+// the same way. A failed read (any non-zero exit but a refusal's 2 or 6, a local timeout, no header, an answer with dch's
+// "tasks_command:" warn) keeps the rows and is read again at 2, 5, then 15 s, then the Tasks cadence; a refusal or an
+// over-cap answer stops the poll as before (design 3.9, #1407).
 
 /// #1636: per poll form ("t" Tasks, "m" Memory, "r" Refs, "c" chapters, #1974 "q" Questions): the last answer (status, hash, byte count) and how many identical ones followed.
 struct XrayQuiet {
@@ -41,7 +45,11 @@ extension XrayPanelModel {
     /// Design 3.4 / 3.5: Tasks (#1389: and dch's chapters) 5 s for a local session, 15 s for a remote one; Memory 30 s
     /// (#1381, design 2.2).
     var interval: TimeInterval {
-        quiet.spacing(quietKey, base: loaded && (tab == .memory || tab == .refs) ? 30 : target.dir == nil ? 15 : 5)
+        // #2268: after failed Tasks reads, 2, 5, then 15 s; then the base cadence (an identical failure never stretches it)
+        if quietKey == "t", tasksFails > 0 {
+            return Self.questionsBackoff.indices.contains(tasksFails - 1) ? Self.questionsBackoff[tasksFails - 1] : target.dir == nil ? 15 : 5
+        }
+        return quiet.spacing(quietKey, base: loaded && (tab == .memory || tab == .refs) ? 30 : target.dir == nil ? 15 : 5)
     }
     var quietKey: String {
         loaded && tab == .memory ? "m" : loaded && tab == .refs ? "r" : tab == .prompts ? "c" : "t"
@@ -90,7 +98,7 @@ extension XrayPanelModel {
         if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }
         guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil && !refused.contains(.memory)) || prose || refsShown) else { return }
         guard now().timeIntervalSince(lastRead) >= interval else { return }
-        // design 3.9: no Tasks retry until the dch path's mtime moves
+        // design 3.9: no Tasks retry after a refusal until the dch path's mtime moves (#2268: a failure retries, interval)
         if tab == .tasks, tasksStopped { return }   // #2259 (QA n1): one condition with stopped(.tasks)
         if !answered { readBoth() } else if !loaded {} else if tab == .memory { readMemory() } else if prose || refsShown { readChapters(dch, run) }
         else { readTasks(dch, run) }
@@ -213,7 +221,9 @@ extension XrayPanelModel {
 
     /// Design 3.5 / 3.9: exit 4 or 7, or a remote read's -1 (timed out dialling), keeps the rows and says "host
     /// unreachable" (the poll goes on); any other answer replaces the Tasks tab (nil: none, so exit 6 or "does not know"
-    /// removes it), an over-cap answer (#1407) is a refusal that is not read again while the panel is open, and a non-zero exit (a local -1 too) stops the reads until the mtime moves.
+    /// removes it), an over-cap answer (#1407) is a refusal that is not read again while the panel is open, and a refusal
+    /// (exit 2, 6) stops the reads until the mtime moves; #2268: any other failure (exit 1, 3, a local -1, a
+    /// tasks_command warn) is retried (tasksFailed).
     func take(_ r: (status: Int32, out: Data)) { take(Self.parse(.tasks, r)) }
 
     /// #2091: an answer parsed (XrayPanelModel.parse, off main in the reads) by its kind's rules above; only put() and
@@ -235,6 +245,8 @@ extension XrayPanelModel {
         switch p.kind {
         case .tasks:
             put(\.unreachable, false)
+            if p.outcome == .failed { return tasksFailed(p.tasks, why: p.why) }   // #2268
+            tasksAnswered()
             failed = p.status != 0
             // #1972: an unchanged poll publishes nothing. #2182; #2183, #2259: a partial or cut read never replaces the
             // rows (Reading… / Updating…); a failed one keeps them (R3)
@@ -262,6 +274,24 @@ extension XrayPanelModel {
             land(.refs, failed: p.refs == nil) { put(\.refs, p.refs) }
         }
     }
+
+    /// #2268 (dch 1.243.0): a Tasks read or follow block that failed (XrayParsed.Outcome.failed, a "tasks_command:"
+    /// warn): never put over the rows, which stay (R3) and are read again at 2, 5, then 15 s (interval), never stopped
+    /// until the mtime moves. With none shown the tab stays Reading… through those retries (never dch's built-in list,
+    /// never a cut list as whole); past them, the command's rows a failed read cut short (cut: "Updating…"), else
+    /// "Tasks unavailable" with dch's warn (emptyLines).
+    func tasksFailed(_ rows: XrayTasks?, why: String?) {
+        tasksFails = min(tasksFails + 1, Self.questionsBackoff.count + 1)
+        failed = false
+        tasksWhy = why
+        if let rows, rows.source == "command" { tasksPartial = rows }
+        if has(.tasks) { return keepShown(.tasks) }
+        guard tasksFails > Self.questionsBackoff.count else { return }
+        if let c = tasksPartial { land(.tasks, final: false, ended: true) { put(\.tasks, c) } } else { land(.tasks, failed: true) {} }
+    }
+
+    /// #2268: a Tasks answer (or a refusal) ends the failures: the backoff, the warn, the cut-short rows.
+    func tasksAnswered() { (tasksFails, tasksWhy, tasksPartial, followFailedTasks) = (0, nil, nil, nil) }
 
     /// The read in flight, if any, is cancelled (the product runner SIGTERMs its dch).
     func cancel() {

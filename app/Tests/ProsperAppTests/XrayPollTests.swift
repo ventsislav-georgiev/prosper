@@ -272,23 +272,21 @@ final class XrayPollTests: XCTestCase {
         }
     }
 
-    func testLocalTimeoutStopsUntilTheMtimeMoves() async {
+    /// #2268: a local timeout is a failure, retried at 2 s (XrayTasksRetryTests), never stopped until the mtime moves.
+    func testLocalTimeoutIsRetriedWithTheRowsKept() async {
         let clock = Clock(), run = PollRun(), p = panel(clock)
-        var mtime = Self.base
-        p.mtime = { _ in mtime }
-        run.memory = (2, Data())   // no Memory tab, so the strip stays on Tasks and only the 3.9 rule can stop the poll
+        p.mtime = { _ in Self.base }
+        run.memory = (2, Data())   // no Memory tab, so the strip stays on Tasks
         await open(p, run)
         run.tasks = (-1, Data())
         await tick(p, clock, at: 5)
         XCTAssertNotNil(p.tasks, "#2259 (R3): local -1 is a failure; the shown list stays")
         XCTAssertFalse(p.updating(.tasks))
         XCTAssertFalse(p.footer.contains("host unreachable"))
-        for s in [10.0, 60, 600] { await tick(p, clock, at: s) }
-        XCTAssertEqual(run.tasksReads, 2, "no retry while the mtime stands")
-        mtime = Self.base + 3600
+        XCTAssertFalse(p.tasksStopped, "#2268: a failure is not a stop")
         run.tasks = Self.ok
-        await tick(p, clock, at: 601)
-        XCTAssertEqual(run.tasksReads, 3, "the dch path changed: one retry")
+        await tick(p, clock, at: 7)
+        XCTAssertEqual(run.tasksReads, 3, "#2268: read again at 2 s, the mtime unmoved")
     }
 
     // MARK: the product's pane state and isCurrent, through a never-shown window and toggleXray

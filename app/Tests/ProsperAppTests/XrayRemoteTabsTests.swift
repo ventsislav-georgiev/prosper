@@ -167,7 +167,9 @@ final class XrayRemoteTabsTests: XCTestCase {
         XCTAssertEqual(run.chapterReads, 1, "no chapters read on the next ticks")
     }
 
-    /// "the host's dch does not know --tasks/--memory" (exit 1): no tab, on the open read and on a poll.
+    /// "the host's dch does not know --tasks/--memory" (exit 1): no tab, on the open read and on a poll. #2268: dch's exit 1
+    /// also means no such session now or no corpus, so a Tasks exit 1 is retried (2, 5, 15 s, then the cadence), never a
+    /// stop: Reading… through the retries, then "Tasks unavailable"; a shown list stays.
     func testNoTabWhenTheHostsDchDoesNotKnowTheFlag() async throws {
         let clock = Clock(), run = Run(), p = try panel(clock)
         run.tasks = (1, Data("dch: the host's dch does not know --tasks\n".utf8))
@@ -176,8 +178,12 @@ final class XrayRemoteTabsTests: XCTestCase {
         XCTAssertTrue(p.loaded)
         XCTAssertEqual(p.tabs.filter(p.has), [], "no tab")
         XCTAssertFalse(p.unreachable, "the host answered")
-        for s in [15.0, 30, 600] { await tick(p, clock, at: s) }
-        XCTAssertEqual(run.calls.count, 2, "no retry until the dch path's mtime moves (design 3.9)")
+        XCTAssertEqual(p.emptyLines(.tasks), [XrayPanelModel.reading], "#2268: Reading… through the retries")
+        for s in [2.0, 7, 22] { await tick(p, clock, at: s) }
+        XCTAssertEqual(run.calls.count, 5, "#2268: retried at 2, 5, 15 s (was: no retry until the dch path's mtime moves)")
+        XCTAssertEqual(p.emptyLines(.tasks), ["Tasks unavailable"])
+        await tick(p, clock, at: 37)
+        XCTAssertEqual(run.calls.count, 6, "#2268: then the 15 s cadence")
 
         let c2 = Clock(), r2 = Run(), q = try panel(c2)
         await open(q, r2)
@@ -186,7 +192,8 @@ final class XrayRemoteTabsTests: XCTestCase {
         XCTAssertNotNil(q.tasks, "#2259 (R3): a poll that does not know keeps the shown list")
         XCTAssertEqual(q.tabs.filter(q.has), [.tasks, .memory])
         for s in [30.0, 45] { await tick(q, c2, at: s) }
-        XCTAssertEqual(r2.tasksReads, 2, "no Tasks tab shown: no poll")
+        XCTAssertEqual(r2.tasksReads, 4, "#2268: retried at 2 and 5 s, the list kept (was: no poll)")
+        XCTAssertNotNil(q.tasks)
     }
 
     /// Exit 6 on a poll: #2259 (R3) the shown Tasks list stays (it went before), no Updating…; the Memory tab stays.

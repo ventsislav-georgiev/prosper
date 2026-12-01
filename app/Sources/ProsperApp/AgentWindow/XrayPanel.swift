@@ -332,6 +332,8 @@ struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs)
     /// "age" in whole seconds (nil: absent or not a sane number). An older dch sends neither: fresh.
     var stale = false
     var age: Int?
+    /// #2268: .tasks: dch's tasks_command warn (XrayTasks.commandWarn) that made this read a failure; nil: none.
+    var why: String?
 
     /// Rows count the work: every parse, and the ones run on the main thread (the reads must add none there).
     static let parses = OSAllocatedUnfairLock(initialState: (all: 0, main: 0))
@@ -517,6 +519,16 @@ final class XrayPanelModel: ObservableObject {
     /// say how old they are; the next answer sets both again.
     var questionsGoodAt: Date?
     var quiet = XrayQuiet()   // #1636: the poller's idle backoff (XrayPoller.swift)
+    /// #2268: `--tasks` reads that failed in a row (XrayParsed.Outcome.failed; an answer or a refusal resets it): the
+    /// Tasks poll's 2, 5, 15 s retries (XrayPoller interval), the rows kept meanwhile.
+    var tasksFails = 0
+    /// #2268: the last failed Tasks read's tasks_command warn ("Tasks unavailable" says it past the retries), the
+    /// command's rows a failed read cut short (shown past the retries when nothing else is), and the follow's last
+    /// failed tasks block (a state repeats it: counted once). An answer clears them.
+    var tasksWhy: String?
+    var tasksPartial: XrayTasks?
+    var followFailedTasks: XrayTasks?
+    /// A Tasks refusal (exit 2, 6, over the cap): design 3.9's stop until the dch path's mtime moves (tasksStopped).
     var failed = false
     var failedMtime: Date?
     /// #1407: the Tasks read went past the byte limit (XrayPanels.overCap): not read again while this panel is open.
@@ -664,6 +676,10 @@ final class XrayPanelModel: ObservableObject {
         XrayParsed.counted(onMain: Thread.isMainThread)
         var p = XrayParsed(kind: kind, status: r.status, refsRead: refs)
         if kind == .questions, r.status != 0 { p.outcome = r.status == 2 ? .refused : .failed }   // #2210
+        // #2268: Tasks by the same outcomes. A refusal is bad usage (2), a refusing host (6) or over the cap (#1407); any
+        // other non-zero is a failure to retry: dch's 1 (no such session now, no corpus, an older host's dch), 3 (a read
+        // failure), a local timeout's -1, a signal. 4, 7 and a remote -1 are unreached (take)
+        if kind == .tasks, r.status != 0 { p.outcome = [2, 6, XrayPanels.overCap].contains(r.status) ? .refused : .failed }
         guard r.status == 0 else { return p }
         switch kind {
         case .tasks, .questions:
@@ -678,6 +694,13 @@ final class XrayPanelModel: ObservableObject {
                 (p.stale, p.age) = staleHeader(r.out)
                 p.outcome = t.schema == nil ? .failed : t.schema != 1 ? .refused
                     : !p.stale && t.tasks.isEmpty && t.source == "none" && t.headerWarn?.isEmpty == false ? .failed : .answer
+            }
+            // #2268 (dch 1.243.0): a failed tasks_command never makes dch exit non-zero: it answers its built-in list
+            // (or none) with the warn on the header, or the command's rows cut short with it on the done line. Either is
+            // a failed read of the command (whatever its source and rows); no header is one too, another schema a refusal
+            if kind == .tasks {
+                p.why = t.commandWarn
+                p.outcome = t.schema == nil || p.why != nil ? .failed : t.schema != 1 ? .refused : .answer
             }
         case .memory: p.memory = XrayMemory.parse(r.out); p.final = p.memory?.final ?? true; if p.memory?.count == 0 { p.memory = nil }
         case .refs: p.refs = XrayRefs.parse(r.out)
@@ -795,7 +818,13 @@ final class XrayPanelModel: ObservableObject {
         // replaces the rows: Reading… with none, Updating… over them
         // #2259 (QA INFO 1): an ended follow's replay never puts its older block over a newer held one-shot answer
         let held = ended ? awaitFollow : []
-        if let t = s.tasks, !held.contains(.tasks) { land(.tasks, final: t.final, ended: ended) { put(\.tasks, Self.tasksTab(t)) } }
+        // #2268: a block whose tasks_command failed (its warn) is a failed read, never over the rows (each new one counts)
+        if let t = s.tasks, !held.contains(.tasks), let w = t.commandWarn {
+            if t != followFailedTasks { followFailedTasks = t; awaitFollow.remove(.tasks); tasksFailed(Self.tasksTab(t), why: w) }
+        } else if let t = s.tasks, !held.contains(.tasks) {
+            if t.final { tasksAnswered() }
+            land(.tasks, final: t.final, ended: ended) { put(\.tasks, Self.tasksTab(t)) }
+        }
         if let m = s.memory, !held.contains(.memory) { land(.memory, final: m.final, ended: ended) { put(\.memory, m.count == 0 ? nil : m) } }
         if let sc = s.schedules, !held.contains(.schedules) { land(.schedules, final: !sc.partial, ended: ended) { put(\.schedules, Self.schedulesTab(sc)) } }   // #2014
         // #2035: the note only for an agent session (the snapshot's corpus), never a shell
@@ -899,7 +928,10 @@ final class XrayPanelModel: ObservableObject {
     /// landing (landedAt, XrayTaskRow.age as questionsUpdated, moving with the ticker's minute), "Updated earlier" with
     /// none known (rows kept from the last panel). Nothing while the source still polls or with no rows ("unavailable").
     func staleLine(_ t: XrayTab) -> [String] {
-        guard t == .schedules ? schedules != nil : has(t), stopped(t) else { return [] }
+        // #2268: Tasks past its 2/5/15 s retries with every read failing says its age too (as Questions, #2215)
+        // (cut rows, a failed read's past the retries, say "Updating…" instead)
+        guard t == .schedules ? schedules != nil : has(t),
+              stopped(t) || t == .tasks && tasksFails > Self.questionsBackoff.count && !cut.contains(t) else { return [] }
         let a = landedAt[t].flatMap { XrayTaskRow.age($0, now: now())?.short }
         return [a.map { "Updated \($0) ago" } ?? "Updated earlier"]
     }
@@ -1314,7 +1346,7 @@ final class XrayPanelModel: ObservableObject {
         if loading(t) { return [Self.reading] }   // "No …" only after an answer with none
         // #2215: a kept "No questions" says how old it is, as kept rows do (questionsUpdated)
         return heard.contains(t) && !unavailable.contains(t) ? [Self.noRows[t] ?? ""] + (t == .questions ? questionsUpdated : [])
-            : ["\(t.rawValue) unavailable"]
+            : ["\(t.rawValue) unavailable"] + (t == .tasks ? tasksWhy.map { [$0] } ?? [] : [])   // #2268: dch's warn, one line
     }
     static let reading = "Reading\u{2026}"
     static let updatingText = "Updating\u{2026}"
