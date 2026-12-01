@@ -8,7 +8,8 @@
    "old": "Keys.xrayOpenWithNewSessions) as? Bool ?? true",
    "new": "Keys.xrayOpenWithNewSessions) as? Bool ?? false",
    "expect": "killed",
-   "note": "AgentWindowD1Tests/testXrayDockASessionWithNoStateOpensByDefault (\"unset reads on\"; web opens nothing) and testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState (the (nil, nil, true) case: the first session stays closed)"
+   "note": "XrayRememberedTests/testTheFirstReadSeedsFromTheOldSettingAndRemovesTheOldKeys (#2263: the seed with the old setting unset reads off)",
+   "filter": "XrayRememberedTests"
   },
   {
    "name": "2144-surface-lifted",
@@ -25,14 +26,12 @@
    "new": ": [Color.clear, Color.clear] }",
    "expect": "killed",
    "note": "XrayLookTests/testOffTheSurfaceIsTheIslandBlackAndTheHairlineSetsItApart (not the hairline; 1:1 on the black) and testOffResolvesToTheIslandColoursOnTwoThemes (alpha < 0.2)"
-  },
+  }
+ ],
+ "retired": [
   {
    "name": "2144-remembered-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "func wants(_ target: XrayTarget) -> Bool { remembered[target] ?? Preferences.xrayOpenWithNewSessions }",
-   "new": "func wants(_ target: XrayTarget) -> Bool { Preferences.xrayOpenWithNewSessions }",
-   "expect": "killed",
-   "note": "AgentWindowD1Tests/testXrayDockASessionWithNoStateOpensByDefault (\"web, closed by the person: remembered state wins\": reopens under the default) and testXrayDockEachSessionKeepsItsDrawerState"
+   "note": "#2263: the per-session drawer memory removed (XrayPanels.wants)"
   }
  ]
 }

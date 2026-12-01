@@ -721,18 +721,18 @@ final class AgentsNSWindow: NSWindow {
         let target = model.newSession == nil ? XrayTarget.of(model.selectedRow) : nil
         if let open = panels.open[pane] {
             panels.close(pane)
-            if open.target == target { panels.remembered[open.target] = false }   // #2055: this session's drawer, closed by the person
+            if open.target == target { panels.drawerOpen = false }   // #2263: closed by the person, for every session
             if open.target == target || target == nil { return true }
         }
         guard let target else { return true }
-        panels.remembered[target] = true   // #2055
+        panels.drawerOpen = true   // #2263
         for other in model.layout.order where other != pane { panels.close(other) }   // #1476: one drawer per window
         // #2145: Questions or Schedules asked for by name: the top on Tasks, the bottom pane at that tab
         let route = (tab ?? Preferences.xrayLastTab).route
         if let b = route.bottom { XrayBottomPane.shared.show(b) }
         let p = XrayPanelModel(target: target, tab: route.top)
         if !p.tabs.contains(p.tab) { p.tab = .tasks }   // #2182: a stored tab whose gate is off: decided here at open, never by a read
-        p.close = { panels.remembered[target] = false; panels.close(pane) }   // #2055: the panel's own close is the person's too
+        p.close = { panels.drawerOpen = false; panels.close(pane) }   // #2055: the panel's own close is the person's too
         p.fallback = fallback
         p.stopShell = { [weak model] key, id in await model?.stopShell(key, id: id) ?? "the window closed" }   // #2052
         p.viewAgent = { [weak model] key, id in await model?.viewAgent(key, id: id) ?? .refused("the window closed") }   // #2053
@@ -807,18 +807,23 @@ final class AgentsNSWindow: NSWindow {
 
     /// #2092 (#2055): the model's change of the focused pane or of the session it shows (AgentWindowModel.xrayShownChanged,
     /// told before the view update, so one click is one pass and the drawer's view stays): a focus move keeps #1476's
-    /// follow; the same pane showing another session takes that session's drawer state.
+    /// follow; the same pane showing another session takes the window's drawer state (#2263). #2263: a focus move that
+    /// left no drawer in the window (it left an empty or shell pane, or one that could show none) while the state is open
+    /// opens it on the new pane; a drawer the follow moved is left as it is.
     func followXray(_ old: AgentWindowModel.XrayShown, _ new: AgentWindowModel.XrayShown) {
-        if old.pane != new.pane { xrayFollow(from: old.pane) } else { xrayShown() }
+        guard old.pane != new.pane else { xrayShown(); return }
+        xrayFollow(from: old.pane)
+        let panels = XrayPanels.shared
+        if panels.drawerOpen, let model, model.layout.order.allSatisfy({ panels.open[$0] == nil }) { xrayShown() }
     }
 
-    /// #2055: the focused pane shows another session (or none): the drawer takes that session's own state (XrayPanels.wants),
-    /// the one it leaves keeps its own (remembered when it was toggled). Nothing to show, or not wanted: closed.
+    /// #2055: the focused pane shows another session (or none): the drawer takes the window's one state (#2263:
+    /// XrayPanels.drawerOpen). Nothing to show: closed, the state kept for the next session that can show it.
     func xrayShown() {
         guard let model else { return }
         let pane = model.layout.focused, panels = XrayPanels.shared, open = panels.open[pane]
         let target = model.newSession == nil ? XrayTarget.of(model.selectedRow) : nil
-        if let target, panels.wants(target) {
+        if let target, panels.drawerOpen {
             if open?.target != target { toggleXray(on: open?.tab) }   // closes the other session's panel, opens this one's
         } else if open != nil {
             panels.close(pane)

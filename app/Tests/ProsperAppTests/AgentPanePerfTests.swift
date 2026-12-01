@@ -126,21 +126,21 @@ final class AgentPanePerfTests: XCTestCase {
     /// faked; all put back after.
     func rig(panes: Int, width: CGFloat = 1600, _ body: (AgentWindowModel, AgentsNSWindow, NSView) throws -> Void) throws {
         try requireHeavyTests()
-        let d = Preferences.defaults, keys = ["agentWindowStyle", "xrayBottomTab", "xrayBottomFraction", "xrayOpenWithNewSessions", "xrayDocked"]
+        let d = Preferences.defaults, keys = ["agentWindowStyle", "xrayBottomTab", "xrayBottomFraction", "xrayDocked"]
         XCTAssertFalse(d === UserDefaults.standard, "a private defaults store")
         let saved = keys.map { d.object(forKey: $0) }
-        Preferences.xrayOpenWithNewSessions = false   // #2144: these rows open the drawer themselves (the default opens it)
         let theme = (ThemeRuntime.scale, ThemeRuntime.opacity, ThemeRuntime.frost), gate = AgentPaneLayout.splitsEnabled
         let seams = (XrayPanels.dch, XrayPanels.run, XrayPanels.model, XrayPanels.window, XrayPanels.chaptersRead, XrayPanels.keepRows)
-        let remembered = XrayPanels.shared.remembered
+        let drawerOpen = XrayPanels.shared.drawerOpen
         defer {
             for (k, v) in zip(keys, saved) { if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } }
             (ThemeRuntime.scale, ThemeRuntime.opacity, ThemeRuntime.frost) = theme
             AgentPaneLayout.splitsEnabled = gate
             XrayPanels.shared.open = [:]
             (XrayPanels.dch, XrayPanels.run, XrayPanels.model, XrayPanels.window, XrayPanels.chaptersRead, XrayPanels.keepRows) = seams
-            XrayPanels.shared.remembered = remembered
+            XrayPanels.shared.drawerOpen = drawerOpen
         }
+        XrayPanels.shared.drawerOpen = false   // #2144, #2263: these rows open the drawer themselves (the default opens it)
         (ThemeRuntime.scale, ThemeRuntime.opacity, ThemeRuntime.frost) = (1, 1, false)
         AgentPaneLayout.splitsEnabled = true
         let m = d1.windowModel(store())

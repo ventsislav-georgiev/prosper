@@ -13,11 +13,11 @@ extension AgentWindowD1Tests {
     func xrayButtonSeams(_ version: [Int]?, _ body: (XrayPanelTasksTests.FakeRun) throws -> Void) rethrows {
         let fake = XrayPanelTasksTests.FakeRun()
         let (dch, run, model, window, read) = (XrayPanels.dch, XrayPanels.run, XrayPanels.model, XrayPanels.window, XrayPanels.chaptersRead)
-        let remembered = XrayPanels.shared.remembered   // #2145 F1: a toggle's remembered "open" made a later window's first move open the drawer
+        let drawerOpen = XrayPanels.shared.drawerOpen   // #2145 F1: a toggle's remembered "open" made a later window's first move open the drawer
         defer {
             (XrayPanels.dch, XrayPanels.run, XrayPanels.model, XrayPanels.window, XrayPanels.chaptersRead) = (dch, run, model, window, read)
             XrayPanels.shared.open = [:]
-            XrayPanels.shared.remembered = remembered
+            XrayPanels.shared.drawerOpen = drawerOpen
         }
         if let version { XrayPanels.dch = XrayPanelTasksTests.gate(version) } else { XrayPanels.dch = { nil } }
         XrayPanels.run = fake.run
