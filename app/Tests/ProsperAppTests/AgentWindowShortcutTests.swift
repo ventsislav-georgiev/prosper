@@ -178,6 +178,157 @@ extension AgentWindowSidebarMenuTests {
         XCTAssertEqual(stops, 0)
         XCTAssertTrue(rec.args.isEmpty, "no dch")
     }
+
+    // MARK: #2264 Backspace / Forward Delete, Return / Shift-Return on the History card
+
+    @MainActor
+    func deleteKey(_ win: NSWindow, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        let c = [117: "\u{F728}", 36: "\r", 76: "\u{3}"][code] ?? "\u{7F}"
+        return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                windowNumber: win.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c,
+                                isARepeat: false, keyCode: code)!
+    }
+
+    /// The route: the pane focused and nothing that types; Command, Option or Control held, a text field, the terminal,
+    /// the sidebar's focus, the rename field and the New session form: not this key's.
+    @MainActor
+    func testShortcutDeleteKeysRouteOnlyFromTheFocusedPaneWithNoField() {
+        let win = shortcutWindow(nil)
+        defer { win.close() }
+        for code: UInt16 in [51, 117] {
+            let e = deleteKey(win, code)
+            XCTAssertEqual(AgentsNSWindow.route(e, responder: .other, sidebarFocused: false, terminalMode: false), .card(.remove))
+            XCTAssertEqual(AgentsNSWindow.route(e, responder: .other, sidebarFocused: false, terminalMode: true), .card(.remove))
+            for r: AgentsNSWindow.ResponderKind in [.text, .terminal] {
+                XCTAssertEqual(AgentsNSWindow.route(e, responder: r, sidebarFocused: false, terminalMode: true), .pass, "\(r)")
+            }
+            XCTAssertEqual(AgentsNSWindow.route(e, responder: .other, sidebarFocused: true, terminalMode: false), .pass)
+            XCTAssertEqual(AgentsNSWindow.route(e, responder: .other, sidebarFocused: false, terminalMode: false,
+                                                renaming: true), .pass)
+            XCTAssertEqual(AgentsNSWindow.route(e, responder: .other, sidebarFocused: false, terminalMode: false,
+                                                form: true), .pass)
+            for flags: NSEvent.ModifierFlags in [[.command], [.option], [.control]] {
+                XCTAssertNotEqual(AgentsNSWindow.route(deleteKey(win, code, flags), responder: .other, sidebarFocused: false,
+                                                       terminalMode: false), .card(.remove), "\(code) \(flags)")
+            }
+        }
+        // Return and keypad Enter: Resume; with Shift: Resume (no message). The sidebar focused: its own Return (.sidebar).
+        for code: UInt16 in [36, 76] {
+            func route(_ flags: NSEvent.ModifierFlags, _ r: AgentsNSWindow.ResponderKind = .other, sidebar: Bool = false,
+                       form: Bool = false) -> AgentsNSWindow.KeyRoute {
+                AgentsNSWindow.route(deleteKey(win, code, flags), responder: r, sidebarFocused: sidebar, terminalMode: false,
+                                     form: form)
+            }
+            XCTAssertEqual(route([]), .card(.resume), "\(code)")
+            XCTAssertEqual(route([.shift]), .card(.resumeNoMessage), "\(code)")
+            XCTAssertEqual(route([], sidebar: true), .sidebar, "\(code): the sidebar's Return")
+            XCTAssertEqual(route([], form: true), .pass)
+            for r: AgentsNSWindow.ResponderKind in [.text, .terminal] {
+                XCTAssertEqual(route([], r), .pass, "\(code) \(r)")
+                XCTAssertEqual(route([.shift], r), .pass, "\(code) \(r)")
+            }
+            for flags: NSEvent.ModifierFlags in [[.command], [.option], [.control], [.command, .shift]] {
+                XCTAssertEqual(route(flags), .pass, "\(code) \(flags)")
+            }
+        }
+    }
+
+    @MainActor
+    private func historyPane(pinned: Bool = false, _ removes: @escaping () -> Void)
+        -> (AgentWindowModel, AgentsNSWindow, DchHistoryRecord, Launches) {
+        var r = crashed("old")
+        r.pinned = pinned
+        let st = store([session("api")], history: [r], dch: bin([1, 30, 0])), rec = Launches(), m = model(st, controller(st, rec))
+        m.removeRecord = { _ in removes() }
+        let win = shortcutWindow(m)
+        m.setVisible(true)   // the rows are built while the window shows
+        settle { !m.sections.isEmpty }
+        m.select(.history(r.id))
+        m.keyFocus = .pane
+        return (m, win, r, rec)
+    }
+
+    /// Backspace (through sendEvent, the window's own path) and Forward Delete remove the shown record at once: no question.
+    @MainActor
+    func testShortcutDeleteKeysRemoveTheShownRecordAtOnce() {
+        for code: UInt16 in [51, 117] {
+            var removes = 0
+            let (m, win, _, rec) = historyPane { removes += 1 }
+            defer { win.close(); m.close() }
+            XCTAssertTrue(m.selectedRow?.record != nil && m.selectedRow?.session == nil, "premise: the History card")
+            XCTAssertEqual(win.responderKind, .other, "premise: nothing that types has the keys")
+            if code == 51 { win.sendEvent(deleteKey(win, code)) } else { XCTAssertTrue(win.performKeyEquivalent(with: deleteKey(win, code))) }
+            XCTAssertEqual(removes, 1, "\(code): removed, unasked")
+            XCTAssertTrue(m.confirming == nil, "\(code): no question")
+            XCTAssertTrue(rec.args.isEmpty, "no dch (the remove is the seam)")
+        }
+    }
+
+    /// Command-Backspace (the sidebar's) still asks and removes nothing; a text field keeps both keys; a live pane: nothing.
+    @MainActor
+    func testShortcutDeleteKeysLeaveTheAskedPathFieldsAndLivePanes() {
+        var removes = 0
+        let (m, win, _, _) = historyPane { removes += 1 }
+        defer { win.close(); m.close() }
+        m.keyFocus = .sidebar
+        XCTAssertTrue(win.performKeyEquivalent(with: cmdBackspace(win)))
+        XCTAssertEqual(m.confirming?.verb, .remove, "Command-Backspace asks")
+        XCTAssertEqual(removes, 0)
+        m.confirm(false)
+        m.keyFocus = .pane
+        let field = NSTextField(frame: CGRect(x: 10, y: 10, width: 200, height: 22))
+        win.contentView?.addSubview(field)
+        XCTAssertTrue(win.makeFirstResponder(field))
+        XCTAssertEqual(win.responderKind, .text, "premise: the field editor has the keys")
+        for code: UInt16 in [51, 117] { _ = win.performKeyEquivalent(with: deleteKey(win, code)) }
+        XCTAssertEqual(removes, 0, "the field's keys")
+        XCTAssertTrue(win.makeFirstResponder(nil))
+        m.select(.live(AgentSessionKey(dir: Self.dir, name: "api")))
+        m.keyFocus = .pane
+        XCTAssertTrue(m.selectedRow?.session != nil, "premise: a live pane")
+        for code: UInt16 in [51, 117] { XCTAssertFalse(win.performKeyEquivalent(with: deleteKey(win, code)), "\(code) goes on") }
+        XCTAssertEqual(removes, 0)
+        XCTAssertTrue(m.confirming == nil, "nothing asked")
+    }
+
+    /// Return resumes, Shift-Return resumes with no message (the pills' verbs, nothing asked); a text field keeps Return.
+    @MainActor
+    func testShortcutReturnResumesAndShiftReturnResumesWithNoMessage() {
+        var calls: [String] = []
+        let (m, win, r, rec) = historyPane {}
+        defer { win.close(); m.close() }
+        m.resume = { calls.append("resume \($0.name)") }
+        m.resumeNoMessage = { calls.append("no message \($0.name)") }
+        win.sendEvent(deleteKey(win, 36))
+        XCTAssertEqual(calls, ["resume old"])
+        m.select(.history(r.id))
+        m.keyFocus = .pane
+        XCTAssertTrue(win.performKeyEquivalent(with: deleteKey(win, 76, [.shift])))
+        XCTAssertEqual(calls, ["resume old", "no message old"])
+        XCTAssertTrue(m.confirming == nil, "nothing asked")
+        m.select(.history(r.id))
+        m.keyFocus = .pane
+        let field = NSTextField(frame: CGRect(x: 10, y: 10, width: 200, height: 22))
+        win.contentView?.addSubview(field)
+        XCTAssertTrue(win.makeFirstResponder(field))
+        for flags: NSEvent.ModifierFlags in [[], [.shift]] { _ = win.performKeyEquivalent(with: deleteKey(win, 36, flags)) }
+        XCTAssertEqual(calls.count, 2, "the field's Return")
+        XCTAssertTrue(rec.args.isEmpty, "no dch (the verbs are seams)")
+    }
+
+    /// A pill that is off runs nothing from its key: Remove on a pinned record (the pill says "unpin it first").
+    @MainActor
+    func testShortcutDeleteKeysDoNothingWhereTheRemovePillIsOff() {
+        var removes = 0
+        let (m, win, r, rec) = historyPane(pinned: true) { removes += 1 }
+        defer { win.close(); m.close() }
+        XCTAssertEqual(m.selectedRow?.record?.pinned, true, "premise: a pinned record's card")
+        for code: UInt16 in [51, 117] { XCTAssertTrue(win.performKeyEquivalent(with: deleteKey(win, code)), "\(code) taken") }
+        XCTAssertEqual(removes, 0)
+        XCTAssertTrue(m.confirming == nil, "nothing asked")
+        XCTAssertNil(m.refusalText(.history(r.id)), "no line")
+        XCTAssertTrue(rec.args.isEmpty, "no dch")
+    }
 }
 
 extension AgentWindowD1Tests {

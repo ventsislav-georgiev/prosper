@@ -210,6 +210,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: a list the drawer can no longer refresh while it is open (Prompts, Refs or Memory refused,
   Tasks after a failed read, Schedules after the live follow ended) now says how old it is
   ("Updated 5m ago") instead of looking current. (#2259)
+- Agent Sessions: on an ended session's History pane, Delete (or Forward Delete) removes it from
+  History at once, Return resumes it and Shift-Return resumes it with no message; a button that is
+  off for that record ignores its key. (#2264)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
