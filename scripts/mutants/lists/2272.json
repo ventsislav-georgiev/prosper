@@ -1,0 +1,22 @@
+{
+ "entry": "2272",
+ "filter": "AgentWindowD1Tests/testNewSessionKeys",
+ "mutants": [
+  {
+   "name": "2272-hold-drops-moving-keys",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "let keys = subviews.contains { window?.firstResponder === $0 } || v.window.map { $0.firstResponder === v } == true",
+   "new": "let keys = subviews.contains { window?.firstResponder === $0 }",
+   "expect": "killed",
+   "note": "The fix reverted: a terminal moved in from another slot holding the keys carries none: testNewSessionKeysFollowTheTerminalIntoASlotThatLandsATurnLater."
+  },
+  {
+   "name": "2272-no-carried-handoff",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "if let w = window, keysLeft == ObjectIdentifier(w) || keysCarried, w.firstResponder === w,",
+   "new": "if let w = window, keysLeft == ObjectIdentifier(w), w.firstResponder === w,",
+   "expect": "killed",
+   "note": "The carried keys are never handed back when the slot lands a turn later: testNewSessionKeysFollowTheTerminalIntoASlotThatLandsATurnLater."
+  }
+ ]
+}
