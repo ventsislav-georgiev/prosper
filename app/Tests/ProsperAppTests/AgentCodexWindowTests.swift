@@ -110,7 +110,7 @@ final class AgentCodexWindowTests: XCTestCase {
         // The window's Run pill: a working Codex row says Codex.
         let i = AgentWindowInteraction()
         XCTAssertEqual(i.runOff(session("codex", state: .working)), "Codex is working. Send when it's done, or interrupt it")
-        XCTAssertEqual(i.runOff(session("claude", state: .working)), AgentWindowText.working)
+        XCTAssertNil(i.runOff(session("claude", state: .working)), "#2260: a Claude row's Run reads its screen, not its state")
     }
 
     /// Gap 9: a folder used only with Codex is a recent folder. Red at base: `r.agent != nil` skips the Codex record.

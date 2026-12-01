@@ -200,6 +200,9 @@ tag from the now-released section and put it on the new top draft.
   later a cron runs than its plain time. (#2258)
 - Closing the X-ray drawer on a split window too narrow for all its panes no longer rebuilds the
   hidden terminals, so the panes come back about twice as fast. (#2124)
+- Run on a command line in Agent Sessions sends it whenever Claude's input is empty, even while
+  Claude works (Claude Code queues it); with text in the input it says so instead of "Claude is
+  working". (#2260)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
