@@ -182,11 +182,12 @@ extension AgentWindowSidebarMenuTests {
     // MARK: #2264 Backspace / Forward Delete, Return / Shift-Return on the History card
 
     @MainActor
-    func deleteKey(_ win: NSWindow, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    func deleteKey(_ win: NSWindow, _ code: UInt16, _ flags: NSEvent.ModifierFlags = [],
+                   repeating: Bool = false) -> NSEvent {
         let c = [117: "\u{F728}", 36: "\r", 76: "\u{3}"][code] ?? "\u{7F}"
         return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                                 windowNumber: win.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c,
-                                isARepeat: false, keyCode: code)!
+                                isARepeat: repeating, keyCode: code)!
     }
 
     /// The route: the pane focused and nothing that types; Command, Option or Control held, a text field, the terminal,
@@ -314,6 +315,76 @@ extension AgentWindowSidebarMenuTests {
         for flags: NSEvent.ModifierFlags in [[], [.shift]] { _ = win.performKeyEquivalent(with: deleteKey(win, 36, flags)) }
         XCTAssertEqual(calls.count, 2, "the field's Return")
         XCTAssertTrue(rec.args.isEmpty, "no dch (the verbs are seams)")
+    }
+
+    /// n1: the card key that acted is held (#1937's hold): its repeats are taken through sendEvent and performKeyEquivalent
+    /// whatever has the keys then (a recorder, a text field): no second remove or resume, no question, nothing typed. Its
+    /// keyUp (or a resign key) ends the hold; a repeat is never a card action itself (route .pass), so with no hold it goes on.
+    @MainActor
+    func testShortcutHeldCardKeyRepeatsAreTakenUntilItsKeyUp() {
+        var removes = 0
+        var calls: [String] = []
+        let (m, win, r, rec) = historyPane { removes += 1 }
+        defer { win.close(); m.close() }
+        m.resume = { calls.append("resume \($0.name)") }
+        m.resumeNoMessage = { calls.append("no message \($0.name)") }
+        for code: UInt16 in [51, 117, 36, 76] {
+            for flags: NSEvent.ModifierFlags in [[], [.shift]] {
+                XCTAssertEqual(AgentsNSWindow.route(deleteKey(win, code, flags, repeating: true), responder: .other,
+                                                    sidebarFocused: false, terminalMode: false), .pass, "\(code) \(flags)")
+            }
+        }
+        let keys = AgentWindowD1Tests.KeyRecorderView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        win.contentView?.addSubview(keys)
+        XCTAssertTrue(win.makeFirstResponder(keys))
+        XCTAssertEqual(win.responderKind, .other, "premise: nothing that types has the keys")
+        win.sendEvent(deleteKey(win, 51))
+        XCTAssertEqual(removes, 1, "the first press removes once")
+        XCTAssertEqual(win.heldConfirmKey, 51, "held")
+        for _ in 0..<3 { win.sendEvent(deleteKey(win, 51, repeating: true)) }
+        XCTAssertTrue(win.performKeyEquivalent(with: deleteKey(win, 51, repeating: true)), "taken before the route")
+        XCTAssertEqual(removes, 1, "the repeats remove nothing")
+        XCTAssertTrue(m.confirming == nil, "no question")
+        XCTAssertEqual(keys.downs, 0, "the repeats reached no responder")
+        // focus moved on to something that types (the terminal's case): still taken, nothing typed
+        let field = NSTextField(frame: CGRect(x: 10, y: 10, width: 200, height: 22))
+        field.stringValue = "abc"
+        win.contentView?.addSubview(field)
+        XCTAssertTrue(win.makeFirstResponder(field))
+        XCTAssertEqual(win.responderKind, .text, "premise: the field editor has the keys")
+        for _ in 0..<3 { win.sendEvent(deleteKey(win, 51, repeating: true)) }
+        XCTAssertTrue(win.performKeyEquivalent(with: deleteKey(win, 51, repeating: true)))
+        XCTAssertEqual(field.stringValue, "abc", "the held key's repeats typed nothing")
+        XCTAssertEqual(removes, 1)
+        win.sendEvent(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: win.windowNumber, context: nil, characters: "\u{7F}",
+                                       charactersIgnoringModifiers: "\u{7F}", isARepeat: false, keyCode: 51)!)
+        XCTAssertTrue(win.heldConfirmKey == nil, "its keyUp ended the hold")
+        win.sendEvent(deleteKey(win, 51, repeating: true))
+        XCTAssertNotEqual(field.stringValue, "abc", "premise: with no hold the field takes a Backspace (the check above is live)")
+        XCTAssertTrue(win.makeFirstResponder(keys))
+        m.select(.history(r.id))
+        m.keyFocus = .pane
+        win.sendEvent(deleteKey(win, 51, repeating: true))
+        XCTAssertEqual(keys.downs, 1, "no hold: a repeat is not a card action, it goes on to the responder")
+        XCTAssertEqual(removes, 1)
+        // Return: resumes once, its repeats taken until a resign key
+        win.sendEvent(deleteKey(win, 36))
+        XCTAssertEqual(calls, ["resume old"], "the first press resumes once")
+        XCTAssertEqual(win.heldConfirmKey, 36)
+        m.select(.history(r.id))
+        m.keyFocus = .pane
+        for _ in 0..<3 { win.sendEvent(deleteKey(win, 36, repeating: true)) }
+        XCTAssertTrue(win.performKeyEquivalent(with: deleteKey(win, 36, repeating: true)))
+        XCTAssertEqual(calls, ["resume old"], "a held Return resumes once")
+        XCTAssertEqual(keys.downs, 1, "the repeats reached no responder")
+        win.resignKey()
+        XCTAssertTrue(win.heldConfirmKey == nil, "resign key ended the hold")
+        win.sendEvent(deleteKey(win, 36, repeating: true))
+        XCTAssertEqual(keys.downs, 2, "after the hold a repeat goes on")
+        XCTAssertEqual(calls, ["resume old"])
+        XCTAssertTrue(rec.args.isEmpty, "no dch")
+        XCTAssertFalse(win.isVisible, "never shown")
     }
 
     /// A pill that is off runs nothing from its key: Remove on a pinned record (the pill says "unpin it first").
