@@ -28,3 +28,10 @@ func requireHeavyTests() throws {
         throw XCTSkip("heavy: set PROSPER_HEAVY_TESTS=1")
     }
 }
+
+/// #2279: calibration rows are measurement-only and too slow for the heavy run's 60-minute budget.
+func requireCalibrationRuns() throws {
+    guard ProcessInfo.processInfo.environment["PROSPER_CALIBRATION"] == "1" else {
+        throw XCTSkip("calibration: set PROSPER_CALIBRATION=1")
+    }
+}
