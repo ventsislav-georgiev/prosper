@@ -1,0 +1,46 @@
+{
+ "entry": "2280",
+ "filter": "XrayHonestLoadingTests/testCutRowsNeverSayUpdatedEarlierOnceStopped",
+ "mutants": [
+  {
+   "name": "guard-reverted-to-base",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard t == .schedules ? schedules != nil : has(t), !cut.contains(t),\n              stopped(t) || t == .tasks && tasksFails > Self.questionsBackoff.count else { return [] }",
+   "new": "guard t == .schedules ? schedules != nil : has(t),\n              stopped(t) || t == .tasks && tasksFails > Self.questionsBackoff.count && !cut.contains(t) else { return [] }",
+   "expect": "killed",
+   "note": "base guard: cut binds to the retries branch only"
+  },
+  {
+   "name": "cut-check-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard t == .schedules ? schedules != nil : has(t), !cut.contains(t),\n              stopped(t) || t == .tasks && tasksFails > Self.questionsBackoff.count else { return [] }",
+   "new": "guard t == .schedules ? schedules != nil : has(t),\n              stopped(t) || t == .tasks && tasksFails > Self.questionsBackoff.count else { return [] }",
+   "expect": "killed",
+   "note": "no cut exclusion at all"
+  },
+  {
+   "name": "cut-excluded-except-prompts",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!cut.contains(t),\n              stopped",
+   "new": "t == .prompts || !cut.contains(t),\n              stopped",
+   "expect": "killed",
+   "note": "Prompts cut rows pass"
+  },
+  {
+   "name": "cut-excluded-except-memory",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!cut.contains(t),\n              stopped",
+   "new": "t == .memory || !cut.contains(t),\n              stopped",
+   "expect": "killed",
+   "note": "Memory cut rows pass"
+  },
+  {
+   "name": "cut-excluded-except-tasks",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!cut.contains(t),\n              stopped",
+   "new": "t == .tasks || !cut.contains(t),\n              stopped",
+   "expect": "killed",
+   "note": "Tasks cut rows pass"
+  }
+ ]
+}
