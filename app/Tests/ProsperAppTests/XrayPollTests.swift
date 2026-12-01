@@ -207,12 +207,14 @@ final class XrayPollTests: XCTestCase {
             let clock = Clock(), run = PollRun(), p = panel(clock)
             await open(p, run)
             XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
+            let shown = p.tasks
             run.tasks = (bad.0, Data(bad.1.utf8))
             await tick(p, clock, at: 5)
-            XCTAssertTrue(p.tasks == nil, "exit \(bad.0): no Tasks tab")
-            XCTAssertEqual(p.tabs.filter(p.has), [.memory])
+            // #2259 (R3): a failed refresh keeps the shown list (it said "Tasks unavailable" over nothing before)
+            XCTAssertEqual(p.tasks, shown, "exit \(bad.0): the shown list stays")
+            XCTAssertFalse(p.updating(.tasks), "exit \(bad.0): no Updating… after the failure")
+            XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
             XCTAssertEqual(p.tab, .tasks, "#2182: the shown tab stays")
-            XCTAssertEqual(p.emptyLines(.tasks), ["Tasks unavailable"], "#2182: exit \(bad.0)")
             for s in [10.0, 60] { await tick(p, clock, at: s) }
             XCTAssertEqual(run.tasksReads, 2, "a failed Tasks read: no poll until the dch path moves")
         }
@@ -278,7 +280,8 @@ final class XrayPollTests: XCTestCase {
         await open(p, run)
         run.tasks = (-1, Data())
         await tick(p, clock, at: 5)
-        XCTAssertTrue(p.tasks == nil, "local -1: a failure, no tab")
+        XCTAssertNotNil(p.tasks, "#2259 (R3): local -1 is a failure; the shown list stays")
+        XCTAssertFalse(p.updating(.tasks))
         XCTAssertFalse(p.footer.contains("host unreachable"))
         for s in [10.0, 60, 600] { await tick(p, clock, at: s) }
         XCTAssertEqual(run.tasksReads, 2, "no retry while the mtime stands")

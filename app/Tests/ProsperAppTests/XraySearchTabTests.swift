@@ -177,6 +177,7 @@ final class XraySearchTabTests: XCTestCase {
     func testExitOneOnAnOnlySearchTabSaysWhyOnTheEmptyState() async {
         let run = Run(), p = await opened(Self.remote, Clock(), run)
         p.tasks = nil
+        p.takeMemory(XrayMemory?.none)   // #2259 (R3): a failed read over shown rows keeps them; this row needs Memory with none
         p.takeMemory((2, Data()))
         XCTAssertEqual(p.tabs.filter(p.has), [.search])
         run.answer("login", (1, Data()))
@@ -208,17 +209,18 @@ final class XraySearchTabTests: XCTestCase {
     }
 
     /// Exit 4, 7 or a remote -1 keeps the last hits and says "host unreachable"; the next answer clears the line. A
-    /// local -1 is a failed search, not an unreachable host.
+    /// local -1 is a failed search, not an unreachable host. #2259: the same query again (another query clears the hits).
     func testAnUnreachableHostKeepsTheHits() async {
         let run = Run(), p = await opened(Self.remote, Clock(), run)
         await search(p, "login")
         for status: Int32 in [4, 7, -1] {
-            run.answer("again", (status, Data()))
-            await search(p, "again")
+            run.answer("login", (status, Data()))
+            await search(p, "login")
             XCTAssertEqual(p.search?.hits.count, 3, "exit \(status) keeps the hits")
             XCTAssertEqual(p.searchFooter, ["host unreachable"])
             XCTAssertTrue(p.has(.search))
         }
+        run.answer("login", Self.hits(3))
         await search(p, "login")
         XCTAssertEqual(p.searchFooter, [])
 

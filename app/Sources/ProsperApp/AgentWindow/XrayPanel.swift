@@ -430,6 +430,10 @@ final class XrayPanelModel: ObservableObject {
     @Published var query = ""
     @Published var search: XraySearch?
     @Published var searchNote: String?
+    /// #2259: the query the shown hits (or the read in flight) answer; another query clears them (runSearch).
+    var searchedQuery: String?
+    /// #2259: a search read for a new query is in flight with no hits to show: the Search tab says "Reading…".
+    var searchReading: Bool { search == nil && pending.contains(.search) }
     /// #1611: this panel's remote host refused `--scope` once (exit 1): its later searches run unscoped (runSearch).
     var unscopedHost = false
     /// #1611: "open that session" for a Search group (XrayPanels.wire); rows put a recorder. false: no row matched.
@@ -448,6 +452,12 @@ final class XrayPanelModel: ObservableObject {
     /// with no final answer since. Rows there draw under "Updating…"; heard holds only final answers, so with no rows
     /// the tab says "Reading…". Not published, as heard (mark sends when it moves).
     private(set) var pending: Set<XrayTab> = []
+    /// #2259: the tabs whose rows on screen are a partial answer, shown because its read ended with no whole list to
+    /// show (land's `ended`): "Updating…" over them, no count, never kept for the next open. Not published, as pending.
+    private(set) var cut: Set<XrayTab> = []
+    /// #2184, #2259: the tabs whose whole one-shot answer waits for the follow's block (land); the follow ending or
+    /// failing settles them (keepShown).
+    var awaitFollow: Set<XrayTab> = []
     @Published var tab: XrayTab {
         // #1972: another tab's list starts at its top; #2090: a kept list (keptTabs) is told so by listGen
         didSet { if tab != oldValue { topRow = nil; listGen &+= 1; visitedTabs.insert(tab) } }
@@ -538,6 +548,9 @@ final class XrayPanelModel: ObservableObject {
     var failedMtime: Date?
     /// #1407: the Tasks read went past the byte limit (XrayPanels.overCap): not read again while this panel is open.
     var tasksRefused = false
+    /// #2259: Prompts / Refs whose poll failed (exit 1, 6, bad JSON, over the cap): kept rows stay (R3), no poll again
+    /// while the panel is open (before, the rows going nil ended the poll).
+    var refused: Set<XrayTab> = []
     @Published var unreachable = false
     var stopTicker: (() -> Void)?
     var stopped = false
@@ -765,8 +778,11 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// #1976: what a new panel for this target draws first (XrayPanels.keep, on stop).
+    /// #2259: whole lists only (a cut one is not kept: the next open would draw it as whole).
     var keptRows: XrayPanels.Kept {
-        XrayPanels.Kept(tasks: tasks, questions: questions, memory: memory, chapters: dchChapters, refs: refs, corpus: corpus, anchors: chapterAnchors)
+        func whole<T>(_ t: XrayTab, _ v: T?) -> T? { cut.contains(t) ? nil : v }
+        return XrayPanels.Kept(tasks: whole(.tasks, tasks), questions: whole(.questions, questions), memory: whole(.memory, memory),
+                               chapters: whole(.prompts, dchChapters), refs: whole(.refs, refs), corpus: corpus, anchors: chapterAnchors)
     }
 
     /// #1475: this panel reads its chapters and refs from the target's follow (XrayFollows.attach): a Terminal-mode or
@@ -783,18 +799,25 @@ final class XrayPanelModel: ObservableObject {
 
     /// #1475: the follow's state: dch's chapters (a dch-chapters pane) and refs (the Refs tab on). The first one ends
     /// the open when Tasks and Memory answered; before them it draws the cached rows at once (no "Reading").
-    func takeFollow(_ s: XrayFollow.State?) {
+    /// #2259: `ended`: the follow ended (XrayPoller tick): a partial block left with no whole list shows, cut (land).
+    func takeFollow(_ s: XrayFollow.State?, ended: Bool = false) {
         guard let s, !stopped else { return }
         // #1972: changes only. #2183: a malformed snapshot (no chapters, no refs) says unavailable, as XrayPoller.take does
         // for the same nil (QA n1 of #2182); a fast first paint or a reset before its snapshot is not final (s.complete)
-        if fromDch() { put(\.dchChapters, s.chapters); chapterAnchors = s.anchors; put(\.corpus, s.corpus); mark(.prompts, s.chapters == nil, final: s.complete) }
-        if XrayPanels.refsTab() { put(\.refs, s.refs); mark(.refs, s.refs == nil, final: s.complete) }
+        // #2259: a partial state (s.complete false) never replaces a whole list (land). Prompts keeps dch's fast first
+        // paint (supervisor ruling): with nothing whole on screen its rows show under "Updating…", never kept (cut); a
+        // reset's empty state (0 rows) never replaces rows
+        if fromDch() {
+            land(.prompts, failed: s.chapters == nil, final: s.complete, ended: ended || s.chapters?.isEmpty == false) { put(\.dchChapters, s.chapters); chapterAnchors = s.anchors; put(\.corpus, s.corpus) }
+        }
+        if XrayPanels.refsTab() { land(.refs, failed: s.refs == nil, final: s.complete, ended: ended) { put(\.refs, s.refs) } }
         // #1475 c: the stream's Tasks and Memory replace the reads' (a reset keeps the rows until its blocks come)
         // #1972: the same rows as the open's reads publish nothing: the drawer does not redraw under the reader
-        // #2183: a partial block (the fast first paint's, a command's stand-in) keeps the tab Reading… or Updating…
-        if let t = s.tasks { put(\.tasks, Self.tasksTab(t)); mark(.tasks, false, final: t.final) }
-        if let m = s.memory { put(\.memory, m.count == 0 ? nil : m); mark(.memory, false, final: m.final) }
-        if let sc = s.schedules { put(\.schedules, Self.schedulesTab(sc)); mark(.schedules, false, final: !sc.partial) }   // #2014
+        // #2183, #2259: a partial block (the fast first paint's, a command's stand-in, a block cut by a reset) never
+        // replaces the rows: Reading… with none, Updating… over them
+        if let t = s.tasks { land(.tasks, final: t.final, ended: ended) { put(\.tasks, Self.tasksTab(t)) } }
+        if let m = s.memory { land(.memory, final: m.final, ended: ended) { put(\.memory, m.count == 0 ? nil : m) } }
+        if let sc = s.schedules { land(.schedules, final: !sc.partial, ended: ended) { put(\.schedules, Self.schedulesTab(sc)) } }   // #2014
         // #2035: the note only for an agent session (the snapshot's corpus), never a shell
         if follow?.schedulesRefused == true, let c = s.corpus?.corpus, c == "claude" || c == "codex" {
             put(\.schedulesNote, "needs dch \(DchCommand.versionString(XrayFollow.schedulesDch))")   // #2014: the host's older dch
@@ -807,6 +830,8 @@ final class XrayPanelModel: ObservableObject {
     func followFailed() {
         followSinks = []
         follow = nil
+        for t in awaitFollow { keepShown(t) }   // #2259: the block will not come; the one-shot's whole list settles
+        awaitFollow = []
         guard !stopped else { return }
         cancel()
         answered = false
@@ -836,13 +861,48 @@ final class XrayPanelModel: ObservableObject {
     /// #2182: `t`'s source answered: failed (true) or with its rows or none (false); one redraw when that changes what a
     /// tab with no rows says. #2183: `final` false (dch's partial, a cut read): not heard, pending (Reading… with no rows,
     /// Updating… over them); a final answer or a failure ends pending. One redraw when that changes what the tab draws.
+    /// #2259: a partial answer leaves what the last whole one said ("No …", unavailable): R1, never back to Reading….
     func mark(_ t: XrayTab, _ failed: Bool, final: Bool = true) {
         let was = (heard.contains(t), unavailable.contains(t), pending.contains(t))
-        if failed || final { heard.insert(t) } else { heard.remove(t) }
-        if failed { unavailable.insert(t) } else { unavailable.remove(t) }
-        if failed || final { pending.remove(t) } else { pending.insert(t) }
+        if failed || final {
+            heard.insert(t)
+            if failed { unavailable.insert(t) } else { unavailable.remove(t) }
+            pending.remove(t)
+        } else { pending.insert(t) }
         let after = (heard.contains(t), unavailable.contains(t), pending.contains(t))
         if has(t) ? was.2 != after.2 : was != after { objectWillChange.send() }
+    }
+
+    /// #2259 (operator 2026-12-01, R1-R3 shared with the phone): the one place an answer for `t` reaches its rows. A
+    /// final answer swaps them in one step (`rows`, then mark); a partial one never touches them (a shown list stays
+    /// under "Updating…", none says "Reading…": partial rows are never shown, alone or over a list); a failure with a
+    /// list shown keeps it and drops "Updating…" (keepShown), with none it says unavailable as before. `ended`: the read
+    /// is over (a one-shot answer, an ended follow): its partial rows show when no whole answer is on screen, cut.
+    func land(_ t: XrayTab, failed: Bool = false, final: Bool = true, ended: Bool = false, _ rows: () -> Void) {
+        if failed, has(t) { return keepShown(t) }
+        if !failed, !final, !ended || whole(t) { return mark(t, false, final: false) }
+        rows()
+        if failed || final || !has(t) { cut.remove(t) } else { cut.insert(t) }
+        // #2184 (the phone's rule, supervisor 2026-12-01): a whole one-shot answer on a tab the running follow carries
+        // swaps in but stays "Updating…" until the follow's own block lands, or the follow ends or fails
+        let held = ended && final && !failed && followed(t)
+        if held { awaitFollow.insert(t) } else if !ended { awaitFollow.remove(t) }
+        mark(t, failed, final: final && !held)
+    }
+
+    /// #2184: a running follow carries `t`'s block (Tasks and Memory with --tasks, Schedules with --schedules).
+    func followed(_ t: XrayTab) -> Bool {
+        guard let f = follow, f.running else { return false }
+        return t == .schedules ? f.withSchedules : (t == .tasks || t == .memory) && f.withTasks
+    }
+
+    /// #2259: `t` shows a whole answer: its rows (not cut), or with none its "No …" line.
+    func whole(_ t: XrayTab) -> Bool { has(t) ? !cut.contains(t) : heard.contains(t) && !unavailable.contains(t) }
+
+    /// #2259 (R3): a refresh of `t` that failed, timed out or whose follow ended: the list on screen stays, as the last
+    /// whole list, and "Updating…" goes. Nothing for a tab with no rows (its Reading… or "No …" stays).
+    func keepShown(_ t: XrayTab) {
+        if has(t), !cut.contains(t), pending.remove(t) != nil { objectWillChange.send() }   // cut rows stay marked
     }
 
     /// #2182: a source this panel reads for `t` (a tab with none says unavailable once the open's reads answered, never
@@ -989,22 +1049,26 @@ final class XrayPanelModel: ObservableObject {
     func loading(_ tab: XrayTab) -> Bool {
         !has(tab) && tab != .search && !heard.contains(tab) && !unavailable.contains(tab) && !(answered && !sourced(tab))
     }
-    /// #2183: `tab` has rows that are not the whole list yet (kept from the last panel, or dch's partial): "Updating…" over
-    /// them and no count in the title.
-    func updating(_ tab: XrayTab) -> Bool { has(tab) && pending.contains(tab) }
+    /// #2183: `tab` has rows and a newer whole list is on its way (kept from the last panel, or dch said partial):
+    /// "Updating…" over them. #2259: the rows are the last whole list (land), so the title counts them (R4).
+    func updating(_ tab: XrayTab) -> Bool { has(tab) && pending.contains(tab) && (tab != .search || search != nil) }
 
     /// "Tasks 3" (open tasks), "Memory 2" (every row); #1355: "Search" before a search, "Search 50+" past dch's cap;
     /// #1415: "Refs \u{2265}3" while dch says its list is not complete.
     func title(_ tab: XrayTab) -> String {
-        loading(tab) || updating(tab) ? tab.rawValue   // #2182: no count before its source answered; #2183: nor while partial
+        // #2182: no count before its source answered; #2259: Updating… counts the shown whole list, never cut rows
+        loading(tab) || cut.contains(tab) && has(tab) ? tab.rawValue
             : tab == .schedules && schedules?.loopActive == true ? "\(tab.rawValue) \(count(tab)) \u{21BB}"   // #2014: the /loop marker
             : tab == .search && search == nil ? tab.rawValue
             : "\(tab.rawValue) \(tab == .refs && refs?.complete == false ? "\u{2265}" : "")\(count(tab))\(tab == .search && search?.more == true ? "+" : "")"
     }
     /// VoiceOver: "Tasks, 3 open"; #1974 "Questions, 2 open"; "Memory, 2".
     func spoken(_ tab: XrayTab) -> String {
-        loading(tab) ? "\(tab.rawValue), loading" : updating(tab) ? "\(tab.rawValue), updating"
-            : tab == .schedules ? "Schedules, \(count(tab)) pending" + (schedules?.loopActive == true ? ", loop active" : "")
+        loading(tab) ? "\(tab.rawValue), loading" : cut.contains(tab) && has(tab) ? "\(tab.rawValue), updating"
+            : updating(tab) ? "\(settledSpoken(tab)), updating" : settledSpoken(tab)
+    }
+    private func settledSpoken(_ tab: XrayTab) -> String {
+        tab == .schedules ? "Schedules, \(count(tab)) pending" + (schedules?.loopActive == true ? ", loop active" : "")
             : tab == .tasks || tab == .questions ? "\(tab.rawValue), \(count(tab)) open" : title(tab).replacingOccurrences(of: " ", with: ", ")
     }
 
@@ -3416,6 +3480,7 @@ struct XrayPanelView: View {
                 .onSubmit { panel.runSearch() }
                 .accessibilityLabel(panel.searchFieldLabel)
             if let n = panel.searchNote { faint(n) }
+            if panel.searchReading { XrayLoadingLine(text: XrayPanelModel.reading) }   // #2259: a new query, no hits yet
             if let s = panel.search {
                 if s.hits.isEmpty && s.others.isEmpty { faint("No hits") }
                 ScrollView {

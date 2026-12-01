@@ -64,7 +64,8 @@ extension XrayPanelModel {
         if let f = follow, f.state == nil, let t = followSince, now().timeIntervalSince(t) >= DchCommand.remoteTimeout { return giveUpFollow() }
         // #1475 a2 (QA r1436 s2): a follow that ended after its snapshot (a dropped link, a serve restart or eviction):
         // the rows stay and the polls resume (the next open follows again)
-        if let f = follow, f.state != nil, !f.running { detachFollow() }
+        // #2259 (R3): the rows it drew are the last whole list: no "Updating…" over them
+        if let f = follow, let st = f.state, !f.running { detachFollow(); takeFollow(st, ended: true); for t in pending { keepShown(t) }; awaitFollow = [] }
         let s = paneState()
         if !s.visible { quiet.reset() }   // #1636: shown again: the base spacing
         if let u = answerLineUntil, now() >= u { (answerLine, answerLineUntil) = (nil, nil) }   // #2024: the 6 s line, on this ticker
@@ -77,8 +78,9 @@ extension XrayPanelModel {
         // ended: the open read was its one read; a Memory tab gone (a failed read) is not polled again
         // #1389: Prompts polls dch only on a dch-chapters pane whose read answered (a Transcript pane never)
         // #1475: a follow keeps both live: no chapters or Refs poll beside it
-        let prose = tab == .prompts && dchChapters != nil && fromDch() && follow == nil
-        let refsShown = tab == .refs && refs != nil && follow == nil   // #1415: only while Refs is the shown tab (gate A keeps it nil)
+        // #2259: a failed read keeps the rows (R3), so `refused` (not the rows going) ends these polls, as before
+        let prose = tab == .prompts && dchChapters != nil && fromDch() && follow == nil && !refused.contains(.prompts)
+        let refsShown = tab == .refs && refs != nil && follow == nil && !refused.contains(.refs)   // #1415: only while Refs is the shown tab (gate A keeps it nil)
         let streamed = follow?.carriesTasks == true   // #1475 c: the follow carries Tasks and Memory: no poll beside it
         // #1974: never carried by the follow. #2210: polled whatever the last read said (a failure, an empty list, a refusal)
         let asked = below == .questions && XrayPanels.questionsTab()
@@ -134,11 +136,12 @@ extension XrayPanelModel {
         switch p.outcome {
         case .answer:
             questionsFails = 0
-            put(\.questions, p.tasks)
-            let since: Date? = p.stale ? p.age.map { now().addingTimeInterval(-TimeInterval($0)) } ?? Date.distantPast : nil
-            put(\.questionsStaleSince, since)
-            questionsGoodAt = since ?? now()   // #2215: the shown answer's time, for a failure past the retries
-            mark(.questions, false, final: p.final)
+            land(.questions, final: p.final, ended: true) {   // #2259: a partial answer leaves the shown list (or Reading…)
+                put(\.questions, p.tasks)
+                let since: Date? = p.stale ? p.age.map { now().addingTimeInterval(-TimeInterval($0)) } ?? Date.distantPast : nil
+                put(\.questionsStaleSince, since)
+                questionsGoodAt = since ?? now()   // #2215: the shown answer's time, for a failure past the retries
+            }
             // #2199: a whole read of a live local session is a count the sidebar row keeps; a partial one, a failure, a
             // cached (stale, #2210) one, or a remote or History target is none
             if p.final, !p.stale, let n = p.open, let dir = target.dir, !target.record {
@@ -146,9 +149,10 @@ extension XrayPanelModel {
             }
         case .refused:
             questionsFails = 0
-            mark(.questions, true)
+            land(.questions, failed: true) {}
         case .failed:
             questionsFails = min(questionsFails + 1, Self.questionsBackoff.count + 1)
+            keepShown(.questions)   // #2259 (R3)
             if questionsFails > Self.questionsBackoff.count, !has(.questions), !heard.contains(.questions) { mark(.questions, true) }
             // #2215 (QA n1): past the 2/5/15 s retries, the answer still shown (rows or "No questions") says its age
             if questionsFails > Self.questionsBackoff.count, let t = questionsGoodAt { put(\.questionsStaleSince, t) }
@@ -192,7 +196,7 @@ extension XrayPanelModel {
             self.reading = nil
             self.quiet.note("m", r)
             self.put(\.unreachable, self.unreached(r.status))
-            if !self.unreachable { self.take(p) } else if self.memory == nil { self.mark(.memory, true) }   // #2182
+            if !self.unreachable { self.take(p) } else { self.land(.memory, failed: true) {} }   // #2182; #2259: rows stay
             self.pendingMemory = false   // this read answered the switch
             self.landed()
         }
@@ -226,33 +230,36 @@ extension XrayPanelModel {
             case .memory, .questions: []   // their own takes decide
             case .chapters: p.refsRead ? [.prompts, .refs] : [.prompts]
             }
-            for t in tabs where !has(t) { mark(t, true) }
+            for t in tabs { land(t, failed: true) {} }   // #2259 (R3): rows shown stay, without "Updating…"
             return
         }
         switch p.kind {
         case .tasks:
             put(\.unreachable, false)
-            put(\.tasks, p.tasks)   // #1972: an unchanged poll publishes nothing
             failed = p.status != 0
-            mark(.tasks, failed, final: p.final)   // #2182; #2183: a partial or cut read keeps it Reading… / Updating…
+            // #1972: an unchanged poll publishes nothing. #2182; #2183, #2259: a partial or cut read never replaces the
+            // rows (Reading… / Updating…); a failed one keeps them (R3)
+            land(.tasks, failed: failed, final: p.final, ended: true) { put(\.tasks, p.tasks) }
             if p.status == XrayPanels.overCap { tasksRefused = true }   // #1407: no Tasks read again until the panel is reopened
             if failed { failedMtime = dch.flatMap(mtime) }
         case .questions: break   // #2210: takeQuestions(_ p:), above
         case .memory:
-            takeMemory(p.memory)
-            mark(.memory, p.status != 0, final: p.final)
+            land(.memory, failed: p.status != 0, final: p.final, ended: true) { takeMemory(p.memory) }   // #2259
         case .chapters:
             put(\.unreachable, false)
             // #1972: each through put: a poll's unchanged answer publishes nothing (no redraw, nothing moves)
-            put(\.dchChapters, p.chapters)
-            mark(.prompts, p.chapters == nil)   // #2182: exit not 0, bad JSON or over the cap (parse leaves it nil)
-            chapterAnchors = p.anchors   // #1472, #1475: every read's, not the open's alone
-            if p.refsRead { put(\.refs, p.refs); mark(.refs, p.refs == nil) }   // #1415: the same bytes
-            put(\.corpus, p.corpus)   // #1566: the header's label, from the same bytes
+            // #2182: exit not 0, bad JSON or over the cap (parse leaves it nil); #2259: shown rows stay then (R3)
+            if p.chapters == nil { refused.insert(.prompts) }
+            land(.prompts, failed: p.chapters == nil) {
+                put(\.dchChapters, p.chapters)
+                chapterAnchors = p.anchors   // #1472, #1475: every read's, not the open's alone
+                put(\.corpus, p.corpus)   // #1566: the header's label, from the same bytes
+            }
+            if p.refsRead { if p.refs == nil { refused.insert(.refs) }; land(.refs, failed: p.refs == nil) { put(\.refs, p.refs) } }   // #1415: the same bytes
         case .refs:
             put(\.unreachable, false)
-            put(\.refs, p.refs)
-            mark(.refs, p.refs == nil)
+            if p.refs == nil { refused.insert(.refs) }
+            land(.refs, failed: p.refs == nil) { put(\.refs, p.refs) }
         }
     }
 
@@ -261,6 +268,7 @@ extension XrayPanelModel {
         reading?.cancel()
         reading = nil
         pendingMemory = false
+        keepShown(.search)   // #2259: a search cancelled in flight leaves its hits without "Updating…"
     }
 
     /// The panel left XrayPanels.open: no tick reads again.

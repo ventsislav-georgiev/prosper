@@ -289,7 +289,8 @@ final class XrayPanelMemoryTests: XCTestCase {
         XCTAssertEqual(c.age, XrayCol.widest(r.map(\.age)))
         for q in ["", "zsh", "zzz", ""] { p.filter = q; XCTAssertTrue(p.memoryCols == c, "a filter keeps the columns") }
         XCTAssertEqual(p.colsBuilt.memory, 1, "N bodies and filters: one computation")
-        p.apply(tasks: (0, XrayPanelTasksTests.tasksOut), memory: (0, Data()))
+        // #2259: a whole answer with no row (an empty cut read no longer replaces the list)
+        p.apply(tasks: (0, XrayPanelTasksTests.tasksOut), memory: (0, XrayPanelTasksTests.ndjson([XrayPanelTasksTests.memory[0], #"{"done":true,"count":0,"dropped":0}"#])))
         _ = p.memoryCols
         XCTAssertEqual(p.colsBuilt.memory, 2, "changed memory: one more")
     }

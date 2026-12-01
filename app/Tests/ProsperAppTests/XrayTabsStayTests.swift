@@ -38,8 +38,9 @@ final class XrayTabsStayTests: XCTestCase {
         }
     }
 
-    /// One-shot reads: Tasks and Memory refused (exit 6, 2) say unavailable; a later answer with rows clears it. Red at
-    /// base: no such line (the tabs vanished), and landed() moved the shown tab.
+    /// One-shot reads: Tasks and Memory refused (exit 6, 2) over shown rows keep them (#2259, R3: they said unavailable
+    /// before) with no Updating…; a later whole answer with no row says "No memory". Red at base: the tabs vanished, and
+    /// landed() moved the shown tab.
     func testFailedOneShotReadsSayUnavailableAndKeepTheTab() async {
         let c = XrayChaptersTests(), clock = XrayChaptersTests.Clock(), run = XrayChaptersTests.Run()
         let p = c.panel(XrayChaptersTests.local, clock)
@@ -50,15 +51,16 @@ final class XrayTabsStayTests: XCTestCase {
         p.takeMemory((2, Data()))
         XCTAssertEqual(p.tabs, Self.top)
         XCTAssertEqual(p.tab, .memory, "the picked tab stays")
-        XCTAssertEqual(p.emptyLines(.tasks), ["Tasks unavailable"])
-        XCTAssertEqual(p.emptyLines(.memory), ["Memory unavailable"])
+        XCTAssertNotNil(p.tasks, "#2259: the shown Tasks list stays")
+        XCTAssertNotNil(p.memory, "#2259: the shown Memory list stays")
+        XCTAssertFalse(p.updating(.tasks) || p.updating(.memory))
         p.takeMemory((0, XrayPanelTasksTests.ndjson([XrayPanelTasksTests.memory[0], #"{"done":true,"count":0,"dropped":0}"#])))
         XCTAssertEqual(p.emptyLines(.memory), ["No memory for this session"], "an answer with no row: empty, not unavailable")
         p.stop()
     }
 
     /// Prompts: no chapters read at all says unavailable (never "No prompts": nothing answered); a refused chapters poll (exit 6) on the shown Prompts tab keeps
-    /// it and says unavailable. Red at base: the tab went and the strip moved to Tasks (landed()).
+    /// it and (#2259, R3) its shown chapters, with no Updating…. Red at base: the tab went and the strip moved to Tasks (landed()).
     func testPromptsWithNoChaptersStaysAndSaysWhy() async {
         let c = XrayChaptersTests(), clock = XrayChaptersTests.Clock(), run = XrayChaptersTests.Run()
         let none = c.panel(XrayChaptersTests.local, clock)
@@ -73,10 +75,10 @@ final class XrayTabsStayTests: XCTestCase {
         XCTAssertTrue(p.has(.prompts), "control: the chapters came")
         run.chapters = (6, Data())
         await c.tick(p, clock, at: 15)
-        XCTAssertTrue(p.dchChapters == nil, "control: the poll was refused")
+        XCTAssertNotNil(p.dchChapters, "#2259: the poll was refused, the shown chapters stay")
+        XCTAssertFalse(p.updating(.prompts))
         XCTAssertEqual(p.tabs, Self.top)
         XCTAssertEqual(p.tab, .prompts, "the picked tab stays")
-        XCTAssertEqual(p.emptyLines(.prompts), ["Prompts unavailable"])
         none.stop(); p.stop()
     }
 

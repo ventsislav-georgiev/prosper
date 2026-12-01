@@ -232,8 +232,8 @@ final class XrayChaptersTests: XCTestCase {
         }
     }
 
-    /// Exit 1 (the host's dch does not know the form) and 6 (refused): no Prompts or Responses tab, on the open read and
-    /// on a poll, and no more chapters reads; exit 4 and 7 keep the rows with "host unreachable" (P5's labels).
+    /// Exit 1 (the host's dch does not know the form) and 6 (refused): Prompts unavailable on the open read; on a poll
+    /// (#2259, R3) the shown chapters stay; no more chapters reads either way; exit 4 and 7 keep the rows with "host unreachable" (P5's labels).
     func testExitOneAndSixGiveNoPromptsTab() async throws {
         let remote = XrayTarget(name: "example-host:api", dir: nil)
         for code: Int32 in [1, 6] {
@@ -251,8 +251,10 @@ final class XrayChaptersTests: XCTestCase {
             XCTAssertEqual(q.tabs.filter(q.has), [.tasks, .memory, .prompts])
             r2.chapters = (code, Data())
             await tick(q, c2, at: 15)
-            XCTAssertTrue(q.dchChapters == nil, "exit \(code) on a poll: the tabs go")
-            XCTAssertEqual(q.tabs.filter(q.has), [.tasks, .memory])
+            // #2259 (R3): a failed poll keeps the shown chapters (they went before), no Updating…; polls still stop
+            XCTAssertNotNil(q.dchChapters, "exit \(code) on a poll: the shown list stays")
+            XCTAssertFalse(q.updating(.prompts))
+            XCTAssertEqual(q.tabs.filter(q.has), [.tasks, .memory, .prompts])
             XCTAssertEqual(q.tab, .prompts, "#2182: the shown tab stays")
             XCTAssertFalse(q.memoryFooter.contains(Self.label))
             q.select(.prompts)

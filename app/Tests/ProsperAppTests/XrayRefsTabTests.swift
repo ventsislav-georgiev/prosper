@@ -244,8 +244,8 @@ final class XrayRefsTabTests: XCTestCase {
         XCTAssertTrue(p.refsEmpty == nil)
     }
 
-    /// R1415-i1 (c): a Refs re-read that fails while Refs is shown takes the tab away (as Memory's does); the strip lands
-    /// on its first tab. A host that did not answer (exit 4) keeps the rows and the tab.
+    /// R1415-i1 (c): a Refs re-read that fails while Refs is shown: #2259 (R3) the shown refs stay (they went to "Refs
+    /// unavailable" before), no Updating…, and no Refs poll again. A host that did not answer (exit 4) keeps them too.
     func testRefsGoneWhileShownLandsOnTheFirstTab() async {
         let gate = XrayPanels.refsTab
         defer { XrayPanels.refsTab = gate }
@@ -260,11 +260,16 @@ final class XrayRefsTabTests: XCTestCase {
         XCTAssertEqual(p.refsFooter, ["host unreachable"])
         run.json = (3, Data())
         await tick(p, clock, at: 60)
-        XCTAssertTrue(p.refs == nil)
-        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
+        let shown = p.refs
+        XCTAssertNotNil(shown)
+        XCTAssertFalse(p.updating(.refs))
+        XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory, .refs])
         XCTAssertEqual(p.tab, .refs, "#2182: the shown tab stays")
         XCTAssertEqual(p.tabs, [.tasks, .memory, .prompts, .refs], "#2182: the Refs tab stays in the strip")
-        XCTAssertEqual(p.emptyLines(.refs), ["Refs unavailable"])
+        let reads = run.calls.count
+        await tick(p, clock, at: 90)
+        XCTAssertEqual(run.calls.count, reads, "a failed Refs read: no poll again")
+        XCTAssertEqual(p.refs, shown)
     }
 
     /// R1415-i1 (d): a switch to Refs while another read runs reads the refs at the next tick, not 30 s later.
