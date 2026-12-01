@@ -1,0 +1,38 @@
+{
+ "entry": "2276",
+ "filter": "AgentWindowD1Tests/(testDrawerClose|testNewSessionKeys|testXrayButton)",
+ "mutants": [
+  {
+   "name": "2276-close-tells-no-window",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        Self.window(pane)?.drawerClosed()\n",
+   "new": "",
+   "expect": "killed",
+   "note": "The fix reverted: a closed drawer's keys stay on the root hosting view: testDrawerCloseGivesTheKeysToTheFocusedTerminal (shift-cmd-X, x)."
+  },
+  {
+   "name": "2276-no-drop",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        dropDrawerKeys()\n        if firstResponder === self { model?.focusSelection() }\n",
+   "new": "        if firstResponder === self { model?.focusSelection() }\n",
+   "expect": "killed",
+   "note": "drawerClosed without the r2 rule: the hosting view keeps the keys: testDrawerCloseGivesTheKeysToTheFocusedTerminal (shift-cmd-X, x)."
+  },
+  {
+   "name": "2276-no-terminal-focus",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if firstResponder === self { model?.focusSelection() }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "Only the window takes the keys (the entry's proposal alone): with no terminal landing nothing types: testDrawerCloseGivesTheKeysToTheFocusedTerminal (shift-cmd-X, x)."
+  },
+  {
+   "name": "2276-sidebar-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard firstResponder === contentView, !sidebarFocused else { return }\n",
+   "new": "        guard firstResponder === contentView else { return }\n",
+   "expect": "killed",
+   "note": "The sidebar's focus is taken by the close: testDrawerCloseGivesTheKeysToTheFocusedTerminal (sidebar)."
+  }
+ ]
+}
