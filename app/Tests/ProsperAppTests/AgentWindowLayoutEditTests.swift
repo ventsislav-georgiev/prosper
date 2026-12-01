@@ -379,7 +379,8 @@ final class AgentWindowLayoutEditTests: XCTestCase {
             XCTAssertEqual(m.layout.panes.map(\.target), [t("api"), t("docs"), t("web")], "the centre swaps the two")
             XCTAssertTrue(m.layouts?.activeLayout == m.layout, "saved")
             let before = m.layout.panes.map(\.target), own = try XCTUnwrap(m.layout.pane(showing: t("docs")))
-            XCTAssertTrue(m.drop(try XCTUnwrap(m.paneDragToken(own)), into: own, at: CGPoint(x: 999, y: 500), in: size))
+            // #2275: its own edge changes nothing, so the drop is refused
+            XCTAssertFalse(m.drop(try XCTUnwrap(m.paneDragToken(own)), into: own, at: CGPoint(x: 999, y: 500), in: size))
             XCTAssertEqual(m.layout.panes.map(\.target), before, "its own edge: no move")
             XCTAssertTrue(m.newLayout() == nil)
             XCTAssertTrue(m.paneDragToken(m.layout.focused) == nil, "a lone empty pane does not drag (#1927: one of several does)")

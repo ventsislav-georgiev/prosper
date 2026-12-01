@@ -3799,7 +3799,7 @@ struct AgentPaneArea: View {
                         .overlay(alignment: .top) { attentionBar(id, compact: compact) }
                         // #1492: a sidebar row dragged over the pane: the zone it would take; the drop goes to the model.
                         // #2148: and from the drag's start every pane's five zones, quietly (its own observed object).
-                        .overlay(alignment: .topLeading) { AgentDropHintLayer(hints: model.dragHints, pane: id, size: f.size) }
+                        .overlay(alignment: .topLeading) { AgentDropHintLayer(hints: model.dragHints, model: model, pane: id, size: f.size) }
                         // #1927: the whole pane takes the drop; SwiftUI hit-tests only what is drawn, so an empty pane's
                         // blank edge bands took none (a session pane's terminal takes its own, AgentTerminalHostView)
                         .contentShape(Rectangle())
@@ -4022,10 +4022,12 @@ struct AgentPaneDropDelegate: DropDelegate {
     static var proposal: DropProposal { DropProposal(operation: .copy) }
 
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.agentRow]) }
-    func dropEntered(info: DropInfo) { model.dropOver(pane, at: info.location, in: size) }
+    /// #2275: a zone whose drop changes nothing: no hint, no drop (the in-app drag's token, AgentRowDragSourceView.live).
+    static var refused: DropProposal { DropProposal(operation: .forbidden) }
+
+    func dropEntered(info: DropInfo) { model.dropOver(pane, at: info.location, in: size, token: AgentRowDragSourceView.live?.token) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        model.dropOver(pane, at: info.location, in: size)
-        return Self.proposal
+        model.dropOver(pane, at: info.location, in: size, token: AgentRowDragSourceView.live?.token) ? Self.proposal : Self.refused
     }
     func dropExited(info: DropInfo) { model.dropExit(pane) }
     func performDrop(info: DropInfo) -> Bool {
@@ -4075,6 +4077,8 @@ final class AgentDragHints: ObservableObject {
 /// so a split, a close, a resize or the drawer redraws it at the new size, and a pane made mid-drag has it too.
 struct AgentDropHintLayer: View {
     @ObservedObject var hints: AgentDragHints
+    /// #2275: asked, at the drag's start, whether any zone of this pane would change something (not observed).
+    let model: AgentWindowModel
     let pane: UUID
     let size: CGSize
     /// Tests: called with the pane on every body evaluation (nil in the product).
@@ -4085,7 +4089,8 @@ struct AgentDropHintLayer: View {
         let lit = hints.hover.flatMap { $0.pane == pane ? $0.zone : nil }
         let fade: Animation? = AgentWindowModel.reduceMotion() ? nil : .easeOut(duration: 0.12)
         ZStack(alignment: .topLeading) {
-            if hints.active {
+            // #2275: a pane where every drop would change nothing (the dragged pane's own) draws no zones
+            if hints.active, model.dropChangesAny(AgentRowDragSourceView.live?.token, into: pane) {
                 let c = PaneLayout.dropRect(.centre, in: size)
                 ZStack(alignment: .topLeading) {
                     Rectangle().fill(Neon.blue.opacity(0.05)).frame(width: c.width, height: c.height).offset(x: c.minX, y: c.minY)
