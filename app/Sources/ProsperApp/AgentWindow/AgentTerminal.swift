@@ -1756,6 +1756,19 @@ final class AgentTerminalHostSlot: NSView {
         addSubview(v)
         if keys { window?.makeFirstResponder(v) }
     }
+
+    /// #2124 (QA n1): a kept pane's slot is AppKit-hidden: out of the key-view loop, first responder, hit testing and
+    /// cursor rects (SwiftUI's opacity 0 only fades a wrapper). Hiding one that holds the keys hands them to `focused`
+    /// (the focused pane's terminal) when it is shown in this window, else to none; a responder outside the slot keeps
+    /// them. Shown again, nothing takes the keys by itself.
+    func keep(hidden: Bool, focused: NSView?) {
+        guard hidden != isHidden else { return }
+        if hidden, let w = window, let r = w.firstResponder as? NSView, r === self || r.isDescendant(of: self) {
+            let next = focused.flatMap { $0.window === w && !$0.isDescendant(of: self) && !$0.isHiddenOrHasHiddenAncestor ? $0 : nil }
+            w.makeFirstResponder(next)
+        }
+        isHidden = hidden
+    }
 }
 
 // MARK: - SwiftUI
@@ -1764,6 +1777,7 @@ struct AgentTerminalRepresentable: NSViewRepresentable {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let controller: AgentTerminalController
     let screen: AgentTerminalScreen?
+    @Environment(\.agentPaneKept) private var kept   // #2124 (QA n1): read here so a change updates the slot
 
     func makeNSView(context: Context) -> AgentTerminalHostSlot {
         let slot = AgentTerminalHostSlot(frame: .zero)
@@ -1777,6 +1791,8 @@ struct AgentTerminalRepresentable: NSViewRepresentable {
         v.dropPane = context.environment.agentPaneID
         v.show(screen as? AgentGhosttyScreen)
         v.retheme()   // #891: no rebuild on a theme change: the live surface re-themes here
+        // #2124 (QA n1): kept mounted while too small: AppKit-hidden, the keys handed to the focused pane's terminal
+        slot.keep(hidden: kept, focused: kept ? context.environment.agentPaneModel?.focusedRuntime?.terminal?.view : nil)
     }
 
     /// The controller's host view into the pane's slot. #1917: owner and view are set before the hold, so a fresh view
