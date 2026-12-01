@@ -222,6 +222,9 @@ tag from the now-released section and put it on the new top draft.
   gone. (#2265)
 - X-ray: PR rows show how many approvals and comments each pull request has (with the agent kit
   0.4.5 or later). (#2266)
+- X-ray: a Tasks list read from a tasks command no longer flips to Claude's own list or "Tasks
+  unavailable" when the command fails or is slow; the shown rows stay and are read again after 2, 5
+  and 15 seconds. (#2268)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

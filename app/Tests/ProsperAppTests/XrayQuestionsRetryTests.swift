@@ -280,6 +280,7 @@ final class XrayQuestionsRetryTests: XCTestCase {
         XCTAssertEqual(o(0, XrayPanelTasksTests.ndjson([none, Q.done])), .answer, "no command or no row: an empty answer")
         XCTAssertEqual(o(0, Self.empty), .answer)
         XCTAssertEqual(o(0, Q.out), .answer)
-        XCTAssertEqual(XrayPanelModel.parse(.tasks, (2, Data())).outcome, .answer, "only Questions reads set it")
+        XCTAssertEqual(XrayPanelModel.parse(.tasks, (2, Data())).outcome, .refused, "#2268: Tasks reads set it too")
+        XCTAssertEqual(XrayPanelModel.parse(.memory, (2, Data())).outcome, .answer, "never a Memory read")
     }
 }
