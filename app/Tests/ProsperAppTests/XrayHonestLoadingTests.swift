@@ -626,7 +626,7 @@ final class XrayHonestLoadingTests: XCTestCase {
         }
     }
 
-    /// QA n1 (#2259): a kept list whose source this panel reads no more (Prompts refused, Tasks over the cap, Schedules
+    /// QA n1 (#2259): a kept list whose source this panel reads no more (Prompts refused, Tasks failed or over the cap, Schedules
     /// once the follow ended) says how old it is, as Questions' #2215 line: "Updated <age> ago" from when that list
     /// landed, "Updated earlier" with no time known; none while the source still polls (Tasks' exit 2) and none with no
     /// rows (unavailable). Red with staleLine returning [] (the kept list reads as current).
@@ -660,7 +660,7 @@ final class XrayHonestLoadingTests: XCTestCase {
         at += 3 * 60
         p.take((2, Data()))
         XCTAssertNotNil(p.tasks, "control: a transient failure keeps the list")
-        XCTAssertEqual(p.staleLine(.tasks), [], "exit 2: the source still polls (on the mtime), no line")
+        XCTAssertEqual(p.staleLine(.tasks), ["Updated 3m ago"], "exit 2: no Tasks read until the dch mtime moves (3.9): stopped")
         p.take((XrayPanels.overCap, Data()))
         XCTAssertNotNil(p.tasks, "control: over the cap keeps the list")
         XCTAssertEqual(p.staleLine(.tasks), ["Updated 3m ago"], "#1407: no Tasks read again")
@@ -684,6 +684,43 @@ final class XrayHonestLoadingTests: XCTestCase {
             XCTAssertEqual(p.staleLine(.schedules), ["Updated 10m ago"], "the follow was its only reader")
             p.stop()
         }
+    }
+
+    /// QA n1/n2 (#2259): Memory over a host that refuses it (exit 1, 6, over the cap) keeps its rows with "Updated <age>
+    /// ago" and is not read again; with no rows the unavailable line stays and no stale line; a transient failure (exit 2)
+    /// keeps polling. Red with .memory off stopped(), or the Memory poll's refused gate gone.
+    func testMemoryRefusedKeepsRowsStopsPollingAndSaysHowOld() async {
+        final class Mem: @unchecked Sendable { var answer = XrayChaptersTests.mem; var reads = 0 }
+        for (code, stops) in [(Int32(6), true), (1, true), (XrayPanels.overCap, true), (2, false)] {
+            let c = XrayChaptersTests(), clock = XrayChaptersTests.Clock(), m = Mem()
+            let p = c.panel(XrayChaptersTests.local, clock)
+            let run: XrayPanels.Run = { _, a, _ in
+                guard a.contains("--memory") else { return a.contains("--tasks") ? XrayChaptersTests.ok : XrayChaptersTests.chapters }
+                m.reads += 1
+                return m.answer
+            }
+            p.read(dch: "/fake/dch", run: run)
+            await p.reading?.value
+            p.select(.memory)
+            await p.reading?.value
+            XCTAssertNotNil(p.memory, "control: Memory rows shown")
+            XCTAssertEqual(p.staleLine(.memory), [], "control: still polled")
+            m.answer = (code, Data())
+            await c.tick(p, clock, at: 5 * 60)
+            XCTAssertNotNil(p.memory, "exit \(code): the rows stay (R3)")
+            XCTAssertEqual(p.staleLine(.memory), stops ? ["Updated 5m ago"] : [], "exit \(code)")
+            let n = m.reads
+            await c.tick(p, clock, at: 10 * 60)
+            XCTAssertEqual(m.reads, stops ? n : n + 1, "exit \(code): \(stops ? "no further Memory read" : "polls on")")
+            p.stop()
+        }
+        let c = XrayChaptersTests(), clock = XrayChaptersTests.Clock()
+        let p = c.panel(XrayChaptersTests.local, clock)
+        p.read(dch: "/fake/dch", run: { _, a, _ in a.contains("--memory") ? (6, Data()) : a.contains("--tasks") ? XrayChaptersTests.ok : XrayChaptersTests.chapters })
+        await p.reading?.value
+        XCTAssertNil(p.memory)
+        XCTAssertEqual(p.staleLine(.memory), [], "no rows: no stale line")
+        p.stop()
     }
 
     /// QA n2 and INFO 1 (#2259): a follow that ends leaves a new-query search in flight ("Reading…" until it answers,

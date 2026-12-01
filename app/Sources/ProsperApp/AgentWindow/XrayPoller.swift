@@ -85,14 +85,13 @@ extension XrayPanelModel {
         // #1974: never carried by the follow. #2210: polled whatever the last read said (a failure, an empty list, a refusal)
         let asked = below == .questions && XrayPanels.questionsTab()
         // #1976: an open drawn early (kept rows, its tab answered) whose reads a cancel left out still reads them all
-        guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil) || asked || prose || refsShown) else { return }
+        guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil && !refused.contains(.memory)) || asked || prose || refsShown) else { return }
         // #2145: the bottom pane's Questions, on its own clock, before the top tab's read
         if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }
-        guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil) || prose || refsShown) else { return }
+        guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil && !refused.contains(.memory)) || prose || refsShown) else { return }
         guard now().timeIntervalSince(lastRead) >= interval else { return }
         // design 3.9: no Tasks retry until the dch path's mtime moves
-        if failed, tab == .tasks, mtime(dch) == failedMtime { return }
-        if tab == .tasks, tasksRefused { return }
+        if tab == .tasks, tasksStopped { return }   // #2259 (QA n1): one condition with stopped(.tasks)
         if !answered { readBoth() } else if !loaded {} else if tab == .memory { readMemory() } else if prose || refsShown { readChapters(dch, run) }
         else { readTasks(dch, run) }
     }
@@ -244,6 +243,7 @@ extension XrayPanelModel {
             if failed { failedMtime = dch.flatMap(mtime) }
         case .questions: break   // #2210: takeQuestions(_ p:), above
         case .memory:
+            if p.status == 1 || p.status == 6 || p.status == XrayPanels.overCap { refused.insert(.memory) }   // #2259 (QA n2): as chapters: rows stay, no poll
             land(.memory, failed: p.status != 0, final: p.final, ended: true) { takeMemory(p.memory) }   // #2259
         case .chapters:
             put(\.unreachable, false)
