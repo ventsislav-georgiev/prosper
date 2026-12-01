@@ -17,6 +17,38 @@
    "new": "if let w = window, keysLeft == ObjectIdentifier(w), w.firstResponder === w,",
    "expect": "killed",
    "note": "The carried keys are never handed back when the slot lands a turn later: testNewSessionKeysFollowTheTerminalIntoASlotThatLandsATurnLater."
+  },
+  {
+   "name": "2272b-host-view-not-nobody",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "w.firstResponder === w || w.firstResponder === w.contentView, (w as? AgentsNSWindow)?.sidebarFocused != true {",
+   "new": "w.firstResponder === w, (w as? AgentsNSWindow)?.sidebarFocused != true {",
+   "expect": "killed",
+   "note": "The r2 gate reverted: the root hosting view holding SwiftUI's parked focus refuses the carried keys: testNewSessionKeysTakeBackFromTheRootHostingView."
+  },
+  {
+   "name": "2272b-any-responder-is-nobody",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "w.firstResponder === w || w.firstResponder === w.contentView, (w as? AgentsNSWindow)?.sidebarFocused != true {",
+   "new": "(w as? AgentsNSWindow)?.sidebarFocused != true {",
+   "expect": "killed",
+   "note": "The gate dropped whole: a field the person focused after the start loses the keys at the landing: testNewSessionKeysTakeBackFromTheRootHostingView (field) and testNewSessionKeysFollowTheTerminalIntoASlotThatLandsATurnLater (other)."
+  },
+  {
+   "name": "2272b-carry-outlives-its-slot",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        v.keysCarried = false   // #2272 r2 (QA v1053 INFO 1): a carry whose slot never landed ends with the next hold\n",
+   "new": "",
+   "expect": "killed",
+   "note": "QA v1053 INFO 1 reverted: a carry whose slot was dropped stays, and the terminal's next landing takes the keys: testNewSessionKeysCarryEndsWithADroppedSlot."
+  },
+  {
+   "name": "2272b-drawer-keys-stranded",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        defer { dropDrawerKeys() }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "The drawer's focus stays on the root hosting view when a focus or session change leaves no drawer on the focused pane: testNewSessionKeysDrawerFocusLeavesWithTheDrawer."
   }
  ]
 }

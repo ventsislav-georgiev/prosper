@@ -225,8 +225,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: a Tasks list read from a tasks command no longer flips to Claude's own list or "Tasks
   unavailable" when the command fails or is slow; the shown rows stay and are read again after 2, 5
   and 15 seconds. (#2268)
-- Agent Sessions: a new session's terminal no longer loses the keyboard when its pane moves into the
-  session's row a moment after it starts. (#2272)
+- Agent Sessions: a new session's terminal takes the keyboard when it opens, also when the X-ray drawer had it or the
+  pane moves into the session's row a moment later; no click before typing. (#2272)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
