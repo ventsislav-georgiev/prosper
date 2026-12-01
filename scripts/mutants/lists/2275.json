@@ -1,0 +1,78 @@
+{
+ "entry": "2275",
+ "filter": "AgentWindowD1Tests/testPaneNoOpDrop",
+ "mutants": [
+  {
+   "name": "2275-no-guard-over",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        guard dropChanges(token, into: pane, zone: z) else { dropExit(pane); return false }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "dropOver lights and accepts every zone (the hover path)",
+   "result": "killed"
+  },
+  {
+   "name": "2275-no-guard-drop",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        guard dropChanges(token, into: pane, zone: dropZone(at: p, in: size)) else { return false }   // #2275: a no-op\n",
+   "new": "",
+   "expect": "killed",
+   "note": "the accept path takes a no-op drop again",
+   "result": "killed"
+  },
+  {
+   "name": "2275-looks-ignores-target",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+   "old": "        case let (.leaf(a), .leaf(b)): a.target == b.target",
+   "new": "        case (.leaf, .leaf): true",
+   "expect": "killed",
+   "note": "a retarget (different session, same shape) read as a no-op",
+   "result": "killed"
+  },
+  {
+   "name": "2275-empty-centre-changes",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "                return false   // two empty panes, or its own: nothing to swap",
+   "new": "                return true   // two empty panes, or its own: nothing to swap",
+   "expect": "killed",
+   "note": "an empty pane over itself or another empty pane's centre lights again",
+   "result": "killed"
+  },
+  {
+   "name": "2275-hints-ignore-token",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            if hints.active, model.dropChangesAny(AgentRowDragSourceView.live?.token, into: pane) {",
+   "new": "            if hints.active {",
+   "expect": "killed",
+   "note": "the dragged pane draws its zones again",
+   "result": "killed"
+  },
+  {
+   "name": "2275-terminal-always-copy",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "return super.draggingEntered(sender) }\n        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []",
+   "new": "return super.draggingEntered(sender) }\n        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : .copy",
+   "expect": "killed",
+   "note": "the terminal accepts a no-op zone on entry",
+   "result": "killed"
+  },
+  {
+   "name": "2275-delegate-always-copy",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "? Self.proposal : Self.refused",
+   "new": "? Self.proposal : Self.proposal",
+   "expect": "killed",
+   "note": "SwiftUI's drop accepts a no-op zone",
+   "result": "killed"
+  },
+  {
+   "name": "2275-looks-ignores-ratio",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+   "old": "x == y && r == q && a1.looksLike(b1)",
+   "new": "x == y && a1.looksLike(b1)",
+   "expect": "killed",
+   "note": "a drop that only re-equalizes a ratio read as a no-op; expected killed only if a row covers an uneven ratio",
+   "result": "killed"
+  }
+ ]
+}
