@@ -13,8 +13,8 @@
   {
    "name": "2272-no-carried-handoff",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "if let w = window, keysLeft == ObjectIdentifier(w) || keysCarried, w.firstResponder === w,",
-   "new": "if let w = window, keysLeft == ObjectIdentifier(w), w.firstResponder === w,",
+   "old": "if let w = window, keysLeft == ObjectIdentifier(w) || keysCarried,",
+   "new": "if let w = window, keysLeft == ObjectIdentifier(w),",
    "expect": "killed",
    "note": "The carried keys are never handed back when the slot lands a turn later: testNewSessionKeysFollowTheTerminalIntoASlotThatLandsATurnLater."
   },
