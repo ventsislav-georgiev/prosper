@@ -19,10 +19,13 @@ never leaks into release notes. When you start the next version's draft, drop th
 tag from the now-released section and put it on the new top draft.
 
 ## v2.182.0 *(unreleased)*
-- Ships dch 1.239.0: a Claude session shows Working only while Claude Code says it is busy (its own
-  session record), not on a screen redraw such as the caret, the status line or a shell count; a
-  command run from a suspended Claude (Ctrl-Z) reads Working, and a reply line that looks like the
-  spinner no longer does. (#2260)
+- Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own
+  session record, or its window title when there is no record), not on a screen redraw such as the
+  caret, the status line or a shell count; a command run from a suspended Claude (Ctrl-Z) reads
+  Working, a reply line that looks like the spinner no longer does, and a turn past an hour stays
+  Working. A new Codex no longer shows a dead Codex's turn, session lists are fast again with many
+  Codex sessions, and every session's open-questions and schedules counts stay current with many
+  sessions open. (#2260)
 - Updating a kit whose new version renames a piece (like the Agent Kit's status line) no longer
   fails at the approval step; the approval sheet now lists the old piece's removal. (#2101)
 - Ships dch 1.224.0: the iPhone app can start a session on this Mac in one of its groups
