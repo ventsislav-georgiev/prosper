@@ -1,0 +1,30 @@
+{
+ "entry": "2266",
+ "filter": "XrayPRBadgeTests",
+ "mutants": [
+  {
+   "name": "2266-approvals-at-zero",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let n = pr.approvals, n > 0 { b.append(.approvals(n)) }",
+   "new": "if let n = pr.approvals { b.append(.approvals(n)) }",
+   "expect": "killed",
+   "note": "An approvals badge shows at 0: testApprovalAndCommentBadges (\"0: nothing\")."
+  },
+  {
+   "name": "2266-relay-drops-comments",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let n = pr.comments { o[\"comments\"] = n }",
+   "new": "if let n = pr.comments { _ = n }",
+   "expect": "killed",
+   "note": "The phone relay leaves the comment count out: testRelayCarriesTheCounts."
+  },
+  {
+   "name": "2266-stale-skips-counts",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .ci, .review, .approvals, .comments: true",
+   "new": "case .ci, .review: true",
+   "expect": "killed",
+   "note": "A stale row's approvals and comments help leaves out the age: testApprovalAndCommentBadges and testEachCountBadgeHoverShowsItsOwnHelp."
+  }
+ ]
+}
