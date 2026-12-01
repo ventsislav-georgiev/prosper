@@ -132,4 +132,79 @@ extension AgentWindowD1Tests {
             XCTAssertGreaterThan(probes, 1000)
         }
     }
+
+    /// #2124 (QA n1): too small, each hidden pane's terminal is AppKit-hidden (opacity 0 only fades a SwiftUI wrapper):
+    /// no key view; the focused pane's is shown. Grown back, every one is shown and a key view again.
+    @MainActor
+    func testPaneKeptHiddenHostsAreAppKitHidden() throws {
+        try keptRig { m, win, host in
+            for (id, h) in keptHosts(m, host) {
+                XCTAssertFalse(h.isHiddenOrHasHiddenAncestor, "tiled: pane \(id)'s host is shown")
+                XCTAssertTrue(h.canBecomeKeyView, "tiled: pane \(id)'s host is a key view")
+            }
+            keptResize(win, host, Self.keptNarrow)
+            let hosts = keptHosts(m, host), focused = m.layout.focused
+            XCTAssertEqual(hosts.count, 3, "the hidden hosts are mounted")
+            for (id, h) in hosts {
+                XCTAssertEqual(h.isHiddenOrHasHiddenAncestor, id != focused, "too small: only the focused pane's host is shown (\(id))")
+                XCTAssertEqual(h.canBecomeKeyView, id == focused, "too small: only the focused pane's host is a key view (\(id))")
+            }
+            keptResize(win, host, Self.keptWide)
+            for (id, h) in keptHosts(m, host) {
+                XCTAssertFalse(h.isHiddenOrHasHiddenAncestor, "grown back: pane \(id)'s host is shown")
+                XCTAssertTrue(h.canBecomeKeyView, "grown back: pane \(id)'s host is a key view again")
+            }
+        }
+    }
+
+    /// #2124 (QA n1): an unfocused pane's terminal holding the keys while tiled hands them to the focused pane's terminal
+    /// when the window goes too small (never kept by a hidden view); growing back moves them nowhere by itself.
+    @MainActor
+    func testPaneKeptHiddenHostHandsTheKeysToTheFocusedPane() throws {
+        try keptRig { m, win, host in
+            let focused = m.layout.focused
+            let wide = keptHosts(m, host)
+            let other = try XCTUnwrap(wide.first { $0.key != focused }?.value)
+            XCTAssertTrue(win.makeFirstResponder(other), "control: tiled, an unfocused terminal takes the keys")
+            XCTAssertTrue(win.firstResponder === other)
+            keptResize(win, host, Self.keptNarrow)
+            let hosts = keptHosts(m, host)
+            for (id, h) in hosts where id != focused {
+                let r = win.firstResponder as? NSView
+                XCTAssertFalse(r.map { $0 === h || $0.isDescendant(of: h) } ?? false, "too small: no hidden host keeps the keys (\(id))")
+            }
+            XCTAssertTrue(win.firstResponder === hosts[focused], "too small: the focused pane's terminal has the keys")
+            keptResize(win, host, Self.keptWide)
+            XCTAssertTrue(win.firstResponder === hosts[focused], "grown back: the keys stay where they were")
+        }
+    }
+
+    /// #2124 (QA n1): too small, the window's key-view loop (Control-Tab, Tab with Full Keyboard Access) from the focused
+    /// terminal or the content view never reaches a hidden pane's host. Control: tiled, it reaches an unfocused one.
+    @MainActor
+    func testPaneKeptKeyViewLoopSkipsHiddenHosts() throws {
+        try keptRig { m, win, host in
+            // the views the loop visits from `start` (bounded; stops when it comes round)
+            @MainActor func walk(_ start: NSView) -> [NSView] {
+                var out: [NSView] = [], v = start.nextValidKeyView
+                while let n = v, n !== start, out.count < 500, !out.contains(where: { $0 === n }) { out.append(n); v = n.nextValidKeyView }
+                return out
+            }
+            @MainActor func reaches(_ loop: [NSView], _ h: NSView) -> Bool { loop.contains { $0 === h || $0.isDescendant(of: h) } }
+            let focused = m.layout.focused
+            win.recalculateKeyViewLoop()
+            let wide = keptHosts(m, host)
+            let tiled = try walk(XCTUnwrap(wide[focused]))
+            XCTAssertTrue(wide.contains { $0.key != focused && reaches(tiled, $0.value) }, "control: tiled, the loop reaches an unfocused terminal")
+            keptResize(win, host, Self.keptNarrow)
+            win.recalculateKeyViewLoop()
+            let hosts = keptHosts(m, host)
+            for start in [try XCTUnwrap(hosts[focused]), host] {
+                let loop = walk(start)
+                for (id, h) in hosts where id != focused {
+                    XCTAssertFalse(reaches(loop, h), "too small: the loop from \(type(of: start)) reaches hidden pane \(id)")
+                }
+            }
+        }
+    }
 }
