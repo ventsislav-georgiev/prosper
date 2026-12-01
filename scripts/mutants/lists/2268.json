@@ -1,0 +1,30 @@
+{
+ "entry": "2268",
+ "filter": "XrayTasksRetryTests|XrayRemoteTabsTests",
+ "mutants": [
+  {
+   "name": "2268-warn-is-an-answer",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p.outcome = t.schema == nil || p.why != nil ? .failed : t.schema != 1 ? .refused : .answer",
+   "new": "p.outcome = t.schema == nil ? .failed : t.schema != 1 ? .refused : .answer",
+   "expect": "killed",
+   "note": "The tasks_command warn check removed from the read: dch's built-in list (A), its failure line (B) and the cut-short rows (C) are answers again and replace the shown 127 rows: testOutcomesOfDchShapes, testLargeListKeepsItsRowsOnAFailedReadAndRetriesAtTwoSeconds, testWarnedFirstReadStaysReadingThenTheRetryShowsTheRows, testThreeFailedRetriesWithNothingShownSayUnavailableWithTheWarn, testCutShortRowsShowPastTheRetriesWhenNothingElseIs."
+  },
+  {
+   "name": "2268-exit-1-refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if kind == .tasks, r.status != 0 { p.outcome = [2, 6, XrayPanels.overCap].contains(r.status) ? .refused : .failed }",
+   "new": "if kind == .tasks, r.status != 0 { p.outcome = [1, 2, 6, XrayPanels.overCap].contains(r.status) ? .refused : .failed }",
+   "expect": "killed",
+   "note": "Exit 1 back to a refusal (a stop until the dch path's mtime moves): testOutcomesOfDchShapes, testLargeListKeepsItsRowsOnAFailedReadAndRetriesAtTwoSeconds (no read at +2 s), XrayRemoteTabsTests.testNoTabWhenTheHostsDchDoesNotKnowTheFlag."
+  },
+  {
+   "name": "2268-backoff-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "        if quietKey == \"t\", tasksFails > 0 {",
+   "new": "        if quietKey == \"t\", tasksFails < 0 {",
+   "expect": "killed",
+   "note": "No 2/5/15 s retries after a failed Tasks read (the base cadence only): testLargeListKeepsItsRowsOnAFailedReadAndRetriesAtTwoSeconds, testFailuresBackOffThenTheCadenceAndAnAnswerClearsTheStaleLine, testWarnedFirstReadStaysReadingThenTheRetryShowsTheRows, testThreeFailedRetriesWithNothingShownSayUnavailableWithTheWarn."
+  }
+ ]
+}
