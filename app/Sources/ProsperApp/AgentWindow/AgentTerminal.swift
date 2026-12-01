@@ -1238,11 +1238,18 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
         show(wanted)
         if owner?.focusPending == true { owner?.focus() }
         // #2058: back in the window it left with the keys, in the same pass, while nothing else took them: they stay here.
-        if let w = window, keysLeft == ObjectIdentifier(w), w.firstResponder === w, (w as? AgentsNSWindow)?.sidebarFocused != true {
+        // #2272: or moved by a slot's hold holding them, however many turns its new slot took to reach the window.
+        if let w = window, keysLeft == ObjectIdentifier(w) || keysCarried, w.firstResponder === w,
+           (w as? AgentsNSWindow)?.sidebarFocused != true {
             AgentsNSWindow.focus(self)
         }
         keysLeft = nil
+        keysCarried = false
     }
+
+    /// #2272: a slot's hold moved this view, holding the keys, into a slot not yet in a window (SwiftUI builds the row's
+    /// slot before it inserts it): the keys come back when it lands, unless something took them meanwhile. No turn limit.
+    var keysCarried = false
 
     /// #2058: the window this view left as its first responder: a SwiftUI branch flip (a started session's pane to its
     /// landed row's) re-parents it into a new slot, which drops the keys. Kept for that one pass only. An identity, not a
@@ -1749,12 +1756,14 @@ enum AgentTerminalLook {
 final class AgentTerminalHostSlot: NSView {
     func hold(_ v: AgentTerminalHostView) {
         guard v.superview !== self else { return }
-        let keys = subviews.contains { window?.firstResponder === $0 }
+        // #2272: the keys of the view shown here before, or of `v` itself moving in from another slot (a started pane's
+        // terminal re-parented into its landed row's slot).
+        let keys = subviews.contains { window?.firstResponder === $0 } || v.window.map { $0.firstResponder === v } == true
         subviews.forEach { $0.removeFromSuperview() }
         v.frame = bounds
         v.autoresizingMask = [.width, .height]
         addSubview(v)
-        if keys { window?.makeFirstResponder(v) }
+        if keys { if let w = window { w.makeFirstResponder(v) } else { v.keysCarried = true } }
     }
 
     /// #2124 (QA n1): a kept pane's slot is AppKit-hidden: out of the key-view loop, first responder, hit testing and
