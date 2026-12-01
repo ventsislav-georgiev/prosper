@@ -266,7 +266,10 @@ final class AgentPanePerfTests: XCTestCase {
     /// frames), at 1600 pt and at 2200 pt (3 panes still tile beside the docked drawer: no too-small crossing). Untimed
     /// first: the pane area and the panes shown closed and open, the terminal host views in the window and how many of
     /// them one close keeps, re-adds, and keeps at a new size.
+    /// Opt-in (PROSPER_CALIBRATION=1, #2279): too slow for the nightly heavy budget.
     func testDrawerDockCalibration() throws {
+        try requireHeavyTests()
+        try requireCalibrationRuns()
         func hosts(_ v: NSView) -> [AgentTerminalHostView] {
             (v as? AgentTerminalHostView).map { [$0] } ?? v.subviews.flatMap(hosts)
         }
@@ -367,8 +370,10 @@ final class AgentPanePerfTests: XCTestCase {
     /// terminal, no pane tree), and its parts alone: nothing, XrayPanelView, XrayBottomView, the drawer; placeholder (not
     /// read) and kept rows (60 tasks on Tasks). Then 40 plain button rows with and without an empty `.help("")` (what each
     /// unblocked XrayTaskRowView carries). Against "xray.open (1 pane, placeholder)" in testDrawerOpenAndClose.
+    /// Opt-in (PROSPER_CALIBRATION=1, #2279): too slow for the nightly heavy budget.
     func testDrawerOpenAloneCalibration() throws {
         try requireHeavyTests()
+        try requireCalibrationRuns()
         let pane = UUID(), target = XrayTarget(name: "api", dir: "/tmp/dch-test"), size = CGSize(width: 1600, height: 900)
         let w = XrayDrawerWidth.width(stored: XrayDrawerWidth.shared.points, offered: size.width)
         let open = XrayPanels.shared.open
