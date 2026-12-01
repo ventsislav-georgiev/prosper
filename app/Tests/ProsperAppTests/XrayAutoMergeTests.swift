@@ -460,7 +460,7 @@ final class XrayAutoMergeTests: XCTestCase {
     /// Red at TIP. The drawn row reads the overridden badge in words, and its line under it; the badge's help no longer
     /// says read only. Drawn offscreen in a never-shown window, no opener (the plain line).
     func testRowAXReadsTheOverride() async throws {
-        let l = XrayBottomLine(id: "0 repo#12", title: "repo#12", label: "open", url: Self.url, badges: [.ci(.pass)], copy: "acme/repo#12")
+        let l = XrayBottomLine(id: "0 repo#12", title: "repo#12", url: Self.url, badges: [.ci(.pass)], copy: "acme/repo#12")
         XCTAssertEqual(XrayPRRow.line(l, autoMerge: true).openLabel, "Open repo#12 in the browser, CI passing, auto-merge on")
         XCTAssertEqual(XrayPRRow.line(l, autoMerge: false), l, "no override: the row as built")
         XCTAssertEqual(XrayPRBadge.autoMerge.help, "Auto-merge is on")

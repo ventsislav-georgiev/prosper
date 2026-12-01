@@ -2214,11 +2214,18 @@ enum XrayPRBadge: Equatable, Sendable {
 /// #2051: a PR row's badges: each a symbol (threads with its count) in its tone, with its help; read in words.
 struct XrayPRBadges: View {
     let badges: [XrayPRBadge]
-    /// #2229: the status read is old: CI and review draw in the neutral (secondary) ink, never green or red.
-    var dim = false
+    /// #2229: the status read's age ("12 minutes ago") while it is old: CI and review draw in the neutral (secondary) ink,
+    /// never green or red; nil: fresh.
+    var stale: String? = nil
 
     /// #2229: a badge's tone as drawn: CI and review neutral while dimmed, every other badge as it is.
     static func tone(_ b: XrayPRBadge, dim: Bool) -> XrayPRBadge.Tone { dim && b.fromStatus ? .neutral : b.tone }
+
+    /// #2265: a badge's tooltip; a dimmed CI or review badge says its status is old ("… (status from 12 minutes ago)").
+    static func help(_ b: XrayPRBadge, stale: String?) -> String {
+        guard b.fromStatus, let stale else { return b.help }
+        return "\(b.help) (status from \(stale))"
+    }
 
     var body: some View {
         HStack(spacing: sz(4)) {
@@ -2227,9 +2234,9 @@ struct XrayPRBadges: View {
                     Image(systemName: b.symbol)
                     if case .threads(let n) = b { Text(verbatim: "\(n)").monospacedDigit() }
                 }
-                .foregroundStyle(XrayInk.statusInk(Self.tone(b, dim: dim)))
+                .foregroundStyle(XrayInk.statusInk(Self.tone(b, dim: stale != nil)))
                 .fixedSize()
-                .help(b.help)
+                .help(Self.help(b, stale: stale))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(b.words)
             }
@@ -2445,10 +2452,12 @@ struct XrayPRRow: View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 if let open {
-                    Button { open(url) } label: { list.line(shown).contentShape(Rectangle()) }
+                    Button { open(url) } label: { list.line(shown, tip: l.detail).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
                         .pointerStyle(.link)
-                        .help(l.detail)
+                        // #2265: the title's help is on the line's texts (tip:): a .help here wins over every .help in
+                        // the label, the badges' too; AX keeps the title as the button's help
+                        .accessibilityHint(l.detail)
                         .accessibilityLabel(shown.openLabel)   // #2051: the badges in words
                         .accessibilityValue(shown.axValue)   // #2229: "Status from 7 minutes ago" while stale
                         .accessibilityAddTraits(.isButton)
@@ -2714,13 +2723,14 @@ struct XrayBottomList: View {
         Pasteboard.general.setString(text, forType: .string)
     }
 
-    func line(_ l: XrayBottomLine) -> some View {
+    /// #2265: `tip` (a PR link's title) is the help of the line's texts only, never its badges'.
+    func line(_ l: XrayBottomLine, tip: String = "") -> some View {
         HStack(spacing: sz(6)) {
             Image(systemName: symbol).foregroundStyle(XrayInk.textSecondary).accessibilityHidden(true)
-            Text(verbatim: l.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1)
-            if !l.detail.isEmpty { Text(verbatim: l.detail).foregroundStyle(XrayInk.textSecondary).lineLimit(1).truncationMode(.tail) }
+            Text(verbatim: l.title).foregroundStyle(XrayInk.textPrimary).lineLimit(1).truncationMode(.tail).layoutPriority(1).help(tip)
+            if !l.detail.isEmpty { Text(verbatim: l.detail).foregroundStyle(XrayInk.textSecondary).lineLimit(1).truncationMode(.tail).help(tip) }
             Spacer(minLength: sz(4))
-            if !l.badges.isEmpty { XrayPRBadges(badges: l.badges, dim: l.stale != nil) }   // #2051: before the "open" label; #2229 dim
+            if !l.badges.isEmpty { XrayPRBadges(badges: l.badges, stale: l.stale) }   // #2051; #2229 dim; #2265 stale help
             if let label = l.label { Text(verbatim: label).foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
             if let age = l.age { Text(verbatim: age).monospacedDigit().foregroundStyle(XrayInk.textSecondary).lineLimit(1).fixedSize() }
         }
@@ -3091,7 +3101,7 @@ struct XrayBottomPRs: View, Equatable {
             guard m.hasPRs else { return nil }
             return m.openPRs.enumerated().compactMap { i, pr in
                 pr.label.map { XrayBottomLine(id: "\(i) \($0)", title: OutsideText.shown($0, max: 120),
-                                              detail: OutsideText.shown(pr.title, max: 160), label: "open", url: pr.pullURL,
+                                              detail: OutsideText.shown(pr.title, max: 160), url: pr.pullURL,
                                               badges: XrayPRBadge.of(pr), copy: pr.copyText, stale: age?.spoken) }   // #2051, #2229
             }
         }

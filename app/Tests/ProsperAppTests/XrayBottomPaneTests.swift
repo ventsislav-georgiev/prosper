@@ -211,13 +211,14 @@ final class XrayBottomPaneTests: XCTestCase {
         XCTAssertTrue(XrayBottomShells(nil, now: Self.now).lines == nil)
     }
 
-    /// Red at TIP. Mutant prs-merged-dropped (merged read as 0) fails: the open PRs as repo#N "open" in the meta's order,
+    /// Red at TIP. Mutant prs-merged-dropped (merged read as 0) fails: the open PRs as repo#N in the meta's order (#2265: no
+    /// constant "open" label, the list holds open PRs only),
     /// then the merged count; no PRs: []; merged only: the "No open pull requests" line. #2200: a prs object with open []
     /// is the known empty list (was: meta nil, now unknown).
     func testPRsListOpenThenMerged() {
         let p = XrayBottomPRs(Self.session())
         XCTAssertEqual(p.lines?.map(\.title), ["repo#12", "repo#7"])
-        XCTAssertEqual(p.lines?.map(\.label), ["open", "open"])
+        XCTAssertEqual(p.lines?.map(\.label), [nil, nil])
         XCTAssertEqual(p.merged, 3)
         var none = Self.session()
         none.meta = DchSessionMeta(openPRs: [])
@@ -291,13 +292,17 @@ final class XrayBottomPaneTests: XCTestCase {
             store.sessions = [Self.session()]
             let t = XrayTarget(name: "api", dir: Self.dir)
             let full: [(XrayBottomTab, [String])] = [(.agents, ["worker-sonnet", "background · 1 running shell", "1 finished"]),
-                                                     (.shells, ["npm test", "tail -f log"]),
+                                                     (.shells, ["npm test", "tail -f log", "background"]),
                                                      (.prs, ["repo#12", "3 merged pull requests"])]
             for (tab, texts) in full {
                 let (win, host) = AXTreeSupport.hosted(XrayBottomSession(store: store, target: t, tab: tab), CGSize(width: 480, height: 240))
                 defer { win.contentView = nil; win.close() }
                 let tree = AXTreeSupport.poll(host) { n in texts.allSatisfy { x in n.contains { $0.names.contains { $0.contains(x) } } } }
                 for x in texts { XCTAssertTrue(tree.contains { $0.names.contains { $0.contains(x) } }, "\(tab): \(x) in \(tree.map(\.names))") }
+                if tab == .prs {   // #2265: no "open" label on a PR row
+                    XCTAssertFalse(tree.contains { $0.names.contains { $0.range(of: #"\bopen\b"#, options: .regularExpression) != nil } },
+                                   "\(tree.map(\.names))")
+                }
                 XCTAssertFalse(win.isVisible, "never shown")
                 if let dir = ProcessInfo.processInfo.environment["PROSPER_RENDER_DIR"] {
                     // the whole bottom pane (strip, divider, body on its surface) at this tab, as the drawer draws it
