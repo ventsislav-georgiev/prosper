@@ -307,6 +307,8 @@ final class AgentsNSWindow: NSWindow {
     weak var model: AgentWindowModel?
     /// #1937: the Return (36), keypad Enter (76) or Escape (53) that answered the card and is still down: its auto-repeats are taken
     /// (they would go into the terminal and submit its prompt) until its keyUp, a resign key, or the end of the window.
+    /// #2264 n1: also the Backspace (51), Forward Delete (117), Return or keypad Enter that ran a History card key (`.card`),
+    /// so a held key removes or resumes once and its repeats reach nothing (not the next card, not the terminal).
     var heldConfirmKey: UInt16?
     /// #1925: the window's minimum content size, AgentsWindow's alone. On its update pass the hosting controller writes
     /// contentMinSize (SwiftUI's own minimum by default, zero with no sizing options; probed offscreen), so any other
@@ -561,6 +563,8 @@ final class AgentsNSWindow: NSWindow {
         // #2264: the pane focused (the sidebar's own Return is .sidebar above), no Command, Option or Control (Command-Backspace
         // stays the asked stopOrRemove); a text field and the terminal keep these keys.
         if mods.intersection([.command, .option, .control]).isEmpty, !sidebarFocused, responder == .other {
+            // n1: a repeat never starts a card action (the key that acted is held: takesConfirmKey takes its repeats)
+            if event.isARepeat { return .pass }
             if event.keyCode == 51 || event.keyCode == 117 { return .card(.remove) }
             if event.keyCode == 36 || event.keyCode == 76 { return .card(mods.isEmpty ? .resume : .resumeNoMessage) }
         }
@@ -593,7 +597,7 @@ final class AgentsNSWindow: NSWindow {
         let r = Self.route(event, responder: responderKind, sidebarFocused: sidebarFocused,
                            terminalMode: model.paneHasTerminal, renaming: model.typingName,
                            form: model.newSession != nil)
-        if perform(r) { return true }
+        if perform(r) { holdCardKey(r, event); return true }
         // #1916: a pane "⋯" item shows its key as a SwiftUI shortcut; the route above stays the key's only performer. A
         // chord it passed (the rename field, the form) skips the view tree, where a menu could match it, and goes to the
         // first responder alone, as before (a terminal, a text field).
@@ -886,7 +890,7 @@ final class AgentsNSWindow: NSWindow {
         if AgentPaneLayout.splitsEnabled, let model, Self.layoutKey(event, model, responder: responderKind) { return }
         if event.type == .keyDown, event.keyCode == 48, responderKind != .terminal { sidebarFocused = false }   // Tab: focus moves on
         if let model, routed == .some(.sidebar), Self.handle(event, model) { return }
-        if case .card? = routed, let routed, perform(routed) { return }   // #2264
+        if case .card? = routed, let routed, perform(routed) { holdCardKey(routed, event); return }   // #2264
         super.sendEvent(event)
     }
 
@@ -934,7 +938,12 @@ final class AgentsNSWindow: NSWindow {
         return nil
     }
 
-    /// #1937: confirmKey plus the held key (Return, keypad Enter, Escape): the repeats of the key that answered are taken until its keyUp (the
+    /// #2264 n1: a card key that acted (or was taken with its pill off) is held as the confirm card's key is.
+    private func holdCardKey(_ r: KeyRoute, _ event: NSEvent) {
+        if case .card = r { heldConfirmKey = event.keyCode }
+    }
+
+    /// #1937: confirmKey plus the held key (Return, keypad Enter, Escape; #2264 a History card key too): the repeats of the key that answered are taken until its keyUp (the
     /// keyUp itself goes on to the responders).
     @MainActor func takesConfirmKey(_ event: NSEvent, _ m: AgentWindowModel) -> Bool {
         if event.type == .keyUp { if event.keyCode == heldConfirmKey { heldConfirmKey = nil }; return false }

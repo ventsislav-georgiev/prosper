@@ -20,7 +20,9 @@ tag from the now-released section and put it on the new top draft.
 
 ## v2.182.0 *(unreleased)*
 - Ships dch 1.239.0: a Claude session shows Working only while Claude Code says it is busy (its own
-  session record), not on a screen redraw such as the caret, the status line or a shell count. (#2260)
+  session record), not on a screen redraw such as the caret, the status line or a shell count; a
+  command run from a suspended Claude (Ctrl-Z) reads Working, and a reply line that looks like the
+  spinner no longer does. (#2260)
 - Updating a kit whose new version renames a piece (like the Agent Kit's status line) no longer
   fails at the approval step; the approval sheet now lists the old piece's removal. (#2101)
 - Ships dch 1.224.0: the iPhone app can start a session on this Mac in one of its groups
@@ -210,9 +212,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: a list the drawer can no longer refresh while it is open (Prompts, Refs or Memory refused,
   Tasks after a failed read, Schedules after the live follow ended) now says how old it is
   ("Updated 5m ago") instead of looking current. (#2259)
-- Agent Sessions: on an ended session's History pane, Delete (or Forward Delete) removes it from
-  History at once, Return resumes it and Shift-Return resumes it with no message; a button that is
-  off for that record ignores its key. (#2264)
+- Agent Sessions: on an ended session's History pane, Delete (or Forward Delete) removes it (and
+  the older records folded under it) from History at once, Return resumes it and Shift-Return
+  resumes it with no message; a button that is off for that record ignores its key. (#2264)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
