@@ -3556,6 +3556,18 @@ final class AgentWindowModel: ObservableObject {
         if let s = row.session { ask(.stop, s) } else if let r = row.record { act(.remove, r) }
     }
 
+    /// #2264: a key on the focused pane's History card runs its pill as a click does (actInPane), Remove answered at once
+    /// (no question). A pill that is off (a closed gate, Remove on a pinned record): nothing, the key taken. Not a History
+    /// card, a question open, the form: false, the key goes on.
+    @discardableResult func runShownRecordPill(_ verb: AgentWindowVerb) -> Bool {
+        guard confirming == nil, newSession == nil, let store, let row = selectedRow, row.session == nil,
+              let r = row.record else { return false }
+        guard AgentWindowControls.notRun(AgentWindowControls.historyMenu(r, store: store), verb, absent: "") == nil else { return true }
+        actInPane(verb, r)
+        if verb == .remove { confirm(true) }
+        return true
+    }
+
     /// #1469: a Model or Effort item, on the store's row for `s` now (gone: nothing); every notice on that row's line.
     func switchSession(_ c: AgentModelSwitch.Command, _ s: AgentSession) {
         guard let live = store?.sessions.first(where: { $0.key == s.key }) else { return }

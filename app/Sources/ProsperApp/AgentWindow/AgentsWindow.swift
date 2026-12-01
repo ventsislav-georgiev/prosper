@@ -470,6 +470,9 @@ final class AgentsNSWindow: NSWindow {
         case newSession, newShell
         /// #1289 (#829 G2/G8): Cmd-Backspace on the selected row: Stop (live) or Remove from History, asked in the strip.
         case stopOrRemove
+        /// #2264: a key on the focused pane's History card, with nothing that types: its pill's verb. Backspace or Forward
+        /// Delete Remove (unasked), Return Resume, Shift-Return Resume (no message).
+        case card(AgentWindowVerb)
         /// #1110: Command-1...9, the numbered row at that position (1-based). #1470: Option-Command-1...9 are rows 10...18.
         case jump(Int)
         /// #895: the terminal's text size: +1, -1, 0 (back to today's size).
@@ -509,6 +512,7 @@ final class AgentsNSWindow: NSWindow {
         switch r {
         case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray:
             return form ? .swallow : r
+        case .card: return form ? .pass : r
         default: return r
         }
     }
@@ -553,6 +557,12 @@ final class AgentsNSWindow: NSWindow {
         if mods == [.command, .shift], key == "+" || key == "=" { return terminalMode ? .font(1) : .pass }   // #895: Shift-Command-=
         if mods.isEmpty, sidebarFocused, responder == .other, [126, 125, 123, 124, 36, 76].contains(event.keyCode) {
             return .sidebar
+        }
+        // #2264: the pane focused (the sidebar's own Return is .sidebar above), no Command, Option or Control (Command-Backspace
+        // stays the asked stopOrRemove); a text field and the terminal keep these keys.
+        if mods.intersection([.command, .option, .control]).isEmpty, !sidebarFocused, responder == .other {
+            if event.keyCode == 51 || event.keyCode == 117 { return .card(.remove) }
+            if event.keyCode == 36 || event.keyCode == 76 { return .card(mods.isEmpty ? .resume : .resumeNoMessage) }
         }
         return .pass
     }
@@ -631,6 +641,7 @@ final class AgentsNSWindow: NSWindow {
         case .newSession: model.openNewSession()
         case .newShell: model.startShell()
         case .stopOrRemove: model.askStopOrRemove()
+        case .card(let v): return model.runShownRecordPill(v)   // not a History card: false, the key goes on
         case .xray: return toggleXray()   // below the gate: false, so the key goes on (passes through)
         case .swallow: break
         case .sidebar, .pass: return false
@@ -875,6 +886,7 @@ final class AgentsNSWindow: NSWindow {
         if AgentPaneLayout.splitsEnabled, let model, Self.layoutKey(event, model, responder: responderKind) { return }
         if event.type == .keyDown, event.keyCode == 48, responderKind != .terminal { sidebarFocused = false }   // Tab: focus moves on
         if let model, routed == .some(.sidebar), Self.handle(event, model) { return }
+        if case .card? = routed, let routed, perform(routed) { return }   // #2264
         super.sendEvent(event)
     }
 

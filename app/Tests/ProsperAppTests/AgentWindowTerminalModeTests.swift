@@ -209,7 +209,8 @@ extension AgentWindowD1Tests {
         // The sidebar's plain keys: only while it has the focus and nothing that types does.
         for code: UInt16 in [126, 125, 123, 124, 36, 76] {
             XCTAssertEqual(route(key(code), .other, sidebar: true), .sidebar)
-            XCTAssertEqual(route(key(code), .other, sidebar: false), .pass)
+            // #2264: the pane focused, Return is the History card's Resume (perform: false off that card, the key goes on).
+            XCTAssertEqual(route(key(code), .other, sidebar: false), code == 36 || code == 76 ? .card(.resume) : .pass)
             XCTAssertEqual(route(key(code), .terminal, sidebar: true), .pass, "the terminal keeps its arrows and Return")
             XCTAssertEqual(route(key(code), .text, sidebar: true), .pass)
         }
