@@ -3673,6 +3673,7 @@ let agentPaneAreaSpace = "agentPaneArea"
 private struct AgentComposerTwoLinesKey: EnvironmentKey { static let defaultValue = false }
 private struct AgentPaneIDKey: EnvironmentKey { static let defaultValue: UUID? = nil }
 private struct AgentPaneModelKey: EnvironmentKey { static let defaultValue: AgentWindowModel? = nil }
+private struct AgentPaneKeptKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     /// 5.1: more than one row of panes is shown: the composer row is 44·s.
@@ -3690,6 +3691,11 @@ extension EnvironmentValues {
         get { self[AgentPaneModelKey.self] }
         set { self[AgentPaneModelKey.self] = newValue }
     }
+    /// #2124: the pane is kept mounted but hidden (too small, AgentPaneKeptSizes): its probes report nothing.
+    var agentPaneKept: Bool {
+        get { self[AgentPaneKeptKey.self] }
+        set { self[AgentPaneKeptKey.self] = newValue }
+    }
 }
 
 /// Tests: a pane part's frame in the pane area, by pane, through `AgentPaneArea.probe` (nil in the product). The action
@@ -3697,8 +3703,9 @@ extension EnvironmentValues {
 struct AgentPaneProbe: ViewModifier {
     let kind: String
     @Environment(\.agentPaneID) private var pane
+    @Environment(\.agentPaneKept) private var kept
     @ViewBuilder func body(content: Content) -> some View {
-        if AgentPaneArea.probe != nil {   // R900-4b-2: no observer while the probe is nil
+        if AgentPaneArea.probe != nil, !kept {   // R900-4b-2: no observer while the probe is nil
             content.modifier(AgentProbeReport(owner: AgentPaneArea.probeOwner, of: { $0.frame(in: .named(agentPaneAreaSpace)) }) { r in
                 if let pane { AgentPaneArea.probe?(kind, pane, r) }
             })
@@ -3727,6 +3734,8 @@ struct AgentPaneArea: View {
     static func cursor(_ axis: PaneNode.Axis) -> NSCursor { axis == .columns ? .resizeLeftRight : .resizeUpDown }
     /// #2055: more than one pane in the whole area (the drawer's room included, so docking never flips it).
     @MainActor static func compact(_ m: AgentWindowModel, _ size: CGSize) -> Bool { drawn(m, in: CGRect(origin: .zero, size: size)).count > 1 }
+    /// #2124 (OQ-220): the panes kept mounted, hidden, while too small (not a model state: only this view's).
+    @State private var keptSizes = AgentPaneKeptSizes()
 
     var body: some View {
         let _ = Self.areaProbe?()
@@ -3736,9 +3745,12 @@ struct AgentPaneArea: View {
             let compact = Self.compact(model, CGSize(width: proxy.size.width + dockInset, height: proxy.size.height))
             let twoLines = Set(frames.values.map { ($0.minY * 1000).rounded() }).count > 1
             let ids = model.layout.order.filter { frames[$0] != nil }
+            let kept = keptSizes.hidden(model, drawn: frames, in: area)
             ZStack(alignment: .topLeading) {
-                ForEach(ids, id: \.self) { id in
-                    let f = frames[id] ?? .zero
+                ForEach(model.layout.order.filter { frames[$0] != nil || kept[$0] != nil }, id: \.self) { id in
+                    // #2124: a kept pane sits at the area's origin at the size it last had (no layout below the minimum)
+                    let hidden = frames[id] == nil
+                    let f = frames[id] ?? CGRect(origin: .zero, size: kept[id] ?? .zero)
                     let label: String? = compact ? "\(title(id)), pane \((ids.firstIndex(of: id) ?? 0) + 1) of \(ids.count)" : nil
                     pane(id, compact: compact)
                         .frame(width: f.width, height: f.height)
@@ -3759,6 +3771,11 @@ struct AgentPaneArea: View {
                         // 13: more than one pane shown: each pane one container, "<title>, pane i of n".
                         .modifier(AgentPaneContainer(label: label))
                         .modifier(AgentPaneProbe(kind: "pane"))
+                        // #2124 (OQ-220): a kept pane is not drawn, takes no hits and is no AX element (VoiceOver: the shown pane)
+                        .opacity(hidden ? 0 : 1)
+                        .allowsHitTesting(!hidden)
+                        .accessibilityHidden(hidden)
+                        .environment(\.agentPaneKept, hidden)
                         .environment(\.agentPaneID, id)
                         .environment(\.agentPaneModel, model)   // #1492 (QA m1): the terminal's own row drop
                         .environment(\.agentComposerTwoLines, twoLines)
@@ -3922,6 +3939,26 @@ struct AgentPaneArea: View {
         case let .removed(t)?: AgentPanePlaceholder.name(t)
         case nil: "Empty"
         }
+    }
+}
+
+/// #2124 (OQ-220): too small (3.4), the panes the area drew before stay mounted, hidden, at the size they last had, so
+/// growing back (or the docked X-ray drawer closing) shows them in place: no terminal view, surface or pane subtree is
+/// re-made. Their clients still park and re-attach by the model's rule (followUnfocusedTerminals), as before. A pane
+/// never drawn (a window opened too small, one zoomed away) is not mounted for it. Not observable: the area's body
+/// reads and writes it in the same pass, idempotently.
+@MainActor final class AgentPaneKeptSizes {
+    private var sizes: [UUID: CGSize] = [:]
+
+    /// The hidden panes to keep in `area` and their sizes; records the drawn ones' sizes for the next pass.
+    func hidden(_ m: AgentWindowModel, drawn: [UUID: CGRect], in area: CGRect) -> [UUID: CGSize] {
+        let order = m.layout.order
+        guard case .tooSmall = m.layout.frames(in: area, minimum: m.paneMinimum, splitsEnabled: AgentPaneLayout.splitsEnabled) else {
+            sizes = drawn.mapValues(\.size)
+            return [:]
+        }
+        sizes = sizes.filter { order.contains($0.key) }.merging(drawn.mapValues(\.size)) { $1 }
+        return sizes.filter { drawn[$0.key] == nil }
     }
 }
 
