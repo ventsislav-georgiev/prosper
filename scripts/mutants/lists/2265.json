@@ -1,0 +1,30 @@
+{
+ "entry": "2265",
+ "filter": "XrayPRBadgeTests|XrayBottomPaneTests/testPRsListOpenThenMerged|XrayBottomPaneTests/testEachListDrawsFromTheStore",
+ "mutants": [
+  {
+   "name": "2265-help-on-button",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".accessibilityHint(l.detail)",
+   "new": ".help(l.detail)",
+   "expect": "killed",
+   "note": "The row Button's help wins over every badge's: testEachBadgeHoverShowsItsOwnHelp (the sweep reads only the PR title)."
+  },
+  {
+   "name": "2265-no-stale-suffix",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return \"\\(b.help) (status from \\(stale))\"",
+   "new": "return b.help",
+   "expect": "killed",
+   "note": "A stale CI or review badge's help no longer says how old it is: testStaleBadgeHelpSaysTheAge and testEachBadgeHoverShowsItsOwnHelp."
+  },
+  {
+   "name": "2265-open-label",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "detail: OutsideText.shown(pr.title, max: 160), url: pr.pullURL,",
+   "new": "detail: OutsideText.shown(pr.title, max: 160), label: \"open\", url: pr.pullURL,",
+   "expect": "killed",
+   "note": "The constant \"open\" label is back on PR rows: testPRsListOpenThenMerged and testEachListDrawsFromTheStore."
+  }
+ ]
+}
