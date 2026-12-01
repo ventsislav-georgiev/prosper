@@ -22,8 +22,8 @@ extension AgentWindowD1Tests {
     /// pane 2: pane 2 empty lands exactly as pane 2 showing "web" (same panes, same frames, same focus), "web" read as empty.
     @MainActor
     func testPaneDropEmptyTargetEveryZoneLandsAsOnASessionPane() throws {
+        // #2275: pane 2's left edge would put api back where it is (a no-op, refused: AgentPaneNoOpDropTests)
         let zones: [(String, CGPoint, PaneDropZone)] = [("centre", CGPoint(x: 500, y: 400), .centre),
-                                                        ("left", CGPoint(x: 10, y: 400), .edge(.left)),
                                                         ("right", CGPoint(x: 990, y: 400), .edge(.right)),
                                                         ("up", CGPoint(x: 500, y: 10), .edge(.up)),
                                                         ("down", CGPoint(x: 500, y: 790), .edge(.down))]
@@ -74,10 +74,11 @@ extension AgentWindowD1Tests {
             let before = m.layout
             XCTAssertFalse(m.drop(AgentWindowModel.emptyPaneToken(a), into: w, at: CGPoint(x: 990, y: 400), in: Self.dropPane))
             XCTAssertTrue(m.layout == before, "a session pane's id as an empty pane's token: nothing")
-            // Its own edge: only the focus.
-            XCTAssertTrue(m.drop(token, into: e, at: CGPoint(x: 990, y: 400), in: Self.dropPane))
+            // Its own edge: #2275, a no-op, refused (the focus stays too).
+            let own = m.layout
+            XCTAssertFalse(m.drop(token, into: e, at: CGPoint(x: 990, y: 400), in: Self.dropPane))
             XCTAssertEqual(m.layout.order, [a, e, w], "its own edge: no move")
-            XCTAssertEqual(m.layout.focused, e)
+            XCTAssertTrue(m.layout == own, "nothing changed")
             // The right edge of web's pane: the empty pane moves there (the old one closes, a new empty one splits).
             XCTAssertTrue(m.drop(token, into: w, at: CGPoint(x: 990, y: 400), in: Self.dropPane))
             XCTAssertEqual(m.layout.panes.map { paneSwitcherName(m, $0.id) }, ["api", "web", ""], "moved right of web")

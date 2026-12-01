@@ -1523,16 +1523,20 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
         return (m, pane, CGPoint(x: p.x, y: isFlipped ? p.y : bounds.height - p.y))
     }
 
+    /// The row's token on the drag's pasteboard ("" none).
+    private func rowToken(_ s: any NSDraggingInfo) -> String {
+        s.draggingPasteboard.data(forType: .agentRow).map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
+    /// #2275: a zone whose drop changes nothing is refused ([]): no indicator, no drop cursor.
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard case let (m, pane, p)? = rowDrop(sender) else { return super.draggingEntered(sender) }
-        m.dropOver(pane, at: p, in: bounds.size)
-        return .copy
+        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard case let (m, pane, p)? = rowDrop(sender) else { return super.draggingUpdated(sender) }
-        m.dropOver(pane, at: p, in: bounds.size)
-        return .copy
+        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []
     }
 
     /// Only this pane's indicator goes. No super: libghostty keeps no drag state and NSView need not implement it.
@@ -1542,8 +1546,7 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         if case let (m, pane, p)? = rowDrop(sender) {
-            let token = sender.draggingPasteboard.data(forType: .agentRow).map { String(decoding: $0, as: UTF8.self) }
-            return m.drop(token ?? "", into: pane, at: p, in: bounds.size)
+            return m.drop(rowToken(sender), into: pane, at: p, in: bounds.size)
         }
         pastedDrop?(sender)
         return super.performDragOperation(sender)

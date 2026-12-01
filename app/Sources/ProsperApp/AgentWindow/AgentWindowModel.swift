@@ -2715,9 +2715,52 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// #1492: a drag over pane `pane` at `p` (its own coordinates): the indicator follows the zone.
-    func dropOver(_ pane: UUID, at p: CGPoint, in size: CGSize) {
+    /// #2275: `token`, the dragged payload (nil: not known, as before): a zone whose drop would change nothing
+    /// (dropChanges) shows no indicator and is refused (false).
+    @discardableResult
+    func dropOver(_ pane: UUID, at p: CGPoint, in size: CGSize, token: String? = nil) -> Bool {
         let z = dropZone(at: p, in: size)
+        guard dropChanges(token, into: pane, zone: z) else { dropExit(pane); return false }
         if dropHover?.pane != pane || dropHover?.zone != z { dragHints.hover = (pane, z) }
+        return true
+    }
+
+    /// #2275 (operator: a pane dragged over itself showed zones that did nothing): false when dropping `token` on pane
+    /// `pane` in `zone` would leave every pane where it is, showing what it shows (the focus aside): the drop verbs'
+    /// own layout (put, split with a move), on copies, compared by PaneLayout.looksLike. A pane's own pane on every zone,
+    /// a session onto the pane already showing it, two empty panes' centres, an edge that puts a pane back where it is.
+    /// True for an unknown token or pane (the drop decides, as before) and a refusal (its notice is a change). The hint
+    /// layer, dropOver and drop(_:into:at:in:) all ask this, so they never disagree.
+    func dropChanges(_ token: String?, into pane: UUID, zone: PaneDropZone) -> Bool {
+        guard let token, layout.order.contains(pane) else { return true }
+        let area = CGRect(origin: .zero, size: paneArea.size)
+        let planned: Result<PaneLayout, PaneRefusal>
+        if let source = layout.panes.first(where: { $0.target == nil && Self.emptyPaneToken($0.id) == token })?.id {
+            if AgentPaneLayout.splitsEnabled, case let .edge(side) = zone {   // as move(_:into:zone:)
+                planned = layout.split(pane, side: side, target: nil, moving: source, minimum: paneMinimum, in: area)
+            } else if let t = layout.panes.first(where: { $0.id == pane })?.target {
+                planned = layout.put(t, in: source)
+            } else {
+                return false   // two empty panes, or its own: nothing to swap
+            }
+        } else if let id = rows.first(where: { Self.dragToken($0.id) == token })?.id {
+            if AgentPaneLayout.splitsEnabled, case let .edge(side) = zone {   // as drop(_:into:zone:)
+                planned = layout.split(pane, side: side, target: target(id), minimum: paneMinimum, in: area)
+            } else {
+                planned = layout.put(target(id), in: pane)
+            }
+        } else {
+            return true
+        }
+        guard case let .success(l) = planned else { return true }
+        return !l.looksLike(layout)
+    }
+
+    /// #2275: some zone of pane `pane` would change something for `token` (its drop hints are drawn).
+    func dropChangesAny(_ token: String?, into pane: UUID) -> Bool {
+        let zones: [PaneDropZone] = AgentPaneLayout.splitsEnabled
+            ? [.centre, .edge(.left), .edge(.right), .edge(.up), .edge(.down)] : [.centre]
+        return zones.contains { dropChanges(token, into: pane, zone: $0) }
     }
 
     /// #1492: the drag left pane `pane` (or ended there): its indicator goes; another pane's stays.
@@ -2730,6 +2773,7 @@ final class AgentWindowModel: ObservableObject {
     @discardableResult
     func drop(_ token: String, into pane: UUID, at p: CGPoint, in size: CGSize) -> Bool {
         dropExit(pane)
+        guard dropChanges(token, into: pane, zone: dropZone(at: p, in: size)) else { return false }   // #2275: a no-op
         if let source = layout.panes.first(where: { $0.target == nil && Self.emptyPaneToken($0.id) == token })?.id {
             return move(source, into: pane, zone: dropZone(at: p, in: size))   // #1927
         }

@@ -743,6 +743,17 @@ extension PaneLayout {
 
 // MARK: - #1492 A sidebar row dropped on a pane
 
+extension PaneNode {
+    /// #2275: the same shape, axes, ratios and targets as `o`, pane ids aside.
+    func looksLike(_ o: PaneNode) -> Bool {
+        switch (self, o) {
+        case let (.leaf(a), .leaf(b)): a.target == b.target
+        case let (.split(x, r, a1, a2), .split(y, q, b1, b2)): x == y && r == q && a1.looksLike(b1) && a2.looksLike(b2)
+        default: false
+        }
+    }
+}
+
 /// Where a drop lands in a pane: the centre (replace) or an edge band (split on that side).
 enum PaneDropZone: Equatable {
     case centre
@@ -775,6 +786,12 @@ extension PaneLayout {
         case .edge(.up): return CGRect(x: 0, y: 0, width: size.width, height: bh)
         case .edge(.down): return CGRect(x: 0, y: size.height - bh, width: size.width, height: bh)
         }
+    }
+
+    /// #2275: the same panes on screen as `o`: the tree's shape, axes, ratios and targets, and which pane (by place) is
+    /// zoomed; pane ids, the focus and the name aside (a drop that only focuses changes nothing the person sees).
+    func looksLike(_ o: PaneLayout) -> Bool {
+        tree.looksLike(o.tree) && zoomed.flatMap { order.firstIndex(of: $0) } == o.zoomed.flatMap { o.order.firstIndex(of: $0) }
     }
 
     /// An edge drop of `target` on pane `id`: `id` splits on `side` with `target` in the new pane, which takes focus.
