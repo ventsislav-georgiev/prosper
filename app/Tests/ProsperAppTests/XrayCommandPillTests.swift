@@ -548,6 +548,32 @@ final class XrayCommandPillTests: XCTestCase {
         XCTAssertFalse(AgentWindowDriver.composerShown("⏺ Done.\n! ls\n"), "no composer")
     }
 
+    /// (c3) QA n1: red if dch's skipped/prompt (a card appeared after Prosper's read) says anything but blocked, or
+    /// anything is written after the one --say.
+    func testRunSaysBlockedWhenDchSkipsForAPrompt() {
+        for (state, st) in [(AgentState.idle, "idle"), (.working, "working")] {
+            let f = Fake(statuses: [st], screens: [Self.draftScreen],
+                         reply: #"{"name":"s","result":"skipped","reason":"prompt","detail":""}"#)
+            XCTAssertEqual(runVia(f, state), [AgentWindowText.blocked], st)
+            XCTAssertEqual(f.lock.withLock { f.says }, ["! gh pr merge 588"], "\(st): dch's say, the only write")
+            XCTAssertEqual(f.lock.withLock { f.keys }, [], "\(st): no key after it")
+        }
+    }
+
+    /// (c4) Red if a "!" composer between rules (Claude's shell mode) answers anything but shellMode, or types; or a
+    /// "! ls" in transcript text with no rules around it reads as shell mode.
+    func testRunSaysShellModeForABangComposer() {
+        let rule = AgentWindowInteractionTests.rule
+        let shell = "⏺ Done.\n\n" + rule + "\n! ls\n" + rule
+        let f = Fake(statuses: ["idle"], screens: [shell])
+        XCTAssertEqual(runVia(f), [AgentWindowText.shellMode])
+        XCTAssertEqual(f.lock.withLock { f.says }, [])
+        XCTAssertEqual(f.lock.withLock { f.keys }, [])
+        let g = Fake(statuses: ["idle"], screens: ["⏺ Done.\n! ls\n"])
+        XCTAssertEqual(runVia(g), [AgentWindowText.unconfirmed], "no false shell mode")
+        XCTAssertEqual(g.lock.withLock { g.says }, [])
+    }
+
     /// (d) Red if a permission card, a plan approval or a question on screen does not refuse as before, or anything is typed.
     func testRunRefusesAPromptOnScreen() {
         let screens = [AgentWindowInteractionTests.permission(), AgentWindowInteractionTests.planScreen(caret: 1),
