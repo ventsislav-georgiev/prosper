@@ -279,14 +279,15 @@ extension XrayPanelModel {
     /// warn): never put over the rows, which stay (R3) and are read again at 2, 5, then 15 s (interval), never stopped
     /// until the mtime moves. With none shown the tab stays Reading… through those retries (never dch's built-in list,
     /// never a cut list as whole); past them, the command's rows a failed read cut short (cut: "Updating…"), else
-    /// "Tasks unavailable" with dch's warn (emptyLines).
-    func tasksFailed(_ rows: XrayTasks?, why: String?) {
+    /// "Tasks unavailable" with dch's warn (emptyLines). `pastRetries`: a follow block (the follow polls no Tasks, it
+    /// re-runs the command itself: its own retry) lands at once, past them.
+    func tasksFailed(_ rows: XrayTasks?, why: String?, pastRetries: Bool = false) {
         tasksFails = min(tasksFails + 1, Self.questionsBackoff.count + 1)
         failed = false
         tasksWhy = why
         if let rows, rows.source == "command" { tasksPartial = rows }
         if has(.tasks) { return keepShown(.tasks) }
-        guard tasksFails > Self.questionsBackoff.count else { return }
+        guard pastRetries || tasksFails > Self.questionsBackoff.count else { return }
         if let c = tasksPartial { land(.tasks, final: false, ended: true) { put(\.tasks, c) } } else { land(.tasks, failed: true) {} }
     }
 

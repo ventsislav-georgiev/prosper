@@ -820,7 +820,7 @@ final class XrayPanelModel: ObservableObject {
         let held = ended ? awaitFollow : []
         // #2268: a block whose tasks_command failed (its warn) is a failed read, never over the rows (each new one counts)
         if let t = s.tasks, !held.contains(.tasks), let w = t.commandWarn {
-            if t != followFailedTasks { followFailedTasks = t; awaitFollow.remove(.tasks); tasksFailed(Self.tasksTab(t), why: w) }
+            if t != followFailedTasks { followFailedTasks = t; awaitFollow.remove(.tasks); tasksFailed(Self.tasksTab(t), why: w, pastRetries: true) }
         } else if let t = s.tasks, !held.contains(.tasks) {
             if t.final { tasksAnswered() }
             land(.tasks, final: t.final, ended: ended) { put(\.tasks, Self.tasksTab(t)) }
