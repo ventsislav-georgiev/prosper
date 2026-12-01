@@ -1,0 +1,26 @@
+{
+ "entry": "2274",
+ "filter": "AgentWindowD1Tests/testGroupDropRouting",
+ "mutants": [
+  {
+   "name": "2274-undeclared-type",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "    /// #2274: a dynamic type (\"dyn.\u2026\") that conforms to public.data by its own identifier. The undeclared\n    /// \"eu.illegible.prosper.agent-row\" conformed to nothing outside this process's UTType value, so SwiftUI's drop\n    /// targets (registered for public.data and public.item: every sidebar group) never matched it, and a dropped row's\n    /// data never loaded; only the terminal's own AppKit drop, which asks for the exact type, took it.\n    static let agentRow = UTType(tag: \"eu-illegible-prosper-agent-row\", tagClass: .filenameExtension, conformingTo: .data)\n        ?? UTType(exportedAs: \"eu.illegible.prosper.agent-row\")",
+   "new": "    static var agentRow: UTType { UTType(exportedAs: \"eu.illegible.prosper.agent-row\") }",
+   "expect": "killed",
+   "note": "the base type back (byte-identical to base's file): this run is also the red-at-base run (red-base.log)",
+   "result": "killed",
+   "evidence": "mutants.log: 9 failures in both rows, exit 1"
+  },
+  {
+   "name": "2274-type-is-text",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "tagClass: .filenameExtension, conformingTo: .data)",
+   "new": "tagClass: .filenameExtension, conformingTo: .plainText)",
+   "expect": "killed",
+   "note": "the row type conforming to text (QA i1 kept): testGroupDropRoutingRowTypeIsDataNeverText fails",
+   "result": "killed",
+   "evidence": "mutants.log: 2 failures (no text rows), exit 1"
+  }
+ ]
+}
