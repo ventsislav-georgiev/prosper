@@ -217,6 +217,9 @@ tag from the now-released section and put it on the new top draft.
   resumes it with no message; a button that is off for that record ignores its key. (#2264)
 - Agent Sessions: the X-ray drawer stays open or closed as you left it when you switch sessions or
   panes, and across restarts; the "Open the X-ray drawer with new sessions" setting is gone. (#2263)
+- X-ray: hovering a PR's badge now says what it means (CI passed, approved, unresolved threads, …),
+  with the status age when it is old, instead of the PR's title; the "open" label on every PR row is
+  gone. (#2265)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory

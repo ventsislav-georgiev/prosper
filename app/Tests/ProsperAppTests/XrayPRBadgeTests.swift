@@ -211,4 +211,56 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertTrue(t.contains { $0.names.contains { $0.contains("CI failing") } }, "\(t.map(\.names))")
         XCTAssertTrue(t.contains { $0.names.contains { $0.contains("merge conflict") } }, "\(t.map(\.names))")
     }
+
+    /// #2265: a dimmed (#2229 stale) CI or review badge's help says its status is old; every other badge, or a fresh row,
+    /// keeps its own help. Mutant 2265-no-stale-suffix fails here.
+    func testStaleBadgeHelpSaysTheAge() {
+        let age = "12 minutes ago"
+        XCTAssertEqual(XrayPRBadges.help(.ci(.pass), stale: age), "CI checks passed (status from 12 minutes ago)")
+        XCTAssertEqual(XrayPRBadges.help(.review(.changesRequested), stale: age), "Changes requested (status from 12 minutes ago)")
+        XCTAssertEqual(XrayPRBadges.help(.threads(2), stale: age), "2 unresolved review threads", "not from the status read")
+        XCTAssertEqual(XrayPRBadges.help(.conflict, stale: age), "Merge conflict with the base branch")
+        XCTAssertEqual(XrayPRBadges.help(.ci(.pass), stale: nil), "CI checks passed", "fresh")
+    }
+
+    /// SwiftUI's hover tooltip at `p` (the hosting view's points) through its tooltip manager, the one AppKit asks on a
+    /// hover: `_dynamicToolTipManager`'s dynamicToolTipStringAtPoint:trackingRect: (SPI; no event, no window shown).
+    /// shortcut: private SPI, a probe only; if a later SDK renames it the row fails at the unwrap, then find its successor.
+    typealias TipAt = @convention(c) (AnyObject, Selector, CGPoint, UnsafeMutablePointer<CGRect>?) -> NSString?
+    func tooltips(_ host: NSView, y: CGFloat) throws -> [String] {
+        let sel = Selector(("dynamicToolTipStringAtPoint:trackingRect:"))
+        let m = try XCTUnwrap(host.perform(Selector(("_dynamicToolTipManager")))?.takeUnretainedValue() as? NSObject, "tooltip manager")
+        let f = unsafeBitCast(try XCTUnwrap(class_getMethodImplementation(object_getClass(m), sel)), to: TipAt.self)
+        var out: [String] = []
+        for x in stride(from: CGFloat(1), to: host.bounds.width, by: 2) {
+            var r = CGRect.zero
+            if let s = f(m, sel, CGPoint(x: x, y: y), &r) as String?, s != out.last { out.append(s) }
+        }
+        return out
+    }
+
+    /// #2265 (operator: hovering a badge showed the PR's title). Red at TIP: the row's Button .help won over each badge's
+    /// (SwiftUI's outer help covers its whole label). Swept left to right across a hosted, never-shown row with an opener:
+    /// the title and repo#N say the PR's title, then each badge its own help (a stale row's CI and review with the age);
+    /// the row still reads as one button with the title as its AX help. Mutant 2265-help-on-button fails here.
+    func testEachBadgeHoverShowsItsOwnHelp() throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let p = XrayPanelModel(target: XrayTarget(name: "api", dir: "/tmp/dch-test"), tab: .tasks)
+        p.openURL = { _ in }
+        let line = XrayBottomLine(id: "0 repo#12", title: "repo#12", detail: "Fix the parser", url: URL(string: "https://github.com/example/repo/pull/12"),
+                                  badges: [.ci(.pass), .review(.approved), .threads(2)], stale: "12 minutes ago")
+        let (win, host) = AXTreeSupport.hosted(XrayBottomList(symbol: "arrow.triangle.pull", lines: [line], empty: "", unknown: "")
+            .environment(\.xrayBottomOpen, XrayBottomOpener(panel: p)), CGSize(width: 480, height: 120))
+        defer { win.contentView = nil; win.close() }
+        let open12 = "Open repo#12 in the browser, CI passing, approved, 2 unresolved threads"
+        let t = AXTreeSupport.poll(host) { $0.contains { $0.reads(open12) } }
+        XCTAssertEqual(t.first { $0.reads(open12) }?.help, "Fix the parser", "AX: the title stays the button's help")
+        let y = sz(XrayText.pad) + sz(XrayText.rowHeight) / 2   // the row's middle (the hosting view is flipped)
+        XCTAssertTrue(host.isFlipped)
+        XCTAssertEqual(try tooltips(host, y: y), ["Fix the parser", "CI checks passed (status from 12 minutes ago)",
+                                                  "Approved (status from 12 minutes ago)", "2 unresolved review threads"])
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
 }
