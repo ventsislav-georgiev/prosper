@@ -227,7 +227,7 @@ tag from the now-released section and put it on the new top draft.
   and 15 seconds. (#2268)
 - Agent Sessions: a new session's terminal takes the keyboard when it opens, also when the X-ray drawer had it or the
   pane moves into the session's row a moment later; no click before typing. (#2272)
-- Agent Sessions: dragging a session onto a sidebar group (or Sessions) moves it there again; the
+- Agent Sessions: dragging a session onto a sidebar group (or Sessions), or onto an empty pane, moves it there again; the
   drop was silently ignored. (#2274)
 - Agent Sessions: dragging a pane no longer shows drop zones that would change nothing (its own
   pane, or a spot that leaves the layout as it is); those zones are refused. (#2275)
