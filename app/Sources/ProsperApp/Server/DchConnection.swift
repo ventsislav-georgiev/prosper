@@ -2266,6 +2266,10 @@ struct DchListRow: Equatable, Sendable {
             var o: [String: Any] = ["url": u.absoluteString, "repo": String("\(p[0])/\(p[1])".prefix(Self.maxRepoChars)),
                                     "title": String(String.UnicodeScalarView(pr.title.unicodeScalars.prefix(Self.maxTitleChars)))]
             if let n = Int(p[3]) { o["num"] = n }
+            // #2266: the kit 0.4.5 counts, for the phone (#2269), each only when known.
+            if let n = pr.approvals { o["approvals"] = n }
+            if let n = pr.comments { o["comments"] = n }
+            if let n = pr.threadsTotal { o["threads_total"] = n }
             return o
         }
         // #2209: dch sent a prs object with no open PR at all: known empty, goes out as open [] so the phone can tell
@@ -2446,6 +2450,12 @@ struct DchSessionMeta: Equatable, Sendable {
         var review: Review? = nil
         /// Unresolved review threads, 0...maxThreads.
         var threads: Int? = nil
+        /// #2266 (kit 0.4.5+): approving reviewers (informative; `review` stays the merge gate), conversation plus inline
+        /// review comments, and every review thread resolved or not; each 0...maxThreads, nil when absent or not a
+        /// non-negative whole number.
+        var approvals: Int? = nil
+        var comments: Int? = nil
+        var threadsTotal: Int? = nil
         var draft = false
         /// `mergeable: "conflict"`.
         var conflict = false
@@ -2458,9 +2468,19 @@ struct DchSessionMeta: Equatable, Sendable {
             ci = (e["ci"] as? String).flatMap(CI.init(rawValue:))
             review = (e["review"] as? String).flatMap(Review.init(rawValue:))
             threads = DchSessionMeta.count(e["threads"]).map { min($0, Self.maxThreads) }
+            approvals = Self.tally(e["approvals"])   // #2266
+            comments = Self.tally(e["comments"])
+            threadsTotal = Self.tally(e["threads_total"])
             draft = Self.isTrue(e["draft"])
             conflict = (e["mergeable"] as? String) == "conflict"
             autoMerge = Self.isTrue(e["autoMerge"])
+        }
+
+        /// #2266: a JSON whole number >= 0 (a negative drops, unlike `threads`' clamp: a newer key, no older writer to
+        /// forgive), capped at maxThreads; nil for anything else.
+        static func tally(_ v: Any?) -> Int? {
+            guard let n = DchSessionMeta.count(v), (v as? Int).map({ $0 >= 0 }) == true else { return nil }
+            return min(n, maxThreads)
         }
 
         /// A JSON `true` only: JSONSerialization hands 1 and true over as the same NSNumber type, so the CFBoolean check.

@@ -171,8 +171,8 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertTrue(Pasteboard.general.data(forType: .png) == nil, "the clip is replaced, not added to")
     }
 
-    /// Red at TIP. The phone relay re-encodes PRs field by field (DchListRow.metaWire): the status keys never reach it, so
-    /// its wire output is byte-identical with or without them.
+    /// Red at TIP. The phone relay re-encodes PRs field by field (DchListRow.metaWire): the #2051 status keys never reach
+    /// it, so its wire output is byte-identical with or without them (#2266's counts do: testRelayCarriesTheCounts).
     func testRelayWireIgnoresTheStatusKeys() {
         func wire(_ item: String) -> String {
             let json = #"[{"name":"a","meta_epoch":3,"meta":{"prs":{"open":[{"# + Self.base + item + #"}],"merged":1}}}]"#
@@ -184,6 +184,92 @@ final class XrayPRBadgeTests: XCTestCase {
         let plain = wire("")
         XCTAssertFalse(plain.isEmpty)
         XCTAssertEqual(wire(#","ci":"fail","review":"approved","threads":4,"draft":true,"mergeable":"conflict","autoMerge":true"#), plain)
+    }
+
+    /// #2266. Red at base. The kit 0.4.5 counts parse; each on its own: a negative, fraction, string or bool drops that key
+    /// only; absent: nil; capped like threads.
+    func testParsesTheApprovalAndCommentCounts() throws {
+        let p = try pr(#","threads":2,"approvals":2,"comments":5,"threads_total":4"#)
+        XCTAssertEqual(p.approvals, 2)
+        XCTAssertEqual(p.comments, 5)
+        XCTAssertEqual(p.threadsTotal, 4)
+        XCTAssertEqual(p.threads, 2)
+        let none = try pr("")
+        XCTAssertTrue(none.approvals == nil && none.comments == nil && none.threadsTotal == nil, "an older kit: unknown")
+        for junk in ["-1", "1.5", #""3""#, "true", "null", "[1]"] {
+            let j = try pr(#","approvals":\#(junk),"comments":\#(junk),"threads_total":\#(junk),"ci":"pass""#)
+            XCTAssertTrue(j.approvals == nil && j.comments == nil && j.threadsTotal == nil, junk)
+            XCTAssertEqual(j.ci, .pass, "\(junk): a bad count drops only itself")
+        }
+        let zero = try pr(#","approvals":0,"comments":0,"threads_total":0"#)
+        XCTAssertTrue(zero.approvals == 0 && zero.comments == 0 && zero.threadsTotal == 0, "0 is known")
+        XCTAssertEqual(try pr(#","comments":10000000000"#).comments, DchSessionMeta.PR.maxThreads)
+    }
+
+    /// #2266. Red at base. Approvals and comments: neutral, only above 0, in the fixed order between review and the
+    /// conflict; threads' help says "of N" when the total is known; a stale row's approvals and comments help says the age.
+    /// An older kit's row (no new keys) keeps exactly its old badges. Mutants 2266-approvals-at-zero and
+    /// 2266-stale-skips-counts fail here.
+    func testApprovalAndCommentBadges() throws {
+        typealias PR = DchSessionMeta.PR
+        var p = PR(url: "", repo: "acme/repo", num: 1, title: "")
+        p.ci = .fail; p.review = .approved; p.threads = 2; p.conflict = true; p.draft = true; p.autoMerge = true
+        let old = XrayPRBadge.of(p)
+        XCTAssertEqual(old, [.ci(.fail), .review(.approved), .threads(2), .conflict, .draft, .autoMerge], "an older kit: as before")
+        XCTAssertEqual(old.map(\.words), ["CI failing", "approved", "2 unresolved threads", "merge conflict", "draft", "auto-merge on"])
+        XCTAssertEqual(old[2].help, "2 unresolved review threads")
+        p.approvals = 2; p.comments = 5; p.threadsTotal = 4
+        let all = XrayPRBadge.of(p)
+        XCTAssertEqual(all, [.ci(.fail), .review(.approved), .approvals(2), .threads(2, of: 4), .comments(5), .conflict, .draft, .autoMerge])
+        XCTAssertEqual(all.map(\.words), ["CI failing", "approved", "2 approvals", "2 unresolved threads", "5 comments",
+                                          "merge conflict", "draft", "auto-merge on"])
+        XCTAssertEqual(all.map(\.count), [nil, nil, 2, 2, 5, nil, nil, nil])
+        XCTAssertEqual(XrayPRBadge.approvals(2).tone, .neutral)
+        XCTAssertEqual(XrayPRBadge.comments(5).tone, .neutral)
+        p.approvals = 0; p.comments = 0
+        XCTAssertEqual(XrayPRBadge.of(p), [.ci(.fail), .review(.approved), .threads(2, of: 4), .conflict, .draft, .autoMerge], "0: nothing")
+        p.threadsTotal = 1
+        XCTAssertEqual(XrayPRBadge.of(p)[2], .threads(2), "a total below the unresolved count is not shown")
+
+        XCTAssertEqual(XrayPRBadge.approvals(2).help, "2 approvals")
+        XCTAssertEqual(XrayPRBadge.approvals(1).help, "1 approval")
+        XCTAssertEqual(XrayPRBadge.approvals(1).words, "1 approval")
+        XCTAssertEqual(XrayPRBadge.comments(5).help, "5 conversation and inline comments")
+        XCTAssertEqual(XrayPRBadge.comments(1).help, "1 conversation or inline comment")
+        XCTAssertEqual(XrayPRBadge.comments(1).words, "1 comment")
+        XCTAssertEqual(XrayPRBadge.threads(2, of: 4).help, "2 of 4 review threads unresolved")
+        XCTAssertEqual(XrayPRBadge.threads(1, of: 1).help, "1 of 1 review thread unresolved")
+        let age = "12 minutes ago"
+        XCTAssertEqual(XrayPRBadges.help(.approvals(2), stale: age), "2 approvals (status from 12 minutes ago)")
+        XCTAssertEqual(XrayPRBadges.help(.comments(5), stale: age), "5 conversation and inline comments (status from 12 minutes ago)")
+        XCTAssertEqual(XrayPRBadges.help(.approvals(2), stale: nil), "2 approvals", "fresh")
+        XCTAssertEqual(XrayPRBadges.tone(.approvals(2), dim: true), .neutral)
+        for b in [XrayPRBadge.approvals(1), .comments(1)] {
+            XCTAssertNotNil(NSImage(systemSymbolName: b.symbol, accessibilityDescription: nil), "\(b.symbol): an SF Symbol")
+        }
+
+        var s = XrayBottomPaneTests.session()
+        s.meta = try meta(#","ci":"pass","review":"approved","approvals":2,"threads":2,"threads_total":4,"comments":5"#)
+        XCTAssertEqual(XrayBottomPRs(s).lines?.first?.openLabel,
+                       "Open repo#12 in the browser, CI passing, approved, 2 approvals, 2 unresolved threads, 5 comments")
+    }
+
+    /// #2266. Red at base. The relay passes the three counts to the phone only when known; an older kit's wire is as before.
+    /// Mutant 2266-relay-drops-comments fails here.
+    func testRelayCarriesTheCounts() throws {
+        func open(_ item: String) -> [String: Any] {
+            let json = #"[{"name":"a","meta_epoch":3,"meta":{"prs":{"open":[{"# + Self.base + item + #"}]}}}]"#
+            let r = DchCommand.parseListJSON(Data(json.utf8)).first
+            return (((r?.metaWire["meta"] as? [String: Any])?["prs"] as? [String: Any])?["open"] as? [[String: Any]])?.first ?? [:]
+        }
+        let full = open(#","approvals":2,"comments":5,"threads_total":4,"threads":2"#)
+        XCTAssertEqual(full["approvals"] as? Int, 2)
+        XCTAssertEqual(full["comments"] as? Int, 5)
+        XCTAssertEqual(full["threads_total"] as? Int, 4)
+        XCTAssertEqual(Set(full.keys), ["url", "repo", "title", "num", "approvals", "comments", "threads_total"])
+        XCTAssertEqual(Set(open("").keys), ["url", "repo", "title", "num"], "absent: no key")
+        XCTAssertEqual(Set(open(#","approvals":-1,"comments":"5","threads_total":1.5"#).keys), ["url", "repo", "title", "num"], "junk: no key")
+        XCTAssertEqual(open(#","comments":0"#)["comments"] as? Int, 0, "0 is known and goes out")
     }
 
     /// Red at TIP. The badge inks are worked out once per surface (a memo), never per row or draw; neutral is the row's
@@ -261,6 +347,31 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertTrue(host.isFlipped)
         XCTAssertEqual(try tooltips(host, y: y), ["Fix the parser", "CI checks passed (status from 12 minutes ago)",
                                                   "Approved (status from 12 minutes ago)", "2 unresolved review threads"])
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    /// #2266. Red at base. The same sweep with the new badges on a stale row: approvals and comments each show their own
+    /// help with the age; threads says "of N"; the AX label reads them in badge order.
+    func testEachCountBadgeHoverShowsItsOwnHelp() throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let p = XrayPanelModel(target: XrayTarget(name: "api", dir: "/tmp/dch-test"), tab: .tasks)
+        p.openURL = { _ in }
+        var pr = DchSessionMeta.PR(url: "https://github.com/example/repo/pull/12", repo: "example/repo", num: 12, title: "Fix the parser")
+        pr.ci = .pass; pr.approvals = 2; pr.threads = 2; pr.threadsTotal = 4; pr.comments = 5
+        let line = XrayBottomLine(id: "0 repo#12", title: "repo#12", detail: "Fix the parser", url: pr.pullURL,
+                                  badges: XrayPRBadge.of(pr), stale: "12 minutes ago")
+        let (win, host) = AXTreeSupport.hosted(XrayBottomList(symbol: "arrow.triangle.pull", lines: [line], empty: "", unknown: "")
+            .environment(\.xrayBottomOpen, XrayBottomOpener(panel: p)), CGSize(width: 520, height: 120))
+        defer { win.contentView = nil; win.close() }
+        let open12 = "Open repo#12 in the browser, CI passing, 2 approvals, 2 unresolved threads, 5 comments"
+        let t = AXTreeSupport.poll(host) { $0.contains { $0.reads(open12) } }
+        XCTAssertTrue(t.contains { $0.reads(open12) }, "\(t.map(\.names))")
+        let y = sz(XrayText.pad) + sz(XrayText.rowHeight) / 2
+        XCTAssertEqual(try tooltips(host, y: y), ["Fix the parser", "CI checks passed (status from 12 minutes ago)",
+                                                  "2 approvals (status from 12 minutes ago)", "2 of 4 review threads unresolved",
+                                                  "5 conversation and inline comments (status from 12 minutes ago)"])
         XCTAssertFalse(win.isVisible, "never shown")
     }
 }

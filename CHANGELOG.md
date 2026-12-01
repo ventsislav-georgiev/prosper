@@ -220,6 +220,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: hovering a PR's badge now says what it means (CI passed, approved, unresolved threads, …),
   with the status age when it is old, instead of the PR's title; the "open" label on every PR row is
   gone. (#2265)
+- X-ray: PR rows show how many approvals and comments each pull request has (with the agent kit
+  0.4.5 or later). (#2266)
 
 ## v2.181.0
 - Ships dch 1.171.0: dch passes a session's Claude session name and alias to its X-ray task and memory
