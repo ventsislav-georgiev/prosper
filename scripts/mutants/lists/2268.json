@@ -25,6 +25,14 @@
    "new": "        if quietKey == \"t\", tasksFails < 0 {",
    "expect": "killed",
    "note": "No 2/5/15 s retries after a failed Tasks read (the base cadence only): testLargeListKeepsItsRowsOnAFailedReadAndRetriesAtTwoSeconds, testFailuresBackOffThenTheCadenceAndAnAnswerClearsTheStaleLine, testWarnedFirstReadStaysReadingThenTheRetryShowsTheRows, testThreeFailedRetriesWithNothingShownSayUnavailableWithTheWarn."
+  },
+  {
+   "name": "2268-follow-block-waits-for-retries",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "tasksFailed(Self.tasksTab(t), why: w, pastRetries: true)",
+   "new": "tasksFailed(Self.tasksTab(t), why: w)",
+   "expect": "killed",
+   "note": "A warned follow block with nothing shown no longer lands at once (the follow polls no Tasks, so no retry ladder runs): the tab stays Reading…: testFollowWarnedBuiltInBlockWithNothingShownSaysUnavailableAtOnce, testFollowWarnedCutShortBlockWithNothingShownShowsTheCutRowsAtOnce."
   }
  ]
 }
