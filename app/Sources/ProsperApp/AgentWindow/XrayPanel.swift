@@ -547,10 +547,12 @@ final class XrayPanelModel: ObservableObject {
     var failed = false
     var failedMtime: Date?
     /// #1407: the Tasks read went past the byte limit (XrayPanels.overCap): not read again while this panel is open.
-    var tasksRefused = false
+    var tasksRefused = false { didSet { if tasksRefused != oldValue { objectWillChange.send() } } }   // #2259: staleLine
     /// #2259: Prompts / Refs whose poll failed (exit 1, 6, bad JSON, over the cap): kept rows stay (R3), no poll again
     /// while the panel is open (before, the rows going nil ended the poll).
-    var refused: Set<XrayTab> = []
+    var refused: Set<XrayTab> = [] { didSet { if refused != oldValue { objectWillChange.send() } } }   // #2259: staleLine
+    /// #2259 (QA n1): when land() last swapped a whole list into each tab (now()); staleLine's age.
+    private(set) var landedAt: [XrayTab: Date] = [:]
     @Published var unreachable = false
     var stopTicker: (() -> Void)?
     var stopped = false
@@ -802,6 +804,9 @@ final class XrayPanelModel: ObservableObject {
     /// #2259: `ended`: the follow ended (XrayPoller tick): a partial block left with no whole list shows, cut (land).
     func takeFollow(_ s: XrayFollow.State?, ended: Bool = false) {
         guard let s, !stopped else { return }
+        // #2259 (QA n1): an ended follow's replay is no newer answer: its lists keep their land time (staleLine)
+        let landed = landedAt
+        defer { if ended { landedAt = landed } }
         // #1972: changes only. #2183: a malformed snapshot (no chapters, no refs) says unavailable, as XrayPoller.take does
         // for the same nil (QA n1 of #2182); a fast first paint or a reset before its snapshot is not final (s.complete)
         // #2259: a partial state (s.complete false) never replaces a whole list (land). Prompts keeps dch's fast first
@@ -815,9 +820,11 @@ final class XrayPanelModel: ObservableObject {
         // #1972: the same rows as the open's reads publish nothing: the drawer does not redraw under the reader
         // #2183, #2259: a partial block (the fast first paint's, a command's stand-in, a block cut by a reset) never
         // replaces the rows: Reading… with none, Updating… over them
-        if let t = s.tasks { land(.tasks, final: t.final, ended: ended) { put(\.tasks, Self.tasksTab(t)) } }
-        if let m = s.memory { land(.memory, final: m.final, ended: ended) { put(\.memory, m.count == 0 ? nil : m) } }
-        if let sc = s.schedules { land(.schedules, final: !sc.partial, ended: ended) { put(\.schedules, Self.schedulesTab(sc)) } }   // #2014
+        // #2259 (QA INFO 1): an ended follow's replay never puts its older block over a newer held one-shot answer
+        let held = ended ? awaitFollow : []
+        if let t = s.tasks, !held.contains(.tasks) { land(.tasks, final: t.final, ended: ended) { put(\.tasks, Self.tasksTab(t)) } }
+        if let m = s.memory, !held.contains(.memory) { land(.memory, final: m.final, ended: ended) { put(\.memory, m.count == 0 ? nil : m) } }
+        if let sc = s.schedules, !held.contains(.schedules) { land(.schedules, final: !sc.partial, ended: ended) { put(\.schedules, Self.schedulesTab(sc)) } }   // #2014
         // #2035: the note only for an agent session (the snapshot's corpus), never a shell
         if follow?.schedulesRefused == true, let c = s.corpus?.corpus, c == "claude" || c == "codex" {
             put(\.schedulesNote, "needs dch \(DchCommand.versionString(XrayFollow.schedulesDch))")   // #2014: the host's older dch
@@ -883,6 +890,7 @@ final class XrayPanelModel: ObservableObject {
         if !failed, !final, !ended || whole(t) { return mark(t, false, final: false) }
         rows()
         if failed || final || !has(t) { cut.remove(t) } else { cut.insert(t) }
+        if !failed, final { landedAt[t] = now() }   // QA n1: the kept list's age once its source stops (staleLine)
         // #2184 (the phone's rule, supervisor 2026-12-01): a whole one-shot answer on a tab the running follow carries
         // swaps in but stays "Updating…" until the follow's own block lands, or the follow ends or fails
         let held = ended && final && !failed && followed(t)
@@ -898,6 +906,26 @@ final class XrayPanelModel: ObservableObject {
 
     /// #2259: `t` shows a whole answer: its rows (not cut), or with none its "No …" line.
     func whole(_ t: XrayTab) -> Bool { has(t) ? !cut.contains(t) : heard.contains(t) && !unavailable.contains(t) }
+
+    /// #2259 (QA n1): `t`'s source is read no more while this panel is open: Prompts / Refs refused, Tasks over the cap
+    /// (#1407), Schedules once the follow (its only reader) ended. Questions has its own line (#2215).
+    func stopped(_ t: XrayTab) -> Bool {
+        switch t {
+        case .prompts, .refs: refused.contains(t)
+        case .tasks: tasksRefused
+        case .schedules: follow?.running != true
+        case .memory, .questions, .search: false
+        }
+    }
+
+    /// #2259 (QA n1): over kept rows whose source stopped (stopped(_:)): "Updated <age> ago", the age of the list's
+    /// landing (landedAt, XrayTaskRow.age as questionsUpdated, moving with the ticker's minute), "Updated earlier" with
+    /// none known (rows kept from the last panel). Nothing while the source still polls or with no rows ("unavailable").
+    func staleLine(_ t: XrayTab) -> [String] {
+        guard t == .schedules ? schedules != nil : has(t), stopped(t) else { return [] }
+        let a = landedAt[t].flatMap { XrayTaskRow.age($0, now: now())?.short }
+        return [a.map { "Updated \($0) ago" } ?? "Updated earlier"]
+    }
 
     /// #2259 (R3): a refresh of `t` that failed, timed out or whose follow ended: the list on screen stays, as the last
     /// whole list, and "Updating…" goes. Nothing for a tab with no rows (its Reading… or "No …" stays).
@@ -1289,7 +1317,7 @@ final class XrayPanelModel: ObservableObject {
     /// The faint footer: the warnings, "partial", "N not shown".
     var footer: [String] {
         guard let tasks else { return [] }
-        var out = [tasks.headerWarn, tasks.doneWarn].compactMap { $0 }.filter { !$0.isEmpty }
+        var out = staleLine(.tasks) + [tasks.headerWarn, tasks.doneWarn].compactMap { $0 }.filter { !$0.isEmpty }
         if tasks.partial { out.append("partial") }
         if tasks.droppedCount > 0 { out.append("\(tasks.droppedCount) not shown") }
         if unreachable { out.append("host unreachable") }   // #1368, design 3.5: exit 4/7 kept the rows
@@ -1564,7 +1592,7 @@ final class XrayPanelModel: ObservableObject {
     /// "N more refs not indexed" (dch's dropped_keys), then "host unreachable" and why Search went.
     var refsFooter: [String] {
         let n = refs?.droppedKeys ?? 0
-        return (n > 0 ? ["\(n) more refs not indexed"] : []) + goneFooter
+        return staleLine(.refs) + (n > 0 ? ["\(n) more refs not indexed"] : []) + goneFooter   // #2259 (QA n1)
     }
 }
 
@@ -3452,7 +3480,7 @@ struct XrayPanelView: View {
             }
             .modifier(XrayAnchoredScroll(panel: panel, tab: .prompts, shown: .init(gen: panel.listGen, ids: m.ids)))   // #1972, #1979
             filterBar(panel.promptFooter(.prompts))
-            ForEach(panel.goneFooter, id: \.self) { faint($0) }   // #1389: "host unreachable"
+            ForEach(panel.staleLine(.prompts) + panel.goneFooter, id: \.self) { faint($0) }   // #1389: "host unreachable"; #2259
         }
         .padding(sz(10))
     }

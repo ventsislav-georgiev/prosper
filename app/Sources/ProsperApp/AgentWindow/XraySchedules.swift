@@ -225,6 +225,7 @@ extension XrayPanelView {
                 .scrollTargetLayout()
             }
             if let w = panel.schedules?.warn { faint(w) }
+            ForEach(panel.staleLine(.schedules), id: \.self) { faint($0) }   // #2259 (QA n1): the follow ended
         }
         .padding(sz(10))
     }

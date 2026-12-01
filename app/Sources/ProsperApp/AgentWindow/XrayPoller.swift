@@ -65,12 +65,12 @@ extension XrayPanelModel {
         // #1475 a2 (QA r1436 s2): a follow that ended after its snapshot (a dropped link, a serve restart or eviction):
         // the rows stay and the polls resume (the next open follows again)
         // #2259 (R3): the rows it drew are the last whole list: no "Updating…" over them
-        if let f = follow, let st = f.state, !f.running { detachFollow(); takeFollow(st, ended: true); for t in pending { keepShown(t) }; awaitFollow = [] }
+        if let f = follow, let st = f.state, !f.running { detachFollow(); takeFollow(st, ended: true); for t in pending where t != .search { keepShown(t) }; awaitFollow = [] }   // #2259 (QA n2): a search in flight settles in takeSearch / cancel
         let s = paneState()
         if !s.visible { quiet.reset() }   // #1636: shown again: the base spacing
         if let u = answerLineUntil, now() >= u { (answerLine, answerLineUntil) = (nil, nil) }   // #2024: the 6 s line, on this ticker
         let below = self.below()   // #2145: the bottom pane's Questions or Schedules
-        if s.visible, tab == .tasks || below == .questions || tab == .memory { agesTick() }   // #1972 (QA f2): ages move on a quiet ledger
+        if s.visible, tab == .tasks || below == .questions || tab == .memory || stopped(tab) || below == .schedules && stopped(.schedules) { agesTick() }   // #1972 (QA f2): ages move on a quiet ledger; #2259: staleLine
         if s.visible { prsTick() }   // #2229: the PRs tab's "Status from <age> ago" moves with the minute (one comparison)
         if s.visible, below == .schedules { schedulesTick() }   // #2014: the countdowns, on this ticker (no timer of their own)
         else if schedules != nil { schedulesExpiryTick() }   // #2182: the always-drawn "Schedules N" title drops at an expiry
