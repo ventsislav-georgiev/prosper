@@ -282,4 +282,32 @@ final class XrayTasksRetryTests: XCTestCase {
         XCTAssertEqual(p.tasksFails, 0)
         p.stop()
     }
+
+    /// QA n1: the follow polls no Tasks (no 2/5/15 s ladder) and a repeated warned block counts once, so with nothing
+    /// shown a warned follow block lands at once, past the retries: built-in rows never shown, "Tasks unavailable" plus
+    /// the warn; a repeat changes nothing. Red at base: the tab stays Reading….
+    func testFollowWarnedBuiltInBlockWithNothingShownSaysUnavailableAtOnce() async {
+        let clock = Clock(), run = Poll.PollRun(), p = Poll().panel(remote: true, clock)
+        run.tasks = (3, Data())
+        await Poll().open(p, run)
+        XCTAssertEqual(p.emptyLines(.tasks), [XrayPanelModel.reading])
+        let s = XrayFollow.State(anchors: [:], tasks: XrayTasks.parse(Self.builtIn))
+        p.takeFollow(s)
+        p.takeFollow(s)
+        XCTAssertNil(p.tasks, "the built-in rows are not shown")
+        XCTAssertEqual(p.emptyLines(.tasks), ["Tasks unavailable", Self.exit1])
+        p.stop()
+    }
+
+    /// The same with the command's rows cut short (warn on the done line): shown cut, under Updating…, no count.
+    func testFollowWarnedCutShortBlockWithNothingShownShowsTheCutRowsAtOnce() async {
+        let clock = Clock(), run = Poll.PollRun(), p = Poll().panel(remote: true, clock)
+        run.tasks = (3, Data())
+        await Poll().open(p, run)
+        p.takeFollow(XrayFollow.State(anchors: [:], tasks: XrayTasks.parse(Self.cutShort)))
+        XCTAssertEqual(p.tasks?.tasks.count, 40)
+        XCTAssertTrue(p.updating(.tasks))
+        XCTAssertEqual(p.title(.tasks), "Tasks")
+        p.stop()
+    }
 }
