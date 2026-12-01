@@ -640,6 +640,15 @@ struct AgentWindowDriver: Sendable {
         composer(AgentPrompt.unframe(screen.split(separator: "\n", omittingEmptySubsequences: false))) != nil
     }
 
+    /// #2260: Claude Code's input is in shell (bash) mode: its composer row between two rules starts with "!" not "❯".
+    static func shellComposerShown(_ screen: String) -> Bool {
+        let lines = AgentPrompt.unframe(screen.split(separator: "\n", omittingEmptySubsequences: false))
+        return lines.indices.contains { k in
+            k > 0 && AgentPrompt.isRule(lines[k - 1]) && lines[k].first == "!"
+                && lines[(k + 1)...].contains(where: AgentPrompt.isRule)
+        }
+    }
+
     /// #2260: the command pill's Run ("! <command>", AgentWindowInteraction.runText), on Claude's screen, never dch's state
     /// (a redraw reads as working): the read right before it shows no prompt or dialog and an empty read fails closed
     /// (`refusal`), and Claude's composer is on screen (`composerShown`). dch's --say types only into an empty composer
@@ -649,7 +658,9 @@ struct AgentWindowDriver: Sendable {
     func run(_ text: String) -> AgentWindowOutcome {
         let shown = io.read(key)
         if let why = refusal(shown, lite: AgentWindowText.noScreen) { return .failed(why) }
-        guard Self.composerShown(shown) else { return .failed(AgentWindowText.unconfirmed) }
+        guard Self.composerShown(shown) else {
+            return .failed(Self.shellComposerShown(shown) ? AgentWindowText.shellMode : AgentWindowText.unconfirmed)
+        }
         let busy = status() == "working"
         let head = Self.head(text), before = Self.count(head, in: shown), reply = Self.sayReply(io.say(key, text))
         if reply?.result == "skipped", reply?.reason == "draft" { return .failed(AgentWindowText.runComposerText) }
