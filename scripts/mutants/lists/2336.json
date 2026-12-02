@@ -1,0 +1,13 @@
+{
+ "entry": 2336,
+ "filter": "XrayPRBadgeTests",
+ "mutants": [
+  {
+   "name": "badge-block-not-fixed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        .fixedSize()   // #2336\n",
+   "new": "\n",
+   "expect": "killed"
+  }
+ ]
+}

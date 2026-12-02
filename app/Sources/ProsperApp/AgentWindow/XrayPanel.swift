@@ -2390,6 +2390,8 @@ struct XrayPRBadges: View {
     /// right-aligned in the row); an absent kind leaves its column empty. Each column's width is a hidden template in the
     /// row's own font (its widest symbol, "000" in tabular digits for a count; the state column two symbols), so it
     /// follows the UI scale with no measuring. shortcut: a 4-digit count or all three states widen that row only.
+    /// #2336: the block is fixed at its ideal width: an empty column's template holds a hidden Text ("000"), which the row's
+    /// HStack shrank like the title when the row was short of room, so the columns left of it slid by the title's length.
     var body: some View {
         HStack(spacing: sz(4)) {
             ForEach(Array(XrayPRBadge.columns(badges).enumerated()), id: \.offset) { i, col in
@@ -2402,6 +2404,7 @@ struct XrayPRBadges: View {
                 }
             }
         }
+        .fixedSize()   // #2336
     }
 
     func badge(_ b: XrayPRBadge) -> some View {

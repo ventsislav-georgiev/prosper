@@ -426,6 +426,64 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertTrue(r[2].keys.contains { $0.hasPrefix("Auto-merge is on") }, "\(r[2])")
     }
 
+    /// #2336 (operator: the left columns "follow where the title's truncation ends"). Drawn PR rows with short and long
+    /// titles and full, CI-only, comments-only and no badges: every column (and the #2309 mark) starts at the same x in
+    /// every row, at two drawer widths and two UI scales, and the badge block hugs the row's trailing edge. Read through
+    /// each badge's tooltip; hosted in a never-shown window, with an opener (the XrayPRRow path).
+    func testColumnsLineUpAtEveryWidthAndScale() throws {
+        _ = ThemeStore.shared
+        let saved = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = saved }
+        let long = "fix(cde): pin the std modules the CDE image needs, so a stale cache never breaks the nightly build again"
+        let full: [XrayPRBadge] = [.ci(.pass), .review(.approved), .approvals(1), .threads(2, of: 4), .comments(15), .conflict]
+        let rows: [(title: String, detail: String, badges: [XrayPRBadge])] = [
+            ("r#1", "short", full),
+            ("astrada-integration-api#1230", long, [.ci(.pending), .review(.required), .approvals(3), .threads(1), .comments(4), .draft]),
+            ("web-shop#23231", long, [.ci(.pass)]),
+            ("r#4", "short", [.comments(2)]),
+            ("hawkapps#1740", long, [.ci(.pending), .review(.approved), .comments(1), .conflict]),
+            ("web-shop#24148", long, []),
+            ("r#7", "short", [.review(.required), .threads(3), .draft]),
+        ]
+        let p = XrayPanelModel(target: XrayTarget(name: "api", dir: "/tmp/dch-test"), tab: .tasks)
+        p.openURL = { _ in }
+        let lines = rows.enumerated().map { i, r in
+            XrayBottomLine(id: "\(i) \(r.title)", title: r.title, detail: r.detail,
+                           url: URL(string: "https://github.com/example/r/pull/\(i + 1)"), badges: r.badges)
+        }
+        for scale in [1.0, 1.3] as [CGFloat] {
+            ThemeRuntime.scale = scale
+            for width in [460, 720] as [CGFloat] {
+                let (win, host) = AXTreeSupport.hosted(XrayBottomList(symbol: "arrow.triangle.pull", lines: lines, empty: "", unknown: "")
+                    .environment(\.xrayBottomOpen, XrayBottomOpener(panel: p)), CGSize(width: width, height: sz(XrayText.rowHeight) * 8 + sz(40)))
+                defer { win.contentView = nil; win.close() }
+                XCTAssertFalse(win.isVisible, "never shown")
+                host.layoutSubtreeIfNeeded()
+                let at = "scale \(scale) width \(width)"
+                var cols: [String: [CGFloat]] = [:]
+                var marks: [CGFloat] = []
+                for (i, r) in rows.enumerated() {
+                    let s = try spans(host, y: sz(XrayText.pad) + sz(XrayText.rowHeight) * (CGFloat(i) + 0.5))
+                    for b in r.badges {
+                        let v = try XCTUnwrap(s[XrayPRBadges.help(b, stale: nil)], "\(at) row \(i) \(b): \(s)")
+                        // the hover area is the drawn glyph, so a symbol-only kind (its symbols differ in width) is
+                        // compared per symbol; each one is in a short- and a long-title row
+                        cols[b.count == nil ? "\(b.slot) \(b.symbol)" : "\(b.slot)", default: []].append(v.lowerBound)
+                    }
+                    let mark = s.filter { $0.key.hasPrefix("Auto-merge") || $0.key.hasPrefix("Install") }.values.map(\.lowerBound).min()
+                    marks.append(try XCTUnwrap(mark, "\(at) row \(i): \(s)"))
+                }
+                XCTAssertEqual(Set(cols.keys.map { $0.split(separator: " ")[0] }), ["ci", "review", "approvals", "threads", "comments", "state"], at)
+                for (slot, xs) in cols {
+                    XCTAssertGreaterThanOrEqual(xs.count, 2, "\(at): \(slot)")
+                    XCTAssertLessThanOrEqual(xs.max()! - xs.min()!, 1, "\(at): \(slot) column x per row \(xs)")
+                }
+                XCTAssertLessThanOrEqual(marks.max()! - marks.min()!, 1, "\(at): mark x per row \(marks)")
+                XCTAssertGreaterThan(marks[0], width - sz(40), "\(at): the block hugs the trailing edge \(marks)")
+            }
+        }
+    }
+
     /// The drawn row at 1-point steps: each badge's tooltip (its help) as first and last x.
     private func extents(_ badges: [XrayPRBadge]) throws -> [String: ClosedRange<CGFloat>] {
         let line = XrayBottomLine(id: "0 r#1", title: "r#1", badges: badges)
@@ -434,16 +492,7 @@ final class XrayPRBadgeTests: XCTestCase {
         defer { win.contentView = nil; win.close() }
         XCTAssertFalse(win.isVisible, "never shown")
         host.layoutSubtreeIfNeeded()
-        let y = sz(XrayText.pad) + sz(XrayText.rowHeight) / 2
-        let sel = Selector(("dynamicToolTipStringAtPoint:trackingRect:"))
-        let m = try XCTUnwrap(host.perform(Selector(("_dynamicToolTipManager")))?.takeUnretainedValue() as? NSObject, "tooltip manager")
-        let f = unsafeBitCast(try XCTUnwrap(class_getMethodImplementation(object_getClass(m), sel)), to: TipAt.self)
-        var out: [String: ClosedRange<CGFloat>] = [:]
-        for x in stride(from: CGFloat(1), to: host.bounds.width, by: 1) {
-            var r = CGRect.zero
-            if let s = f(m, sel, CGPoint(x: x, y: y), &r) as String? { out[s] = (out[s]?.lowerBound ?? x)...x }
-        }
-        return out
+        return try spans(host, y: sz(XrayText.pad) + sz(XrayText.rowHeight) / 2)
     }
 
     /// #2288: a symbol sits centred in the width of its column's widest one (the hidden samples in each badge): the three
@@ -501,14 +550,17 @@ final class XrayPRBadgeTests: XCTestCase {
     }
 
     /// Each tooltip's first x along the row at `y` (2-point steps).
-    func firstX(_ host: NSView, y: CGFloat) throws -> [String: CGFloat] {
+    func firstX(_ host: NSView, y: CGFloat) throws -> [String: CGFloat] { try spans(host, y: y).mapValues(\.lowerBound) }
+
+    /// #2336: each tooltip's first and last x along the row at `y` (1-point steps).
+    func spans(_ host: NSView, y: CGFloat) throws -> [String: ClosedRange<CGFloat>] {
         let sel = Selector(("dynamicToolTipStringAtPoint:trackingRect:"))
         let m = try XCTUnwrap(host.perform(Selector(("_dynamicToolTipManager")))?.takeUnretainedValue() as? NSObject, "tooltip manager")
         let f = unsafeBitCast(try XCTUnwrap(class_getMethodImplementation(object_getClass(m), sel)), to: TipAt.self)
-        var out: [String: CGFloat] = [:]
+        var out: [String: ClosedRange<CGFloat>] = [:]
         for x in stride(from: CGFloat(1), to: host.bounds.width, by: 1) {
             var r = CGRect.zero
-            if let s = f(m, sel, CGPoint(x: x, y: y), &r) as String?, out[s] == nil { out[s] = x }
+            if let s = f(m, sel, CGPoint(x: x, y: y), &r) as String? { out[s] = (out[s]?.lowerBound ?? x)...x }
         }
         return out
     }
