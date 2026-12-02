@@ -74,6 +74,9 @@ struct AgentStatsView: View {
                     } else {
                         AgentStatsTableView(stats: stats, rows: stats.rows)
                     }
+                    // #2304: the capacity block at the group comparison and a group; the tier charts at the overview
+                    if AgentStatsTable.showsCapacity(level) { AgentStatsResets(resets: AgentStatsTable.resets(d)).id("resets") }
+                    if AgentStatsTable.showsTiers(level) { AgentStatsWorkers(totals: d.totals).id("workers") }
                 }
                 .scrollTargetLayout()
                 .padding(sz(18))
@@ -98,19 +101,7 @@ struct AgentStatsView: View {
                     }
                 }
             }.id("accounts")
-            AgentStatsSection(title: "Workers by tier") {
-                if s.totals.workers.isEmpty { AgentStatsNote("No workers in this window") }
-                ForEach(s.totals.workers, id: \.tier) { w in
-                    HStack {
-                        Text(verbatim: w.tier).lineLimit(1)
-                        Spacer()
-                        Text("\(w.count) run\(w.count == 1 ? "" : "s")").monospacedDigit()
-                        Text(w.usd.map(AgentStatsTable.usd) ?? "\u{2014}").monospacedDigit().frame(width: sz(80), alignment: .trailing)
-                        Text("\(w.reviews.pass) pass \u{00B7} \(w.reviews.fail) fail").monospacedDigit().foregroundStyle(Neon.textSecondary)
-                            .frame(width: sz(120), alignment: .trailing)
-                    }
-                }
-            }.id("workers")
+            AgentStatsWorkers(totals: s.totals).id("workers")
             AgentStatsSection(title: "Waste") {
                 let w = s.totals.waste
                 AgentStatsLine("Compactions", "\(w.compactions.count)"
@@ -169,7 +160,7 @@ struct AgentStatsTableView: View {
     @ObservedObject var stats: AgentStatsModel
     let rows: [AgentStatsRow]
 
-    static let numberColumns: [AgentStatsColumn] = [.points, .spend, .closed, .prs, .perClosed]
+    static let numberColumns: [AgentStatsColumn] = [.points, .spend, .closed, .prs, .perClosed, .capacityShare]
 
     var body: some View {
         let parent = rows.filter { !$0.dimmed }.compactMap(\.points).reduce(0, +)
@@ -211,6 +202,7 @@ struct AgentStatsTableView: View {
             cell(r.closed.map(String.init))
             cell(r.prs.map(String.init))
             cell(r.perClosed.map(AgentStatsTable.points))
+            cell(r.capacityShare.map(AgentStatsTable.percent))
         }
         .font(Neon.font(12.5)).foregroundStyle(Neon.textPrimary)
         .opacity(r.dimmed ? 0.55 : 1)
@@ -225,6 +217,64 @@ struct AgentStatsTableView: View {
 
     func cell(_ s: String?) -> some View {
         Text(verbatim: s ?? "\u{2014}").monospacedDigit().frame(width: sz(80), alignment: .trailing)
+    }
+}
+
+/// #2304: workers by tier: spend by model/effort and review pass/fail per reviewed tier as two bar charts, then each
+/// tier's runs, spend and verdicts as read.
+struct AgentStatsWorkers: View {
+    let totals: AgentStatsDoc.Totals
+
+    var body: some View {
+        AgentStatsSection(title: "Workers by tier") {
+            if totals.workers.isEmpty {
+                AgentStatsNote("No workers in this window")
+            } else {
+                HStack(alignment: .top, spacing: sz(18)) {
+                    chart("Spend", AgentStatsTable.tierSpend(totals), empty: "No worker spend")
+                    chart("Reviews", AgentStatsTable.tierReviews(totals), empty: "No reviews")
+                }
+            }
+            ForEach(totals.workers, id: \.tier) { w in
+                HStack {
+                    Text(verbatim: w.tier).lineLimit(1)
+                    Spacer()
+                    Text("\(w.count) run\(w.count == 1 ? "" : "s")").monospacedDigit()
+                    Text(w.usd.map(AgentStatsTable.usd) ?? "\u{2014}").monospacedDigit().frame(width: sz(80), alignment: .trailing)
+                    Text("\(w.reviews.pass) pass \u{00B7} \(w.reviews.fail) fail").monospacedDigit().foregroundStyle(Neon.textSecondary)
+                        .frame(width: sz(120), alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder func chart(_ title: String, _ bars: [AgentStatsTable.TierBar], empty: String) -> some View {
+        VStack(alignment: .leading, spacing: sz(4)) {
+            Text(title).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+            if bars.isEmpty {
+                AgentStatsNote(empty).frame(height: sz(140))
+            } else {
+                Chart(Array(bars.enumerated()), id: \.offset) { _, b in
+                    BarMark(x: .value("Tier", b.tier), y: .value(title, b.value))
+                        .foregroundStyle(by: .value("Series", b.series))
+                }
+                .chartLegend(title == "Reviews" ? .visible : .hidden)
+                .frame(height: sz(140))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// #2304: each account's next weekly reset, beside the capacity the week-used number is measured against.
+struct AgentStatsResets: View {
+    let resets: [(label: String, at: String)]
+
+    var body: some View {
+        AgentStatsSection(title: "Weekly resets") {
+            if resets.isEmpty { AgentStatsNote("No account readings in this window") }
+            ForEach(Array(resets.enumerated()), id: \.offset) { _, r in AgentStatsLine(r.label, r.at) }
+        }
     }
 }
 

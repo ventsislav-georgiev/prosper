@@ -17,7 +17,10 @@ final class AgentStatsTests: XCTestCase {
                 "by_hour": [{"hour": "2026-12-02 09:00", "points": 12.5}], "by_account": {"acct-a": 40.0, "unlabeled-1": 2.5}},
                 "spend_usd": {"main": 100.0, "workers": 23.5},
                 "output": {"entries_closed": 5, "prs_merged": 4, "points_per_closed_entry": 8.5},
-                "workers": [{"tier": "opus/medium", "count": 3, "usd": 20.0, "reviews": {"pass": 2, "fail": 1}}],
+                "workers": [{"tier": "?", "count": 0, "usd": 0.0, "reviews": {"pass": 1, "fail": 0}},
+                            {"tier": "haiku", "count": 1, "usd": null, "reviews": {"pass": 0, "fail": 0}},
+                            {"tier": "opus/medium", "count": 3, "usd": 20.0, "reviews": {"pass": 2, "fail": 1}},
+                            {"tier": "sonnet/low", "count": 2, "usd": 3.5, "reviews": {"pass": 0, "fail": 2}}],
                 "waste": {"compactions": {"count": 2, "median_s": 30.0, "p90_s": 50.0}, "cache_expiry_rewrites_usd": 1.25,
                           "workers_over_200k": 1, "ack_messages": 7}},
      "groups": [
@@ -106,9 +109,65 @@ final class AgentStatsTests: XCTestCase {
         let d = try doc()
         XCTAssertEqual(AgentStatsTable.kpis(d, .overview).map(\.title),
                        ["Week used", "Points", "Spend", "Entries closed", "PRs merged", "Points per entry"])
-        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Beta"))).map(\.title), ["Points", "Spend"], "null outputs: left out")
+        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Beta"))).map(\.title), ["Week used", "Points", "Spend"],
+                       "null outputs: left out; #2304: a group shows the week used beside its points")
+        XCTAssertEqual(AgentStatsTable.kpis(d, .session(nil, "api")).first?.title, "Points", "a session: no capacity block")
         XCTAssertEqual(AgentStatsTable.kpis(d, .group(.ungrouped)), [], "no totals for Ungrouped: nothing invented")
         XCTAssertEqual(AgentStatsTable.kpis(d, .overview).first?.value, "120")
+    }
+
+    // MARK: phase 2 (#2304)
+
+    func testDecodesWorkersByTier() throws {
+        let w = try doc().totals.workers
+        XCTAssertEqual(w.map(\.tier), ["?", "haiku", "opus/medium", "sonnet/low"], "stats.py's tiers() order")
+        XCTAssertEqual(w.map(\.count), [0, 1, 3, 2])
+        XCTAssertEqual(w.map(\.usd), [0, nil, 20, 3.5], "a non-finite usd rounds to null")
+        XCTAssertEqual(w[3].reviews, .init(pass: 0, fail: 2))
+        XCTAssertEqual(w[0].reviews, .init(pass: 1, fail: 0), "a review of a tier with no run in the window")
+    }
+
+    func testWhatEachLevelShows() {
+        let levels: [AgentStatsLevel] = [.overview, .group(.named("Alpha")), .group(.ungrouped), .session(.named("Alpha"), "api")]
+        XCTAssertEqual(levels.map(AgentStatsTable.showsCapacity), [true, true, true, false],
+                       "the group comparison and a group: capacity share and resets")
+        XCTAssertEqual(levels.map(AgentStatsTable.showsTiers), [true, false, false, true], "the overview and a session: tier charts")
+        XCTAssertTrue(AgentStatsTableView.numberColumns.contains(.capacityShare))
+    }
+
+    func testTierChartSeries() throws {
+        let d = try doc()
+        XCTAssertEqual(AgentStatsTable.tierSpend(d.totals), [.init(tier: "opus/medium", series: "Spend", value: 20),
+                                                             .init(tier: "sonnet/low", series: "Spend", value: 3.5)],
+                       "no spend (reviews only) or null spend: no bar")
+        XCTAssertEqual(AgentStatsTable.tierReviews(d.totals), [.init(tier: "?", series: "Pass", value: 1),
+                                                               .init(tier: "opus/medium", series: "Pass", value: 2),
+                                                               .init(tier: "opus/medium", series: "Fail", value: 1),
+                                                               .init(tier: "sonnet/low", series: "Fail", value: 2)])
+        let api = try XCTUnwrap(d.sessions["api"]).totals
+        XCTAssertEqual(AgentStatsTable.tierSpend(api).map(\.value), [20], "a session's own tiers")
+        XCTAssertEqual(AgentStatsTable.tierReviews(try XCTUnwrap(d.sessions["web"]).totals), [], "no workers: no bars")
+    }
+
+    func testCapacityShareAndResetsAsRead() throws {
+        let d = try doc()   // 2 account-weeks: 200 points of capacity
+        let over = AgentStatsTable.children(d, .overview)
+        XCTAssertEqual(over.map(\.capacityShare), [0.15, 0.01, nil, 0.0075], "Alpha 30, Beta 2, Ungrouped none, Unattributed 1.5")
+        XCTAssertEqual(AgentStatsTable.children(d, .group(.named("Alpha"))).map(\.capacityShare), [0.1, 0.05])
+        XCTAssertEqual(AgentStatsTable.children(d, .group(.ungrouped)).map(\.capacityShare), [0.045])
+        let none = AgentStatsDoc.Capacity(accountWeeks: 0, weekPointsUsed: nil, resets: [])
+        XCTAssertNil(AgentStatsTable.share(5, none), "no capacity: no share")
+        XCTAssertNil(AgentStatsTable.share(nil, d.capacity))
+        let r = AgentStatsTable.resets(d, timeZone: TimeZone(identifier: "UTC")!)
+        XCTAssertEqual(r.map(\.label), ["acct-a", "unlabeled-1"])
+        XCTAssertEqual(r.map(\.at), ["Sat 5 Dec, 08:00", "no reading"])
+        let g = AgentStatsTable.kpis(d, .group(.named("Alpha")))
+        XCTAssertEqual(g.first, .init(title: "Week used", value: "120", detail: "of 200 (2 account-weeks)"))
+        XCTAssertEqual(g[1].detail, "15% of a week's capacity")
+        var s = AgentStatsSort()
+        s.click(.capacityShare)
+        XCTAssertEqual(s.apply(over).map(\.name), ["Alpha", "Beta", "Ungrouped", "Unattributed"], "blanks and dimmed last")
+        XCTAssertEqual(AgentStatsTable.percent(0.0075), "1%")
     }
 
     // MARK: navigation

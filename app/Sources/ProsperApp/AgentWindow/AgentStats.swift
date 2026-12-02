@@ -274,6 +274,8 @@ struct AgentStatsRow: Identifiable, Equatable {
     var closed: Int?
     var prs: Int?
     var perClosed: Double?
+    /// #2304: the row's points as a share of a week's capacity (account_weeks x 100); nil: no points or no capacity.
+    var capacityShare: Double?
     /// Ungrouped and Unattributed: dimmed, always last.
     var dimmed = false
     var note: String?
@@ -281,11 +283,11 @@ struct AgentStatsRow: Identifiable, Equatable {
 }
 
 enum AgentStatsColumn: String, CaseIterable, Hashable {
-    case name, points, spend, closed, prs, perClosed
+    case name, points, spend, closed, prs, perClosed, capacityShare
     var title: String {
         switch self {
         case .name: "Name"; case .points: "Points"; case .spend: "Spend"
-        case .closed: "Closed"; case .prs: "PRs merged"; case .perClosed: "Pts / entry"
+        case .closed: "Closed"; case .prs: "PRs merged"; case .perClosed: "Pts / entry"; case .capacityShare: "Of capacity"
         }
     }
 }
@@ -310,6 +312,7 @@ struct AgentStatsSort: Equatable {
             case .closed: r.closed.map(Double.init)
             case .prs: r.prs.map(Double.init)
             case .perClosed: r.perClosed
+            case .capacityShare: r.capacityShare
             }
         }
         let sorted = rows.filter { !$0.dimmed }.sorted { a, b in
@@ -333,9 +336,17 @@ enum AgentStatsTable {
     static let ungroupedTitle = "Ungrouped"
     static let unattributedTitle = "Unattributed"
 
-    static func row(_ id: String, _ name: String, _ t: AgentStatsDoc.Totals, target: AgentStatsLevel?) -> AgentStatsRow {
+    static func row(_ id: String, _ name: String, _ t: AgentStatsDoc.Totals, capacity: AgentStatsDoc.Capacity,
+                    target: AgentStatsLevel?) -> AgentStatsRow {
         AgentStatsRow(id: id, name: name, points: t.points.total, spend: t.spendUsd.total, closed: t.output.entriesClosed,
-                      prs: t.output.prsMerged, perClosed: t.output.pointsPerClosedEntry, target: target)
+                      prs: t.output.prsMerged, perClosed: t.output.pointsPerClosedEntry,
+                      capacityShare: share(t.points.total, capacity), target: target)
+    }
+
+    /// #2304: points as a share of a week's capacity (each counted account-week is 100 points); nil without either.
+    static func share(_ points: Double?, _ c: AgentStatsDoc.Capacity) -> Double? {
+        guard let points, c.accountWeeks > 0 else { return nil }
+        return points / (Double(c.accountWeeks) * 100)
     }
 
     /// The level's totals (its KPI strip); nil: the document has none for it (Ungrouped, an unknown group or session).
@@ -353,21 +364,22 @@ enum AgentStatsTable {
     static func children(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [AgentStatsRow] {
         func sessions(_ names: [String], _ g: AgentStatsGroupRef) -> [AgentStatsRow] {
             names.map { n in
-                d.sessions[n].map { row("s:" + n, n, $0.totals, target: .session(g, n)) }
+                d.sessions[n].map { row("s:" + n, n, $0.totals, capacity: d.capacity, target: .session(g, n)) }
                     ?? AgentStatsRow(id: "s:" + n, name: n, note: "no activity", target: .session(g, n))
             }
         }
         switch l {
         case .overview:
             var out = d.groups.enumerated().map { i, g in
-                row("g:\(i)", g.name ?? "Sessions", g.totals, target: g.name.map { .group(.named($0)) })
+                row("g:\(i)", g.name ?? "Sessions", g.totals, capacity: d.capacity, target: g.name.map { .group(.named($0)) })
             }
             if !d.ungrouped.isEmpty {
                 out.append(AgentStatsRow(id: "ungrouped", name: ungroupedTitle, dimmed: true,
                                          note: d.ungrouped.count == 1 ? "1 session" : "\(d.ungrouped.count) sessions",
                                          target: .group(.ungrouped)))
             }
-            out.append(AgentStatsRow(id: "unattributed", name: unattributedTitle, points: d.unattributed.points, dimmed: true))
+            out.append(AgentStatsRow(id: "unattributed", name: unattributedTitle, points: d.unattributed.points,
+                                     capacityShare: share(d.unattributed.points, d.capacity), dimmed: true))
             return out
         case .group(.named(let n)): return sessions(d.groups.first { $0.name == n }?.members ?? [], .named(n))
         case .group(.ungrouped): return sessions(d.ungrouped, .ungrouped)
@@ -379,6 +391,49 @@ enum AgentStatsTable {
     static func accounts(_ t: AgentStatsDoc.Totals) -> [AgentStatsRow] {
         t.points.byAccount.map { AgentStatsRow(id: "a:" + $0.key, name: $0.key, points: $0.value) }
             .sorted { ($0.points ?? -1, $1.name) > ($1.points ?? -1, $0.name) }
+    }
+
+    /// #2304: the levels that show the capacity block (week used, resets, each row's share): the group comparison
+    /// (overview) and a group; the levels that show the per-tier worker charts: the overview and a session.
+    static func showsCapacity(_ l: AgentStatsLevel) -> Bool {
+        if case .session = l { return false }
+        return true
+    }
+    static func showsTiers(_ l: AgentStatsLevel) -> Bool {
+        if case .group = l { return false }
+        return true
+    }
+
+    /// One bar of a tier chart: the tier (x), its series (the colour) and the value as the document carries it.
+    struct TierBar: Equatable { let tier: String; let series: String; let value: Double }
+
+    /// Spend by tier (stats.py's `tier`, model/effort): a tier with no list-price spend (only reviews) is left out.
+    static func tierSpend(_ t: AgentStatsDoc.Totals) -> [TierBar] {
+        t.workers.compactMap { w in w.usd.flatMap { $0 > 0 ? TierBar(tier: w.tier, series: "Spend", value: $0) : nil } }
+    }
+
+    /// Reviews by the reviewed tier: Pass and Fail stacked, zero counts left out.
+    static func tierReviews(_ t: AgentStatsDoc.Totals) -> [TierBar] {
+        t.workers.flatMap { w in
+            [("Pass", w.reviews.pass), ("Fail", w.reviews.fail)].compactMap { s, n in
+                n > 0 ? TierBar(tier: w.tier, series: s, value: Double(n)) : nil
+            }
+        }
+    }
+
+    /// Each account's next weekly reset as read (label, when); "no reading" when stats.py has none for it.
+    static func resets(_ d: AgentStatsDoc, timeZone: TimeZone = .current) -> [(label: String, at: String)] {
+        d.capacity.resets.map { ($0.label, $0.at.flatMap { resetText($0, timeZone: timeZone) } ?? "no reading") }
+    }
+
+    /// stats.py's ISO time (`iso`) shown as "Sat 5 Dec, 10:00" in the given zone; nil: not a time it writes.
+    static func resetText(_ iso: String, timeZone: TimeZone = .current) -> String? {
+        guard let t = ISO8601DateFormatter().date(from: iso) else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "EEE d MMM, HH:mm"
+        return f.string(from: t)
     }
 
     /// The chart's bars: (time, part, points) over the window, by hour for Today, else by day, one part per child
@@ -399,13 +454,13 @@ enum AgentStatsTable {
 
     struct KPI: Equatable { let title: String; let value: String; let detail: String? }
 
-    /// The strip: week points used of capacity (overview), points in the window (with its share of capacity), spend,
-    /// entries closed, PRs merged, points per closed entry. A number the document lacks is left out.
+    /// The strip: week points used of capacity (overview and group, #2304), points in the window (with its share of
+    /// capacity), spend, entries closed, PRs merged, points per closed entry. A number the document lacks is left out.
     static func kpis(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [KPI] {
         guard let t = totals(d, l) else { return [] }
         let cap = Double(d.capacity.accountWeeks) * 100
         var out: [KPI] = []
-        if l == .overview, cap > 0, let used = d.capacity.weekPointsUsed {
+        if showsCapacity(l), cap > 0, let used = d.capacity.weekPointsUsed {
             out.append(KPI(title: "Week used", value: points(used),
                            detail: "of \(points(cap)) (\(d.capacity.accountWeeks) account-weeks)"))
         }
