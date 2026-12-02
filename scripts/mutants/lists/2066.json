@@ -7,48 +7,42 @@
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "            return min(max(n.doubleValue, 0), 1)\n",
    "new": "            return n.doubleValue\n",
-   "expect": "killed",
-   "filter": "XrayBottomPaneTests/testFractionDefaultsAndStoredValuesReadClampedNeverTrap"
+   "expect": "killed"
   },
   {
    "name": "bottom-no-collapse",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "fraction = h < Self.strip + Self.snap ? 0 : min(1, h / total)",
    "new": "fraction = min(1, max(0, h / total))",
-   "expect": "killed",
-   "filter": "XrayBottomPaneTests/testDraggingDownToTheStripFoldsAndShowUnfolds"
+   "expect": "killed"
   },
   {
    "name": "bottom-tab-not-stored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "didSet { if tab != oldValue { Preferences.xrayBottomTab = tab } }",
    "new": "didSet { }",
-   "expect": "killed",
-   "filter": "XrayBottomPaneTests/testSelectedTabIsRememberedPerMac"
+   "expect": "killed"
   },
   {
    "name": "count-click-no-tab",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "        XrayBottomPane.shared.show(tab)\n",
    "new": "",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayCountGroupClickOpensTheDrawerAtItsTab"
+   "expect": "killed"
   },
   {
    "name": "bottom-floor-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "max(0, min(total - floor, max(strip, total * fraction)))",
    "new": "max(0, max(strip, total * fraction))",
-   "expect": "killed",
-   "filter": "XrayBottomPaneTests/testContentAboveKeepsItsFloorAtSmallDrawerHeights"
+   "expect": "killed"
   },
   {
    "name": "handle-outside-clip",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": ".overlay(alignment: .top) { handle }",
    "new": ".overlay(alignment: .top) { handle.offset(y: -sz(2)) }",
-   "expect": "killed",
-   "filter": "XrayBottomPaneTests/testDividerHandleLiesInsideThePaneClip"
+   "expect": "killed"
   }
  ]
 }

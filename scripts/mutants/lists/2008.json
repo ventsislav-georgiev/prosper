@@ -49,7 +49,6 @@
    "file": "app/Sources/ProsperApp/AgentPool/CodexLogin.swift",
    "old": "        unlink(folder.appendingPathComponent(\"auth.json\").path) == 0",
    "new": "        (try? FileManager.default.removeItem(at: folder.appendingPathComponent(\"auth.json\"))) != nil",
-   "filter": "CodexLoginTests/testDeleteAuthNeverRemovesAFolderNamedAuthJSON",
    "expect": "killed"
   }
  ]

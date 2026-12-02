@@ -7,104 +7,91 @@
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "        if Set(list.map(\\.id)).count != list.count ||",
    "new": "        if list.contains(where: { $0.pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { return \"blank\" }\n        if Set(list.map(\\.id)).count != list.count ||",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testABlankPatternIsAcceptedAsAManualOnlyGroup"
+   "expect": "killed"
   },
   {
    "name": "reply-unfiltered",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "groups.filter { !$0.isOff }.map { [\"id\"",
    "new": "groups.map { [\"id\"",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testABlankSidekicksIsKeptStoredAndNeverSent"
+   "expect": "killed"
   },
   {
    "name": "list-unfiltered",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
    "old": "Preferences.agentIslandSessionGroups.filter { !$0.isOff }.map {",
    "new": "Preferences.agentIslandSessionGroups.map {",
-   "expect": "killed",
-   "filter": "ControlSessionGroupsTests/testListSkipsABlankSidekicksButKeepsAManualGroup"
+   "expect": "killed"
   },
   {
    "name": "legacy-read-group0",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "get { let l = agentIslandSessionGroups; return legacyIndex(l).map { l[$0].pattern } ?? \"\" }",
    "new": "get { agentIslandSessionGroups.first?.pattern ?? \"\" }",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testLegacySidekickPatternIsTheFirstNonManualGroup"
+   "expect": "killed"
   },
   {
    "name": "legacy-write-group0",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "if let i = legacyIndex(list) { list[i].pattern = newValue }",
    "new": "if !list.isEmpty { list[0].pattern = newValue }",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testLegacySidekickPatternIsTheFirstNonManualGroup"
+   "expect": "killed"
   },
   {
    "name": "editor-save-group0",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "editSidekickPattern(legacyIndex(list).map { list[$0].pattern } ?? \"\", now: now)",
    "new": "editSidekickPattern(list.first?.pattern ?? \"\", now: now)",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testLegacySidekickPatternIsTheFirstNonManualGroup"
+   "expect": "killed"
   },
   {
    "name": "legacy-clear-refusal-removed",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "? legacyClearRefused : nil",
    "new": "? nil : nil",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testALegacyClearThatWouldMoveToAnotherGroupIsRefused"
+   "expect": "killed"
   },
   {
    "name": "legacy-handler-refusal-removed",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "if m.adopt, let why = Preferences.legacyRefusal(phone.pattern) { return reply(DchControlOps.error(why)) }",
    "new": "",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testALegacyClearThatWouldMoveToAnotherGroupIsRefused"
+   "expect": "killed"
   },
   {
    "name": "legacy-setter-guard-removed",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "            guard legacyRefusal(newValue) == nil else { return }\n",
    "new": "",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testALegacyClearThatWouldMoveToAnotherGroupIsRefused"
+   "expect": "killed"
   },
   {
    "name": "legacy-clear-sidekicks-refused",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "blank && list[i].id != SessionGroup.sidekicksID && ",
    "new": "blank && ",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testALegacyClearOfSidekicksOrOfTheOnlyPatternedGroupIsAllowed"
+   "expect": "killed"
   },
   {
    "name": "legacy-clear-only-group-refused",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "list[(i + 1)...].contains { !$0.isManual } ? legacyClearRefused",
    "new": "true ? legacyClearRefused",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testALegacyClearOfSidekicksOrOfTheOnlyPatternedGroupIsAllowed"
+   "expect": "killed"
   },
   {
    "name": "legacy-name-taken-removed",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "? legacySidekicksNameTaken : nil",
    "new": "? nil : nil",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testALegacyWriteIsRefusedWhenAManualGroupHoldsTheNameSidekicks"
+   "expect": "killed"
   },
   {
    "name": "ctl-set-matches-isoff",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
    "old": "old.first { !$0.isOff && SessionGroup",
    "new": "old.first { SessionGroup",
-   "expect": "killed",
-   "filter": "ControlSessionGroupsTests/testSetABlankSidekicksRowIsANewManualGroupNotTheHiddenOne"
+   "expect": "killed"
   }
  ]
 }

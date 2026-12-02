@@ -42,7 +42,6 @@
    "file": "app/Sources/ProsperApp/Control/ControlAgentPool.swift",
    "old": "static let poolAliasPrefixes = [\"pool\", \"ccpool\"]",
    "new": "static let poolAliasPrefixes = [\"pool\"]",
-   "filter": "ControlAgentPoolTests|ControlAgentPoolHoldTests",
    "expect": "killed"
   },
   {

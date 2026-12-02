@@ -35,16 +35,14 @@
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "if !text.hasPrefix(\"Resumed\") { failed?() }",
    "new": "_ = failed",
-   "expect": "killed",
-   "filter": "AgentIslandControlsTests/testResumeFailedHookRunsOnlyOnAFailure"
+   "expect": "killed"
   },
   {
    "name": "island-failed-always",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "if !text.hasPrefix(\"Resumed\") { failed?() }",
    "new": "failed?()",
-   "expect": "killed",
-   "filter": "AgentIslandControlsTests/testResumeFailedHookRunsOnlyOnAFailure"
+   "expect": "killed"
   }
  ]
 }

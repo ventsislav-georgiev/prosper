@@ -7,64 +7,56 @@
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
    "old": "            reg.changes.record(command: \"sessions.say\", change: c, sender: reg.sender)\n",
    "new": "",
-   "expect": "killed",
-   "filter": "ControlSessionsTalkTests/testSayThroughTheRegistryRecordsTheChange"
+   "expect": "killed"
   },
   {
    "name": "resume_no_record",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
    "old": "        changes.record(command: \"sessions.resume\", change: c, sender: sender)\n",
    "new": "",
-   "expect": "killed",
-   "filter": "ControlSessionsHistoryTests"
+   "expect": "killed"
   },
   {
    "name": "resume_never_waits",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
    "old": "guard ControlSessions.string(args, \"message\") != nil else { return c.result }",
    "new": "guard false else { return c.result }",
-   "expect": "killed",
-   "filter": "ControlSessionsHistoryTests"
+   "expect": "killed"
   },
   {
    "name": "resume_always_waits",
    "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
    "old": "guard ControlSessions.string(args, \"message\") != nil else { return c.result }",
    "new": "guard true else { return c.result }",
-   "expect": "killed",
-   "filter": "ControlSessionsHistoryTests/testResumeWithoutAMessageRepliesAtOnce"
+   "expect": "killed"
   },
   {
    "name": "resume_failure_dropped",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
    "old": "said?(why.map {",
    "new": "said?(Optional<String>.none.map {",
-   "expect": "killed",
-   "filter": "ControlSessionsHistoryTests"
+   "expect": "killed"
   },
   {
    "name": "controller_then_nil",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "            then?(why)\n",
    "new": "            then?(nil)\n",
-   "expect": "killed",
-   "filter": "AgentIslandSayFirstTests|AgentWindowUnsentFirstTests"
+   "expect": "killed"
   },
   {
    "name": "model_then_nil",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "            then?(why)\n",
    "new": "            then?(nil)\n",
-   "expect": "killed",
-   "filter": "AgentWindowUnsentFirstTests"
+   "expect": "killed"
   },
   {
    "name": "resume_not_runasync",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
    "old": "runAsync: { reg, a in try await ControlSessionsTalk.resume(a, changes: reg.changes, sender: reg.sender) }))",
    "new": "runAsync: nil))",
-   "expect": "killed",
-   "filter": "ControlSessionsHistoryTests"
+   "expect": "killed"
   }
  ]
 }

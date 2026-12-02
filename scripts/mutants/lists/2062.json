@@ -7,160 +7,140 @@
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "let i: Int? = if let g = s.group {",
    "new": "let i: Int? = if let g = Optional<String>.none {",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testSplitPlacesByDchsGroupAndKeepsPatternGroupingForOlderRows"
+   "expect": "killed"
   },
   {
    "name": "auto-dropped",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
    "old": "named(\"--group-set\", [name], [group ?? \"--auto\", \"--json\"])",
    "new": "named(\"--group-set\", [name], [group ?? \"\", \"--json\"])",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testChoosingAGroupSendsGroupSetAndAFailedReplyReachesTheRowOnce"
+   "expect": "killed"
   },
   {
    "name": "failure-swallowed",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
    "old": "if last?.result == \"ok\", r.status == 0 { return nil }",
    "new": "if true { return nil }",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testChoosingAGroupSendsGroupSetAndAFailedReplyReachesTheRowOnce|AgentSessionGroupMoveTests/testGroupSetFailureWordsEachReasonAndHowTheCallEnded"
+   "expect": "killed"
   },
   {
    "name": "cap-check-removed",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
    "old": "if stored.count >= SessionGroup.maxCount { return AgentIsland.groupsFullText }",
    "new": "",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testNewGroupAddsAValidNameWithAnEmptyPatternAndRefusesBadOnesAndTheNinth"
+   "expect": "killed"
   },
   {
    "name": "manual-group-filtered",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "Preferences.agentIslandSessionGroups.filter { !$0.isOff } : []",
    "new": "Preferences.agentIslandSessionGroups.filter { !$0.isOff && !$0.isManual } : []",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testAManualGroupIsKeptEverywhereAndNeverFilledByThePatternSplit"
+   "expect": "killed"
   },
   {
    "name": "writer-drops-manual",
    "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
    "old": "if g.isManual { return \"\\(g.name) =\" }",
    "new": "if g.isManual { return nil }",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testAManualGroupIsKeptEverywhereAndNeverFilledByThePatternSplit|DchConfigWriterTests/testGroupValuesSkipWhatDchWouldSkipAndStopAtEight"
+   "expect": "killed"
   },
   {
    "name": "editor-drops-manual",
    "file": "app/Sources/ProsperApp/SettingsWindow.swift",
    "old": "if p.isEmpty { return g.isOff ? \"No pattern yet: not saved\" : nil }",
    "new": "if p.isEmpty { return \"No pattern yet: not saved\" }",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testAManualGroupIsKeptEverywhereAndNeverFilledByThePatternSplit"
+   "expect": "killed"
   },
   {
    "name": "move-before-flush",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "prepare = { q.sync {}; return (args, Data()) }",
    "new": "prepare = { (args, Data()) }",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testNewGroupFromARowWritesDchsConfigBeforeTheGroupSet"
+   "expect": "killed"
   },
   {
    "name": "model-no-config-first",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "if let s = ask.session, let g = list.last { setGroup(s, g.name, true) }",
    "new": "if let s = ask.session, let g = list.last { setGroup(s, g.name, false) }",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheNameFieldStoresTheGroupAndARowsAskMovesItIn"
+   "expect": "killed"
   },
   {
    "name": "typing-name-ignores-new-group",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "layoutRenaming != nil || newGroup != nil || groupEdit",
    "new": "layoutRenaming != nil || groupEdit",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheNewGroupFieldStandsTheKeyChordsDown"
+   "expect": "killed"
   },
   {
    "name": "new-group-no-focus",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
    "old": "onSubmit: { model.answerNewGroup(true) }, fontSize: 11.5, focusOnAppear: true,",
    "new": "onSubmit: { model.answerNewGroup(true) }, fontSize: 11.5, focusOnAppear: false,",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheNewGroupFieldTakesTheKeysAndGivesThemBack"
+   "expect": "killed"
   },
   {
    "name": "new-group-keys-not-returned",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "let back = newGroupKeys\n",
    "new": "let back: NSResponder? = nil\n",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheNewGroupFieldTakesTheKeysAndGivesThemBack"
+   "expect": "killed"
   },
   {
    "name": "group-flag-passes",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
    "old": "guard group.map(passable) != false else { return nil }\n",
    "new": "\n",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testAGroupNameDchWouldReadAsAFlagIsRefusedAndNeverSent"
+   "expect": "killed"
   },
   {
    "name": "dash-name-allowed",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
    "old": "guard AgentIsland.passable(name) else { return AgentIsland.dashNameText }\n",
    "new": "\n",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testAGroupNameDchWouldReadAsAFlagIsRefusedAndNeverSent"
+   "expect": "killed"
   },
   {
    "name": "new-group-tabs-off",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
    "old": "if !store.groupTabs { return .item(AgentIsland.groupTabsOffText, enabled: false, checked: nil, verb: .newGroup) }\n",
    "new": "\n",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testNewGroupIsOffWhileGroupTabsAreOff"
+   "expect": "killed"
   },
   {
    "name": "group-tabs-not-set",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "        store.groupTabs = Preferences.agentIslandSidekickTabs\n",
    "new": "",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testNewGroupIsOffWhileGroupTabsAreOff"
+   "expect": "killed"
   },
   {
    "name": "manual-no-group-generic",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
    "old": "case \"no_group\": return manual ? manualNoGroupText : noGroupText",
    "new": "case \"no_group\": return noGroupText",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testNoGroupForAManualGroupSaysItNeedsANewerDch"
+   "expect": "killed"
   },
   {
    "name": "blank-sidekicks-manual",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "var isManual: Bool { id != Self.sidekicksID && pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }",
    "new": "var isManual: Bool { pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }",
-   "expect": "killed",
-   "filter": "DchConfigWriterTests/testTheControllerWritesGroupsOnlyForADchThatReadsThem|DchConfigWriterTests/testProspersPreviousLinesAreNeverAdoptedAfterTheFirstCheck|DchConfigWriterTests/testABlankSidekicksGroupIsOffNotManual"
+   "expect": "killed"
   },
   {
    "name": "blank-sidekicks-tab",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "Preferences.agentIslandSessionGroups.filter { !$0.isOff } : []",
    "new": "Preferences.agentIslandSessionGroups : []",
-   "expect": "killed",
-   "filter": "DchConfigWriterTests/testABlankSidekicksGroupIsOffNotManual"
+   "expect": "killed"
   },
   {
    "name": "blank-sidekicks-saved",
    "file": "app/Sources/ProsperApp/SettingsWindow.swift",
    "old": "if p.isEmpty { return g.isOff ? \"No pattern yet: not saved\" : nil }",
    "new": "if p.isEmpty { return nil }",
-   "expect": "killed",
-   "filter": "DchConfigWriterTests/testABlankSidekicksGroupIsOffNotManual"
+   "expect": "killed"
   }
  ]
 }

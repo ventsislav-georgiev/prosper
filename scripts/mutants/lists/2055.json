@@ -7,40 +7,35 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "open && docked ? min(XrayDrawerWidth.width(",
    "new": "open && false ? min(XrayDrawerWidth.width(",
-   "expect": "killed",
-   "filter": "XrayRemoteChipTests/testXrayDock"
+   "expect": "killed"
   },
   {
    "name": "dock-no-restore",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "        panels.drawerOpen = true   // #2263\n",
    "new": "\n",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayDock"
+   "expect": "killed"
   },
   {
    "name": "dock-resize-per-tick",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "var settled: CGFloat { start.map { $0 / ThemeRuntime.scale } ?? points }",
    "new": "var settled: CGFloat { points }",
-   "expect": "killed",
-   "filter": "XrayRemoteChipTests/testXrayDock"
+   "expect": "killed"
   },
   {
    "name": "dock-close-not-remembered",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "p.close = { panels.drawerOpen = false; panels.close(pane) }",
    "new": "p.close = { panels.close(pane) }",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayDock"
+   "expect": "killed"
   },
   {
    "name": "dock-end-not-published",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "    @Published private var start: CGFloat?",
    "new": "    private var start: CGFloat?",
-   "expect": "killed",
-   "filter": "XrayRemoteChipTests/testXrayDockDragEndPublishesTheSettledWidth|XrayRemoteChipTests/testXrayDockDragResizesTheTerminalOnceAtItsEnd"
+   "expect": "killed"
   }
  ],
  "retired": [

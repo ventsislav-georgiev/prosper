@@ -7,40 +7,35 @@
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "        model.firstShown = { [weak win] in win?.xrayShown() }   // #2068: the session the window opens on\n",
    "new": "\n",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState"
+   "expect": "killed"
   },
   {
    "name": "dock-compact-no-room",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "Self.compact(model, CGSize(width: proxy.size.width + dockInset, height:",
    "new": "Self.compact(model, CGSize(width: proxy.size.width, height:",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayDockSplitLayoutPanesEndAtTheRoomAndTheDrawerTakesTheClicks"
+   "expect": "killed"
   },
   {
    "name": "dock-onchange-unwired",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "        guard old.pane != new.pane else { xrayShown(); return }\n",
    "new": "        guard old.pane != new.pane else { return }\n",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayDockASessionChangeThroughTheModelTakesItsDrawerState"
+   "expect": "killed"
   },
   {
    "name": "dock-gate-open-not-applied",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "        if closed, dch() != nil { NotificationCenter.default.post(name: gateOpened, object: nil) }\n",
    "new": "\n",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayDockTheGateOpeningLateAppliesTheOpeningSessionsDrawerState"
+   "expect": "killed"
   },
   {
    "name": "dock-gate-observer-unwired",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "        NotificationCenter.default.addObserver(win, selector: #selector(AgentsNSWindow.xrayGateOpened), name: XrayPanels.gateOpened, object: nil)   // #2068: removed when the window is freed\n",
    "new": "\n",
-   "expect": "killed",
-   "filter": "AgentWindowD1Tests/testXrayDockTheGateOpeningLateAppliesTheOpeningSessionsDrawerState"
+   "expect": "killed"
   }
  ]
 }

@@ -42,8 +42,7 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayLook.swift",
    "old": "if XrayInk.follows { content } else { content.environment(\\.colorScheme, .dark) }",
    "new": "content",
-   "expect": "killed",
-   "filter": "XrayLookTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance"
+   "expect": "killed"
   },
   {
    "name": "memo_dropped",

@@ -7,112 +7,98 @@
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
    "old": "return [\"--spawn\", n] + (group.map { [\"--group\", $0] } ?? []) + [\"--\"]",
    "new": "return [\"--spawn\", n] + [\"--\"]",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testNewSessionArgsCarryGroupOnlyWhenOneIsChosen"
+   "expect": "killed"
   },
   {
    "name": "spawntext-no-nogroup",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
    "old": "if r.text.contains(where: { $0.hasSuffix(\"(no_group)\") }) {",
    "new": "if false, r.text.isEmpty {",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testSpawnTextSaysTheGroupNoLongerExists"
+   "expect": "killed"
   },
   {
    "name": "pattern-group-first",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "return split([s], groups: groups).groups.first { !$0.sessions.isEmpty }?.group",
    "new": "return groups.first",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testAutomaticLabelNamesThePatternGroupOfTheTypedName"
+   "expect": "killed"
   },
   {
    "name": "auto-not-recomputed",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "if newSession?.autoGroup != auto { newSession?.autoGroup = auto }",
    "new": "_ = auto",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheFormsGroupPickerAndItsGroupReachTheSpawn"
+   "expect": "killed"
   },
   {
    "name": "glue-drops-group",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "name: $2, group: self?.newSessionGroupArg, done: $3)",
    "new": "name: $2, group: nil, done: $3)",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheFormsGroupPickerAndItsGroupReachTheSpawn"
+   "expect": "killed"
   },
   {
    "name": "arg-ignores-host",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "newSession?.host == nil ? AgentIsland.groupSetMinimum : AgentIsland.groupRemoteMinimum",
    "new": "AgentIsland.groupSetMinimum",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheFormsGroupPickerAndItsGroupReachTheSpawn"
+   "expect": "killed"
   },
   {
    "name": "arg-ignores-dch",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "store.controlDch.map({ DchCommand.isAtLeast($0.version, newSession?.host == nil ? AgentIsland.groupSetMinimum : AgentIsland.groupRemoteMinimum) }) == true",
    "new": "store.controlDch != nil",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheFormsGroupPickerAndItsGroupReachTheSpawn"
+   "expect": "killed"
   },
   {
    "name": "picker-ignores-host",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "return AgentNewSession.groupChoices(store, remote: f.host != nil)",
    "new": "return AgentNewSession.groupChoices(store, remote: false)",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheFormsGroupPickerAndItsGroupReachTheSpawn"
+   "expect": "killed"
   },
   {
    "name": "choices-ignore-dch",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
    "old": "guard store.controlDch.map({ DchCommand.isAtLeast($0.version, least) }) == true else { return [] }",
    "new": "guard store.controlDch != nil else { return [] }",
-   "expect": "killed",
-   "filter": "AgentSessionGroupMoveTests/testTheFormsGroupPickerAndItsGroupReachTheSpawn|AgentWindowSidebarMenuTests/testGroupMenuNewSessionHereIsGatedAsTheFormsPicker"
+   "expect": "killed"
   },
   {
    "name": "choices-keep-off",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
    "old": "filter { !$0.isOff && AgentIsland.passable($0.name) }",
    "new": "filter { AgentIsland.passable($0.name) }",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testGroupMenuNewSessionHereIsGatedAsTheFormsPicker"
+   "expect": "killed"
   },
   {
    "name": "choices-keep-dash",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
    "old": "filter { !$0.isOff && AgentIsland.passable($0.name) }",
    "new": "filter { !$0.isOff }",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testGroupMenuNewSessionHereIsGatedAsTheFormsPicker"
+   "expect": "killed"
   },
   {
    "name": "here-always",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
    "old": "AgentNewSession.groupChoices(store).contains { $0.id == group.id }\n            ?",
    "new": "true\n            ?",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testGroupMenuNewSessionHereIsGatedAsTheFormsPicker"
+   "expect": "killed"
   },
   {
    "name": "here-opens-automatic",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "if case .newSessionInGroup(let g) = v { return openNewSession(group: g) }",
    "new": "if case .newSessionInGroup = v { return openNewSession() }",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testNewSessionHereOpensTheFormWithTheGroupChosen"
+   "expect": "killed"
   },
   {
    "name": "open-form-ignores-group",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "            if let group { setNewSessionGroup(group) }\n",
    "new": "",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testNewSessionHereOpensTheFormWithTheGroupChosen"
+   "expect": "killed"
   }
  ]
 }

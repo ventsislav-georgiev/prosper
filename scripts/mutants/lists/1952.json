@@ -7,72 +7,63 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "guard !pill.isHidden, pill.frame.contains(convert(point, from: superview)) else { return nil }",
    "new": "guard !pill.isHidden else { return nil }",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests/testHitTestIsNilOutsideThePill"
+   "expect": "killed"
   },
   {
    "name": "hit-hidden",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "guard !pill.isHidden, pill.frame.contains(convert(point, from: superview)) else { return nil }",
    "new": "guard pill.frame.contains(convert(point, from: superview)) else { return nil }",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests/testHitTestIsNilOutsideThePill"
+   "expect": "killed"
   },
   {
    "name": "keep-prefix",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "first = String(repeating: \" \", count: col + 2) + first.dropFirst(col + 2)",
    "new": "first = String(repeating: \" \", count: col) + first.dropFirst(col)",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests"
+   "expect": "killed"
   },
   {
    "name": "col0-continues",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "while col > 0, bottom + 1 < lines.count,",
    "new": "while bottom + 1 < lines.count,",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests/testTheBlockRule"
+   "expect": "killed"
   },
   {
    "name": "always-space",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "out += full.map { $0.tail + head > $0.box } == true ? \"\" : \" \"",
    "new": "out += \" \"",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests/testTheJoinRule"
+   "expect": "killed"
   },
   {
    "name": "keep-backslash",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "if right.hasSuffix(\" \\\\\") {",
    "new": "if right.hasSuffix(\"\\u{0}\") {",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests/testTheJoinRule"
+   "expect": "killed"
   },
   {
    "name": "read-per-move",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": ", c.row != commandRow else { return }",
    "new": " else { return }",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests/testHoverShowsThePillOnTheHeadRowAtTheRightEdge"
+   "expect": "killed"
   },
   {
    "name": "any-pane",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "owner.remoteHost == nil, owner.paneFocused(),",
    "new": "owner.remoteHost == nil,",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests/testOnlyALiveLocalFocusedPane"
+   "expect": "killed"
   },
   {
    "name": "no-notice",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "        host.owner?.show(Self.copiedText)\n",
    "new": "",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests/testCopyStripsThePrefixAndSaysCopied"
+   "expect": "killed"
   }
  ]
 }

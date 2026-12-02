@@ -8,8 +8,7 @@
    "old": "Keys.xrayOpenWithNewSessions) as? Bool ?? true",
    "new": "Keys.xrayOpenWithNewSessions) as? Bool ?? false",
    "expect": "killed",
-   "note": "XrayRememberedTests/testTheFirstReadSeedsFromTheOldSettingAndRemovesTheOldKeys (#2263: the seed with the old setting unset reads off)",
-   "filter": "XrayRememberedTests"
+   "note": "XrayRememberedTests/testTheFirstReadSeedsFromTheOldSettingAndRemovesTheOldKeys (#2263: the seed with the old setting unset reads off)"
   },
   {
    "name": "2144-surface-lifted",

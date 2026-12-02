@@ -8,7 +8,6 @@
    "old": "        if newSession == nil { shellLoading = (layout.focused, key) }   // #2142: the click's own turn\n",
    "new": "",
    "expect": "killed",
-   "filter": "AgentWindowD1Tests/testNewShell",
    "note": "testNewShellPressHidesThePillsAndShowsTheLoaderInTheSameTurn: no loader, the pills stay"
   },
   {
@@ -17,7 +16,6 @@
    "old": "        if model.shellLoading?.pane == pane {\n            ProsperTraceLoader()",
    "new": "        if false {\n            ProsperTraceLoader()",
    "expect": "killed",
-   "filter": "AgentWindowD1Tests/testNewShell",
    "note": "testNewShellPressHidesThePillsAndShowsTheLoaderInTheSameTurn: the card, not the loader"
   },
   {
@@ -26,7 +24,6 @@
    "old": "            if shellLoading != nil { shellLoading = nil }   // #2142: the pills again, the line below says why\n",
    "new": "",
    "expect": "killed",
-   "filter": "AgentWindowD1Tests/testNewShell",
    "note": "testNewShellRefusedOrFailedSpawnBringsThePillsBackWithTheLine: the loader stays over the pills"
   },
   {
@@ -35,7 +32,6 @@
    "old": "            if pendingSpawn == nil, shellLoading != nil { shellLoading = nil }\n",
    "new": "",
    "expect": "killed",
-   "filter": "AgentWindowD1Tests/testNewShell",
    "note": "testNewShellAnswerLandsTheRowAndHandsTheLoaderToItsTerminal: shellLoading stays after the land"
   },
   {
@@ -44,7 +40,6 @@
    "old": "        if shellLoading?.key == p.key { terminal.loading = p.key }   // #2142: the loader stays until its first bytes\n",
    "new": "",
    "expect": "killed",
-   "filter": "AgentWindowD1Tests/testNewShell",
    "note": "testNewShellAnswerLandsTheRowAndHandsTheLoaderToItsTerminal: terminal.loading nil"
   },
   {
@@ -53,7 +48,6 @@
    "old": "        after(loading == nil ? Self.revealAfter : Self.loadingRevealAfter) {",
    "new": "        after(Self.revealAfter) {",
    "expect": "killed",
-   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
    "note": "testLoaderStaysUntilTheFirstBytesThenTheTerminalFadesIn: revealed at 0.31 s"
   },
   {
@@ -62,7 +56,6 @@
    "old": "        if loading != nil, loading != key { loading = nil }   // #2142: the loader is its own shell's only (no publish when none)\n",
    "new": "",
    "expect": "killed",
-   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
    "note": "testLoaderRevealsAQuietShellAtTheCapAndIsDroppedForAnotherSession: another key's loader kept"
   },
   {
@@ -71,7 +64,6 @@
    "old": "        didSet { if revealed, !oldValue, loading != nil { loading = nil; fadeIn() } }",
    "new": "        didSet {}",
    "expect": "killed",
-   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
    "note": "testLoaderStaysUntilTheFirstBytesThenTheTerminalFadesIn: loading stays, fadeIns 0"
   },
   {
@@ -80,7 +72,6 @@
    "old": "        didSet { if revealed, !oldValue, loading != nil { loading = nil; fadeIn() } }",
    "new": "        didSet { if revealed { loading = nil; fadeIn() } }",
    "expect": "killed",
-   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
    "note": "testLoaderStaysUntilTheFirstBytesThenTheTerminalFadesIn: fadeIns 2 after the second chunk; testLoaderRevealsAQuiet...: rig2 fadeIns 1"
   },
   {
@@ -89,7 +80,6 @@
    "old": "        guard !reduceMotion else { return }\n",
    "new": "",
    "expect": "killed",
-   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
    "note": "testRevealFadeIsAnOpacityRampOrNoneUnderReduceMotion: an animation under Reduce Motion"
   },
   {
@@ -98,7 +88,6 @@
    "old": "        layer.opacity = 1\n        guard !reduceMotion",
    "new": "        guard !reduceMotion",
    "expect": "killed",
-   "filter": "AgentTerminalTests/testLoader|AgentTerminalTests/testRevealFade",
    "note": "testRevealFadeIsAnOpacityRampOrNoneUnderReduceMotion: still.opacity stays 0"
   },
   {
@@ -107,7 +96,6 @@
    "old": "            if failed == nil { self?.refreshList(force: true) }\n",
    "new": "",
    "expect": "killed",
-   "filter": "AgentIslandControlsTests/testSpawnAnswerListsTheNewSessionAtOnce",
    "note": "testSpawnAnswerListsTheNewSessionAtOnce: sh never lists within settle's 5 s (the timer is 3600 s)"
   },
   {
@@ -116,7 +104,6 @@
    "old": "            if failed == nil { self?.refreshList(force: true) }",
    "new": "            self?.refreshList(force: true)",
    "expect": "killed",
-   "filter": "AgentIslandControlsTests/testSpawnAnswerListsTheNewSessionAtOnce",
    "note": "testSpawnAnswerListsTheNewSessionAtOnce: lists - before == 2 after the failed spawn"
   },
   {
@@ -125,7 +112,6 @@
    "old": "            loading = m.shellLoading?.pane == pane\n",
    "new": "            loading = false\n",
    "expect": "survives",
-   "filter": "AgentWindowD1Tests/testNewShellPressHidesThePillsAndShowsTheLoaderInTheSameTurn|AgentWindowD1Tests/testEveryPaneViewInputBreaksEquality",
    "note": "DESCRIBED ONLY / expected survivor: the rows build the pane value from the model (no SwiftUI diff), so a stale Equatable input is not visible offscreen; testEveryPaneViewInputBreaksEquality pins the field's presence, not its source. Needs a hosted body-count row (the #2125 probe) to kill."
   },
   {
@@ -134,7 +120,6 @@
    "old": "        pendingSpawn = nil\n        lateSpawn = nil; lateForm = nil   // #1434 (R1096-i1)",
    "new": "        lateSpawn = nil; lateForm = nil   // #1434 (R1096-i1)",
    "expect": "killed",
-   "filter": "AgentWindowD1Tests/testNewShellAnswerUnderAFormOpenedSinceLeavesNoLoaderAfterCancel",
    "note": "R1b F1: the form's open no longer drops the pending start, so the answer's early return under the form leaves shellLoading set; testNewShellAnswerUnderAFormOpenedSinceLeavesNoLoaderAfterCancel sees the loader after Cancel"
   },
   {

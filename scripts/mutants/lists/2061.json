@@ -7,256 +7,224 @@
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "let c = palette.first { !taken.contains($0.hex) }?.hex",
    "new": "let c = palette.first { _ in true }?.hex",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testAutomaticHandsOutThePaletteInListOrderNeverTwice"
+   "expect": "killed"
   },
   {
    "name": "kept-auto-ignored",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "if let c = auto[g.id].flatMap(validColor), taken.insert(c).inserted { out[g.id] = c }",
    "new": "if let c = auto[g.id].flatMap(validColor), taken.insert(c).inserted, Bool(\"false\") == true { out[g.id] = c }",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testADeleteOrAMoveRepaintsNoOtherGroup"
+   "expect": "killed"
   },
   {
    "name": "kept-auto-beats-pick",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "if let c = auto[g.id].flatMap(validColor), taken.insert(c).inserted { out[g.id] = c }",
    "new": "if let c = auto[g.id].flatMap(validColor), taken.insert(c).inserted || true { out[g.id] = c }",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testAPickWinsAndAnAutomaticGroupMovesOffIt"
+   "expect": "killed"
   },
   {
    "name": "pick-ignored",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "for g in list { if let c = g.color.flatMap(validColor) { out[g.id] = c; taken.insert(c) } }",
    "new": "for g in list { if let c = g.color.flatMap(validColor), Bool(\"false\") == true { out[g.id] = c; taken.insert(c) } }",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testAPickWinsAndAnAutomaticGroupMovesOffIt"
+   "expect": "killed"
   },
   {
    "name": "normalized-drops-colour",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "color: $0.color.flatMap(validColor))",
    "new": "color: nil)",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testAPickRoundTripsAndABadStoredColourReadsAsAutomatic"
+   "expect": "killed"
   },
   {
    "name": "normalized-unvalidated",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "color: $0.color.flatMap(validColor))",
    "new": "color: $0.color)",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testAPickRoundTripsAndABadStoredColourReadsAsAutomatic"
+   "expect": "killed"
   },
   {
    "name": "valid-colour-any-length",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "guard s.count == 7, s.first == \"#\"",
    "new": "guard s.first == \"#\"",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testPaletteIsEightDistinctValidColours"
+   "expect": "killed"
   },
   {
    "name": "prefs-store-picks-too",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "let auto = all.filter { id, _ in list.contains { $0.id == id && $0.color == nil } }",
    "new": "let auto = all",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testAutoColoursAreStoredOnceAndSurviveADelete"
+   "expect": "killed"
   },
   {
    "name": "prefs-kept-ignored",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "let all = SessionGroup.colors(list, auto: kept)",
    "new": "let all = SessionGroup.colors(list, auto: [:])",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testAutoColoursAreStoredOnceAndSurviveADelete"
+   "expect": "killed"
   },
   {
    "name": "phone-adopt-drops-pick",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "if g.color == nil, !automatic.contains(g.id) { g.color = stored.first { $0.id == g.id }?.color }",
    "new": "if g.color == nil, !automatic.contains(g.id), Bool(\"false\") == true { g.color = stored.first { $0.id == g.id }?.color }",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testThePhonesAdoptKeepsAPickOnAGroupItKeeps"
+   "expect": "killed"
   },
   {
    "name": "colour-for-unwritten-group",
    "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
    "old": "guard !groupValues([g]).isEmpty, let c = colors[g.id]",
    "new": "guard let c = colors[g.id]",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testColourLinesFollowTheGroupLinesForEveryWrittenGroup"
+   "expect": "killed"
   },
   {
    "name": "old-colour-lines-kept",
    "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
    "old": "if groups != nil, setsKey(line, \"group_color\") { continue }",
    "new": "if groups != nil, setsKey(line, \"group_color_x\") { continue }",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testColourLinesFollowTheGroupLinesForEveryWrittenGroup"
+   "expect": "killed"
   },
   {
    "name": "colours-without-owned-groups",
    "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
    "old": "+ (groups == nil ? [] : colors).map",
    "new": "+ colors.map",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testWithoutOwnedGroupLinesTheFilesColourLinesStay"
+   "expect": "killed"
   },
   {
    "name": "controller-drops-colours",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "DchConfigWriter.write(path: path, autoAllow: false, pattern: pattern, groups: g, colors: colors)",
    "new": "DchConfigWriter.write(path: path, autoAllow: false, pattern: pattern, groups: g)",
-   "expect": "killed",
-   "filter": "DchConfigWriterTests/testTheControllerWritesGroupsOnlyForADchThatReadsThem"
+   "expect": "killed"
   },
   {
    "name": "menu-swatch-unchecked",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
    "old": "checked: shown == $0.hex, verb: .groupColor($0.hex))",
    "new": "checked: false, verb: .groupColor($0.hex))",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testGroupMenuColourSubmenuTitlesAndChecks"
+   "expect": "killed"
   },
   {
    "name": "menu-automatic-unchecked",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
    "old": "checked: automatic, verb: .groupColor(nil))",
    "new": "checked: false, verb: .groupColor(nil))",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testGroupMenuColourSubmenuTitlesAndChecks"
+   "expect": "killed"
   },
   {
    "name": "menu-colour-for-any-name",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
    "old": "guard let group = store.sessionGroups.first(where: { $0.name == name }) else { return actions }",
    "new": "guard let group = store.sessionGroups.first else { return actions }",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testGroupMenuColourSubmenuTitlesAndChecks"
+   "expect": "killed"
   },
   {
    "name": "same-pick-saves-again",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "list[i].color != hex else { return }",
    "new": "true else { return }",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testColourItemSavesThePickOnItsGroup"
+   "expect": "killed"
   },
   {
    "name": "model-colours-not-published",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "if let c = store?.groupColors, c != groupColors { groupColors = c }",
    "new": "if let c = store?.groupColors, c != groupColors, Bool(\"false\") == true { groupColors = c }",
-   "expect": "killed",
-   "filter": "AgentWindowSidebarMenuTests/testTheStoresGroupColoursReachTheSidebarOnAGroupsPublish"
+   "expect": "killed"
   },
   {
    "name": "palette-low-contrast",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
    "old": "(\"Gold\", \"#A16207\")",
    "new": "(\"Gold\", \"#CA8A04\")",
-   "expect": "killed",
-   "filter": "SessionGroupColorTests/testEveryPaletteColourClearsThreeToOneOnEveryThemesSidebar"
+   "expect": "killed"
   },
   {
    "name": "adopt-colours-ignored",
    "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
    "old": "color: picks[SessionGroup.nameKey(name)])",
    "new": "color: nil)",
-   "expect": "killed",
-   "filter": "DchConfigWriterTests/testTheAdoptKeepsTheFilesGroupColours"
+   "expect": "killed"
   },
   {
    "name": "adopt-colour-lines-not-read",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
    "old": "colors: DchConfigWriter.fileGroupValues(path: path, key: \"group_color\"))",
    "new": "colors: [])",
-   "expect": "killed",
-   "filter": "DchConfigWriterTests/testTheAdoptKeepsTheFilesGroupColours"
+   "expect": "killed"
   },
   {
    "name": "ctl-set-drops-kept-pick",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
    "old": "var color = old.first { $0.id == id }?.color",
    "new": "var color: String? = nil",
-   "expect": "killed",
-   "filter": "ControlSessionGroupsTests/testSetKeepsPicksByIdAndTakesARowsColour"
+   "expect": "killed"
   },
   {
    "name": "ctl-set-invalid-colour-accepted",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
    "old": "guard let v = SessionGroup.validColor(c) else {",
    "new": "guard let v = Optional(c) else {",
-   "expect": "killed",
-   "filter": "ControlSessionGroupsTests/testSetKeepsPicksByIdAndTakesARowsColour"
+   "expect": "killed"
   },
   {
    "name": "ctl-empty-not-automatic",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
    "old": "case .string(\"\")?: color = nil",
    "new": "case .string(\"\")?: break",
-   "expect": "killed",
-   "filter": "ControlSessionGroupsTests/testSetKeepsPicksByIdAndTakesARowsColour"
+   "expect": "killed"
   },
   {
    "name": "ctl-list-picked-always",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
    "old": "\"colorPicked\": .bool($0.color != nil)",
    "new": "\"colorPicked\": .bool(true)",
-   "expect": "killed",
-   "filter": "ControlSessionGroupsTests/testListGivesEachGroupsShownColourAndWhetherItIsPicked"
+   "expect": "killed"
   },
   {
    "name": "sync-auto-echo-stored",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "stored.first(where: { $0.id == g.id })?.color == nil { g.color = nil }",
    "new": "stored.first(where: { $0.id == g.id })?.color == nil, Bool(\"false\") == true { g.color = nil }",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testAPhoneColourIsAPickUnlessItIsTheShownAutomaticOne"
+   "expect": "killed"
   },
   {
    "name": "sync-phone-colour-dropped",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "color: color))",
    "new": "color: nil))",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testAPhoneColourIsAPickUnlessItIsTheShownAutomaticOne"
+   "expect": "killed"
   },
   {
    "name": "sync-json-no-colour",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": ", \"color\": shown[$0.id] ?? \"\"]",
    "new": "]",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testContractOkExampleForTheDefaultList"
+   "expect": "killed"
   },
   {
    "name": "sync-reply-not-merged",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "winner = Self.current()   // #2061 r2",
    "new": "winner = Value(groups: list, updated: phone.updated)   // #2061 r2",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testAPhoneColourIsAPickUnlessItIsTheShownAutomaticOne"
+   "expect": "killed"
   },
   {
    "name": "sync-empty-colour-not-automatic",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "if color == \"\" { automatic.insert(id) }",
    "new": "if color == \"\", Bool(\"false\") == true { automatic.insert(id) }",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testAPhoneColourOfEmptyStringSetsAutomaticAndAbsentOrNullKeepsThePick"
+   "expect": "killed"
   },
   {
    "name": "sync-absent-colour-wipes-pick",
    "file": "app/Sources/ProsperApp/Preferences.swift",
    "old": "if g.color == nil, !automatic.contains(g.id) {",
    "new": "if g.color == nil, !automatic.contains(g.id), Bool(\"false\") == true {",
-   "expect": "killed",
-   "filter": "GroupsSyncTests/testAPhoneColourOfEmptyStringSetsAutomaticAndAbsentOrNullKeepsThePick"
+   "expect": "killed"
   }
  ]
 }

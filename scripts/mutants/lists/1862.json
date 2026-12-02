@@ -7,64 +7,56 @@
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolControlHold.swift",
    "old": "hours > 0, hours <= maxHours else",
    "new": "hours > 0 else",
-   "expect": "killed",
-   "filter": "ControlAgentPoolHoldTests"
+   "expect": "killed"
   },
   {
    "name": "hold-no-undo",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolControlHold.swift",
    "old": "verb: \"held a pool account\", undo: undo(m, label, before, after: Bench(a)))",
    "new": "verb: \"held a pool account\")",
-   "expect": "killed",
-   "filter": "ControlAgentPoolHoldTests"
+   "expect": "killed"
   },
   {
    "name": "nav-no-form-guard",
    "file": "app/Sources/ProsperApp/Control/ControlNav.swift",
    "old": "guard m.newSession == nil else { throw ControlError(ControlSessions.formOpen) }",
    "new": "",
-   "expect": "killed",
-   "filter": "ControlNavTests"
+   "expect": "killed"
   },
   {
    "name": "nav-no-undo",
    "file": "app/Sources/ProsperApp/Control/ControlNav.swift",
    "old": "m.focusPane(pane)",
    "new": "_ = pane",
-   "expect": "killed",
-   "filter": "ControlNavTests"
+   "expect": "killed"
   },
   {
    "name": "nav-opens-window",
    "file": "app/Sources/ProsperApp/Control/ControlNav.swift",
    "old": "guard let m = ControlSessions.model(), !m.closed",
    "new": "guard let m = ControlSessions.model() ?? ControlSessions.showWindow(), !m.closed",
-   "expect": "killed",
-   "filter": "ControlNavTests"
+   "expect": "killed"
   },
   {
    "name": "nav-undo-skips-switch",
    "file": "app/Sources/ProsperApp/Control/ControlNav.swift",
    "old": "guard m.switchLayout(layout, focus: pane) == nil else { return }",
    "new": "_ = layout",
-   "expect": "killed",
-   "filter": "ControlNavTests"
+   "expect": "killed"
   },
   {
    "name": "release-anything",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolControlHold.swift",
    "old": "guard before.refused != nil ||",
    "new": "guard true || before.refused != nil ||",
-   "expect": "killed",
-   "filter": "ControlAgentPoolHoldTests"
+   "expect": "killed"
   },
   {
    "name": "release-no-undo",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolControlHold.swift",
    "old": "verb: \"released a pool account\", undo: undo(m, label, before, after: after))",
    "new": "verb: \"released a pool account\")",
-   "expect": "killed",
-   "filter": "ControlAgentPoolHoldTests"
+   "expect": "killed"
   },
   {
    "name": "nav-jump-moves-keys",
