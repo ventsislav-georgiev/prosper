@@ -529,3 +529,37 @@ final class AgentStatsTests: XCTestCase {
         override var acceptsFirstResponder: Bool { true }
     }
 }
+
+/// The live runner's cancel paths, against a local `/bin/sleep 30` only.
+final class AgentStatsProcessRunnerCancelTests: XCTestCase {
+    private let argv = ["/bin/sleep", "30"]
+
+    /// Runs `body` and fails if it does not throw within `limit`; a regression fails instead of hanging the suite.
+    private func assertThrowsSoon(_ limit: TimeInterval, _ task: Task<Data, Error>, file: StaticString = #filePath, line: UInt = #line) async {
+        let start = Date()
+        let watchdog = Task { try await Task.sleep(nanoseconds: UInt64(limit * 3 * 1e9)); task.cancel() }
+        defer { watchdog.cancel() }
+        do {
+            _ = try await task.value
+            XCTFail("expected a throw", file: file, line: line)
+        } catch {}
+        XCTAssertLessThan(Date().timeIntervalSince(start), limit, file: file, line: line)
+    }
+
+    func testCancelledBeforeStartNeverLaunches() async {
+        let runner = AgentStatsProcessRunner(), argv = argv
+        let task = Task<Data, Error> {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await runner.run(argv)
+        }
+        await assertThrowsSoon(2, task)
+    }
+
+    func testCancelledMidFlightTerminates() async throws {
+        let runner = AgentStatsProcessRunner(), argv = argv
+        let task = Task<Data, Error> { try await runner.run(argv) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        task.cancel()
+        await assertThrowsSoon(2, task)
+    }
+}

@@ -237,9 +237,28 @@ struct AgentStatsFailure: Error, Equatable { let reason: String }
 /// line. A cancelled load terminates the child.
 struct AgentStatsProcessRunner: AgentStatsRunning {
     /// The child and its pipes, handed between the reading task and the cancel handler (Process is not Sendable; the
-    /// handler only terminates).
+    /// handler only terminates). The lock orders start against cancel: a cancel before start stops the launch, one
+    /// after it terminates the child (harmless once it has exited). The detached task does not inherit cancellation,
+    /// so `cancelled` is the source of truth.
     private final class Child: @unchecked Sendable {
         let p = Process(), out = Pipe(), err = Pipe()
+        private let lock = NSLock()
+        private var cancelled = false, started = false
+
+        func start() throws {
+            try lock.withLock {
+                if cancelled { throw CancellationError() }
+                try p.run()
+                started = true
+            }
+        }
+
+        func cancel() {
+            lock.withLock {
+                cancelled = true
+                if started, p.isRunning { p.terminate() }
+            }
+        }
     }
 
     func run(_ argv: [String]) async throws -> Data {
@@ -252,7 +271,7 @@ struct AgentStatsProcessRunner: AgentStatsRunning {
         c.p.standardInput = FileHandle.nullDevice
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) {
-                try c.p.run()
+                try c.start()
                 let errData = Task.detached { c.err.fileHandleForReading.readDataToEndOfFile() }
                 let data = c.out.fileHandleForReading.readDataToEndOfFile()
                 c.p.waitUntilExit()
@@ -264,7 +283,7 @@ struct AgentStatsProcessRunner: AgentStatsRunning {
                 return data
             }.value
         } onCancel: {
-            if c.p.isRunning { c.p.terminate() }
+            c.cancel()
         }
     }
 }
