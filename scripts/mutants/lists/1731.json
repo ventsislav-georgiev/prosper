@@ -19,7 +19,7 @@
   {
    "name": "name-placeholder-back",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
-   "old": "TextField(\"Optional for a shell: the folder's name\", text: Binding(get: { form.nameFieldText }",
+   "old": "TextField(\"\", text: Binding(get: { form.nameFieldText }",
    "new": "TextField(\"x\", text: Binding(get: { form.nameFieldText }",
    "expect": "killed"
   },
