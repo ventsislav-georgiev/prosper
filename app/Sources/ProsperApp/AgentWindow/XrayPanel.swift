@@ -3294,18 +3294,22 @@ enum XrayShellTail {
 
     /// The last bytes of `path` (at most `max`); nil unless a regular file (never a symbolic link, FIFO or device)
     /// that opens without blocking.
-    nonisolated static func bytes(_ path: String, max: Int = maxBytes) -> [UInt8]? {
+    nonisolated static func bytes(_ path: String, max: Int = maxBytes) -> [UInt8]? { tail(path, max: max)?.bytes }
+
+    /// bytes(_:max:) and `cut`: the read starts past the file's first byte (its first line may be cut), from the file's
+    /// size, never from the count read (#2318 n1: a file exactly `max` long is whole).
+    nonisolated static func tail(_ path: String, max: Int) -> (bytes: [UInt8], cut: Bool)? {
         var st = stat()
         guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }   // nothing else is ever opened
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size >= 0 else { return nil }   // swapped since lstat
-        let n = Int(min(st.st_size, off_t(max)))
+        let n = Int(min(st.st_size, off_t(max))), start = st.st_size - off_t(n)
         var buf = [UInt8](repeating: 0, count: n)
-        let got = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress, n, st.st_size - off_t(n)) }
+        let got = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress, n, start) }
         guard got >= 0 else { return nil }
-        return Array(buf.prefix(got))
+        return (Array(buf.prefix(got)), start > 0)
     }
 
     /// The shown text of `path`'s tail; nil: unavailable (the row says so).
@@ -3449,22 +3453,36 @@ struct XrayShellOutput: View {
 enum XrayAgentTail {
     static let maxBytes = 128 << 10
     static let maxLines = 30
+    /// Only for a file with no record at all (#2318 h1).
     static let empty = "No messages yet"
+    /// Records, none shown in the tail (tool results, thinking, or one record longer than maxBytes) and nothing on screen.
+    static let hidden = "The latest output is not shown here (tool results, thinking or a very long record)"
     /// The input field a tool call is shown by, the first present.
     static let argKeys = ["description", "command", "file_path", "pattern", "path", "url", "query", "prompt", "subject"]
 
+    /// A read: the shown lines (the last maxLines), and `records`: the file holds a record, shown or not, whole or cut.
+    struct Tail: Equatable, Sendable { var lines: [String]; var records: Bool }
+
     /// nil: unavailable (no such regular file yet).
-    nonisolated static func read(_ path: String) -> [String]? {
-        guard let b = bytes(path) else { return nil }
-        var d = b[...]
-        if b.count == maxBytes, let nl = d.firstIndex(of: 0x0A) { d = d[(nl + 1)...] } else if b.count == maxBytes { return [] }
-        var out: [String] = []
+    nonisolated static func read(_ path: String) -> Tail? {
+        guard let t = XrayShellTail.tail(path, max: maxBytes) else { return nil }
+        var d = t.bytes[...], out: [String] = [], records = t.cut
+        if t.cut { d = d.firstIndex(of: 0x0A).map { d[($0 + 1)...] } ?? [] }   // the cut first line; no newline: one record over maxBytes
         for l in d.split(separator: 0x0A) where !l.isEmpty {
+            records = true
             for item in TranscriptDecoder.decode(line: Data(l), cap: 400).items { if let t = text(item) { out.append(t) } }
         }
-        return Array(out.suffix(maxLines))
+        return Tail(lines: Array(out.suffix(maxLines)), records: records)
     }
-    nonisolated static func bytes(_ path: String) -> [UInt8]? { XrayShellTail.bytes(path, max: maxBytes) }
+
+    /// The lines to show after a read, given those shown before: records but nothing showable keep a non-empty list on
+    /// screen, else say so (`hidden`); [] (the view's `empty`) only for a file with no record; nil: unavailable.
+    nonisolated static func shown(_ r: Tail?, before: [String]?) -> [String]? {
+        guard let r else { return nil }
+        guard r.lines.isEmpty, r.records else { return r.lines }
+        if let before, !before.isEmpty { return before }
+        return [hidden]
+    }
 
     nonisolated static func text(_ item: DecodedEntry.Item) -> String? {
         func one(_ s: String) -> String? {
@@ -3510,7 +3528,8 @@ enum XrayAgentTail {
             guard let self, !Task.isCancelled else { return }
             self.task = nil
             self.reads += 1
-            if self.lines != .some(r) { self.lines = .some(r) }
+            let next = XrayAgentTail.shown(r, before: self.lines ?? nil)
+            if self.lines != .some(next) { self.lines = .some(next) }
             if r == nil { self.watch = nil }   // gone or not made yet: watch again on the next refresh
             if self.again { self.again = false; self.refresh() }
         }

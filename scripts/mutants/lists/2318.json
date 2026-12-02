@@ -1,0 +1,54 @@
+{
+ "entry": "2318",
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "2318-tail-cut-by-count",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return (Array(buf.prefix(got)), start > 0)",
+   "new": "return (Array(buf.prefix(got)), n == max)",
+   "expect": "killed",
+   "note": "truncated-vs-size check -> the read count (the old b.count == maxBytes); testTailOfAFileExactlyMaxBytesKeepsItsFirstLine (first line dropped: lines [] instead of [\"› Fix the parser\"])"
+  },
+  {
+   "name": "2318-tail-no-keep",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if let before, !before.isEmpty { return before }\n",
+   "new": "        if false, let before, !before.isEmpty { return before }\n",
+   "expect": "killed",
+   "note": "keep-previous-lines rule off; testLiveViewKeepsLinesWhenTheTailHasNothingShowable \"the lines on screen stay\" (gets [hidden]); testTailOfOnlyUnshownRecordsIsNotNoMessages \"lines on screen stay\""
+  },
+  {
+   "name": "2318-tail-hidden-never",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard r.lines.isEmpty, r.records else { return r.lines }",
+   "new": "guard r.lines.isEmpty, false else { return r.lines }",
+   "expect": "killed",
+   "note": "records but nothing showable -> [] (\"No messages yet\", the h1 bug); testTailOfOneOverLongRecordIsNotEmpty, testTailOfOnlyUnshownRecordsIsNotNoMessages (shown == [hidden])"
+  },
+  {
+   "name": "2318-tail-records-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var d = t.bytes[...], out: [String] = [], records = t.cut",
+   "new": "var d = t.bytes[...], out: [String] = [], records = true",
+   "expect": "killed",
+   "note": "empty-file-only rule: an empty file counted as having records; testTrulyEmptyFileSaysNoMessagesYet (Tail records false; model .some([]))"
+  },
+  {
+   "name": "2318-tail-records-from-cut-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            records = true\n",
+   "new": "            records = t.cut\n",
+   "expect": "killed",
+   "note": "whole records not counted; testTailOfOnlyUnshownRecordsIsNotNoMessages (Tail records true expected)"
+  },
+  {
+   "name": "2318-idle-any-session-r2",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard pending == nil, queued == target, queuedKey == key else { return false }",
+   "new": "guard pending == nil, queued == target else { return false }",
+   "expect": "killed",
+   "note": "queued switch fires on another session's idle edge; testQueuedSwitchFiresOnceOnIdleAndDropsWhenTheUserMovesOn \"another session's idle edge leaves the switch queued\" (queued nil) and \"and starts no switch\" (pending set)"
+  }
+ ]
+}

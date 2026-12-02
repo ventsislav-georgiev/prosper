@@ -515,6 +515,11 @@ final class XrayAgentSwitchTests: XCTestCase {
         sw.busyChanged(Self.ref("a2", busy: false), go("a2"))
         XCTAssertEqual(dch, [], "another row's idle edge runs nothing")
         sw.busyChanged(Self.ref("a1", busy: false, key: AgentSessionKey(dir: Self.dir, name: "web")), go("a1"))
+        // red with `guard pending == nil, queued == target else { return false }` in XrayAgentSwitch.idle (mutant
+        // 2318-idle-any-session): the wrong session's edge ran the switch inside a Task, unseen without these checks
+        XCTAssertEqual(sw.state.queued, "a1", "another session's idle edge leaves the switch queued")
+        XCTAssertNil(sw.state.pending, "and starts no switch")
+        await settle()
         XCTAssertEqual(dch, [], "the same id in another session runs nothing")
         sw.busyChanged(Self.ref("a1", busy: false), go("a1"))
         await settle()
@@ -567,7 +572,7 @@ final class XrayAgentSwitchTests: XCTestCase {
     func testTailShowsMessagesAndToolCalls() throws {
         let f = tempDir().appendingPathComponent("agent-a1.jsonl")
         try Data(Self.lines.joined().utf8).write(to: f)
-        XCTAssertEqual(XrayAgentTail.read(f.path), ["› Fix the parser", "Reading it first.", "→ Read: /w/p.swift", "→ Bash: Run the tests", "✗ exit 1"])
+        XCTAssertEqual(XrayAgentTail.read(f.path)?.lines, ["› Fix the parser", "Reading it first.", "→ Read: /w/p.swift", "→ Bash: Run the tests", "✗ exit 1"])
         XCTAssertTrue(XrayAgentTail.read(f.deletingLastPathComponent().appendingPathComponent("none.jsonl").path) == nil, "unavailable")
         XCTAssertTrue(XrayAgentTail.read(f.deletingLastPathComponent().path) == nil, "a directory is never read")
     }
@@ -578,10 +583,94 @@ final class XrayAgentSwitchTests: XCTestCase {
         let filler = #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"old"}]}}"# + "\n"
         let body = String(repeating: filler, count: XrayAgentTail.maxBytes / filler.utf8.count + 50) + Self.lines[1]
         try Data(body.utf8).write(to: f)
-        let got = try XCTUnwrap(XrayAgentTail.read(f.path))
+        let got = try XCTUnwrap(XrayAgentTail.read(f.path)?.lines)
         XCTAssertEqual(got.count, XrayAgentTail.maxLines)
         XCTAssertEqual(got.suffix(2), ["Reading it first.", "→ Read: /w/p.swift"])
         XCTAssertEqual(got.first, "old")
+    }
+
+    /// #2318 h1, red at 8b326a26 on `else if b.count == maxBytes { return [] }`: the final record is longer than maxBytes
+    /// (a big tool result, stored twice): no newline in the tail. The file has records: never "No messages yet".
+    func testTailOfOneOverLongRecordIsNotEmpty() throws {
+        let f = tempDir().appendingPathComponent("agent-a1.jsonl")
+        try Data((Self.lines[0] + Self.result(XrayAgentTail.maxBytes + 10)).utf8).write(to: f)
+        let r = XrayAgentTail.read(f.path)
+        XCTAssertEqual(r, XrayAgentTail.Tail(lines: [], records: true))
+        XCTAssertEqual(XrayAgentTail.shown(r, before: nil), [XrayAgentTail.hidden], "nothing on screen: says the output is not shown")
+    }
+
+    /// #2318 h1, red at 8b326a26 on `return Array(out.suffix(maxLines))` (an empty list, shown as "No messages yet"): only
+    /// records the view leaves out (a tool result that is not an error, thinking).
+    func testTailOfOnlyUnshownRecordsIsNotNoMessages() throws {
+        let f = tempDir().appendingPathComponent("agent-a1.jsonl")
+        let thinking = #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"}]}}"# + "\n"
+        try Data((Self.lines[2] + thinking).utf8).write(to: f)
+        let r = XrayAgentTail.read(f.path)
+        XCTAssertEqual(r, XrayAgentTail.Tail(lines: [], records: true))
+        XCTAssertEqual(XrayAgentTail.shown(r, before: nil), [XrayAgentTail.hidden])
+        XCTAssertEqual(XrayAgentTail.shown(r, before: ["› Fix the parser"]), ["› Fix the parser"], "lines on screen stay")
+    }
+
+    /// #2318 n1, red at 8b326a26 on `if b.count == maxBytes, let nl = d.firstIndex(of: 0x0A)`: a file exactly maxBytes long
+    /// of whole lines was read whole, yet its first line was dropped as if cut.
+    func testTailOfAFileExactlyMaxBytesKeepsItsFirstLine() throws {
+        let f = tempDir().appendingPathComponent("agent-a1.jsonl")
+        let body = Self.lines[0] + Self.result(XrayAgentTail.maxBytes - Self.lines[0].utf8.count)
+        XCTAssertEqual(body.utf8.count, XrayAgentTail.maxBytes)
+        try Data(body.utf8).write(to: f)
+        XCTAssertEqual(XrayAgentTail.read(f.path), XrayAgentTail.Tail(lines: ["› Fix the parser"], records: true))
+        // one byte more: the first line is cut and dropped (the record after it shows nothing)
+        try Data(("x" + body).utf8).write(to: f)
+        XCTAssertEqual(XrayAgentTail.read(f.path), XrayAgentTail.Tail(lines: [], records: true))
+    }
+
+    /// #2318 h1 guard, green at 8b326a26 (it returned [] here too): "No messages yet" stays for a file with no record.
+    func testTrulyEmptyFileSaysNoMessagesYet() async throws {
+        let f = tempDir().appendingPathComponent("agent-a1.jsonl")
+        for body in ["", "\n\n"] {
+            try Data(body.utf8).write(to: f)
+            XCTAssertEqual(XrayAgentTail.read(f.path), XrayAgentTail.Tail(lines: [], records: false))
+            XCTAssertEqual(XrayAgentTail.shown(XrayAgentTail.read(f.path), before: ["old"]), [], "no record: the view's empty line")
+        }
+        let m = XrayAgentLiveModel(path: f.path)
+        m.refresh()
+        for _ in 0..<500 where m.reads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(m.lines, .some([]))
+        m.stop()
+    }
+
+    /// #2318 h1, red at 8b326a26 on `if self.lines != .some(r) { self.lines = .some(r) }`: a big record appended after a shown
+    /// line left nothing showable in the tail, and the list on screen was replaced by "No messages yet".
+    func testLiveViewKeepsLinesWhenTheTailHasNothingShowable() async throws {
+        let f = tempDir().appendingPathComponent("agent-a1.jsonl")
+        try Data(Self.lines[0].utf8).write(to: f)
+        let m = XrayAgentLiveModel(path: f.path)
+        m.settle = .zero
+        m.refresh()
+        for _ in 0..<500 where m.reads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(m.lines, .some(["› Fix the parser"]))
+        let n = m.reads
+        let h = try FileHandle(forWritingTo: f)
+        try h.seekToEnd()
+        try h.write(contentsOf: Data(Self.result(XrayAgentTail.maxBytes + 10).utf8))
+        try h.close()
+        XCTAssertEqual(XrayAgentTail.read(f.path), XrayAgentTail.Tail(lines: [], records: true), "nothing showable in the tail")
+        for _ in 0..<500 where m.reads == n { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertGreaterThan(m.reads, n, "the watch saw the append")
+        XCTAssertEqual(m.lines, .some(["› Fix the parser"]), "the lines on screen stay")
+        m.stop()
+        let fresh = XrayAgentLiveModel(path: f.path)
+        fresh.refresh()
+        for _ in 0..<500 where fresh.reads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(fresh.lines, .some([XrayAgentTail.hidden]), "nothing shown before: says so, never the empty line")
+        fresh.stop()
+    }
+
+    /// A non-error tool result record exactly `size` bytes long (newline included); the view shows nothing of it.
+    static func result(_ size: Int) -> String {
+        let head = #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":""#
+        let end = #""}]}}"# + "\n"
+        return head + String(repeating: "x", count: size - head.utf8.count - end.utf8.count) + end
     }
 
     static let lines = [
