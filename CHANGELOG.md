@@ -46,6 +46,9 @@ tag from the now-released section and put it on the new top draft.
 - The new session form's Name field starts empty, with no hint text. (#2308)
 - X-ray PRs tab: every pull request row shows its auto-merge state in its own column (on, off, being
   set, or unavailable with the reason), and a click on it turns auto-merge on or off. (#2309)
+- Agent Sessions: Run on a command pill types the command into a working Claude session whose input
+  box has a title or mode label on its top border, so Claude Code queues it and runs it after the
+  current step, instead of refusing with "Couldn't confirm. Open in terminal". (#2311)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own

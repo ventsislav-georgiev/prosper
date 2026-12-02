@@ -566,8 +566,15 @@ struct AgentWindowDriver: Sendable {
     }
 
     static func isComposer(_ lines: [String], _ k: Int) -> Bool {
-        k > 0 && AgentPrompt.isRule(lines[k - 1]) && lines[k].first == "\u{276F}"
+        k > 0 && isTopRule(lines[k - 1]) && lines[k].first == "\u{276F}"
             && lines[(k + 1)...].contains(where: AgentPrompt.isRule)
+    }
+
+    /// #2311: the rule over Claude Code's composer. Claude Code labels it at its right end ("───── <label> ─": the
+    /// session's title, a mode tag, a viewed subagent's description), so a rule's start is enough, as dch's
+    /// composer_find (is_rule) reads it; the closing rule below stays a bare one.
+    static func isTopRule(_ line: String) -> Bool {
+        AgentPrompt.isRule(line) || line.drop(while: { $0 == " " }).hasPrefix("\u{2500}")
     }
 
     /// #1065: the screen's bottom-most numbered line is inside the composer, between its "❯" line
@@ -644,7 +651,7 @@ struct AgentWindowDriver: Sendable {
     static func shellComposerShown(_ screen: String) -> Bool {
         let lines = AgentPrompt.unframe(screen.split(separator: "\n", omittingEmptySubsequences: false))
         return lines.indices.contains { k in
-            k > 0 && AgentPrompt.isRule(lines[k - 1]) && lines[k].first == "!"
+            k > 0 && isTopRule(lines[k - 1]) && lines[k].first == "!"
                 && lines[(k + 1)...].contains(where: AgentPrompt.isRule)
         }
     }

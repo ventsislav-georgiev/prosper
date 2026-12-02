@@ -523,6 +523,58 @@ final class XrayCommandPillTests: XCTestCase {
         XCTAssertEqual(d.run("! ls"), .answered(AgentWindowText.ranQueued))
     }
 
+    /// #2311: a working Claude session as Claude Code draws it: the spinner line, and the composer's top rule labeled at
+    /// its right end ("───── <title> ─", the session's title; dch's composer_find reads any rule's start).
+    static func workingScreen(composer: String = "❯ ", label: String = " prosper ") -> String {
+        let rule = AgentWindowInteractionTests.rule
+        let top = String(repeating: "─", count: 100 - label.count - 1) + label + "─"
+        return ["⏺ Bash(make test)", "  ⎿  Running…", "", "* Transfiguring… (2m 44s · ↓ 4.4k tokens)", "", top, composer, rule,
+                "  ⏵⏵ accept edits on (shift+tab to cycle)"].joined(separator: "\n")
+    }
+
+    /// One line longer than the 100-column composer: dch's typed text wraps over two rows.
+    static let longCommand = "/Users/example/.config/prosper/kits/io.example.agent-kit/bin/autologin --setup --profile example-profile"
+
+    /// #2311: red if Run on a working session whose composer's top rule carries a label (the operator's case: the read
+    /// found no composer and refused as unconfirmed, nothing typed) does not type the long one-line "!" command once
+    /// and answer ranQueued; or the bare-rule working screen stops sending.
+    func testRunWhileWorkingUnderALabeledComposerRuleTypesTheLongCommand() {
+        XCTAssertGreaterThan(("! " + Self.longCommand).count, 100, "longer than the composer is wide")
+        for screen in [Self.workingScreen(), Self.workingScreen(label: " plan mode  @reviewer ")] {
+            XCTAssertTrue(AgentWindowDriver.composerShown(screen), screen)
+            XCTAssertNil(AgentWindowDriver.refusal(screen), screen)
+            let f = Fake(statuses: ["working"], screens: [screen])
+            let i = interaction(f)
+            var told: [String] = []
+            var s = session(.working)
+            s.claudeForeground = true
+            i.run(Self.longCommand, session: s) { told.append($0) }
+            until("answered") { !told.isEmpty }
+            XCTAssertEqual(told, [AgentWindowText.ranQueued], screen)
+            XCTAssertEqual(f.lock.withLock { f.says }, ["! " + Self.longCommand], "typed once, Enter by dch's --say")
+            XCTAssertEqual(f.lock.withLock { f.keys }, [])
+        }
+        let bare = Fake(statuses: ["working"], screens: [Self.workingScreen().replacingOccurrences(
+            of: String(repeating: "─", count: 90) + " prosper ─", with: AgentWindowInteractionTests.rule)])
+        XCTAssertEqual(runVia(bare, .working), [AgentWindowText.ranQueued])
+    }
+
+    /// #2311: red if a labeled composer rule lets through what must still refuse: a draft in the composer (dch's draft
+    /// skip), Claude's shell mode, a prompt, or a screen with no composer at all.
+    func testALabeledComposerRuleKeepsEveryRefusal() {
+        let draft = #"{"name":"s","result":"skipped","reason":"draft","detail":""}"#
+        let f = Fake(statuses: ["working"], screens: [Self.workingScreen(composer: "❯ fix the build")], reply: draft)
+        XCTAssertEqual(runVia(f, .working), [AgentWindowText.runComposerText])
+        XCTAssertEqual(f.lock.withLock { f.keys }, [], "nothing after dch's skipped say")
+        let shell = Fake(statuses: ["working"], screens: [Self.workingScreen(composer: "! ls")])
+        XCTAssertEqual(runVia(shell, .working), [AgentWindowText.shellMode])
+        let noComposer = Fake(statuses: ["working"], screens: [Self.workingScreen(composer: "  ⎿  output")])
+        XCTAssertEqual(runVia(noComposer, .working), [AgentWindowText.unconfirmed])
+        let prompt = Fake(statuses: ["working"], screens: [AgentWindowInteractionTests.permission()])
+        XCTAssertEqual(runVia(prompt, .working), [AgentWindowText.promptShown])
+        for x in [shell, noComposer, prompt] { XCTAssertEqual(x.lock.withLock { x.says }, []) }
+    }
+
     /// (c) Red if dch's --say "draft" skip (its gate saw typed, not dim, text in the composer) says anything but
     /// runComposerText, or anything but that one --say reached the session (no key, no Enter after it).
     func testRunRefusesWhenDchSaysTheComposerHasADraft() {
