@@ -1,0 +1,30 @@
+{
+ "entry": "2281",
+ "filter": "FileWatcherTests/(testWriteBetweenOpenAndResumeReachesOnChange|testUnchangedFileDoesNotFireOnArm|testFirstArmOfAnExistingFileFiresNothing)",
+ "mutants": [
+  {
+   "name": "2281-no-post-resume-fire",
+   "file": "app/Sources/ProsperApp/FileWatcher.swift",
+   "old": "if afterAbsence || (changed && !beforeReload) { fire() }",
+   "new": "if afterAbsence { fire() }",
+   "expect": "killed",
+   "note": "The fix reverted: a gap write fires nothing: testWriteBetweenOpenAndResumeReachesOnChange."
+  },
+  {
+   "name": "2281-stamp-compare-inverted",
+   "file": "app/Sources/ProsperApp/FileWatcher.swift",
+   "old": "let changed = now != seen",
+   "new": "let changed = now == seen",
+   "expect": "killed",
+   "note": "An unchanged file fires on arm and a gap write does not: both new rows and the first-arm row."
+  },
+  {
+   "name": "2281-no-init-stamp",
+   "file": "app/Sources/ProsperApp/FileWatcher.swift",
+   "old": "        seen = stat(url.path, &st) == 0 ? Self.stamp(st) : nil\n",
+   "new": "",
+   "expect": "killed",
+   "note": "No stamp at init: every first arm of an existing file looks changed and fires: testUnchangedFileDoesNotFireOnArm."
+  }
+ ]
+}
