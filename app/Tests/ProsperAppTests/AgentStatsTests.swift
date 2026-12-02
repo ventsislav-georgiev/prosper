@@ -109,8 +109,8 @@ final class AgentStatsTests: XCTestCase {
         let d = try doc()
         XCTAssertEqual(AgentStatsTable.kpis(d, .overview).map(\.title),
                        ["Week used", "Points", "Spend", "Entries closed", "PRs merged", "Points per entry"])
-        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Beta"))).map(\.title), ["Week used", "Points", "Spend"],
-                       "null outputs: left out; #2304: a group shows the week used beside its points")
+        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Beta"))).map(\.title), ["Week used (all accounts)", "Points", "Spend"],
+                       "null outputs: left out; #2304: a group shows the week used beside its points; n2: as all accounts'")
         XCTAssertEqual(AgentStatsTable.kpis(d, .session(nil, "api")).first?.title, "Points", "a session: no capacity block")
         XCTAssertEqual(AgentStatsTable.kpis(d, .group(.ungrouped)), [], "no totals for Ungrouped: nothing invented")
         XCTAssertEqual(AgentStatsTable.kpis(d, .overview).first?.value, "120")
@@ -136,6 +136,31 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertTrue(AgentStatsTableView.numberColumns.contains(.capacityShare))
         XCTAssertEqual(levels.map { !AgentStatsTable.waste(d, $0).isEmpty }, [true, true, false, true],
                        "#2305: waste at every level with totals")
+    }
+
+    /// h1: a level holds each section once, each from its own totals: a session's Workers are its tiers, never the
+    /// overview's beside them; Waste likewise.
+    func testEachLevelHoldsEachSectionOnceFromItsOwnTotals() throws {
+        let d = try doc()
+        typealias S = AgentStatsTable.Section
+        func ids(_ l: AgentStatsLevel) -> [String] { AgentStatsTable.sections(d, l).map(\.id) }
+        let api = try XCTUnwrap(d.sessions["api"]).totals
+        let session = AgentStatsLevel.session(.named("Alpha"), "api")
+        XCTAssertEqual(ids(session), ["accounts", "workers", "waste"], "one Workers, one Waste")
+        let sec = AgentStatsTable.sections(d, session)
+        XCTAssertEqual(sec.filter { if case .workers = $0 { true } else { false } }, [S.workers(api)], "the session's tiers")
+        XCTAssertNotEqual(api.workers, d.totals.workers, "precondition: the overview's tiers differ")
+        XCTAssertEqual(sec.last, .waste(AgentStatsTable.waste(d, session)))
+        XCTAssertEqual(AgentStatsTable.waste(d, session)[0].value, "2 \u{00B7} median 30 s \u{00B7} p90 50 s")
+        XCTAssertEqual(ids(.overview), ["table", "resets", "workers", "waste"])
+        XCTAssertEqual(AgentStatsTable.sections(d, .overview)[2], .workers(d.totals))
+        XCTAssertEqual(ids(.group(.named("Alpha"))), ["table", "resets", "waste"])
+        XCTAssertEqual(AgentStatsTable.sections(d, .group(.named("Alpha"))).last, .waste(AgentStatsTable.waste(d, .group(.named("Alpha")))))
+        XCTAssertEqual(ids(.group(.ungrouped)), ["table", "resets"], "no totals: no waste")
+        XCTAssertEqual(ids(.session(nil, "gone")), ["none"], "a session the document lacks: no overview numbers in its place")
+        for l in [AgentStatsLevel.overview, .group(.named("Alpha")), .group(.ungrouped), session] {
+            XCTAssertEqual(Set(ids(l)).count, ids(l).count, "no id twice in one scroll layout: \(l)")
+        }
     }
 
     func testTierChartSeries() throws {
@@ -165,7 +190,7 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(r.map(\.label), ["acct-a", "unlabeled-1"])
         XCTAssertEqual(r.map(\.at), ["Sat 5 Dec, 08:00", "no reading"])
         let g = AgentStatsTable.kpis(d, .group(.named("Alpha")))
-        XCTAssertEqual(g.first, .init(title: "Week used", value: "120", detail: "of 200 (2 account-weeks)"))
+        XCTAssertEqual(g.first, .init(title: "Week used (all accounts)", value: "120", detail: "of 200 (2 account-weeks)"))
         XCTAssertEqual(g[1].detail, "15% of a week's capacity")
         var s = AgentStatsSort()
         s.click(.capacityShare)
@@ -370,6 +395,51 @@ final class AgentStatsTests: XCTestCase {
     }
 
     // MARK: loader
+
+    /// INFO-2: stats.py keys a group by `name.strip()`; a sidebar name with spaces around it finds its totals.
+    func testGroupNamesTrimmedAsStatsPyDoes() throws {
+        let d = try doc()
+        XCTAssertEqual(AgentStatsRequest.kitName(" \tAlpha\n\u{1F}"), "Alpha", "Python's strip() also drops 0x1C-0x1F")
+        XCTAssertEqual(AgentStatsRequest.kitName("A b"), "A b")
+        let l = AgentStatsLevel.group(.named("  Alpha "))
+        XCTAssertEqual(AgentStatsTable.totals(d, l)?.points.total, 30)
+        XCTAssertEqual(AgentStatsTable.children(d, l).map(\.name), ["api", "web"])
+        XCTAssertEqual(Set(AgentStatsTable.burn(d, l, hourly: false).map(\.part)), ["api", "web"])
+        XCTAssertEqual(AgentStatsRequest.argv(tool: "t", groups: [("\n ", ["a"]), (" Beta", ["ops"])], window: .week, now: Date()),
+                       ["t", "stats", "--group= Beta=ops", "--since", "7d", "--json"], "a name stats.py would refuse is left out")
+    }
+
+    /// A runner that runs until cancelled and counts its starts and cancels (as AgentStatsProcessRunner's onCancel).
+    final class HangingRunner: AgentStatsRunning, @unchecked Sendable {
+        private let lock = NSLock()
+        private var counts = (started: 0, cancelled: 0)
+        var started: Int { lock.withLock { counts.started } }
+        var cancelled: Int { lock.withLock { counts.cancelled } }
+        func run(_ argv: [String]) async throws -> Data {
+            lock.withLock { counts.started += 1 }
+            return try await withTaskCancellationHandler {
+                try await Task.sleep(nanoseconds: 30_000_000_000)
+                return Data()
+            } onCancel: { [self] in lock.withLock { counts.cancelled += 1 } }
+        }
+    }
+
+    /// n3: a superseded load and stop() reach the runner, so the child is terminated, not left running.
+    func testStopAndNewerLoadCancelTheRunner() async {
+        let fake = HangingRunner()
+        let m = AgentStatsModel(level: .overview, groups: [], tool: "/k/spend-report.py", runner: fake)
+        func until(_ ok: () -> Bool) async { for _ in 0..<400 where !ok() { try? await Task.sleep(nanoseconds: 5_000_000) } }
+        m.load()
+        await until { fake.started == 1 }
+        m.setWindow(.month)
+        await until { fake.started == 2 && fake.cancelled == 1 }
+        XCTAssertEqual(fake.cancelled, 1, "a newer load cancels the older run")
+        m.stop()
+        await until { fake.cancelled == 2 }
+        XCTAssertEqual(fake.started, 2)
+        XCTAssertEqual(fake.cancelled, 2, "stop() cancels the run")
+        XCTAssertEqual(m.phase, .loading, "a cancelled run shows no answer")
+    }
 
     func testLoaderRunsOnceAndReportsAFailure() async {
         let fake = FakeRunner(.failure(AgentStatsFailure(reason: "ledger locked")))

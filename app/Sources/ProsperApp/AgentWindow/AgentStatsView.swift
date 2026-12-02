@@ -69,16 +69,8 @@ struct AgentStatsView: View {
                 VStack(alignment: .leading, spacing: sz(18)) {
                     AgentStatsKPIStrip(kpis: AgentStatsTable.kpis(d, level)).id("kpi")
                     AgentStatsBurnChart(bars: AgentStatsTable.burn(d, level, hourly: stats.window == .today)).id("chart")
-                    if case .session(_, let n) = level {
-                        sessionDetail(d, d.sessions[n])
-                    } else {
-                        AgentStatsTableView(stats: stats, rows: stats.rows)
-                    }
-                    // #2304: the capacity block at the group comparison and a group; the tier charts at the overview
-                    if AgentStatsTable.showsCapacity(level) { AgentStatsResets(resets: AgentStatsTable.resets(d)).id("resets") }
-                    if AgentStatsTable.showsTiers(level) { AgentStatsWorkers(totals: d.totals).id("workers") }
-                    // #2305: waste at every level with totals (a session's sits in its detail, after its workers)
-                    if case .session = level {} else { AgentStatsWaste(lines: AgentStatsTable.waste(d, level)).id("waste") }
+                    // h1: each section once, from this level's totals (AgentStatsTable.sections)
+                    ForEach(AgentStatsTable.sections(d, level)) { section($0, d).id($0.id) }
                 }
                 .scrollTargetLayout()
                 .padding(sz(18))
@@ -88,25 +80,30 @@ struct AgentStatsView: View {
         }
     }
 
-    /// A session: its account mix, its workers by tier, its waste; sections top to bottom.
-    @ViewBuilder func sessionDetail(_ d: AgentStatsDoc, _ s: AgentStatsDoc.Session?) -> some View {
-        if let s {
-            AgentStatsSection(title: "Account mix") {
-                let rows = AgentStatsTable.accounts(s.totals), total = s.totals.points.total ?? 0
-                if rows.isEmpty { AgentStatsNote("No points in this window") }
-                ForEach(rows) { r in
-                    HStack {
-                        Text(verbatim: r.name).lineLimit(1)
-                        Spacer()
-                        AgentStatsShareBar(share: total > 0 ? (r.points ?? 0) / total : 0)
-                        Text(r.points.map(AgentStatsTable.points) ?? "\u{2014}").monospacedDigit().frame(width: sz(70), alignment: .trailing)
-                    }
+    @ViewBuilder func section(_ s: AgentStatsTable.Section, _ d: AgentStatsDoc) -> some View {
+        switch s {
+        case .table: AgentStatsTableView(stats: stats, rows: stats.rows)
+        case .accounts(let t): accounts(t)
+        case .noSession: AgentStatsNote("No activity for this session in this window")
+        case .resets: AgentStatsResets(resets: AgentStatsTable.resets(d))
+        case .workers(let t): AgentStatsWorkers(totals: t)
+        case .waste(let lines): AgentStatsWaste(lines: lines)
+        }
+    }
+
+    /// A session's account mix: each account's points and its share of the session's.
+    func accounts(_ t: AgentStatsDoc.Totals) -> some View {
+        AgentStatsSection(title: "Account mix") {
+            let rows = AgentStatsTable.accounts(t), total = t.points.total ?? 0
+            if rows.isEmpty { AgentStatsNote("No points in this window") }
+            ForEach(rows) { r in
+                HStack {
+                    Text(verbatim: r.name).lineLimit(1)
+                    Spacer()
+                    AgentStatsShareBar(share: total > 0 ? (r.points ?? 0) / total : 0)
+                    Text(r.points.map(AgentStatsTable.points) ?? "\u{2014}").monospacedDigit().frame(width: sz(70), alignment: .trailing)
                 }
-            }.id("accounts")
-            AgentStatsWorkers(totals: s.totals).id("workers")
-            AgentStatsWaste(lines: AgentStatsTable.waste(d, stats.level)).id("waste")
-        } else {
-            AgentStatsNote("No activity for this session in this window").id("none")
+            }
         }
     }
 }

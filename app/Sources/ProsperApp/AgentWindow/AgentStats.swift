@@ -203,13 +203,18 @@ enum AgentStatsRequest {
         }
     }
 
+    /// A group name as stats.py keys it: `name.strip()` (Python's whitespace: Unicode White_Space plus the 0x1C-0x1F
+    /// separators, which Swift's whitespacesAndNewlines lacks). The argv and every lookup use this one rule.
+    static func kitName(_ name: String) -> String { name.trimmingCharacters(in: pyWhitespace) }
+    private static let pyWhitespace = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{1C}\u{1D}\u{1E}\u{1F}"))
+
     /// The argv: `<bin>/spend-report.py stats --group=NAME=a,b ... --since <w> --json`. `--group=` keeps a name that
     /// starts with "-" a value. shortcut: a group name holding "=" or a member holding "," cannot be said in stats.py's
     /// NAME=a,b form; that group or member is left out (its numbers go to Ungrouped). Upgrade: a JSON groups file.
     static func argv(tool: String, groups: [(name: String, members: [String])], window: AgentStatsWindow,
                      now: Date, calendar: Calendar = .current) -> [String] {
         var out = [tool, "stats"]
-        for g in groups where !g.name.contains("=") && !g.name.trimmingCharacters(in: .whitespaces).isEmpty {
+        for g in groups where !g.name.contains("=") && !kitName(g.name).isEmpty {
             out.append("--group=" + g.name + "=" + g.members.filter { !$0.contains(",") }.joined(separator: ","))
         }
         return out + ["--since", window.since(now: now, calendar: calendar), "--json"]
@@ -356,11 +361,17 @@ enum AgentStatsTable {
         return points / (Double(c.accountWeeks) * 100)
     }
 
+    /// INFO-2: a sidebar group's entry in the document, found by stats.py's stripped name.
+    static func group(_ d: AgentStatsDoc, _ name: String) -> AgentStatsDoc.Group? {
+        let k = AgentStatsRequest.kitName(name)
+        return d.groups.first { $0.name == k }
+    }
+
     /// The level's totals (its KPI strip); nil: the document has none for it (Ungrouped, an unknown group or session).
     static func totals(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> AgentStatsDoc.Totals? {
         switch l {
         case .overview: d.totals
-        case .group(.named(let n)): d.groups.first { $0.name == n }?.totals
+        case .group(.named(let n)): group(d, n)?.totals
         case .group(.ungrouped): nil
         case .session(_, let n): d.sessions[n]?.totals
         }
@@ -388,7 +399,7 @@ enum AgentStatsTable {
             out.append(AgentStatsRow(id: "unattributed", name: unattributedTitle, points: d.unattributed.points,
                                      capacityShare: share(d.unattributed.points, d.capacity), dimmed: true))
             return out
-        case .group(.named(let n)): return sessions(d.groups.first { $0.name == n }?.members ?? [], .named(n))
+        case .group(.named(let n)): return sessions(group(d, n)?.members ?? [], .named(n))
         case .group(.ungrouped): return sessions(d.ungrouped, .ungrouped)
         case .session: return []
         }
@@ -409,6 +420,33 @@ enum AgentStatsTable {
     static func showsTiers(_ l: AgentStatsLevel) -> Bool {
         if case .group = l { return false }
         return true
+    }
+
+    /// h1: the sections under the chart, top to bottom, each from the level's own totals and each at most once: the
+    /// comparison table (or a session's account mix), the capacity block, workers by tier, waste.
+    enum Section: Equatable, Identifiable {
+        case table, accounts(AgentStatsDoc.Totals), noSession, resets, workers(AgentStatsDoc.Totals), waste([WasteLine])
+        var id: String {
+            switch self {
+            case .table: "table"; case .accounts: "accounts"; case .noSession: "none"; case .resets: "resets"
+            case .workers: "workers"; case .waste: "waste"
+            }
+        }
+    }
+
+    static func sections(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [Section] {
+        var out: [Section] = []
+        if case .session(_, let n) = l {
+            guard let s = d.sessions[n] else { return [.noSession] }
+            out.append(.accounts(s.totals))
+        } else {
+            out.append(.table)
+        }
+        if showsCapacity(l) { out.append(.resets) }
+        if showsTiers(l), let t = totals(d, l) { out.append(.workers(t)) }
+        let w = waste(d, l)
+        if !w.isEmpty { out.append(.waste(w)) }
+        return out
     }
 
     /// One bar of a tier chart: the tier (x), its series (the colour) and the value as the document carries it.
@@ -453,7 +491,7 @@ enum AgentStatsTable {
         switch l {
         case .overview: return d.groups.flatMap { series($0.totals, $0.name ?? "Sessions") }
         case .group(.named(let n)):
-            return (d.groups.first { $0.name == n }?.members ?? []).flatMap { m in d.sessions[m].map { series($0.totals, m) } ?? [] }
+            return (group(d, n)?.members ?? []).flatMap { m in d.sessions[m].map { series($0.totals, m) } ?? [] }
         case .group(.ungrouped): return d.ungrouped.flatMap { m in d.sessions[m].map { series($0.totals, m) } ?? [] }
         case .session(_, let n): return d.sessions[n].map { series($0.totals, n) } ?? []
         }
@@ -486,7 +524,8 @@ enum AgentStatsTable {
         let cap = Double(d.capacity.accountWeeks) * 100
         var out: [KPI] = []
         if showsCapacity(l), cap > 0, let used = d.capacity.weekPointsUsed {
-            out.append(KPI(title: "Week used", value: points(used),
+            // n2: the capacity reading is account-wide; beside a group's own points it says so
+            out.append(KPI(title: l == .overview ? "Week used" : "Week used (all accounts)", value: points(used),
                            detail: "of \(points(cap)) (\(d.capacity.accountWeeks) account-weeks)"))
         }
         if let p = t.points.total {
@@ -554,9 +593,12 @@ final class AgentStatsModel: ObservableObject {
         lastArgv = argv
         let runner = runner
         task = Task { [weak self] in
-            let r: Result<AgentStatsDoc, Error> = await Task.detached(priority: .userInitiated) {
+            // n3: a detached task does not inherit cancellation; stop() or a newer load cancels it here, so the
+            // runner's own handler terminates the child
+            let work = Task.detached(priority: .userInitiated) { () -> Result<AgentStatsDoc, Error> in
                 do { return .success(try AgentStatsDoc.decode(try await runner.run(argv))) } catch { return .failure(error) }
-            }.value
+            }
+            let r = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard let self, gen == self.generation, !Task.isCancelled else { return }
             switch r {
             case .success(let d): self.phase = .loaded(d)
