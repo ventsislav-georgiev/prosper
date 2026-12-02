@@ -63,6 +63,20 @@ final class PerfRecorderTests: XCTestCase {
         XCTAssertLessThanOrEqual(size, 200)
     }
 
+    /// #2286: a day written to exactly its share (maxBytes / 4) keeps the line that fills it.
+    func testDayFileFillsExactlyToItsShare() throws {
+        let t = Date().timeIntervalSince1970
+        let rec = PerfRecord(t: t, type: "op", ms: 9, op: "agents.switch")
+        let enc = JSONEncoder()
+        enc.outputFormatting = .sortedKeys
+        let one = try enc.encode(rec).count + 1
+        let store = PerfStore(dir: try tempDir(), maxBytes: 12 * one)   // a day's share: 3 lines
+        for _ in 0..<6 { store.append(rec) }
+        store.flush()
+        let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: store.dayFile(Date(timeIntervalSince1970: t)).path)[.size] as? Int)
+        XCTAssertEqual(size, 3 * one)
+    }
+
     /// Stall and op lines carry numbers, fixed names and event kinds only: no free-text field exists.
     func testRecordFormatHasNoTextFields() throws {
         let store = PerfStore(dir: try tempDir())

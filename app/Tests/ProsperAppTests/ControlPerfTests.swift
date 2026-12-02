@@ -132,6 +132,58 @@ final class ControlPerfTests: XCTestCase {
         XCTAssertTrue(ok.ok, "\(ok)")
     }
 
+    /// #2286: the argument bounds are inclusive and exact: since == until, epoch 0 and 10000000000, slowest 0 and 200.
+    func testArgumentBoundsAreInclusive() throws {
+        let now = 1_800_000_000.0
+        func range(_ args: [String: ControlJSON]) throws -> (since: Double, until: Double, slowest: Int) { try ControlPerf.range(args, now: now) }
+        let same = try range(["since": .number(100), "until": .number(100)])
+        XCTAssertEqual([same.since, same.until], [100, 100], "an empty range is valid")
+        let zero = try range(["since": .number(0), "until": .number(0)])
+        XCTAssertEqual([zero.since, zero.until], [0, 0], "epoch 0 is valid")
+        let top = try range(["since": .number(10_000_000_000 - 86_400), "until": .number(10_000_000_000)])
+        XCTAssertEqual(top.until, 10_000_000_000, "the largest epoch is valid")
+        XCTAssertThrowsError(try range(["until": .number(10_000_000_001), "since": .number(10_000_000_000)]))
+        XCTAssertThrowsError(try range(["until": .number(-1)])) { XCTAssertTrue(($0 as? ControlError)?.message.contains("'until'") == true) }
+        XCTAssertEqual(try range([:]).slowest, 20, "default")
+        XCTAssertEqual(try range(["slowest": .number(0)]).slowest, 0)
+        XCTAssertEqual(try range(["slowest": .number(200)]).slowest, 200)
+        XCTAssertThrowsError(try range(["slowest": .number(-1)]))
+    }
+
+    /// #2286: with no `slowest` the list holds the 20 slowest of 30 stalls; `slowest` 0 lists none.
+    func testSlowestDefaultsToTwentyAndZeroListsNone() async throws {
+        let s = try tempStore()
+        let now = Date().timeIntervalSince1970
+        ControlPerf.store = { s }
+        ControlPerf.now = { Date(timeIntervalSince1970: now) }
+        for i in 1...30 { s.append(stall(Double(i), now - 10)) }
+        func slow(_ args: [String: ControlJSON]) async -> [ControlJSON] {
+            let r = await call(args)
+            guard case .array(let a)? = object(r)["slowest"] else { XCTFail("\(r)"); return [] }
+            return a
+        }
+        let all = await slow([:])
+        XCTAssertEqual(all.count, 20)
+        guard case .object(let first)? = all.first else { return XCTFail("\(all)") }
+        XCTAssertEqual(first["ms"], .number(30))
+        let none = await slow(["slowest": .number(0)])
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    /// #2286: nearest rank rounds the rank up: 12 values at 0.95 is rank 11.4, so the 12th.
+    func testPercentileRankRoundsUp() {
+        XCTAssertEqual(ControlPerf.percentile((1...12).map(Double.init), 0.95), 12)
+        XCTAssertEqual(ControlPerf.percentile((1...12).map(Double.init), 0.5), 6)
+    }
+
+    /// #2286: ops are listed slowest p95 first, not by p50: "a" has the higher median and the lower p95.
+    func testOpsSortByP95NotP50() throws {
+        let j = ControlPerf.json(PerfStore.Read(ops: ["a": [5, 5, 6], "b": [1, 1, 100]]), since: 0, until: 1, slowest: 0, enabled: true)
+        guard case .object(let o) = j, case .array(let ops)? = o["ops"] else { return XCTFail("\(j)") }
+        let names = ops.compactMap { v -> ControlJSON? in if case .object(let d) = v { return d["op"] } else { return nil } }
+        XCTAssertEqual(names, [.string("b"), .string("a")])
+    }
+
     func testEmptyStoreGivesZeros() async throws {
         let s = try tempStore()
         ControlPerf.store = { s }

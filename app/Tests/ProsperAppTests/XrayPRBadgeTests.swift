@@ -417,6 +417,80 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertTrue(r[2].keys.contains { $0.hasPrefix("Auto-merge is on") }, "\(r[2])")
     }
 
+    /// The drawn row at 1-point steps: each badge's tooltip (its help) as first and last x.
+    private func extents(_ badges: [XrayPRBadge]) throws -> [String: ClosedRange<CGFloat>] {
+        let line = XrayBottomLine(id: "0 r#1", title: "r#1", badges: badges)
+        let (win, host) = AXTreeSupport.hosted(XrayBottomList(symbol: "arrow.triangle.pull", lines: [line], empty: "", unknown: ""),
+                                               CGSize(width: 480, height: 120))
+        defer { win.contentView = nil; win.close() }
+        XCTAssertFalse(win.isVisible, "never shown")
+        host.layoutSubtreeIfNeeded()
+        let y = sz(XrayText.pad) + sz(XrayText.rowHeight) / 2
+        let sel = Selector(("dynamicToolTipStringAtPoint:trackingRect:"))
+        let m = try XCTUnwrap(host.perform(Selector(("_dynamicToolTipManager")))?.takeUnretainedValue() as? NSObject, "tooltip manager")
+        let f = unsafeBitCast(try XCTUnwrap(class_getMethodImplementation(object_getClass(m), sel)), to: TipAt.self)
+        var out: [String: ClosedRange<CGFloat>] = [:]
+        for x in stride(from: CGFloat(1), to: host.bounds.width, by: 1) {
+            var r = CGRect.zero
+            if let s = f(m, sel, CGPoint(x: x, y: y), &r) as String? { out[s] = (out[s]?.lowerBound ?? x)...x }
+        }
+        return out
+    }
+
+    /// #2288: a symbol sits centred in the width of its column's widest one (the hidden samples in each badge): the three
+    /// CI and the three state symbols have one hover centre, and the first sample of a column is its widest, which is what the
+    /// empty-column template is sized to. Read off the hover areas of one-badge rows.
+    func testSymbolsCentreInTheirColumn() throws {
+        _ = ThemeStore.shared
+        for slot in [XrayPRBadge.Slot.ci, .state] {
+            let spans = try slot.samples.map { b -> ClosedRange<CGFloat> in
+                let row = try extents((slot == .ci ? [] : [XrayPRBadge.ci(.pass)]) + [b])
+                return try XCTUnwrap(row[XrayPRBadges.help(b, stale: nil)], "\(slot) \(b): \(row.keys)")
+            }
+            let mid = spans.map { ($0.lowerBound + $0.upperBound) / 2 }
+            let width = spans.map { $0.upperBound - $0.lowerBound }
+            XCTAssertGreaterThan(width[0], 4, "\(slot)")
+            for (m, w) in zip(mid, width) {
+                XCTAssertEqual(m, mid[0], accuracy: 1, "\(slot): centres \(mid)")
+                XCTAssertLessThanOrEqual(w, width[0] + 1, "\(slot): the first sample is the widest: \(width)")
+            }
+        }
+    }
+
+    /// #2288: an empty column keeps the width a badge of its kind takes (a symbol and "000" for a counted kind, two symbols
+    /// for the state column): the first column starts at the same x whether the others hold a badge or not.
+    func testEmptyColumnsKeepTheirWidth() throws {
+        _ = ThemeStore.shared
+        func left(_ badges: [XrayPRBadge]) throws -> CGFloat { try XCTUnwrap(extents(badges).values.map(\.lowerBound).min(), "\(badges)") }
+        let base = try left([.ci(.pass), .comments(5)])
+        for (name, row) in [("approvals", [XrayPRBadge.ci(.pass), .approvals(1), .comments(5)]),
+                            ("threads", [.ci(.pass), .threads(1, of: 2), .comments(5)]),
+                            ("one state", [.ci(.pass), .comments(5), .autoMerge]),
+                            ("two states", [.ci(.pass), .comments(5), .conflict, .draft])] {
+            XCTAssertEqual(try left(row), base, accuracy: 1, name)
+        }
+    }
+
+    /// #2288: the hidden templates draw nothing: a row with only a late badge has no ink where the earlier columns are.
+    func testEmptyColumnsDrawNothing() throws {
+        _ = ThemeStore.shared
+        func leftInk(_ badges: [XrayPRBadge]) throws -> Int {
+            let h = NSHostingView(rootView: XrayPRBadges(badges: badges).foregroundStyle(Color.black).fixedSize())
+            h.frame = CGRect(origin: .zero, size: h.fittingSize)
+            h.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(h.bitmapImageRepForCachingDisplay(in: h.bounds))
+            h.cacheDisplay(in: h.bounds, to: rep)
+            for x in 0..<rep.pixelsWide {
+                for y in 0..<rep.pixelsHigh where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 { return x }
+            }
+            return rep.pixelsWide
+        }
+        let alone = try leftInk([.comments(5)])
+        let withCI = try leftInk([.ci(.pass), .comments(5)])
+        XCTAssertLessThan(withCI, 4, "the CI badge sits at the left edge")
+        XCTAssertGreaterThan(alone, withCI + 8, "nothing drawn in the empty CI, review, approvals and threads columns")
+    }
+
     /// Each tooltip's first x along the row at `y` (2-point steps).
     func firstX(_ host: NSView, y: CGFloat) throws -> [String: CGFloat] {
         let sel = Selector(("dynamicToolTipStringAtPoint:trackingRect:"))

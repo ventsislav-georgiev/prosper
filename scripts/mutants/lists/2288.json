@@ -77,8 +77,7 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "template(slot).hidden().accessibilityHidden(true)",
    "new": "template(slot).accessibilityHidden(true)",
-   "expect": "survives",
-   "note": "test gap (#2288): the hidden() on the column template is not pinned; a visible template draws a second symbol that no tooltip or x-position row reads."
+   "expect": "killed"
   },
   {
    "name": "template-ignores-slot",
@@ -92,24 +91,21 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "                if b.count != nil { count(Text(verbatim: \"\")) }\n",
    "new": "",
-   "expect": "survives",
-   "note": "test gap (#2288): the width of an empty counted column (threads) is pinned by no row; testDrawnColumnsLineUp has no row with an empty counted column before a drawn one."
+   "expect": "killed"
   },
   {
    "name": "template-state-one-symbol",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "HStack(spacing: sz(4)) { symbol(b); symbol(b) }",
    "new": "HStack(spacing: sz(4)) { symbol(b) }",
-   "expect": "survives",
-   "note": "test gap (#2288): the empty state column's two-symbol width is pinned by no row (the state column is last, nothing is drawn after it)."
+   "expect": "killed"
   },
   {
    "name": "symbol-samples-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "            ForEach(b.slot.samples.map(\\.symbol), id: \\.self) { Image(systemName: $0).hidden() }\n",
    "new": "",
-   "expect": "survives",
-   "note": "test gap (#2288): the hidden widest-symbol sizing inside a badge is not pinned; no row compares badges of one column with different symbol widths."
+   "expect": "killed"
   },
   {
    "name": "count-template-dropped",
@@ -124,7 +120,7 @@
    "old": "case .ci: [.ci(.pass), .ci(.fail), .ci(.pending)]",
    "new": "case .ci: [.ci(.pass)]",
    "expect": "survives",
-   "note": "test gap (#2288): testBadgesFillFixedColumns pins only slot == s for samples, not their set; no drawn row compares CI symbol widths."
+   "note": "equivalent under the shipped SF Symbols metrics (#2288): pass, fail and pending draw 12 pt wide, so sizing by pass alone gives the same column; testSymbolsCentreInTheirColumn pins that the first sample is the widest."
   },
   {
    "name": "samples-state-one",
@@ -132,7 +128,7 @@
    "old": "case .state: [.conflict, .draft, .autoMerge]",
    "new": "case .state: [.conflict]",
    "expect": "survives",
-   "note": "test gap (#2288): same as samples-ci-one for the state column."
+   "note": "equivalent under the shipped SF Symbols metrics (#2288): conflict is the widest state symbol (12 pt vs 9 and 7) and sizing by it alone gives the same column; testSymbolsCentreInTheirColumn pins that the first sample is the widest."
   }
  ]
 }

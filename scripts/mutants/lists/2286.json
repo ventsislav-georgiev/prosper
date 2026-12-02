@@ -1,6 +1,6 @@
 {
  "entry": 2286,
- "filter": "ControlPerfTests|PerfRecorderTests/testWriteStopsAtTheByteCap|PerfRecorderTests/testByteCapDeletesTheOldestFirst|PerfRecorderTests/testDayCapDeletesTheOldestFiles",
+ "filter": "ControlPerfTests|PerfRecorderTests/testWriteStopsAtTheByteCap|PerfRecorderTests/testByteCapDeletesTheOldestFirst|PerfRecorderTests/testDayCapDeletesTheOldestFiles|PerfRecorderTests/testDayFileFillsExactlyToItsShare",
  "mutants": [
   {
    "name": "day-cap-is-whole-max",
@@ -21,8 +21,7 @@
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
    "old": "size + data.count + l.count <= dayMaxBytes",
    "new": "size + data.count + l.count < dayMaxBytes",
-   "expect": "survives",
-   "note": "boundary: no row writes a day to exactly dayMaxBytes, so < and <= read alike (testWriteStopsAtTheByteCap asserts size <= 200 only)."
+   "expect": "killed"
   },
   {
    "name": "since-after-until-allowed",
@@ -36,8 +35,7 @@
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "guard since <= until else",
    "new": "guard since < until else",
-   "expect": "survives",
-   "note": "test gap (#2286): no row sends since == until (an empty range is valid)."
+   "expect": "killed"
   },
   {
    "name": "range-limit-strict",
@@ -72,24 +70,21 @@
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "v.isFinite, v >= 0, v <= maxEpoch else",
    "new": "v.isFinite, v > 0, v <= maxEpoch else",
-   "expect": "survives",
-   "note": "test gap (#2286): the epoch lower bound is probed with -1 only, never 0."
+   "expect": "killed"
   },
   {
    "name": "epoch-negative-allowed",
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "v.isFinite, v >= 0, v <= maxEpoch else",
    "new": "v.isFinite, v <= maxEpoch else",
-   "expect": "survives",
-   "note": "test gap (#2286): -1 for 'since' is refused anyway by the later since/until/range guards (since -1 gives a 14-day+ span against the fixed now), so only an 'until' of -1 would pin v >= 0; no row sends one."
+   "expect": "killed"
   },
   {
    "name": "epoch-max-refused",
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "v.isFinite, v >= 0, v <= maxEpoch else",
    "new": "v.isFinite, v >= 0, v < maxEpoch else",
-   "expect": "survives",
-   "note": "test gap (#2286): the epoch upper bound is probed with 1e11 only, never exactly 10000000000."
+   "expect": "killed"
   },
   {
    "name": "epoch-max-raised",
@@ -103,16 +98,14 @@
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "v == v.rounded(), v >= 0, v <= Double(slowestMax)",
    "new": "v == v.rounded(), v > 0, v <= Double(slowestMax)",
-   "expect": "survives",
-   "note": "test gap (#2286): 'slowest' 0 (valid: no stalls listed) is never sent."
+   "expect": "killed"
   },
   {
    "name": "slowest-negative-allowed",
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "v == v.rounded(), v >= 0, v <= Double(slowestMax)",
    "new": "v == v.rounded(), v <= Double(slowestMax)",
-   "expect": "survives",
-   "note": "test gap (#2286): a negative 'slowest' is never sent (prefix of a negative count would trap)."
+   "expect": "killed"
   },
   {
    "name": "slowest-max-refused",
@@ -140,8 +133,7 @@
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "slowestDefault = 20,",
    "new": "slowestDefault = 21,",
-   "expect": "survives",
-   "note": "test gap (#2286): no row has more than 20 stalls through the default (testSlowestStallsAndEventCounts passes slowest: 3)."
+   "expect": "killed"
   },
   {
    "name": "slowest-prefix-one-more",
@@ -183,8 +175,7 @@
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "(p * Double(sorted.count)).rounded(.up)",
    "new": "(p * Double(sorted.count)).rounded()",
-   "expect": "survives",
-   "note": "test gap (#2286): every percentile row has a fractional rank of .5 or more or exactly whole; no row has p * count with a fraction under .5 (e.g. 12 values at 0.95 = 11.4)."
+   "expect": "killed"
   },
   {
    "name": "stats-unsorted",
@@ -212,8 +203,7 @@
    "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
    "old": "(name: $0.key, p95: percentile($0.value.sorted(), 0.95), s: stats($0.value))",
    "new": "(name: $0.key, p95: percentile($0.value.sorted(), 0.5), s: stats($0.value))",
-   "expect": "survives",
-   "note": "test gap (#2286): in testReportFlushesAndSortsOpsByP95 the p50 order (slow 5 over fast 2) equals the p95 order; no row has an op with the higher p50 and the lower p95."
+   "expect": "killed"
   }
  ]
 }
