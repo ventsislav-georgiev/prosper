@@ -38,6 +38,9 @@ tag from the now-released section and put it on the new top draft.
   out of the recording. (#2286)
 - Agent Sessions: hovering a pull request's approvals count on the PRs tab now lists the approving
   reviewers' GitHub usernames. (#2289)
+- X-ray: answering a question shows the whole question (its title and description, scrolling when
+  long), Return sends the ruling, Shift-Return adds a line and Esc cancels; a suggested answer puts
+  the keys in the field so Return sends it. (#2296)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own

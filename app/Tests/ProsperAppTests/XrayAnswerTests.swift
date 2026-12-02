@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import ProsperApp
 
@@ -225,8 +226,11 @@ final class XrayAnswerTests: XCTestCase {
         XCTAssertEqual(chips.map(\.recommended), [true, false])
         p.openAnswer(q)
         p.answerText = "something else"
+        p.answerFocused = false
         if let c = chips.last { p.pick(c) }
         XCTAssertEqual(p.answerText, "8080")
+        XCTAssertTrue(p.answerFocused, "#2296: a chip gives the field the keys, so Return sends")
+        XCTAssertNil(p.answerTask, "#2296: a chip never sends by itself")
         let long = XrayAnswerChip(id: 0, text: String(repeating: "y", count: 90), recommended: false)
         XCTAssertEqual(long.shown.count, 60, "60 visible characters; the whole text is its value")
     }
@@ -254,5 +258,46 @@ final class XrayAnswerTests: XCTestCase {
         let names = ControlRegistry.standard().commands.keys
         XCTAssertFalse(names.isEmpty)
         XCTAssertEqual(names.filter { $0.lowercased().contains("answer") }, [])
+    }
+
+    // MARK: #2296 the whole question, and the field's keys
+
+    /// Red at base: the header was one line (lineLimit(1)) of id and title, the description never shown.
+    func testTheHeaderIsTheWholeQuestion() {
+        var t = XrayTasks.Task(id: "OQ-228", title: String(repeating: "t", count: 120), status: .pending, label: "OPEN",
+                               blockedBy: [])
+        XCTAssertEqual(XrayPanelModel.answerHeader(t).title, "Answer OQ-228: " + String(repeating: "t", count: 120))
+        XCTAssertNil(XrayPanelModel.answerHeader(t).body)
+        t.note = "short note"
+        XCTAssertEqual(XrayPanelModel.answerHeader(t).body, "short note", "no description: the note")
+        t.description = "line one\nline two"
+        XCTAssertEqual(XrayPanelModel.answerHeader(t).body, "line one\nline two", "the description wins, newlines kept")
+        t.descriptionCut = true
+        XCTAssertEqual(XrayPanelModel.answerHeader(t).body, "line one\nline two\n" + XrayTaskCard.cutMark)
+        t.description = " \n "
+        XCTAssertEqual(XrayPanelModel.answerHeader(t).body, "short note", "a blank description is none")
+    }
+
+    /// Return alone sends only when Send would (else held: never a new line); Shift/Option/Control-Return add a line;
+    /// Esc cancels; IME marked text and other keys go to the field.
+    func testTheFieldKeys() {
+        func k(_ key: KeyEquivalent, _ m: EventModifiers = [], send: Bool = true, marked: Bool = false) -> XrayPanelModel.AnswerKey {
+            XrayPanelModel.answerKey(key, m, canSend: send, marked: marked)
+        }
+        XCTAssertEqual(k(.return), .send)
+        XCTAssertEqual(k(.return, send: false), .hold)
+        XCTAssertEqual(k(.return, [.capsLock, .numericPad]), .send, "lock and keypad flags do not count")
+        XCTAssertEqual(k(.return, .shift), .newline)
+        XCTAssertEqual(k(.return, .shift, send: false), .newline)
+        XCTAssertEqual(k(.return, .option), .newline)
+        XCTAssertEqual(k(.return, .control), .newline)
+        XCTAssertEqual(k(.return, .command), .pass)
+        XCTAssertEqual(k(.escape), .cancel)
+        XCTAssertEqual(k(.escape, send: false), .cancel)
+        XCTAssertEqual(k(.escape, .command), .pass)
+        XCTAssertEqual(k(.return, marked: true), .pass, "an IME's Return picks its candidate")
+        XCTAssertEqual(k(.escape, marked: true), .pass)
+        XCTAssertEqual(k(.tab), .pass)
+        XCTAssertEqual(k("a"), .pass)
     }
 }

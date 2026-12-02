@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // #2024 (design work/xa2024a/design.md sections 1.3, 2.3, 3, 4; P3): the Questions tab answers an Open question. The
@@ -133,8 +134,30 @@ extension XrayPanelModel {
         answerFocused = false   // #2156
     }
 
-    /// A chip replaces the field's text with its whole text.
-    func pick(_ c: XrayAnswerChip) { answerText = c.text; answerLine = nil }
+    /// A chip replaces the field's text with its whole text and gives the field the keys, so Return sends it (#2296);
+    /// a chip never sends by itself.
+    func pick(_ c: XrayAnswerChip) { answerText = c.text; answerLine = nil; answerFocused = true }
+
+    /// #2296: the editor's header, the whole question: "Answer <id>: <title>", then its description (the card's rule:
+    /// the description, marked when cut, else the note). Both are already cleaned by XrayTasks.task.
+    static func answerHeader(_ t: XrayTasks.Task) -> (title: String, body: String?) {
+        let desc = t.description.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 + (t.descriptionCut ? "\n" + XrayTaskCard.cutMark : "") }
+        return ("Answer \(t.id): \(t.title)", desc ?? t.note.flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    enum AnswerKey: Equatable { case send, newline, cancel, hold, pass }
+
+    /// #2296: a key in the ruling field. Return alone sends (only when Send would; else held, never a new line);
+    /// Shift-, Option- or Control-Return add a line; Esc cancels; an IME's marked text keeps both keys. `.pass`: the
+    /// field's own handling.
+    static func answerKey(_ key: KeyEquivalent, _ mods: EventModifiers, canSend: Bool, marked: Bool) -> AnswerKey {
+        let m = mods.intersection([.shift, .option, .control, .command])
+        guard !marked else { return .pass }
+        if key == .escape { return m.isEmpty ? .cancel : .pass }
+        guard key == .return else { return .pass }
+        if m.isEmpty { return canSend ? .send : .hold }
+        return m.contains(.command) ? .pass : .newline
+    }
 
     /// One dch process, off main (XrayPanels.run); its own task, so a poll's cancel never SIGTERMs a write.
     func sendAnswer() {
@@ -202,7 +225,7 @@ struct XrayAnswerEditor: View {
     var body: some View {
         if let q = panel.answerQuestion {
             VStack(alignment: .leading, spacing: sz(4)) {
-                Text(verbatim: "Answer \(q.id): \(q.title)").font(Neon.font(XrayText.small, weight: .semibold)).lineLimit(1)
+                header(q)
                 let chips = XrayAnswerChip.of(q)
                 if !chips.isEmpty {
                     XrayChipFlow(spacing: sz(4)) {
@@ -219,6 +242,7 @@ struct XrayAnswerEditor: View {
                     .onAppear { if panel.answerFocused { focused = true } }
                     .onChange(of: panel.answerFocused) { _, v in focused = v }
                     .onChange(of: focused) { _, v in panel.answerFocused = v }
+                    .onKeyPress(keys: [.return, .escape]) { k in key(k) }   // #2296
                 HStack(spacing: sz(6)) {
                     status
                     Spacer(minLength: sz(4))
@@ -233,6 +257,38 @@ struct XrayAnswerEditor: View {
         } else if panel.answerLine != nil {
             status.padding(.top, sz(4))
         }
+    }
+
+    /// #2296: the whole question, wrapped; past the cap it scrolls, so the chips, field and buttons stay in view.
+    func header(_ q: XrayTasks.Task) -> some View {
+        let h = XrayPanelModel.answerHeader(q)
+        let text = VStack(alignment: .leading, spacing: sz(2)) {
+            Text(verbatim: h.title).font(Neon.font(XrayText.small, weight: .semibold))
+            if let b = h.body { Text(verbatim: b).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        return ViewThatFits(in: .vertical) {
+            text
+            ScrollView(.vertical) { text }.frame(height: sz(120))
+        }
+        .frame(maxHeight: sz(120))
+    }
+
+    /// #2296: the field's Return and Esc (XrayPanelModel.answerKey); a new line goes in at the caret as the field
+    /// editor's own Option-Return does.
+    func key(_ k: KeyPress) -> KeyPress.Result {
+        let editor = NSApp.keyWindow?.firstResponder as? NSTextView
+        switch XrayPanelModel.answerKey(k.key, k.modifiers, canSend: panel.canSend, marked: editor?.hasMarkedText() == true) {
+        case .send: panel.sendAnswer()
+        case .cancel: panel.cancelAnswer()
+        case .hold: break
+        case .newline:
+            guard let editor else { return .ignored }
+            editor.insertNewlineIgnoringFieldEditor(nil)
+        case .pass: return .ignored
+        }
+        return .handled
     }
 
     var status: some View {
