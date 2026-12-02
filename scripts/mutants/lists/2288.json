@@ -1,0 +1,138 @@
+{
+ "entry": 2288,
+ "filter": "XrayPRBadgeTests",
+ "mutants": [
+  {
+   "name": "slot-threads-in-comments",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .threads: .threads\n",
+   "new": "        case .threads: .comments\n",
+   "expect": "killed"
+  },
+  {
+   "name": "slot-approvals-in-review",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .approvals: .approvals\n",
+   "new": "        case .approvals: .review\n",
+   "expect": "killed"
+  },
+  {
+   "name": "slot-comments-in-threads",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .comments: .comments\n",
+   "new": "        case .comments: .threads\n",
+   "expect": "killed"
+  },
+  {
+   "name": "slot-review-in-ci",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .review: .review\n",
+   "new": "        case .review: .ci\n",
+   "expect": "killed"
+  },
+  {
+   "name": "slot-autoMerge-own-column",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .conflict, .draft, .autoMerge: .state\n",
+   "new": "        case .conflict, .draft: .state\n        case .autoMerge: .comments\n",
+   "expect": "killed"
+  },
+  {
+   "name": "columns-drop-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Slot.allCases.map { s in badges.filter { $0.slot == s } }",
+   "new": "Slot.allCases.map { s in badges.filter { $0.slot == s } }.filter { !$0.isEmpty }",
+   "expect": "killed"
+  },
+  {
+   "name": "columns-wrong-match",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "badges.filter { $0.slot == s } }",
+   "new": "badges.filter { $0.slot != s } }",
+   "expect": "killed"
+  },
+  {
+   "name": "columns-reversed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Slot.allCases.map { s in badges.filter { $0.slot == s } }",
+   "new": "Slot.allCases.reversed().map { s in badges.filter { $0.slot == s } }",
+   "expect": "killed"
+  },
+  {
+   "name": "slot-order-swapped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case ci, review, approvals, threads, comments, state",
+   "new": "case ci, review, approvals, comments, threads, state",
+   "expect": "killed"
+  },
+  {
+   "name": "template-removed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                    template(slot).hidden().accessibilityHidden(true)\n",
+   "new": "                    EmptyView()\n",
+   "expect": "killed"
+  },
+  {
+   "name": "template-visible",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "template(slot).hidden().accessibilityHidden(true)",
+   "new": "template(slot).accessibilityHidden(true)",
+   "expect": "survives",
+   "note": "test gap (#2288): the hidden() on the column template is not pinned; a visible template draws a second symbol that no tooltip or x-position row reads."
+  },
+  {
+   "name": "template-ignores-slot",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "template(slot).hidden()",
+   "new": "template(.ci).hidden()",
+   "expect": "killed"
+  },
+  {
+   "name": "template-no-count",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                if b.count != nil { count(Text(verbatim: \"\")) }\n",
+   "new": "",
+   "expect": "survives",
+   "note": "test gap (#2288): the width of an empty counted column (threads) is pinned by no row; testDrawnColumnsLineUp has no row with an empty counted column before a drawn one."
+  },
+  {
+   "name": "template-state-one-symbol",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "HStack(spacing: sz(4)) { symbol(b); symbol(b) }",
+   "new": "HStack(spacing: sz(4)) { symbol(b) }",
+   "expect": "survives",
+   "note": "test gap (#2288): the empty state column's two-symbol width is pinned by no row (the state column is last, nothing is drawn after it)."
+  },
+  {
+   "name": "symbol-samples-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            ForEach(b.slot.samples.map(\\.symbol), id: \\.self) { Image(systemName: $0).hidden() }\n",
+   "new": "",
+   "expect": "survives",
+   "note": "test gap (#2288): the hidden widest-symbol sizing inside a badge is not pinned; no row compares badges of one column with different symbol widths."
+  },
+  {
+   "name": "count-template-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            Text(verbatim: \"000\").hidden()\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "samples-ci-one",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .ci: [.ci(.pass), .ci(.fail), .ci(.pending)]",
+   "new": "case .ci: [.ci(.pass)]",
+   "expect": "survives",
+   "note": "test gap (#2288): testBadgesFillFixedColumns pins only slot == s for samples, not their set; no drawn row compares CI symbol widths."
+  },
+  {
+   "name": "samples-state-one",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .state: [.conflict, .draft, .autoMerge]",
+   "new": "case .state: [.conflict]",
+   "expect": "survives",
+   "note": "test gap (#2288): same as samples-ci-one for the state column."
+  }
+ ]
+}

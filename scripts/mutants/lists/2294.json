@@ -1,0 +1,71 @@
+{
+ "entry": 2294,
+ "filter": "AgentWindowD1Tests/testPaneEmptyFill|AgentWindowD1Tests/testPaneDropEmpty|AgentWindowD1Tests/testPaneNoOpDrop",
+ "mutants": [
+  {
+   "name": "fill-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "let picked = fill ? layout.fill(target(id), in: pane) : layout.put(target(id), in: pane)",
+   "new": "let picked = layout.fill(target(id), in: pane)",
+   "expect": "killed"
+  },
+  {
+   "name": "fill-never",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "let picked = fill ? layout.fill(target(id), in: pane) : layout.put(target(id), in: pane)",
+   "new": "let picked = layout.put(target(id), in: pane)",
+   "expect": "killed"
+  },
+  {
+   "name": "fill-flag-inverted",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "let picked = fill ? layout.fill(",
+   "new": "let picked = !fill ? layout.fill(",
+   "expect": "killed"
+  },
+  {
+   "name": "fill-closes-on-session-pane",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+   "old": "guard order.contains(id), panes.first(where: { $0.id == id })?.target == nil,\n              let other",
+   "new": "guard order.contains(id),\n              let other",
+   "expect": "killed"
+  },
+  {
+   "name": "fill-keeps-other-pane",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+   "old": "return put(target, in: id).flatMap { $0.close(other) }",
+   "new": "return put(target, in: id)",
+   "expect": "killed"
+  },
+  {
+   "name": "fill-closes-own-pane",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+   "old": "return put(target, in: id).flatMap { $0.close(other) }",
+   "new": "return put(target, in: id).flatMap { $0.close(id) }",
+   "expect": "killed"
+  },
+  {
+   "name": "fill-no-such-pane-unguarded",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentPaneLayout.swift",
+   "old": "guard order.contains(id), panes.first",
+   "new": "guard panes.first",
+   "expect": "survives",
+   "note": "equivalent: a pane not in the layout has no target, so the guard falls through to put, which refuses it with noSuchPane (flatMap passes the failure on)."
+  },
+  {
+   "name": "drop-centre-puts",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "else { choose(id, into: pane, fill: true); return true }",
+   "new": "else { choose(id, into: pane); return true }",
+   "expect": "killed"
+  },
+  {
+   "name": "verdict-plans-with-put",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "planned = layout.fill(target(id), in: pane)   // #2294",
+   "new": "planned = layout.put(target(id), in: pane)   // #2294",
+   "expect": "survives",
+   "note": "equivalent for the Bool: dropChangesFresh only asks whether the planned layout differs from the current one; put and fill both differ on every centre drop that fill changes. Only the layout they plan differs, and testPaneEmptyFillCentreDropMovesTheSessionAndClosesItsPane covers the real drop."
+  }
+ ]
+}
