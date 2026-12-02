@@ -96,6 +96,10 @@ extension XrayPanelModel {
         guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil && !refused.contains(.memory)) || asked || prose || refsShown) else { return }
         // #2145: the bottom pane's Questions, on its own clock, before the top tab's read
         if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }
+        // #2332: the top folded to its strip: no read for its tab (the open's reads still run: the strip's counts); the
+        // first tick it shows again reads once, at once
+        if loaded, answered, !above() { topFolded = true; return }
+        if topFolded { (topFolded, lastRead) = (false, .distantPast) }
         guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil && !refused.contains(.memory)) || prose || refsShown) else { return }
         guard now().timeIntervalSince(lastRead) >= interval else { return }
         // design 3.9: no Tasks retry after a refusal until the dch path's mtime moves (#2268: a failure retries, interval)

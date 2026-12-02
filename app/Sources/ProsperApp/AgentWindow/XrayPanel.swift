@@ -1030,6 +1030,7 @@ final class XrayPanelModel: ObservableObject {
         let sp = Perf.begin("xray.tab")   // #2077
         defer { Perf.end("xray.tab", sp) }
         tab = t
+        unfoldTop()   // #2332: a tab of a folded strip unfolds it on that tab
         quiet.reset()   // #1636
         if XrayPanels.rememberTab() { Preferences.xrayLastTab = t }   // #1463: only the person's choice, never a jump
         // #1415: a Transcript pane reads its refs again on a switch to Refs: at once, or at the next tick after the read
@@ -1072,6 +1073,11 @@ final class XrayPanelModel: ObservableObject {
     /// #2145: the bottom pane's tab while it is unfolded, as an X-ray tab (Questions, Schedules); nil: none of the panel's
     /// shows there. A seam: rows put the tab they show.
     var below: () -> XrayTab? = { XrayBottomPane.shared.shown?.xray }
+    /// #2332: the top half shows its tab (false: folded to its strip, its polls stop). Seams, as `below`.
+    var above: () -> Bool = { !XrayBottomPane.shared.topCollapsed }
+    var unfoldTop: () -> Void = { XrayBottomPane.shared.showTop() }
+    /// #2332: a poll found the top folded; the first tick it is unfolded again reads at once.
+    var topFolded = false
 
     /// Design 3.1: Prompts = rows listed.
     func count(_ tab: XrayTab) -> Int {
@@ -1843,6 +1849,11 @@ final class XrayBottomPane: ObservableObject {
     @Published var tab = Preferences.xrayBottomTab {
         didSet { if tab != oldValue { Preferences.xrayBottomTab = tab } }
     }
+    /// #2332: the X-ray tabs above folded to their strip (Preferences.xrayTopCollapsed); the pane takes the rest. At most
+    /// one half is folded: a stored pair of folds reads as the bottom's alone.
+    @Published private(set) var topCollapsed = Preferences.xrayTopCollapsed && Preferences.xrayBottomFraction != 0
+    /// #2332: the folded top's height: its tab strip (XrayPanelView.drawer draws it at this height).
+    static var topStrip: CGFloat { sz(36) }
     var dragging: Bool { start != nil }
     var collapsed: Bool { fraction == 0 }
     /// #2145: the tab shown (nil: folded), which the panel's Questions and Schedules polls follow (XrayPanelModel.below).
@@ -1856,10 +1867,38 @@ final class XrayBottomPane: ObservableObject {
         max(0, min(total - floor, max(strip, total * fraction)))
     }
 
+    /// #2332: the drawn height for `fraction`: with the top folded, all but the top's strip.
+    func drawn(_ fraction: CGFloat, in total: CGFloat) -> CGFloat {
+        topCollapsed ? max(0, total - Self.topStrip) : Self.height(fraction, in: total)
+    }
+
+    /// #2332: the chevron at the end of a strip: that half folds (the other unfolds) or unfolds. The bottom unfolds as
+    /// reset() does; the top's fold is stored at once (no drag to wait for).
+    func fold(top: Bool, _ on: Bool) {
+        start = nil
+        if top {
+            topCollapsed = on
+            Preferences.xrayTopCollapsed = on
+            if on, collapsed { fraction = Self.standard; Preferences.xrayBottomFraction = nil }
+        } else if on {
+            fraction = 0
+            Preferences.xrayBottomFraction = 0
+            if topCollapsed { topCollapsed = false; Preferences.xrayTopCollapsed = false }
+        } else {
+            reset()
+        }
+    }
+
+    /// #2332: a top tab chosen (XrayPanelModel.select): the top unfolds on it.
+    func showTop() { if topCollapsed { fold(top: true, false) } }
+
     /// The divider moved `dy` points since the drag began (down is positive: shorter). Near the strip: folded.
     func dragged(by dy: CGFloat, in total: CGFloat) {
         guard total > 0 else { return }
-        let from = start?.drawn ?? Self.height(fraction, in: total)
+        let from = start?.drawn ?? drawn(fraction, in: total)
+        // #2332: a drag from under a folded top unfolds it; the pane starts at the height it was drawn (the top's room:
+        // its floor once moved), stored with the fraction at the drag's end
+        if start == nil, topCollapsed { (fraction, topCollapsed) = (min(1, from / total), false) }
         if start == nil { start = (from, fraction) }
         let h = min(from - dy, total - Self.floor)
         fraction = h < Self.strip + Self.snap ? 0 : min(1, h / total)
@@ -1881,12 +1920,16 @@ final class XrayBottomPane: ObservableObject {
     func ended() {
         start = nil
         Preferences.xrayBottomFraction = Double(fraction)
+        Preferences.xrayTopCollapsed = topCollapsed   // #2332: a drag unfolds a folded top
     }
 
+    /// The double-click: 50/50, both halves unfolded (#2332).
     func reset() {
         start = nil
         fraction = Self.standard
+        topCollapsed = false
         Preferences.xrayBottomFraction = nil
+        Preferences.xrayTopCollapsed = false
     }
 
     /// A header count group: its tab, unfolded.
@@ -1929,7 +1972,7 @@ struct XrayBottomView: View {
                 .environment(\.xrayBottomOpen, panel.map { XrayBottomOpener(panel: $0) })   // #2204 QA n1: Equatable, so no list re-runs per body
             }
         }
-        .frame(height: XrayBottomPane.height(bottom.fraction, in: total), alignment: .top)
+        .frame(height: bottom.drawn(bottom.fraction, in: total), alignment: .top)
         .overlay(alignment: .top) { handle }   // QA R2066a n1: the handle's whole hit area inside the clip, the line at its top
         .clipped()
         .background(XrayInk.surface)   // a drag's preview covers the content above it
@@ -1958,6 +2001,7 @@ struct XrayBottomView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("X-Ray bottom tabs")
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .trailing) { XrayFoldButton(bottom: bottom, top: false) }   // #2332
         .padding(.horizontal, sz(10))
     }
 
@@ -1991,11 +2035,33 @@ struct XrayBottomView: View {
             .accessibilityElement()
             .accessibilityLabel("X-ray bottom pane height")
             // the drawn height (bounded by the drawer), never the stored value
-            .accessibilityValue("\(Int(XrayBottomPane.height(bottom.fraction, in: total) / ThemeRuntime.scale)) points")
+            .accessibilityValue("\(Int(bottom.drawn(bottom.fraction, in: total) / ThemeRuntime.scale)) points")
             .accessibilityAdjustableAction { d in
                 bottom.dragged(by: d == .increment ? -sz(20) : sz(20), in: total)
                 bottom.ended()
             }
+    }
+}
+
+/// #2332: the chevron at the right end of a drawer half's tab strip: folds that half to its strip, or unfolds it. Its own
+/// view (observing the shared pane), so a fold redraws the button, not the strip's owner.
+struct XrayFoldButton: View {
+    @ObservedObject var bottom = XrayBottomPane.shared
+    let top: Bool
+
+    static func label(top: Bool, folded: Bool) -> String { (folded ? "Expand " : "Collapse ") + (top ? "X-ray tabs" : "bottom tabs") }
+
+    var body: some View {
+        let folded = top ? bottom.topCollapsed : bottom.collapsed
+        // the top's tabs sit above: up folds them; the bottom's sit below: down folds them
+        Button { bottom.fold(top: top, !folded) } label: {
+            Image(systemName: top == folded ? "chevron.down" : "chevron.up")
+                .font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                .padding(sz(3)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).fixedSize()
+        .help(Self.label(top: top, folded: folded))
+        .accessibilityLabel(Self.label(top: top, folded: folded))
     }
 }
 
@@ -3364,9 +3430,9 @@ struct XrayDrawer: View {
         if let p = panels.open[pane], p.target == target {
             let docked = panels.docked
             GeometryReader { g in
-                XrayPanelView(panel: p)
+                XrayPanelView(panel: p, folded: bottom.topCollapsed)   // #2332: folded, its strip alone
                     // #2066: the content makes room for the settled pane; a drag's preview draws over it
-                    .padding(.bottom, XrayBottomPane.height(bottom.settled, in: g.size.height))
+                    .padding(.bottom, bottom.drawn(bottom.settled, in: g.size.height))
                     .overlay(alignment: .bottom) { XrayBottomView(panel: p, target: target, store: AgentIslandController.shared.store, total: g.size.height) }
                     .modifier(XrayIslandScheme())   // #2041: off, the dark scheme for its native controls
                     .frame(width: XrayDrawerWidth.width(stored: width.points, offered: g.size.width))
@@ -3484,6 +3550,8 @@ struct XrayPanelView: View {
     @ObservedObject var panel: XrayPanelModel
     /// #2145: the bottom pane's Questions or Schedules list alone (no strip, no keys: the drawer's own view has them).
     var only: XrayTab?
+    /// #2332: the top half folded (XrayBottomPane.topCollapsed): the strip alone, at the pane's topStrip height.
+    var folded = false
     @FocusState private var filterFocus: XrayTab?   // #2090: the shown tab's field (kept tabs each have one)
     @FocusState private var drawerFocus: Bool   // #2156: the drawer itself took focus (findPane: the top)
 
@@ -3525,6 +3593,7 @@ struct XrayPanelView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                XrayFoldButton(top: true)   // #2332
                 Button { panel.close() } label: {
                     Image(systemName: "xmark").font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
                 }
@@ -3532,14 +3601,17 @@ struct XrayPanelView: View {
                 .help("Close X-Ray (Shift-Command-X)")
                 .accessibilityLabel("Close X-Ray")
             }
-            .padding(.horizontal, sz(10)).padding(.vertical, sz(6))
-            if let l = panel.corpusLine {   // #1566: the corpus label, wrapped (a shell's carries the clear note)
+            .padding(.horizontal, sz(10)).padding(.vertical, folded ? 0 : sz(6))
+            .frame(height: folded ? XrayBottomPane.topStrip : nil)
+            if !folded, let l = panel.corpusLine {   // #1566: the corpus label, wrapped (a shell's carries the clear note)
                 Text(verbatim: l).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, sz(10)).padding(.bottom, sz(6))
             }
-            Rectangle().fill(XrayInk.stroke).frame(height: 1)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if !folded {
+                Rectangle().fill(XrayInk.stroke).frame(height: 1)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
         }
         .focusable()
         .focused($drawerFocus)

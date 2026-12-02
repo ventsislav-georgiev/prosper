@@ -501,6 +501,8 @@ enum Preferences {
         // #2066: the X-ray drawer's bottom pane height as a fraction of the drawer (0: folded to its strip), and its tab; per Mac, not in SyncedKeys.
         static let xrayBottomFraction = "xrayBottomFraction"
         static let xrayBottomTab = "xrayBottomTab"
+        // #2332: the X-ray drawer's top half (its X-ray tabs) folded to its strip; per Mac, not in SyncedKeys.
+        static let xrayTopCollapsed = "xrayTopCollapsed"
         // #2055: whether the X-ray drawer docks beside the terminal (the terminal makes room); on unless set off; per Mac, not in SyncedKeys.
         static let xrayDocked = "xrayDocked"
         // #2263: whether the Agent Sessions window's X-ray drawer is open, one value for every session; per Mac, not in SyncedKeys.
@@ -1660,6 +1662,15 @@ enum Preferences {
         set {
             if let newValue { defaults.set(newValue, forKey: Keys.xrayBottomFraction) }
             else { defaults.removeObject(forKey: Keys.xrayBottomFraction) }
+        }
+    }
+
+    /// #2332: the drawer's top half folded to its tab strip; false unless set to a Bool true. false removes the key.
+    static var xrayTopCollapsed: Bool {
+        get { defaults.object(forKey: Keys.xrayTopCollapsed) as? Bool ?? false }
+        set {
+            if newValue { defaults.set(true, forKey: Keys.xrayTopCollapsed) }
+            else { defaults.removeObject(forKey: Keys.xrayTopCollapsed) }
         }
     }
 
