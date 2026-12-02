@@ -26,6 +26,9 @@ tag from the now-released section and put it on the new top draft.
   call-stack frames only) while "Record performance diagnostics" is on. `ctl perf.report` summarises hangs per day
   (count, total and longest, with the longest hang's top frames) and counts the other diagnostics by kind. Lines in
   the day files whose op names or frames contain unexpected characters are now skipped. (#2285)
+- X-ray drawer: a chevron at the right end of each tab strip folds that half (the X-ray tabs, or PRs, Questions,
+  Schedules, Agents and Shells) to its strip so the other half takes the drawer. A tab click unfolds it, only one half
+  folds at a time, the choice is remembered on this Mac, and folded X-ray tabs stop polling until unfolded. (#2332)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
