@@ -1187,6 +1187,13 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
     /// #1559 (X-T a): the ref marks over the grid (XrayGridMarks.swift).
     let marks = XrayGridMarksView(frame: .zero)
 
+    /// #2326 (QA v1099 INFO-3): while Stats covers its window the terminal leaves the accessibility tree outright (no
+    /// element, no children, hidden), not by SwiftUI's opacity 0 alone; it comes back as Stats closes.
+    var statsHidden: Bool { (window as? AgentsNSWindow)?.model?.stats != nil }
+    override func isAccessibilityElement() -> Bool { !statsHidden && super.isAccessibilityElement() }
+    override func isAccessibilityHidden() -> Bool { statsHidden || super.isAccessibilityHidden() }
+    override func accessibilityChildren() -> [Any]? { statsHidden ? [] : super.accessibilityChildren() }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 

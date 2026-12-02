@@ -528,6 +528,110 @@ final class AgentStatsTests: XCTestCase {
     final class KeysStandIn: NSView {
         override var acceptsFirstResponder: Bool { true }
     }
+
+    /// #2326: a stand-in control that records the keys it gets; its Tab and Shift-Tab move the keys along its own
+    /// next / previous view, standing for AppKit's key view loop (which an unshown window does not run).
+    final class KeysRecorder: NSView {
+        var keys: [UInt16] = []
+        var next: NSView?
+        weak var previous: NSView?
+        override var acceptsFirstResponder: Bool { true }
+        override func keyDown(with event: NSEvent) {
+            keys.append(event.keyCode)
+            guard event.keyCode == 48, let to = event.modifierFlags.contains(.shift) ? previous : next else { return }
+            window?.makeFirstResponder(to)
+        }
+    }
+
+    static func key(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                         characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+    }
+
+    /// #2326 (QA v1099 INFO-1): under Stats, Tab and Shift-Tab move the key view among its controls and Space reaches the
+    /// focused one (sendEvent, called directly, never shown); any other plain key is dropped, a hidden terminal (or a view
+    /// inside one) gets no key at all, and a Tab that would land in it leaves the keys with nobody.
+    func testStatsTabAndSpaceReachItsControlsAndNoKeyReachesAHiddenTerminal() {
+        let w = AgentWindowD1Tests()
+        let m = w.windowModel(w.store([w.session("api", .idle)]))
+        m.setVisible(true)
+        defer { m.close() }
+        m.statsBins = { [] }
+        let win = AgentsNSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
+                                 backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false
+        defer { win.contentView = nil; win.close() }
+        win.model = m
+        let content = NSView(frame: CGRect(x: 0, y: 0, width: 900, height: 600))
+        let a = KeysRecorder(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        let b = KeysRecorder(frame: CGRect(x: 0, y: 50, width: 100, height: 40))
+        let term = AgentTerminalHostView(frame: CGRect(x: 300, y: 0, width: 300, height: 200))
+        let inTerm = KeysRecorder(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+        term.addSubview(inTerm)
+        [a, b, term].forEach(content.addSubview)
+        win.contentView = content
+        (a.next, b.previous, b.next) = (b, a, inTerm)
+        m.statsKeysWindow = { [weak win] in win }
+        m.openStats()
+        XCTAssertNotNil(m.stats)
+        let (tab, shiftTab, space, letter) = (Self.key(48, "\t"), Self.key(48, "\t", .shift), Self.key(49, " "), Self.key(0, "a"))
+        XCTAssertTrue(win.makeFirstResponder(a))
+        win.sendEvent(space)
+        XCTAssertEqual(a.keys, [49], "Space reaches the focused Stats control")
+        win.sendEvent(letter)
+        win.sendEvent(Self.key(49, " ", .option))
+        XCTAssertEqual(a.keys, [49], "a plain key Stats does not use is dropped")
+        win.sendEvent(tab)
+        XCTAssertEqual(a.keys, [49, 48], "Tab reaches the focused control")
+        XCTAssertTrue(win.firstResponder === b, "Tab moves to the next Stats control")
+        win.sendEvent(shiftTab)
+        XCTAssertTrue(win.firstResponder === a, "Shift-Tab moves back")
+        win.sendEvent(tab)
+        win.sendEvent(tab)
+        XCTAssertFalse(win.firstResponder === inTerm, "a Tab into a hidden terminal does not leave the keys there")
+        XCTAssertTrue(win.firstResponder == nil || win.firstResponder === win)
+        // a hidden terminal that holds the keys anyway gets none of them
+        XCTAssertTrue(win.makeFirstResponder(inTerm))
+        [space, tab, shiftTab, letter].forEach(win.sendEvent)
+        XCTAssertEqual(inTerm.keys, [], "no key reaches a view in a hidden terminal")
+        XCTAssertTrue(win.firstResponder === inTerm)
+        m.closeStats()
+        win.sendEvent(letter)
+        XCTAssertEqual(inTerm.keys, [0], "closed: the keys reach it again")
+    }
+
+    /// #2326 (QA v1099 INFO-3): under Stats a terminal pane leaves the accessibility tree by its own AppKit properties (hidden,
+    /// no element, no children), not by opacity, and comes back once Stats closes. The properties, not a live walk: an AX
+    /// walk of a window never shown finds nothing (the SwiftUI host and this AppKit tree alike), so it would pass vacuously.
+    func testStatsTakesTheHiddenTerminalsOutOfTheAccessibilityTree() {
+        let w = AgentWindowD1Tests()
+        let m = w.windowModel(w.store([w.session("api", .idle)]))
+        m.setVisible(true)
+        defer { m.close() }
+        m.statsBins = { [] }
+        let win = AgentsNSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
+                                 backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false
+        defer { win.contentView = nil; win.close() }
+        win.model = m
+        let content = NSView(frame: CGRect(x: 0, y: 0, width: 900, height: 600))
+        let pane = NSView(frame: CGRect(x: 300, y: 0, width: 600, height: 600))
+        let term = AgentTerminalHostView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        pane.addSubview(term)
+        content.addSubview(pane)
+        win.contentView = content
+        m.statsKeysWindow = { [weak win] in win }
+        let element = term.isAccessibilityElement(), children = term.accessibilityChildren()?.count ?? 0
+        XCTAssertFalse(term.isAccessibilityHidden(), "closed: not hidden")
+        m.openStats()
+        XCTAssertTrue(term.isAccessibilityHidden(), "open: the hidden terminal is hidden from accessibility")
+        XCTAssertFalse(term.isAccessibilityElement(), "open: no element")
+        XCTAssertEqual(term.accessibilityChildren()?.count ?? 0, 0, "open: nothing under it is exposed")
+        m.closeStats()
+        XCTAssertFalse(term.isAccessibilityHidden(), "closed again: back in the tree")
+        XCTAssertEqual(term.isAccessibilityElement(), element)
+        XCTAssertEqual(term.accessibilityChildren()?.count ?? 0, children)
+    }
 }
 
 /// The live runner's cancel paths, against a local `/bin/sleep 30` only.

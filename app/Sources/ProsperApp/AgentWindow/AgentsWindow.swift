@@ -618,6 +618,21 @@ final class AgentsNSWindow: NSWindow {
         }
     }
 
+    /// #2326: the plain keys Stats lets through to its focused control: Tab, Shift-Tab (key view) and Space (press).
+    /// Return stays the Stats drill key (AgentStatsKey).
+    static func statsPassKey(_ e: NSEvent) -> Bool {
+        let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
+        return (e.keyCode == 48 && mods.subtracting(.shift).isEmpty) || (e.keyCode == 49 && mods.isEmpty)
+    }
+
+    /// #2326: the first responder is a hidden pane's (a terminal or a view inside one; any text field: Stats has
+    /// none), which no key may reach under Stats.
+    var hiddenPaneHasKeys: Bool {
+        if firstResponder is NSText { return true }
+        guard let v = firstResponder as? NSView else { return false }
+        return sequence(first: v, next: \.superview).contains { $0 is AgentTerminalHostView }
+    }
+
     /// #2303: a Stats key (AgentStatsKey) performed; false: not one.
     @MainActor func statsKey(_ event: NSEvent, _ m: AgentWindowModel) -> Bool {
         guard event.type == .keyDown,
@@ -890,9 +905,16 @@ final class AgentsNSWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if let model, takesConfirmKey(event, model) { return }   // #1930: before the dividers, the routes and the responder
         // #2303: Stats covers everything: its keys, and no divider, first-click, drag or sidebar rule under it. A plain key
-        // it does not use is dropped, so nothing types into a hidden terminal.
+        // it does not use is dropped, so nothing types into a hidden terminal. #2326: Tab, Shift-Tab and Space (focus and
+        // press) reach a Stats control, never a hidden pane's responder; a Tab that lands focus in a hidden pane is undone.
         if let model, model.stats != nil {
-            if event.type == .keyDown, statsKey(event, model) || event.modifierFlags.intersection([.command, .control]).isEmpty { return }
+            if event.type == .keyDown, statsKey(event, model) { return }
+            if event.type == .keyDown, event.modifierFlags.intersection([.command, .control]).isEmpty {
+                guard Self.statsPassKey(event), !hiddenPaneHasKeys else { return }
+                super.sendEvent(event)
+                if hiddenPaneHasKeys { makeFirstResponder(nil) }
+                return
+            }
             return super.sendEvent(event)
         }
         // #900 B2 step 5a (7.5): a divider's down, drags and up go to the model before the first-click rule (gate on only).
@@ -1092,7 +1114,8 @@ struct AgentWindowRootView: View {
             split
                 // #2303: Stats covers the sidebar and the panes while open; the panes stay in the tree (their terminals
                 // live on) but are hidden (opacity 0 is not read by accessibility either); the sidebar column stays too,
-                // so no pane changes width (no pty resize). No accessibilityHidden here: a false one re-exposes the hidden panes' own hidden views.
+                // so no pane changes width (no pty resize). No accessibilityHidden here: a false one re-exposes the hidden panes' own hidden views;
+                // #2326: each terminal leaves the accessibility tree itself under Stats (AgentTerminalHostView.statsHidden).
                 .opacity(model.stats == nil ? 1 : 0)
                 .allowsHitTesting(model.stats == nil)
                 .overlay { if let stats = model.stats { AgentStatsView(stats: stats, close: { model.closeStats() }) } }
