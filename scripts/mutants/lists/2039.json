@@ -10,13 +10,6 @@
    "expect": "killed"
   },
   {
-   "name": "sweep_follows_symlinks",
-   "file": "app/Sources/ProsperApp/AgentPool/CodexLogin.swift",
-   "old": "try? fm.removeItem(atPath: root.appendingPathComponent(name).path)",
-   "new": "try? fm.removeItem(atPath: root.appendingPathComponent(name).resolvingSymlinksInPath().path)",
-   "expect": "killed"
-  },
-  {
    "name": "sweep_root_link_guard_off",
    "file": "app/Sources/ProsperApp/AgentPool/CodexLogin.swift",
    "old": "(try? fm.attributesOfItem(atPath: root.path))?[.type] as? FileAttributeType == .typeDirectory,",
@@ -43,6 +36,16 @@
    "old": "if Live.scratch == nil { removeChildren(of: root) }",
    "new": "removeChildren(of: root)",
    "expect": "killed"
+  }
+ ],
+ "refused": [
+  {
+   "name": "sweep_follows_symlinks",
+   "file": "app/Sources/ProsperApp/AgentPool/CodexLogin.swift",
+   "old": "try? fm.removeItem(atPath: root.appendingPathComponent(name).path)",
+   "new": "try? fm.removeItem(atPath: root.appendingPathComponent(name).resolvingSymlinksInPath().path)",
+   "expect": "survives",
+   "note": "refused by GUARD (the runner never applies a clipboard, event, defaults, delete or sandbox guard mutant); described only, never run (#2345)."
   }
  ]
 }

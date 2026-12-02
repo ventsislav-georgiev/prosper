@@ -38,18 +38,21 @@
    "expect": "killed"
   },
   {
-   "name": "codex-pref-untrimmed",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "            else { defaults.set(v, forKey: Keys.agentIslandCodexCommand) }",
-   "new": "            else { defaults.set(newValue, forKey: Keys.agentIslandCodexCommand) }",
-   "expect": "killed"
-  },
-  {
    "name": "codex_no_fallback",
    "file": "app/Sources/ProsperApp/Control/ControlSessions.swift",
    "old": "; if !m.newSessionCodex { m.setNewSessionCommand(\"codex\") }",
    "new": "",
    "expect": "killed"
+  }
+ ],
+ "refused": [
+  {
+   "name": "codex-pref-untrimmed",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "            else { defaults.set(v, forKey: Keys.agentIslandCodexCommand) }",
+   "new": "            else { defaults.set(newValue, forKey: Keys.agentIslandCodexCommand) }",
+   "expect": "survives",
+   "note": "refused by GUARD (the runner never applies a clipboard, event, defaults, delete or sandbox guard mutant); described only, never run (#2345)."
   }
  ]
 }

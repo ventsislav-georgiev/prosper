@@ -66,18 +66,21 @@
    "expect": "killed"
   },
   {
-   "name": "pref-default-on",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "get { defaults.bool(forKey: Keys.agentIslandHideEmptyGroups) }",
-   "new": "get { defaults.object(forKey: Keys.agentIslandHideEmptyGroups) as? Bool ?? true }",
-   "expect": "killed"
-  },
-  {
    "name": "store-default-on",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
    "old": "    var hideEmptyGroups = false\n",
    "new": "    var hideEmptyGroups = true\n",
    "expect": "killed"
+  }
+ ],
+ "refused": [
+  {
+   "name": "pref-default-on",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "get { defaults.bool(forKey: Keys.agentIslandHideEmptyGroups) }",
+   "new": "get { defaults.object(forKey: Keys.agentIslandHideEmptyGroups) as? Bool ?? true }",
+   "expect": "survives",
+   "note": "refused by GUARD: defaults (the row's text is a defaults read); described only, never run. The off-by-default value is pinned by SessionGroupSectionsTests (\"off by default\") on Preferences.agentIslandHideEmptyGroups (#2345)"
   }
  ]
 }

@@ -3,13 +3,6 @@
  "filter": "XrayLookTests",
  "mutants": [
   {
-   "name": "default_on",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "get { defaults.bool(forKey: Keys.xrayFollowsTheme) }",
-   "new": "get { defaults.object(forKey: Keys.xrayFollowsTheme) as? Bool ?? true }",
-   "expect": "killed"
-  },
-  {
    "name": "terminal_lift_dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayLook.swift",
    "old": "            if ThemeRuntime.contrastRatio(Color(nsColor: c), Color(nsColor: t)) >= minTerminalContrast { return Color(nsColor: c) }",
@@ -50,6 +43,16 @@
    "old": "if let m = memo, m.key == key { return m.fill }",
    "new": "_ = memo",
    "expect": "killed"
+  }
+ ],
+ "refused": [
+  {
+   "name": "default_on",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "get { defaults.bool(forKey: Keys.xrayFollowsTheme) }",
+   "new": "get { defaults.object(forKey: Keys.xrayFollowsTheme) as? Bool ?? true }",
+   "expect": "survives",
+   "note": "refused by GUARD (the runner never applies a clipboard, event, defaults, delete or sandbox guard mutant); described only, never run (#2345)."
   }
  ]
 }

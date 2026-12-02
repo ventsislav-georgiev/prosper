@@ -10,13 +10,6 @@
    "expect": "killed"
   },
   {
-   "name": "no_cleanup_on_failure",
-   "file": "app/Sources/ProsperApp/AgentPool/CodexLogin.swift",
-   "old": "defer { Live.end(); try? FileManager.default.removeItem(at: scratch) }",
-   "new": "defer { Live.end() }",
-   "expect": "killed"
-  },
-  {
    "name": "flat_item_skipped",
    "file": "app/Sources/ProsperApp/AgentPool/CodexLogin.swift",
    "old": "        guard let item = CodexCredential.flatItem(fromAuthJSON: authJSON) else {",
@@ -43,13 +36,24 @@
    "old": "        guard (try? secrets.token(id: id)) == token else {",
    "new": "        guard Bool(\"true\") == true || (try? secrets.token(id: id)) == token else {",
    "expect": "killed"
+  }
+ ],
+ "refused": [
+  {
+   "name": "no_cleanup_on_failure",
+   "file": "app/Sources/ProsperApp/AgentPool/CodexLogin.swift",
+   "old": "defer { Live.end(); try? FileManager.default.removeItem(at: scratch) }",
+   "new": "defer { Live.end() }",
+   "expect": "survives",
+   "note": "refused by GUARD (the runner never applies a clipboard, event, defaults, delete or sandbox guard mutant); described only, never run (#2345)."
   },
   {
    "name": "delete_whole_folder",
    "file": "app/Sources/ProsperApp/AgentPool/CodexLogin.swift",
    "old": "        unlink(folder.appendingPathComponent(\"auth.json\").path) == 0",
    "new": "        (try? FileManager.default.removeItem(at: folder.appendingPathComponent(\"auth.json\"))) != nil",
-   "expect": "killed"
+   "expect": "survives",
+   "note": "refused by GUARD (the runner never applies a clipboard, event, defaults, delete or sandbox guard mutant); described only, never run (#2345)."
   }
  ]
 }
