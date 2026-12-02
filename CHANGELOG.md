@@ -36,6 +36,9 @@ tag from the now-released section and put it on the new top draft.
   title, so the columns left of it drifted between rows. (#2336)
 - perf.report: a stall line whose event is not one of the recorded kinds (key, click, scroll, other,
   none) is skipped on read, so a hand-edited day file cannot put free text into the report. (#2335)
+- X-ray drawer: the bottom pane's fold chevron has its own slot after the tabs, so in a narrow
+  drawer it no longer covers the Shells tab or takes its clicks, and find (Command-F or "/") unfolds
+  a folded top half so its filter shows. (#2337)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

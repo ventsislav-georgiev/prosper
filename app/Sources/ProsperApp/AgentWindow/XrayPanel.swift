@@ -462,7 +462,8 @@ final class XrayPanelModel: ObservableObject {
             forgetFilterClosed(.top)   // #2240
         }
     }
-    @Published var filterFocused = false { didSet { if filterFocused { focusPane = .top } } }
+    /// #2337 (QA v1113 INFO-2): a folded top has no filter field, so focusing it (find: Command-F or "/") unfolds the top.
+    @Published var filterFocused = false { didSet { if filterFocused { focusPane = .top; unfoldTop() } } }
     /// #2231 (operator 2026-11-30): the bottom pane's list (XrayPane(tab) == .bottom: Questions) has its own filter, so
     /// a keystroke there neither types into nor narrows the top tabs; it starts only that list at its top (bottomListGen).
     @Published var bottomFilter = "" {
@@ -1981,7 +1982,19 @@ struct XrayBottomView: View {
     /// The #821 capsule look of XrayTabStrip, for the bottom tabs.
     var strip: some View {
         let _ = XrayBottomTitles.probe?("strip")
-        return HStack(spacing: 0) {
+        // #2337 (QA v1113 n2): the chevron has its own slot after a Spacer, as the top's does; an overlay drew it over the
+        // last tab (and took its clicks) in a drawer narrower than the capsule and the chevron
+        return HStack(spacing: sz(6)) {
+            tabs
+            Spacer(minLength: 0)
+            XrayFoldButton(bottom: bottom, top: false)   // #2332
+        }
+        .padding(.horizontal, sz(10))
+    }
+
+    /// The bottom tabs' capsule.
+    var tabs: some View {
+        HStack(spacing: 0) {
             ForEach(XrayBottomTab.allCases, id: \.self) { t in
                 // #2145: Questions and Schedules carry the panel's count, redrawn by its own observer
                 if let panel, t.xray != nil {
@@ -2000,9 +2013,6 @@ struct XrayBottomView: View {
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("X-Ray bottom tabs")
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .trailing) { XrayFoldButton(bottom: bottom, top: false) }   // #2332
-        .padding(.horizontal, sz(10))
     }
 
     func button(_ t: XrayBottomTab, title: String, spoken: String) -> some View {

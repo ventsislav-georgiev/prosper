@@ -158,4 +158,56 @@ final class XrayDrawerFoldTests: XCTestCase {
             XCTAssertEqual(top.fittingSize.height, 36, accuracy: 0.5, "the folded top: its strip")
         }
     }
+
+    /// #2337 (QA v1113 INFO-2): find (Command-F, or "/" outside the fields) focuses the top's filter, which a folded top does
+    /// not draw: it unfolds the top first (XrayPanelModel.filterFocused, through the model's seam). Red when the focus
+    /// leaves the top folded.
+    func testFindUnfoldsAFoldedTop() {
+        withClearedKeys {
+            let b = XrayBottomPane()
+            let p = XrayPanelModel(target: XrayTarget(name: "api", dir: "/tmp/dch-test"), tab: .tasks)
+            p.unfoldTop = { b.showTop() }
+            b.fold(top: true, true)
+            XCTAssertEqual(p.findPane, .top, "control: find targets the top")
+            XCTAssertTrue(p.key("f", command: true))
+            XCTAssertTrue(p.filterFocused)
+            XCTAssertFalse(b.topCollapsed, "Command-F unfolds the top: its filter is drawn")
+            XCTAssertEqual(p.tab, .tasks, "on the tab it showed")
+            p.filterFocused = false
+            b.fold(top: true, true)
+            XCTAssertTrue(p.key("/", command: false))
+            XCTAssertFalse(b.topCollapsed, "\"/\" unfolds the top")
+            p.filterFocused = false
+            b.fold(top: false, true)
+            XCTAssertTrue(p.key("f", command: true))
+            XCTAssertTrue(b.collapsed, "an unfolded top's find leaves a folded bottom as it is")
+        }
+    }
+
+    /// #2337 (QA v1113 n2): the bottom chevron has its own slot after the tabs: at the drawer's minimum width and the
+    /// largest UI scale its frame does not overlap the last tab's (Shells), so it neither covers nor takes that tab's
+    /// clicks. Measured in a hosting view in a window that is never shown. Red when the chevron overlays the capsule.
+    func testTheBottomChevronNeverCoversTheLastTab() {
+        _ = ThemeStore.shared   // #1510: warm before the scale is pinned
+        withClearedKeys {
+            let scale = AppearanceSettingsPane.sizePresets.max() ?? 1
+            ThemeRuntime.scale = scale
+            let b = XrayBottomPane()
+            let width = XrayDrawerWidth.width(stored: XrayDrawerWidth.minimum, offered: 10_000)
+            XCTAssertEqual(width, XrayDrawerWidth.minimum * scale, accuracy: 0.001, "control: the minimum drawer")
+            let size = CGSize(width: width, height: 200)
+            let last = XrayBottomTab.allCases.last!, fold = XrayFoldButton.label(top: false, folded: false)
+            // the shared AX helper: a window never shown, this process's AX flags on and put back
+            let all = AXTreeSupport.tree(XrayBottomView(bottom: b, total: 200).frame(width: size.width, height: size.height), size) {
+                $0.contains { $0.reads(last.spoken) } && $0.contains { $0.reads(fold) }
+            }
+            print("XRAYCHEVRON \(all.filter { !$0.names.isEmpty }.map { ($0.name, $0.frame) })")
+            guard let tab = all.first(where: { $0.reads(last.spoken) })?.frame, let chevron = all.first(where: { $0.reads(fold) })?.frame
+            else { return XCTFail("the last tab and the chevron are both drawn") }
+            XCTAssertGreaterThan(tab.width, 0)
+            XCTAssertGreaterThan(chevron.width, 0)
+            XCTAssertFalse(tab.intersects(chevron), "the chevron \(chevron) clear of \(last.spoken) \(tab) at \(scale), \(width) pt")
+            XCTAssertGreaterThanOrEqual(chevron.minX, tab.maxX, "after it")
+        }
+    }
 }

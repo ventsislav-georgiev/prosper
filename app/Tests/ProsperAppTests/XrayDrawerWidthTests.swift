@@ -35,7 +35,7 @@ final class XrayDrawerWidthTests: XCTestCase {
 
     func fitting<V: View>(_ v: V) -> CGFloat { NSHostingView(rootView: v).fittingSize.width }
 
-    /// Red at TIP (no XrayDrawerWidth; the drawer was sz(340); #2014: 420 left Schedules cut, header 445 at 1.0): the header (the seven names' strip, the two 6 pt gaps, the close
+    /// Red at TIP (no XrayDrawerWidth; the drawer was sz(340); #2014: 420 left Schedules cut, header 445 at 1.0): the header (the seven names' strip, the three 6 pt gaps, (#2337) the fold chevron, the close
     /// button and the 10 pt padding each side) fits the default width at 0.7, 0.85 and 1.0, so no name is cut and nothing scrolls.
     func testTheDefaultFitsEveryTabNameAtEachScale() {
         let gate = XrayPanels.refsTab
@@ -51,9 +51,12 @@ final class XrayDrawerWidthTests: XCTestCase {
             XCTAssertEqual(ThemeRuntime.scale, scale)
             let counts = fitting(XrayTabStrip(panel: p, counts: true))
             let close = fitting(Image(systemName: "xmark").font(Neon.font(10, weight: .medium)))
-            let header = names + 2 * sz(6) + close + 2 * sz(10)   // the gaps either side of the Spacer
+            let fold = fitting(XrayFoldButton(top: true))   // #2337 (QA v1113 n1): the top's chevron (#2332) and its gap
+            // the gaps either side of the Spacer and the one between the chevron and the close button
+            let header = names + 3 * sz(6) + fold + close + 2 * sz(10)
             let drawn = XrayDrawerWidth.width(stored: XrayDrawerWidth.standard, offered: 10_000)
-            print("XRAYWIDTH scale \(scale) names \(names) counts \(counts) close \(close) header \(header) drawn \(drawn)")
+            print("XRAYWIDTH scale \(scale) names \(names) counts \(counts) fold \(fold) close \(close) header \(header) drawn \(drawn)")
+            XCTAssertGreaterThan(fold, 0, "the chevron measured at \(scale)")
             XCTAssertGreaterThan(names, 0, "measured at \(scale)")
             XCTAssertLessThanOrEqual(header, drawn, "every name fits at \(scale)")
         }
