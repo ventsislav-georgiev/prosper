@@ -359,10 +359,15 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(alpha.map(AgentStatsTableView.compactionsText), ["2 \u{00B7} 2.1%", "0"])
         XCTAssertEqual(AgentStatsTable.children(d, .overview).map(AgentStatsTableView.compactionsText), ["0", "0", nil, nil],
                        "groups without the key, Ungrouped and Unattributed: as before")
+        XCTAssertEqual(alpha.map(AgentStatsTableView.compactionsLabel), ["2 compactions, 2.1% of spend", "0 compactions"])
+        var one = alpha[0]; one.compactions = 1
+        XCTAssertEqual(AgentStatsTableView.compactionsLabel(one), "1 compaction, 2.1% of spend")
+        XCTAssertEqual(AgentStatsTable.children(d, .overview).map(AgentStatsTableView.compactionsLabel), ["0 compactions", "0 compactions", nil, nil])
         // an older kit: every line and cell as before
         let old = try doc()
         XCTAssertEqual(lines(old, .overview), ["2 \u{00B7} median 30 s \u{00B7} p90 50 s", "$1.25 \u{00B7} 1.0% of spend", "1", "7"])
         XCTAssertEqual(AgentStatsTable.children(old, .group(.named("Alpha"))).map(AgentStatsTableView.compactionsText), ["2", "0"])
+        XCTAssertEqual(AgentStatsTable.children(old, .group(.named("Alpha"))).map(AgentStatsTableView.compactionsLabel), ["2 compactions", "0 compactions"])
     }
 
     func testProjectionLabelledAndHiddenEarlyInTheWeekOrWhenAbsent() throws {

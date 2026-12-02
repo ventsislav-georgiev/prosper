@@ -171,6 +171,13 @@ struct AgentStatsTableView: View {
         r.compactions.map { n in String(n) + (r.compactionsShare.map { " \u{00B7} " + AgentStatsTable.percentFine($0) } ?? "") }
     }
 
+    /// The compactions cell's spoken form: nil (no count) leaves the cell as drawn.
+    static func compactionsLabel(_ r: AgentStatsRow) -> String? {
+        r.compactions.map { n in
+            "\(n) compaction" + (n == 1 ? "" : "s") + (r.compactionsShare.map { ", " + AgentStatsTable.percentFine($0) + " of spend" } ?? "")
+        }
+    }
+
     /// #2323: a row's QA return as the cell says it, and its spoken form.
     static func qaReturnText(_ r: AgentStatsRow) -> String? { r.qaReturn.map(AgentStatsTable.points) }
     static func qaReturnLabel(_ r: AgentStatsRow) -> String {
@@ -220,7 +227,7 @@ struct AgentStatsTableView: View {
             cell(r.perClosed.map(AgentStatsTable.points))
             cell(r.capacityShare.map(AgentStatsTable.percent))
             if qa { cell(Self.qaReturnText(r)).accessibilityLabel(Self.qaReturnLabel(r)) }
-            cell(Self.compactionsText(r))
+            cell(Self.compactionsText(r)).accessibilityLabel(Self.compactionsLabel(r) ?? "\u{2014}")
             cell(r.rewrites.map(AgentStatsTable.usd))
         }
         .font(Neon.font(12.5)).foregroundStyle(Neon.textPrimary)

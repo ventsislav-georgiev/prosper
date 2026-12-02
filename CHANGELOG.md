@@ -59,6 +59,8 @@ tag from the now-released section and put it on the new top draft.
 - Diagnostics: a MetricKit hang duration such as "1.500 ms" is now read as 1500 ms on locales that
   group thousands with a dot (German, for example) instead of 1.5 ms, and a malformed "1 5000 ms" is
   dropped as unreadable. (#2343)
+- Stats: the Compactions cell now tells VoiceOver what its percent means, for example "2
+  compactions, 2.1% of spend". (#2344)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
