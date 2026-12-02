@@ -51,6 +51,9 @@ tag from the now-released section and put it on the new top draft.
   time (hidden in the week's first day), a group's Points detail names this week's points behind its
   capacity share, and the Unattributed row shows no capacity share beside week-based groups. (#2325,
   #2323)
+- Agents tab: clicking a subagent while Claude is working now shows its live transcript read-only in
+  the drawer and switches Claude Code's view when the turn ends, instead of "Claude is busy: try
+  when it is idle". (#2318)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

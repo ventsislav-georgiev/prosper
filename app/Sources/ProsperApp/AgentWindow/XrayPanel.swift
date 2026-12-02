@@ -2821,9 +2821,26 @@ struct XrayAgentRef: Equatable, Sendable {
     /// #2222: the Main row offered only while Prosper's own last switch left a subagent shown (dch did not say
     /// `viewing` and no subagent row is clickable), so the drawer can always go back.
     var whenAway = false
+    /// #2318: the session is mid-turn (dch `working`): a click opens the read-only view and queues the switch, no dch.
+    var busy = false
+    /// #2318: the subagent's own transcript (`transcript(_:id:)`); nil for Main or a path that cannot be built safely.
+    var transcript: String? = nil
     /// dch's word for the view: the id, or "main".
     var target: String { id ?? "main" }
     var axLabel: String { "Show \(name)" }
+
+    /// #2318: `<session transcript less .jsonl>/subagents/agent-<id>.jsonl`, where dch's --ls-json reads subagents.
+    /// nil unless the session path is absolute with no `.` or `..` part, ends in `<stem>.jsonl`, and the stem and the
+    /// id are [A-Za-z0-9_-]+ (both come from dch: never a path out of the session's folder).
+    static func transcript(_ session: String?, id: String) -> String? {
+        func safe(_ s: Substring) -> Bool {
+            !s.isEmpty && s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }
+        }
+        guard let session, session.hasPrefix("/"), session.hasSuffix(".jsonl"), safe(Substring(id)) else { return nil }
+        let base = session.dropLast(6), parts = base.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+        guard let stem = parts.last, safe(stem), !parts.contains(where: { $0 == "." || $0 == ".." || $0.isEmpty }) else { return nil }
+        return "\(base)/subagents/agent-\(id).jsonl"
+    }
 }
 
 /// #2053: dch's answer to one switch, as the drawer reads it.
@@ -2841,8 +2858,16 @@ enum XrayAgentView: Equatable, Sendable {
 /// #2053: the drawer's switch state, pure so the flow is tested without a view. `shown` is only what Prosper's own
 /// last switch made it (nil: not known, never guessed); one switch at a time.
 struct XrayAgentSwitch: Equatable {
-    static let busy = "Claude is busy: try when it is idle"
+    /// #2318: the line under a row whose switch waits for the turn's end (its read-only view, if any, open below it).
+    static let busy = "Claude is busy: switches when the turn ends"
     private(set) var shown: String?
+    /// #2318: the row whose read-only live view is open (one at a time), and the switch queued for the turn's end, with
+    /// its session (a drawer moved to another session never fires it).
+    private(set) var live: String?
+    private(set) var queued: String?
+    private(set) var queuedKey: AgentSessionKey?
+    /// #2318: the session of the switch in flight, when the click named it (a busy answer queues on it).
+    private var pendingKey: AgentSessionKey?
     /// The target in flight.
     private(set) var pending: String?
     /// The target the last switch named, the row `line` sits under.
@@ -2874,17 +2899,38 @@ struct XrayAgentSwitch: Equatable {
     }
 
     /// A click: true when the switch runs now (a click while one runs does nothing).
-    mutating func begin(_ target: String, viewing: String? = nil) -> Bool {
+    mutating func begin(_ target: String, viewing: String? = nil, key: AgentSessionKey? = nil) -> Bool {
         guard pending == nil else { return false }
-        (pending, last, line, seen, held) = (target, target, nil, viewing, false)
+        (pending, pendingKey, last, line, seen, held) = (target, key, target, nil, viewing, false)
+        (live, queued, queuedKey) = (nil, nil, nil)   // #2318: a switch now drops the read-only view and any queued one
+        return true
+    }
+    /// #2318: a click while the session is busy: nothing runs; the row's read-only view opens and its switch waits for
+    /// the turn's end. A second click on the same row closes both (the user moved on); a click on another row moves them.
+    mutating func hold(_ target: String, _ key: AgentSessionKey) {
+        guard pending == nil else { return }
+        if queued == target, queuedKey == key {
+            (live, queued, queuedKey) = (nil, nil, nil)
+            if last == target { line = nil }
+            return
+        }
+        (live, queued, queuedKey, last, line) = (target, target, key, target, Self.busy)
+    }
+    /// #2318: the session `key` went idle with `target`'s row shown: true once when its queued switch runs now.
+    mutating func idle(_ target: String, _ key: AgentSessionKey) -> Bool {
+        guard pending == nil, queued == target, queuedKey == key else { return false }
+        (queued, queuedKey) = (nil, nil)
         return true
     }
     mutating func finish(_ r: XrayAgentView) {
         guard pending != nil else { return }
         pending = nil
+        defer { pendingKey = nil }
         switch r {
         case .shown(let t): (shown, line, held) = (t, nil, true)
-        case .busy: line = Self.busy
+        case .busy:   // #2318: dch saw the turn first (or left its dialog for the turn's end): as a busy click
+            line = Self.busy
+            if let t = last, let key = pendingKey { (live, queued, queuedKey) = (t, t, key) }
         case .refused(let why, let main):
             line = "Couldn't switch: \(why)"
             if main { shown = "main" }
@@ -2897,9 +2943,22 @@ struct XrayAgentSwitch: Equatable {
 @MainActor final class XrayAgentSwitchModel: ObservableObject {
     @Published private(set) var state = XrayAgentSwitch()
     /// Runs `go` once for `target` unless a switch is already in flight; its answer lands in `state`.
-    func run(_ target: String, viewing: String? = nil, _ go: @escaping @MainActor () async -> XrayAgentView) {
-        guard state.begin(target, viewing: viewing) else { return }
+    func run(_ target: String, viewing: String? = nil, key: AgentSessionKey? = nil, _ go: @escaping @MainActor () async -> XrayAgentView) {
+        guard state.begin(target, viewing: viewing, key: key) else { return }
         Task { @MainActor in let r = await go(); self.state.finish(r) }
+    }
+    /// #2318: a row's click. Busy: the read-only view and the queued switch, `go` (dch, which types keys) never runs;
+    /// idle: the switch as before.
+    func click(_ ref: XrayAgentRef, _ go: @escaping @MainActor () async -> XrayAgentView) {
+        if ref.busy { state.hold(ref.target, ref.key) } else { run(ref.target, viewing: ref.viewing, key: ref.key, go) }
+    }
+    /// #2318: `ref`'s row saw its session's busy flag change: on idle, a switch queued on that row runs once.
+    func busyChanged(_ ref: XrayAgentRef, _ go: @escaping @MainActor () async -> XrayAgentView) {
+        guard !ref.busy else { return }
+        var s = state
+        guard s.idle(ref.target, ref.key) else { return }
+        state = s
+        run(ref.target, viewing: ref.viewing, key: ref.key, go)
     }
     /// #2233: dch's `viewing` as a row sees it (on appear and on each change); writes `state` (one publish) only when
     /// that changes it, so a poll or a redraw with the same value publishes nothing. Every row of the panel shares this
@@ -3082,12 +3141,15 @@ struct XrayBottomAgents: View, Equatable {
             return XrayBottomLine(id: "\(i) \(a.id)", title: title, detail: detail, label: label,
                                   age: XrayBottomLists.age(a.started, now: now),
                                   agent: switching && Self.viewable(a)
-                                    ? XrayAgentRef(key: s.key, id: a.id, name: detail.isEmpty ? title : detail, viewing: s.viewing) : nil)
+                                    ? XrayAgentRef(key: s.key, id: a.id, name: detail.isEmpty ? title : detail, viewing: s.viewing,
+                                                   busy: s.state == .working, transcript: XrayAgentRef.transcript(s.transcriptPath, id: a.id))
+                                    : nil)
         }
         let viewable = live.contains(where: Self.viewable), away = s.viewing.map { $0 != "main" }
         main = switching && (viewable || away != false)
             ? XrayBottomLine(id: "main", title: "Main", detail: "the session's own view",
-                             agent: XrayAgentRef(key: s.key, id: nil, name: "Main", viewing: s.viewing, whenAway: !viewable && away == nil)) : nil
+                             agent: XrayAgentRef(key: s.key, id: nil, name: "Main", viewing: s.viewing, whenAway: !viewable && away == nil,
+                                                 busy: s.state == .working)) : nil
     }
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main }
@@ -3161,14 +3223,20 @@ struct XrayAgentRow<Label: View>: View {
                     Text(verbatim: line).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
                         .padding(.leading, sz(16))
                 }
+                // #2318: the subagent's own transcript, read-only and live, while its switch waits for the turn's end
+                if st.live == t, let path = ref.transcript { XrayAgentLive(path: path).padding(.leading, sz(16)).padding(.bottom, sz(4)) }
             }
             .onChange(of: ref.viewing, initial: true) { _, v in sw.saw(v) }   // #2233: on appear too (moved while closed)
+            .onChange(of: ref.busy) { sw.busyChanged(ref, go) }   // #2318: the queued switch runs at the turn's end
         }
     }
 
-    func run() {
+    func run() { sw.click(ref, go) }
+
+    /// The dch switch (`--view-agent`) for this row, through the panel read when it runs.
+    var go: @MainActor () async -> XrayAgentView {
         let open = open, key = ref.key, id = ref.id
-        sw.run(ref.target, viewing: ref.viewing) { await open.view(key, id) }
+        return { await open.view(key, id) }
     }
 }
 
@@ -3219,16 +3287,16 @@ enum XrayShellTail {
     static let unavailable = "Output not available"
     static let empty = "No output yet"
 
-    /// The last bytes of `path` (at most maxBytes); nil unless a regular file (never a symbolic link, FIFO or device)
+    /// The last bytes of `path` (at most `max`); nil unless a regular file (never a symbolic link, FIFO or device)
     /// that opens without blocking.
-    nonisolated static func bytes(_ path: String) -> [UInt8]? {
+    nonisolated static func bytes(_ path: String, max: Int = maxBytes) -> [UInt8]? {
         var st = stat()
         guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }   // nothing else is ever opened
         let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size >= 0 else { return nil }   // swapped since lstat
-        let n = Int(min(st.st_size, off_t(maxBytes)))
+        let n = Int(min(st.st_size, off_t(max)))
         var buf = [UInt8](repeating: 0, count: n)
         let got = buf.withUnsafeMutableBytes { pread(fd, $0.baseAddress, n, st.st_size - off_t(n)) }
         guard got >= 0 else { return nil }
@@ -3367,6 +3435,105 @@ struct XrayShellOutput: View {
     /// The island list's publishes after the current one (the drawer's lists' own refresh); none without an island.
     @MainActor static var refreshes: AnyPublisher<Void, Never> {
         AgentIslandController.shared.store.map { $0.$sessions.dropFirst().map { _ in () }.eraseToAnyPublisher() } ?? Empty().eraseToAnyPublisher()
+    }
+}
+
+/// #2318: a subagent's transcript tail as one-line texts: its prompt and answers, and each tool call as `→ Tool: arg`.
+/// Bounded: at most `maxBytes` from the end (XrayShellTail.bytes: a regular file only), whole lines only, the last
+/// `maxLines` shown. Read off main.
+enum XrayAgentTail {
+    static let maxBytes = 128 << 10
+    static let maxLines = 30
+    static let empty = "No messages yet"
+    /// The input field a tool call is shown by, the first present.
+    static let argKeys = ["description", "command", "file_path", "pattern", "path", "url", "query", "prompt", "subject"]
+
+    /// nil: unavailable (no such regular file yet).
+    nonisolated static func read(_ path: String) -> [String]? {
+        guard let b = bytes(path) else { return nil }
+        var d = b[...]
+        if b.count == maxBytes, let nl = d.firstIndex(of: 0x0A) { d = d[(nl + 1)...] } else if b.count == maxBytes { return [] }
+        var out: [String] = []
+        for l in d.split(separator: 0x0A) where !l.isEmpty {
+            for item in TranscriptDecoder.decode(line: Data(l), cap: 400).items { if let t = text(item) { out.append(t) } }
+        }
+        return Array(out.suffix(maxLines))
+    }
+    nonisolated static func bytes(_ path: String) -> [UInt8]? { XrayShellTail.bytes(path, max: maxBytes) }
+
+    nonisolated static func text(_ item: DecodedEntry.Item) -> String? {
+        func one(_ s: String) -> String? {
+            let t = OutsideText.shown(s.split(whereSeparator: \.isNewline).joined(separator: " "), max: 200)
+            return t.trimmingCharacters(in: .whitespaces).isEmpty ? nil : t
+        }
+        switch item {
+        case .block(.user(let c), _): return one(c.text).map { "› " + $0 }
+        case .block(.assistant(let c), _): return one(c.text)
+        case .toolUse(_, let name, let input):
+            let arg = argKeys.lazy.compactMap { input[$0] as? String }.first { !$0.isEmpty }
+            return one(name + (arg.map { ": " + $0 } ?? "")).map { "→ " + $0 }
+        case .toolResult(_, let r) where r.isError: return one(r.text.text).map { "✗ " + $0 }
+        default: return nil
+        }
+    }
+}
+
+/// #2318: a subagent's read-only live view: a kqueue watch on its transcript (and the island's list refreshes, for a file
+/// made after the view opened); each change is one read off main (a burst coalesced), the result published here.
+@MainActor final class XrayAgentLiveModel: ObservableObject {
+    /// nil: the first read is in flight; .some(nil): unavailable.
+    @Published private(set) var lines: [String]?? = nil
+    let path: String
+    /// Tests only: reads finished.
+    private(set) var reads = 0
+    private var watch: TranscriptWatch?
+    private var task: Task<Void, Never>?
+    private var again = false
+    /// A burst of writes inside this wait is one read.
+    var settle: Duration = .milliseconds(150)
+
+    init(path: String) { self.path = path }
+
+    /// A change: one read at a time; a change during a read runs one more after it.
+    func refresh() {
+        if watch == nil { watch = TranscriptWatch(path: path) { [weak self] in self?.refresh() } }
+        guard task == nil else { again = true; return }
+        let path = path, settle = settle, first = reads == 0
+        task = Task { [weak self] in
+            if !first { try? await Task.sleep(for: settle) }
+            let r = await Task.detached(priority: .utility) { XrayAgentTail.read(path) }.value
+            guard let self, !Task.isCancelled else { return }
+            self.task = nil
+            self.reads += 1
+            if self.lines != .some(r) { self.lines = .some(r) }
+            if r == nil { self.watch = nil }   // gone or not made yet: watch again on the next refresh
+            if self.again { self.again = false; self.refresh() }
+        }
+    }
+    func stop() { task?.cancel(); task = nil; watch = nil }
+}
+
+struct XrayAgentLive: View {
+    @StateObject private var m: XrayAgentLiveModel
+    init(path: String) { _m = StateObject(wrappedValue: XrayAgentLiveModel(path: path)) }
+
+    var body: some View {
+        Group {
+            if let lines = m.lines {
+                if let lines {
+                    Text(verbatim: lines.isEmpty ? XrayAgentTail.empty : lines.joined(separator: "\n"))
+                        .font(.system(size: sz(XrayText.small), design: .monospaced)).foregroundStyle(XrayInk.textPrimary)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(verbatim: XrayShellTail.unavailable).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary)
+                }
+            } else {
+                XrayLoadingLine(text: XrayPanelModel.reading)
+            }
+        }
+        .onAppear { m.refresh() }
+        .onDisappear { m.stop() }
+        .onReceive(XrayShellOutput.refreshes) { _ in m.refresh() }
     }
 }
 

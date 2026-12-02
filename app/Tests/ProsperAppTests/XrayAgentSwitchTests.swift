@@ -127,7 +127,8 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertTrue(s.line == nil && s.pending == nil)
         XCTAssertTrue(s.begin("main"))
         s.finish(.busy)
-        XCTAssertEqual(s.line, "Claude is busy: try when it is idle")
+        XCTAssertEqual(s.line, "Claude is busy: switches when the turn ends", "#2318: never the dead end")
+        XCTAssertTrue(s.queued == nil, "no key named: nothing to queue on")
         XCTAssertEqual(s.shown, "a1", "busy: nothing typed, the view stays")
         XCTAssertEqual(s.last, "main")
         XCTAssertTrue(s.begin("main"))
@@ -154,7 +155,7 @@ final class XrayAgentSwitchTests: XCTestCase {
         let a = XrayBottomAgents(Self.session(), now: 10_000)
         XCTAssertEqual(a.lines?.map(\.title), ["worker-sonnet", "worker-opus-medium", "Explore"])
         XCTAssertEqual(a.lines?.map { $0.agent?.axLabel }, [nil, "Show Fix the parser", nil], "background and no-id rows: plain")
-        XCTAssertEqual(a.lines?.compactMap(\.agent).first, XrayAgentRef(key: Self.key, id: "a1", name: "Fix the parser"))
+        XCTAssertEqual(a.lines?.compactMap(\.agent).first, XrayAgentRef(key: Self.key, id: "a1", name: "Fix the parser", busy: true))
         XCTAssertEqual(a.main?.agent?.axLabel, "Show Main")
         XCTAssertEqual(a.main?.agent?.target, "main")
         let codex = XrayBottomAgents(Self.session(agent: "codex"), now: 10_000)
@@ -447,5 +448,172 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertFalse(tree.contains { $0.reads("Show Watch CI") }, "a background row is not a switch")
         XCTAssertEqual(NSApplication.shared.windows.filter(\.isVisible).count, visible)
         XCTAssertEqual(ran, 0)
+    }
+
+    // MARK: #2318 the busy click: a read-only live view, the switch queued for the turn's end
+
+    static func ref(_ id: String?, busy: Bool, key: AgentSessionKey = key) -> XrayAgentRef {
+        XrayAgentRef(key: key, id: id, name: id ?? "Main", busy: busy, transcript: id.flatMap { XrayAgentRef.transcript("/p/s1.jsonl", id: $0) })
+    }
+
+    /// Red at base (no XrayAgentRef.transcript). The path is the one dch --ls-json reads; a dch id or session file that
+    /// could leave the session's folder builds none.
+    func testSubagentTranscriptPathIsBuiltSafely() {
+        let tp = "/Users/example/.claude/projects/-w/0f1e-ab_C.jsonl"
+        XCTAssertEqual(XrayAgentRef.transcript(tp, id: "a1b2-c_3"), "/Users/example/.claude/projects/-w/0f1e-ab_C/subagents/agent-a1b2-c_3.jsonl")
+        for id in ["", "../x", "a/b", "a.b", "a b", "é1", "a\0"] { XCTAssertTrue(XrayAgentRef.transcript(tp, id: id) == nil, id) }
+        for p in [nil, "", "rel/s.jsonl", "/p/s.json", "/p/../s.jsonl", "/p/./s.jsonl", "/p//s.jsonl", "/p/s.x.jsonl", "/p/.jsonl"] {
+            XCTAssertTrue(XrayAgentRef.transcript(p, id: "a1") == nil, p ?? "nil")
+        }
+        var s = Self.session()
+        s.transcriptPath = tp
+        let a = XrayBottomAgents(s, now: 10_000)
+        XCTAssertEqual(a.lines?.compactMap(\.agent).first?.transcript, XrayAgentRef.transcript(tp, id: "a1"))
+        XCTAssertEqual(a.lines?.compactMap(\.agent).first?.busy, true, "dch working: busy")
+        XCTAssertTrue(a.main?.agent?.transcript == nil, "Main has no transcript of its own here")
+        s.transcriptPath = nil
+        XCTAssertTrue(XrayBottomAgents(s, now: 10_000).lines?.compactMap(\.agent).first?.transcript == nil)
+        var idle = AgentSession(key: Self.key, alias: "", activity: 0, state: .idle, agents: 3)
+        (idle.subagents, idle.agent) = (s.subagents, "claude")
+        XCTAssertEqual(XrayBottomAgents(idle, now: 10_000).lines?.compactMap(\.agent).first?.busy, false)
+    }
+
+    /// Red at base: XrayAgentRow.run called sw.run (dch --view-agent) on every click, busy or not (old XrayPanel.swift
+    /// `sw.run(ref.target, viewing: ref.viewing) { await open.view(key, id) }`), and the busy answer was the dead-end line.
+    func testBusyClickOpensTheLiveViewAndTypesNoKeys() {
+        let sw = XrayAgentSwitchModel()
+        var dch = 0
+        sw.click(Self.ref("a1", busy: true)) { dch += 1; return .shown("a1") }
+        XCTAssertEqual(dch, 0, "the dch seam is never called on a busy click")
+        XCTAssertEqual(sw.state.live, "a1")
+        XCTAssertEqual(sw.state.queued, "a1")
+        XCTAssertEqual(sw.state.line, XrayAgentSwitch.busy)
+        XCTAssertTrue(sw.state.pending == nil, "nothing in flight")
+    }
+
+    /// The idle click still runs the switch as before, through the seam, once.
+    func testIdleClickRunsTheSwitch() async {
+        let sw = XrayAgentSwitchModel()
+        var dch: [String] = []
+        sw.click(Self.ref("a1", busy: false)) { dch.append("a1"); return .shown("a1") }
+        for _ in 0..<200 where sw.state.pending != nil { await Task.yield() }
+        XCTAssertEqual(dch, ["a1"])
+        XCTAssertEqual(sw.state.shown, "a1")
+        XCTAssertTrue(sw.state.live == nil && sw.state.queued == nil)
+    }
+
+    /// Red at base (no queue): the queued switch runs once when the session goes idle, and never after the user moved on
+    /// (a second click on the row, a click on another row, an idle click, or the drawer on another session).
+    func testQueuedSwitchFiresOnceOnIdleAndDropsWhenTheUserMovesOn() async {
+        let sw = XrayAgentSwitchModel()
+        var dch: [String] = []
+        func go(_ t: String) -> @MainActor () async -> XrayAgentView { { dch.append(t); return .shown(t) } }
+        func settle() async { for _ in 0..<200 where sw.state.pending != nil { await Task.yield() } }
+        sw.click(Self.ref("a1", busy: true), go("a1"))
+        sw.busyChanged(Self.ref("a1", busy: true), go("a1"))
+        XCTAssertEqual(dch, [], "still busy")
+        sw.busyChanged(Self.ref("a2", busy: false), go("a2"))
+        XCTAssertEqual(dch, [], "another row's idle edge runs nothing")
+        sw.busyChanged(Self.ref("a1", busy: false, key: AgentSessionKey(dir: Self.dir, name: "web")), go("a1"))
+        XCTAssertEqual(dch, [], "the same id in another session runs nothing")
+        sw.busyChanged(Self.ref("a1", busy: false), go("a1"))
+        await settle()
+        sw.busyChanged(Self.ref("a1", busy: false), go("a1"))
+        await settle()
+        XCTAssertEqual(dch, ["a1"], "fires once")
+        XCTAssertEqual(sw.state.shown, "a1")
+        XCTAssertTrue(sw.state.queued == nil && sw.state.live == nil, "the switch ran: the read-only view closes")
+
+        // moved on: the same row again closes the view and drops the queue
+        sw.click(Self.ref("a2", busy: true), go("a2"))
+        sw.click(Self.ref("a2", busy: true), go("a2"))
+        XCTAssertTrue(sw.state.queued == nil && sw.state.live == nil && sw.state.line == nil)
+        sw.busyChanged(Self.ref("a2", busy: false), go("a2"))
+        // moved on: another row takes the queue
+        sw.click(Self.ref("a2", busy: true), go("a2"))
+        sw.click(Self.ref(nil, busy: true), go("main"))
+        XCTAssertEqual(sw.state.queued, "main")
+        XCTAssertEqual(sw.state.live, "main", "Main's row has no transcript: no view drawn, the line says it waits")
+        sw.busyChanged(Self.ref("a2", busy: false), go("a2"))
+        await settle()
+        XCTAssertEqual(dch, ["a1"], "a2 was dropped")
+        // moved on: an idle click switches now and drops the queue
+        sw.click(Self.ref("a2", busy: false), go("a2"))
+        await settle()
+        sw.busyChanged(Self.ref(nil, busy: false), go("main"))
+        await settle()
+        XCTAssertEqual(dch, ["a1", "a2"], "main was dropped by the idle click")
+    }
+
+    /// dch saw the turn first (Prosper's state still idle) or, dch #831, left its dialog for the turn's end: the same
+    /// view and queue as a busy click. An unknown refusal stays a refusal (never a false final).
+    func testDchBusyOrDialogOpenAnswerQueuesTheSwitch() async {
+        XCTAssertEqual(AgentWindowModel.viewAgentResult(Data(#"{"name":"api","result":"refused","reason":"dialog_open","detail":"x"}"#.utf8), target: "a1"), .busy)
+        XCTAssertEqual(AgentWindowModel.viewAgentResult(Data(#"{"name":"api","result":"refused","reason":"busy","detail":""}"#.utf8), target: "a1"), .busy)
+        XCTAssertEqual(AgentWindowModel.viewAgentResult(Data(#"{"name":"api","result":"refused","reason":"new_code","detail":""}"#.utf8), target: "a1"), .refused("new_code"))
+        let sw = XrayAgentSwitchModel()
+        var runs = 0
+        sw.click(Self.ref("a1", busy: false)) { runs += 1; return .busy }
+        for _ in 0..<200 where sw.state.pending != nil { await Task.yield() }
+        XCTAssertEqual(sw.state.live, "a1")
+        XCTAssertEqual(sw.state.queued, "a1")
+        XCTAssertEqual(sw.state.line, XrayAgentSwitch.busy)
+        sw.busyChanged(Self.ref("a1", busy: false)) { runs += 1; return .shown("a1") }
+        for _ in 0..<200 where sw.state.pending != nil { await Task.yield() }
+        XCTAssertEqual(runs, 2, "the queued switch ran at the next idle edge")
+    }
+
+    /// Red at base (no XrayAgentTail): prompt, answers and tool calls as one line each; tool results and thinking left out.
+    func testTailShowsMessagesAndToolCalls() throws {
+        let f = tempDir().appendingPathComponent("agent-a1.jsonl")
+        try Data(Self.lines.joined().utf8).write(to: f)
+        XCTAssertEqual(XrayAgentTail.read(f.path), ["› Fix the parser", "Reading it first.", "→ Read: /w/p.swift", "→ Bash: Run the tests", "✗ exit 1"])
+        XCTAssertTrue(XrayAgentTail.read(f.deletingLastPathComponent().appendingPathComponent("none.jsonl").path) == nil, "unavailable")
+        XCTAssertTrue(XrayAgentTail.read(f.deletingLastPathComponent().path) == nil, "a directory is never read")
+    }
+
+    /// The tail is bounded: a file past maxBytes is read from its end only, whole lines.
+    func testTailReadsOnlyTheEnd() throws {
+        let f = tempDir().appendingPathComponent("agent-a1.jsonl")
+        let filler = #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"old"}]}}"# + "\n"
+        let body = String(repeating: filler, count: XrayAgentTail.maxBytes / filler.utf8.count + 50) + Self.lines[1]
+        try Data(body.utf8).write(to: f)
+        let got = try XCTUnwrap(XrayAgentTail.read(f.path))
+        XCTAssertEqual(got.count, XrayAgentTail.maxLines)
+        XCTAssertEqual(got.suffix(2), ["Reading it first.", "→ Read: /w/p.swift"])
+        XCTAssertEqual(got.first, "old")
+    }
+
+    static let lines = [
+        #"{"type":"user","isSidechain":true,"agentId":"a1","message":{"role":"user","content":"Fix the parser"}}"# + "\n",
+        #"{"type":"assistant","isSidechain":true,"agentId":"a1","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"Reading it first."},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/w/p.swift"}}]}}"# + "\n",
+        #"{"type":"user","isSidechain":true,"agentId":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"1 let x"}]}}"# + "\n",
+        #"{"type":"assistant","isSidechain":true,"agentId":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"swift test","description":"Run the tests"}}]}}"# + "\n",
+        #"{"type":"user","isSidechain":true,"agentId":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"exit 1"}]}}"# + "\n",
+    ]
+
+    /// Red at base (no live view): a fake transcript in a temp dir is shown read-only and follows appends through the real
+    /// kqueue watch on the main queue (no window, no dch, the file never written by the model).
+    func testLiveViewFollowsAppendedLines() async throws {
+        let f = tempDir().appendingPathComponent("agent-a1.jsonl")
+        try Data(Self.lines[0].utf8).write(to: f)
+        let before = try FileManager.default.attributesOfItem(atPath: f.path)[.modificationDate] as? Date
+        let m = XrayAgentLiveModel(path: f.path)
+        m.settle = .zero
+        m.refresh()
+        for _ in 0..<500 where m.reads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(m.lines, .some(["› Fix the parser"]))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: f.path)[.modificationDate] as? Date, before, "read-only")
+        let h = try FileHandle(forWritingTo: f)
+        try h.seekToEnd()
+        try h.write(contentsOf: Data(Self.lines[1].utf8))
+        try h.close()
+        for _ in 0..<500 where m.lines == .some(["› Fix the parser"]) { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(m.lines, .some(["› Fix the parser", "Reading it first.", "→ Read: /w/p.swift"]), "the watch saw the append")
+        m.stop()
+        let missing = XrayAgentLiveModel(path: f.deletingLastPathComponent().appendingPathComponent("none.jsonl").path)
+        missing.refresh()
+        for _ in 0..<500 where missing.reads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(missing.lines == .some(nil), "honest: unavailable, never an empty list")
     }
 }

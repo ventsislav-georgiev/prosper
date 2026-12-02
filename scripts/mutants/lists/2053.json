@@ -61,7 +61,7 @@
   {
    "name": "2053-busy-as-refused",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "case \"refused\" where reason == \"busy\": return .busy",
+   "old": "case \"refused\" where reason == \"busy\" || reason == \"dialog_open\": return .busy",
    "new": "// busy case dropped",
    "expect": "killed",
    "note": "#2053: the busy case dropped (busy reads as \"Couldn't switch\"); the row that must fail: testResultMapping (busy line)"

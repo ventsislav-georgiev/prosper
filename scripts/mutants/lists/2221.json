@@ -37,8 +37,8 @@
   {
    "name": "2222-interrupted-unanswered",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "        case \"refused\" where reason == \"busy\": return .busy\n",
-   "new": "        case \"refused\" where reason == \"busy\": return .busy\n        case \"refused\" where reason == \"interrupted\": return .unanswered\n",
+   "old": "        case \"refused\" where reason == \"busy\" || reason == \"dialog_open\": return .busy\n",
+   "new": "        case \"refused\" where reason == \"busy\" || reason == \"dialog_open\": return .busy\n        case \"refused\" where reason == \"interrupted\": return .unanswered\n",
    "expect": "killed",
    "note": "refused/interrupted mapped to .unanswered: testResultMapping (interrupted must read as a refusal)"
   },
@@ -77,8 +77,8 @@
   {
    "name": "2222-ref-no-viewing",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "name: detail.isEmpty ? title : detail, viewing: s.viewing) : nil)",
-   "new": "name: detail.isEmpty ? title : detail) : nil)",
+   "old": "name: detail.isEmpty ? title : detail, viewing: s.viewing,",
+   "new": "name: detail.isEmpty ? title : detail,",
    "expect": "killed",
    "note": "subagent refs built without viewing: testTheEyeFollowsViewingOverTheLastSwitch (row ref viewing nil)"
   },
@@ -101,8 +101,8 @@
   {
    "name": "2222-main-never-whenaway",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "whenAway: !viewable && away == nil)) : nil",
-   "new": "whenAway: false)) : nil",
+   "old": "whenAway: !viewable && away == nil,",
+   "new": "whenAway: false,",
    "expect": "killed",
    "note": "whenAway always false: testTheMainRowInEachCase, testForegroundSubagentIsPlain (whenAway expected true)"
   },

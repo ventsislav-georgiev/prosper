@@ -1599,7 +1599,8 @@ final class AgentWindowModel: ObservableObject {
         switch r {
         case "switched": return .shown(target)
         case "already_main" where target == "main": return .shown("main")
-        case "refused" where reason == "busy": return .busy
+        // #2318: dch #831 (coordinator): `dialog_open` on a busy turn left /tasks for the turn's end, read as busy
+        case "refused" where reason == "busy" || reason == "dialog_open": return .busy
         case "refused":
             // dch's close rule after a refusal can take the view to main; its detail then says so
             return .refused(detail.isEmpty ? (reason.isEmpty ? "dch could not switch" : reason) : detail,

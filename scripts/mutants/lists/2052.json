@@ -93,7 +93,7 @@
   {
    "name": "2052-tail-unbounded",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "let n = Int(min(st.st_size, off_t(maxBytes)))",
+   "old": "let n = Int(min(st.st_size, off_t(max)))",
    "new": "let n = Int(st.st_size)",
    "expect": "killed",
    "note": "#2052: XrayShellTail.bytes reads the whole file; the row that must fail is XrayShellsTabTests/testTailReadsAtMost8KBFromTheEndAndTwelveLines (bytes count > 8192)"
