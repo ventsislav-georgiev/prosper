@@ -185,7 +185,7 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         let delta = AgentPlanLimits.Account(label: "delta", isCurrent: false, util: [:], at: nil, reset: [:],
                                             cooldown: ["five_hour": Int(now) + 6000], claims: claims, now: now)
         let spoken = ["alpha, 5 hour 15 percent, resets in 2 hours 14 minutes, Friday 10:14, updated 3 min ago",
-                      "delta, no recent data, benched until Fri 09:40"]
+                      "delta, no recent data, benched until Friday 09:40"]
         XCTAssertEqual([alpha, delta].map { AgentPlanLimits.spoken($0, now: now, timeZone: utc) }, spoken, "#1898's words")
         let view = AgentPlanLimitsView(limits: AgentPlanLimits(pool: "5h 85% (more at Fri 09:00)", accounts: [alpha, delta]), now: now, timeZone: utc)
         let tree = AXTreeSupport.tree(view, CGSize(width: 340, height: 400)) { t in spoken.allSatisfy { s in t.contains { $0.reads(s) } } }

@@ -1782,7 +1782,7 @@ struct AgentPlanLimits: Equatable, Sendable {
 
     static func updatedText(_ at: Double, now: Double) -> String { "updated \(ago(at, now: now))" }
 
-    static func benchedText(_ until: Int, timeZone: TimeZone) -> String { "benched until \(clock(until, format: "EEE HH:mm", timeZone: timeZone))" }
+    static func benchedText(_ until: Int, timeZone: TimeZone, format: String = "EEE HH:mm") -> String { "benched until \(clock(until, format: format, timeZone: timeZone))" }
 
     static let noData = "no recent data"
 
@@ -1830,7 +1830,7 @@ struct AgentPlanLimits: Equatable, Sendable {
         }
         let head = (title.map { [$0] } ?? []) + [OutsideText.shown(a.label, max: 40)]
         let tail = (a.limits.isEmpty ? [noData] : [limits.joined(separator: "; ")])
-            + (a.benchedUntil.map { [benchedText($0, timeZone: timeZone)] } ?? [])
+            + (a.benchedUntil.map { [benchedText($0, timeZone: timeZone, format: "EEEE HH:mm")] } ?? [])
             + (a.sampleAt.map { [updatedText($0, now: now)] } ?? [])
         return (head + tail).joined(separator: ", ")
     }
