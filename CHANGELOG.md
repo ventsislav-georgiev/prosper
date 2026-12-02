@@ -64,6 +64,10 @@ tag from the now-released section and put it on the new top draft.
   with median and p90 duration, cache rewrites after idle gaps with their share of spend, workers
   past a 200k peak context, courtesy-only messages), and the group and session comparison tables
   gain Compactions and Idle rewrites columns. (#2305)
+- Text Viewer: a double-click on the title bar, the header or the file name zooms the window, following your
+  "double-click a window's title bar to" setting. A new Full Width button (also View > Full Width) lets text and
+  pictures use the whole window instead of the centred reading column, and is remembered. The window can now go
+  full screen. (#2329)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own
