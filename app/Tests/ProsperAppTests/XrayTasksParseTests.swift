@@ -173,6 +173,15 @@ final class XrayTasksParseTests: XCTestCase {
         XCTAssertTrue(f["Note"] == nil, "the note is not repeated")
     }
 
+    /// #2296 (operator: "show it in full, otherwise the person does not know what he is answering"): a 300-character
+    /// title is kept whole for the answer box; red at 120.
+    func testLongTitleIsKeptWhole() throws {
+        let long = String(repeating: "word ", count: 60).trimmingCharacters(in: .whitespaces)
+        let t = try XCTUnwrap(parse([header, row("1", "pending", title: long), done]).tasks.first)
+        XCTAssertEqual(t.title, long)
+        XCTAssertEqual(XrayPanelModel.answerHeader(t).title, "Answer \(t.id): \(long)")
+    }
+
     func testCutDescriptionKeepsItsEllipsisAndFlag() throws {
         let t = try XCTUnwrap(card(#","description":"the start of it…","cut":true"#))
         XCTAssertEqual(t.description, "the start of it\u{2026}")

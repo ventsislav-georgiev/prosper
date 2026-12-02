@@ -164,11 +164,14 @@ struct XrayTasks: Equatable {
         var parses = 0
     }
 
+    /// #2296: a question's title shows whole in the answer box (rows draw one line and cut it themselves).
+    static let titleMax = 500
+
     private static func task(_ t: Row.T) -> Task {
         let label = OutsideText.shown(t.label ?? "", max: 40)
         // a blank description (spaces, newlines only) is none: the card shows the note
         let desc = t.description.map(XrayMemory.cleanBody).flatMap { $0.text.allSatisfy(\.isWhitespace) ? nil : $0 }
-        return Task(id: OutsideText.shown(t.id ?? "", max: 32), title: OutsideText.shown(t.title ?? "", max: 120),
+        return Task(id: OutsideText.shown(t.id ?? "", max: 32), title: OutsideText.shown(t.title ?? "", max: titleMax),
                     status: Status(rawValue: t.status ?? "") ?? .pending, label: label,
                     active: t.active.map { OutsideText.shown($0, max: 120) }, note: t.note.map { OutsideText.shown($0, max: 120) },
                     description: desc?.text, descriptionCut: (t.cut ?? false) || (desc?.cut ?? false),
