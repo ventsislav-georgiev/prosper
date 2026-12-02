@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""Test shard planner for .github/workflows/test.yml (#2244, #2247). Stdlib only.
+r"""Test shard planner for .github/workflows/test.yml (#2244, #2247) and heavy.yml (#2283). Stdlib only.
 
 Every shard job runs the same deterministic plan over the same inputs, so all
 shards agree on the partition without a plan job:

@@ -312,6 +312,22 @@ class CliTests(unittest.TestCase):
             with open(tests) as f:
                 self.assertEqual(sorted(json.load(f)), ["FooBar/testEdge", "FooBar/testSlow", "FooBar/testTwice"])
 
+    def test_committed_timing_files_pair_up(self):
+        # test.yml plans from test-*, heavy.yml (#2283) from heavy-*: each per-test file only holds methods of
+        # classes in its own class file, every value a non-negative number of seconds.
+        here = os.path.dirname(os.path.abspath(__file__))
+        for classes, methods in (("test-timings.json", "test-method-timings.json"),
+                                 ("heavy-timings.json", "heavy-method-timings.json")):
+            with open(os.path.join(here, classes)) as f:
+                cls = json.load(f)
+            with open(os.path.join(here, methods)) as f:
+                per = json.load(f)
+            self.assertTrue(cls and per, classes)
+            for v in list(cls.values()) + list(per.values()):
+                self.assertIsInstance(v, (int, float))
+                self.assertGreaterEqual(v, 0)
+            self.assertEqual([k for k in per if k.split("/")[0] not in cls], [], methods)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

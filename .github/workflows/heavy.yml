@@ -6,9 +6,23 @@
 # releases do not wait ~35 min for the slow rows, and the repo is public so the
 # runner minutes are free.
 #
+# Shards (#2283): a matrix of 2 jobs, planned as test.yml plans its 5 (see its header:
+# scripts/ci/test_shards.py, `plan --check`, the -XCTest selectors), but from the heavy
+# suite's own timings, scripts/ci/heavy-timings.json and heavy-method-timings.json: the
+# fast files weigh the heavy-only rows at 0 (AgentSwitchDiagTests 330 s, AgentPanePerfTests
+# 318 s), and a plan from them gave run 46774105993's tests 1121 s + 1747 s. The serial
+# Test step took 57m37s of its 60 (run 46774105993: build 560 s, tests 2871 s); the heavy
+# plan predicts 1434 s per shard. Each shard pays its own build (the tree restored here
+# compiles in full, ~9.5 min); 2 shards keep 3 of the account's 5 concurrent macOS jobs
+# free for test.yml at the 01:30 UTC cron, where 3 shards would save ~8 min of a night run.
+# Regenerate both timing files after a big test-time shift, from a green heavy run's job
+# log (both shards' logs concatenated):
+#   python3 -I -B scripts/ci/test_shards.py timings job.log \
+#     --out scripts/ci/heavy-timings.json --tests-out scripts/ci/heavy-method-timings.json
+#
 # Headless-safe test suite (#172).
 #
-# Runs `swift test` on the same xcode-27 image as release.yml, minus the suites
+# Runs the XCTest suite on the same xcode-27 image as release.yml, minus the suites
 # that cannot pass on a GitHub-hosted runner (the --skip regex below, from the
 # #172 survey of all 198 test classes):
 #   - LogitProcessorTests: runs MLX GPU kernels, which need the default.metallib
@@ -55,7 +69,16 @@ concurrency:
 jobs:
   test:
     runs-on: xcode-27 # same image as release.yml: Xcode 27.0 = Swift 6.4
-    timeout-minutes: 80 # step Test is 60; build 6-8 min (CI logs 2026-11-17), tests 35-39 min, setup + cache restore ~2 min
+    # Build step 25 + plan ~1 + Test step 45 + setup and cache restore ~2 + shard 1's bun (5)
+    # and cache save (~3). Expected: build ~9.5 min (560 s in run 46774105993), tests ~24 min
+    # per shard (1434 s planned).
+    timeout-minutes: 80
+    strategy:
+      # Every shard reports its own reds; shard 1 also saves the build tree.
+      fail-fast: false
+      matrix:
+        shard: [1, 2] # strategy.job-total is the shard count; add a number to add a shard
+    name: test (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -103,33 +126,77 @@ jobs:
           restore-keys: |
             spm-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.toolchain }}-${{ hashFiles('app/Package.resolved', 'app/Package.swift') }}-
 
+      - name: Shard planner self-test
+        # Before the build: a broken planner fails in seconds. Shard 1 only: every
+        # shard's Plan step still runs the planner's --check.
+        if: ${{ matrix.shard == 1 }}
+        run: python3 -I -B scripts/ci/test_shards_test.py
+
+      - name: Build
+        id: build
+        working-directory: app
+        timeout-minutes: 25
+        env:
+          # A fixed Set/Dictionary order inside SwiftPM (#2256, see test.yml).
+          SWIFT_DETERMINISTIC_HASHING: "1"
+        run: |
+          # --build-system native: the backend scripts/build.sh ships with (the
+          # swiftbuild default links against SDK 14.0, see build.sh).
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
+          # Teed to build.log: Summary lists compile errors as the serial `swift test` step did.
+          swift build --build-tests --disable-keychain --build-system native --force-resolved-versions 2>&1 | tee build.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Plan shard
+        id: plan
+        working-directory: app
+        timeout-minutes: 5
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+          # The --skip regex (#172 survey); see the header comment for each group.
+          SKIP: 'LogitProcessorTests|ScreenToolsTests/test(VisionOCR|Prewarm|RejectedRequest|Accurate)|AutocompleteContinuationTests/test(CompleteButUnspacedWordStillGetsItsSpace|LastWordEchoWithStraySpaceStripped|NewWordAfterCompleteWordGetsSpaced|NewWordWhenModelAlreadySpacedStaysSingleSpaced|MidWordContinuationNoSpace|MidWordWholeWordRepeatLowercaseDeduped|MidWordContinuationFromBareFragment|MidWordNewWordAgainstUnfinishedFragmentSuppressed|WholeRestatementStripped)|AutocompleteWordBoundaryTests/test(NewWordAfterCompleteWordGetsSpace|MidWordContinuationKeepsNoSpace|CrossLanguageGlueStillGetsSpace)|CompletionCandidatesTests/testDeriveIncludesTypoCorrection|CoreBridgeSanitizeTests/testRussianOnlyWordGate|RussianGateFragmentTests/testStandaloneRussianWordStillRejected|MidWordCyrillicTests/|ModelIdleUnloaderTests/test(FireWithDefaultUnloadActionDrivesRealTeardown|UnloadIdleEnginesIsSafeAndIdempotentWithNothingLoaded|MallocPressureReliefIsCallableAndFast)|(ExtensionPerf|StatsHotPathBudget|AutocompleteHotPathBudget|RemoteWakeCorePerf)Tests/|/test\w*(HotPath|Performance|_perf|IsFast|(BiasesLookup|Builder)IsCheap|ScalesLinearlyWith|(Under|Meets|Lookup|Render|Perf|Accumulation|Index|Frames|DidMove)Budget|DispatchBudgetAborts)'
+        run: |
+          # Same as test.yml's Plan shard step, with the heavy timing files.
+          P="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
+          HELPER="$(dirname "$(xcrun -f swift)")/../libexec/swift/pm/swiftpm-xctest-helper"
+          DYLD_FRAMEWORK_PATH="$P/Library/Frameworks:$P/Library/PrivateFrameworks" DYLD_LIBRARY_PATH="$PWD/.build/debug:$P/usr/lib" \
+            "$HELPER" .build/debug/ProsperPackageTests.xctest "$RUNNER_TEMP/tests.json"
+          python3 -I -B ../scripts/ci/test_shards.py list "$RUNNER_TEMP/tests.json" --out "$RUNNER_TEMP/tests.txt"
+          plan=(python3 -I -B ../scripts/ci/test_shards.py plan --list "$RUNNER_TEMP/tests.txt" --timings ../scripts/ci/heavy-timings.json --test-timings ../scripts/ci/heavy-method-timings.json --count "$SHARDS" --skip "$SKIP")
+          "${plan[@]}" --check
+          "${plan[@]}" --index "$SHARD" --summary "$RUNNER_TEMP/shard.txt" --selectors "$RUNNER_TEMP/selectors.txt" > /dev/null
+          cat "$RUNNER_TEMP/shard.txt"
+
       - name: Test
         id: test
         working-directory: app
         # Shorter than the job so a hung suite still reaches Summary with the log
         # (run 3 sat 52 min in one test and the job limit left nothing behind).
-        timeout-minutes: 60
+        # Tests only (the build is its own step): ~24 min planned per shard.
+        timeout-minutes: 45
         env:
           # Line-buffered xctest output through the tee pipe, so the last test
           # that started is in the log when the step is killed.
           NSUnbufferedIO: "YES"
           # #710: run the tests a local `swift test` skips (HeavyTests.swift); the
-          # timing budgets among them still fall to --skip below.
+          # timing budgets among them still fall to the Plan step's --skip.
           PROSPER_HEAVY_TESTS: "1"
-          # The --skip regex (#172 survey); see the header comment for each group.
-          SKIP: 'LogitProcessorTests|ScreenToolsTests/test(VisionOCR|Prewarm|RejectedRequest|Accurate)|AutocompleteContinuationTests/test(CompleteButUnspacedWordStillGetsItsSpace|LastWordEchoWithStraySpaceStripped|NewWordAfterCompleteWordGetsSpaced|NewWordWhenModelAlreadySpacedStaysSingleSpaced|MidWordContinuationNoSpace|MidWordWholeWordRepeatLowercaseDeduped|MidWordContinuationFromBareFragment|MidWordNewWordAgainstUnfinishedFragmentSuppressed|WholeRestatementStripped)|AutocompleteWordBoundaryTests/test(NewWordAfterCompleteWordGetsSpace|MidWordContinuationKeepsNoSpace|CrossLanguageGlueStillGetsSpace)|CompletionCandidatesTests/testDeriveIncludesTypoCorrection|CoreBridgeSanitizeTests/testRussianOnlyWordGate|RussianGateFragmentTests/testStandaloneRussianWordStillRejected|MidWordCyrillicTests/|ModelIdleUnloaderTests/test(FireWithDefaultUnloadActionDrivesRealTeardown|UnloadIdleEnginesIsSafeAndIdempotentWithNothingLoaded|MallocPressureReliefIsCallableAndFast)|(ExtensionPerf|StatsHotPathBudget|AutocompleteHotPathBudget|RemoteWakeCorePerf)Tests/|/test\w*(HotPath|Performance|_perf|IsFast|(BiasesLookup|Builder)IsCheap|ScalesLinearlyWith|(Under|Meets|Lookup|Render|Perf|Accumulation|Index|Frames|DidMove)Budget|DispatchBudgetAborts)'
         run: |
-          # --build-system native: the backend scripts/build.sh ships with (the
-          # swiftbuild default links against SDK 14.0, see build.sh). Serial, not
-          # --parallel: suites share process-wide state (defaults, pasteboard seam).
+          # The xctest run of test.yml's Test step: the bundle Build made, this shard's
+          # -XCTest list (its tests minus the skips). Serial, not --parallel: suites share
+          # process-wide state (defaults, pasteboard seam). A failed or crashed test exits non-zero.
           SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; export SDKROOT
-          swift test --disable-keychain --build-system native --skip "$SKIP" 2>&1 | tee test.log
+          P="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
+          XCTEST="$(xcrun -f xctest)"
+          SWIFT_TESTING_ENABLED=0 DYLD_FRAMEWORK_PATH="$P/Library/Frameworks:$P/Library/PrivateFrameworks" DYLD_LIBRARY_PATH="$PWD/.build/debug:$P/usr/lib" \
+            "$XCTEST" -XCTest "$(cat "$RUNNER_TEMP/selectors.txt")" .build/debug/ProsperPackageTests.xctest 2>&1 | tee test.log
           exit "${PIPESTATUS[0]}"
 
       - name: Plugin host test (bun pin)
         # After Test, and on a red Test too: a failed download here must not skip the Swift
-        # suite or the cache save (QA #833).
-        if: ${{ !cancelled() }}
+        # suite or the cache save (QA #833). Shard 1 only: it does not depend on the shard.
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         # A stalled download must not sit until the job limit, whose cancel skips the cache save.
         timeout-minutes: 5
         run: |
@@ -150,16 +217,19 @@ jobs:
         working-directory: app
         run: |
           # The suite total follows the 'All tests' line; the last per-class
-          # "Executed N tests" reads like a total when xctest exits early.
+          # "Executed N tests" reads like a total when xctest exits early. The shard
+          # totals add up to the serial suite's count.
+          cat "$RUNNER_TEMP/shard.txt" 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || true
           { grep -A1 -E "^Test Suite '(All|Selected) tests' (passed|failed)" test.log | grep -E 'Executed [0-9]+ tests' \
             || echo "no suite total: xctest exited early"; } | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -E ' error: |failed \(' test.log | head -40 | tee -a "$GITHUB_STEP_SUMMARY" || true
+          cat build.log test.log 2>/dev/null | grep -E ' error: |failed \(' | head -40 | tee -a "$GITHUB_STEP_SUMMARY" || true
 
       - name: Save debug build tree
         # Red runs save (the tree is complete), cancelled ones never do: a cancel
         # mid-build would freeze a partial tree under the real key, and every
-        # later run is then an exact hit that skips its own save.
-        if: ${{ !cancelled() && steps.debugtree.outputs.cache-primary-key != '' && steps.debugtree.outputs.cache-hit != 'true' && steps.test.outcome != 'skipped' }}
+        # later run is then an exact hit that skips its own save. Shard 1 only: both
+        # trees are the same build, and two saves would race for one key.
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.debugtree.outputs.cache-primary-key != '' && steps.debugtree.outputs.cache-hit != 'true' && steps.build.outcome != 'skipped' }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5, save half
         with:
           path: app/.build
