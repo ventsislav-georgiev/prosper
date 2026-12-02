@@ -69,7 +69,7 @@
   {
    "name": "2204-no-a11y-label",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                        .accessibilityLabel(shown.openLabel)   // #2051: the badges in words\n",
+   "old": "                            .accessibilityLabel(Self.openLabel(l, autoMerge: on, marked: item != nil))   // #2051: the badges in words\n",
    "new": "",
    "expect": "killed",
    "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (no element reads \"Open repo#12 in the browser\" (XCTUnwrap fails))"
