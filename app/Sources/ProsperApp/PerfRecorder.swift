@@ -1,9 +1,11 @@
 import AppKit
 import Foundation
+import MetricKit
 
 /// #2079: one line of the performance diagnostics. Numbers, fixed op names and event kinds only: never text,
-/// titles, paths or session names. `type` is "stall" (a main run-loop iteration over the threshold) or "op"
-/// (a named `Perf.begin`/`Perf.end` interval).
+/// titles, paths or session names. `type` is "stall" (a main run-loop iteration over the threshold), "op"
+/// (a named `Perf.begin`/`Perf.end` interval), or from a MetricKit diagnostic payload (#2285) "hang" (ms: the hang's
+/// duration) or "diag" (kind: crash, cpu, disk, launch; ms 0), both with the top frames of the payload's call stack.
 struct PerfRecord: Codable, Equatable {
     var t: Double          // seconds since 1970
     var type: String
@@ -12,6 +14,8 @@ struct PerfRecord: Codable, Equatable {
     var op: String?        // op: the signpost name, a compile-time constant
     var windows: Int?      // stall: visible windows
     var panes: Int?        // stall: agent-window panes, nil while that window is not open
+    var kind: String?      // diag: crash, cpu, disk, launch
+    var frames: [String]?  // hang, diag: "binaryName+0xoffset", innermost first, at most PerfDiagnostics.maxFrames
 
     static func ms(_ ns: UInt64) -> Double { (Double(ns) / 10_000).rounded() / 100 }
 }
@@ -55,12 +59,23 @@ final class PerfStore: @unchecked Sendable {
     }
 
     func append(_ r: PerfRecord) {
+        queue.async { [self] in enqueue(r) }
+    }
+
+    /// #2285: a MetricKit diagnostic payload (`MXDiagnosticPayload.jsonRepresentation()`), parsed and batched on the
+    /// store's queue, never on the caller's thread. The seam the MetricKit subscriber calls and the tests drive.
+    func ingestDiagnostics(_ json: Data) {
         queue.async { [self] in
-            pending.append(r)
-            if pending.count >= 512 { write() } else if !scheduled {
-                scheduled = true
-                queue.asyncAfter(deadline: .now() + batchDelay) { [self] in write() }
-            }
+            for r in PerfDiagnostics.records(json, now: Date()) { enqueue(r) }
+        }
+    }
+
+    /// Queue only.
+    private func enqueue(_ r: PerfRecord) {
+        pending.append(r)
+        if pending.count >= 512 { write() } else if !scheduled {
+            scheduled = true
+            queue.asyncAfter(deadline: .now() + batchDelay) { [self] in write() }
         }
     }
 
@@ -102,17 +117,21 @@ final class PerfStore: @unchecked Sendable {
         prune(now: Date())
     }
 
-    /// #2286: what perf.report reads: op durations by name, the stalls, the day files read, the unparsable lines.
+    /// #2286: what perf.report reads: op durations by name, the stalls, the day files read, the unparsable lines;
+    /// #2285: the hangs by local day (the day file's name) and the other diagnostics counted by kind.
     struct Read {
         var ops: [String: [Double]] = [:]
         var stalls: [PerfRecord] = []
+        var hangs: [String: [PerfRecord]] = [:]
+        var diags: [String: Int] = [:]
         var days: [(day: String, bytes: Int)] = []
         var skipped = 0
     }
 
     /// #2286: the records with `since <= t <= until` from the day files whose local day lies in that range, oldest first.
-    /// Streams each file in 64 KB chunks, line by line. A line that is not a stall or op record counts in `skipped`.
-    /// Blocks on file reads: call it off main.
+    /// Streams each file in 64 KB chunks, line by line. A line that is not a stall, op, hang or diag record counts in
+    /// `skipped`, as does one whose op name or frames fall outside their character sets (a hand-edited line must not put
+    /// free text in front of an agent). Blocks on file reads: call it off main.
     func read(since: Double, until: Double) -> Read {
         var out = Read()
         let fm = FileManager.default
@@ -121,17 +140,34 @@ final class PerfStore: @unchecked Sendable {
         let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
             .filter { $0.count == first.count && $0.hasSuffix(".jsonl") && $0 >= first && $0 <= last }.sorted()
         let dec = JSONDecoder()
+        func valid(_ r: PerfRecord) -> Bool {
+            guard r.t.isFinite, r.ms.isFinite, (r.frames ?? []).allSatisfy(PerfDiagnostics.isFrame),
+                  (r.frames?.count ?? 0) <= PerfDiagnostics.maxFrames else { return false }
+            switch r.type {
+            case "stall": return true
+            case "op": return r.op.map(PerfDiagnostics.isOpName) ?? false
+            case "hang": return r.ms >= 0
+            case "diag": return PerfDiagnostics.diagKinds.contains(r.kind ?? "")
+            default: return false
+            }
+        }
+        var day = ""
         func take(_ line: Data) {
             guard !line.isEmpty else { return }
-            guard let r = try? dec.decode(PerfRecord.self, from: line), r.t.isFinite, r.ms.isFinite,
-                  r.type == "stall" || (r.type == "op" && r.op != nil) else { out.skipped += 1; return }
+            guard let r = try? dec.decode(PerfRecord.self, from: line), valid(r) else { out.skipped += 1; return }
             guard r.t >= since, r.t <= until else { return }
-            if r.type == "stall" { out.stalls.append(r) } else if let op = r.op { out.ops[op, default: []].append(r.ms) }
+            switch r.type {
+            case "stall": out.stalls.append(r)
+            case "hang": out.hangs[day, default: []].append(r)
+            case "diag": out.diags[r.kind ?? "", default: 0] += 1
+            default: if let op = r.op { out.ops[op, default: []].append(r.ms) }
+            }
         }
         for name in names {
             let url = dir.appending(path: name)
             guard let h = try? FileHandle(forReadingFrom: url) else { continue }
-            out.days.append((String(name.dropLast(6)), (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0))
+            day = String(name.dropLast(6))
+            out.days.append((day, (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0))
             var buf = Data()
             while let chunk = try? h.read(upToCount: 1 << 16), !chunk.isEmpty {
                 buf.append(chunk)
@@ -186,6 +222,15 @@ final class PerfRecorder {
     private var start: UInt64 = 0
     private var lastEventTime: TimeInterval = -1
 
+    /// #2285: the MetricKit subscriber, installed while recording is on and removed when it is turned off.
+    private(set) var metricSubscriber: PerfMetricSubscriber?
+    /// #2285: adds (true) or removes (false) a subscriber on MXMetricManager.shared. Under XCTest a no-op: MetricKit
+    /// cannot be driven there, and a test swaps this to watch the calls.
+    static var metricManager: (PerfMetricSubscriber, Bool) -> Void = { sub, on in
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        if on { MXMetricManager.shared.add(sub) } else { MXMetricManager.shared.remove(sub) }
+    }
+
     init(store: PerfStore) { self.store = store }
 
     nonisolated static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
@@ -204,12 +249,17 @@ final class PerfRecorder {
             CFRunLoopAddObserver(CFRunLoopGetMain(), obs, .commonModes)
             observer = obs
             Self.sink = store
+            let sub = PerfMetricSubscriber(store: store)
+            metricSubscriber = sub
+            Self.metricManager(sub, true)
         } else if !on, let obs = observer {
             CFRunLoopRemoveObserver(CFRunLoopGetMain(), obs, .commonModes)
             CFRunLoopObserverInvalidate(obs)
             observer = nil
             Self.sink = nil
             start = 0
+            if let sub = metricSubscriber { Self.metricManager(sub, false) }
+            metricSubscriber = nil
         }
     }
 

@@ -1,8 +1,9 @@
 import Foundation
 
 /// #2286: perf.report, a read over the #2079 performance store (PerfStore): per-op count and p50/p95/max, the stalls
-/// with their event kinds and the slowest few, for a date range. Numbers, op names and event kinds only. The store is
-/// flushed and read off main.
+/// with their event kinds and the slowest few, for a date range; #2285: MetricKit hangs per day (count, total, longest
+/// and the longest's top frames) and the other diagnostics by kind. Numbers, op names, event kinds and frame names
+/// ("binaryName+0xoffset") only. The store is flushed and read off main.
 @MainActor
 enum ControlPerf {
     // MARK: - Seams (rows swap these; the defaults are the app's)
@@ -78,6 +79,14 @@ enum ControlPerf {
             "ops": .array(ops.map { o in .object(o.s.merging(["op": .string(o.name)]) { $1 }) }),
             "stalls": .object(stall),
             "slowest": .array(Array(slow)),
+            "hangs": .array(r.hangs.keys.sorted().map { day in
+                let hs = r.hangs[day] ?? []
+                let longest = hs.max { ($0.ms, $1.t) < ($1.ms, $0.t) }
+                return .object(["day": .string(day), "count": .number(Double(hs.count)),
+                                "totalMs": .number(hs.reduce(0) { $0 + $1.ms }), "longestMs": .number(longest?.ms ?? 0),
+                                "frames": .array((longest?.frames ?? []).map { .string($0) })])
+            }),
+            "diagnostics": .object(Dictionary(uniqueKeysWithValues: PerfDiagnostics.diagKinds.map { ($0, .number(Double(r.diags[$0] ?? 0))) })),
             "days": .array(r.days.map { .object(["day": .string($0.day), "bytes": .number(Double($0.bytes))]) }),
             "skipped": .number(Double(r.skipped)),
         ])
@@ -89,7 +98,7 @@ extension ControlRegistry {
     static func registerPerf(_ r: inout ControlRegistry) {
         r.register(ControlCommand(
             name: "perf.report",
-            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few, the day files read. Numbers and operation names only; enabled tells whether recording is on.",
+            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few, MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation and frame names only; enabled tells whether recording is on.",
             args: ["since": ControlArg(type: "number", summary: "epoch seconds; default 24 h before until"),
                    "until": ControlArg(type: "number", summary: "epoch seconds; default now; at most 14 days after since"),
                    "slowest": ControlArg(type: "number", summary: "how many of the slowest stalls to list, 0 to 200, default 20")],
