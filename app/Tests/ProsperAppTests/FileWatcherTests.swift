@@ -110,6 +110,8 @@ final class FileWatcherTests: XCTestCase {
         XCTAssertNotEqual(first, second, "the atomic write made a new inode")
         XCTAssertTrue(poll(10) { count.n > before }, "the replace fires within 10 s")
         XCTAssertTrue(poll(10) { watchedInodes(under: dir) == [second] }, "re-armed on the new inode within 10 s")
+        // One replace, one fire: the re-arm after the replace must not fire a second time.
+        XCTAssertFalse(poll(2) { count.n > before + 1 }, "one fire for one atomic replace: \(count.n - before)")
 
         let afterReplace = count.n
         let h2 = try FileHandle(forWritingTo: file)

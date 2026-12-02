@@ -1,6 +1,6 @@
 {
  "entry": "2281",
- "filter": "FileWatcherTests/(testWriteBetweenOpenAndResumeReachesOnChange|testUnchangedFileDoesNotFireOnArm|testFirstArmOfAnExistingFileFiresNothing)",
+ "filter": "FileWatcherTests/(testWriteBetweenOpenAndResumeReachesOnChange|testUnchangedFileDoesNotFireOnArm|testFirstArmOfAnExistingFileFiresNothing|testChangeAndAtomicReplaceStillFire)",
  "mutants": [
   {
    "name": "2281-no-post-resume-fire",
@@ -25,6 +25,14 @@
    "new": "",
    "expect": "killed",
    "note": "No stamp at init: every first arm of an existing file looks changed and fires: testUnchangedFileDoesNotFireOnArm."
+  },
+  {
+   "name": "2281-reload-arm-fires",
+   "file": "app/Sources/ProsperApp/FileWatcher.swift",
+   "old": "if afterAbsence || (changed && !beforeReload) { fire() }",
+   "new": "if afterAbsence || changed { fire() }",
+   "expect": "killed",
+   "note": "The re-arm after an atomic replace fires too, so a replace fires twice: testChangeAndAtomicReplaceStillFire."
   }
  ]
 }
