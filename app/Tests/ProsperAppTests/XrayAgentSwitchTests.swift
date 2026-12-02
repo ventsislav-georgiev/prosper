@@ -556,6 +556,7 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(AgentWindowModel.viewAgentResult(Data(#"{"name":"api","result":"refused","reason":"dialog_open","detail":"x"}"#.utf8), target: "a1"), .busy)
         XCTAssertEqual(AgentWindowModel.viewAgentResult(Data(#"{"name":"api","result":"refused","reason":"busy","detail":""}"#.utf8), target: "a1"), .busy)
         XCTAssertEqual(AgentWindowModel.viewAgentResult(Data(#"{"name":"api","result":"refused","reason":"new_code","detail":""}"#.utf8), target: "a1"), .refused("new_code"))
+        XCTAssertEqual(AgentWindowModel.viewAgentResult(Data(#"{"name":"api","result":"refused","reason":"unverified","detail":"Claude Code 2.1.400 is not 2.1.332, the version --view-agent was verified on; no key sent"}"#.utf8), target: "a1"), .refused(AgentWindowModel.viewAgentUnverified))
         let sw = XrayAgentSwitchModel()
         var runs = 0
         sw.click(Self.ref("a1", busy: false)) { runs += 1; return .busy }

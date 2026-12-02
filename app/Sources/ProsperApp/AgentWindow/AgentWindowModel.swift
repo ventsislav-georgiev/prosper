@@ -1579,6 +1579,8 @@ final class AgentWindowModel: ObservableObject {
     /// #2053: what the drawer says when dch gave no answer inside `viewAgentTimeout`: not a failure (the view may well
     /// have switched).
     nonisolated static let viewAgentNoAnswer = "dch did not answer in \(Int(viewAgentTimeout)) s"
+    /// #2346: dch 1.254.0 refuses `--view-agent` on a Claude Code version it was not verified on (no key sent).
+    nonisolated static let viewAgentUnverified = "dch needs an update for this Claude Code"
     /// #2053: switches the main view of the live local Claude session `key` to its subagent `id`, or back to main (nil),
     /// the run off main. A name or id dch would read as a flag, an empty one, or a subagent id that reads as `main`
     /// never runs.
@@ -1601,6 +1603,7 @@ final class AgentWindowModel: ObservableObject {
         case "already_main" where target == "main": return .shown("main")
         // #2318: dch #831 (coordinator): `dialog_open` on a busy turn left /tasks for the turn's end, read as busy
         case "refused" where reason == "busy" || reason == "dialog_open": return .busy
+        case "refused" where reason == "unverified": return .refused(viewAgentUnverified)
         case "refused":
             // dch's close rule after a refusal can take the view to main; its detail then says so
             return .refused(detail.isEmpty ? (reason.isEmpty ? "dch could not switch" : reason) : detail,

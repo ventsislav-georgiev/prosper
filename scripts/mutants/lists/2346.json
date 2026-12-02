@@ -1,0 +1,14 @@
+{
+ "entry": "2346",
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "2346-unverified-generic",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        case \"refused\" where reason == \"unverified\": return .refused(viewAgentUnverified)",
+   "new": "",
+   "expect": "killed",
+   "note": "unverified refusal falls to the generic refused case; testDchBusyOrDialogOpenAnswerQueuesTheSwitch unverified row"
+  }
+ ]
+}
