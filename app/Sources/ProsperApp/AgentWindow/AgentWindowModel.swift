@@ -1246,6 +1246,7 @@ final class AgentWindowModel: ObservableObject {
         // R897-q1: Always allow ON asks first (the strip); nothing is written before its Turn on. OFF stays immediate.
         if v == .autoAllow, !Preferences.agentIslandAutoAllow { askingAlwaysAllow = true; return }
         if v == .newGroup { newGroup = NewGroupAsk(); return }   // #2062: the name field first
+        if v == .stats { return openStats() }   // #2303
         AgentWindowControls.runSidebar(v, island: island(), openSettings: openIslandSettings)
     }
 
@@ -1253,6 +1254,7 @@ final class AgentWindowModel: ObservableObject {
     func runGroup(_ v: AgentSidebarVerb, name: String, rows: [AgentSession]) {
         // #2061: Colour ▸ stores the pick (nil: Automatic) as Settings saves the list; the island regroups and rewrites dch's lines.
         if case .newSessionInGroup(let g) = v { return openNewSession(group: g) }   // #2063
+        if v == .stats { return openStats(.group(.named(name))) }   // #2303
         switch v {   // #2166: asked in place in the header
         case .renameGroup: return beginGroupEdit(.rename, name: name)
         case .groupPattern: return beginGroupEdit(.pattern, name: name)
@@ -1277,6 +1279,75 @@ final class AgentWindowModel: ObservableObject {
         case .newGroup: newGroup = NewGroupAsk(session: s)
         default: break
         }
+    }
+
+    /// #2303: the open Stats view (nil: closed, and nothing runs). It covers the sidebar and the panes; the terminals stay.
+    @Published private(set) var stats: AgentStatsModel?
+    /// #2303 seams: the kit call's runner and the live kit bins (tests replace both; XCTest has no KitRuntimes).
+    var statsRunner: AgentStatsRunning = AgentStatsProcessRunner()
+    var statsBins: () -> [String] = { KitRuntimes.shared?.liveBins() ?? [] }
+
+    /// #2303: Stats at `level`, with each sidebar group's current members (pattern matches plus manual moves) from the
+    /// sidebar's own last build; the one kit call starts off main.
+    func openStats(_ level: AgentStatsLevel = .overview) {
+        stats?.stop()
+        let groups = AgentStatsRequest.groups(sessions: built?.sessions ?? store?.sessions ?? [],
+                                              groups: built?.inputs.groups ?? store?.sessionGroups ?? [])
+        let m = AgentStatsModel(level: level, groups: groups, tool: AgentStatsRequest.toolPath(bins: statsBins()), runner: statsRunner)
+        if stats == nil { takeStatsKeys() }
+        stats = m
+        m.load()
+    }
+
+    /// #2303 seam: the window whose keys Stats takes (the focused pane's terminal's, else any pane's; tests set it).
+    lazy var statsKeysWindow: () -> NSWindow? = { [weak self] in
+        guard let self else { return nil }
+        return self.runtimes[self.layout.focused]?.terminal?.view?.window
+            ?? self.runtimes.values.lazy.compactMap { $0.terminal?.view?.window }.first
+    }
+    /// #2303: who had the keys when Stats opened (a hidden terminal, the composer); given back on close.
+    private(set) weak var statsKeys: NSResponder?
+
+    /// #2303: the hidden panes give up the keys while Stats covers them, so no menu command (Paste) reaches a terminal
+    /// under it. A field editor stands for its field.
+    private func takeStatsKeys() {
+        guard let w = statsKeysWindow(), let r = w.firstResponder, r !== w else { return }
+        if let t = r as? NSTextView, t.isFieldEditor { statsKeys = t.delegate as? NSView } else { statsKeys = r }
+        w.makeFirstResponder(nil)
+    }
+
+    /// #2303: the keys go back only if they are still stranded (nobody, the window, its content view): a click
+    /// elsewhere since keeps its place.
+    private func giveStatsKeysBack() {
+        let back = statsKeys
+        statsKeys = nil
+        guard let v = back as? NSView, let w = v.window else { return }
+        let now = w.firstResponder
+        if now == nil || now === w || now === w.contentView { w.makeFirstResponder(v) }
+    }
+
+    /// #2303: a row's Stats item: that session's level, under the group the sidebar shows it in (else Ungrouped). Not a
+    /// Claude session: the overview.
+    func openStats(session s: AgentSession) {
+        guard let name = AgentStatsRequest.claudeName(s) else { return openStats() }
+        let groups = AgentStatsRequest.groups(sessions: built?.sessions ?? store?.sessions ?? [],
+                                              groups: built?.inputs.groups ?? store?.sessionGroups ?? [])
+        let g = groups.first { $0.members.contains(name) }.map { AgentStatsGroupRef.named($0.name) } ?? .ungrouped
+        openStats(.session(g, name))
+    }
+
+    func closeStats() {
+        guard let stats else { return }
+        stats.stop()
+        self.stats = nil
+        giveStatsKeysBack()
+    }
+
+    /// #2303: a key while Stats is open; Escape (or Command-[) at the overview closes it. False: not a Stats key.
+    func statsKey(_ k: AgentStatsKey) -> Bool {
+        guard let stats else { return false }
+        if !stats.perform(k) { closeStats() }
+        return true
     }
 
     /// #2062: New group…'s name field in the sidebar; `session`, the row whose menu asked (moved into the group once added).
@@ -3860,6 +3931,7 @@ final class AgentWindowModel: ObservableObject {
     /// The window closed: stop everything for good.
     func close() {
         guard !closed else { return }
+        closeStats()   // #2303: its call stops with the window
         dragEnded()   // R900-5a-1: a drag under way is saved once and the terminal's hold released, before saves stop
         setVisible(false)
         closed = true

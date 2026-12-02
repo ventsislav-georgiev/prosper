@@ -574,6 +574,10 @@ final class AgentsNSWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if style != .standard, Self.isMinimizeChord(event) { minimize(self); return true }
         if let model, takesConfirmKey(event, model) { return true }   // #1930
+        // #2303: while Stats is open its keys come first, and no pane or sidebar route runs under it (menus still do).
+        if let model, model.stats != nil {
+            return statsKey(event, model) || super.performKeyEquivalent(with: event)
+        }
         guard let model else {
             if event.modifierFlags.contains(.command), Self.chordLetter(event) == "w" {
                 performClose(nil)
@@ -612,6 +616,14 @@ final class AgentsNSWindow: NSWindow {
         case .split?, .zoom?, .closePane?: return true
         default: return route(event, responder: .other, sidebarFocused: false, terminalMode: true) == .xray
         }
+    }
+
+    /// #2303: a Stats key (AgentStatsKey) performed; false: not one.
+    @MainActor func statsKey(_ event: NSEvent, _ m: AgentWindowModel) -> Bool {
+        guard event.type == .keyDown,
+              let k = AgentStatsKey.of(keyCode: event.keyCode, flags: event.modifierFlags, chars: event.charactersIgnoringModifiers)
+        else { return false }
+        return m.statsKey(k)
     }
 
     /// #1359: what a pane key does, for the key (above) and the Go menu's pane items alike.
@@ -877,6 +889,12 @@ final class AgentsNSWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if let model, takesConfirmKey(event, model) { return }   // #1930: before the dividers, the routes and the responder
+        // #2303: Stats covers everything: its keys, and no divider, first-click, drag or sidebar rule under it. A plain key
+        // it does not use is dropped, so nothing types into a hidden terminal.
+        if let model, model.stats != nil {
+            if event.type == .keyDown, statsKey(event, model) || event.modifierFlags.intersection([.command, .control]).isEmpty { return }
+            return super.sendEvent(event)
+        }
         // #900 B2 step 5a (7.5): a divider's down, drags and up go to the model before the first-click rule (gate on only).
         if AgentPaneLayout.splitsEnabled, let model, [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown].contains(event.type) {
             let r = contentLayoutRect, at = event.type == .keyDown ? CGPoint.zero : event.locationInWindow
@@ -1072,6 +1090,12 @@ struct AgentWindowRootView: View {
                 .background(SettingsBackground())
         } else {
             split
+                // #2303: Stats covers the sidebar and the panes while open; the panes stay in the tree (their terminals
+                // live on) but are hidden (opacity 0 is not read by accessibility either); the sidebar column stays too,
+                // so no pane changes width (no pty resize). No accessibilityHidden here: a false one re-exposes the hidden panes' own hidden views.
+                .opacity(model.stats == nil ? 1 : 0)
+                .allowsHitTesting(model.stats == nil)
+                .overlay { if let stats = model.stats { AgentStatsView(stats: stats, close: { model.closeStats() }) } }
         }
     }
 
@@ -1109,7 +1133,7 @@ struct AgentWindowRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // #1923: the content's width for the sidebar's 40% line (written on a change only)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { model.sidebarWidth.content = $0 }
-        .overlay(alignment: .topLeading) { if model.sidebarMode == .slide { slideLayer } }
+        .overlay(alignment: .topLeading) { if model.sidebarMode == .slide && model.stats == nil { slideLayer } }
         // #1457: Mini's quick tooltip, over the panes beside its row (only Mini rows report bounds)
         .overlayPreferenceValue(AgentMiniTipAnchors.self) { AgentMiniTipLabel(tip: model.miniTip, anchors: $0) }
     }

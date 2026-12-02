@@ -1,0 +1,344 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import ProsperApp
+
+/// #2303: the Stats view's decode, navigation, group membership, sort, kit argv and loader, and one hosted window row.
+/// A fake runner only: no kit command runs; the window is never shown and no event is posted.
+@MainActor
+final class AgentStatsTests: XCTestCase {
+    /// The shape kit lib/spend/stats.py prints (schema 1): `total()` for totals, each group and each session (inline,
+    /// after name/found/ledger_project); a group without a ledger project has null outputs; NaN rounds to null.
+    static let fixture = #"""
+    {
+     "schema": 1,
+     "window": {"since": "2026-11-25T10:00:00+02:00", "until": "2026-12-02T10:00:00+02:00"},
+     "totals": {"points": {"total": 42.5, "by_day": [{"day": "2026-12-01", "points": 30.0}, {"day": "2026-12-02", "points": 12.5}],
+                "by_hour": [{"hour": "2026-12-02 09:00", "points": 12.5}], "by_account": {"acct-a": 40.0, "unlabeled-1": 2.5}},
+                "spend_usd": {"main": 100.0, "workers": 23.5},
+                "output": {"entries_closed": 5, "prs_merged": 4, "points_per_closed_entry": 8.5},
+                "workers": [{"tier": "opus/medium", "count": 3, "usd": 20.0, "reviews": {"pass": 2, "fail": 1}}],
+                "waste": {"compactions": {"count": 2, "median_s": 30.0, "p90_s": 50.0}, "cache_expiry_rewrites_usd": 1.25,
+                          "workers_over_200k": 1, "ack_messages": 7}},
+     "groups": [
+      {"name": "Alpha", "members": ["api", "web"], "totals": {"points": {"total": 30.0, "by_day": [{"day": "2026-12-01", "points": 30.0}],
+        "by_hour": [], "by_account": {"acct-a": 30.0}}, "spend_usd": {"main": 80.0, "workers": 20.0},
+        "output": {"entries_closed": 4, "prs_merged": 3, "points_per_closed_entry": 7.5}, "workers": [],
+        "waste": {"compactions": {"count": 0, "median_s": null, "p90_s": null}, "cache_expiry_rewrites_usd": 0.0, "workers_over_200k": 0, "ack_messages": 0}}},
+      {"name": "Beta", "members": ["ops"], "totals": {"points": {"total": 2.0, "by_day": [], "by_hour": [], "by_account": {}},
+        "spend_usd": {"main": 5.0, "workers": 0.0},
+        "output": {"entries_closed": null, "prs_merged": null, "points_per_closed_entry": null}, "workers": [],
+        "waste": {"compactions": {"count": 0, "median_s": null, "p90_s": null}, "cache_expiry_rewrites_usd": 0.0, "workers_over_200k": 0, "ack_messages": 0}}}
+     ],
+     "sessions": {
+      "api": {"name": "api", "found": true, "ledger_project": "acme", "points": {"total": 20.0, "by_day": [{"day": "2026-12-01", "points": 20.0}],
+        "by_hour": [], "by_account": {"acct-a": 20.0}}, "spend_usd": {"main": 50.0, "workers": 20.0},
+        "output": {"entries_closed": 3, "prs_merged": 2, "points_per_closed_entry": 6.6667},
+        "workers": [{"tier": "opus/medium", "count": 3, "usd": 20.0, "reviews": {"pass": 2, "fail": 1}}],
+        "waste": {"compactions": {"count": 2, "median_s": 30.0, "p90_s": 50.0}, "cache_expiry_rewrites_usd": 1.25, "workers_over_200k": 1, "ack_messages": 7}},
+      "web": {"name": "web", "found": true, "ledger_project": null, "points": {"total": 10.0, "by_day": [{"day": "2026-12-01", "points": 10.0}],
+        "by_hour": [], "by_account": {"acct-a": 10.0}}, "spend_usd": {"main": 30.0, "workers": 0.0},
+        "output": {"entries_closed": null, "prs_merged": null, "points_per_closed_entry": null}, "workers": [],
+        "waste": {"compactions": {"count": 0, "median_s": null, "p90_s": null}, "cache_expiry_rewrites_usd": 0.0, "workers_over_200k": 0, "ack_messages": 0}},
+      "ops": {"name": "ops", "found": false, "ledger_project": null, "points": {"total": 2.0, "by_day": [], "by_hour": [], "by_account": {}},
+        "spend_usd": {"main": 5.0, "workers": 0.0},
+        "output": {"entries_closed": null, "prs_merged": null, "points_per_closed_entry": null}, "workers": [],
+        "waste": {"compactions": {"count": 0, "median_s": null, "p90_s": null}, "cache_expiry_rewrites_usd": 0.0, "workers_over_200k": 0, "ack_messages": 0}},
+      "solo": {"name": "solo", "found": true, "ledger_project": null, "points": {"total": 9.0, "by_day": [{"day": "2026-12-02", "points": 9.0}],
+        "by_hour": [], "by_account": {"acct-a": 9.0}}, "spend_usd": {"main": 15.0, "workers": 0.0},
+        "output": {"entries_closed": null, "prs_merged": null, "points_per_closed_entry": null}, "workers": [],
+        "waste": {"compactions": {"count": 0, "median_s": null, "p90_s": null}, "cache_expiry_rewrites_usd": 0.0, "workers_over_200k": 0, "ack_messages": 0}}
+     },
+     "ungrouped": ["solo"],
+     "unattributed": {"points": 1.5},
+     "capacity": {"account_weeks": 2, "week_points_used": 120.0, "resets": [{"label": "acct-a", "at": "2026-12-05T10:00:00+02:00"}, {"label": "unlabeled-1", "at": null}]}
+    }
+    """#
+
+    func doc() throws -> AgentStatsDoc { try AgentStatsDoc.decode(Data(Self.fixture.utf8)) }
+
+    final class FakeRunner: AgentStatsRunning, @unchecked Sendable {
+        var answer: Result<Data, Error>
+        var argvs: [[String]] = []
+        init(_ answer: Result<Data, Error>) { self.answer = answer }
+        func run(_ argv: [String]) async throws -> Data {
+            argvs.append(argv)
+            return try answer.get()
+        }
+    }
+
+    func waitLoaded(_ m: AgentStatsModel) async {
+        for _ in 0..<200 where m.phase == .loading { try? await Task.sleep(nanoseconds: 5_000_000) }
+    }
+
+    // MARK: decode
+
+    func testDecodesStatsPyShape() throws {
+        let d = try doc()
+        XCTAssertEqual(d.schema, 1)
+        XCTAssertEqual(d.totals.points.total, 42.5)
+        XCTAssertEqual(d.totals.spendUsd.total, 123.5)
+        XCTAssertEqual(d.totals.output.entriesClosed, 5)
+        XCTAssertEqual(d.totals.points.byAccount["unlabeled-1"], 2.5)
+        XCTAssertEqual(d.groups.map(\.name), ["Alpha", "Beta"])
+        XCTAssertEqual(d.groups[0].members, ["api", "web"])
+        XCTAssertNil(d.groups[1].totals.output.pointsPerClosedEntry, "no ledger project: null outputs")
+        let api = try XCTUnwrap(d.sessions["api"])
+        XCTAssertEqual(api.ledgerProject, "acme")
+        XCTAssertEqual(api.totals.points.total, 20, "a session's total() keys sit inline beside its name")
+        XCTAssertEqual(api.totals.workers.first?.reviews, .init(pass: 2, fail: 1))
+        XCTAssertEqual(api.totals.waste.compactions.medianS, 30)
+        XCTAssertFalse(try XCTUnwrap(d.sessions["ops"]).found)
+        XCTAssertEqual(d.ungrouped, ["solo"])
+        XCTAssertEqual(d.unattributed.points, 1.5)
+        XCTAssertEqual(d.capacity.accountWeeks, 2)
+        XCTAssertEqual(d.capacity.resets.map(\.at), ["2026-12-05T10:00:00+02:00", nil])
+    }
+
+    func testOtherSchemaIsRefused() {
+        let two = Self.fixture.replacingOccurrences(of: #""schema": 1"#, with: #""schema": 2"#)
+        XCTAssertThrowsError(try AgentStatsDoc.decode(Data(two.utf8))) {
+            XCTAssertEqual($0 as? AgentStatsDoc.DecodeError, .schema(2))
+        }
+    }
+
+    func testKPIsLeaveOutWhatTheDocumentLacks() throws {
+        let d = try doc()
+        XCTAssertEqual(AgentStatsTable.kpis(d, .overview).map(\.title),
+                       ["Week used", "Points", "Spend", "Entries closed", "PRs merged", "Points per entry"])
+        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Beta"))).map(\.title), ["Points", "Spend"], "null outputs: left out")
+        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.ungrouped)), [], "no totals for Ungrouped: nothing invented")
+        XCTAssertEqual(AgentStatsTable.kpis(d, .overview).first?.value, "120")
+    }
+
+    // MARK: navigation
+
+    func testLevelsBackAndCrumbs() {
+        let s = AgentStatsLevel.session(.named("Alpha"), "api")
+        XCTAssertEqual(s.parent, .group(.named("Alpha")))
+        XCTAssertEqual(AgentStatsLevel.group(.named("Alpha")).parent, .overview)
+        XCTAssertNil(AgentStatsLevel.overview.parent)
+        XCTAssertEqual(AgentStatsLevel.session(nil, "api").parent, .overview)
+        XCTAssertEqual(s.crumbs.map(\.title), ["All sessions", "Alpha", "api"])
+        XCTAssertEqual(s.crumbs.map(\.level), [.overview, .group(.named("Alpha")), s])
+        XCTAssertEqual(AgentStatsLevel.group(.ungrouped).crumbs.map(\.title), ["All sessions", "Ungrouped"])
+    }
+
+    func testDrillBackEscAndBreadcrumbJumps() async throws {
+        let w = AgentWindowD1Tests()
+        let m = w.windowModel(w.store([]))
+        defer { m.close() }
+        m.statsBins = { [] }
+        m.openStats()
+        let st = try XCTUnwrap(m.stats)
+        XCTAssertEqual(st.phase, .failed(AgentStatsModel.noTool), "no kit bin: a plain reason")
+        let fake = FakeRunner(.success(Data(Self.fixture.utf8)))   // a found tool's model, as openStats builds it
+        let stats = AgentStatsModel(level: .overview, groups: [], tool: "/kit/bin/spend-report.py", runner: fake)
+        stats.load()
+        await waitLoaded(stats)
+        XCTAssertEqual(stats.rows.map(\.name), ["Alpha", "Beta", "Ungrouped", "Unattributed"])
+        stats.move(1)   // down: the first row
+        XCTAssertTrue(stats.perform(.drill))
+        XCTAssertEqual(stats.level, .group(.named("Alpha")))
+        XCTAssertTrue(stats.perform(.down))
+        XCTAssertTrue(stats.perform(.drill))
+        XCTAssertEqual(stats.level, .session(.named("Alpha"), "api"), "points first: api above web")
+        stats.open(stats.level.crumbs[0].level)   // the breadcrumb's "All sessions"
+        XCTAssertEqual(stats.level, .overview)
+        XCTAssertEqual(stats.selection[.overview], "g:0", "the overview kept its selection")
+        stats.open(.session(.named("Alpha"), "web"))
+        stats.open(stats.level.crumbs[1].level)   // its group
+        XCTAssertEqual(stats.level, .group(.named("Alpha")))
+        stats.open(.session(.named("Alpha"), "web"))
+        XCTAssertTrue(stats.perform(.back), "Esc at a session: its group")
+        XCTAssertEqual(stats.level, .group(.named("Alpha")))
+        XCTAssertTrue(stats.perform(.back), "Esc at a group: the overview")
+        XCTAssertEqual(stats.level, .overview)
+        XCTAssertFalse(stats.perform(.back), "Esc at the overview: close")
+        // the window model: Esc at the overview closes Stats
+        XCTAssertTrue(m.statsKey(.back))
+        XCTAssertNil(m.stats)
+        XCTAssertFalse(m.statsKey(.back), "closed: not a Stats key")
+    }
+
+    func testKeys() {
+        XCTAssertEqual(AgentStatsKey.of(keyCode: 53, flags: [], chars: "\u{1b}"), .back)
+        XCTAssertEqual(AgentStatsKey.of(keyCode: 33, flags: .command, chars: "["), .back)
+        XCTAssertEqual(AgentStatsKey.of(keyCode: 126, flags: [], chars: nil), .up)
+        XCTAssertEqual(AgentStatsKey.of(keyCode: 125, flags: [], chars: nil), .down)
+        XCTAssertEqual(AgentStatsKey.of(keyCode: 36, flags: [], chars: "\r"), .drill)
+        XCTAssertNil(AgentStatsKey.of(keyCode: 53, flags: .command, chars: nil))
+        XCTAssertNil(AgentStatsKey.of(keyCode: 0, flags: [], chars: "a"))
+    }
+
+    // MARK: membership
+
+    func testGroupsFollowTheSidebarIncludingAManualMove() {
+        var a = AgentWindowD1Tests().session("alpha-1", .idle)
+        a.harness = "api"
+        var moved = AgentWindowD1Tests().session("alpha-2", .idle)
+        moved.harness = "web"
+        moved.group = "Beta"   // matches Alpha's pattern, moved to Beta by hand
+        var noTitle = AgentWindowD1Tests().session("alpha-3", .idle, path: "/t/x.jsonl")
+        noTitle.harness = ""
+        let shell = AgentWindowD1Tests().session("alpha-4", .idle)   // no Claude: nothing to pass
+        let groups = [SessionGroup(id: "a", name: "Alpha", pattern: "^alpha"), SessionGroup(id: "b", name: "Beta", pattern: "^beta")]
+        let g = AgentStatsRequest.groups(sessions: [a, moved, noTitle, shell], groups: groups)
+        XCTAssertEqual(g.map(\.name), ["Alpha", "Beta"])
+        XCTAssertEqual(g[0].members, ["api", "0b7c2f3e-1111-2222-3333-444455556666"], "the harness title, else the Claude id")
+        XCTAssertEqual(g[1].members, ["web"], "the manual move wins over the pattern")
+    }
+
+    func testOpenStatsFromARowPassesTheSidebarsGroups() throws {
+        let w = AgentWindowD1Tests()
+        var a = w.session("alpha-1", .idle)
+        a.harness = "api"
+        var moved = w.session("alpha-2", .idle)
+        moved.harness = "web"
+        moved.group = "Beta"
+        let store = w.store([a, moved])
+        store.sessionGroups = [SessionGroup(id: "a", name: "Alpha", pattern: "^alpha"), SessionGroup(id: "b", name: "Beta", pattern: "^zz")]
+        let m = w.windowModel(store)
+        defer { m.close() }
+        m.setVisible(true)
+        m.statsBins = { [] }
+        m.openStats(session: moved)
+        let st = try XCTUnwrap(m.stats)
+        XCTAssertEqual(st.level, .session(.named("Beta"), "web"))
+        XCTAssertEqual(st.groups.map(\.name), ["Alpha", "Beta"])
+        XCTAssertEqual(st.groups.map(\.members), [["api"], ["web"]])
+        m.runGroup(.stats, name: "Alpha", rows: [a])
+        XCTAssertEqual(m.stats?.level, .group(.named("Alpha")), "a group's menu: its level")
+        m.runSidebar(.stats)
+        XCTAssertEqual(m.stats?.level, .overview, "the list's \u{22EF}: the overview")
+        XCTAssertTrue(AgentWindowControls.groupMenu(store: store, rows: [a], name: "Alpha").contains(
+            .item("Stats", enabled: true, checked: nil, verb: .stats)))
+    }
+
+    // MARK: sort
+
+    func testSortOrder() throws {
+        let rows = [
+            AgentStatsRow(id: "u", name: "Ungrouped", dimmed: true),
+            AgentStatsRow(id: "b", name: "b", points: 5, spend: 1),
+            AgentStatsRow(id: "n", name: "n", points: nil, spend: 9),
+            AgentStatsRow(id: "a", name: "a", points: 9, spend: 2),
+            AgentStatsRow(id: "x", name: "Unattributed", points: 99, dimmed: true),
+        ]
+        var s = AgentStatsSort()
+        XCTAssertEqual(s.apply(rows).map(\.id), ["a", "b", "n", "u", "x"], "points, highest first; nil last; dimmed at the bottom")
+        s.click(.points)
+        XCTAssertEqual(s.apply(rows).map(\.id), ["b", "a", "n", "u", "x"], "flipped: lowest first, nil still last")
+        s.click(.spend)
+        XCTAssertEqual(s.apply(rows).map(\.id), ["n", "a", "b", "u", "x"])
+        s.click(.name)
+        XCTAssertEqual(s.apply(rows).map(\.id), ["a", "b", "n", "u", "x"], "name: A to Z first")
+    }
+
+    // MARK: argv
+
+    func testCommandLine() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_796_212_800)   // 2026-12-02 12:00 UTC
+        let groups: [(name: String, members: [String])] = [("Alpha", ["api", "web"]), ("-dash", []), ("a=b", ["x"]), ("Beta", ["o,ps", "ok"])]
+        XCTAssertEqual(AgentStatsRequest.argv(tool: "/k/bin/spend-report.py", groups: groups, window: .week, now: now, calendar: cal),
+                       ["/k/bin/spend-report.py", "stats", "--group=Alpha=api,web", "--group=-dash=", "--group=Beta=ok",
+                        "--since", "7d", "--json"])
+        XCTAssertEqual(AgentStatsRequest.argv(tool: "/t", groups: [], window: .today, now: now, calendar: cal),
+                       ["/t", "stats", "--since", "2026-12-02 00:00", "--json"])
+        XCTAssertEqual(AgentStatsWindow.month.since(now: now), "30d")
+        XCTAssertEqual(AgentStatsRequest.toolPath(bins: ["/a", "/b"], executable: { $0 == "/b/spend-report.py" }), "/b/spend-report.py")
+        XCTAssertNil(AgentStatsRequest.toolPath(bins: ["/a"], executable: { _ in false }))
+    }
+
+    // MARK: loader
+
+    func testLoaderRunsOnceAndReportsAFailure() async {
+        let fake = FakeRunner(.failure(AgentStatsFailure(reason: "ledger locked")))
+        let m = AgentStatsModel(level: .overview, groups: [("Alpha", ["api"])], tool: "/k/spend-report.py", runner: fake)
+        m.load()
+        XCTAssertEqual(m.phase, .loading, "nothing shown as final before the call returns")
+        XCTAssertEqual(m.rows, [])
+        await waitLoaded(m)
+        XCTAssertEqual(m.phase, .failed("spend-report.py failed: ledger locked"))
+        XCTAssertEqual(fake.argvs, [["/k/spend-report.py", "stats", "--group=Alpha=api", "--since", "7d", "--json"]])
+        fake.answer = .success(Data(Self.fixture.utf8))
+        m.setWindow(.month)
+        await waitLoaded(m)
+        if case .loaded = m.phase {} else { XCTFail("loaded: \(m.phase)") }
+        XCTAssertEqual(fake.argvs.last?.suffix(3), ["--since", "30d", "--json"])
+    }
+
+    // MARK: hosted
+
+    /// One hosted root view, never shown: Stats covers the window with the panes at their width and the keys taken from the
+    /// hidden terminal; Escape at the overview (performKeyEquivalent, called directly) closes it and gives the keys back.
+    func testOpeningStatsCoversTheWindowKeepsPaneWidthsTakesKeysAndEscCloses() throws {
+        // Full mode, not hidden (XCTest's scratch defaults; restored after)
+        let (mode, hidden) = (Preferences.agentSidebarMode, Preferences.agentWindowSidebarHidden)
+        defer { (Preferences.agentSidebarMode, Preferences.agentWindowSidebarHidden) = (mode, hidden) }
+        (Preferences.agentSidebarMode, Preferences.agentWindowSidebarHidden) = (.full, false)
+        let w = AgentWindowD1Tests()
+        let m = w.windowModel(w.store([w.session("api", .idle)]))
+        m.setVisible(true)
+        defer { m.close() }
+        XCTAssertTrue(m.sidebarShown && m.sidebarMode == .full, "precondition: Full's column")
+        m.statsBins = { [] }   // no tool: a failed phase, no call
+        // the root view hosted as AgentSidebarWidthTests hosts it; the Agent Sessions window (no content) takes the key
+        let win = AgentsNSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
+                                 backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false
+        defer { win.close() }
+        win.model = m
+        let hostWin = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless],
+                               backing: .buffered, defer: true)
+        hostWin.isReleasedWhenClosed = false
+        defer { hostWin.contentView = nil; hostWin.close() }
+        // the probes before the host: its first body runs as it joins the window
+        var columns = 0, statsBodies = 0
+        AgentSidebarContent.bodyProbe = { if $0 == "column" { columns += 1 } }
+        AgentStatsView.bodyProbe = { statsBodies += 1 }
+        defer { AgentSidebarContent.bodyProbe = nil; AgentStatsView.bodyProbe = nil }
+        let host = NSHostingView(rootView: AgentWindowRootView(model: m, scrolls: false))
+        host.frame = CGRect(x: 0, y: 0, width: 900, height: 600)
+        hostWin.contentView = host
+        w.settle(host)
+        XCTAssertGreaterThan(columns, 0, "closed: the sidebar draws")
+        XCTAssertEqual(statsBodies, 0, "closed: no Stats body")
+        let paneWidth = m.paneArea.width
+        XCTAssertGreaterThan(paneWidth, 0, "precondition: the pane area was measured")
+        // the keys: a stand-in for the focused terminal holds them in the Agent Sessions window
+        let content = NSView(frame: CGRect(x: 0, y: 0, width: 900, height: 600))
+        let standIn = KeysStandIn(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        content.addSubview(standIn)
+        win.contentView = content
+        XCTAssertTrue(win.makeFirstResponder(standIn))
+        m.statsKeysWindow = { [weak win] in win }
+        m.openStats()
+        w.settle(host)
+        XCTAssertGreaterThan(statsBodies, 0, "open: the Stats view draws")
+        XCTAssertEqual(m.paneArea.width, paneWidth, "open: the hidden panes keep their width (no pty resize)")
+        XCTAssertFalse(win.firstResponder === standIn, "open: the hidden terminal has no keys (no Paste into it)")
+        let esc = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                   characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+        XCTAssertTrue(win.performKeyEquivalent(with: esc))
+        XCTAssertNil(m.stats, "Esc at the overview closes Stats")
+        XCTAssertTrue(win.firstResponder === standIn, "closed: the keys are back where they were")
+        w.settle(host)
+        XCTAssertEqual(m.paneArea.width, paneWidth, "closed: the same width")
+        // a click elsewhere while open keeps its place: the keys are not taken back from it
+        let other = KeysStandIn(frame: CGRect(x: 0, y: 200, width: 100, height: 100))
+        content.addSubview(other)
+        m.openStats()
+        XCTAssertTrue(win.makeFirstResponder(other))
+        m.closeStats()
+        XCTAssertTrue(win.firstResponder === other, "not stranded: left alone")
+        win.contentView = nil
+        XCTAssertFalse(win.isVisible || hostWin.isVisible, "never shown")
+    }
+
+    final class KeysStandIn: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
+}

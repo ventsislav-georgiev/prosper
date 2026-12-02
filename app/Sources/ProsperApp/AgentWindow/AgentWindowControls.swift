@@ -69,6 +69,7 @@ struct AgentLayoutMenuEntry: Equatable, Identifiable {
 /// row). One action, one symbol, wherever its menu draws it: every table below reads this one list. The title stays the
 /// item's own words (Label's title is its VoiceOver label).
 enum AgentMenuSymbol {
+    static let stats = "chart.bar.xaxis"   // #2303
     static let open = "terminal", rename = "pencil", restart = "arrow.clockwise", stop = "stop.circle"
     /// The door with an arrow: prosper-ios's exit button (TerminalScreen.swift).
     static let exit = "rectangle.portrait.and.arrow.right"
@@ -163,6 +164,7 @@ extension AgentSidebarVerb {
         case .renameGroup: AgentMenuSymbol.rename
         case .groupPattern: AgentMenuSymbol.pattern
         case .deleteGroup: AgentMenuSymbol.remove
+        case .stats: AgentMenuSymbol.stats
         }
     }
 }
@@ -535,6 +537,8 @@ enum AgentSidebarVerb: Equatable {
     case newSessionInGroup(String)
     /// #2166: a group header's Rename…, Pattern… and Delete…: asked in place in that header (AgentWindowModel.groupEdit).
     case renameGroup, groupPattern, deleteGroup
+    /// #2303: the full-window Stats view: the overview from the list's "...", a group's level from its header.
+    case stats
 }
 
 /// One sidebar "..." entry, a value (rows read the list; no menu is popped).
@@ -550,6 +554,7 @@ indirect enum AgentSidebarMenuEntry: Equatable {
 enum AgentStoreQuestion: Equatable { case restartAll, stopAll, killAll, clear }
 
 extension AgentWindowControls {
+    static let statsLabel = "Stats"   // #2303
     static let islandSettingsLabel = "Agent Island Settings\u{2026}"
     static let newSessionHereLabel = "New session here\u{2026}"   // #2063
     static let autoAllowLabel = "Always allow permission prompts"
@@ -616,6 +621,7 @@ extension AgentWindowControls {
             .item(autoAllowLabel, enabled: true, checked: autoAllow, verb: .autoAllow),
             .item(islandSettingsLabel, enabled: true, checked: nil, verb: .settings),
             .item(AgentDiagnostics.menuLabel, enabled: true, checked: nil, verb: .diagnostics),
+            .item(statsLabel, enabled: true, checked: nil, verb: .stats),   // #2303
         ]
         if let why = m.refused { out += [.divider, .note("Controls \(why)")] }
         return out
@@ -717,7 +723,9 @@ extension AgentWindowControls {
             .divider,
             .item(deleteGroupLabel, enabled: true, checked: nil, verb: .deleteGroup),
         ]
-        return actions + (actions.isEmpty ? [] : [.divider]) + here
+        // #2303: a stored group with sessions opens its Stats level first (an empty one has nothing to show).
+        let stats: [AgentSidebarMenuEntry] = rows.isEmpty ? [] : [.item(statsLabel, enabled: true, checked: nil, verb: .stats), .divider]
+        return stats + actions + (actions.isEmpty ? [] : [.divider]) + here
             + [.submenu(colourLabel, enabled: true, colourItems(shown: shown, automatic: group.color == nil))] + edits
     }
 
@@ -761,7 +769,7 @@ extension AgentWindowControls {
         case .settings: openSettings()
         case .diagnostics: break   // the window's own pane (AgentSidebarTitleRow)
         case .moveToGroup, .newGroup: break   // #2062: a row's (AgentWindowModel.runMove) and the window's name field
-        case .groupColor, .newSessionInGroup, .renameGroup, .groupPattern, .deleteGroup:
+        case .groupColor, .newSessionInGroup, .renameGroup, .groupPattern, .deleteGroup, .stats:
             break   // #2061, #2063, #2166: a group header's (AgentWindowModel.runGroup)
         }
     }
@@ -842,6 +850,8 @@ struct AgentRowMenu: View {
                     Divider()
                     AgentSidebarMenuEntries(entries: snap.move) { m.runMove($0, s) }
                 }
+                Divider()   // #2303: that session's Stats
+                Button { m.openStats(session: s) } label: { Label(AgentWindowControls.statsLabel, systemImage: AgentMenuSymbol.stats) }
             } else if let r = row.record {
                 AgentMenuEntries(entries: snap.entries, act: { m.act($0, r) }, open: {}, side: {})
             }

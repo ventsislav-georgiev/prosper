@@ -1,0 +1,545 @@
+import AppKit
+import Foundation
+
+// #2303: the Agent Sessions window's Stats view, phase 1: what the sessions cost and what they produce. One data source:
+// the kit's `spend-report.py stats --group NAME=a,b ... --since <window> --json` (schema 1), run off main through the
+// kit's own shim (the kit runner sets KIT_STATE_DIR); nothing here computes a number the document does not carry.
+// The view costs nothing while closed: AgentWindowModel.stats is nil then, and no call runs.
+
+/// The document `spend-report.py stats --json` prints (kit lib/spend/stats.py, schema 1). Every key stats.py writes as a
+/// float can be null (its `rounded` turns a non-finite float into None).
+struct AgentStatsDoc: Decodable, Equatable, Sendable {
+    struct Window: Decodable, Equatable, Sendable { let since: String; let until: String }
+    struct DayPoints: Decodable, Equatable, Sendable { let day: String; let points: Double? }
+    struct HourPoints: Decodable, Equatable, Sendable { let hour: String; let points: Double? }
+    struct Points: Decodable, Equatable, Sendable {
+        let total: Double?
+        let byDay: [DayPoints]
+        let byHour: [HourPoints]
+        let byAccount: [String: Double?]
+        enum CodingKeys: String, CodingKey { case total, byDay = "by_day", byHour = "by_hour", byAccount = "by_account" }
+    }
+    struct Spend: Decodable, Equatable, Sendable {
+        let main: Double?
+        let workers: Double?
+        var total: Double? { main.flatMap { m in workers.map { m + $0 } } }
+    }
+    /// All three null: no session of this part has a ledger project.
+    struct Output: Decodable, Equatable, Sendable {
+        let entriesClosed: Int?
+        let prsMerged: Int?
+        let pointsPerClosedEntry: Double?
+        enum CodingKeys: String, CodingKey {
+            case entriesClosed = "entries_closed", prsMerged = "prs_merged", pointsPerClosedEntry = "points_per_closed_entry"
+        }
+    }
+    struct Reviews: Decodable, Equatable, Sendable { let pass: Int; let fail: Int }
+    struct Tier: Decodable, Equatable, Sendable { let tier: String; let count: Int; let usd: Double?; let reviews: Reviews }
+    struct Compactions: Decodable, Equatable, Sendable {
+        let count: Int
+        let medianS: Double?
+        let p90S: Double?
+        enum CodingKeys: String, CodingKey { case count, medianS = "median_s", p90S = "p90_s" }
+    }
+    struct Waste: Decodable, Equatable, Sendable {
+        let compactions: Compactions
+        let cacheExpiryRewritesUsd: Double?
+        let workersOver200k: Int
+        let ackMessages: Int
+        enum CodingKeys: String, CodingKey {
+            case compactions, cacheExpiryRewritesUsd = "cache_expiry_rewrites_usd", workersOver200k = "workers_over_200k"
+            case ackMessages = "ack_messages"
+        }
+    }
+    /// stats.py's total(): the shape of the totals, each group's totals and each session.
+    struct Totals: Decodable, Equatable, Sendable {
+        let points: Points
+        let spendUsd: Spend
+        let output: Output
+        let workers: [Tier]
+        let waste: Waste
+        enum CodingKeys: String, CodingKey { case points, spendUsd = "spend_usd", output, workers, waste }
+    }
+    struct Group: Decodable, Equatable, Sendable { let name: String?; let members: [String]; let totals: Totals }
+    /// A session: its name, whether a transcript of that name was found, its ledger project and total()'s keys inline.
+    struct Session: Decodable, Equatable, Sendable {
+        let name: String
+        let found: Bool
+        let ledgerProject: String?
+        let totals: Totals
+        enum CodingKeys: String, CodingKey { case name, found, ledgerProject = "ledger_project" }
+        init(from d: Decoder) throws {
+            let c = try d.container(keyedBy: CodingKeys.self)
+            name = try c.decode(String.self, forKey: .name)
+            found = try c.decode(Bool.self, forKey: .found)
+            ledgerProject = try c.decodeIfPresent(String.self, forKey: .ledgerProject)
+            totals = try Totals(from: d)
+        }
+    }
+    struct Unattributed: Decodable, Equatable, Sendable { let points: Double? }
+    struct Reset: Decodable, Equatable, Sendable { let label: String; let at: String? }
+    struct Capacity: Decodable, Equatable, Sendable {
+        let accountWeeks: Int
+        let weekPointsUsed: Double?
+        let resets: [Reset]
+        enum CodingKeys: String, CodingKey { case accountWeeks = "account_weeks", weekPointsUsed = "week_points_used", resets }
+    }
+
+    let schema: Int
+    let window: Window
+    let totals: Totals
+    let groups: [Group]
+    let sessions: [String: Session]
+    let ungrouped: [String]
+    let unattributed: Unattributed
+    let capacity: Capacity
+
+    enum DecodeError: Error, Equatable { case schema(Int) }
+
+    /// Off main (the view's loader). A schema other than 1 is refused, never read as if it were 1.
+    static func decode(_ data: Data) throws -> AgentStatsDoc {
+        let doc = try JSONDecoder().decode(AgentStatsDoc.self, from: data)
+        guard doc.schema == 1 else { throw DecodeError.schema(doc.schema) }
+        return doc
+    }
+}
+
+/// The picker's windows; 7 days is the default.
+enum AgentStatsWindow: String, CaseIterable, Identifiable, Sendable {
+    case today, week, month
+    var id: String { rawValue }
+    var label: String {
+        switch self { case .today: "Today"; case .week: "7 days"; case .month: "30 days" }
+    }
+    /// stats.py's `when`: `<n>d`, or "YYYY-MM-DD HH:MM" local time (Today: the day's start).
+    func since(now: Date, calendar: Calendar = .current) -> String {
+        switch self {
+        case .week: return "7d"
+        case .month: return "30d"
+        case .today:
+            let c = calendar.dateComponents([.year, .month, .day], from: now)
+            return String(format: "%04d-%02d-%02d 00:00", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+        }
+    }
+}
+
+/// Which group a level shows: a sidebar group by name, or the sessions in none (the document's `ungrouped`).
+enum AgentStatsGroupRef: Hashable, Sendable {
+    case named(String), ungrouped
+    var title: String {
+        switch self { case .named(let n): n; case .ungrouped: AgentStatsTable.ungroupedTitle }
+    }
+}
+
+/// The three levels: Overview > Group > Session. A level carries its own path, so back and the breadcrumb need no stack.
+enum AgentStatsLevel: Hashable, Sendable {
+    case overview
+    case group(AgentStatsGroupRef)
+    /// A session, under its group (nil: opened with no group known, so back goes to the overview).
+    case session(AgentStatsGroupRef?, String)
+
+    static let overviewTitle = "All sessions"
+
+    /// One level up; nil at the overview (back there closes Stats).
+    var parent: AgentStatsLevel? {
+        switch self {
+        case .overview: nil
+        case .group: .overview
+        case .session(let g, _): g.map { .group($0) } ?? .overview
+        }
+    }
+
+    /// "All sessions > Group > Session": each part's title and the level a click on it opens.
+    var crumbs: [(title: String, level: AgentStatsLevel)] {
+        var out: [(String, AgentStatsLevel)] = [(Self.overviewTitle, .overview)]
+        switch self {
+        case .overview: break
+        case .group(let g): out.append((g.title, self))
+        case .session(let g, let n):
+            if let g { out.append((g.title, .group(g))) }
+            out.append((n, self))
+        }
+        return out
+    }
+}
+
+/// What a Stats key does (AgentsNSWindow takes it while Stats is open).
+enum AgentStatsKey: Equatable {
+    case back, up, down, drill
+
+    /// Escape and Command-[ go back; the arrows move the selection; Return (keypad Enter too) drills down.
+    static func of(keyCode: UInt16, flags: NSEvent.ModifierFlags, chars: String?) -> AgentStatsKey? {
+        let mods = flags.intersection([.command, .option, .control, .shift])
+        if mods == .command, chars == "[" { return .back }
+        guard mods.isEmpty else { return nil }
+        switch keyCode {
+        case 53: return .back
+        case 126: return .up
+        case 125: return .down
+        case 36, 76: return .drill
+        default: return nil
+        }
+    }
+}
+
+/// The kit call: the tool's path, each sidebar group's current members, the window.
+enum AgentStatsRequest {
+    static let tool = "spend-report.py"
+
+    /// The name stats.py keys a session by (its Claude transcript's custom title, else agent name, else file id): dch's
+    /// harness title, else the Claude session id. nil: not a Claude session (nothing to pass).
+    static func claudeName(_ s: AgentSession) -> String? {
+        let h = s.harness.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !h.isEmpty { return h }
+        if let id = s.claudeSessionID, !id.isEmpty { return id }
+        return nil
+    }
+
+    /// The sidebar's groups as it draws them (AgentIsland.split: pattern matches plus manual moves), each with its
+    /// members' Claude names, in the sidebar's order.
+    static func groups(sessions: [AgentSession], groups: [SessionGroup]) -> [(name: String, members: [String])] {
+        AgentIsland.split(sessions, groups: groups).groups.map { g in
+            (g.group.name, g.sessions.compactMap(claudeName))
+        }
+    }
+
+    /// The argv: `<bin>/spend-report.py stats --group=NAME=a,b ... --since <w> --json`. `--group=` keeps a name that
+    /// starts with "-" a value. shortcut: a group name holding "=" or a member holding "," cannot be said in stats.py's
+    /// NAME=a,b form; that group or member is left out (its numbers go to Ungrouped). Upgrade: a JSON groups file.
+    static func argv(tool: String, groups: [(name: String, members: [String])], window: AgentStatsWindow,
+                     now: Date, calendar: Calendar = .current) -> [String] {
+        var out = [tool, "stats"]
+        for g in groups where !g.name.contains("=") && !g.name.trimmingCharacters(in: .whitespaces).isEmpty {
+            out.append("--group=" + g.name + "=" + g.members.filter { !$0.contains(",") }.joined(separator: ","))
+        }
+        return out + ["--since", window.since(now: now, calendar: calendar), "--json"]
+    }
+
+    /// The first live kit bin holding an executable spend-report.py (the kit's shim, which runs it under the kit runner).
+    static func toolPath(bins: [String], executable: (String) -> Bool = FileManager.default.isExecutableFile(atPath:)) -> String? {
+        bins.lazy.map { $0 + "/" + tool }.first(where: executable)
+    }
+}
+
+/// Runs the kit call; a fake in tests.
+protocol AgentStatsRunning: Sendable {
+    func run(_ argv: [String]) async throws -> Data
+}
+
+struct AgentStatsFailure: Error, Equatable { let reason: String }
+
+/// The live runner: the argv run as a child (never on main), stdout returned, a non-zero exit thrown with stderr's last
+/// line. A cancelled load terminates the child.
+struct AgentStatsProcessRunner: AgentStatsRunning {
+    /// The child and its pipes, handed between the reading task and the cancel handler (Process is not Sendable; the
+    /// handler only terminates).
+    private final class Child: @unchecked Sendable {
+        let p = Process(), out = Pipe(), err = Pipe()
+    }
+
+    func run(_ argv: [String]) async throws -> Data {
+        guard let exe = argv.first else { throw AgentStatsFailure(reason: "no command") }
+        let c = Child()
+        c.p.executableURL = URL(fileURLWithPath: exe)
+        c.p.arguments = Array(argv.dropFirst())
+        c.p.standardOutput = c.out
+        c.p.standardError = c.err
+        c.p.standardInput = FileHandle.nullDevice
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                try c.p.run()
+                let errData = Task.detached { c.err.fileHandleForReading.readDataToEndOfFile() }
+                let data = c.out.fileHandleForReading.readDataToEndOfFile()
+                c.p.waitUntilExit()
+                let e = await errData.value
+                guard c.p.terminationStatus == 0 else {
+                    let last = String(decoding: e, as: UTF8.self).split(separator: "\n").last.map(String.init)
+                    throw AgentStatsFailure(reason: last ?? "spend-report.py exited \(c.p.terminationStatus)")
+                }
+                return data
+            }.value
+        } onCancel: {
+            if c.p.isRunning { c.p.terminate() }
+        }
+    }
+}
+
+/// One comparison table row: a child of the level (a group, a session, an account), its KPI numbers and where a click
+/// goes. A nil number is one the document does not carry.
+struct AgentStatsRow: Identifiable, Equatable {
+    let id: String
+    let name: String
+    var points: Double?
+    var spend: Double?
+    var closed: Int?
+    var prs: Int?
+    var perClosed: Double?
+    /// Ungrouped and Unattributed: dimmed, always last.
+    var dimmed = false
+    var note: String?
+    var target: AgentStatsLevel?
+}
+
+enum AgentStatsColumn: String, CaseIterable, Hashable {
+    case name, points, spend, closed, prs, perClosed
+    var title: String {
+        switch self {
+        case .name: "Name"; case .points: "Points"; case .spend: "Spend"
+        case .closed: "Closed"; case .prs: "PRs merged"; case .perClosed: "Pts / entry"
+        }
+    }
+}
+
+struct AgentStatsSort: Equatable {
+    var column: AgentStatsColumn = .points
+    var descending = true
+
+    /// A header click: the same column flips, another one starts highest first (Name: A to Z).
+    mutating func click(_ c: AgentStatsColumn) {
+        if c == column { descending.toggle() } else { column = c; descending = c != .name }
+    }
+
+    /// The rows in this order; a missing number sorts last either way; dimmed rows stay at the bottom in their order;
+    /// ties by name.
+    func apply(_ rows: [AgentStatsRow]) -> [AgentStatsRow] {
+        func key(_ r: AgentStatsRow) -> Double? {
+            switch column {
+            case .name: nil
+            case .points: r.points
+            case .spend: r.spend
+            case .closed: r.closed.map(Double.init)
+            case .prs: r.prs.map(Double.init)
+            case .perClosed: r.perClosed
+            }
+        }
+        let sorted = rows.filter { !$0.dimmed }.sorted { a, b in
+            if column == .name {
+                let o = a.name.localizedStandardCompare(b.name)
+                return o == .orderedSame ? a.id < b.id : (o == .orderedAscending) != descending
+            }
+            switch (key(a), key(b)) {
+            case let (x?, y?) where x != y: return descending ? x > y : x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            }
+        }
+        return sorted + rows.filter(\.dimmed)
+    }
+}
+
+/// The level's numbers from the document; reads only, sums nothing.
+enum AgentStatsTable {
+    static let ungroupedTitle = "Ungrouped"
+    static let unattributedTitle = "Unattributed"
+
+    static func row(_ id: String, _ name: String, _ t: AgentStatsDoc.Totals, target: AgentStatsLevel?) -> AgentStatsRow {
+        AgentStatsRow(id: id, name: name, points: t.points.total, spend: t.spendUsd.total, closed: t.output.entriesClosed,
+                      prs: t.output.prsMerged, perClosed: t.output.pointsPerClosedEntry, target: target)
+    }
+
+    /// The level's totals (its KPI strip); nil: the document has none for it (Ungrouped, an unknown group or session).
+    static func totals(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> AgentStatsDoc.Totals? {
+        switch l {
+        case .overview: d.totals
+        case .group(.named(let n)): d.groups.first { $0.name == n }?.totals
+        case .group(.ungrouped): nil
+        case .session(_, let n): d.sessions[n]?.totals
+        }
+    }
+
+    /// The children compared at a level: the groups (then Ungrouped and Unattributed, dimmed) at the overview, the
+    /// members inside a group; a session has none (its account mix is its own table).
+    static func children(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [AgentStatsRow] {
+        func sessions(_ names: [String], _ g: AgentStatsGroupRef) -> [AgentStatsRow] {
+            names.map { n in
+                d.sessions[n].map { row("s:" + n, n, $0.totals, target: .session(g, n)) }
+                    ?? AgentStatsRow(id: "s:" + n, name: n, note: "no activity", target: .session(g, n))
+            }
+        }
+        switch l {
+        case .overview:
+            var out = d.groups.enumerated().map { i, g in
+                row("g:\(i)", g.name ?? "Sessions", g.totals, target: g.name.map { .group(.named($0)) })
+            }
+            if !d.ungrouped.isEmpty {
+                out.append(AgentStatsRow(id: "ungrouped", name: ungroupedTitle, dimmed: true,
+                                         note: d.ungrouped.count == 1 ? "1 session" : "\(d.ungrouped.count) sessions",
+                                         target: .group(.ungrouped)))
+            }
+            out.append(AgentStatsRow(id: "unattributed", name: unattributedTitle, points: d.unattributed.points, dimmed: true))
+            return out
+        case .group(.named(let n)): return sessions(d.groups.first { $0.name == n }?.members ?? [], .named(n))
+        case .group(.ungrouped): return sessions(d.ungrouped, .ungrouped)
+        case .session: return []
+        }
+    }
+
+    /// A session's account mix: each account label's points, highest first.
+    static func accounts(_ t: AgentStatsDoc.Totals) -> [AgentStatsRow] {
+        t.points.byAccount.map { AgentStatsRow(id: "a:" + $0.key, name: $0.key, points: $0.value) }
+            .sorted { ($0.points ?? -1, $1.name) > ($1.points ?? -1, $0.name) }
+    }
+
+    /// The chart's bars: (time, part, points) over the window, by hour for Today, else by day, one part per child
+    /// (the level's own name at a session, or at a level with no children).
+    static func burn(_ d: AgentStatsDoc, _ l: AgentStatsLevel, hourly: Bool) -> [(x: String, part: String, points: Double)] {
+        func series(_ t: AgentStatsDoc.Totals, _ part: String) -> [(x: String, part: String, points: Double)] {
+            hourly ? t.points.byHour.compactMap { h in h.points.map { (String(h.hour.suffix(5)), part, $0) } }
+                : t.points.byDay.compactMap { x in x.points.map { (String(x.day.suffix(5)), part, $0) } }
+        }
+        switch l {
+        case .overview: return d.groups.flatMap { series($0.totals, $0.name ?? "Sessions") }
+        case .group(.named(let n)):
+            return (d.groups.first { $0.name == n }?.members ?? []).flatMap { m in d.sessions[m].map { series($0.totals, m) } ?? [] }
+        case .group(.ungrouped): return d.ungrouped.flatMap { m in d.sessions[m].map { series($0.totals, m) } ?? [] }
+        case .session(_, let n): return d.sessions[n].map { series($0.totals, n) } ?? []
+        }
+    }
+
+    struct KPI: Equatable { let title: String; let value: String; let detail: String? }
+
+    /// The strip: week points used of capacity (overview), points in the window (with its share of capacity), spend,
+    /// entries closed, PRs merged, points per closed entry. A number the document lacks is left out.
+    static func kpis(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [KPI] {
+        guard let t = totals(d, l) else { return [] }
+        let cap = Double(d.capacity.accountWeeks) * 100
+        var out: [KPI] = []
+        if l == .overview, cap > 0, let used = d.capacity.weekPointsUsed {
+            out.append(KPI(title: "Week used", value: points(used),
+                           detail: "of \(points(cap)) (\(d.capacity.accountWeeks) account-weeks)"))
+        }
+        if let p = t.points.total {
+            out.append(KPI(title: "Points", value: points(p), detail: cap > 0 ? percent(p / cap) + " of a week's capacity" : nil))
+        }
+        if let s = t.spendUsd.total { out.append(KPI(title: "Spend", value: usd(s), detail: "list price")) }
+        if let c = t.output.entriesClosed { out.append(KPI(title: "Entries closed", value: "\(c)", detail: nil)) }
+        if let m = t.output.prsMerged { out.append(KPI(title: "PRs merged", value: "\(m)", detail: nil)) }
+        if let e = t.output.pointsPerClosedEntry { out.append(KPI(title: "Points per entry", value: points(e), detail: "per closed entry")) }
+        return out
+    }
+
+    static func points(_ v: Double) -> String { String(format: v >= 100 ? "%.0f" : "%.1f", v) }
+    static func usd(_ v: Double) -> String { String(format: v >= 1000 ? "$%.0f" : "$%.2f", v) }
+    static func percent(_ v: Double) -> String { String(format: "%.0f%%", v * 100) }
+}
+
+/// The open Stats view's state: the level, the window, the one call's answer, each level's selection and scroll place.
+@MainActor
+final class AgentStatsModel: ObservableObject {
+    enum Phase: Equatable {
+        case loading
+        case loaded(AgentStatsDoc)
+        case failed(String)
+    }
+
+    @Published var level: AgentStatsLevel
+    @Published var window: AgentStatsWindow = .week
+    @Published private(set) var phase: Phase = .loading
+    @Published var sort = AgentStatsSort()
+    /// Each level's selected row id.
+    @Published var selection: [AgentStatsLevel: String] = [:]
+    /// Each level's top row id, so coming back keeps its place (not published: the scroll view writes it).
+    var scroll: [AgentStatsLevel: String] = [:]
+
+    let groups: [(name: String, members: [String])]
+    let tool: String?
+    let runner: AgentStatsRunning
+    var now: () -> Date = Date.init
+    private var task: Task<Void, Never>?
+    private var generation = 0
+    /// The argv of the last call (tests read it).
+    private(set) var lastArgv: [String]?
+
+    init(level: AgentStatsLevel, groups: [(name: String, members: [String])], tool: String?, runner: AgentStatsRunning) {
+        self.level = level
+        self.groups = groups
+        self.tool = tool
+        self.runner = runner
+    }
+
+    static let noTool = "The kit's spend-report.py is not available: install or update the agent kit and switch its tools on."
+
+    /// The one call for the current window, run and decoded off main; a newer call drops an older answer.
+    func load() {
+        task?.cancel()
+        generation += 1
+        let gen = generation
+        phase = .loading
+        guard let tool else { phase = .failed(Self.noTool); return }
+        let argv = AgentStatsRequest.argv(tool: tool, groups: groups, window: window, now: now())
+        lastArgv = argv
+        let runner = runner
+        task = Task { [weak self] in
+            let r: Result<AgentStatsDoc, Error> = await Task.detached(priority: .userInitiated) {
+                do { return .success(try AgentStatsDoc.decode(try await runner.run(argv))) } catch { return .failure(error) }
+            }.value
+            guard let self, gen == self.generation, !Task.isCancelled else { return }
+            switch r {
+            case .success(let d): self.phase = .loaded(d)
+            case .failure(let e): self.phase = .failed(Self.reason(e))
+            }
+        }
+    }
+
+    func setWindow(_ w: AgentStatsWindow) {
+        guard w != window else { return }
+        window = w
+        load()
+    }
+
+    static func reason(_ e: Error) -> String {
+        switch e {
+        case let f as AgentStatsFailure: "spend-report.py failed: " + f.reason
+        case AgentStatsDoc.DecodeError.schema(let n): "spend-report.py answered schema \(n); this Prosper reads schema 1."
+        case is DecodingError: "spend-report.py's answer could not be read."
+        default: "spend-report.py could not run: " + e.localizedDescription
+        }
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+    }
+
+    /// One level up; false at the overview (the caller closes Stats).
+    func back() -> Bool {
+        guard let p = level.parent else { return false }
+        level = p
+        return true
+    }
+
+    func open(_ l: AgentStatsLevel) { level = l }
+
+    /// The comparison rows of the current level in the shown order (none until the call returns).
+    var rows: [AgentStatsRow] {
+        guard case .loaded(let d) = phase else { return [] }
+        return sort.apply(AgentStatsTable.children(d, level))
+    }
+
+    /// The arrows: the selection moves one drillable-or-not row, clamped; none selected: the first (down) or last (up).
+    func move(_ by: Int) {
+        let ids = rows.map(\.id)
+        guard !ids.isEmpty else { return }
+        let i = selection[level].flatMap { ids.firstIndex(of: $0) }
+        let next = i.map { min(max($0 + by, 0), ids.count - 1) } ?? (by > 0 ? 0 : ids.count - 1)
+        selection[level] = ids[next]
+    }
+
+    /// Return or a click: the selected row's level, when it has one.
+    func drillSelected() {
+        guard let id = selection[level], let t = rows.first(where: { $0.id == id })?.target else { return }
+        level = t
+    }
+
+    /// A Stats key; false: back at the overview, so Stats closes.
+    func perform(_ k: AgentStatsKey) -> Bool {
+        switch k {
+        case .back: return back()
+        case .up: move(-1)
+        case .down: move(1)
+        case .drill: drillSelected()
+        }
+        return true
+    }
+}
