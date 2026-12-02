@@ -240,12 +240,12 @@ jobs:
         # grep reads strings' whole output (no -q): -q closed the pipe early, and strings
         # then printed "failed to flush output" into every release log (QA #827).
         env:
-          DCH_TAG: v1.244.0
+          DCH_TAG: v1.249.0
           # sha256 of dch-<version>-darwin-arm64.tar.gz, pinned here (#875): the
           # release's own .sha256 asset is as replaceable as the tarball, so it only
           # proves an uncorrupted download. A DCH_TAG bump waits for dch's
           # release-assets workflow to attach the tarball, then updates both lines.
-          DCH_SHA256: d8679fcad89a4b6837b2064e9c98cfbbddd5619fabfb754dc8f56958da7de99b
+          DCH_SHA256: f69aa595755aa6acbe91bceccbf256a742d3a8c0e976f8856a3ed5f6ec1b65ee
           # dch's release assets are built for minos 14.0, at or below LSMinimumSystemVersion (15.0).
           # Every dch from v2.156.0-beta.5 to v2.158.0 was minos 27.0 inside a 14.0
           # app and dyld refused it on macOS 14-26 (#447); the Bundle step's minos
