@@ -54,9 +54,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray Questions: clicking Answer now puts the keyboard in the answer field, so typing goes there
   instead of the session terminal; sending or pressing Esc gives the keys back to the terminal.
   (#2314)
-- Agent Sessions: a full-window Stats view (the list's "..." menu, a group's or a session's right-
-  click Stats) shows what the sessions cost and produce, as an overview, per group and per session,
-  over Today, 7 days or 30 days, read from the agent kit's spend report (#2303)
+- Agent Sessions: a full-window Stats view (the list's "..." menu, a group's or a session's
+  right-click Stats) shows what the sessions cost and produce, as an overview, per group and per
+  session, over Today, 7 days or 30 days, read from the agent kit's spend report. (#2303)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own
