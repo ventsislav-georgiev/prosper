@@ -10,6 +10,8 @@ struct AgentStatsView: View {
     let close: () -> Void
     /// Tests: counts this body's runs.
     static var bodyProbe: (() -> Void)?
+    /// #2342 tests: Stats' own isEnabled (nil in the product: no probe is built).
+    static var enabledProbe: ((Bool) -> Void)?
 
     var body: some View {
         let _ = Self.bodyProbe?()
@@ -20,6 +22,7 @@ struct AgentStatsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SettingsBackground())
+        .background { if let probe = Self.enabledProbe { EnabledProbe(report: probe) } }   // tests only
     }
 
     // MARK: top bar

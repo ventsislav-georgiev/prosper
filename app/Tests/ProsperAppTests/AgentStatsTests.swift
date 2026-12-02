@@ -613,6 +613,9 @@ final class AgentStatsTests: XCTestCase {
         var enabled: [Bool] = []
         AgentWindowRootView.enabledProbe = { enabled.append($0) }
         defer { AgentWindowRootView.enabledProbe = nil }
+        var statsEnabled: [Bool] = []   // #2342 (QA n1): Stats itself, overlaid after the split's .disabled
+        AgentStatsView.enabledProbe = { statsEnabled.append($0) }
+        defer { AgentStatsView.enabledProbe = nil }
         var posts: [(NSWindow, NSAccessibility.Notification)] = []
         m.statsAXPost = { posts.append(($0, $1)) }
         let hostWin = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless],
@@ -629,6 +632,8 @@ final class AgentStatsTests: XCTestCase {
         m.openStats()
         w.settle(host)
         XCTAssertEqual(enabled.last, false, "open: the hidden sidebar and panes are disabled (out of keyboard focus)")
+        XCTAssertFalse(statsEnabled.isEmpty, "open: Stats is built")
+        XCTAssertEqual(Set(statsEnabled), [true], "open: Stats itself stays enabled (its picker and buttons work)")
         XCTAssertEqual(m.paneArea.width, paneWidth, "open: disabled, not resized (no pty resize)")
         XCTAssertEqual(posts.count, 1, "open: one layout-changed notice")
         XCTAssertTrue(posts.first?.0 === hostWin && posts.first?.1 == .layoutChanged)
@@ -638,6 +643,50 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(enabled.last, true, "closed again: enabled")
         XCTAssertEqual(posts.count, 2, "close: one more layout-changed notice")
         XCTAssertTrue(posts.last?.0 === hostWin && posts.last?.1 == .layoutChanged)
+        XCTAssertFalse(hostWin.isVisible, "never shown")
+    }
+
+    /// #2342 (QA v1121 INFO-2): the New session prompt editor (an NSTextView, which SwiftUI's .disabled does not reach)
+    /// leaves the key-view loop while Stats hides it and comes back once Stats closes, its text, selection and editability
+    /// as they were; a click's or Stats' own makeFirstResponder still takes it.
+    func testStatsTakesTheHiddenPromptEditorOutOfTheKeyViewLoop() throws {
+        let w = AgentWindowD1Tests()
+        let command = Preferences.agentIslandNewSessionCommand   // the XCTest in-memory store; put back after
+        defer { Preferences.agentIslandNewSessionCommand = command }
+        Preferences.agentIslandNewSessionCommand = "claude"   // typed: no login-shell probe
+        // no session: the focused pane shows the form (no terminal column); a dch that passes the resume gate (fake, never run)
+        let m = w.newSessionModel(w.store([]), AgentWindowD1Tests.SpawnCalls())
+        m.setVisible(true)
+        defer { m.close() }
+        m.statsBins = { [] }
+        m.statsAXPost = { _, _ in }
+        let hostWin = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.borderless],
+                               backing: .buffered, defer: true)
+        hostWin.isReleasedWhenClosed = false
+        defer { hostWin.contentView = nil; hostWin.close() }
+        m.statsKeysWindow = { [weak hostWin] in hostWin }
+        let host = NSHostingView(rootView: AgentWindowRootView(model: m, scrolls: false))
+        host.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        hostWin.contentView = host
+        m.openNewSession()
+        m.setNewSessionPrompt("hello there")
+        XCTAssertNotNil(m.newSession, "the form is open")
+        w.settle(host)
+        let tv = try XCTUnwrap(w.focusViews(host, AgentComposerTextView.self).first, "the prompt editor")
+        tv.setSelectedRange(NSRange(location: 2, length: 3))
+        let editable = tv.isEditable, selectable = tv.isSelectable
+        XCTAssertTrue(tv.canBecomeKeyView, "closed: in the key-view loop")
+        m.openStats()
+        w.settle(host)
+        XCTAssertFalse(tv.canBecomeKeyView, "open: the hidden editor is out of the key-view loop")
+        XCTAssertTrue(tv.acceptsFirstResponder, "open: still takes the keys when given them (Stats' close gives them back first)")
+        m.closeStats()
+        w.settle(host)
+        XCTAssertTrue(tv.canBecomeKeyView, "closed again: back in the key-view loop")
+        XCTAssertEqual(tv.string, "hello there")
+        XCTAssertEqual(tv.selectedRange(), NSRange(location: 2, length: 3))
+        XCTAssertEqual(tv.isEditable, editable)
+        XCTAssertEqual(tv.isSelectable, selectable)
         XCTAssertFalse(hostWin.isVisible, "never shown")
     }
 

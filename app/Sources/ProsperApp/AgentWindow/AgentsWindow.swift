@@ -1104,13 +1104,6 @@ struct AgentWindowRootView: View {
     var scrolls = true
     /// #2326 tests: the split's isEnabled on every body of its probe (nil in the product: no probe is built).
     static var enabledProbe: ((Bool) -> Void)?
-    private struct EnabledProbe: View {
-        @Environment(\.isEnabled) private var enabled
-        var body: some View {
-            let _ = AgentWindowRootView.enabledProbe?(enabled)
-            Color.clear
-        }
-    }
 
     var body: some View {
         // QA #626 INFO-6: the island off is the window's only message.
@@ -1126,9 +1119,11 @@ struct AgentWindowRootView: View {
                 // so no pane changes width (no pty resize). No accessibilityHidden here: a false one re-exposes the hidden panes' own hidden views;
                 // #2326: each terminal leaves the accessibility tree itself under Stats (AgentTerminalHostView.statsHidden).
                 // #2326 (QA h1): and out of keyboard focus: opacity and hit testing leave the hidden sidebar's and panes'
-                // buttons in the hosting view's focus loop (Tab, then Space pressed them unseen). No code under the split
-                // reads isEnabled; SwiftUI also disables its NSControls (the rename and switcher fields) until close; the
+                // buttons in the hosting view's focus loop (Tab, then Space pressed them unseen). Under the split only the
+                // composers read isEnabled (#2342: their NSTextView leaves the key-view loop, text, selection and editability
+                // kept); SwiftUI also disables its NSControls (the rename and switcher fields) until close; the
                 // terminals' representables read none of it and are not updated: no redraw, resize or pty change.
+                // #2342 (QA n1): Stats is overlaid after .disabled, so it stays enabled (AgentStatsView.enabledProbe).
                 .opacity(model.stats == nil ? 1 : 0)
                 .allowsHitTesting(model.stats == nil)
                 .disabled(model.stats != nil)
@@ -1168,7 +1163,7 @@ struct AgentWindowRootView: View {
                 .background(SettingsBackground())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { if Self.enabledProbe != nil { EnabledProbe() } }   // tests only (nil in the product: nothing)
+        .background { if let probe = Self.enabledProbe { EnabledProbe(report: probe) } }   // tests only (nil in the product: nothing)
         // #1923: the content's width for the sidebar's 40% line (written on a change only)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { model.sidebarWidth.content = $0 }
         .overlay(alignment: .topLeading) { if model.sidebarMode == .slide && model.stats == nil { slideLayer } }
@@ -5821,6 +5816,8 @@ struct AgentComposerField: NSViewRepresentable {
     var label: String?
     /// #1822: the New session prompt's image paste; nil (every other composer): paste as before.
     var imagePaste: AgentComposerTextView.ImagePaste?
+    /// #2342: false under a SwiftUI .disabled (the split under Stats): out of the key-view loop.
+    @Environment(\.isEnabled) private var enabled
 
     var accessibilityName: String { label ?? Self.label(editable: editable) }
 
@@ -5867,6 +5864,7 @@ struct AgentComposerField: NSViewRepresentable {
         // Selectable first: a false isSelectable clears isEditable, a true isEditable sets isSelectable.
         tv.isSelectable = editable
         tv.isEditable = editable
+        tv.keyLoopOff = !enabled
         tv.setAccessibilityLabel(accessibilityName)
         tv.owner = owner
         owner?.composer = tv
@@ -5882,8 +5880,23 @@ struct AgentComposerField: NSViewRepresentable {
     }
 }
 
+/// #2326/#2342 tests: a view's isEnabled on every body (built only while a test's probe is set).
+struct EnabledProbe: View {
+    let report: (Bool) -> Void
+    @Environment(\.isEnabled) private var enabled
+    var body: some View {
+        let _ = report(enabled)
+        Color.clear
+    }
+}
+
 final class AgentComposerTextView: NSTextView {
     var onSubmit: () -> Void = {}
+    /// #2342 (QA v1121 INFO-2): SwiftUI's .disabled (the split under Stats) does not reach an NSTextView, so Tab could
+    /// land in the hidden editor; disabled, it leaves the key-view loop only. Not acceptsFirstResponder: Stats' close gives
+    /// the keys back (makeFirstResponder) before SwiftUI re-enables it; text, selection and editability stay as they were.
+    var keyLoopOff = false
+    override var canBecomeKeyView: Bool { !keyLoopOff && super.canBecomeKeyView }
     /// #847 D5.2: false: Return or Enter alone adds a line, Command-Return submits.
     var returnSubmits = true
     weak var owner: AgentWindowInteraction?
