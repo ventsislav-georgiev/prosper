@@ -18,7 +18,8 @@ struct PerfRecord: Codable, Equatable {
 
 /// #2079: JSON lines under Application Support/Prosper/perf, one `yyyy-MM-dd.jsonl` per local day. Records are
 /// batched on a utility queue and written at most every `batchDelay`, never from the caller's thread. Caps:
-/// `maxDays` day files and `maxBytes` in total, the oldest file deleted first (`prune`).
+/// `maxDays` day files and `maxBytes` in total, the oldest file deleted first (`prune`); one day file stops growing at
+/// `dayMaxBytes` (#2286), so a day of sustained stalls cannot push every older day out.
 final class PerfStore: @unchecked Sendable {
     /// Under XCTest a throwaway dir, never the real Application Support (as ClipboardStore.defaultDir).
     static var defaultDir: URL {
@@ -63,7 +64,10 @@ final class PerfStore: @unchecked Sendable {
         }
     }
 
-    /// Writes what is pending and waits. Tests only: the app lets the batch timer write.
+    /// A quarter of `maxBytes`: the newest day can push out at most what four full days hold, never the whole history.
+    var dayMaxBytes: Int { maxBytes / 4 }
+
+    /// Writes what is pending and waits on the store's queue: tests, and perf.report off main (#2286).
     func flush() { queue.sync { write() } }
 
     func dayFile(_ d: Date) -> URL { dir.appending(path: dayFormat.string(from: d) + ".jsonl") }
@@ -85,7 +89,7 @@ final class PerfStore: @unchecked Sendable {
         for (url, lines) in byFile {
             let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
             var data = Data()
-            for l in lines where size + data.count + l.count <= maxBytes { data.append(l) }   // one day alone at the cap stops growing
+            for l in lines where size + data.count + l.count <= dayMaxBytes { data.append(l) }   // a day at its share stops growing
             guard !data.isEmpty else { continue }
             if !fm.fileExists(atPath: url.path) {
                 try? data.write(to: url)
@@ -96,6 +100,52 @@ final class PerfStore: @unchecked Sendable {
             }
         }
         prune(now: Date())
+    }
+
+    /// #2286: what perf.report reads: op durations by name, the stalls, the day files read, the unparsable lines.
+    struct Read {
+        var ops: [String: [Double]] = [:]
+        var stalls: [PerfRecord] = []
+        var days: [(day: String, bytes: Int)] = []
+        var skipped = 0
+    }
+
+    /// #2286: the records with `since <= t <= until` from the day files whose local day lies in that range, oldest first.
+    /// Streams each file in 64 KB chunks, line by line. A line that is not a stall or op record counts in `skipped`.
+    /// Blocks on file reads: call it off main.
+    func read(since: Double, until: Double) -> Read {
+        var out = Read()
+        let fm = FileManager.default
+        let first = dayFormat.string(from: Date(timeIntervalSince1970: since)) + ".jsonl"
+        let last = dayFormat.string(from: Date(timeIntervalSince1970: until)) + ".jsonl"
+        let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+            .filter { $0.count == first.count && $0.hasSuffix(".jsonl") && $0 >= first && $0 <= last }.sorted()
+        let dec = JSONDecoder()
+        func take(_ line: Data) {
+            guard !line.isEmpty else { return }
+            guard let r = try? dec.decode(PerfRecord.self, from: line), r.t.isFinite, r.ms.isFinite,
+                  r.type == "stall" || (r.type == "op" && r.op != nil) else { out.skipped += 1; return }
+            guard r.t >= since, r.t <= until else { return }
+            if r.type == "stall" { out.stalls.append(r) } else if let op = r.op { out.ops[op, default: []].append(r.ms) }
+        }
+        for name in names {
+            let url = dir.appending(path: name)
+            guard let h = try? FileHandle(forReadingFrom: url) else { continue }
+            out.days.append((String(name.dropLast(6)), (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0))
+            var buf = Data()
+            while let chunk = try? h.read(upToCount: 1 << 16), !chunk.isEmpty {
+                buf.append(chunk)
+                var start = buf.startIndex
+                while let nl = buf[start...].firstIndex(of: 0x0A) {
+                    take(buf[start..<nl])
+                    start = nl + 1
+                }
+                buf.removeSubrange(..<start)
+            }
+            take(buf)
+            try? h.close()
+        }
+        return out
     }
 
     /// Deletes day files older than `maxDays` (today counts as one), then the oldest while the total is over `maxBytes`.

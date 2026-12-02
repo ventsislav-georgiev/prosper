@@ -56,7 +56,7 @@ final class PerfRecorderTests: XCTestCase {
     }
 
     func testWriteStopsAtTheByteCap() throws {
-        let store = PerfStore(dir: try tempDir(), maxBytes: 200)
+        let store = PerfStore(dir: try tempDir(), maxBytes: 800)   // #2286: a day's share is maxBytes / 4 = 200
         for _ in 0..<20 { store.append(PerfRecord(t: Date().timeIntervalSince1970, type: "op", ms: 9, op: "agents.switch")) }
         store.flush()
         let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: store.dayFile(Date()).path)[.size] as? Int)

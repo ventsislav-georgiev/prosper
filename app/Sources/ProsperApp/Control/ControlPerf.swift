@@ -1,0 +1,100 @@
+import Foundation
+
+/// #2286: perf.report, a read over the #2079 performance store (PerfStore): per-op count and p50/p95/max, the stalls
+/// with their event kinds and the slowest few, for a date range. Numbers, op names and event kinds only. The store is
+/// flushed and read off main.
+@MainActor
+enum ControlPerf {
+    // MARK: - Seams (rows swap these; the defaults are the app's)
+
+    static var now: () -> Date = { Date() }
+    static var store: @MainActor () -> PerfStore = { PerfRecorder.shared.store }
+    static var enabled: @MainActor () -> Bool = { Preferences.perfDiagnosticsEnabled }
+
+    nonisolated static let day: Double = 86_400
+    nonisolated static let maxRange: Double = 14 * day
+    nonisolated static let maxEpoch: Double = 10_000_000_000
+    nonisolated static let slowestDefault = 20, slowestMax = 200
+    nonisolated static let events = ["click", "key", "none", "other", "scroll"]
+
+    static func report(_ args: [String: ControlJSON]) async throws -> ControlJSON {
+        let (since, until, n) = try range(args, now: now().timeIntervalSince1970)
+        let store = store()
+        let on = enabled()
+        return await Task.detached(priority: .userInitiated) {
+            store.flush()
+            return json(store.read(since: since, until: until), since: since, until: until, slowest: n, enabled: on)
+        }.value
+    }
+
+    /// `until` defaults to now, `since` to 24 h before `until`; at most 14 days apart. `slowest` 0 to 200, default 20.
+    nonisolated static func range(_ args: [String: ControlJSON], now: Double) throws -> (since: Double, until: Double, slowest: Int) {
+        func epoch(_ key: String) throws -> Double? {
+            guard case .number(let v)? = args[key] else { return nil }
+            guard v.isFinite, v >= 0, v <= maxEpoch else { throw ControlError("argument '\(key)' must be epoch seconds from 0 to 10000000000") }
+            return v
+        }
+        let until = try epoch("until") ?? now
+        let since = try epoch("since") ?? until - day
+        guard since <= until else { throw ControlError("argument 'since' is after 'until'") }
+        guard until - since <= maxRange else { throw ControlError("argument 'since' is more than 14 days before 'until'") }
+        var n = slowestDefault
+        if case .number(let v)? = args["slowest"] {
+            guard v.isFinite, v == v.rounded(), v >= 0, v <= Double(slowestMax) else {
+                throw ControlError("argument 'slowest' must be a whole number from 0 to \(slowestMax)")
+            }
+            n = Int(v)
+        }
+        return (since, until, n)
+    }
+
+    /// Nearest rank over ascending values: the smallest value with at least p of them at or below it; 0 when empty.
+    nonisolated static func percentile(_ sorted: [Double], _ p: Double) -> Double {
+        guard !sorted.isEmpty else { return 0 }
+        let rank = Int((p * Double(sorted.count)).rounded(.up))
+        return sorted[min(max(rank, 1), sorted.count) - 1]
+    }
+
+    nonisolated static func stats(_ ms: [Double]) -> [String: ControlJSON] {
+        let s = ms.sorted()
+        return ["count": .number(Double(s.count)), "p50": .number(percentile(s, 0.5)),
+                "p95": .number(percentile(s, 0.95)), "max": .number(s.last ?? 0)]
+    }
+
+    nonisolated static func json(_ r: PerfStore.Read, since: Double, until: Double, slowest: Int, enabled: Bool) -> ControlJSON {
+        let ops = r.ops.map { (name: $0.key, p95: percentile($0.value.sorted(), 0.95), s: stats($0.value)) }
+            .sorted { ($0.p95, $1.name) > ($1.p95, $0.name) }
+        var stall = stats(r.stalls.map(\.ms))
+        var byEvent = Dictionary(uniqueKeysWithValues: events.map { ($0, 0.0) })
+        for s in r.stalls { byEvent[events.contains(s.event ?? "") ? s.event! : "other", default: 0] += 1 }
+        stall["events"] = .object(byEvent.mapValues { .number($0) })
+        let slow = r.stalls.sorted { ($0.ms, $1.t) > ($1.ms, $0.t) }.prefix(slowest).map { s -> ControlJSON in
+            .object(["t": .number(s.t), "ms": .number(s.ms), "event": .string(events.contains(s.event ?? "") ? s.event! : "other"),
+                     "windows": s.windows.map { .number(Double($0)) } ?? .null, "panes": s.panes.map { .number(Double($0)) } ?? .null])
+        }
+        return .object([
+            "enabled": .bool(enabled),
+            "range": .object(["since": .number(since), "until": .number(until)]),
+            "ops": .array(ops.map { o in .object(o.s.merging(["op": .string(o.name)]) { $1 }) }),
+            "stalls": .object(stall),
+            "slowest": .array(Array(slow)),
+            "days": .array(r.days.map { .object(["day": .string($0.day), "bytes": .number(Double($0.bytes))]) }),
+            "skipped": .number(Double(r.skipped)),
+        ])
+    }
+}
+
+extension ControlRegistry {
+    /// #2286: wired in ControlRegistry.standard().
+    static func registerPerf(_ r: inout ControlRegistry) {
+        r.register(ControlCommand(
+            name: "perf.report",
+            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few, the day files read. Numbers and operation names only; enabled tells whether recording is on.",
+            args: ["since": ControlArg(type: "number", summary: "epoch seconds; default 24 h before until"),
+                   "until": ControlArg(type: "number", summary: "epoch seconds; default now; at most 14 days after since"),
+                   "slowest": ControlArg(type: "number", summary: "how many of the slowest stalls to list, 0 to 200, default 20")],
+            mutates: false,
+            run: { _, _ in throw ControlError("perf.report reads files: send it through the control channel") },
+            runAsync: { _, args in try await ControlPerf.report(args) }))
+    }
+}

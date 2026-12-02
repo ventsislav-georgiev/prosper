@@ -166,6 +166,7 @@ struct ControlRegistry: Sendable {
         ControlRegistry.registerSessionGroups(&r)
         ControlRegistry.registerRemote(&r)
         ControlRegistry.registerKits(&r)
+        ControlRegistry.registerPerf(&r)
         r.register(ControlTextViewer.command)
         return r
     }
