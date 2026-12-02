@@ -3,6 +3,70 @@
  "filter": "XrayAgentSwitchTests",
  "mutants": [
   {
+   "name": "2318-busy-click-runs-dch",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if ref.busy { state.hold(ref.target, ref.key) } else {",
+   "new": "if false { state.hold(ref.target, ref.key) } else {",
+   "expect": "killed",
+   "note": "busy click runs dch; testBusyClickOpensTheLiveViewAndTypesNoKeys (dch 0)"
+  },
+  {
+   "name": "2318-path-dotdot-ok",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "!parts.contains(where: { $0 == \".\" || $0 == \"..\" || $0.isEmpty })",
+   "new": "!parts.contains(where: { $0 == \".\" || $0.isEmpty })",
+   "expect": "killed",
+   "note": "`..` part accepted; testSubagentTranscriptPathIsBuiltSafely /p/../s.jsonl"
+  },
+  {
+   "name": "2318-id-unchecked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "session.hasSuffix(\".jsonl\"), safe(Substring(id)) else",
+   "new": "session.hasSuffix(\".jsonl\") else",
+   "expect": "killed",
+   "note": "any dch id builds a path; testSubagentTranscriptPathIsBuiltSafely ../x"
+  },
+  {
+   "name": "2318-idle-any-row",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard pending == nil, queued == target, queuedKey == key else { return false }",
+   "new": "guard pending == nil, queuedKey == key else { return false }",
+   "expect": "killed",
+   "note": "another row's idle edge fires the queue; testQueuedSwitchFiresOnceOnIdleAndDropsWhenTheUserMovesOn"
+  },
+  {
+   "name": "2318-second-click-keeps",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if queued == target, queuedKey == key {",
+   "new": "if false {",
+   "expect": "killed",
+   "note": "second click on the row keeps the queue; testQueuedSwitchFiresOnceOnIdleAndDropsWhenTheUserMovesOn"
+  },
+  {
+   "name": "2318-busy-answer-no-queue",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let t = last, let key = pendingKey { (live, queued, queuedKey) = (t, t, key) }",
+   "new": "_ = pendingKey",
+   "expect": "killed",
+   "note": "dch busy answer queues nothing; testDchBusyOrDialogOpenAnswerQueuesTheSwitch"
+  },
+  {
+   "name": "2318-dialog-open-refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "reason == \"busy\" || reason == \"dialog_open\": return .busy",
+   "new": "reason == \"busy\": return .busy",
+   "expect": "killed",
+   "note": "dialog_open read as a refusal; testDchBusyOrDialogOpenAnswerQueuesTheSwitch"
+  },
+  {
+   "name": "2318-begin-keeps-queue",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(live, queued, queuedKey) = (nil, nil, nil)   // #2318: a switch now",
+   "new": "(live, queued, queuedKey) = (live, queued, queuedKey)   // #2318: a switch now",
+   "expect": "killed",
+   "note": "an idle click keeps the queued switch; testQueuedSwitchFiresOnceOnIdleAndDropsWhenTheUserMovesOn (main dropped)"
+  },
+  {
    "name": "2318-tail-cut-by-count",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "return (Array(buf.prefix(got)), start > 0)",
