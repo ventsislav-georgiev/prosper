@@ -1,0 +1,279 @@
+{
+ "entry": 2300,
+ "filter": "DchListParseTests|XrayPRBadgeTests|XrayPRStatusAgeTests",
+ "mutants": [
+  {
+   "name": "ci-key-renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"ci\"] = v.rawValue",
+   "new": "o[\"status\"] = v.rawValue",
+   "expect": "killed"
+  },
+  {
+   "name": "ci-omitted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if let v = pr.ci { o[\"ci\"] = v.rawValue }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "ci-unknown-sent",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let v = pr.ci { o[\"ci\"] = v.rawValue }",
+   "new": "o[\"ci\"] = pr.ci?.rawValue ?? \"unknown\"",
+   "expect": "killed"
+  },
+  {
+   "name": "ci-value-description",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"ci\"] = v.rawValue",
+   "new": "o[\"ci\"] = \"\\(v)\".uppercased()",
+   "expect": "killed"
+  },
+  {
+   "name": "review-key-renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"review\"] = v.rawValue",
+   "new": "o[\"reviewDecision\"] = v.rawValue",
+   "expect": "killed"
+  },
+  {
+   "name": "review-omitted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if let v = pr.review { o[\"review\"] = v.rawValue }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "review-unknown-sent",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let v = pr.review { o[\"review\"] = v.rawValue }",
+   "new": "o[\"review\"] = pr.review?.rawValue ?? \"none\"",
+   "expect": "killed"
+  },
+  {
+   "name": "review-value-swapped-to-ci",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"review\"] = v.rawValue",
+   "new": "o[\"review\"] = \"\\(v)\"",
+   "expect": "killed"
+  },
+  {
+   "name": "threads-key-renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let n = pr.threads { o[\"threads\"] = n }",
+   "new": "if let n = pr.threads { o[\"unresolved\"] = n }",
+   "expect": "killed"
+  },
+  {
+   "name": "threads-omitted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if let n = pr.threads { o[\"threads\"] = n }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "threads-unknown-as-zero",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let n = pr.threads { o[\"threads\"] = n }",
+   "new": "o[\"threads\"] = pr.threads ?? 0",
+   "expect": "killed"
+  },
+  {
+   "name": "threads-total-swapped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let n = pr.threads { o[\"threads\"] = n }",
+   "new": "if let n = pr.threads { o[\"threads\"] = pr.threadsTotal ?? n }",
+   "expect": "killed"
+  },
+  {
+   "name": "draft-key-renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.draft { o[\"draft\"] = true }",
+   "new": "if pr.draft { o[\"isDraft\"] = true }",
+   "expect": "killed"
+  },
+  {
+   "name": "draft-false-sent",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.draft { o[\"draft\"] = true }",
+   "new": "o[\"draft\"] = pr.draft",
+   "expect": "killed"
+  },
+  {
+   "name": "draft-omitted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if pr.draft { o[\"draft\"] = true }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "draft-as-int",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.draft { o[\"draft\"] = true }",
+   "new": "if pr.draft { o[\"draft\"] = 1 }",
+   "expect": "killed"
+  },
+  {
+   "name": "draft-inverted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.draft { o[\"draft\"] = true }",
+   "new": "if !pr.draft { o[\"draft\"] = true }",
+   "expect": "killed"
+  },
+  {
+   "name": "conflict-key-renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.conflict { o[\"mergeable\"] = \"conflict\" }",
+   "new": "if pr.conflict { o[\"conflict\"] = true }",
+   "expect": "killed"
+  },
+  {
+   "name": "conflict-value-changed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"mergeable\"] = \"conflict\"",
+   "new": "o[\"mergeable\"] = \"dirty\"",
+   "expect": "killed"
+  },
+  {
+   "name": "conflict-ok-sent",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.conflict { o[\"mergeable\"] = \"conflict\" }",
+   "new": "o[\"mergeable\"] = pr.conflict ? \"conflict\" : \"ok\"",
+   "expect": "killed"
+  },
+  {
+   "name": "conflict-omitted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if pr.conflict { o[\"mergeable\"] = \"conflict\" }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "conflict-inverted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.conflict { o[\"mergeable\"]",
+   "new": "if !pr.conflict { o[\"mergeable\"]",
+   "expect": "killed"
+  },
+  {
+   "name": "autoMerge-key-renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.autoMerge { o[\"autoMerge\"] = true }",
+   "new": "if pr.autoMerge { o[\"auto_merge\"] = true }",
+   "expect": "killed"
+  },
+  {
+   "name": "autoMerge-false-sent",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.autoMerge { o[\"autoMerge\"] = true }",
+   "new": "o[\"autoMerge\"] = pr.autoMerge",
+   "expect": "killed"
+  },
+  {
+   "name": "autoMerge-omitted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if pr.autoMerge { o[\"autoMerge\"] = true }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "autoMerge-as-int",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.autoMerge { o[\"autoMerge\"] = true }",
+   "new": "if pr.autoMerge { o[\"autoMerge\"] = 1 }",
+   "expect": "killed"
+  },
+  {
+   "name": "autoMerge-inverted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if pr.autoMerge { o[\"autoMerge\"]",
+   "new": "if !pr.autoMerge { o[\"autoMerge\"]",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-key-renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"approvers\"] = pr.approvers",
+   "new": "o[\"approvedBy\"] = pr.approvers",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-omitted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "            if !pr.approvers.isEmpty { o[\"approvers\"] = pr.approvers }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-empty-sent",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if !pr.approvers.isEmpty { o[\"approvers\"] = pr.approvers }",
+   "new": "o[\"approvers\"] = pr.approvers",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-guard-inverted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if !pr.approvers.isEmpty { o[\"approvers\"]",
+   "new": "if pr.approvers.isEmpty { o[\"approvers\"]",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-reordered-on-wire",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"approvers\"] = pr.approvers",
+   "new": "o[\"approvers\"] = Array(pr.approvers.reversed())",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-first-only-on-wire",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "o[\"approvers\"] = pr.approvers",
+   "new": "o[\"approvers\"] = Array(pr.approvers.prefix(1))",
+   "expect": "killed"
+  },
+  {
+   "name": "checked-key-renamed",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "prs[\"checked\"] = v",
+   "new": "prs[\"checked_at\"] = v",
+   "expect": "killed"
+  },
+  {
+   "name": "checked-omitted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "        if let v = meta.checked { prs[\"checked\"] = v }   // #2300: epoch seconds\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "checked-unknown-as-zero",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let v = meta.checked { prs[\"checked\"] = v }",
+   "new": "prs[\"checked\"] = meta.checked ?? 0",
+   "expect": "killed"
+  },
+  {
+   "name": "checked-in-millis",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "prs[\"checked\"] = v",
+   "new": "prs[\"checked\"] = v * 1000",
+   "expect": "killed"
+  },
+  {
+   "name": "checked-on-meta-not-prs",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let v = meta.checked { prs[\"checked\"] = v }",
+   "new": "if let v = meta.checked { m[\"checked\"] = v }",
+   "expect": "killed"
+  },
+  {
+   "name": "checked-on-each-pr",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let v = meta.checked { prs[\"checked\"] = v }",
+   "new": "if let v = meta.checked { prs[\"checked\"] = v; prs[\"open\"] = (prs[\"open\"] as? [[String: Any]])?.map { var r = $0; r[\"checked\"] = v; return r } }",
+   "expect": "killed"
+  }
+ ]
+}

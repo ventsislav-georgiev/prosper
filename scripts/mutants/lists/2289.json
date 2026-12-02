@@ -1,0 +1,251 @@
+{
+ "entry": 2289,
+ "filter": "XrayPRBadgeTests",
+ "mutants": [
+  {
+   "name": "help-names-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \"))",
+   "new": "\"\"",
+   "expect": "killed"
+  },
+  {
+   "name": "help-names-always-colon",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(by.isEmpty ? \"\" : \": \" +",
+   "new": "(false ? \"\" : \": \" +",
+   "expect": "killed"
+  },
+  {
+   "name": "help-names-only-when-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \"))",
+   "new": "(!by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \"))",
+   "expect": "killed"
+  },
+  {
+   "name": "help-separator-space",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "by.joined(separator: \", \")",
+   "new": "by.joined(separator: \" \")",
+   "expect": "killed"
+  },
+  {
+   "name": "help-colon-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "by.isEmpty ? \"\" : \": \" + by",
+   "new": "by.isEmpty ? \"\" : \" \" + by",
+   "expect": "killed"
+  },
+  {
+   "name": "help-names-reversed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "\": \" + by.joined(separator: \", \")",
+   "new": "\": \" + by.reversed().joined(separator: \", \")",
+   "expect": "killed"
+  },
+  {
+   "name": "help-names-first-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "\": \" + by.joined(separator: \", \")",
+   "new": "\": \" + by.prefix(1).joined(separator: \", \")",
+   "expect": "killed"
+  },
+  {
+   "name": "badge-of-drops-approvers",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".approvals(n, by: pr.approvers)",
+   "new": ".approvals(n)",
+   "expect": "killed"
+  },
+  {
+   "name": "words-carry-names",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .approvals(let n, _): n == 1 ? \"1 approval\" : \"\\(n) approvals\"\n        case .comments(let n): n == 1 ? \"1 comment\"",
+   "new": "case .approvals(let n, let by): (n == 1 ? \"1 approval\" : \"\\(n) approvals\") + (by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \"))\n        case .comments(let n): n == 1 ? \"1 comment\"",
+   "expect": "killed"
+  },
+  {
+   "name": "read-status-drops-approvers",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "approvers = Self.logins(e[\"approvers\"])",
+   "new": "approvers = []",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-cap-21",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "static let maxApprovers = 20",
+   "new": "static let maxApprovers = 21",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-cap-19",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "static let maxApprovers = 20",
+   "new": "static let maxApprovers = 19",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-uncapped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "return Array(ok.prefix(maxApprovers))",
+   "new": "return ok",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-cap-takes-tail",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "return Array(ok.prefix(maxApprovers))",
+   "new": "return Array(ok.suffix(maxApprovers))",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-reordered",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "return Array(ok.prefix(maxApprovers))",
+   "new": "return Array(ok.reversed().prefix(maxApprovers))",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-empty-name-ok",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "(1...39).contains",
+   "new": "(0...39).contains",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-40-chars-ok",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "(1...39).contains",
+   "new": "(1...40).contains",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-39-chars-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "(1...39).contains",
+   "new": "(1...38).contains",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-hyphen-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 == 45 ||",
+   "new": "false ||",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-slash-ok",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 == 45 ||",
+   "new": "$0 == 45 || $0 == 47 ||",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-underscore-ok",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 == 45 ||",
+   "new": "$0 == 45 || $0 == 95 ||",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-digit-low-bound",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 >= 48 &&",
+   "new": "$0 >= 47 &&",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-digit-high-bound",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 <= 57)",
+   "new": "$0 <= 58)",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-digit-zero-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 >= 48 &&",
+   "new": "$0 >= 49 &&",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-nine-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 <= 57)",
+   "new": "$0 <= 56)",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-upper-low-bound",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 >= 65 &&",
+   "new": "$0 >= 64 &&",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-upper-high-bound",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 <= 90)",
+   "new": "$0 <= 91)",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-A-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 >= 65 &&",
+   "new": "$0 >= 66 &&",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-Z-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 <= 90)",
+   "new": "$0 <= 89)",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-lower-low-bound",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 >= 97 &&",
+   "new": "$0 >= 96 &&",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-lower-high-bound",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 <= 122)",
+   "new": "$0 <= 123)",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-a-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 >= 97 &&",
+   "new": "$0 >= 98 &&",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-z-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0 <= 122)",
+   "new": "$0 <= 121)",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-invalid-not-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let ok = a.compactMap { $0 as? String }.filter {",
+   "new": "let ok = a.compactMap { $0 as? String }.filter { _ in true } + a.compactMap { $0 as? String }.filter {",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-non-array-accepted",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard let a = v as? [Any] else { return [] }",
+   "new": "guard let a = (v as? [Any]) ?? (v as? String).map({ [$0] }) else { return [] }",
+   "expect": "killed"
+  }
+ ]
+}

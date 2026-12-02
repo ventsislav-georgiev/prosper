@@ -443,6 +443,19 @@ final class DchListParseTests: XCTestCase {
         XCTAssertFalse(none.contains("checked") || none.contains("ci") || none.contains("threads\""), none)
     }
 
+    /// #2300 (mutant list 2300). `threads` goes out as the unresolved count even when `threads_total` differs (each key on
+    /// its own), and `checked` stays on the prs object: one stamp, never copied onto each open row.
+    func testMetaWireKeepsThreadsApartFromTotalAndCheckedOffTheRows() {
+        let w = wire(row("""
+        [{"name":"a","meta":{"prs":{"checked":1784995100,"open":[
+         {"url":"https://github.com/o/r/pull/1","repo":"o/r","num":1,"title":"A","threads":2,"threads_total":4},
+         {"url":"https://github.com/o/r/pull/2","repo":"o/r","num":2,"title":"B"}]}}}]
+        """))
+        XCTAssertTrue(w.contains(#""threads":2"#) && w.contains(#""threads_total":4"#), w)
+        XCTAssertEqual(w.components(separatedBy: #""checked""#).count, 2, "checked once, on prs: \(w)")
+        XCTAssertTrue(w.contains(#""prs":{"checked":1784995100"#), w)
+    }
+
     func testMetaWireTruncatesRepoAndTitle() {
         let repo = String(repeating: "r", count: 100), title = String(repeating: "t", count: 300)
         var r = DchListRow(name: "a", alias: "", activityEpoch: 0, state: "", agents: 0)

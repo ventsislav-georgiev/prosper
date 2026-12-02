@@ -227,6 +227,15 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertEqual(capped.approvers.last, "u19")
     }
 
+    /// #2289 (mutant list 2289). The login alphabet edges: each class's first and last character is kept, and the ASCII
+    /// neighbours just outside each class (: @ [ ` {) are dropped.
+    func testApproverLoginAlphabetEdges() throws {
+        let good = ["0", "9", "A", "Z", "a", "z", "-"], bad = [":", "@", "[", "`", "{", "/", "_"]
+        let q = { (xs: [String]) in xs.map { "\"\($0)\"" }.joined(separator: ",") }
+        XCTAssertEqual(try pr(#","approvers":[\#(q(good))]"#).approvers, good)
+        XCTAssertEqual(try pr(#","approvers":[\#(q(bad))]"#).approvers, [])
+    }
+
     /// #2289. The approvals tooltip names the approvers when known; the count wording, the stale suffix and the AX label
     /// are unchanged; the badge carries the names from the PR.
     func testApprovalsHelpNamesTheApprovers() {
