@@ -61,8 +61,8 @@ tag from the now-released section and put it on the new top draft.
   dropped as unreadable. (#2343)
 - Stats: the Compactions cell now tells VoiceOver what its percent means, for example "2
   compactions, 2.1% of spend". (#2344)
-- X-ray subagent click: a dch 1.254.0 "unverified" refusal of --view-agent now reads "dch needs an
-  update for this Claude Code" (#2346)
+- X-ray subagent click: a dch 1.254.0 "unverified" refusal of --view-agent now reads "dch has not been
+  checked with this Claude Code version" (#2346)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

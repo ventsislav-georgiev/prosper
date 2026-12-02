@@ -1580,7 +1580,7 @@ final class AgentWindowModel: ObservableObject {
     /// have switched).
     nonisolated static let viewAgentNoAnswer = "dch did not answer in \(Int(viewAgentTimeout)) s"
     /// #2346: dch 1.254.0 refuses `--view-agent` on a Claude Code version it was not verified on (no key sent).
-    nonisolated static let viewAgentUnverified = "dch needs an update for this Claude Code"
+    nonisolated static let viewAgentUnverified = "dch has not been checked with this Claude Code version"
     /// #2053: switches the main view of the live local Claude session `key` to its subagent `id`, or back to main (nil),
     /// the run off main. A name or id dch would read as a flag, an empty one, or a subagent id that reads as `main`
     /// never runs.
