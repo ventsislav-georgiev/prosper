@@ -175,7 +175,7 @@ final class XrayTasksParseTests: XCTestCase {
 
     /// #2296 (operator: "show it in full, otherwise the person does not know what he is answering"): a 300-character
     /// title is kept whole for the answer box; red at 120.
-    func testLongTitleIsKeptWhole() throws {
+    @MainActor func testLongTitleIsKeptWhole() throws {
         let long = String(repeating: "word ", count: 60).trimmingCharacters(in: .whitespaces)
         let t = try XCTUnwrap(parse([header, row("1", "pending", title: long), done]).tasks.first)
         XCTAssertEqual(t.title, long)
