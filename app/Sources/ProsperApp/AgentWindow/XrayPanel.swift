@@ -2259,6 +2259,40 @@ enum XrayPRBadge: Equatable, Sendable {
         }
     }
 
+    /// #2288: the badge's column on the PRs tab, one per kind in `of`'s order (so the AX label reads left to right):
+    /// threads keeps its own column between approvals and comments; conflict, draft and auto-merge share the last.
+    enum Slot: Int, CaseIterable, Sendable {
+        case ci, review, approvals, threads, comments, state
+
+        /// What the column is sized to (hidden, in the row's font): every symbol it can hold; counted kinds add "000".
+        var samples: [XrayPRBadge] {
+            switch self {
+            case .ci: [.ci(.pass), .ci(.fail), .ci(.pending)]
+            case .review: [.review(.approved), .review(.changesRequested), .review(.required)]
+            case .approvals: [.approvals(0)]
+            case .threads: [.threads(0)]
+            case .comments: [.comments(0)]
+            case .state: [.conflict, .draft, .autoMerge]
+            }
+        }
+    }
+
+    var slot: Slot {
+        switch self {
+        case .ci: .ci
+        case .review: .review
+        case .approvals: .approvals
+        case .threads: .threads
+        case .comments: .comments
+        case .conflict, .draft, .autoMerge: .state
+        }
+    }
+
+    /// #2288: `badges` by column, one entry per Slot in order; an absent kind is an empty column.
+    static func columns(_ badges: [XrayPRBadge]) -> [[XrayPRBadge]] {
+        Slot.allCases.map { s in badges.filter { $0.slot == s } }
+    }
+
     var tone: Tone {
         switch self {
         case .ci(.pass), .review(.approved): .good
@@ -2284,18 +2318,62 @@ struct XrayPRBadges: View {
         return "\(b.help) (status from \(stale))"
     }
 
+    /// #2288: one fixed-width column per XrayPRBadge.Slot, so each kind sits at the same x in every row (the block is
+    /// right-aligned in the row); an absent kind leaves its column empty. Each column's width is a hidden template in the
+    /// row's own font (its widest symbol, "000" in tabular digits for a count; the state column two symbols), so it
+    /// follows the UI scale with no measuring. shortcut: a 4-digit count or all three states widen that row only.
     var body: some View {
         HStack(spacing: sz(4)) {
-            ForEach(Array(badges.enumerated()), id: \.offset) { _, b in
-                HStack(spacing: sz(2)) {
-                    Image(systemName: b.symbol)
-                    if let n = b.count { Text(verbatim: "\(n)").monospacedDigit() }
+            ForEach(Array(XrayPRBadge.columns(badges).enumerated()), id: \.offset) { i, col in
+                let slot = XrayPRBadge.Slot.allCases[i]
+                ZStack(alignment: .leading) {
+                    template(slot).hidden().accessibilityHidden(true)
+                    HStack(spacing: sz(4)) {
+                        ForEach(Array(col.enumerated()), id: \.offset) { _, b in badge(b) }
+                    }
                 }
-                .foregroundStyle(XrayInk.statusInk(Self.tone(b, dim: stale != nil)))
-                .fixedSize()
-                .help(Self.help(b, stale: stale))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(b.words)
+            }
+        }
+    }
+
+    func badge(_ b: XrayPRBadge) -> some View {
+        HStack(spacing: sz(2)) {
+            symbol(b)
+            if let n = b.count { count(Text(verbatim: "\(n)")) }
+        }
+        .foregroundStyle(XrayInk.statusInk(Self.tone(b, dim: stale != nil)))
+        .fixedSize()
+        .help(Self.help(b, stale: stale))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(b.words)
+    }
+
+    /// The symbol centred in the width of its column's widest one.
+    func symbol(_ b: XrayPRBadge) -> some View {
+        ZStack {
+            ForEach(b.slot.samples.map(\.symbol), id: \.self) { Image(systemName: $0).hidden() }
+            Image(systemName: b.symbol)
+        }
+    }
+
+    /// A count right-aligned in the width of "000".
+    func count(_ t: Text) -> some View {
+        ZStack(alignment: .trailing) {
+            Text(verbatim: "000").hidden()
+            t
+        }
+        .monospacedDigit()
+    }
+
+    /// An empty column's width: what a badge of the kind takes (the state column: two symbols).
+    @ViewBuilder func template(_ s: XrayPRBadge.Slot) -> some View {
+        let b = s.samples[0]
+        if s == .state {
+            HStack(spacing: sz(4)) { symbol(b); symbol(b) }
+        } else {
+            HStack(spacing: sz(2)) {
+                symbol(b)
+                if b.count != nil { count(Text(verbatim: "")) }
             }
         }
     }

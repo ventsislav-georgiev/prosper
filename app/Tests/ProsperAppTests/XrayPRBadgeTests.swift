@@ -309,6 +309,59 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertEqual(XrayPRBadges.help(.ci(.pass), stale: nil), "CI checks passed", "fresh")
     }
 
+    /// #2288 (operator: "a bit of alignment" on the PRs tab). Two rows with different badge sets put each kind in the
+    /// same column, an absent kind an empty one; threads keeps its own column between approvals and comments, and
+    /// conflict, draft and auto-merge share the last, so the columns read in `of`'s (the AX label's) order.
+    func testBadgesFillFixedColumns() {
+        typealias S = XrayPRBadge.Slot
+        XCTAssertEqual(S.allCases, [.ci, .review, .approvals, .threads, .comments, .state])
+        let a = XrayPRBadge.columns([.ci(.pass), .review(.approved), .approvals(1), .comments(15)])
+        let b = XrayPRBadge.columns([.ci(.pending), .review(.required), .approvals(1), .comments(2), .autoMerge])
+        XCTAssertEqual(a, [[.ci(.pass)], [.review(.approved)], [.approvals(1)], [], [.comments(15)], []])
+        XCTAssertEqual(b, [[.ci(.pending)], [.review(.required)], [.approvals(1)], [], [.comments(2)], [.autoMerge]])
+        XCTAssertEqual(XrayPRBadge.columns([.comments(98)]), [[], [], [], [], [.comments(98)], []], "alone: still its column")
+        XCTAssertEqual(XrayPRBadge.columns([]), [[], [], [], [], [], []])
+        let all: [XrayPRBadge] = [.ci(.fail), .review(.approved), .approvals(2), .threads(2, of: 4), .comments(5), .conflict, .draft, .autoMerge]
+        XCTAssertEqual(XrayPRBadge.columns(all), [[.ci(.fail)], [.review(.approved)], [.approvals(2)], [.threads(2, of: 4)],
+                                                  [.comments(5)], [.conflict, .draft, .autoMerge]])
+        XCTAssertEqual(XrayPRBadge.columns(all).flatMap { $0 }, all, "the columns keep of's order")
+        for s in S.allCases { XCTAssertTrue(s.samples.allSatisfy { $0.slot == s }, "\(s)") }
+    }
+
+    /// #2288: drawn, two rows' badges of a kind start at the same x whatever else the rows show (1- vs 2-digit counts,
+    /// a missing review, an extra auto-merge). Hosted in a never-shown window; read through each badge's tooltip.
+    func testDrawnColumnsLineUp() throws {
+        _ = ThemeStore.shared
+        func xs(_ badges: [XrayPRBadge]) throws -> [String: CGFloat] {
+            let line = XrayBottomLine(id: "0 r#1", title: "r#1", badges: badges)
+            let (win, host) = AXTreeSupport.hosted(XrayBottomList(symbol: "arrow.triangle.pull", lines: [line], empty: "", unknown: ""),
+                                                   CGSize(width: 480, height: 120))
+            defer { win.contentView = nil; win.close() }
+            XCTAssertFalse(win.isVisible, "never shown")
+            host.layoutSubtreeIfNeeded()
+            return try firstX(host, y: sz(XrayText.pad) + sz(XrayText.rowHeight) / 2)
+        }
+        let a = try xs([.ci(.pass), .review(.approved), .approvals(1), .comments(15)])
+        let b = try xs([.ci(.pending), .approvals(1), .comments(2), .autoMerge])
+        XCTAssertEqual(a["1 approval"], b["1 approval"], "\(a) \(b)")
+        XCTAssertNotNil(a["1 approval"])
+        XCTAssertEqual(a["CI checks passed"], b["CI checks are running"], "\(a) \(b)")
+        XCTAssertEqual(a["15 conversation and inline comments"], b["2 conversation and inline comments"], "\(a) \(b)")
+    }
+
+    /// Each tooltip's first x along the row at `y` (2-point steps).
+    func firstX(_ host: NSView, y: CGFloat) throws -> [String: CGFloat] {
+        let sel = Selector(("dynamicToolTipStringAtPoint:trackingRect:"))
+        let m = try XCTUnwrap(host.perform(Selector(("_dynamicToolTipManager")))?.takeUnretainedValue() as? NSObject, "tooltip manager")
+        let f = unsafeBitCast(try XCTUnwrap(class_getMethodImplementation(object_getClass(m), sel)), to: TipAt.self)
+        var out: [String: CGFloat] = [:]
+        for x in stride(from: CGFloat(1), to: host.bounds.width, by: 1) {
+            var r = CGRect.zero
+            if let s = f(m, sel, CGPoint(x: x, y: y), &r) as String?, out[s] == nil { out[s] = x }
+        }
+        return out
+    }
+
     /// SwiftUI's hover tooltip at `p` (the hosting view's points) through its tooltip manager, the one AppKit asks on a
     /// hover: `_dynamicToolTipManager`'s dynamicToolTipStringAtPoint:trackingRect: (SPI; no event, no window shown).
     /// shortcut: private SPI, a probe only; if a later SDK renames it the row fails at the unwrap, then find its successor.

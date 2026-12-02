@@ -28,6 +28,9 @@ tag from the now-released section and put it on the new top draft.
   them; no text, titles or file names), kept 14 days and at most 20 MB. (#2079)
 - Agent Sessions: a benched pool account shows the day it comes back, not only the time ("benched
   until Wed 16:00"). (#2287)
+- Agent Sessions: the PRs tab lines up its status badges in columns: CI, review, approvals, threads,
+  comments, then conflict/draft/auto-merge each sit at the same place in every row, an absent badge
+  leaves its gap and counts are right-aligned in even-width digits (#2288)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own
