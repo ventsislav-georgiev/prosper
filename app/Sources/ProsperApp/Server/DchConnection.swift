@@ -2454,6 +2454,8 @@ struct DchSessionMeta: Equatable, Sendable {
         /// review comments, and every review thread resolved or not; each 0...maxThreads, nil when absent or not a
         /// non-negative whole number.
         var approvals: Int? = nil
+        /// #2289: the approvers' GitHub logins (outside text, re-checked here), at most maxApprovers; empty when absent or malformed.
+        var approvers: [String] = []
         var comments: Int? = nil
         var threadsTotal: Int? = nil
         var draft = false
@@ -2462,6 +2464,7 @@ struct DchSessionMeta: Equatable, Sendable {
         var autoMerge = false
 
         static let maxThreads = 9999
+        static let maxApprovers = 20
 
         /// #2051: the status keys of one `prs.open` item, each on its own: a wrong type or an unknown string drops that key only.
         mutating func readStatus(_ e: [String: Any]) {
@@ -2469,6 +2472,7 @@ struct DchSessionMeta: Equatable, Sendable {
             review = (e["review"] as? String).flatMap(Review.init(rawValue:))
             threads = DchSessionMeta.count(e["threads"]).map { min($0, Self.maxThreads) }
             approvals = Self.tally(e["approvals"])   // #2266
+            approvers = Self.logins(e["approvers"])
             comments = Self.tally(e["comments"])
             threadsTotal = Self.tally(e["threads_total"])
             draft = Self.isTrue(e["draft"])
@@ -2481,6 +2485,16 @@ struct DchSessionMeta: Equatable, Sendable {
         static func tally(_ v: Any?) -> Int? {
             guard let n = DchSessionMeta.count(v), (v as? Int).map({ $0 >= 0 }) == true else { return nil }
             return min(n, maxThreads)
+        }
+
+        /// #2289: the valid GitHub logins of a JSON array (1-39 of letters, digits, hyphens), invalid entries dropped,
+        /// capped at maxApprovers; [] for anything that is not an array.
+        static func logins(_ v: Any?) -> [String] {
+            guard let a = v as? [Any] else { return [] }
+            let ok = a.compactMap { $0 as? String }.filter {
+                (1...39).contains($0.utf8.count) && $0.utf8.allSatisfy { $0 == 45 || ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) }
+            }
+            return Array(ok.prefix(maxApprovers))
         }
 
         /// A JSON `true` only: JSONSerialization hands 1 and true over as the same NSNumber type, so the CFBoolean check.

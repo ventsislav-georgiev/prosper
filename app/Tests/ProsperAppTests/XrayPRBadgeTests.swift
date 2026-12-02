@@ -206,6 +206,41 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertEqual(try pr(#","comments":10000000000"#).comments, DchSessionMeta.PR.maxThreads)
     }
 
+    /// #2289. Approvers decode: valid logins kept in order, junk entries dropped one by one, capped at 20, absent or
+    /// malformed key = no names, and the rest of the PR still decodes.
+    func testParsesTheApprovers() throws {
+        XCTAssertEqual(try pr(#","approvals":2,"approvers":["alice","Bob-2"]"#).approvers, ["alice", "Bob-2"])
+        let none = try pr(#","approvals":2"#)
+        XCTAssertEqual(none.approvers, [])
+        XCTAssertEqual(none.approvals, 2)
+        for junk in ["null", "5", #""alice""#, "{}", "true"] {
+            let j = try pr(#","approvals":2,"approvers":\#(junk),"ci":"pass""#)
+            XCTAssertTrue(j.approvers.isEmpty && j.approvals == 2 && j.ci == .pass, junk)
+        }
+        let mixed = try pr(#","approvers":["ok",1,null,"","a b","a_b","a/b","x\ny","é","-lead",["n"],"\#(String(repeating: "a", count: 40))","\#(String(repeating: "a", count: 39))"]"#)
+        XCTAssertEqual(mixed.approvers, ["ok", "-lead", String(repeating: "a", count: 39)])
+        let many = (0..<25).map { "\"u\($0)\"" }.joined(separator: ",")
+        let capped = try pr(#","approvers":[\#(many)]"#)
+        XCTAssertEqual(capped.approvers.count, 20)
+        XCTAssertEqual(capped.approvers.last, "u19")
+    }
+
+    /// #2289. The approvals tooltip names the approvers when known; the count wording, the stale suffix and the AX label
+    /// are unchanged; the badge carries the names from the PR.
+    func testApprovalsHelpNamesTheApprovers() {
+        typealias PR = DchSessionMeta.PR
+        XCTAssertEqual(XrayPRBadge.approvals(2, by: ["alice", "bob"]).help, "2 approvals: alice, bob")
+        XCTAssertEqual(XrayPRBadge.approvals(1, by: ["alice"]).help, "1 approval: alice")
+        XCTAssertEqual(XrayPRBadge.approvals(2, by: []).help, "2 approvals")
+        XCTAssertEqual(XrayPRBadge.approvals(2, by: ["alice", "bob"]).words, "2 approvals")
+        XCTAssertEqual(XrayPRBadges.help(.approvals(2, by: ["alice", "bob"]), stale: "12 minutes ago"),
+                       "2 approvals: alice, bob (status from 12 minutes ago)")
+        var p = PR(url: "", repo: "acme/repo", num: 1, title: "")
+        p.approvals = 2; p.approvers = ["alice", "bob"]
+        XCTAssertEqual(XrayPRBadge.of(p), [.approvals(2, by: ["alice", "bob"])])
+        XCTAssertEqual(XrayPRBadge.of(p).first?.slot, .approvals)
+    }
+
     /// #2266. Red at base. Approvals and comments: neutral, only above 0, in the fixed order between review and the
     /// conflict; threads' help says "of N" when the total is known; a stale row's approvals and comments help says the age.
     /// An older kit's row (no new keys) keeps exactly its old badges. Mutants 2266-approvals-at-zero and

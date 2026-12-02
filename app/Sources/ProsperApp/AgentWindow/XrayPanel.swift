@@ -2166,7 +2166,9 @@ enum XrayPRBadge: Equatable, Sendable {
     /// Unresolved threads; #2266 `of`: every review thread, when the kit sent it (its help says "2 of 4").
     case threads(Int, of: Int? = nil)
     /// #2266: approving reviewers; conversation and inline comments. Shown only above 0, neutral.
-    case approvals(Int), comments(Int)
+    /// #2289 `by`: the approvers' GitHub logins when the kit sent them (the tooltip lists them; the AX label stays the count).
+    case approvals(Int, by: [String] = [])
+    case comments(Int)
     case conflict, draft, autoMerge
 
     /// good: green, bad: red, neutral: the row's secondary ink (XrayInk.statusInk).
@@ -2177,7 +2179,7 @@ enum XrayPRBadge: Equatable, Sendable {
         var b: [XrayPRBadge] = []
         if let c = pr.ci { b.append(.ci(c)) }
         if let r = pr.review { b.append(.review(r)) }
-        if let n = pr.approvals, n > 0 { b.append(.approvals(n)) }   // #2266
+        if let n = pr.approvals, n > 0 { b.append(.approvals(n, by: pr.approvers)) }   // #2266
         if let n = pr.threads, n > 0 { b.append(.threads(n, of: pr.threadsTotal.flatMap { $0 >= n ? $0 : nil })) }
         if let n = pr.comments, n > 0 { b.append(.comments(n)) }   // #2266
         if pr.conflict { b.append(.conflict) }
@@ -2196,7 +2198,7 @@ enum XrayPRBadge: Equatable, Sendable {
         case .review(.changesRequested): "changes requested"
         case .review(.required): "review required"
         case .threads(let n, _): n == 1 ? "1 unresolved thread" : "\(n) unresolved threads"
-        case .approvals(let n): n == 1 ? "1 approval" : "\(n) approvals"
+        case .approvals(let n, _): n == 1 ? "1 approval" : "\(n) approvals"
         case .comments(let n): n == 1 ? "1 comment" : "\(n) comments"
         case .conflict: "merge conflict"
         case .draft: "draft"
@@ -2215,7 +2217,7 @@ enum XrayPRBadge: Equatable, Sendable {
         case .review(.required): "Review required"
         case .threads(let n, nil): n == 1 ? "1 unresolved review thread" : "\(n) unresolved review threads"
         case .threads(let n, let t?): "\(n) of \(t) review \(t == 1 ? "thread" : "threads") unresolved"
-        case .approvals(let n): n == 1 ? "1 approval" : "\(n) approvals"
+        case .approvals(let n, let by): (n == 1 ? "1 approval" : "\(n) approvals") + (by.isEmpty ? "" : ": " + by.joined(separator: ", "))   // #2289
         case .comments(let n): n == 1 ? "1 conversation or inline comment" : "\(n) conversation and inline comments"
         case .conflict: "Merge conflict with the base branch"
         case .draft: "Draft pull request"
@@ -2254,7 +2256,7 @@ enum XrayPRBadge: Equatable, Sendable {
     /// The count drawn beside the symbol (threads, #2266 approvals and comments); nil: the symbol alone.
     var count: Int? {
         switch self {
-        case .threads(let n, _), .approvals(let n), .comments(let n): n
+        case .threads(let n, _), .approvals(let n, _), .comments(let n): n
         default: nil
         }
     }

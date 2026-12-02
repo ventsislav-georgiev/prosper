@@ -36,6 +36,8 @@ tag from the now-released section and put it on the new top draft.
 - Diagnostics: `ProsperApp ctl perf.report` reads the recorded slow moments and named operations
   (counts, p50/p95/max) for a date range, and one day of slow moments can no longer push older days
   out of the recording. (#2286)
+- Agent Sessions: hovering a pull request's approvals count on the PRs tab now lists the approving
+  reviewers' GitHub usernames. (#2289)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own
