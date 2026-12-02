@@ -144,7 +144,7 @@ final class PerfStore: @unchecked Sendable {
             guard r.t.isFinite, r.ms.isFinite, (r.frames ?? []).allSatisfy(PerfDiagnostics.isFrame),
                   (r.frames?.count ?? 0) <= PerfDiagnostics.maxFrames else { return false }
             switch r.type {
-            case "stall": return true
+            case "stall": return PerfRecorder.eventKinds.contains(r.event ?? "")
             case "op": return r.op.map(PerfDiagnostics.isOpName) ?? false
             case "hang": return r.ms >= 0
             case "diag": return PerfDiagnostics.diagKinds.contains(r.kind ?? "")
@@ -283,6 +283,9 @@ final class PerfRecorder {
     nonisolated static func recordOp(_ name: String, ns: UInt64) {
         sink?.append(PerfRecord(t: Date().timeIntervalSince1970, type: "op", ms: PerfRecord.ms(ns), op: name))
     }
+
+    /// The only `event` values a stall record may carry: `kind(_:)` returns the first four, `tick` writes "none".
+    nonisolated static let eventKinds: Set<String> = ["key", "click", "scroll", "other", "none"]
 
     nonisolated static func kind(_ t: NSEvent.EventType) -> String {
         switch t {

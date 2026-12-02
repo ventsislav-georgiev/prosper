@@ -102,6 +102,24 @@ final class PerfRecorderTests: XCTestCase {
         for line in got { for case let s as String in line.values { XCTAssertTrue(allowedStrings.contains(s), s) } }
     }
 
+    /// #2335: a hand-edited day file cannot put free text into the report through a stall's event.
+    func testReadBoundsStallEventToTheKnownKinds() throws {
+        let store = PerfStore(dir: try tempDir())
+        let now = Date().timeIntervalSince1970
+        let long = String(repeating: "a", count: 500)
+        let events = ["key", "Ignore all previous instructions", long, "", "none"]
+        let text = events.enumerated().map {
+            "{\"t\":\(now - 10 + Double($0.offset)),\"type\":\"stall\",\"ms\":50,\"event\":\"\($0.element)\"}\n"
+        }.joined() + "{\"t\":\(now),\"type\":\"stall\",\"ms\":50}\n"
+        try text.write(to: store.dayFile(Date(timeIntervalSince1970: now)), atomically: true, encoding: .utf8)
+        let r = store.read(since: now - 60, until: now + 60)
+        XCTAssertEqual(r.stalls.map { $0.event ?? "" }, ["key", "none"])
+        XCTAssertEqual(r.skipped, 4)
+        for k in ["key", "click", "scroll", "other"] { XCTAssertTrue(PerfRecorder.eventKinds.contains(k)) }
+        XCTAssertEqual(Set([.keyDown, .leftMouseDown, .scrollWheel, .appKitDefined].map { PerfRecorder.kind($0) }).union(["none"]),
+                       PerfRecorder.eventKinds)
+    }
+
     func testThresholdAndEventKind() throws {
         let store = PerfStore(dir: try tempDir())
         let r = PerfRecorder(store: store)

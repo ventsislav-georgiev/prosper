@@ -34,6 +34,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray PRs tab: the badge columns (CI, review, approvals, threads, comments, state) now line up at
   the same x in every row at any drawer width and UI scale; an empty column used to shrink with the
   title, so the columns left of it drifted between rows. (#2336)
+- perf.report: a stall line whose event is not one of the recorded kinds (key, click, scroll, other,
+  none) is skipped on read, so a hand-edited day file cannot put free text into the report. (#2335)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
