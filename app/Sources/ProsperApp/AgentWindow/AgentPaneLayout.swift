@@ -755,7 +755,7 @@ extension PaneNode {
 }
 
 /// Where a drop lands in a pane: the centre (replace) or an edge band (split on that side).
-enum PaneDropZone: Equatable {
+enum PaneDropZone: Hashable {
     case centre
     case edge(PaneLayout.Direction)
 }
