@@ -1179,3 +1179,90 @@ extension TextViewerWindowTests {
         XCTAssertFalse(w.isVisible, "built, never shown")
     }
 }
+
+extension TextViewerWindowTests {
+    /// #2329: a double-click on the transparent title bar or on the header's empty parts is the window's title-bar
+    /// double-click (the system setting, through AgentWindowDragView.titleDoubleClick; Minimize and Do Nothing are pinned
+    /// on that path by testHeaderDragViewDragsAndDoubleClickFollowsTheSetting), taken in sendEvent before any view. A single
+    /// click, the title bar's buttons and the text are not. Red at base: TextViewerNSWindow had no sendEvent and the
+    /// double-click was left to the header's drag view and the title bar. Built, never shown; the event is handed to
+    /// sendEvent (the taken branch only), never posted.
+    func testTitleBarAndHeaderDoubleClickRunTheTitleBarSetting() throws {
+        let url = URL(fileURLWithPath: "/Users/example/a.txt")
+        let model = TextViewerModel(url: url, resolved: url, actions: fakeActions(), imageLoader: { _, _, _ in nil },
+                                    read: { _ in .failure(.missing) })
+        let win = TextViewerWindows.makeWindow(model, autosave: nil)
+        defer { win.close() }
+        var ran: [NSWindow] = []
+        win.onTitleDoubleClick = { ran.append($0) }
+        let content = try XCTUnwrap(win.contentView)
+        @MainActor func drags(_ v: NSView) -> Bool { v is AgentWindowDragView || v.subviews.contains(where: drags) }
+        for _ in 0..<50 where !drags(content) {
+            content.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(drags(content), "control: the header's drag view is mounted")
+        func down(_ p: NSPoint, clicks: Int) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: p, modifierFlags: [], timestamp: 0,
+                                             windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+        let r = win.contentLayoutRect
+        let title = NSPoint(x: r.midX, y: (r.maxY + win.frame.height) / 2)
+        XCTAssertGreaterThan(win.frame.height, r.maxY + 10, "control: a title bar above the content")
+        XCTAssertTrue(win.isTitleDoubleClick(try down(title, clicks: 2)), "the title bar")
+        XCTAssertFalse(win.isTitleDoubleClick(try down(title, clicks: 1)), "a single click is AppKit's (a move)")
+        // The header (the content's top 40 pt): some point there is the drag view's; that one is the window's double-click.
+        let frame = try XCTUnwrap(content.superview)
+        var seen: Set<String> = []
+        let empty = stride(from: r.maxY - 2, to: r.maxY - 40, by: -4).lazy.flatMap { y in
+            stride(from: r.minX + 2, to: r.maxX, by: 4).lazy.map { NSPoint(x: $0, y: y) }
+        }.first { p in
+            let hit = content.hitTest(frame.convert(p, from: nil))
+            seen.insert(hit.map { String(describing: type(of: $0)) } ?? "nil")
+            return hit is AgentWindowDragView
+        }
+        let header = try XCTUnwrap(empty, "an empty part of the header; hits: \(seen.sorted()), content \(content.frame), layout \(r)")
+        XCTAssertTrue(win.isTitleDoubleClick(try down(header, clicks: 2)), "the header's empty part")
+        XCTAssertFalse(win.isTitleDoubleClick(try down(NSPoint(x: r.midX, y: r.midY), clicks: 2)), "the text area keeps its own")
+        if let close = win.standardWindowButton(.closeButton) {
+            let b = close.convert(close.bounds, to: nil)
+            XCTAssertFalse(win.isTitleDoubleClick(try down(NSPoint(x: b.midX, y: b.midY), clicks: 2)), "the close button")
+        }
+        win.sendEvent(try down(title, clicks: 2))
+        win.sendEvent(try down(header, clicks: 2))
+        XCTAssertEqual(ran.count, 2)
+        XCTAssertTrue(ran.allSatisfy { $0 === win }, "on this window")
+        XCTAssertFalse(win.isVisible, "built, never shown")
+    }
+
+    /// #2329: the file name is not a hit of its own: a press on it reaches the drag view behind (a move, and the
+    /// window's double-click). Red at base: the name's Text had no .allowsHitTesting(false) and took the press.
+    func testHeaderNameFallsThroughToTheDragView() throws {
+        let size = CGSize(width: 300, height: 40)
+        let (win, host) = AXTreeSupport.hosted(ZStack { AgentWindowDragArea(); TextViewerHeader.name("Notes.md") }, size)
+        defer { win.close() }
+        @MainActor func drags(_ v: NSView) -> Bool { v is AgentWindowDragView || v.subviews.contains(where: drags) }
+        for _ in 0..<50 where !drags(host) {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(host.hitTest(CGPoint(x: 150, y: 20)) is AgentWindowDragView, "the name's middle")
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    /// #2329: the window may go full screen (the green button, View > Enter Full Screen); the menu item acts only on a
+    /// shown window (this one is never shown, so picking it here does nothing). Red at base: no .fullScreenPrimary.
+    func testWindowAllowsFullScreen() {
+        let url = URL(fileURLWithPath: "/Users/example/a.md")
+        let model = TextViewerModel(url: url, resolved: url, actions: fakeActions(), imageLoader: { _, _, _ in nil },
+                                    read: { _ in .failure(.missing) })
+        let win = TextViewerWindows.makeWindow(model, autosave: nil)
+        defer { win.close() }
+        XCTAssertTrue(win.collectionBehavior.contains(.fullScreenPrimary))
+        XCTAssertTrue(win.styleMask.contains(.resizable))
+        XCTAssertFalse(win.enabled(.fullScreen), "not while hidden")
+        win.perform(.fullScreen)
+        XCTAssertFalse(win.styleMask.contains(.fullScreen))
+        XCTAssertFalse(win.isVisible, "built, never shown")
+    }
+}

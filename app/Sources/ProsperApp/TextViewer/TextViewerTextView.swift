@@ -18,8 +18,20 @@ enum TextViewerFind {
 }
 
 final class TextViewerTextView: NSTextView {
-    /// D9: the text column is at most this wide (points at UI scale 1), centred.
+    /// D9: the text column is at most this wide (points at UI scale 1), centred; #2329: unless `fullWidth`.
     nonisolated static let columnWidth: CGFloat = 760
+
+    /// #2329 (Full Width): no column, the text wraps at the view's width (a 20-pt side inset). A change lays the shown
+    /// text out again at the new width; nothing is rendered again.
+    var fullWidth = false {
+        didSet { if fullWidth != oldValue { setFrameSize(frame.size) } }
+    }
+
+    /// The side inset at `width`: centres the column, or the 20-pt edge alone in Full Width (points at `scale`).
+    nonisolated static func sideInset(width: CGFloat, scale: CGFloat, fullWidth: Bool) -> CGFloat {
+        let edge = 20 * scale
+        return fullWidth ? edge : max(edge, (width - columnWidth * scale) / 2)
+    }
 
     /// A non-editable, selectable TextKit 1 view in a vertical scroll view, nothing on screen.
     static func makeScrollable() -> (NSScrollView, TextViewerTextView) {
@@ -59,6 +71,11 @@ final class TextViewerTextView: NSTextView {
     /// The text last shown: the model hands over a new object only when the text or the theme
     /// changed, so the same one again keeps the selection and the scroll.
     private var shown: NSAttributedString?
+    /// #2329: the shown text's pictures (at most MarkdownRenderer.maxImages), found once per text, so a width change
+    /// touches only them.
+    private var pictures: [(attachment: NSTextAttachment, range: NSRange)] = []
+    /// The line width the pictures were last fitted to.
+    private var fittedWidth: CGFloat = -1
     /// D6: a clicked link, for the model to decide; AppKit's own handling never runs.
     var onLink: ((URL) -> Void)?
     /// #1544: the built-in editor's text changed (typing, paste, undo); nil in Read.
@@ -102,6 +119,9 @@ final class TextViewerTextView: NSTextView {
         let whole = text.length <= Self.wholeLayoutLength
         if let lm = layoutManager, lm.allowsNonContiguousLayout == whole { lm.allowsNonContiguousLayout = !whole }
         textStorage?.setAttributedString(text)
+        pictures = Self.pictures(in: text)
+        fittedWidth = -1
+        fitPictures()
         typingAttributes = text.length > 0 ? text.attributes(at: 0, effectiveRange: nil) : [:]
         guard let clip, let lm = layoutManager, let tc = textContainer else { return }
         if whole {
@@ -140,8 +160,43 @@ final class TextViewerTextView: NSTextView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        let side = max(sz(20), (newSize.width - Self.columnWidth * ThemeRuntime.scale) / 2)
+        let side = Self.sideInset(width: newSize.width, scale: ThemeRuntime.scale, fullWidth: fullWidth)
         if textContainerInset.width != side { textContainerInset = NSSize(width: side, height: sz(16)) }
+        fitPictures()
+    }
+
+    /// #2329: the pictures in `text`, with their places.
+    static func pictures(in text: NSAttributedString) -> [(attachment: NSTextAttachment, range: NSRange)] {
+        guard text.length > 0 else { return [] }
+        var found: [(attachment: NSTextAttachment, range: NSRange)] = []
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            if let a = value as? NSTextAttachment, a.image != nil { found.append((a, range)) }
+        }
+        return found
+    }
+
+    /// #2329: a picture's shown size: its own (the renderer's, at most the column) or, where the line is narrower, the
+    /// line's width at its aspect.
+    nonisolated static func fitted(_ natural: NSSize, line: CGFloat) -> NSSize {
+        guard natural.width > line, natural.width > 0, line > 0 else { return natural }
+        return NSSize(width: line, height: (natural.height * line / natural.width).rounded())
+    }
+
+    /// The line width: the view's width less both insets and the line fragment padding.
+    var lineWidth: CGFloat { frame.width - 2 * textContainerInset.width - 2 * (textContainer?.lineFragmentPadding ?? 0) }
+
+    /// #2329: fits each picture to the line width (relayout of its own range only).
+    private func fitPictures() {
+        let line = lineWidth
+        guard !pictures.isEmpty, line > 0, line != fittedWidth else { return }
+        fittedWidth = line
+        for p in pictures {
+            guard let image = p.attachment.image else { continue }
+            let size = Self.fitted(image.size, line: line)
+            guard p.attachment.bounds.size != size else { continue }
+            p.attachment.bounds = CGRect(origin: .zero, size: size)
+            layoutManager?.invalidateLayout(forCharacterRange: p.range, actualCharacterRange: nil)
+        }
     }
 
     /// The selection as plain text plus RTF. Written explicitly: writeSelection(to:types:) left a

@@ -1761,8 +1761,12 @@ final class AgentWindowDragView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         guard event.clickCount == 2 else { return window?.performDrag(with: event) ?? () }
+        Self.titleDoubleClick(window)
+    }
+    /// The system's title-bar double-click on `win`. #2329: the Text Viewer's window runs it too, for its title bar and header.
+    static func titleDoubleClick(_ win: NSWindow?) {
         // The app's defaults search the global domain, where the system keeps it (the test store under XCTest).
-        Self.doubleClick(Preferences.defaults.string(forKey: "AppleActionOnDoubleClick"), window)
+        doubleClick(Preferences.defaults.string(forKey: "AppleActionOnDoubleClick"), win)
     }
     /// A title bar's double-click (the system's "double-click a window's title bar to" setting): Minimize, Do Nothing,
     /// else zoom (the default, "Maximize" or "Fill").

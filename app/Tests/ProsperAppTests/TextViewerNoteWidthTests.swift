@@ -140,7 +140,7 @@ final class TextViewerNoteWidthTests: XCTestCase {
     /// string, nothing is laid out at the cap) is narrower than the banner's text width. This is a MEASURED-WIDTH row: a
     /// real tree cannot say where a Text was truncated. Measure: NSAttributedString size on the font the banner uses,
     /// Neon.font(11, .medium) = the system font at 11 * scale, medium; the banner has no horizontal padding, so its text
-    /// width is the content width, 420 * scale (TextViewerWindows.contentMinSize).
+    /// width is the content width, 440 * scale since #2329 (TextViewerWindows.contentMinSize).
     func testLeadClauseFitsAtTheMinimumWidth() {
         XCTAssertEqual(R.cutNote(1 << 20), "The rest of the file is not shown: a line is longer than 1,048,576 characters")
         XCTAssertTrue(Self.joined.hasPrefix(R.cutNote(R.maxParagraphUnits)), "the cut note comes first")

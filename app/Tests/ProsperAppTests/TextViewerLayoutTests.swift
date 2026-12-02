@@ -178,6 +178,89 @@ final class TextViewerLayoutTests: XCTestCase {
         XCTAssertGreaterThan(text.length, 700_000)
     }
 
+    /// #2329: Full Width on 1 MiB of Markdown drops the 760-pt column (the side inset goes to the 20-pt edge) by laying out
+    /// what is drawn again: no render (the model's text and load count stay), at most the show's glyph ceiling. Remembered:
+    /// a new window's model starts with it. Red at base: TextViewerTextView.setFrameSize took max(sz(20), (width - 760) / 2)
+    /// at any width (no Full Width), and the model had no toggle.
+    func testFullWidthOnALargeFileLaysOutAgainWithoutRendering() throws {
+        let saved = Preferences.textViewerFullWidth
+        defer { Preferences.textViewerFullWidth = saved }
+        Preferences.textViewerFullWidth = false
+        let url = tempDir("tv-layout").appendingPathComponent("wide.md")
+        try Data(Self.markdown((1 << 20) - 4096).utf8).write(to: url)
+        let (h, model, text) = try showCounted(url, "1 MiB of Markdown, before Full Width")
+        defer { h.window.close() }
+        h.window.setContentSize(NSSize(width: 1600, height: 560))
+        h.scroll.frame = CGRect(x: 0, y: 0, width: 1600, height: 560)
+        h.scroll.tile()
+        try draw(h)
+        XCTAssertEqual(h.view.textContainerInset.width, (h.view.frame.width - 760) / 2, accuracy: 0.5, "the centred column")
+        model.textView = h.view
+        let loads = model.loads
+        h.count.reset()
+        let started = Date()
+        model.toggleFullWidth()
+        try draw(h)
+        Self.fact("Full Width on 1 MiB of Markdown: \(h.count.glyphs) glyphs laid out, \(Date().timeIntervalSince(started)) s with the draw")
+        XCTAssertTrue(model.fullWidth)
+        XCTAssertTrue(h.view.fullWidth)
+        XCTAssertEqual(h.view.textContainerInset.width, 20, "the 20-pt edge, no column")
+        XCTAssertGreaterThan(h.view.textContainer?.size.width ?? 0, 1500, "the text wraps at the window width")
+        XCTAssertTrue(model.output?.text === text, "not rendered again")
+        XCTAssertTrue(h.view.textStorage?.length == text.length)
+        XCTAssertEqual(model.loads, loads, "no load")
+        XCTAssertLessThanOrEqual(h.count.glyphs, Self.ceiling, "only what is drawn is laid out again")
+        XCTAssertTrue(Preferences.textViewerFullWidth, "remembered")
+        let next = TextViewerModel(url: url, resolved: url, actions: actions(), imageLoader: { _, _, _ in nil })
+        XCTAssertTrue(next.fullWidth, "the next window starts in Full Width")
+        _ = try loaded(next, after: 0)
+        model.toggleFullWidth()
+        XCTAssertFalse(Preferences.textViewerFullWidth)
+        XCTAssertEqual(h.view.textContainerInset.width, (h.view.frame.width - 760) / 2, accuracy: 0.5, "the column again")
+    }
+
+    /// #2329: the side inset, pure: the centred column (never under the 20-pt edge), or the edge alone in Full Width.
+    func testSideInsetIsTheColumnOrTheEdge() {
+        typealias V = TextViewerTextView
+        XCTAssertEqual(V.sideInset(width: 1600, scale: 1, fullWidth: false), 420)
+        XCTAssertEqual(V.sideInset(width: 1600, scale: 1, fullWidth: true), 20)
+        XCTAssertEqual(V.sideInset(width: 700, scale: 1, fullWidth: false), 20, "narrower than the column: the edge")
+        XCTAssertEqual(V.sideInset(width: 1600, scale: 1.25, fullWidth: false), (1600 - 950) / 2)
+        XCTAssertEqual(V.sideInset(width: 1600, scale: 1.25, fullWidth: true), 25)
+    }
+
+    /// #2329: a picture follows the line width: its own size where it fits, else the line's width at its aspect, again
+    /// on each width (column, a narrow window, Full Width) without a render. Red at base: the renderer's size
+    /// (columnWidth x scale, MarkdownRenderer.addImage) was kept at any width, wider than a narrow window's line.
+    func testPicturesFollowTheLineWidth() throws {
+        XCTAssertEqual(TextViewerTextView.fitted(NSSize(width: 700, height: 350), line: 1000), NSSize(width: 700, height: 350))
+        XCTAssertEqual(TextViewerTextView.fitted(NSSize(width: 700, height: 350), line: 350), NSSize(width: 350, height: 175))
+        let h = try host()
+        defer { h.window.close() }
+        let attachment = NSTextAttachment()
+        attachment.image = NSImage(size: NSSize(width: 700, height: 350))
+        attachment.bounds = CGRect(x: 0, y: 0, width: 700, height: 350)
+        let text = NSMutableAttributedString(string: "before\n")
+        text.append(NSAttributedString(attachment: attachment))
+        text.append(NSAttributedString(string: "\nafter"))
+        h.view.show(text)
+        XCTAssertEqual(attachment.bounds.width, 700, "fits the 820-pt window's column")
+        h.window.setContentSize(NSSize(width: 400, height: 560))
+        h.scroll.frame = CGRect(x: 0, y: 0, width: 400, height: 560)
+        h.scroll.tile()
+        let line = h.view.lineWidth
+        XCTAssertLessThan(line, 400)
+        XCTAssertEqual(attachment.bounds.width, line, accuracy: 0.5, "a narrow window: the line's width")
+        XCTAssertEqual(attachment.bounds.height, (350 * line / 700).rounded(), accuracy: 0.5, "at its aspect")
+        h.view.fullWidth = true
+        XCTAssertEqual(attachment.bounds.width, h.view.lineWidth, accuracy: 0.5, "Full Width: the wider line")
+        h.window.setContentSize(NSSize(width: 1600, height: 560))
+        h.scroll.frame = CGRect(x: 0, y: 0, width: 1600, height: 560)
+        h.scroll.tile()
+        XCTAssertEqual(attachment.bounds.width, 700, "back to its own size, never larger")
+        XCTAssertTrue(h.view.textStorage?.string.hasSuffix("after") == true, "the same text, not shown again")
+    }
+
     /// Headings, emphasis, code, links, lists, quotes, code blocks, small tables and paragraphs.
     static func markdown(_ bytes: Int) -> String {
         let blocks = ["## Heading", "Some *text* with `code` and a [link](https://example.com/page).", "- item one\n- item two",

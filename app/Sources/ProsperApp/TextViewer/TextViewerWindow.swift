@@ -50,6 +50,15 @@ final class TextViewerModel: ObservableObject {
     @Published private(set) var output: MarkdownRenderer.Output?
     /// The shown text view, for the window's find keys and fragment links.
     weak var textView: TextViewerTextView?
+    /// #2329: Full Width (the header's button, View > Full Width): no reading column; remembered for the next window.
+    @Published private(set) var fullWidth = Preferences.textViewerFullWidth
+
+    /// #2329: Full Width on or off, remembered. The shown views lay out again at the new width (no render).
+    func toggleFullWidth() {
+        fullWidth.toggle()
+        Preferences.textViewerFullWidth = fullWidth
+        for view in [textView, editorView] { view?.fullWidth = fullWidth }
+    }
     private(set) lazy var defaultApp: URL? = actions.defaultApp(url)
     /// Runs once, on the main thread, when the first load lands (the registry starts watching then).
     var onFirstLoad: (() -> Void)?
@@ -343,6 +352,7 @@ final class TextViewerModel: ObservableObject {
     func makeEditor() -> NSScrollView {
         if let scroll = editorScroll { return scroll }
         let (scroll, view) = TextViewerEditor.makeEditor(buffer ?? "")
+        view.fullWidth = fullWidth   // #2329
         view.onEdit = { [weak self] in self?.edited($0) }
         editorScroll = scroll
         return scroll
@@ -511,7 +521,8 @@ final class TextViewerWindows {
     static let shared = TextViewerWindows()
     static let themedIdentifier = NSUserInterfaceItemIdentifier("prosper.textViewer")
     static let autosaveName = "ProsperTextViewer"
-    static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 420 * scale, height: 300 * scale) }
+    /// #2329: 440 wide (was 420): the header's Full Width button fits beside the others at UI scale 0.85.
+    static func contentMinSize(scale: CGFloat) -> NSSize { NSSize(width: 440 * scale, height: 300 * scale) }
 
     final class Entry {
         let model: TextViewerModel
@@ -610,6 +621,7 @@ final class TextViewerWindows {
         SettingsWindow.applyWindowOpacity(win)
         win.isReleasedWhenClosed = false
         win.tabbingMode = .disallowed   // #1601: a window tab's close would skip performClose's dirty check
+        win.collectionBehavior.insert(.fullScreenPrimary)   // #2329: the green button and View > Enter Full Screen
         if let autosave { win.setFrameAutosaveName(autosave) }
         if !(autosave.map { win.setFrameUsingName($0) } ?? false) { win.centerOnScreen() }
         win.clampToContentMinSize()
@@ -677,6 +689,30 @@ final class TextViewerNSWindow: MinimumKeepingWindow {
         perform(Self.route(event)) || super.performKeyEquivalent(with: event)
     }
 
+    /// #2329: a title-bar double-click; a seam, a row records it. Live: the system setting (Zoom, Minimize, Do Nothing),
+    /// as the Agent Sessions header's drag view runs it.
+    var onTitleDoubleClick: @MainActor (NSWindow) -> Void = { AgentWindowDragView.titleDoubleClick($0) }
+
+    /// #2329: a double-click on the transparent title bar (not its buttons) or on the header's empty parts (where its
+    /// AgentWindowDragView is the hit) is taken here, before any view gets it, so nothing between the window and the
+    /// drag view (the hosting view's own mouse handling, the first click's window drag) can keep it from the setting.
+    func isTitleDoubleClick(_ event: NSEvent) -> Bool {
+        guard event.type == .leftMouseDown, event.clickCount == 2 else { return false }
+        let p = event.locationInWindow
+        if p.y >= contentLayoutRect.maxY {
+            return ![NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].contains { kind in
+                standardWindowButton(kind).map { $0.convert($0.bounds, to: nil).contains(p) } ?? false
+            }
+        }
+        guard let content = contentView, let frame = content.superview else { return false }
+        return content.hitTest(frame.convert(p, from: nil)) is AgentWindowDragView
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if isTitleDoubleClick(event) { return onTitleDoubleClick(self) }
+        super.sendEvent(event)
+    }
+
     /// #1726: what a routed key does, for the key (above) and the File / View / Find menus alike. False: not acted on now
     /// (the key goes on to super).
     @discardableResult func perform(_ r: KeyRoute) -> Bool {
@@ -698,6 +734,8 @@ final class TextViewerNSWindow: MinimumKeepingWindow {
         case .key(let r): perform(r)
         case .reveal: model?.reveal()
         case .openWith: model?.openInDefaultApp()
+        case .fullWidth: model?.toggleFullWidth()
+        case .fullScreen: if enabled(a) { toggleFullScreen(nil) }
         }
     }
 
@@ -711,6 +749,8 @@ final class TextViewerNSWindow: MinimumKeepingWindow {
         case .key(.pass): return false
         case .reveal: return model != nil
         case .openWith: return model?.defaultApp != nil
+        case .fullWidth: return model != nil
+        case .fullScreen: return isVisible && collectionBehavior.contains(.fullScreenPrimary)   // #2329: a shown window only
         }
     }
 
@@ -819,10 +859,7 @@ struct TextViewerHeader: View {
     var body: some View {
         HStack(spacing: sz(10)) {
             TextViewerModeSwitch(model: model)
-            Text(model.shownName)
-                .font(Neon.font(13, weight: .semibold))
-                .foregroundStyle(Neon.textPrimary)
-                .lineLimit(1).truncationMode(.middle)
+            Self.name(model.shownName)
             if model.isDirty {   // D11: the edited dot
                 Circle().fill(Neon.textSecondary).frame(width: sz(6), height: sz(6))
                     .help("Edited").accessibilityLabel("Edited")
@@ -841,8 +878,19 @@ struct TextViewerHeader: View {
         .background(AgentWindowDragArea())   // #1725: the header's empty parts move the window; a double-click zooms (the system setting)
     }
 
+    /// The file name. #2329: no hit of its own, so a press on it is the drag view's (it moves the window) and a
+    /// double-click the window's title-bar one (TextViewerNSWindow.isTitleDoubleClick).
+    static func name(_ shown: String) -> some View {
+        Text(shown)
+            .font(Neon.font(13, weight: .semibold))
+            .foregroundStyle(Neon.textPrimary)
+            .lineLimit(1).truncationMode(.middle)
+            .allowsHitTesting(false)
+    }
+
     private func actions(titles: Bool) -> some View {
         HStack(spacing: sz(10)) {
+            if model.mode != .terminal { TextViewerFullWidthButton(model: model) }
             if model.isDirty {
                 Button { model.save() } label: { label("Save", "square.and.arrow.down", titles: titles) }
                     .buttonStyle(.borderless).fixedSize()
@@ -898,6 +946,25 @@ struct TextViewerScreenshotButton: View {
     }
 }
 
+/// #2329: Full Width on or off (View > Full Width too). Not in the terminal editor, which draws its own width.
+struct TextViewerFullWidthButton: View {
+    @ObservedObject var model: TextViewerModel
+
+    static func help(_ fullWidth: Bool) -> String { fullWidth ? "Use the reading column" : "Use the full width" }
+
+    var body: some View {
+        Button { model.toggleFullWidth() } label: {
+            Image(systemName: model.fullWidth ? "arrow.right.and.line.vertical.and.arrow.left" : "arrow.left.and.right")
+                .font(Neon.font(11, weight: .medium))
+        }
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .help(Self.help(model.fullWidth))
+        .accessibilityLabel("Full Width")
+        .accessibilityValue(model.fullWidth ? "On" : "Off")
+    }
+}
+
 /// Read | Edit (D10): the CapsuleSwitch, Read first (left) and the default. Off, with its reason as the help, when the
 /// file cannot be edited; never off outside Read, so the way back is always there.
 struct TextViewerModeSwitch: View {
@@ -923,6 +990,7 @@ struct TextViewerTextRepresentable: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let (scroll, view) = TextViewerTextView.makeScrollable()
+        view.fullWidth = model.fullWidth   // #2329: before the text, so it is laid out once at its width
         model.textView = view
         view.onLink = { [weak model] in model?.follow($0) }
         update(view)

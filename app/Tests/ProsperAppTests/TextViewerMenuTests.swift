@@ -52,7 +52,9 @@ final class TextViewerMenuTests: XCTestCase {
                        ["Save", "Close", nil, "Reveal in Finder", "Open in Example"])
         XCTAssertEqual(TextViewerMenu.entries(.file, openWith: nil).compactMap { $0?.title }, ["Save", "Close", "Reveal in Finder"],
                        "no default app: no Open With item")
-        XCTAssertEqual(TextViewerMenu.entries(.view, openWith: nil).compactMap { $0?.title }, ["Read or Edit"])
+        XCTAssertEqual(TextViewerMenu.entries(.view, openWith: nil).map { $0?.title },
+                       ["Read or Edit", nil, "Full Width", "Enter Full Screen"], "#2329")
+        XCTAssertEqual(TextViewerMenu.entries(.view, openWith: nil, fullScreen: true).compactMap { $0?.title }.last, "Exit Full Screen")
         XCTAssertEqual(TextViewerMenu.entries(.find, openWith: nil).compactMap { $0?.title },
                        ["Find\u{2026}", "Find Next", "Find Previous", "Use Selection for Find"])
     }
@@ -60,6 +62,9 @@ final class TextViewerMenuTests: XCTestCase {
     /// Each built item targets its menu and runs the window's own perform; validation is the key's own condition; no item
     /// ever matches a key (the window's route keeps them). Close is checked as on, never picked (it would close the window).
     func testEachItemTargetsAnExistingActionAndMatchesNoKey() {
+        let saved = Preferences.textViewerFullWidth
+        defer { Preferences.textViewerFullWidth = saved }
+        Preferences.textViewerFullWidth = false
         let win = window()
         defer { win.close() }
         XCTAssertEqual(win.menus.map(\.kind), [.file, .view, .find])
@@ -77,8 +82,10 @@ final class TextViewerMenuTests: XCTestCase {
                 XCTAssertTrue(m.responds(to: #selector(TextViewerMenu.pick(_:))))
                 XCTAssertEqual(item.keyEquivalent, entry.key, item.title)
                 XCTAssertEqual(item.keyEquivalentModifierMask, entry.mods, item.title)
-                // not loaded, no text view: only Close, Reveal and Open With act
-                let on = [TextViewerMenu.Action.key(.close), .reveal, .openWith].contains(entry.action)
+                // not loaded, no text view: only Close, Reveal, Open With and Full Width act (#2329: Full Screen needs a
+                // shown window)
+                let on = [TextViewerMenu.Action.key(.close), .reveal, .openWith, .fullWidth].contains(entry.action)
+                if entry.action == .fullWidth { XCTAssertEqual(item.state, .off, "#2329: no check mark while off") }
                 XCTAssertEqual(m.validateMenuItem(item), on, item.title)
                 var target: AnyObject?, action: Selector?
                 if let e = event(entry), !entry.key.isEmpty {
@@ -87,8 +94,14 @@ final class TextViewerMenuTests: XCTestCase {
                 if entry.action != .key(.close) { m.pick(item) }
             }
         }
-        XCTAssertEqual(titles, ["Save", "Close", "Reveal in Finder", "Open in Example", "Read or Edit", "Find\u{2026}", "Find Next",
-                                "Find Previous", "Use Selection for Find"])
+        XCTAssertEqual(titles, ["Save", "Close", "Reveal in Finder", "Open in Example", "Read or Edit", "Full Width", "Enter Full Screen",
+                                "Find\u{2026}", "Find Next", "Find Previous", "Use Selection for Find"])
+        XCTAssertEqual(retained?.fullWidth, true, "#2329: Full Width runs the model's toggle")
+        XCTAssertTrue(Preferences.textViewerFullWidth, "#2329: and is remembered")
+        if let view = win.menus.first(where: { $0.kind == .view }), let menu = view.item.submenu {
+            view.menuNeedsUpdate(menu)
+            XCTAssertEqual(menu.items.first { $0.title == "Full Width" }?.state, .on, "#2329: checked while on")
+        }
         XCTAssertEqual(revealed.map(\.path), ["/Users/example/Notes.md"], "Reveal in Finder: the model's reveal, once")
         XCTAssertEqual(opened.map(\.path), ["/Users/example/Notes.md"], "Open in: the model's openInDefaultApp, once")
         XCTAssertTrue(win.isVisible == false, "never shown")

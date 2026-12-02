@@ -17,12 +17,14 @@ final class TextViewerMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
     }
 
-    enum Action: Equatable { case key(TextViewerNSWindow.KeyRoute), reveal, openWith }
+    /// #2329: fullWidth (the header's button), fullScreen (the green button's).
+    enum Action: Equatable { case key(TextViewerNSWindow.KeyRoute), reveal, openWith, fullWidth, fullScreen }
 
     typealias Entry = (title: String, key: String, mods: NSEvent.ModifierFlags, action: Action)
 
     /// The menu as values: nil is a separator. `openWith` is the default app's name (the header's Open With item), nil: none.
-    static func entries(_ kind: Kind, openWith: String?) -> [Entry?] {
+    /// `fullScreen`: the window is in full screen (the item says Exit).
+    static func entries(_ kind: Kind, openWith: String?, fullScreen: Bool = false) -> [Entry?] {
         let c: NSEvent.ModifierFlags = .command
         switch kind {
         case .file:
@@ -31,7 +33,8 @@ final class TextViewerMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             if let openWith { e.append(("Open in \(openWith)", "", [], .openWith)) }
             return e
         case .view:
-            return [("Read or Edit", "t", c, .key(.toggleMode))]
+            return [("Read or Edit", "t", c, .key(.toggleMode)), nil, ("Full Width", "", [], .fullWidth),
+                    (fullScreen ? "Exit Full Screen" : "Enter Full Screen", "", [], .fullScreen)]
         case .find:
             return [("Find\u{2026}", "f", c, .key(.find(.showFindInterface))), ("Find Next", "g", c, .key(.find(.nextMatch))),
                     ("Find Previous", "g", [.command, .shift], .key(.find(.previousMatch))),
@@ -73,7 +76,7 @@ final class TextViewerMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         let app = window?.model?.defaultApp.map(Self.appName)
-        let list = Self.entries(kind, openWith: app)
+        let list = Self.entries(kind, openWith: app, fullScreen: window?.styleMask.contains(.fullScreen) ?? false)
         shown = list.compactMap { $0 }
         var tag = 0
         menu.items = list.map { e in
@@ -82,6 +85,7 @@ final class TextViewerMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             i.keyEquivalentModifierMask = e.mods
             i.target = self
             i.tag = tag
+            if e.action == .fullWidth { i.state = window?.model?.fullWidth == true ? .on : .off }   // #2329: a check mark
             tag += 1
             return i
         }

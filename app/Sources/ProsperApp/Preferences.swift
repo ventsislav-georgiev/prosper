@@ -473,6 +473,8 @@ enum Preferences {
         // #1109 (R7): Settings › Text Viewer's Edit with and editor command; per Mac, not in SyncedKeys, written only by TextViewerPane.
         static let textViewerEditWith = "textViewerEditWith"
         static let textViewerEditorCommand = "textViewerEditorCommand"
+        // #2329: the viewer drops its 760-pt reading column (text wraps at the window width); per Mac, not in SyncedKeys.
+        static let textViewerFullWidth = "textViewerFullWidth"
         // #895: the Agent Sessions terminal's text size in points (Command-plus, Command-minus, Command-0); per Mac, not in SyncedKeys.
         static let agentWindowTerminalFontSize = "agentWindowTerminalFontSize"
         // #847: the folder the window's last new session started in (expanded path); per Mac, not in SyncedKeys.
@@ -1681,6 +1683,12 @@ enum Preferences {
             let t = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if t.isEmpty { defaults.removeObject(forKey: Keys.textViewerEditorCommand) } else { defaults.set(t, forKey: Keys.textViewerEditorCommand) }
         }
+    }
+
+    /// #2329: the Text Viewer's Full Width (header and View menu): no reading column, the text wraps at the window width.
+    static var textViewerFullWidth: Bool {
+        get { defaults.bool(forKey: Keys.textViewerFullWidth) }   // absent: the column
+        set { defaults.set(newValue, forKey: Keys.textViewerFullWidth) }
     }
 
     /// OQ-66: Agent Sessions' "Let sessions set the clipboard while you're viewing them"; on when unset.
