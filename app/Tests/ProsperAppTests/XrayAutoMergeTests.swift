@@ -511,6 +511,16 @@ final class XrayAutoMergeTests: XCTestCase {
         XCTAssertEqual(mark(), .off)
     }
 
+    /// Red on the old `shown.openLabel` (no `openLabel(_:autoMerge:marked:)`): VoiceOver read auto-merge twice, in the label and in the mark.
+    func testRowLabelLeavesAutoMergeToTheMark() {
+        let l = XrayBottomLine(id: "0 repo#12", title: "repo#12", url: Self.url, badges: [.ci(.pass)], copy: "acme/repo#12")
+        XCTAssertFalse(XrayPRRow.openLabel(l, autoMerge: true, marked: true).contains("auto-merge on"))
+        XCTAssertTrue(XrayPRRow.openLabel(l, autoMerge: true, marked: false).contains("auto-merge on"))
+        let off = XrayPRRow.openLabel(l, autoMerge: false, marked: true)
+        XCTAssertFalse(off.contains("auto-merge"))
+        XCTAssertFalse(XrayPRRow.openLabel(l, autoMerge: false, marked: false).contains("auto-merge"))
+    }
+
     /// Red at TIP. The drawn row reads the overridden badge in words, and its line under it; the badge's help no longer
     /// says read only. Drawn offscreen in a never-shown window, no opener (the plain line).
     func testRowAXReadsTheOverride() async throws {

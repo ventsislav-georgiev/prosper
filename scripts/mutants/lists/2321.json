@@ -1,0 +1,22 @@
+{
+ "entry": "2321",
+ "filter": "XrayAutoMergeTests",
+ "mutants": [
+  {
+   "name": "2321-always-marked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "autoMerge: marked ? false : autoMerge",
+   "new": "autoMerge: false",
+   "expect": "killed",
+   "note": "unmarked row loses auto-merge; testRowLabelLeavesAutoMergeToTheMark unmarked+on"
+  },
+  {
+   "name": "2321-never-marked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "autoMerge: marked ? false : autoMerge",
+   "new": "autoMerge: autoMerge",
+   "expect": "killed",
+   "note": "marked row speaks auto-merge twice; testRowLabelLeavesAutoMergeToTheMark marked+on"
+  }
+ ]
+}

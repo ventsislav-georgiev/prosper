@@ -2759,7 +2759,7 @@ struct XrayPRRow: View {
                             // #2265: the title's help is on the line's texts (tip:): a .help here wins over every .help in
                             // the label, the badges' too; AX keeps the title as the button's help
                             .accessibilityHint(l.detail)
-                            .accessibilityLabel(shown.openLabel)   // #2051: the badges in words
+                            .accessibilityLabel(Self.openLabel(l, autoMerge: on, marked: item != nil))   // #2051: the badges in words
                             .accessibilityValue(shown.axValue)   // #2229: "Status from 7 minutes ago" while stale
                             .accessibilityAddTraits(.isButton)
                     } else {
@@ -2775,6 +2775,11 @@ struct XrayPRRow: View {
             }
         }
         .onChange(of: meta, initial: true) { _, m in merge.seen(url, meta: m) }
+    }
+
+    /// #2321: the row button's AX label. A drawn mark speaks auto-merge itself, so the label leaves it out then.
+    static func openLabel(_ l: XrayBottomLine, autoMerge: Bool, marked: Bool) -> String {
+        line(l, autoMerge: marked ? false : autoMerge).openLabel
     }
 
     /// The row as drawn: its badges with auto-merge as `autoMerge` says (kept in the badges' fixed place, last).
