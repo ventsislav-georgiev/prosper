@@ -19,6 +19,8 @@ never leaks into release notes. When you start the next version's draft, drop th
 tag from the now-released section and put it on the new top draft.
 
 ## v2.183.0 *(unreleased)*
+- Settings: an MCP server or hook config edited just as Prosper starts watching it (or right after
+  an editor replaces it) is picked up at once, not on the next edit. (#2281)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own
