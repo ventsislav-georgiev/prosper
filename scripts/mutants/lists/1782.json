@@ -61,7 +61,7 @@
   {
    "name": "keys-stay",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "if keys { window?.makeFirstResponder(v) }",
+   "old": "if keys { if let w = window { w.makeFirstResponder(v) } else { v.keysCarried = true } }",
    "new": "_ = keys",
    "expect": "killed"
   },
