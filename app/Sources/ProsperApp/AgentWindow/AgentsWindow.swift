@@ -1538,6 +1538,8 @@ struct AgentSidebarList: View, Equatable {
     static var scrollProbe: ((ItemID) -> Void)?
     /// Tests (#2125 r4 diagnosis): false skips the scroll to the selection (true in the product).
     static var scrollsToSelection = true
+    /// The list's space between two items (a header, a row); #2295: a group's drop targets share it (AgentGroupDropTarget).
+    static var spacing: CGFloat { sz(2) }
 
     /// Every model value the list body reads. A new read in the body must be added here (else a stale list).
     struct Inputs: Equatable {
@@ -1565,7 +1567,7 @@ struct AgentSidebarList: View, Equatable {
         let drawn = model.drawnItems   // #1785: cached on the model
         let mini = list.mini
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: sz(2)) {
+            LazyVStack(alignment: .leading, spacing: Self.spacing) {
                 // #901 B3 step 4a (8.1): the first section; nil (gate off, one layout of one pane): no view.
                 // #1379 Mini: the rail lists the rows alone (no Layouts section, no headers, nothing folded).
                 if let rows = list.layoutRows { AgentLayoutsSection(model: model, rows: rows, show: list.show) }
@@ -1575,7 +1577,8 @@ struct AgentSidebarList: View, Equatable {
                     let folded = !mini && model.isCollapsed(section.id)
                     let items = drawn[section.id] ?? []
                     let target = mini ? nil : AgentWindowModel.groupDropTarget(section)   // #2149
-                    if !mini && AgentSidebar.drawsHeader(section, items: items.count) {   // #2106
+                    let header = !mini && AgentSidebar.drawsHeader(section, items: items.count)   // #2106
+                    if header {
                         AgentSectionHeader(title: section.title, count: items.reduce(0) { $0 + $1.rows.count },
                                            collapsed: folded,
                                            toggle: AgentSidebar.folds(section.id)
@@ -1587,7 +1590,8 @@ struct AgentSidebarList: View, Equatable {
                                            dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints,   // #2148
                                            edit: list.groupEdit.flatMap { AgentSidebar.groupFold($0.id) == section.id ? $0 : nil },
                                            answerEdit: { model.answerGroupEdit($0, $1) })   // #2166
-                        .modifier(AgentGroupDropTarget(model: model, section: target))   // #2149
+                        .modifier(AgentGroupDropTarget(model: model, section: target,   // #2149
+                                                       top: true, bottom: folded || items.isEmpty))   // #2295
                     }
                     if !folded {
                         ForEach(items) { item in
@@ -1598,7 +1602,9 @@ struct AgentSidebarList: View, Equatable {
                                                         model: model)
                                 }
                             }
-                            .modifier(AgentGroupDropTarget(model: model, section: target))   // #2149
+                            .modifier(AgentGroupDropTarget(model: model, section: target,   // #2149
+                                                           top: !header && item.id == items.first?.id,
+                                                           bottom: item.id == items.last?.id))   // #2295
                             .id(ItemID(section: section.id, row: item.id))
                         }
                     }
@@ -4372,15 +4378,26 @@ struct AgentSidebarScrollAnchor: NSViewRepresentable {
 }
 
 /// #2149: a sidebar drop target (a group's header or row, the Sessions section's): its drop and its light.
+/// #2295: each piece's drop view and light take half the list's spacing above and below (no layout change), so a
+/// target's pieces abut: the pointer in the space between two rows is over one of them (the drop and the light agree;
+/// before, it was over no drop view, whose exit put the light out), and the light is one region, not a box per piece.
 struct AgentGroupDropTarget: ViewModifier {
     let model: AgentWindowModel
     /// AgentWindowModel.groupDropTarget's id; nil, not a target (content as is).
     let section: String?
+    /// #2295: this piece is its target's first (top) or last (bottom) drawn one: there the light is rounded and closed.
+    var top = true, bottom = true
     @ViewBuilder func body(content: Content) -> some View {
         if let section {
+            let half = AgentSidebarList.spacing / 2
             content
-                .overlay { AgentGroupDropLight(hints: model.dragHints, section: section) }
+                .padding(.vertical, half)
+                .overlay {
+                    AgentGroupDropLight(hints: model.dragHints, section: section, top: top, bottom: bottom)
+                        .padding(.top, top ? half : 0).padding(.bottom, bottom ? half : 0)   // its ends as before
+                }
                 .onDrop(of: [.agentRow], delegate: AgentGroupDropDelegate(model: model, section: section))
+                .padding(.vertical, -half)
         } else {
             content
         }
@@ -4392,15 +4409,19 @@ struct AgentGroupDropTarget: ViewModifier {
 struct AgentGroupDropLight: View {
     @ObservedObject var hints: AgentDragHints
     let section: String
+    /// #2295: AgentGroupDropTarget's: a middle piece is cut flat (no corners, no top or bottom edge) to join its neighbours.
+    var top = true, bottom = true
     /// Tests: (section, lit) on every body evaluation (nil in the product).
     static var probe: ((String, Bool) -> Void)?
 
     var body: some View {
         let lit = hints.group == section
         let _ = Self.probe?(section, lit)
-        RoundedRectangle(cornerRadius: sz(5))
+        let r = sz(5)
+        RoundedRectangle(cornerRadius: r)
             .fill(Neon.blue.opacity(0.18))
-            .overlay(RoundedRectangle(cornerRadius: sz(5)).strokeBorder(Neon.blue.opacity(0.7), lineWidth: sz(1)))
+            .overlay(RoundedRectangle(cornerRadius: r).strokeBorder(Neon.blue.opacity(0.7), lineWidth: sz(1)))
+            .padding(.top, top ? 0 : -2 * r).padding(.bottom, bottom ? 0 : -2 * r).clipped()   // #2295
             .opacity(lit ? 1 : 0)
             .animation(AgentWindowModel.reduceMotion() ? nil : .easeOut(duration: 0.12), value: lit)
             .allowsHitTesting(false).accessibilityHidden(true)

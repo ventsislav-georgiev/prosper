@@ -49,6 +49,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: Run on a command pill types the command into a working Claude session whose input
   box has a title or mode label on its top border, so Claude Code queues it and runs it after the
   current step, instead of refusing with "Couldn't confirm. Open in terminal". (#2311)
+- Agent Sessions: dragging a session over a sidebar group lights the group as one region, header and
+  rows together, and the light no longer goes out over the thin space between two rows. (#2295)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own

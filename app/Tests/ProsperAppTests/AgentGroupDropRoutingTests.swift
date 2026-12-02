@@ -78,6 +78,68 @@ extension AgentWindowD1Tests {
         }
     }
 
+    /// #2295 (operator: "if i move my mouse on that gap the group regions disappear"): a group's header and its rows are
+    /// one drop region with one light. Their drop views abut (the list's spacing between two rows belongs to one of
+    /// them), a drag at the middle of the space between Work's header and its row is taken by Work's drop view and lights
+    /// Work, and the drawn light covers every pixel row from the header's top to the row's bottom. Red at base
+    /// (xg2295a/red-base.log): a gap of the list's spacing between the two drop views, no drop view at its middle and two
+    /// boxes with unlit pixel rows between them.
+    @MainActor
+    func testGroupDropTargetIsOneRegionWithNoGapBetweenRows() throws {
+        let motion = AgentWindowModel.reduceMotion
+        AgentWindowModel.reduceMotion = { true }   // the light shows at once (no fade)
+        defer { AgentWindowModel.reduceMotion = motion }
+        try groupDropRouting { m, _, views, pb in
+            let host = try XCTUnwrap(views.first?.window?.contentView)
+            // Work's pieces (its header, its row "web"), top to bottom in the host's coordinates.
+            let work = views.filter { groupDropView(m, [$0], pb, "group:w1") != nil }
+                .map { host.convert($0.convert($0.bounds, to: nil), from: nil) }
+                .sorted { host.isFlipped ? $0.minY < $1.minY : $0.maxY > $1.maxY }
+            XCTAssertEqual(work.count, 2, "control: Work's header and its row: \(work)")
+            guard work.count == 2 else { return }
+            let (a, b) = (work[0], work[1])
+            let gap = host.isFlipped ? b.minY - a.maxY : a.minY - b.maxY
+            XCTAssertEqual(gap, 0, accuracy: 0.5, "the two drop views abut: \(a) \(b)")
+            // Halfway between the header's drop view and the row's: the middle of the list's spacing between them.
+            let half = AgentSidebarList.spacing / 2
+            let midY = host.isFlipped ? (a.maxY + b.minY) / 2 : (a.minY + b.maxY) / 2
+            let mid = host.convert(NSPoint(x: a.midX, y: midY), to: nil)
+            let over = views.filter { $0.convert($0.bounds, to: nil).contains(mid) }
+            XCTAssertFalse(over.isEmpty, "a drop view at the space's middle")
+            if let v = over.first {
+                let d = PaneDropRoutingDrag(pb, at: mid)
+                XCTAssertEqual(v.draggingEntered(d), .copy)
+                XCTAssertEqual(m.dragHints.group, "group:w1", "the space between Work's rows lights Work")
+                v.draggingExited(d)
+            }
+            // Drawn: lit against unlit, every pixel row of Work's region differs (a gap would draw as the unlit list).
+            @MainActor func render() throws -> NSBitmapImageRep {
+                for _ in 0..<6 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                return rep
+            }
+            let off = try render()
+            m.dragHints.begin()
+            m.groupDropOver("group:w1")
+            let on = try render()
+            m.dragHints.end()
+            let scale = CGFloat(on.pixelsWide) / host.bounds.width
+            let x = Int(a.midX * scale)   // the light lies over the content: lit differs from unlit wherever it is
+            let top = host.isFlipped ? a.minY + half : host.bounds.height - a.maxY + half
+            let bottom = host.isFlipped ? b.maxY - half : host.bounds.height - b.minY - half
+            var unlit: [Int] = []
+            for y in Int((top * scale).rounded(.up))..<Int((bottom * scale).rounded(.down)) {
+                guard let p = on.colorAt(x: x, y: y), let q = off.colorAt(x: x, y: y) else { unlit.append(y); continue }
+                let delta = abs(p.redComponent - q.redComponent) + abs(p.greenComponent - q.greenComponent)
+                    + abs(p.blueComponent - q.blueComponent)
+                if delta < 0.02 { unlit.append(y) }
+            }
+            XCTAssertGreaterThan(bottom - top, 20, "control: a header and a row")
+            XCTAssertEqual(unlit, [], "Work's light has no unlit pixel row between its top and its bottom")
+        }
+    }
+
     /// Red at base: the type conformed to nothing (no public.data). Still no text: no text field or other app reads it.
     @MainActor
     func testGroupDropRoutingRowTypeIsDataNeverText() throws {
