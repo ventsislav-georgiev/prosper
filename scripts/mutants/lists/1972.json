@@ -68,8 +68,8 @@
   {
    "name": "M10-unreachablePublish",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "            put(\\.unreachable, false)\n            put(\\.tasks,",
-   "new": "            unreachable = false\n            put(\\.tasks,",
+   "old": "            put(\\.unreachable, false)\n            if p.outcome == .failed { return tasksFailed",
+   "new": "            unreachable = false\n            if p.outcome == .failed { return tasksFailed",
    "expect": "killed"
   },
   {
@@ -166,7 +166,7 @@
   {
    "name": "ages-any-tab",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "if s.visible, tab == .tasks || below == .questions || tab == .memory { agesTick() }",
+   "old": "if s.visible, tab == .tasks || below == .questions || tab == .memory || stopped(tab) || below == .schedules && stopped(.schedules) { agesTick() }",
    "new": "if s.visible { agesTick() }",
    "expect": "killed",
    "note": "#2145: anchor moved (Questions polls on below, its own clock)."
@@ -174,8 +174,8 @@
   {
    "name": "ages-hidden",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "if s.visible, tab == .tasks || below == .questions || tab == .memory { agesTick() }",
-   "new": "if tab == .tasks || below == .questions || tab == .memory { agesTick() }",
+   "old": "if s.visible, tab == .tasks || below == .questions || tab == .memory || stopped(tab) || below == .schedules && stopped(.schedules) { agesTick() }",
+   "new": "if tab == .tasks || below == .questions || tab == .memory || stopped(tab) || below == .schedules && stopped(.schedules) { agesTick() }",
    "expect": "killed",
    "note": "#2145: anchor moved (Questions polls on below, its own clock)."
   },

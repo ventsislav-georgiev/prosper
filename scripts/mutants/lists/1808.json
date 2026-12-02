@@ -34,8 +34,8 @@
   {
    "name": "no-notice",
    "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "present(Self.noticeText(summary, verb: verb, sender: sender), click)",
-   "new": "_ = (id, click)",
+   "old": "present(Self.noticeText(summary, verb: verb, sender: sender), click, session)",
+   "new": "_ = (id, click, session)",
    "expect": "killed"
   },
   {

@@ -53,8 +53,8 @@
   {
    "name": "2182-unreached-no-mark",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "            for t in tabs where !has(t) { mark(t, true) }",
-   "new": "            _ = tabs",
+   "old": "for t in tabs { land(t, failed: true) {} }",
+   "new": "_ = tabs",
    "expect": "killed",
    "note": "#2182: the row that must fail is XrayTabsStayTests/testLoadingUntilTheSourceAnswersThenNo (remote exit 4 with no rows: [\"Tasks unavailable\"]; mutant: Reading… for good)"
   },
