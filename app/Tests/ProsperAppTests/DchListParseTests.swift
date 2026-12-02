@@ -421,6 +421,28 @@ final class DchListParseTests: XCTestCase {
                        "nothing dropped: no open_total added")
     }
 
+    /// #2300: the status keys go out under dch's own names with real JSON types; false/unknown stays out.
+    func testMetaWireRelaysStatusKeys() {
+        let r = row("""
+        [{"name":"a","meta":{"prs":{"checked":1784995100,"open":[
+         {"url":"https://github.com/o/r/pull/1","repo":"o/r","num":1,"title":"A","ci":"fail","review":"changes_requested","threads":3,
+          "draft":true,"mergeable":"conflict","autoMerge":true,"approvers":["alice","bad name","bob"]},
+         {"url":"https://github.com/o/r/pull/2","repo":"o/r","num":2,"title":"B","draft":false,"mergeable":"ok","autoMerge":false,"ci":"nope","approvers":[]}]}}}]
+        """)
+        let w = wire(r)
+        for k in [#""checked":1784995100"#, #""ci":"fail""#, #""review":"changes_requested""#, #""threads":3"#, #""draft":true"#,
+                  #""mergeable":"conflict""#, #""autoMerge":true"#, #""approvers":["alice","bob"]"#] {
+            XCTAssertTrue(w.contains(k), "\(k) in \(w)")
+        }
+        XCTAssertEqual(w.components(separatedBy: #""draft""#).count, 2, "false draft omitted")
+        XCTAssertEqual(w.components(separatedBy: #""autoMerge""#).count, 2)
+        XCTAssertEqual(w.components(separatedBy: #""mergeable""#).count, 2)
+        XCTAssertEqual(w.components(separatedBy: #""ci""#).count, 2, "unknown ci omitted")
+        XCTAssertEqual(w.components(separatedBy: #""approvers""#).count, 2, "empty approvers omitted")
+        let none = wire(row(#"[{"name":"a","meta":{"prs":{"open":[{"url":"https://github.com/o/r/pull/2","title":"B"}]}}}]"#))
+        XCTAssertFalse(none.contains("checked") || none.contains("ci") || none.contains("threads\""), none)
+    }
+
     func testMetaWireTruncatesRepoAndTitle() {
         let repo = String(repeating: "r", count: 100), title = String(repeating: "t", count: 300)
         var r = DchListRow(name: "a", alias: "", activityEpoch: 0, state: "", agents: 0)

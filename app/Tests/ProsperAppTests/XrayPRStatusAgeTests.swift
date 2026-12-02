@@ -42,8 +42,8 @@ final class XrayPRStatusAgeTests: XCTestCase {
         XCTAssertTrue(DchSessionMeta.checked(NSNumber(value: true), now: Self.now) == nil)
     }
 
-    /// The phone relay is unchanged: `checked` never reaches it (prosper-ios does not read it yet), byte for byte.
-    func testRelayWireIgnoresChecked() {
+    /// #2300: `checked` (epoch seconds) reaches the phone on the prs object, only when known.
+    func testRelayWireCarriesChecked() {
         func wire(_ extra: String) -> String {
             let json = #"[{"name":"a","meta_epoch":3,"meta":{"prs":{"# + extra + #""open":["# + Self.item + #"],"merged":1}}}]"#
             let rows = DchCommand.parseListJSON(Data(json.utf8))
@@ -53,7 +53,8 @@ final class XrayPRStatusAgeTests: XCTestCase {
         }
         let plain = wire("")
         XCTAssertFalse(plain.isEmpty)
-        XCTAssertEqual(wire(#""checked":1700000000,"#), plain)
+        XCTAssertFalse(plain.contains("checked"), plain)
+        XCTAssertTrue(wire(#""checked":1700000000,"#).contains(#""prs":{"checked":1700000000,"merged":1"#))
     }
 
     /// Red before #2229. Older than 5 minutes: the list's line "Status from 10m ago" and each row stale, its AX value the

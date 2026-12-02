@@ -171,9 +171,9 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertTrue(Pasteboard.general.data(forType: .png) == nil, "the clip is replaced, not added to")
     }
 
-    /// Red at TIP. The phone relay re-encodes PRs field by field (DchListRow.metaWire): the #2051 status keys never reach
-    /// it, so its wire output is byte-identical with or without them (#2266's counts do: testRelayCarriesTheCounts).
-    func testRelayWireIgnoresTheStatusKeys() {
+    /// #2300: the #2051 status keys now reach the phone under dch's own names (true flags as JSON true, the conflict as
+    /// "mergeable":"conflict"); without them the wire is the plain one.
+    func testRelayWireCarriesTheStatusKeys() {
         func wire(_ item: String) -> String {
             let json = #"[{"name":"a","meta_epoch":3,"meta":{"prs":{"open":[{"# + Self.base + item + #"}],"merged":1}}}]"#
             let rows = DchCommand.parseListJSON(Data(json.utf8))
@@ -183,7 +183,9 @@ final class XrayPRBadgeTests: XCTestCase {
         }
         let plain = wire("")
         XCTAssertFalse(plain.isEmpty)
-        XCTAssertEqual(wire(#","ci":"fail","review":"approved","threads":4,"draft":true,"mergeable":"conflict","autoMerge":true"#), plain)
+        let full = wire(#","ci":"fail","review":"approved","threads":4,"draft":true,"mergeable":"conflict","autoMerge":true"#)
+        XCTAssertTrue(full.contains(#"{"autoMerge":true,"ci":"fail","draft":true,"mergeable":"conflict","num":12,"repo":"acme\/repo","review":"approved","threads":4,"#), full)
+        XCTAssertFalse(plain.contains("ci") || plain.contains("draft"), plain)
     }
 
     /// #2266. Red at base. The kit 0.4.5 counts parse; each on its own: a negative, fraction, string or bool drops that key
@@ -301,7 +303,7 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertEqual(full["approvals"] as? Int, 2)
         XCTAssertEqual(full["comments"] as? Int, 5)
         XCTAssertEqual(full["threads_total"] as? Int, 4)
-        XCTAssertEqual(Set(full.keys), ["url", "repo", "title", "num", "approvals", "comments", "threads_total"])
+        XCTAssertEqual(Set(full.keys), ["url", "repo", "title", "num", "approvals", "comments", "threads_total", "threads"])
         XCTAssertEqual(Set(open("").keys), ["url", "repo", "title", "num"], "absent: no key")
         XCTAssertEqual(Set(open(#","approvals":-1,"comments":"5","threads_total":1.5"#).keys), ["url", "repo", "title", "num"], "junk: no key")
         XCTAssertEqual(open(#","comments":0"#)["comments"] as? Int, 0, "0 is known and goes out")

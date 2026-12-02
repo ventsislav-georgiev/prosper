@@ -2270,6 +2270,14 @@ struct DchListRow: Equatable, Sendable {
             if let n = pr.approvals { o["approvals"] = n }
             if let n = pr.comments { o["comments"] = n }
             if let n = pr.threadsTotal { o["threads_total"] = n }
+            // #2300: the status keys under dch's own names (readStatus); false draft/autoMerge/conflict stay out (= unknown).
+            if let v = pr.ci { o["ci"] = v.rawValue }
+            if let v = pr.review { o["review"] = v.rawValue }
+            if let n = pr.threads { o["threads"] = n }
+            if pr.draft { o["draft"] = true }
+            if pr.conflict { o["mergeable"] = "conflict" }
+            if pr.autoMerge { o["autoMerge"] = true }
+            if !pr.approvers.isEmpty { o["approvers"] = pr.approvers }
             return o
         }
         // #2209: dch sent a prs object with no open PR at all: known empty, goes out as open [] so the phone can tell
@@ -2286,6 +2294,7 @@ struct DchListRow: Equatable, Sendable {
         if open.count < meta.openPRs.count { prs["open_total"] = meta.openPRs.count }
         if let v = meta.openTotal { prs["open_total"] = v }
         if let v = meta.merged { prs["merged"] = v }
+        if let v = meta.checked { prs["checked"] = v }   // #2300: epoch seconds
         m["prs"] = prs
         var w: [String: Any] = ["meta": m]
         if metaEpoch > 0 { w["meta_epoch"] = metaEpoch }
