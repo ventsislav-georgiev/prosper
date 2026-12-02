@@ -170,6 +170,71 @@ final class ControlSessionsTests: XCTestCase {
         try withSeams { refused(try ControlSessions.focus(args(["name": "web"])), ControlSessions.islandOff) }
     }
 
+    /// A notice's body click (ControlSessions.open) is the person's sidebar click, never sessions.focus: the
+    /// person's show (seam; not the agent's quiet one), the row selected and the keys asked into its terminal (#845).
+    /// An unknown name: nothing shown, nothing changed. An open New session form closes, as the manual pick closes it.
+    @MainActor
+    func testOpenIsThePersonsSidebarClick() {
+        let st = base.store([base.session("api", .idle), base.session("web", .idle)])
+        let m = base.windowModel(st)
+        m.setVisible(true)
+        defer { m.close() }
+        _ = base.fakeTerminal(m)
+        m.select(.live(base.paneKey("api")))
+        var person = 0
+        let saved = ControlSessions.showForPerson
+        defer { ControlSessions.showForPerson = saved }
+        ControlSessions.showForPerson = { person += 1; return m }
+        withSeams(model: m, show: m) {
+            ControlSessions.open(name: "nope")
+            XCTAssertEqual(person, 0, "unknown: nothing shown")
+            XCTAssertEqual(m.selection, .live(base.paneKey("api")))
+            ControlSessions.open(name: "web")
+            XCTAssertEqual(person, 1, "the person's show")
+            XCTAssertEqual(shows, 0, "never the agent's quiet show")
+            XCTAssertEqual(m.selection, .live(base.paneKey("web")))
+            XCTAssertTrue(m.terminal.focusPending, "the keys go into its terminal, as a row click's")
+        }
+        base.withNewSessionPrefs {
+            let f = base.newSessionModel(st, AgentWindowD1Tests.SpawnCalls())
+            defer { f.close() }
+            f.select(.live(base.paneKey("api")))
+            f.openNewSession()
+            XCTAssertTrue(f.newSession != nil)
+            ControlSessions.showForPerson = { f }
+            withSeams(model: f) { ControlSessions.open(name: "web") }
+            XCTAssertTrue(f.newSession == nil, "the form closes, as on a row click (sessions.focus refuses instead)")
+            XCTAssertEqual(f.selection, .live(base.paneKey("web")))
+        }
+    }
+
+    /// A notice for another Mac's session opens it: "<host>:<name>" is the sidebar's remote row,
+    /// clicked after the person's show. A host or a name the sidebar does not list: nothing shown, nothing changed.
+    @MainActor
+    func testOpenClicksAnotherMacsRowByHostAndName() {
+        let st = base.store([base.session("api", .idle)])
+        let m = base.windowModel(st)
+        m.setVisible(true)
+        defer { m.close() }
+        _ = base.fakeTerminal(m)
+        m.remoteListed(Data(#"[{"name":"web","alias":"","host":"host-a","state":"idle","stale":false,"cwd":null}]"#.utf8))
+        m.select(.live(base.paneKey("api")))
+        var person = 0
+        let saved = ControlSessions.showForPerson
+        defer { ControlSessions.showForPerson = saved }
+        ControlSessions.showForPerson = { person += 1; return m }
+        withSeams(model: m, show: m) {
+            ControlSessions.open(name: "host-a:nope")
+            ControlSessions.open(name: "host-b:web")
+            XCTAssertEqual(person, 0, "not a row the sidebar lists: nothing shown")
+            XCTAssertEqual(m.selection, .live(base.paneKey("api")))
+            ControlSessions.open(name: "host-a:web")
+            XCTAssertEqual(person, 1, "the person's show")
+            XCTAssertEqual(shows, 0, "never the agent's quiet show")
+            XCTAssertEqual(m.selection, .remote(host: "host-a", name: "web"), "its row clicked")
+        }
+    }
+
     /// #1864 n181: ControlNavTests.withOnePaneKeys for sessions.focus: one stored layout of one pane (api), web shown by
     /// no pane, the keys in api's terminal (a fake-client terminal in a never-shown window). `body` gets the model, api's
     /// view, the window and its host.

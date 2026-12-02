@@ -172,7 +172,7 @@ final class ControlActionsTests: XCTestCase {
         var reg = registry()
         let changes = ControlChanges()
         var notices: [(String, Bool)] = []
-        changes.present = { text, undo in notices.append((text, undo != nil)) }
+        changes.present = { text, undo, _ in notices.append((text, undo != nil)) }
         reg.changes = changes
         let r = await call(reg, "actions.run", ["id": .string("extensionItem\u{1}fake.pick\u{1}Alpha")])
         XCTAssertTrue(r.ok, "\(r)")

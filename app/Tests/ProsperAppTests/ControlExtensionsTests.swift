@@ -67,7 +67,7 @@ final class ControlExtensionsTests: XCTestCase {
         var r = ControlRegistry()
         ControlRegistry.registerExtensions(&r)
         let changes = ControlChanges()
-        changes.present = { [weak self] text, _ in self?.notices.append(text) }
+        changes.present = { [weak self] text, _, _ in self?.notices.append(text) }
         r.changes = changes
         return r
     }

@@ -30,7 +30,7 @@ final class ControlRemoteTests: XCTestCase {
         ControlSessions.storeImages = { src, dir, done in done(AgentPromptImages.write(src, dir: dir, now: Date())) }
         notices = []
         let changes = ControlChanges()
-        changes.present = { text, _ in self.notices.append(text) }
+        changes.present = { text, _, _ in self.notices.append(text) }
         try body(changes)
     }
 

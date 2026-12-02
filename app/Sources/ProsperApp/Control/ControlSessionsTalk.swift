@@ -156,9 +156,9 @@ enum ControlSessionsTalk {
                               run: @escaping @Sendable (AgentPromptIO) -> AgentWindowOutcome,
                               then: @escaping @MainActor @Sendable (AgentWindowOutcome) -> Void = { _ in }) throws {
         if let why = refusal(s, in: st) { throw ControlError(why) }
-        let title = s.title
+        let title = s.title, name = s.name   // A click on the failure's notice opens that session
         let ok = act(s, run) { r in
-            if case .failed(let why) = r { changes.present("Agent's \(what) to \(OutsideText.shown(title, max: 60)) failed: \(OutsideText.shown(why, max: 200))", nil) }
+            if case .failed(let why) = r { changes.present("Agent's \(what) to \(OutsideText.shown(title, max: 60)) failed: \(OutsideText.shown(why, max: 200))", nil, name) }
             then(r)
         }
         guard ok else { throw ControlError(AgentWindowText.busy) }

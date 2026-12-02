@@ -201,7 +201,7 @@ final class ControlClipboardTests: XCTestCase {
         ControlRegistry.registerClipboard(&r)
         let changes = ControlChanges()
         var shown: [(String, (@MainActor () -> Void)?)] = []
-        changes.present = { text, undo in shown.append((text, undo)) }
+        changes.present = { text, undo, _ in shown.append((text, undo)) }
         r.changes = changes
         fill(pb)
         let before = Pasteboard.save(pb, access: .allowed)

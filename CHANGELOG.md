@@ -19,6 +19,8 @@ never leaks into release notes. When you start the next version's draft, drop th
 tag from the now-released section and put it on the new top draft.
 
 ## v2.183.0 *(unreleased)*
+- Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
+  click opens its session. (#4)
 - Settings: an MCP server or hook config edited just as Prosper starts watching it (or right after
   an editor replaces it) is picked up at once, not on the next edit. (#2281)
 
