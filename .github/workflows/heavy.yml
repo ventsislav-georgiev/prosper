@@ -69,10 +69,11 @@ concurrency:
 jobs:
   test:
     runs-on: xcode-27 # same image as release.yml: Xcode 27.0 = Swift 6.4
-    # Build step 25 + plan ~1 + Test step 45 + setup and cache restore ~2 + shard 1's bun (5)
-    # and cache save (~3). Expected: build ~9.5 min (560 s in run 46774105993), tests ~24 min
-    # per shard (1434 s planned).
-    timeout-minutes: 80
+    # Above the step limits' sum, so a run at every step limit still reaches Summary and the save:
+    # Build 25 + Plan 5 + Test 45 + setup and cache restore ~2 + shard 1's bun (5) and cache save
+    # (~3) = ~85 (QA v1071 INFO 1). Expected: build ~9.5 min (560 s in run 46774105993), tests
+    # ~24 min per shard (1434 s planned).
+    timeout-minutes: 90
     strategy:
       # Every shard reports its own reds; shard 1 also saves the build tree.
       fail-fast: false
