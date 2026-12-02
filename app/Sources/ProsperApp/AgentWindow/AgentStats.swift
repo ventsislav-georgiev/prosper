@@ -60,7 +60,30 @@ struct AgentStatsDoc: Decodable, Equatable, Sendable {
         let waste: Waste
         enum CodingKeys: String, CodingKey { case points, spendUsd = "spend_usd", output, workers, waste }
     }
-    struct Group: Decodable, Equatable, Sendable { let name: String?; let members: [String]; let totals: Totals }
+    /// #2323: a group's defect events in the window, by its members' ledger projects (stats.py's defect_count).
+    struct Defects: Decodable, Equatable, Sendable {
+        let count: Int
+        let failReviews: Int
+        let qaFindings: Int
+        enum CodingKeys: String, CodingKey { case count, failReviews = "fail_reviews", qaFindings = "qa_findings" }
+    }
+    /// #2323: stats.py's qa_return() keys beside `totals` are optional: an older kit has none, and each is nil then.
+    struct Group: Decodable, Equatable, Sendable {
+        let name: String?
+        let members: [String]
+        let totals: Totals
+        /// The group's points inside each account's current reset week only.
+        let weekPoints: Double?
+        let qaSpend: Double?
+        let qaShare: Double?
+        let defects: Defects?
+        /// null when the group has no QA spend.
+        let defectsPer100UsdQa: Double?
+        enum CodingKeys: String, CodingKey {
+            case name, members, totals, weekPoints = "week_points", qaSpend = "qa_spend", qaShare = "qa_share", defects
+            case defectsPer100UsdQa = "defects_per_100_usd_qa"
+        }
+    }
     /// A session: its name, whether a transcript of that name was found, its ledger project and total()'s keys inline.
     struct Session: Decodable, Equatable, Sendable {
         let name: String
@@ -303,6 +326,8 @@ struct AgentStatsRow: Identifiable, Equatable {
     /// #2305: the waste columns: compactions and the cache rewrites after idle gaps (USD), as read.
     var compactions: Int?
     var rewrites: Double?
+    /// #2323: a group's defects per $100 of QA spend; nil: no QA spend, an older kit, or not a group.
+    var qaReturn: Double?
     /// Ungrouped and Unattributed: dimmed, always last.
     var dimmed = false
     var note: String?
@@ -310,11 +335,12 @@ struct AgentStatsRow: Identifiable, Equatable {
 }
 
 enum AgentStatsColumn: String, CaseIterable, Hashable {
-    case name, points, spend, closed, prs, perClosed, capacityShare, compactions, rewrites
+    case name, points, spend, closed, prs, perClosed, capacityShare, qaReturn, compactions, rewrites
     var title: String {
         switch self {
         case .name: "Name"; case .points: "Points"; case .spend: "Spend"
         case .closed: "Closed"; case .prs: "PRs merged"; case .perClosed: "Pts / entry"; case .capacityShare: "Of capacity"
+        case .qaReturn: "QA return"
         case .compactions: "Compactions"; case .rewrites: "Idle rewrites"
         }
     }
@@ -341,6 +367,7 @@ struct AgentStatsSort: Equatable {
             case .prs: r.prs.map(Double.init)
             case .perClosed: r.perClosed
             case .capacityShare: r.capacityShare
+            case .qaReturn: r.qaReturn
             case .compactions: r.compactions.map(Double.init)
             case .rewrites: r.rewrites
             }
@@ -366,12 +393,14 @@ enum AgentStatsTable {
     static let ungroupedTitle = "Ungrouped"
     static let unattributedTitle = "Unattributed"
 
+    /// #2323: a group's share of capacity is its week_points (its current reset week only) when stats.py carries them,
+    /// else (an older kit, a session) the window's points as before.
     static func row(_ id: String, _ name: String, _ t: AgentStatsDoc.Totals, capacity: AgentStatsDoc.Capacity,
-                    target: AgentStatsLevel?) -> AgentStatsRow {
+                    group: AgentStatsDoc.Group? = nil, target: AgentStatsLevel?) -> AgentStatsRow {
         AgentStatsRow(id: id, name: name, points: t.points.total, spend: t.spendUsd.total, closed: t.output.entriesClosed,
                       prs: t.output.prsMerged, perClosed: t.output.pointsPerClosedEntry,
-                      capacityShare: share(t.points.total, capacity), compactions: t.waste.compactions.count,
-                      rewrites: t.waste.cacheExpiryRewritesUsd, target: target)
+                      capacityShare: share(group?.weekPoints ?? t.points.total, capacity), compactions: t.waste.compactions.count,
+                      rewrites: t.waste.cacheExpiryRewritesUsd, qaReturn: group?.defectsPer100UsdQa, target: target)
     }
 
     /// #2304: points as a share of a week's capacity (each counted account-week is 100 points); nil without either.
@@ -408,7 +437,7 @@ enum AgentStatsTable {
         switch l {
         case .overview:
             var out = d.groups.enumerated().map { i, g in
-                row("g:\(i)", g.name ?? "Sessions", g.totals, capacity: d.capacity, target: g.name.map { .group(.named($0)) })
+                row("g:\(i)", g.name ?? "Sessions", g.totals, capacity: d.capacity, group: g, target: g.name.map { .group(.named($0)) })
             }
             if !d.ungrouped.isEmpty {
                 out.append(AgentStatsRow(id: "ungrouped", name: ungroupedTitle, dimmed: true,
@@ -547,14 +576,27 @@ enum AgentStatsTable {
             out.append(KPI(title: l == .overview ? "Week used" : "Week used (all accounts)", value: points(used),
                            detail: "of \(points(cap)) (\(d.capacity.accountWeeks) account-weeks)"))
         }
+        let g: AgentStatsDoc.Group? = if case .group(.named(let n)) = l { group(d, n) } else { nil }
         if let p = t.points.total {
-            out.append(KPI(title: "Points", value: points(p), detail: cap > 0 ? percent(p / cap) + " of a week's capacity" : nil))
+            // #2323: a group's share from its current-week points when the kit carries them
+            let detail = g?.weekPoints.map { percent($0 / cap) + " of this week's capacity" } ?? percent(p / cap) + " of a week's capacity"
+            out.append(KPI(title: "Points", value: points(p), detail: cap > 0 ? detail : nil))
         }
         if let s = t.spendUsd.total { out.append(KPI(title: "Spend", value: usd(s), detail: "list price")) }
         if let c = t.output.entriesClosed { out.append(KPI(title: "Entries closed", value: "\(c)", detail: nil)) }
         if let m = t.output.prsMerged { out.append(KPI(title: "PRs merged", value: "\(m)", detail: nil)) }
         if let e = t.output.pointsPerClosedEntry { out.append(KPI(title: "Points per entry", value: points(e), detail: "per closed entry")) }
+        if let q = g?.defects { out.append(qaKPI(q, g)) }
         return out
+    }
+
+    /// #2323: a group's QA return: defects per $100 of QA spend, with the QA share of its spend; with no QA spend, the
+    /// defect count alone (no rate is invented).
+    static func qaKPI(_ q: AgentStatsDoc.Defects, _ g: AgentStatsDoc.Group?) -> KPI {
+        let defects = q.count == 1 ? "1 defect" : "\(q.count) defects"
+        guard let r = g?.defectsPer100UsdQa, let qa = g?.qaSpend else { return KPI(title: "QA return", value: defects, detail: "no QA spend") }
+        let share = g?.qaShare.map { " \u{00B7} " + percent($0) + " of spend" } ?? ""
+        return KPI(title: "QA return", value: points(r), detail: "defects / $100 QA (\(defects), \(usd(qa)))" + share)
     }
 
     static func points(_ v: Double) -> String { String(format: v >= 100 ? "%.0f" : "%.1f", v) }

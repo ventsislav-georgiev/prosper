@@ -198,6 +198,66 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(AgentStatsTable.percent(0.0075), "1%")
     }
 
+    // MARK: QA return and week points (#2323)
+
+    /// The fixture as a kit with #2322 prints it: each group's qa_return() keys beside its totals. Alpha: 20 points in
+    /// the current reset week (30 in the window), $10 of QA, 3 defects; Beta: no QA member, so no rate.
+    static let weekFixture = fixture
+        .replacingOccurrences(of: #"{"name": "Alpha", "members": ["api", "web"], "#, with: #"{"name": "Alpha", "members": ["api", "web"], "week_points": 20.0, "qa_spend": 10.0, "qa_share": 0.1, "defects": {"count": 3, "fail_reviews": 1, "qa_findings": 2}, "defects_per_100_usd_qa": 30.0, "#)
+        .replacingOccurrences(of: #"{"name": "Beta", "members": ["ops"], "#, with: #"{"name": "Beta", "members": ["ops"], "week_points": 1.0, "qa_spend": 0.0, "qa_share": 0.0, "defects": {"count": 2, "fail_reviews": 2, "qa_findings": 0}, "defects_per_100_usd_qa": null, "#)
+
+    func testDecodesQAReturnKeysAndAnOlderKitWithout() throws {
+        XCTAssertNotEqual(Self.weekFixture, Self.fixture)
+        let g = try AgentStatsDoc.decode(Data(Self.weekFixture.utf8)).groups
+        XCTAssertEqual(g.map(\.weekPoints), [20, 1])
+        XCTAssertEqual(g.map(\.qaSpend), [10, 0])
+        XCTAssertEqual(g.map(\.qaShare), [0.1, 0])
+        XCTAssertEqual(g[0].defects, .init(count: 3, failReviews: 1, qaFindings: 2))
+        XCTAssertEqual(g.map(\.defectsPer100UsdQa), [30, nil], "no QA spend: null rate")
+        let old = try doc().groups   // the fixture without the keys: an older kit
+        XCTAssertEqual(old.map(\.weekPoints), [nil, nil])
+        XCTAssertEqual(old.map(\.defects), [nil, nil])
+        XCTAssertEqual(old.map(\.qaSpend) + old.map(\.qaShare) + old.map(\.defectsPer100UsdQa), [nil, nil, nil, nil, nil, nil])
+    }
+
+    func testQAReturnAtTheGroupComparisonAndAGroup() throws {
+        let d = try AgentStatsDoc.decode(Data(Self.weekFixture.utf8))
+        let over = AgentStatsTable.children(d, .overview)
+        XCTAssertEqual(over.map(\.qaReturn), [30, nil, nil, nil], "Alpha's rate; Beta has no QA spend; Ungrouped and Unattributed none")
+        let cols = AgentStatsTableView.columns(over)
+        XCTAssertEqual(cols, [.points, .spend, .closed, .prs, .perClosed, .capacityShare, .qaReturn, .compactions, .rewrites])
+        XCTAssertEqual(AgentStatsColumn.qaReturn.title, "QA return")
+        XCTAssertEqual(over.map(AgentStatsTableView.qaReturnText), ["30.0", nil, nil, nil], "nil: the cell's dash, never 0")
+        XCTAssertEqual(AgentStatsTableView.qaReturnLabel(over[0]), "QA return 30.0 defects per 100 dollars of QA")
+        XCTAssertEqual(AgentStatsTableView.qaReturnLabel(over[1]), "QA return none")
+        var s = AgentStatsSort()
+        s.click(.qaReturn)
+        XCTAssertEqual(s.apply(over).map(\.name), ["Alpha", "Beta", "Ungrouped", "Unattributed"])
+        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Alpha"))).last,
+                       .init(title: "QA return", value: "30.0", detail: "defects / $100 QA (3 defects, $10.00) \u{00B7} 10% of spend"))
+        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Beta"))).last, .init(title: "QA return", value: "2 defects", detail: "no QA spend"))
+        XCTAssertFalse(AgentStatsTable.kpis(d, .overview).map(\.title).contains("QA return"), "the overview compares groups in the table")
+        XCTAssertFalse(AgentStatsTable.kpis(d, .session(.named("Alpha"), "api")).map(\.title).contains("QA return"))
+        XCTAssertEqual(AgentStatsTableView.columns(AgentStatsTable.children(d, .group(.named("Alpha")))), AgentStatsTableView.numberColumns,
+                       "sessions carry no QA return: no column of dashes")
+        // an older kit: no column, no KPI, the table and strip as before
+        let old = try doc()
+        XCTAssertEqual(AgentStatsTableView.columns(AgentStatsTable.children(old, .overview)), AgentStatsTableView.numberColumns)
+        XCTAssertEqual(AgentStatsTable.kpis(old, .group(.named("Alpha"))).map(\.title),
+                       ["Week used (all accounts)", "Points", "Spend", "Entries closed", "PRs merged", "Points per entry"])
+    }
+
+    func testCapacityShareFromWeekPointsElseTheWindow() throws {
+        let d = try AgentStatsDoc.decode(Data(Self.weekFixture.utf8))   // 200 points of capacity
+        XCTAssertEqual(AgentStatsTable.children(d, .overview).map(\.capacityShare), [0.1, 0.005, nil, 0.0075],
+                       "Alpha 20 and Beta 1 week points, not 30 and 2 in the window; Unattributed carries no week split: its window points")
+        XCTAssertEqual(AgentStatsTable.children(d, .group(.named("Alpha"))).map(\.capacityShare), [0.1, 0.05], "sessions: the window")
+        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Alpha")))[1], .init(title: "Points", value: "30.0", detail: "10% of this week's capacity"))
+        let old = try doc()   // an older kit: the window's points, as before
+        XCTAssertEqual(AgentStatsTable.children(old, .overview).map(\.capacityShare), [0.15, 0.01, nil, 0.0075])
+        XCTAssertEqual(AgentStatsTable.kpis(old, .group(.named("Alpha")))[1].detail, "15% of a week's capacity")
+    }
+
     // MARK: phase 3 (#2305)
 
     func testWasteAtEachLevelAsRead() throws {

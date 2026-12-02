@@ -40,6 +40,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray drawer: the bottom pane's fold chevron has its own slot after the tabs, so in a narrow
   drawer it no longer covers the Shells tab or takes its clicks, and find (Command-F or "/") unfolds
   a folded top half so its filter shows. (#2337)
+- Agent Sessions Stats: each group shows its QA return (defects per $100 of QA spend) in the group
+  comparison and on its own page, and a group's "Of capacity" share counts only this week's points
+  (with an older kit, the window's points as before). (#2323)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

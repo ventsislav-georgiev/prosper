@@ -157,16 +157,32 @@ struct AgentStatsTableView: View {
 
     static let numberColumns: [AgentStatsColumn] = [.points, .spend, .closed, .prs, .perClosed, .capacityShare, .compactions, .rewrites]
 
+    /// #2323: the columns these rows show: QA return (after Of capacity) only when a row carries it, so a document
+    /// from an older kit draws the table as before.
+    static func columns(_ rows: [AgentStatsRow]) -> [AgentStatsColumn] {
+        guard rows.contains(where: { $0.qaReturn != nil }), let i = numberColumns.firstIndex(of: .capacityShare) else { return numberColumns }
+        var out = numberColumns
+        out.insert(.qaReturn, at: i + 1)
+        return out
+    }
+
+    /// #2323: a row's QA return as the cell says it, and its spoken form.
+    static func qaReturnText(_ r: AgentStatsRow) -> String? { r.qaReturn.map(AgentStatsTable.points) }
+    static func qaReturnLabel(_ r: AgentStatsRow) -> String {
+        r.qaReturn.map { "QA return " + AgentStatsTable.points($0) + " defects per 100 dollars of QA" } ?? "QA return none"
+    }
+
     var body: some View {
         let parent = rows.filter { !$0.dimmed }.compactMap(\.points).reduce(0, +)
+        let qa = Self.columns(rows).contains(.qaReturn)
         VStack(spacing: 0) {
             HStack(spacing: sz(8)) {
                 header(.name).frame(maxWidth: .infinity, alignment: .leading)
-                ForEach(Self.numberColumns, id: \.self) { header($0).frame(width: sz(80), alignment: .trailing) }
+                ForEach(Self.columns(rows), id: \.self) { header($0).frame(width: sz(80), alignment: .trailing) }
             }
             .padding(.vertical, sz(6)).padding(.horizontal, sz(8))
             Rectangle().fill(Neon.stroke).frame(height: 1)
-            ForEach(rows) { r in row(r, parent: parent).id(r.id) }
+            ForEach(rows) { r in row(r, parent: parent, qa: qa).id(r.id) }
         }
     }
 
@@ -181,7 +197,7 @@ struct AgentStatsTableView: View {
         .buttonStyle(.plain)
     }
 
-    func row(_ r: AgentStatsRow, parent: Double) -> some View {
+    func row(_ r: AgentStatsRow, parent: Double, qa: Bool) -> some View {
         let selected = stats.selection[stats.level] == r.id
         return HStack(spacing: sz(8)) {
             VStack(alignment: .leading, spacing: sz(3)) {
@@ -198,6 +214,7 @@ struct AgentStatsTableView: View {
             cell(r.prs.map(String.init))
             cell(r.perClosed.map(AgentStatsTable.points))
             cell(r.capacityShare.map(AgentStatsTable.percent))
+            if qa { cell(Self.qaReturnText(r)).accessibilityLabel(Self.qaReturnLabel(r)) }
             cell(r.compactions.map(String.init))
             cell(r.rewrites.map(AgentStatsTable.usd))
         }
