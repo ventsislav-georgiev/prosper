@@ -238,9 +238,8 @@ struct XrayAnswerEditor: View {
                     .lineLimit(3, reservesSpace: true)   // a fixed height: typing never moves the line under it
                     .accessibilityLabel("Answer to question \(q.id)")
                     .focused($focused)
-                    // #2156: an open takes the keys (the editor appears with answerFocused already set: onAppear)
-                    .onAppear { if panel.answerFocused { focused = true } }
-                    .onChange(of: panel.answerFocused) { _, v in focused = v }
+                    // #2314: an open (and a chip) gives the field the keys in AppKit terms; the field reports when it has them
+                    .background(XrayAnswerKeys(want: panel.answerFocused))
                     .onChange(of: focused) { _, v in panel.answerFocused = v }
                     .onKeyPress(keys: [.return, .escape]) { k in key(k) }   // #2296
                 HStack(spacing: sz(6)) {
@@ -301,6 +300,73 @@ struct XrayAnswerEditor: View {
             .accessibilityLabel(s ?? "")
             .accessibilityHidden(s == nil)
             .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// #2314 (operator 2026-12-02): the field's keys. SwiftUI's focus alone never moved them out of the session's terminal (an
+/// AppKit view) in the drawer, and a closed box left them with the window. Behind the field: while `want`, the field
+/// under it is the window's first responder; when it goes (Send, Esc) or `want` ends, the view that had the keys before
+/// gets them back, only when they are stranded (the window, the root view, the field); keys moved elsewhere stay.
+struct XrayAnswerKeys: NSViewRepresentable {
+    let want: Bool
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ a: Anchor, context: Context) { a.want = want }
+    static func dismantleNSView(_ a: Anchor, coordinator: ()) { a.giveBack() }
+
+    final class Anchor: NSView {
+        var want = false { didSet { if want != oldValue { later() } } }
+        private weak var back: NSView?   // who had the keys before the field
+        private weak var field: NSView?   // the field given them
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { later() }
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }   // behind the field: never takes a click
+
+        /// After this update: the field's own view is in the window by then.
+        private func later() {
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.apply() } }
+        }
+
+        private func apply() {
+            guard let w = window else { return }
+            guard want else { return giveBack() }
+            guard let f = fieldUnder(), !holds(w.firstResponder, f) else { return }
+            if let r = w.firstResponder as? NSView, r !== w.contentView { back = r }
+            field = f
+            w.makeFirstResponder(f)
+        }
+
+        /// The text view under the anchor (the TextField's own): the smallest that holds its centre.
+        private func fieldUnder() -> NSView? {
+            guard let root = window?.contentView else { return nil }
+            let c = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)
+            func texts(_ v: NSView) -> [NSView] {
+                ((v is NSTextField || (v as? NSTextView)?.isFieldEditor == false) ? [v] : []) + v.subviews.flatMap(texts)
+            }
+            return texts(root).filter { !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: nil).contains(c) }
+                .min { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
+        }
+
+        private func holds(_ r: NSResponder?, _ f: NSView) -> Bool {
+            r === f || (r as? NSView)?.isDescendant(of: f) == true || ((r as? NSText)?.delegate as AnyObject?) === f
+        }
+
+        /// The keys back to `back`, a turn later (the field leaves in this update), only when nobody took them.
+        func giveBack() {
+            let (b, f) = (back, field)
+            (back, field) = (nil, nil)
+            guard let b else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                guard let w = b.window, !b.isHiddenOrHasHiddenAncestor else { return }
+                let r = w.firstResponder
+                let stranded = r == nil || r === w || r === w.contentView || (r as? NSView)?.window == nil
+                    || f.map { self.holds(r, $0) } == true
+                if stranded { w.makeFirstResponder(b) }
+            } }
+        }
     }
 }
 
