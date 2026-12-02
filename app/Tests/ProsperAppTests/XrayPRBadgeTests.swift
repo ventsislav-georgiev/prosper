@@ -434,14 +434,14 @@ final class XrayPRBadgeTests: XCTestCase {
         _ = ThemeStore.shared
         let saved = ThemeRuntime.scale
         defer { ThemeRuntime.scale = saved }
-        let long = "fix(cde): pin the std modules the CDE image needs, so a stale cache never breaks the nightly build again"
+        let long = "fix(dev): pin the std modules the dev image needs, so a stale cache never breaks the nightly build again"
         let full: [XrayPRBadge] = [.ci(.pass), .review(.approved), .approvals(1), .threads(2, of: 4), .comments(15), .conflict]
         let rows: [(title: String, detail: String, badges: [XrayPRBadge])] = [
             ("r#1", "short", full),
-            ("astrada-integration-api#1230", long, [.ci(.pending), .review(.required), .approvals(3), .threads(1), .comments(4), .draft]),
+            ("example-billing-gateway#1230", long, [.ci(.pending), .review(.required), .approvals(3), .threads(1), .comments(4), .draft]),
             ("web-shop#23231", long, [.ci(.pass)]),
             ("r#4", "short", [.comments(2)]),
-            ("hawkapps#1740", long, [.ci(.pending), .review(.approved), .comments(1), .conflict]),
+            ("ui-kits#11740", long, [.ci(.pending), .review(.approved), .comments(1), .conflict]),
             ("web-shop#24148", long, []),
             ("r#7", "short", [.review(.required), .threads(3), .draft]),
         ]
