@@ -46,19 +46,6 @@ final class FileWatcherWiringTests: XCTestCase {
         try h.close()
     }
 
-    /// The first write after "armed": rewritten in place once a second until `rec` sees an apply, up to `seconds`.
-    /// "Armed" is the descriptor open, and the source's vnode registration comes after it on the watcher's queue;
-    /// a write between the two fires nothing (vnode events are edges, not state), and a single write then never reaches
-    /// apply (the Bun row's first write on CI shard 2, run 46741672985, 3 attempts of 3). Every rewrite is a real change.
-    private func writeUntilApplied(_ text: String, to url: URL, _ rec: Recorder, within seconds: TimeInterval) throws -> Bool {
-        let end = Date().addingTimeInterval(seconds)
-        repeat {
-            try rewriteInPlace(text, to: url)
-            if poll(min(1, max(0, end.timeIntervalSinceNow)), { rec.applied >= 1 }) { return true }
-        } while Date() < end
-        return false
-    }
-
     /// Stops `watcher` and returns once nothing it fired can still reach main: the stop block has
     /// run when its descriptor is closed (after that the debounce sends nothing), and a marker
     /// queued on main after that point runs after any callback already queued.
@@ -109,7 +96,8 @@ final class FileWatcherWiringTests: XCTestCase {
         }
         XCTAssertTrue(poll(10) { openDescriptors(under: dir) == 1 }, "armed within 10 s")
 
-        XCTAssertTrue(try writeUntilApplied(Self.mcpJSON("api"), to: file, rec, within: 10), "a write reaches apply within 10 s")
+        try rewriteInPlace(Self.mcpJSON("api"), to: file)
+        XCTAssertTrue(poll(10) { rec.applied >= 1 }, "a write reaches apply within 10 s")
         XCTAssertEqual(rec.notified.last, ["api"], "the reload posted the servers it read")
         XCTAssertEqual(Preferences.mcpServers.map { $0.id }, ["api"], "the reload committed the file")
 
@@ -143,7 +131,8 @@ final class FileWatcherWiringTests: XCTestCase {
         }
         XCTAssertTrue(poll(10) { openDescriptors(under: dir) == 1 }, "armed within 10 s")
 
-        XCTAssertTrue(try writeUntilApplied(Self.hooksJSON("echo api"), to: file, rec, within: 10), "a write reaches apply within 10 s")
+        try rewriteInPlace(Self.hooksJSON("echo api"), to: file)
+        XCTAssertTrue(poll(10) { rec.applied >= 1 }, "a write reaches apply within 10 s")
         XCTAssertEqual(rec.notified.last, ["echo api"], "the reload posted the hooks it read")
         XCTAssertEqual(Preferences.hooks.map { $0.command }, ["echo api"], "the reload committed the file")
 
@@ -174,7 +163,8 @@ final class FileWatcherWiringTests: XCTestCase {
         XCTAssertTrue(harness.eventsWatcher != nil, "watchEvents made a watcher")
         XCTAssertTrue(poll(10) { openDescriptors(under: dir) == 1 }, "armed within 10 s")
 
-        XCTAssertTrue(try writeUntilApplied(#"["PreToolUse"]"#, to: events, rec, within: 10), "a write reaches apply within 10 s")
+        try rewriteInPlace(#"["PreToolUse"]"#, to: events)
+        XCTAssertTrue(poll(10) { rec.applied >= 1 }, "a write reaches apply within 10 s")
 
         let before = rec.applied
         try Data(#"["PostToolUse"]"#.utf8).write(to: events, options: .atomic)

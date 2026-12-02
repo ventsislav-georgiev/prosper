@@ -42,9 +42,21 @@ final class FileWatcher {
     /// Runs every delayed item (the retry and the debounce), on `queue` only. Nil: `queue.asyncAfter`.
     /// A row passes a recorder and performs the items itself on `queue`: no timer fires on its own.
     private let schedule: ((TimeInterval, DispatchWorkItem) -> Void)?
+    /// What the file looked like when last seen (taken at init, before the first open, then at every arm).
+    /// A vnode event is an edge: a write between open() and the source registering fires nothing, so
+    /// an arm that finds a different stamp after it resumed the source fires once (#2281).
+    struct Stamp: Equatable { let sec: Int, nsec: Int, size: off_t, ino: ino_t }
+    private var seen: Stamp?
+    /// Test seam, called on `queue` right after a successful open, before the source is made: a row
+    /// writes the file here to land in the gap. Nil in the app.
+    private let afterOpen: (() -> Void)?
 
     init(url: URL, absent: Bool = false, retryCeiling: TimeInterval = 1, remote: Bool = false,
-         schedule: ((TimeInterval, DispatchWorkItem) -> Void)? = nil, onChange: @escaping @Sendable () -> Void) {
+         schedule: ((TimeInterval, DispatchWorkItem) -> Void)? = nil, afterOpen: (() -> Void)? = nil,
+         onChange: @escaping @Sendable () -> Void) {
+        var st = stat()
+        seen = stat(url.path, &st) == 0 ? Self.stamp(st) : nil
+        self.afterOpen = afterOpen
         self.url = url
         self.absent = absent
         self.retryCeiling = retryCeiling
@@ -68,8 +80,14 @@ final class FileWatcher {
     // DispatchSource.cancel is thread-safe; the cancel handler closes the descriptor (#1130).
     deinit { source?.cancel() }
 
+    private static func stamp(_ st: stat) -> Stamp {
+        Stamp(sec: st.st_mtimespec.tv_sec, nsec: st.st_mtimespec.tv_nsec, size: st.st_size, ino: st.st_ino)
+    }
+
     /// `afterAbsence`: an earlier look found no file here, so the one now found is a change.
-    private func arm(afterAbsence: Bool = false) {
+    /// `beforeReload`: called by the debounced item, which queues onChange right after (it reads the file
+    /// after this arm), so no second fire is needed for a change seen here.
+    private func arm(afterAbsence: Bool = false, beforeReload: Bool = false) {
         guard !stopped else { return }
         // O_NONBLOCK: a FIFO at the path would otherwise block this queue until a writer opens it.
         let fd = open(url.path, O_EVTONLY | O_NONBLOCK)
@@ -83,6 +101,7 @@ final class FileWatcher {
             after(retryDelay, DispatchWorkItem { [weak self] in self?.arm(afterAbsence: true) })
             return
         }
+        afterOpen?()
         retryDelay = 0
         everArmed = true
         let src = DispatchSource.makeFileSystemObjectSource(
@@ -100,7 +119,13 @@ final class FileWatcher {
         src.setCancelHandler { close(fd) }
         source = src
         src.resume()
-        if afterAbsence { fire() }   // the path appeared since the last look (#1147)
+        // Stamped after resume: a write before it is seen here, one after it fires the source (#2281).
+        var st = stat()
+        let now = fstat(fd, &st) == 0 ? Self.stamp(st) : nil
+        let changed = now != seen
+        seen = now
+        // The path appeared since the last look (#1147), or the file changed in the open-to-resume gap.
+        if afterAbsence || (changed && !beforeReload) { fire() }
     }
 
     private func fire() {
@@ -110,7 +135,7 @@ final class FileWatcher {
             guard let self, !self.stopped else { return }
             // Re-arm in this same item, before onChange is queued: the path is looked at before the
             // reload reads it, so a file created after this look fires again (two timers had no order).
-            if self.rearmPending { self.rearmPending = false; self.arm() }
+            if self.rearmPending { self.rearmPending = false; self.arm(beforeReload: true) }
             DispatchQueue.main.async { cb() }
         }
         debounce = work

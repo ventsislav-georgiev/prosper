@@ -180,6 +180,34 @@ final class FileWatcherTests: XCTestCase {
         XCTAssertFalse(poll(2) { fires.n > 0 }, "the first arm of an existing file fired: \(fires.n)")
     }
 
+    /// #2281: a write between the open and the source registering raises no vnode event; the arm stamps the
+    /// file after it resumed the source and fires once when that differs from the stamp taken at init.
+    /// The `afterOpen` seam writes in that gap. Waits: the fire, 10 s; no second within 2 s.
+    func testWriteBetweenOpenAndResumeReachesOnChange() throws {
+        let dir = tempDir("fw-gap")
+        let file = try XCTUnwrap(try files(1, in: dir).first)
+        let fires = Fires()
+        let watcher = FileWatcher(url: file, afterOpen: {
+            try? Data("changed in the gap\n".utf8).write(to: file)
+        }, onChange: counting(fires))
+        defer { watcher.stop() }
+        XCTAssertTrue(poll(10) { fires.n == 1 }, "the gap write fires within 10 s: \(fires.n)")
+        XCTAssertFalse(poll(2) { fires.n > 1 }, "one fire: \(fires.n)")
+    }
+
+    /// #2281: the hook runs but writes nothing: the stamp is the one taken at init, nothing fires.
+    func testUnchangedFileDoesNotFireOnArm() throws {
+        let dir = tempDir("fw-unchanged")
+        let file = try XCTUnwrap(try files(1, in: dir).first)
+        let fires = Fires()
+        let armed = expectation(description: "afterOpen ran")
+        let watcher = FileWatcher(url: file, afterOpen: { armed.fulfill() }, onChange: counting(fires))
+        defer { watcher.stop() }
+        wait(for: [armed], timeout: 10)
+        watcher.queue.sync {}   // the arm has finished
+        XCTAssertFalse(poll(2) { fires.n > 0 }, "an unchanged file fired on arm: \(fires.n)")
+    }
+
     /// `absent: true` (the viewer's first load found nothing): a file there by the first arm was
     /// created since, so that arm fires once. Waits: the fire, 10 s; no second within 2 s.
     func testAbsentCallerFiresOnTheFirstArm() throws {
