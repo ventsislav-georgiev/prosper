@@ -2432,6 +2432,85 @@ enum XrayAutoMergeItem: Equatable, Sendable {
     var enabled: Bool { if case .turn = self { true } else { false } }
 }
 
+/// #2309 (operator 12-02: no auto-merge status on the PRs tab, and it should be clickable): a PR row's auto-merge state
+/// in its own column at the row's end, always drawn for a row with a pullURL, from the same item as the menu.
+enum XrayAutoMergeMark: Equatable, Sendable {
+    case on, off, working
+    /// gh missing or the repo does not allow it: dimmed, the reason as its help; `on` keeps what the row shows.
+    case unavailable(on: Bool, why: String)
+
+    /// `shown`: the row's auto-merge as drawn (Prosper's own last run, else the meta).
+    static func of(_ item: XrayAutoMergeItem, shown: Bool) -> Self {
+        switch item {
+        case .turn(let turnOn): turnOn ? .off : .on
+        case .working: .working
+        case .installGh: .unavailable(on: shown, why: XrayAutoMergeItem.installText)
+        case .repoOff: .unavailable(on: false, why: XrayAutoMergeItem.repoOffText)
+        }
+    }
+
+    /// What a click turns it to (the menu item's turn); nil: a click does nothing.
+    var turn: Bool? {
+        switch self {
+        case .on: false
+        case .off: true
+        default: nil
+        }
+    }
+
+    var words: String {
+        switch self {
+        case .on: "Auto-merge on"
+        case .off: "Auto-merge off"
+        case .working: "Setting auto-merge"
+        case .unavailable(let on, _): on ? "Auto-merge on, cannot be changed here" : "Auto-merge unavailable"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .on: "Auto-merge is on: click to turn it off"
+        case .off: "Auto-merge is off: click to turn it on"
+        case .working: XrayAutoMergeItem.working.title
+        case .unavailable(let on, let why): on ? "Auto-merge is on. \(why)" : why
+        }
+    }
+}
+
+/// #2309: the auto-merge column: on in full ink (the done green), off and unavailable dimmed, a spinner while a run is
+/// in flight; a click on on/off runs the menu item's turn. nil: an empty column of the same width (a PR row with no
+/// pullURL), so every row's badges stay in their columns.
+struct XrayAutoMergeMarkView: View {
+    let mark: XrayAutoMergeMark?
+    var turn: (Bool) -> Void = { _ in }
+
+    var body: some View {
+        // the column's width is the glyph's in the row's font, whatever is drawn over it (the spinner too)
+        Image(systemName: XrayPRBadge.autoMerge.symbol).hidden().accessibilityHidden(true)
+            .overlay { if let mark { content(mark).help(mark.help).accessibilityLabel(mark.words) } }
+            .fixedSize()
+    }
+
+    /// A click: on/off run the turn, the rest nothing.
+    func click() { if let t = mark?.turn { turn(t) } }
+
+    @ViewBuilder func content(_ m: XrayAutoMergeMark) -> some View {
+        let glyph = Image(systemName: XrayPRBadge.autoMerge.symbol)
+        switch m {
+        case .on, .off:
+            Button { click() } label: {
+                glyph.foregroundStyle(m == .on ? XrayInk.statusInk(.good) : XrayInk.textSecondary).opacity(m == .on ? 1 : 0.45)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        case .working:
+            ProgressView().controlSize(.mini)
+        case .unavailable(let on, _):
+            glyph.foregroundStyle(XrayInk.textSecondary).opacity(on ? 0.6 : 0.25).accessibilityElement(children: .ignore)
+        }
+    }
+}
+
 /// #2223: one PR row's auto-merge state, pure so the flow is tested without a view. `override` is what Prosper's own
 /// last good run set (the badge shows it at once) until the meta says the same; one run at a time.
 struct XrayAutoMergeRow: Equatable {
@@ -2585,25 +2664,32 @@ struct XrayPRRow: View {
 
     var body: some View {
         let meta = l.badges.contains(.autoMerge), row = merge.rows[url.absoluteString]
-        let shown = Self.line(l, autoMerge: row?.shown(meta: meta) ?? meta)
+        let on = row?.shown(meta: meta) ?? meta
+        let shown = Self.line(l, autoMerge: on)
+        // #2309: auto-merge has its own column at the row's end (the mark), so the state column leaves it out
+        let drawn = Self.line(l, autoMerge: false)
+        let item = merge.item(url, meta: meta)
+        let toggle: (Bool) -> Void = { [merge, url] on in Task { await merge.toggle(url, on: on) } }
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if let open {
-                    Button { open(url) } label: { list.line(shown, tip: l.detail).contentShape(Rectangle()) }
-                        .buttonStyle(.plain)
-                        .pointerStyle(.link)
-                        // #2265: the title's help is on the line's texts (tip:): a .help here wins over every .help in
-                        // the label, the badges' too; AX keeps the title as the button's help
-                        .accessibilityHint(l.detail)
-                        .accessibilityLabel(shown.openLabel)   // #2051: the badges in words
-                        .accessibilityValue(shown.axValue)   // #2229: "Status from 7 minutes ago" while stale
-                        .accessibilityAddTraits(.isButton)
-                } else {
-                    list.line(shown)
+            HStack(spacing: sz(4)) {
+                Group {
+                    if let open {
+                        Button { open(url) } label: { list.line(drawn, tip: l.detail).contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .pointerStyle(.link)
+                            // #2265: the title's help is on the line's texts (tip:): a .help here wins over every .help in
+                            // the label, the badges' too; AX keeps the title as the button's help
+                            .accessibilityHint(l.detail)
+                            .accessibilityLabel(shown.openLabel)   // #2051: the badges in words
+                            .accessibilityValue(shown.axValue)   // #2229: "Status from 7 minutes ago" while stale
+                            .accessibilityAddTraits(.isButton)
+                    } else {
+                        list.line(drawn)   // #2309: the mark beside it reads the auto-merge state
+                    }
                 }
+                .modifier(XrayCopyMenu(copy: l.copy, merge: item, toggle: toggle))
+                XrayAutoMergeMarkView(mark: item.map { XrayAutoMergeMark.of($0, shown: on) }, turn: toggle)   // #2309
             }
-            .modifier(XrayCopyMenu(copy: l.copy, merge: merge.item(url, meta: meta),
-                                   toggle: { [merge, url] on in Task { await merge.toggle(url, on: on) } }))
             if let status = row?.status {
                 Text(verbatim: status).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
                     .padding(.leading, sz(18))
@@ -2848,7 +2934,10 @@ struct XrayBottomList: View {
         if let url = l.url {
             XrayPRRow(l: l, url: url, list: self, merge: XrayAutoMerge.shared)   // #2204 link, #2223 auto-merge
         } else {
-            line(l).modifier(XrayCopyMenu(copy: l.copy))
+            HStack(spacing: sz(4)) {
+                line(l).modifier(XrayCopyMenu(copy: l.copy))
+                if !l.badges.isEmpty { XrayAutoMergeMarkView(mark: nil) }   // #2309: a PR row's empty auto-merge column
+            }
         }
     }
 

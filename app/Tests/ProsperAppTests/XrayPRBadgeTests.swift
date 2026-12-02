@@ -386,6 +386,37 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertEqual(a["15 conversation and inline comments"], b["2 conversation and inline comments"], "\(a) \(b)")
     }
 
+    /// #2309: an off row's mark help with the shared model (gh unknown or found), or gh missing on this Mac.
+    static let markTips: Set<String> = [XrayAutoMergeMark.off.help, XrayAutoMergeItem.installText]
+
+    /// #2309 (red before it: no mark). Drawn, a row with a pullURL ends in its auto-merge mark, a PR row with none in an
+    /// empty column of the same width, so the CI column and the mark still line up across the three; the on row's
+    /// auto-merge shows in the mark only, not in the state column too. Hosted in a never-shown window, with an opener.
+    func testAutoMergeColumnLinesUp() throws {
+        _ = ThemeStore.shared
+        let p = XrayPanelModel(target: XrayTarget(name: "api", dir: "/tmp/dch-test"), tab: .tasks)
+        p.openURL = { _ in }
+        let lines = [XrayBottomLine(id: "0 r#1", title: "r#1", url: URL(string: "https://github.com/example/r/pull/1"), badges: [.ci(.pass)]),
+                     XrayBottomLine(id: "1 r#2", title: "r#2", badges: [.ci(.fail), .review(.approved)]),
+                     XrayBottomLine(id: "2 r#3", title: "r#3", url: URL(string: "https://github.com/example/r/pull/3"), badges: [.ci(.pending), .autoMerge])]
+        let (win, host) = AXTreeSupport.hosted(XrayBottomList(symbol: "arrow.triangle.pull", lines: lines, empty: "", unknown: "")
+            .environment(\.xrayBottomOpen, XrayBottomOpener(panel: p)), CGSize(width: 480, height: 160))
+        defer { win.contentView = nil; win.close() }
+        XCTAssertFalse(win.isVisible, "never shown")
+        host.layoutSubtreeIfNeeded()
+        let row = sz(XrayText.rowHeight)
+        let r = try (0..<3).map { try firstX(host, y: sz(XrayText.pad) + row * (CGFloat($0) + 0.5)) }
+        XCTAssertNotNil(r[0]["CI checks passed"], "\(r)")
+        XCTAssertEqual(r[0]["CI checks passed"], r[1]["CI checks failed"], "\(r)")
+        XCTAssertEqual(r[0]["CI checks passed"], r[2]["CI checks are running"], "\(r)")
+        let mark = { (d: [String: CGFloat]) in d.filter { $0.key.hasPrefix("Auto-merge") || $0.key.hasPrefix("Install") }.values.min() }
+        XCTAssertNotNil(mark(r[0]), "\(r[0])")
+        XCTAssertEqual(mark(r[0]), mark(r[2]), "\(r)")
+        XCTAssertNil(mark(r[1]), "no pullURL: an empty column")
+        XCTAssertNil(r[2][XrayPRBadge.autoMerge.help], "the mark only, not the state column too: \(r[2])")
+        XCTAssertTrue(r[2].keys.contains { $0.hasPrefix("Auto-merge is on") }, "\(r[2])")
+    }
+
     /// Each tooltip's first x along the row at `y` (2-point steps).
     func firstX(_ host: NSView, y: CGFloat) throws -> [String: CGFloat] {
         let sel = Selector(("dynamicToolTipStringAtPoint:trackingRect:"))
@@ -435,8 +466,10 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertEqual(t.first { $0.reads(open12) }?.help, "Fix the parser", "AX: the title stays the button's help")
         let y = sz(XrayText.pad) + sz(XrayText.rowHeight) / 2   // the row's middle (the hosting view is flipped)
         XCTAssertTrue(host.isFlipped)
-        XCTAssertEqual(try tooltips(host, y: y), ["Fix the parser", "CI checks passed (status from 12 minutes ago)",
-                                                  "Approved (status from 12 minutes ago)", "2 unresolved review threads"])
+        let tips = try tooltips(host, y: y)
+        XCTAssertEqual(Array(tips.dropLast()), ["Fix the parser", "CI checks passed (status from 12 minutes ago)",
+                                                "Approved (status from 12 minutes ago)", "2 unresolved review threads"])
+        XCTAssertTrue(Self.markTips.contains(tips.last ?? ""), "#2309: the auto-merge mark last: \(tips)")
         XCTAssertFalse(win.isVisible, "never shown")
     }
 
@@ -459,9 +492,11 @@ final class XrayPRBadgeTests: XCTestCase {
         let t = AXTreeSupport.poll(host) { $0.contains { $0.reads(open12) } }
         XCTAssertTrue(t.contains { $0.reads(open12) }, "\(t.map(\.names))")
         let y = sz(XrayText.pad) + sz(XrayText.rowHeight) / 2
-        XCTAssertEqual(try tooltips(host, y: y), ["Fix the parser", "CI checks passed (status from 12 minutes ago)",
-                                                  "2 approvals (status from 12 minutes ago)", "2 of 4 review threads unresolved",
-                                                  "5 conversation and inline comments (status from 12 minutes ago)"])
+        let tips = try tooltips(host, y: y)
+        XCTAssertEqual(Array(tips.dropLast()), ["Fix the parser", "CI checks passed (status from 12 minutes ago)",
+                                                "2 approvals (status from 12 minutes ago)", "2 of 4 review threads unresolved",
+                                                "5 conversation and inline comments (status from 12 minutes ago)"])
+        XCTAssertTrue(Self.markTips.contains(tips.last ?? ""), "#2309: the auto-merge mark last: \(tips)")
         XCTAssertFalse(win.isVisible, "never shown")
     }
 }

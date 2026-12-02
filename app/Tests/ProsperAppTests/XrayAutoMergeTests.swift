@@ -457,6 +457,60 @@ final class XrayAutoMergeTests: XCTestCase {
         XCTAssertTrue(all.allSatisfy { Array($0.prefix(2)) == ["api", "graphql"] }, "\(all)")
     }
 
+    /// #2309 (red before it: no mark). The row's auto-merge column for each state, from the same item as the menu:
+    /// on, off, a run in flight, gh missing (on or off) and a repo that does not allow it; each with its help and words.
+    func testMarkForEveryState() async {
+        typealias K = XrayAutoMergeMark
+        let rec = Recorder()
+        let m = model(rec, gh: [])
+        XCTAssertEqual(m.item(Self.url, meta: false).map { K.of($0, shown: false) }, .off)
+        XCTAssertEqual(m.item(Self.url, meta: true).map { K.of($0, shown: true) }, .on)
+        XCTAssertEqual(K.of(.working, shown: true), .working)
+        await m.probe()
+        XCTAssertEqual(m.item(Self.url, meta: false).map { K.of($0, shown: false) }, .unavailable(on: false, why: XrayAutoMergeItem.installText))
+        XCTAssertEqual(m.item(Self.url, meta: true).map { K.of($0, shown: true) }, .unavailable(on: true, why: XrayAutoMergeItem.installText))
+        let off = model(rec)
+        rec.answers = [Self.ok(Self.lookup(auto: false))]
+        await off.toggle(Self.url, on: true)
+        XCTAssertEqual(off.item(Self.url, meta: false).map { K.of($0, shown: false) }, .unavailable(on: false, why: XrayAutoMergeItem.repoOffText))
+        XCTAssertEqual(off.item(Self.url, meta: true).map { K.of($0, shown: true) }, .on, "on already: turning off stays offered")
+
+        XCTAssertEqual(K.on.help, "Auto-merge is on: click to turn it off")
+        XCTAssertEqual(K.off.help, "Auto-merge is off: click to turn it on")
+        XCTAssertEqual(K.working.help, "Setting auto-merge…")
+        XCTAssertEqual(K.unavailable(on: false, why: XrayAutoMergeItem.installText).help, "Install GitHub CLI (gh) to set auto-merge")
+        XCTAssertEqual(K.unavailable(on: true, why: XrayAutoMergeItem.installText).help, "Auto-merge is on. Install GitHub CLI (gh) to set auto-merge")
+        XCTAssertEqual(K.unavailable(on: false, why: XrayAutoMergeItem.repoOffText).help, "Auto-merge is off for this repo")
+        XCTAssertEqual([K.on, .off, .working, .unavailable(on: true, why: ""), .unavailable(on: false, why: "")].map(\.words),
+                       ["Auto-merge on", "Auto-merge off", "Setting auto-merge", "Auto-merge on, cannot be changed here", "Auto-merge unavailable"])
+    }
+
+    /// #2309. A click on the mark runs the menu item's turn (off: on, on: off) through the #2223 flow, with its argv;
+    /// a click while it runs or while it is unavailable does nothing.
+    func testMarkClickRunsTheTurn() async {
+        var turns: [Bool] = []
+        for k in [XrayAutoMergeMark.on, .off, .working, .unavailable(on: true, why: "x"), .unavailable(on: false, why: "x")] {
+            XrayAutoMergeMarkView(mark: k, turn: { turns.append($0) }).click()
+        }
+        XrayAutoMergeMarkView(mark: nil, turn: { turns.append($0) }).click()
+        XCTAssertEqual(turns, [false, true], "on turns off, off turns on, the rest nothing")
+
+        let rec = Recorder()
+        let m = model(rec)
+        let u = Self.url.absoluteString
+        let toggle: (Bool) -> Void = { on in Task { await m.toggle(Self.url, on: on) } }
+        func mark() -> XrayAutoMergeMark? { m.item(Self.url, meta: false).map { .of($0, shown: m.rows[u]?.shown(meta: false) ?? false) } }
+        XCTAssertEqual(mark(), .off)
+        XrayAutoMergeMarkView(mark: mark(), turn: toggle).click()
+        for _ in 0..<500 where rec.args.count < 2 || m.rows[u]?.status != nil { await Task.yield(); try? await Task.sleep(nanoseconds: 2_000_000) }
+        XCTAssertEqual(rec.args, [Self.lookupArgs, Self.enable("SQUASH")])
+        XCTAssertEqual(mark(), .on, "the mark flips with the badge")
+        XrayAutoMergeMarkView(mark: mark(), turn: toggle).click()
+        for _ in 0..<500 where rec.args.count < 3 || m.rows[u]?.shown(meta: false) != false { await Task.yield(); try? await Task.sleep(nanoseconds: 2_000_000) }
+        XCTAssertEqual(rec.args.last, Self.disable())
+        XCTAssertEqual(mark(), .off)
+    }
+
     /// Red at TIP. The drawn row reads the overridden badge in words, and its line under it; the badge's help no longer
     /// says read only. Drawn offscreen in a never-shown window, no opener (the plain line).
     func testRowAXReadsTheOverride() async throws {
