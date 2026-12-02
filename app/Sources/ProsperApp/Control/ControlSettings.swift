@@ -154,6 +154,9 @@ enum ControlSettings {
                   get: { Preferences.autocompleteEnabled }, set: { Preferences.autocompleteEnabled = $0; hooks.onAutocompleteChanged?($0) }),
             .bool("agentEnabled", "Coding agent", "General", false,
                   get: { Preferences.agentEnabled }, set: { Preferences.agentEnabled = $0 }),
+            .bool("perfDiagnosticsEnabled", "Record performance diagnostics", "General", false,
+                  get: { Preferences.perfDiagnosticsEnabled },
+                  set: { Preferences.perfDiagnosticsEnabled = $0; PerfRecorder.shared.apply() }),
         ] as [ControlSetting])
         // Shortcuts
         r.append(contentsOf: [

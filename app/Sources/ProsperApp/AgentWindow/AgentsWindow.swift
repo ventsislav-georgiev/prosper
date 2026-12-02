@@ -716,8 +716,8 @@ final class AgentsNSWindow: NSWindow {
         if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }
         let pane = model.layout.focused, panels = XrayPanels.shared
         let spName: StaticString = panels.open[pane] == nil ? "xray.open" : "xray.close"   // #2077
-        let sp = Perf.signposter.beginInterval(spName)
-        defer { Perf.signposter.endInterval(spName, sp) }
+        let sp = Perf.begin(spName)
+        defer { Perf.end(spName, sp) }
         let target = model.newSession == nil ? XrayTarget.of(model.selectedRow) : nil
         if let open = panels.open[pane] {
             panels.close(pane)

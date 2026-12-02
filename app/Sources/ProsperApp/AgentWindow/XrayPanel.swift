@@ -645,8 +645,8 @@ final class XrayPanelModel: ObservableObject {
                     // #1368: closed or switched away: the SIGTERMed answer is not news; #1974: the reads still out end too
                     guard !Task.isCancelled, let self else { g.cancelAll(); return }
                     guard let p else { continue }
-                    let sp = Perf.signposter.beginInterval("xray.apply")   // #2077, #2091: the publish, on main (no parse)
-                    defer { Perf.signposter.endInterval("xray.apply", sp) }
+                    let sp = Perf.begin("xray.apply")   // #2077, #2091: the publish, on main (no parse)
+                    defer { Perf.end("xray.apply", sp) }
                     self.take(p)
                     self.openStep(tasksIn: p.kind == .tasks)
                 }
@@ -666,8 +666,8 @@ final class XrayPanelModel: ObservableObject {
 
     /// #2091: the open's answers already parsed: the main-thread part alone (put() and the published writes).
     func apply(_ parsed: [XrayParsed]) {
-        let sp = Perf.signposter.beginInterval("xray.apply")   // #2077
-        defer { Perf.signposter.endInterval("xray.apply", sp) }
+        let sp = Perf.begin("xray.apply")   // #2077
+        defer { Perf.end("xray.apply", sp) }
         for p in parsed { take(p) }
         answeredAll()
     }
@@ -1027,8 +1027,8 @@ final class XrayPanelModel: ObservableObject {
     /// #1352: a tab chosen in the strip; Memory is read again then: at once, or (#1381, R1352-i1) when the read in
     /// flight ends. The 30 s Memory poll is the poller's (XrayPoller.swift).
     func select(_ t: XrayTab) {
-        let sp = Perf.signposter.beginInterval("xray.tab")   // #2077
-        defer { Perf.signposter.endInterval("xray.tab", sp) }
+        let sp = Perf.begin("xray.tab")   // #2077
+        defer { Perf.end("xray.tab", sp) }
         tab = t
         quiet.reset()   // #1636
         if XrayPanels.rememberTab() { Preferences.xrayLastTab = t }   // #1463: only the person's choice, never a jump
@@ -1891,8 +1891,8 @@ final class XrayBottomPane: ObservableObject {
 
     /// A header count group: its tab, unfolded.
     func show(_ t: XrayBottomTab) {
-        let sp = Perf.signposter.beginInterval("xray.bottomTab")   // #2077
-        defer { Perf.signposter.endInterval("xray.bottomTab", sp) }
+        let sp = Perf.begin("xray.bottomTab")   // #2077
+        defer { Perf.end("xray.bottomTab", sp) }
         tab = t
         if collapsed { reset() }
     }

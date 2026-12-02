@@ -828,6 +828,13 @@ enum Preferences {
         set { defaults.set(newValue, forKey: agentControlKey) }
     }
 
+    /// #2079: "Record performance diagnostics" (PerfRecorder). Off by default.
+    static let perfDiagnosticsKey = "perfDiagnosticsEnabled"
+    static var perfDiagnosticsEnabled: Bool {
+        get { defaults.bool(forKey: perfDiagnosticsKey) }
+        set { defaults.set(newValue, forKey: perfDiagnosticsKey) }
+    }
+
     /// Footprint preview look: flat (default, Rectangle-parity translucent fill —
     /// lighter to draw) or vibrancy (blur + theme accent, the richer default).
     /// Stored as a raw string; absence ⇒ vibrancy.

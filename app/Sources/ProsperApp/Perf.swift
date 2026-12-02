@@ -15,3 +15,28 @@ enum Perf {
         signposter.endInterval(name, s)
     }
 }
+
+/// #2079: one timed op. The signpost runs as before; `t0` is set only while the recorder is on, so off costs one load.
+struct PerfOp {
+    let state: OSSignpostIntervalState
+    let t0: UInt64
+}
+
+extension Perf {
+    /// #2079: begins a signpost interval that `end(_:_:)` also records, with its op name, while diagnostics are on.
+    nonisolated static func begin(_ name: StaticString) -> PerfOp {
+        PerfOp(state: signposter.beginInterval(name), t0: PerfRecorder.sink == nil ? 0 : PerfRecorder.now())
+    }
+
+    nonisolated static func end(_ name: StaticString, _ op: PerfOp) {
+        signposter.endInterval(name, op.state)
+        if op.t0 != 0 { PerfRecorder.recordOp("\(name)", ns: PerfRecorder.now() &- op.t0) }
+    }
+
+    /// The optional form, consumed like the OSSignpostIntervalState one (#337).
+    nonisolated static func end(_ name: StaticString, _ op: inout PerfOp?) {
+        guard let o = op else { return }
+        op = nil
+        end(name, o)
+    }
+}

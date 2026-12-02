@@ -23,6 +23,9 @@ tag from the now-released section and put it on the new top draft.
   click opens its session. (#4)
 - Settings: an MCP server or hook config edited just as Prosper starts watching it (or right after
   an editor replaces it) is picked up at once, not on the next edit. (#2281)
+- Diagnostics: a new "Record performance diagnostics" switch in Settings > General (off by default)
+  keeps a local log of slow moments in Prosper (durations and whether a key, click or scroll caused
+  them; no text, titles or file names), kept 14 days and at most 20 MB (#2079)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own

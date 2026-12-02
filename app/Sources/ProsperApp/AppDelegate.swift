@@ -445,6 +445,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Settings-window side effects: keep engines/login item in sync with the
         // SwiftUI panes.
         SettingsHooks.shared.onAutocompleteChanged = { [weak self] on in self?.setAutocomplete(enabled: on) }
+        // #2079: the performance recorder, when its switch is on
+        PerfRecorder.shared.paneCount = { AgentsWindow.shared.model?.layout.panes.count }
+        PerfRecorder.shared.apply()
         // Idle auto-unload of the lazily-loaded model (Translate / host.llm) reads its
         // window from the Translate extension's settings; defaults to 2 min if unset.
         ModelIdleUnloader.shared.minutesProvider = { [weak self] in

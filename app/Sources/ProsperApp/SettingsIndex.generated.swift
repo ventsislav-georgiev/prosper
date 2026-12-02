@@ -16,6 +16,8 @@ let nativeSettingsIndex: [SettingsIndexEntry] = [
                        keywords: ["Quick-select modifier"]),
     SettingsIndexEntry(paneID: "general", paneTitle: "General", section: "Agent control",
                        keywords: ["Let agents control Prosper"]),
+    SettingsIndexEntry(paneID: "general", paneTitle: "General", section: "Diagnostics",
+                       keywords: ["Record performance diagnostics"]),
     SettingsIndexEntry(paneID: "general", paneTitle: "General", section: "Remote Terminal",
                        keywords: ["Serve sessions over Tailscale", "Isolate sessions", "Live status on iPhone", "Prosper Remote"]),
     SettingsIndexEntry(paneID: "general", paneTitle: "General", section: "Local AI",
