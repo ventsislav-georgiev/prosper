@@ -480,6 +480,7 @@ final class AgentWindowModel: ObservableObject {
         // pick, a nudge) ends a drag first: its live ratio is saved once, then this change by the didSet's rule.
         willSet { if dividerDrag != nil, !dragMoving { dragEnded() } }
         didSet {
+            dragHints.verdicts.removeAll()   // #2282: a layout edit mid-drag never serves a stale verdict
             // #1645: the old focused pane's terminal view outlives a focus switch now (AgentPaneTerminalColumn), so it no
             // longer drops the keys by leaving the window: it gives them up here, before adopt's focusSelection asks the
             // new pane's (pending until that one is live). Read before syncRuntimes can drop a closed pane's runtime.
@@ -584,6 +585,7 @@ final class AgentWindowModel: ObservableObject {
     var paneArea: CGRect = .zero {
         didSet {
             guard paneArea != oldValue else { return }
+            dragHints.verdicts.removeAll()   // #2282: the split's room is an input of the verdict
             paneAreaChanges += 1
             // #2124: follow() reads the area only through shownPanes: a resize that shows the same panes (the docked
             // X-ray drawer's room on a split window) follows nothing; the first measure and a too-small crossing do
@@ -2731,7 +2733,22 @@ final class AgentWindowModel: ObservableObject {
     /// a session onto the pane already showing it, two empty panes' centres, an edge that puts a pane back where it is.
     /// True for an unknown token or pane (the drop decides, as before) and a refusal (its notice is a change). The hint
     /// layer, dropOver and drop(_:into:at:in:) all ask this, so they never disagree.
+    /// #2282: during a drag (dragHints.active) the verdict is kept per (token, pane, zone) until the drag ends or the
+    /// layout or pane area changes; drop(_:into:at:in:) never reads it (dropChangesFresh).
     func dropChanges(_ token: String?, into pane: UUID, zone: PaneDropZone) -> Bool {
+        guard dragHints.active, let token else { return dropChangesFresh(token, into: pane, zone: zone) }
+        let key = AgentDragHints.VerdictKey(token: token, pane: pane, zone: zone)
+        if let v = dragHints.verdicts[key] { return v }
+        let v = dropChangesFresh(token, into: pane, zone: zone)
+        dragHints.verdicts[key] = v
+        return v
+    }
+
+    /// Tests: how many verdicts were computed (not served from the memo).
+    private(set) var dropVerdictComputes = 0
+
+    private func dropChangesFresh(_ token: String?, into pane: UUID, zone: PaneDropZone) -> Bool {
+        dropVerdictComputes += 1
         guard let token, layout.order.contains(pane) else { return true }
         let area = CGRect(origin: .zero, size: paneArea.size)
         let planned: Result<PaneLayout, PaneRefusal>
@@ -2773,7 +2790,7 @@ final class AgentWindowModel: ObservableObject {
     @discardableResult
     func drop(_ token: String, into pane: UUID, at p: CGPoint, in size: CGSize) -> Bool {
         dropExit(pane)
-        guard dropChanges(token, into: pane, zone: dropZone(at: p, in: size)) else { return false }   // #2275: a no-op
+        guard dropChangesFresh(token, into: pane, zone: dropZone(at: p, in: size)) else { return false }   // #2275: a no-op, #2282: fresh
         if let source = layout.panes.first(where: { $0.target == nil && Self.emptyPaneToken($0.id) == token })?.id {
             return move(source, into: pane, zone: dropZone(at: p, in: size))   // #1927
         }

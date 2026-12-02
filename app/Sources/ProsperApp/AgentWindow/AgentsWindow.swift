@@ -4072,9 +4072,14 @@ final class AgentDragHints: ObservableObject {
     /// #2149: the sidebar drop target under the drag (AgentWindowModel.groupDropTarget's id); nil, none.
     @Published var group: String?
 
+    /// #2282: AgentWindowModel.dropChanges' verdicts for this drag; cleared at its end and on a layout or area change.
+    struct VerdictKey: Hashable { let token: String; let pane: UUID; let zone: PaneDropZone }
+    var verdicts: [VerdictKey: Bool] = [:]
+
     func begin() { if !active { active = true } }
     /// Every end of the drag: dropped anywhere, cancelled (Esc), dropped outside the window or on another app.
     func end() {
+        verdicts.removeAll()
         if active { active = false }
         if hover != nil { hover = nil }
         if group != nil { group = nil }

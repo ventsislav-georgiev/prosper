@@ -200,4 +200,49 @@ extension AgentWindowD1Tests {
             XCTAssertFalse(win.isVisible, "never shown")
         }
     }
+
+    /// #2282: the verdicts of one drag are computed once per (token, pane, zone), dropped by a layout change and by the
+    /// drag's end, and a drop never reads them. Mutants 2282-no-clear-layout, 2282-no-clear-end, 2282-key-ignores-zone.
+    @MainActor
+    func testPaneNoOpDropVerdictsAreMemoisedPerDrag() throws {
+        try paneSwitcherModel(["api", "web", "db"], targets: ["api", "web"]) { m, panes in
+            let a = try XCTUnwrap(panes.first), b = try XCTUnwrap(panes.last)
+            m.paneArea = Self.wideArea
+            let token = try XCTUnwrap(m.paneDragToken(a))
+            m.dragHints.begin()
+            let c0 = m.dropVerdictComputes
+            for _ in 0..<3 {
+                XCTAssertTrue(m.dropChanges(token, into: b, zone: .centre))
+                XCTAssertTrue(m.dropChanges(token, into: b, zone: .edge(.right)))
+                XCTAssertFalse(m.dropChanges(token, into: b, zone: .edge(.left)), "its place")
+            }
+            XCTAssertEqual(m.dropVerdictComputes - c0, 3, "one computation per zone, not per call")
+            _ = m.dropChangesAny(token, into: b)
+            XCTAssertEqual(m.dropVerdictComputes - c0, 3, "the any-zone scan stops at the centre's memoised verdict")
+            // A layout change that keeps the pane ids: recomputed, with the new answer (api now right of web, so the
+            // left edge of web's pane moves it).
+            let before = m.dropVerdictComputes
+            let pb = try XCTUnwrap(m.layout.panes.first { $0.id == b }), pa = try XCTUnwrap(m.layout.panes.first { $0.id == a })
+            m.adopt(PaneLayout(id: m.layout.id, name: nil, tree: .split(.columns, ratio: 0.5, .leaf(pb), .leaf(pa)), focused: b, zoomed: nil))
+            XCTAssertTrue(m.dropChanges(token, into: b, zone: .edge(.left)), "recomputed after a layout change")
+            XCTAssertEqual(m.dropVerdictComputes - before, 1)
+            _ = m.dropChanges(token, into: b, zone: .edge(.left))
+            XCTAssertEqual(m.dropVerdictComputes - before, 1, "and served again")
+            let nb = b
+            // The drag's end.
+            m.dragHints.end()
+            m.dragHints.begin()
+            _ = m.dropChanges(token, into: nb, zone: .edge(.left))
+            XCTAssertEqual(m.dropVerdictComputes - before, 2, "recomputed after the drag ended")
+            // A drop decides afresh, memo or not.
+            let n = m.dropVerdictComputes
+            _ = m.drop(token, into: nb, at: CGPoint(x: 10, y: 400), in: Self.dropPane)
+            XCTAssertEqual(m.dropVerdictComputes - n, 1, "drop computes its own verdict")
+            m.dragHints.end()
+            // Off a drag nothing is kept.
+            let off = m.dropVerdictComputes
+            _ = m.dropChanges(token, into: b, zone: .centre); _ = m.dropChanges(token, into: b, zone: .centre)
+            XCTAssertEqual(m.dropVerdictComputes - off, 2, "no drag, no memo")
+        }
+    }
 }
