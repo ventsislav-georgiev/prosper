@@ -23,8 +23,9 @@ extension AgentWindowD1Tests {
     @MainActor
     func testPaneDropEmptyTargetEveryZoneLandsAsOnASessionPane() throws {
         // #2275: pane 2's left edge would put api back where it is (a no-op, refused: AgentPaneNoOpDropTests)
-        let zones: [(String, CGPoint, PaneDropZone)] = [("centre", CGPoint(x: 500, y: 400), .centre),
-                                                        ("right", CGPoint(x: 990, y: 400), .edge(.right)),
+        // #2294: the centre of an empty pane fills it (api's pane closes), unlike a session pane's swap:
+        // AgentPaneEmptyFillTests
+        let zones: [(String, CGPoint, PaneDropZone)] = [("right", CGPoint(x: 990, y: 400), .edge(.right)),
                                                         ("up", CGPoint(x: 500, y: 10), .edge(.up)),
                                                         ("down", CGPoint(x: 500, y: 790), .edge(.down))]
         for (name, at, zone) in zones {

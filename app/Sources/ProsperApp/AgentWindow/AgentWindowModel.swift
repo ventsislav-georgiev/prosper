@@ -2619,9 +2619,11 @@ final class AgentWindowModel: ObservableObject {
     /// that already shows it (PaneLayout.put), then the pane takes the focus and the keys as a sidebar click does (a remote
     /// row arms its attach). The pane's own session, or a pane no longer in the layout: nothing changes.
     /// #1895: the title switcher's pick, Swap Session… and a centre drop act alike and are saved (autosave).
-    func choose(_ id: AgentSidebar.RowID, into pane: UUID) {
+    /// #2294: `fill`, a centre drop: on an empty pane a session shown elsewhere moves (PaneLayout.fill), never swaps.
+    func choose(_ id: AgentSidebar.RowID, into pane: UUID, fill: Bool = false) {
         if parked != nil { select(id); focusSelection(); return }   // #1700: the single-pane view's one pane takes the pick
-        guard case let .success(put) = layout.put(target(id), in: pane), put != layout,
+        let picked = fill ? layout.fill(target(id), in: pane) : layout.put(target(id), in: pane)
+        guard case let .success(put) = picked, put != layout,
               case let .success(l) = put.focus(pane) else { return }
         removing = nil; pendingSpawn = nil; newSession = nil
         if paneRefusal != nil { paneRefusal = nil }
@@ -2764,7 +2766,7 @@ final class AgentWindowModel: ObservableObject {
             if AgentPaneLayout.splitsEnabled, case let .edge(side) = zone {   // as drop(_:into:zone:)
                 planned = layout.split(pane, side: side, target: target(id), minimum: paneMinimum, in: area)
             } else {
-                planned = layout.put(target(id), in: pane)
+                planned = layout.fill(target(id), in: pane)   // #2294: as drop(_:into:zone:)'s centre
             }
         } else {
             return true
@@ -2828,7 +2830,8 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// #1492: row `id` dropped on pane `pane`. The centre (or any drop with the split gate off) is the title switcher's
-    /// choose (put: a session shown in another pane swaps). An edge splits `pane` on that side with the row in the new
+    /// choose (put: a session shown in another pane swaps; #2294: onto an empty pane it moves, fill). An edge splits
+    /// `pane` on that side with the row in the new
     /// pane (PaneLayout.split(_:side:); a session already shown elsewhere moves: its pane closes); a refusal
     /// is the split verbs' notice and nothing else changes. The pane the drop lands in takes the focus and the keys.
     @discardableResult
@@ -2836,7 +2839,8 @@ final class AgentWindowModel: ObservableObject {
         dragHints.hover = nil
         guard !closed, Self.dragToken(id) != nil, row(id) != nil, layout.order.contains(pane) else { return false }
         // #1817, #1895: a drop (a sidebar row or a pane header) retargets, or splits with a move, and is saved
-        guard AgentPaneLayout.splitsEnabled, case let .edge(side) = zone else { choose(id, into: pane); return true }
+        // #2294: the centre on an empty pane fills it: a session shown elsewhere moves (its old pane closes), no swap
+        guard AgentPaneLayout.splitsEnabled, case let .edge(side) = zone else { choose(id, into: pane, fill: true); return true }
         switch layout.split(pane, side: side, target: target(id), minimum: paneMinimum,
                             in: CGRect(origin: .zero, size: paneArea.size)) {
         case let .failure(r):

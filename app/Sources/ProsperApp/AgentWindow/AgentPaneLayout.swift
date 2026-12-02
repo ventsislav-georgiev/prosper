@@ -513,6 +513,14 @@ extension PaneLayout {
         return .success(out)
     }
 
+    /// #2294: a centre drop of `target` on pane `id`: put, except that on an EMPTY pane a session shown in another pane
+    /// MOVES there and its old pane closes (no empty pane is left where it was), as an edge drop's move does.
+    func fill(_ target: PaneTarget, in id: UUID) -> Result<PaneLayout, PaneRefusal> {
+        guard order.contains(id), panes.first(where: { $0.id == id })?.target == nil,
+              let other = pane(showing: target), other != id else { return put(target, in: id) }
+        return put(target, in: id).flatMap { $0.close(other) }
+    }
+
     /// Every pane's frame in `area`, or `.tooSmall(focused)` when a pane would fall below `minimum` (3.4).
     /// Zoom is not applied here: the zoomed pane is drawn over the whole area and the tiling stays the
     /// geometry `neighbour` moves the zoom over (7.4). 15.0: with the split gate off a multi-pane layout
