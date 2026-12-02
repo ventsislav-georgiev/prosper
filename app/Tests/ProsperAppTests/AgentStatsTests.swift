@@ -600,6 +600,47 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(inTerm.keys, [0], "closed: the keys reach it again")
     }
 
+    /// #2326 (QA h1): under Stats the hidden split (the sidebar and the panes, one hosting view with Stats) is disabled, so
+    /// SwiftUI keyboard focus (Tab with keyboard navigation on) reaches none of its buttons and Space presses none unseen;
+    /// enabled again once Stats closes. Read from the split's own environment (AgentWindowRootView.enabledProbe) in a window
+    /// never shown. Opening and closing each tell assistive apps the layout changed (QA INFO-3), on the keys' window.
+    func testStatsTakesTheHiddenSplitOutOfKeyboardFocusAndTellsAccessibility() {
+        let w = AgentWindowD1Tests()
+        let m = w.windowModel(w.store([w.session("api", .idle)]))
+        m.setVisible(true)
+        defer { m.close() }
+        m.statsBins = { [] }
+        var enabled: [Bool] = []
+        AgentWindowRootView.enabledProbe = { enabled.append($0) }
+        defer { AgentWindowRootView.enabledProbe = nil }
+        var posts: [(NSWindow, NSAccessibility.Notification)] = []
+        m.statsAXPost = { posts.append(($0, $1)) }
+        let hostWin = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless],
+                               backing: .buffered, defer: true)
+        hostWin.isReleasedWhenClosed = false
+        defer { hostWin.contentView = nil; hostWin.close() }
+        m.statsKeysWindow = { [weak hostWin] in hostWin }
+        let host = NSHostingView(rootView: AgentWindowRootView(model: m, scrolls: false))
+        host.frame = CGRect(x: 0, y: 0, width: 900, height: 600)
+        hostWin.contentView = host
+        w.settle(host)
+        XCTAssertEqual(enabled.last, true, "closed: the sidebar and panes are enabled")
+        let paneWidth = m.paneArea.width
+        m.openStats()
+        w.settle(host)
+        XCTAssertEqual(enabled.last, false, "open: the hidden sidebar and panes are disabled (out of keyboard focus)")
+        XCTAssertEqual(m.paneArea.width, paneWidth, "open: disabled, not resized (no pty resize)")
+        XCTAssertEqual(posts.count, 1, "open: one layout-changed notice")
+        XCTAssertTrue(posts.first?.0 === hostWin && posts.first?.1 == .layoutChanged)
+        m.openStats(.overview)   // a level change while open: no new notice
+        m.closeStats()
+        w.settle(host)
+        XCTAssertEqual(enabled.last, true, "closed again: enabled")
+        XCTAssertEqual(posts.count, 2, "close: one more layout-changed notice")
+        XCTAssertTrue(posts.last?.0 === hostWin && posts.last?.1 == .layoutChanged)
+        XCTAssertFalse(hostWin.isVisible, "never shown")
+    }
+
     /// #2326 (QA v1099 INFO-3): under Stats a terminal pane leaves the accessibility tree by its own AppKit properties (hidden,
     /// no element, no children), not by opacity, and comes back once Stats closes. The properties, not a live walk: an AX
     /// walk of a window never shown finds nothing (the SwiftUI host and this AppKit tree alike), so it would pass vacuously.

@@ -1102,6 +1102,15 @@ struct AgentWindowRootView: View {
     @ObservedObject var model: AgentWindowModel
     /// False for offscreen evidence only (the transcript without its ScrollView).
     var scrolls = true
+    /// #2326 tests: the split's isEnabled on every body of its probe (nil in the product: no probe is built).
+    static var enabledProbe: ((Bool) -> Void)?
+    private struct EnabledProbe: View {
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            let _ = AgentWindowRootView.enabledProbe?(enabled)
+            Color.clear
+        }
+    }
 
     var body: some View {
         // QA #626 INFO-6: the island off is the window's only message.
@@ -1116,8 +1125,13 @@ struct AgentWindowRootView: View {
                 // live on) but are hidden (opacity 0 is not read by accessibility either); the sidebar column stays too,
                 // so no pane changes width (no pty resize). No accessibilityHidden here: a false one re-exposes the hidden panes' own hidden views;
                 // #2326: each terminal leaves the accessibility tree itself under Stats (AgentTerminalHostView.statsHidden).
+                // #2326 (QA h1): and out of keyboard focus: opacity and hit testing leave the hidden sidebar's and panes'
+                // buttons in the hosting view's focus loop (Tab, then Space pressed them unseen). No code under the split
+                // reads isEnabled; SwiftUI also disables its NSControls (the rename and switcher fields) until close; the
+                // terminals' representables read none of it and are not updated: no redraw, resize or pty change.
                 .opacity(model.stats == nil ? 1 : 0)
                 .allowsHitTesting(model.stats == nil)
+                .disabled(model.stats != nil)
                 .overlay { if let stats = model.stats { AgentStatsView(stats: stats, close: { model.closeStats() }) } }
         }
     }
@@ -1154,6 +1168,7 @@ struct AgentWindowRootView: View {
                 .background(SettingsBackground())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { if Self.enabledProbe != nil { EnabledProbe() } }   // tests only (nil in the product: nothing)
         // #1923: the content's width for the sidebar's 40% line (written on a change only)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { model.sidebarWidth.content = $0 }
         .overlay(alignment: .topLeading) { if model.sidebarMode == .slide && model.stats == nil { slideLayer } }

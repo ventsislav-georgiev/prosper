@@ -1294,9 +1294,23 @@ final class AgentWindowModel: ObservableObject {
         let groups = AgentStatsRequest.groups(sessions: built?.sessions ?? store?.sessions ?? [],
                                               groups: built?.inputs.groups ?? store?.sessionGroups ?? [])
         let m = AgentStatsModel(level: level, groups: groups, tool: AgentStatsRequest.toolPath(bins: statsBins()), runner: statsRunner)
-        if stats == nil { takeStatsKeys() }
+        let opening = stats == nil
+        if opening { takeStatsKeys() }
         stats = m
+        if opening { statsLayoutChanged() }
         m.load()
+    }
+
+    /// #2326 seam: how the window's accessibility notice is posted (tests record it).
+    var statsAXPost: (NSWindow, NSAccessibility.Notification) -> Void = { NSAccessibility.post(element: $0, notification: $1) }
+
+    /// #2326 (QA INFO-3): Stats opened or closed: assistive apps drop the tree they read (the hidden panes', or Stats'),
+    /// told on the next main turn, after SwiftUI drew the change. The keys' window, else this model's Agent Sessions window.
+    private func statsLayoutChanged() {
+        guard let w = statsKeysWindow() ?? (AgentsWindow.shared.model === self ? AgentsWindow.shared.window : nil) else { return }
+        DispatchQueue.main.async { [weak self, weak w] in
+            MainActor.assumeIsolated { if let self, let w { self.statsAXPost(w, .layoutChanged) } }
+        }
     }
 
     /// #2303 seam: the window whose keys Stats takes (the focused pane's terminal's, else any pane's; tests set it).
@@ -1341,6 +1355,7 @@ final class AgentWindowModel: ObservableObject {
         stats.stop()
         self.stats = nil
         giveStatsKeysBack()
+        statsLayoutChanged()
     }
 
     /// #2303: a key while Stats is open; Escape (or Command-[) at the overview closes it. False: not a Stats key.
