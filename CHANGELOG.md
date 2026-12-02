@@ -18,6 +18,8 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.183.0 *(unreleased)*
+
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own
   session record, or its window title when there is no record), not on a screen redraw such as the
