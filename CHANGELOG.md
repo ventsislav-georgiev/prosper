@@ -65,8 +65,8 @@ tag from the now-released section and put it on the new top draft.
   past a 200k peak context, courtesy-only messages), and the group and session comparison tables
   gain Compactions and Idle rewrites columns. (#2305)
 - Text Viewer: a double-click on the title bar, the header or the file name zooms the window, following your
-  "double-click a window's title bar to" setting. A new Full Width button (also View > Full Width) lets text and
-  pictures use the whole window instead of the centred reading column, and is remembered. The window can now go
+  "double-click a window's title bar to" setting. A new Full Width button (also View > Full Width) lets text
+  wrap at the window width instead of the centred reading column, and is remembered. The window can now go
   full screen. (#2329)
 
 ## v2.182.0
