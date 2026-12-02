@@ -18,7 +18,16 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.183.0 *(unreleased)*
+## v2.184.0 *(unreleased)*
+- Agent Sessions Stats: Tab, Shift-Tab and Space now reach the Stats view's controls (the Today / 7 days / 30 days
+  picker and its buttons), while no key ever reaches a terminal hidden under it, and the hidden terminals leave the
+  accessibility tree while Stats shows. (#2326)
+- Performance diagnostics now also save macOS MetricKit hang and diagnostic reports (hang duration, kind and the top
+  call-stack frames only) while "Record performance diagnostics" is on. `ctl perf.report` summarises hangs per day
+  (count, total and longest, with the longest hang's top frames) and counts the other diagnostics by kind. Lines in
+  the day files whose op names or frames contain unexpected characters are now skipped. (#2285)
+
+## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
   click opens its session. (#4)
 - Settings: an MCP server or hook config edited just as Prosper starts watching it (or right after
