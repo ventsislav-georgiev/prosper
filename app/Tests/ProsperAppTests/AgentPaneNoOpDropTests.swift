@@ -219,6 +219,18 @@ extension AgentWindowD1Tests {
             XCTAssertEqual(m.dropVerdictComputes - c0, 3, "one computation per zone, not per call")
             _ = m.dropChangesAny(token, into: b)
             XCTAssertEqual(m.dropVerdictComputes - c0, 3, "the any-zone scan stops at the centre's memoised verdict")
+            // A resize mid-drag (mutant 2282-no-clear-area): the split's room is an input of the verdict. 500 wide
+            // holds no two columns (minimum 300 each), so splitting b's left edge is refused (counts as a change); the
+            // memoised "its place" must not be served.
+            let layoutBefore = m.layout
+            let wide = m.dropVerdictComputes
+            m.paneArea = CGRect(x: 0, y: 0, width: 500, height: 1000)
+            XCTAssertEqual(m.layout, layoutBefore, "control: the resize leaves the layout alone")
+            XCTAssertTrue(m.dropChanges(token, into: b, zone: .edge(.left)), "no room for two columns: recomputed, not served")
+            XCTAssertEqual(m.dropVerdictComputes - wide, 1, "recomputed after a resize")
+            m.paneArea = Self.wideArea
+            XCTAssertFalse(m.dropChanges(token, into: b, zone: .edge(.left)), "room again: its place")
+            XCTAssertEqual(m.dropVerdictComputes - wide, 2, "recomputed after the resize back")
             // A layout change that keeps the pane ids: recomputed, with the new answer (api now right of web, so the
             // left edge of web's pane moves it).
             let before = m.dropVerdictComputes

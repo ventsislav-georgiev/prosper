@@ -28,6 +28,15 @@
    "note": "every zone shares the centre's verdict",
    "expect": "killed",
    "result": "killed"
+  },
+  {
+   "name": "2282-no-clear-area",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            dragHints.verdicts.removeAll()   // #2282: the split's room is an input of the verdict\n",
+   "new": "",
+   "note": "a resize mid-drag serves the old verdict",
+   "expect": "killed",
+   "result": "killed"
   }
  ]
 }
