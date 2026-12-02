@@ -109,6 +109,24 @@ final class PerfDiagnosticsTests: XCTestCase {
         XCTAssertNil(PerfDiagnostics.durationMs("1 5 ms"))
     }
 
+    // A lone "." with exactly 3 digits after it is read by the locale's grouping separator.
+    func testLoneDotWithThreeDigitsFollowsTheLocale() {
+        let de = Locale(identifier: "de_DE"), us = Locale(identifier: "en_US")
+        XCTAssertEqual(PerfDiagnostics.durationMs("1.500 ms", locale: de), 1500)    // old: 1.5 (1000x short)
+        XCTAssertEqual(PerfDiagnostics.durationMs("12.500 ms", locale: de), 12_500) // old: 12.5
+        XCTAssertEqual(PerfDiagnostics.durationMs("123.500 ms", locale: de), 123_500) // old: 123.5
+        XCTAssertEqual(PerfDiagnostics.durationMs("1.500 ms", locale: us), 1.5)     // green on old code: guards "decimal elsewhere"
+        XCTAssertEqual(PerfDiagnostics.durationMs("1.5000 ms", locale: de), 1.5)    // green on old code: guards "exactly 3 digits"
+        XCTAssertEqual(PerfDiagnostics.durationMs("1.50 ms", locale: de), 1.5)      // green on old code: guards "exactly 3 digits"
+        XCTAssertEqual(PerfDiagnostics.durationMs("1234.500 ms", locale: de), 1234.5) // green on old code: guards the 1-3 digit integer part
+    }
+
+    // Old code: the last space group may be any 3+ digits, so "1 5000" reads 15000.
+    func testLastSpaceGroupIsExactlyThreeDigits() {
+        XCTAssertNil(PerfDiagnostics.durationMs("1 5000 ms"))
+        XCTAssertEqual(PerfDiagnostics.durationMs("1 500,5 ms"), 1500.5) // green on old code: the decimal part stays allowed
+    }
+
     func testOddValuesNeverTrapAndAreDropped() {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         func one(_ duration: String, _ frames: String, end: String = "\"2034-01-01 00:00:00 +0000\"") -> [PerfRecord] {

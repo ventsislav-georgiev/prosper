@@ -63,11 +63,14 @@ enum PerfDiagnostics {
 
     /// A locale-formatted number: space groups (each group after the first exactly 3 digits, first 1-3), "," or "." as
     /// the decimal separator (the last one when both appear), a lone "," a thousands separator only when every "," is
-    /// followed by exactly 3 digits and the integer part is 1-3 digits ("1,500" = 1500, "1,5" = 1.5). Else nil.
-    private static func number(_ tokens: ArraySlice<Substring>) -> Double? {
+    /// followed by exactly 3 digits and the integer part is 1-3 digits ("1,500" = 1500, "1,5" = 1.5). A lone "." with a
+    /// 1-3 digit integer part and exactly 3 digits after it ("1.500") is a thousands separator when the locale groups
+    /// by "." (de_DE: 1500) and a decimal otherwise (en_US: 1.5). Else nil.
+    private static func number(_ tokens: ArraySlice<Substring>, locale: Locale) -> Double? {
         if tokens.count > 1 {
             guard let f = tokens.first, (1...3).contains(f.utf8.count), tokens.dropFirst().allSatisfy({ $0.utf8.count >= 3 }),
-                  tokens.dropFirst().dropLast().allSatisfy({ $0.utf8.count == 3 }) else { return nil }
+                  tokens.dropFirst().dropLast().allSatisfy({ $0.utf8.count == 3 }),
+                  tokens.last!.prefix(while: { $0.isNumber }).utf8.count == 3 else { return nil }
             // the last group may carry a decimal part ("1 500,5"), checked by the parse below
         }
         let n = tokens.joined()
@@ -81,7 +84,11 @@ enum PerfDiagnostics {
             guard g[0].count <= 3, g.dropFirst().allSatisfy({ $0.count == 3 }) else { return nil }
             return Double(n.filter { $0 != group }.map { $0 == dec ? "." : $0 }.map(String.init).joined())
         }
-        if commas == 0 { return dots <= 1 ? Double(n) : nil }
+        if commas == 0 {
+            if dots == 1, locale.groupingSeparator == ".", let i = n.firstIndex(of: "."), (1...3).contains(n.distance(from: n.startIndex, to: i)),
+               n.distance(from: i, to: n.endIndex) == 4 { return Double(n.filter { $0 != "." }) }
+            return dots <= 1 ? Double(n) : nil
+        }
         let groups = n.split(separator: ",", omittingEmptySubsequences: false)
         if groups[0].utf8.count <= 3, groups.dropFirst().allSatisfy({ $0.utf8.count == 3 }) { return Double(groups.joined()) }
         return commas == 1 ? Double(n.replacingOccurrences(of: ",", with: ".")) : nil
@@ -89,11 +96,11 @@ enum PerfDiagnostics {
 
     /// "20 sec", "1,500 ms", "1.5 min" (MetricKit writes a formatted measurement) to ms; nil when unreadable or outside
     /// 0 ... maxHangMs.
-    static func durationMs(_ v: Any?) -> Double? {
+    static func durationMs(_ v: Any?, locale: Locale = .current) -> Double? {
         guard let s = v as? String, s.utf8.count <= 32 else { return nil }
         // Space, U+202F (narrow no-break) and U+00A0 separate the number from the unit and also group thousands.
         let parts = s.split(whereSeparator: { $0 == " " || $0 == "\u{202F}" || $0 == "\u{00A0}" })
-        guard parts.count >= 2, let x = number(parts.dropLast()), x.isFinite else { return nil }
+        guard parts.count >= 2, let x = number(parts.dropLast(), locale: locale), x.isFinite else { return nil }
         let scale: Double
         switch parts[parts.count - 1].lowercased() {
         case "ms": scale = 1

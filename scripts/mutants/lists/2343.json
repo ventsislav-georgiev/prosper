@@ -1,0 +1,62 @@
+{
+ "entry": "2343",
+ "filter": "PerfDiagnosticsTests",
+ "mutants": [
+  {
+   "name": "2343-lone-comma-thousands",
+   "file": "app/Sources/ProsperApp/PerfDiagnostics.swift",
+   "old": "if groups[0].utf8.count <= 3, groups.dropFirst()",
+   "new": "if false, groups.dropFirst()",
+   "expect": "killed",
+   "note": "lone-comma thousands branch off; testThousandsCommaStaysGrouping (\"1,500 ms\" reads 1.5 not 1500)"
+  },
+  {
+   "name": "2343-last-separator-first",
+   "file": "app/Sources/ProsperApp/PerfDiagnostics.swift",
+   "old": "guard let dec = n.last(where:",
+   "new": "guard let dec = n.first(where:",
+   "expect": "killed",
+   "note": "both-separators rule picks the first separator; testBothSeparatorsLastOneIsDecimal (\"1.234,5 ms\" -> nil)"
+  },
+  {
+   "name": "2343-locale-grouping-false",
+   "file": "app/Sources/ProsperApp/PerfDiagnostics.swift",
+   "old": "locale.groupingSeparator == \".\", let i",
+   "new": "false, let i",
+   "expect": "killed",
+   "note": "locale check forced false; testLoneDotWithThreeDigitsFollowsTheLocale (de_DE \"1.500 ms\" stays 1.5)"
+  },
+  {
+   "name": "2343-locale-grouping-true",
+   "file": "app/Sources/ProsperApp/PerfDiagnostics.swift",
+   "old": "locale.groupingSeparator == \".\", let i",
+   "new": "true, let i",
+   "expect": "killed",
+   "note": "locale check forced true; testLoneDotWithThreeDigitsFollowsTheLocale (en_US \"1.500 ms\" reads 1500)"
+  },
+  {
+   "name": "2343-locale-int-part",
+   "file": "app/Sources/ProsperApp/PerfDiagnostics.swift",
+   "old": "(1...3).contains(n.distance(from: n.startIndex, to: i))",
+   "new": "(1...9).contains(n.distance(from: n.startIndex, to: i))",
+   "expect": "killed",
+   "note": "integer-part bound widened; testLoneDotWithThreeDigitsFollowsTheLocale (de_DE \"1234.500 ms\")"
+  },
+  {
+   "name": "2343-locale-three-digits",
+   "file": "app/Sources/ProsperApp/PerfDiagnostics.swift",
+   "old": "n.distance(from: i, to: n.endIndex) == 4",
+   "new": "n.distance(from: i, to: n.endIndex) >= 3",
+   "expect": "killed",
+   "note": "fraction length bound loosened; testLoneDotWithThreeDigitsFollowsTheLocale (de_DE \"1.50 ms\" and \"1.5000 ms\")"
+  },
+  {
+   "name": "2343-last-space-group",
+   "file": "app/Sources/ProsperApp/PerfDiagnostics.swift",
+   "old": "tokens.last!.prefix(while: { $0.isNumber }).utf8.count == 3",
+   "new": "tokens.last!.prefix(while: { $0.isNumber }).utf8.count >= 3",
+   "expect": "killed",
+   "note": "last space group loosened; testLastSpaceGroupIsExactlyThreeDigits (\"1 5000 ms\" -> nil)"
+  }
+ ]
+}
