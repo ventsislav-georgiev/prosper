@@ -166,6 +166,11 @@ struct AgentStatsTableView: View {
         return out
     }
 
+    /// #2325: a row's compactions cell: the count, then its dollars' share of the row's spend when the kit carries them.
+    static func compactionsText(_ r: AgentStatsRow) -> String? {
+        r.compactions.map { n in String(n) + (r.compactionsShare.map { " \u{00B7} " + AgentStatsTable.percentFine($0) } ?? "") }
+    }
+
     /// #2323: a row's QA return as the cell says it, and its spoken form.
     static func qaReturnText(_ r: AgentStatsRow) -> String? { r.qaReturn.map(AgentStatsTable.points) }
     static func qaReturnLabel(_ r: AgentStatsRow) -> String {
@@ -215,7 +220,7 @@ struct AgentStatsTableView: View {
             cell(r.perClosed.map(AgentStatsTable.points))
             cell(r.capacityShare.map(AgentStatsTable.percent))
             if qa { cell(Self.qaReturnText(r)).accessibilityLabel(Self.qaReturnLabel(r)) }
-            cell(r.compactions.map(String.init))
+            cell(Self.compactionsText(r))
             cell(r.rewrites.map(AgentStatsTable.usd))
         }
         .font(Neon.font(12.5)).foregroundStyle(Neon.textPrimary)

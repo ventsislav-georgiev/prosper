@@ -249,10 +249,10 @@ final class AgentStatsTests: XCTestCase {
 
     func testCapacityShareFromWeekPointsElseTheWindow() throws {
         let d = try AgentStatsDoc.decode(Data(Self.weekFixture.utf8))   // 200 points of capacity
-        XCTAssertEqual(AgentStatsTable.children(d, .overview).map(\.capacityShare), [0.1, 0.005, nil, 0.0075],
-                       "Alpha 20 and Beta 1 week points, not 30 and 2 in the window; Unattributed carries no week split: its window points")
+        XCTAssertEqual(AgentStatsTable.children(d, .overview).map(\.capacityShare), [0.1, 0.005, nil, nil],
+                       "Alpha 20 and Beta 1 week points, not 30 and 2 in the window; Unattributed carries no week split: a dash, not its window points")
         XCTAssertEqual(AgentStatsTable.children(d, .group(.named("Alpha"))).map(\.capacityShare), [0.1, 0.05], "sessions: the window")
-        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Alpha")))[1], .init(title: "Points", value: "30.0", detail: "10% of this week's capacity"))
+        XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Alpha")))[1], .init(title: "Points", value: "30.0", detail: "20.0 this week \u{00B7} 10% of capacity"))
         let old = try doc()   // an older kit: the window's points, as before
         XCTAssertEqual(AgentStatsTable.children(old, .overview).map(\.capacityShare), [0.15, 0.01, nil, 0.0075])
         XCTAssertEqual(AgentStatsTable.kpis(old, .group(.named("Alpha")))[1].detail, "15% of a week's capacity")
@@ -311,6 +311,83 @@ final class AgentStatsTests: XCTestCase {
         s.click(.compactions)
         XCTAssertEqual(s.apply(rows).map(\.name), ["api", "web", "blank"])
         XCTAssertEqual(AgentStatsTable.percentFine(0.25), "25%")
+    }
+
+    // MARK: waste share of spend and the capacity projection (#2325)
+
+    /// The fixture as kit #2324 prints it: compactions, past-200k worker and ack-message dollars in the totals and in
+    /// "api" (Alpha, Beta and the other sessions keep the older shape), and each account's projection.
+    static let usdFixture = fixture
+        .replacingOccurrences(of: #"{"count": 2, "median_s": 30.0, "p90_s": 50.0}"#, with: #"{"count": 2, "median_s": 30.0, "p90_s": 50.0, "usd": 1.5}"#)
+        .replacingOccurrences(of: #""workers_over_200k": 1, "ack_messages": 7}"#,
+                              with: #""workers_over_200k": 1, "ack_messages": 7, "workers_over_200k_usd": 2.0, "ack_messages_usd": 0.25}"#)
+        .replacingOccurrences(of: #"{"label": "unlabeled-1", "at": null}]}"#, with: #"{"label": "unlabeled-1", "at": null}], "projection": [{"label": "acct-a", "projected_points_at_reset": 140.0, "exhausts_at": "2026-12-04T10:00:00+02:00"}, {"label": "unlabeled-1", "projected_points_at_reset": null, "exhausts_at": null}]}"#)
+
+    func testDecodesWasteUSDAndProjectionAndAnOlderKitWithout() throws {
+        let d = try AgentStatsDoc.decode(Data(Self.usdFixture.utf8))
+        XCTAssertEqual(d.totals.waste.compactions.usd, 1.5)
+        XCTAssertEqual(d.totals.waste.workersOver200kUsd, 2.0)
+        XCTAssertEqual(d.totals.waste.ackMessagesUsd, 0.25)
+        XCTAssertEqual(d.sessions["api"]?.totals.waste.compactions.usd, 1.5)
+        XCTAssertNil(d.groups[0].totals.waste.compactions.usd, "a key the kit left out: nil, never 0")
+        XCTAssertEqual(d.capacity.projection, [.init(label: "acct-a", projectedPointsAtReset: 140, exhaustsAt: "2026-12-04T10:00:00+02:00"),
+                                               .init(label: "unlabeled-1", projectedPointsAtReset: nil, exhaustsAt: nil)])
+        let old = try doc()
+        XCTAssertEqual(old.schema, 1)
+        XCTAssertNil(old.totals.waste.compactions.usd)
+        XCTAssertNil(old.totals.waste.workersOver200kUsd)
+        XCTAssertNil(old.totals.waste.ackMessagesUsd)
+        XCTAssertNil(old.capacity.projection)
+    }
+
+    func testWasteUSDAsAShareOfSpend() throws {
+        let d = try AgentStatsDoc.decode(Data(Self.usdFixture.utf8))
+        func lines(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [String] { AgentStatsTable.waste(d, l).map(\.value) }
+        XCTAssertEqual(lines(d, .overview), ["2 \u{00B7} median 30 s \u{00B7} p90 50 s \u{00B7} $1.50 \u{00B7} 1.2% of spend",
+                                             "$1.25 \u{00B7} 1.0% of spend",
+                                             "1 \u{00B7} $2.00 \u{00B7} 1.6% of spend",
+                                             "7 \u{00B7} $0.25 \u{00B7} 0.2% of spend"], "of 123.5 spend")
+        XCTAssertEqual(lines(d, .session(nil, "api"))[0], "2 \u{00B7} median 30 s \u{00B7} p90 50 s \u{00B7} $1.50 \u{00B7} 2.1% of spend",
+                       "the session's own spend (70)")
+        XCTAssertEqual(lines(d, .group(.named("Alpha"))), ["0", "$0.00 \u{00B7} 0.0% of spend", "0", "0"], "no USD key: nothing extra, no 0%")
+        let zero = Self.usdFixture.replacingOccurrences(of: #""spend_usd": {"main": 50.0, "workers": 20.0}"#, with: #""spend_usd": {"main": 0.0, "workers": 0.0}"#)
+        XCTAssertNotEqual(zero, Self.usdFixture)
+        XCTAssertEqual(lines(try AgentStatsDoc.decode(Data(zero.utf8)), .session(nil, "api"))[2], "1 \u{00B7} $2.00", "zero spend: the dollars, no share")
+        // the comparison's Compactions cell
+        let alpha = AgentStatsTable.children(d, .group(.named("Alpha")))
+        XCTAssertEqual(alpha.map(\.compactionsShare), [1.5 / 70, nil])
+        XCTAssertEqual(alpha.map(AgentStatsTableView.compactionsText), ["2 \u{00B7} 2.1%", "0"])
+        XCTAssertEqual(AgentStatsTable.children(d, .overview).map(AgentStatsTableView.compactionsText), ["0", "0", nil, nil],
+                       "groups without the key, Ungrouped and Unattributed: as before")
+        // an older kit: every line and cell as before
+        let old = try doc()
+        XCTAssertEqual(lines(old, .overview), ["2 \u{00B7} median 30 s \u{00B7} p90 50 s", "$1.25 \u{00B7} 1.0% of spend", "1", "7"])
+        XCTAssertEqual(AgentStatsTable.children(old, .group(.named("Alpha"))).map(AgentStatsTableView.compactionsText), ["2", "0"])
+    }
+
+    func testProjectionLabelledAndHiddenEarlyInTheWeekOrWhenAbsent() throws {
+        let utc = TimeZone(identifier: "UTC")!
+        let d = try AgentStatsDoc.decode(Data(Self.usdFixture.utf8))   // until Wed 2 Dec 10:00 +02, reset Sat 5 Dec: 4 days in
+        XCTAssertEqual(AgentStatsTable.resets(d, timeZone: utc).map(\.at),
+                       ["Sat 5 Dec, 08:00 \u{00B7} projected 140 at reset, runs out ~Fri 4 Dec, 08:00", "no reading"],
+                       "a null projection: nothing")
+        let under = Self.usdFixture.replacingOccurrences(of: #", "exhausts_at": "2026-12-04T10:00:00+02:00""#, with: #", "exhausts_at": null"#)
+            .replacingOccurrences(of: #""projected_points_at_reset": 140.0"#, with: #""projected_points_at_reset": 70.0"#)
+        XCTAssertEqual(AgentStatsTable.resets(try AgentStatsDoc.decode(Data(under.utf8)), timeZone: utc)[0].at,
+                       "Sat 5 Dec, 08:00 \u{00B7} projected 70.0 at reset", "no crossing before the reset: no run-out time")
+        // the early-week rule: under a day between the week's start (reset - 7 d) and the window's end hides it
+        func at(_ reset: String) throws -> String {
+            let s = Self.usdFixture.replacingOccurrences(of: #"{"label": "acct-a", "at": "2026-12-05T10:00:00+02:00"}"#,
+                                                         with: #"{"label": "acct-a", "at": "\#(reset)"}"#)
+            XCTAssertNotEqual(s, Self.usdFixture)
+            return AgentStatsTable.resets(try AgentStatsDoc.decode(Data(s.utf8)), timeZone: utc)[0].at
+        }
+        XCTAssertEqual(try at("2026-12-09T09:00:00+02:00"), "Wed 9 Dec, 07:00", "an hour into the week: hidden")
+        XCTAssertEqual(try at("2026-12-08T10:00:01+02:00"), "Tue 8 Dec, 08:00", "a second short of a day: hidden")
+        XCTAssertEqual(try at("2026-12-08T10:00:00+02:00"),
+                       "Tue 8 Dec, 08:00 \u{00B7} projected 140 at reset, runs out ~Fri 4 Dec, 08:00", "a full day in: shown")
+        // absent: an older kit's resets exactly as before
+        XCTAssertEqual(AgentStatsTable.resets(try doc(), timeZone: utc).map(\.at), ["Sat 5 Dec, 08:00", "no reading"])
     }
 
     // MARK: navigation

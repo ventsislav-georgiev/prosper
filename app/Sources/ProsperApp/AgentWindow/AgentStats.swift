@@ -39,16 +39,22 @@ struct AgentStatsDoc: Decodable, Equatable, Sendable {
         let count: Int
         let medianS: Double?
         let p90S: Double?
-        enum CodingKeys: String, CodingKey { case count, medianS = "median_s", p90S = "p90_s" }
+        /// #2325: the dollars of the call after each compaction; nil: an older kit.
+        var usd: Double? = nil
+        enum CodingKeys: String, CodingKey { case count, medianS = "median_s", p90S = "p90_s", usd }
     }
     struct Waste: Decodable, Equatable, Sendable {
         let compactions: Compactions
         let cacheExpiryRewritesUsd: Double?
         let workersOver200k: Int
         let ackMessages: Int
+        /// #2325: the dollars of worker calls at 200k context or more, and of the calls answering ack-only messages;
+        /// nil: an older kit.
+        var workersOver200kUsd: Double? = nil
+        var ackMessagesUsd: Double? = nil
         enum CodingKeys: String, CodingKey {
             case compactions, cacheExpiryRewritesUsd = "cache_expiry_rewrites_usd", workersOver200k = "workers_over_200k"
-            case ackMessages = "ack_messages"
+            case ackMessages = "ack_messages", workersOver200kUsd = "workers_over_200k_usd", ackMessagesUsd = "ack_messages_usd"
         }
     }
     /// stats.py's total(): the shape of the totals, each group's totals and each session.
@@ -101,11 +107,20 @@ struct AgentStatsDoc: Decodable, Equatable, Sendable {
     }
     struct Unattributed: Decodable, Equatable, Sendable { let points: Double? }
     struct Reset: Decodable, Equatable, Sendable { let label: String; let at: String? }
+    /// #2325: an account's linear projection of its current-week points to its reset; both null without a reset ahead.
+    struct Projection: Decodable, Equatable, Sendable {
+        let label: String
+        let projectedPointsAtReset: Double?
+        let exhaustsAt: String?
+        enum CodingKeys: String, CodingKey { case label, projectedPointsAtReset = "projected_points_at_reset", exhaustsAt = "exhausts_at" }
+    }
     struct Capacity: Decodable, Equatable, Sendable {
         let accountWeeks: Int
         let weekPointsUsed: Double?
         let resets: [Reset]
-        enum CodingKeys: String, CodingKey { case accountWeeks = "account_weeks", weekPointsUsed = "week_points_used", resets }
+        /// #2325: nil: an older kit.
+        var projection: [Projection]? = nil
+        enum CodingKeys: String, CodingKey { case accountWeeks = "account_weeks", weekPointsUsed = "week_points_used", resets, projection }
     }
 
     let schema: Int
@@ -325,6 +340,8 @@ struct AgentStatsRow: Identifiable, Equatable {
     var capacityShare: Double?
     /// #2305: the waste columns: compactions and the cache rewrites after idle gaps (USD), as read.
     var compactions: Int?
+    /// #2325: the compactions' dollars as a share of the row's spend; nil: no USD key (an older kit) or no spend.
+    var compactionsShare: Double?
     var rewrites: Double?
     /// #2323: a group's defects per $100 of QA spend; nil: no QA spend, an older kit, or not a group.
     var qaReturn: Double?
@@ -400,7 +417,13 @@ enum AgentStatsTable {
         AgentStatsRow(id: id, name: name, points: t.points.total, spend: t.spendUsd.total, closed: t.output.entriesClosed,
                       prs: t.output.prsMerged, perClosed: t.output.pointsPerClosedEntry,
                       capacityShare: share(group?.weekPoints ?? t.points.total, capacity), compactions: t.waste.compactions.count,
-                      rewrites: t.waste.cacheExpiryRewritesUsd, qaReturn: group?.defectsPer100UsdQa, target: target)
+                      compactionsShare: spendShare(t.waste.compactions.usd, t), rewrites: t.waste.cacheExpiryRewritesUsd, qaReturn: group?.defectsPer100UsdQa, target: target)
+    }
+
+    /// #2325: a waste USD figure as a share of the same totals' spend; nil without the figure or a spend above zero.
+    static func spendShare(_ usd: Double?, _ t: AgentStatsDoc.Totals) -> Double? {
+        guard let usd, let s = t.spendUsd.total, s > 0 else { return nil }
+        return usd / s
     }
 
     /// #2304: points as a share of a week's capacity (each counted account-week is 100 points); nil without either.
@@ -444,8 +467,10 @@ enum AgentStatsTable {
                                          note: d.ungrouped.count == 1 ? "1 session" : "\(d.ungrouped.count) sessions",
                                          target: .group(.ungrouped)))
             }
+            // #2325 n2: beside groups measured on this week's points, Unattributed's window points are no comparable share
+            let weekBased = d.groups.contains { $0.weekPoints != nil }
             out.append(AgentStatsRow(id: "unattributed", name: unattributedTitle, points: d.unattributed.points,
-                                     capacityShare: share(d.unattributed.points, d.capacity), dimmed: true))
+                                     capacityShare: weekBased ? nil : share(d.unattributed.points, d.capacity), dimmed: true))
             return out
         case .group(.named(let n)): return sessions(group(d, n)?.members ?? [], .named(n))
         case .group(.ungrouped): return sessions(d.ungrouped, .ungrouped)
@@ -514,9 +539,29 @@ enum AgentStatsTable {
         }
     }
 
-    /// Each account's next weekly reset as read (label, when); "no reading" when stats.py has none for it.
+    /// Each account's next weekly reset as read (label, when); "no reading" when stats.py has none for it. #2325: then
+    /// its projection, when shown (projectionText).
     static func resets(_ d: AgentStatsDoc, timeZone: TimeZone = .current) -> [(label: String, at: String)] {
-        d.capacity.resets.map { ($0.label, $0.at.flatMap { resetText($0, timeZone: timeZone) } ?? "no reading") }
+        d.capacity.resets.map { r in
+            let at = r.at.flatMap { resetText($0, timeZone: timeZone) } ?? "no reading"
+            return (r.label, at + (projectionText(d, r, timeZone: timeZone).map { " \u{00B7} " + $0 } ?? ""))
+        }
+    }
+
+    /// #2325: the minimum time into the reset week before a projection shows: one day.
+    static let projectionMinElapsed: TimeInterval = 86400
+
+    /// #2325: an account's projection, worded as one: "projected 140 at reset" plus ", runs out ~<time>" when the line
+    /// crosses 100 first. stats.py's line is the last reading's points over the time since the week began, so it is noise
+    /// early in the week: hidden while the window's end (`window.until`, the time stats.py projects from) is under a day
+    /// past the week's start (the reset minus 7 days). Hidden too without a reset time, a projection or its points.
+    static func projectionText(_ d: AgentStatsDoc, _ r: AgentStatsDoc.Reset, timeZone: TimeZone = .current) -> String? {
+        let iso = ISO8601DateFormatter()
+        guard let p = d.capacity.projection?.first(where: { $0.label == r.label }), let pts = p.projectedPointsAtReset,
+              let reset = r.at.flatMap(iso.date(from:)), let until = iso.date(from: d.window.until),
+              until.timeIntervalSince(reset.addingTimeInterval(-7 * 86400)) >= projectionMinElapsed else { return nil }
+        let out = p.exhaustsAt.flatMap { resetText($0, timeZone: timeZone) }.map { ", runs out ~" + $0 } ?? ""
+        return "projected " + points(pts) + " at reset" + out
     }
 
     /// stats.py's ISO time (`iso`) shown as "Sat 5 Dec, 10:00" in the given zone; nil: not a time it writes.
@@ -548,19 +593,25 @@ enum AgentStatsTable {
     struct WasteLine: Equatable { let title: String; let value: String }
 
     /// #2305: the level's waste, at every level with totals (none for Ungrouped): compactions with their median and p90
-    /// duration, cache rewrites after idle gaps with their share of the level's spend (the one USD figure; only when
-    /// the spend is in the document and above zero), workers past a 200k peak context and courtesy-only messages (counts:
-    /// stats.py carries no USD for them, so no share). A null is shown as a dash or left out, never as zero.
+    /// duration, cache rewrites after idle gaps with their share of the level's spend (only when the spend is in the
+    /// document and above zero), workers past a 200k peak context and courtesy-only messages. #2325: compactions, workers
+    /// and messages add their dollars and share of spend when the kit carries the USD key (an older kit: counts only). A
+    /// null is shown as a dash or left out, never as zero.
     static func waste(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [WasteLine] {
         guard let t = totals(d, l) else { return [] }
         let w = t.waste, c = w.compactions
         let durations = [c.medianS.map { "median " + seconds($0) }, c.p90S.map { "p90 " + seconds($0) }].compactMap { $0 }
         var rewrites = w.cacheExpiryRewritesUsd.map(usd) ?? "\u{2014}"
         if let r = w.cacheExpiryRewritesUsd, let s = t.spendUsd.total, s > 0 { rewrites += " \u{00B7} " + percentFine(r / s) + " of spend" }
-        return [WasteLine(title: "Compactions", value: ([String(c.count)] + durations).joined(separator: " \u{00B7} ")),
+        func dollars(_ u: Double?) -> [String] {
+            guard let u else { return [] }
+            return [usd(u)] + (spendShare(u, t).map { [percentFine($0) + " of spend"] } ?? [])
+        }
+        return [WasteLine(title: "Compactions", value: ([String(c.count)] + durations + dollars(c.usd)).joined(separator: " \u{00B7} ")),
                 WasteLine(title: "Cache rewrites after idle gaps", value: rewrites),
-                WasteLine(title: "Workers past 200k peak context", value: String(w.workersOver200k)),
-                WasteLine(title: "Courtesy-only messages", value: String(w.ackMessages))]
+                WasteLine(title: "Workers past 200k peak context",
+                          value: ([String(w.workersOver200k)] + dollars(w.workersOver200kUsd)).joined(separator: " \u{00B7} ")),
+                WasteLine(title: "Courtesy-only messages", value: ([String(w.ackMessages)] + dollars(w.ackMessagesUsd)).joined(separator: " \u{00B7} "))]
     }
 
     struct KPI: Equatable { let title: String; let value: String; let detail: String? }
@@ -578,8 +629,10 @@ enum AgentStatsTable {
         }
         let g: AgentStatsDoc.Group? = if case .group(.named(let n)) = l { group(d, n) } else { nil }
         if let p = t.points.total {
-            // #2323: a group's share from its current-week points when the kit carries them
-            let detail = g?.weekPoints.map { percent($0 / cap) + " of this week's capacity" } ?? percent(p / cap) + " of a week's capacity"
+            // #2323: a group's share from its current-week points when the kit carries them; #2325 n1: named in the detail,
+            // so the percent visibly comes from them and not from the window's value above it
+            let detail = g?.weekPoints.map { points($0) + " this week \u{00B7} " + percent($0 / cap) + " of capacity" }
+                ?? percent(p / cap) + " of a week's capacity"
             out.append(KPI(title: "Points", value: points(p), detail: cap > 0 ? detail : nil))
         }
         if let s = t.spendUsd.total { out.append(KPI(title: "Spend", value: usd(s), detail: "list price")) }

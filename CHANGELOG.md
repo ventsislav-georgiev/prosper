@@ -46,6 +46,11 @@ tag from the now-released section and put it on the new top draft.
 - X-ray PRs tab: an approver that is a GitHub App ("name[bot]") now shows in the approvers tooltip,
   a login with a leading, trailing or doubled hyphen is rejected, and a tooltip listing fewer names
   than the count ends in "+N more". (#2312)
+- Agent Sessions Stats: compactions, past-200k worker calls and courtesy-only messages show their
+  dollars and share of spend, each account's reset line shows its projected week total and run-out
+  time (hidden in the week's first day), a group's Points detail names this week's points behind its
+  capacity share, and the Unattributed row shows no capacity share beside week-based groups. (#2325,
+  #2323)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
