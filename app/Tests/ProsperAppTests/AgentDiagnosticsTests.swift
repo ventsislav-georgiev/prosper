@@ -83,6 +83,10 @@ final class AgentDiagnosticsTests: XCTestCase {
         let e = AgentWindowControls.sidebarMenu(store: st, autoAllow: false)
         let item = AgentSidebarMenuEntry.item("Diagnostics\u{2026}", enabled: true, checked: nil, verb: .diagnostics)
         XCTAssertEqual(e.filter { $0 == item }.count, 1, "\(e)")
-        XCTAssertEqual(e.last(where: { if case .item = $0 { true } else { false } }), item, "the last item, after Agent Island Settings")
+        let items = e.filter { if case .item = $0 { true } else { false } }
+        // #2303: Stats follows it as the last item
+        XCTAssertEqual(Array(items.suffix(3).dropFirst()), [item, .item(AgentWindowControls.statsLabel, enabled: true, checked: nil, verb: .stats)],
+                       "after Agent Island Settings, before Stats")
+        XCTAssertEqual(items.suffix(3).first, .item(AgentWindowControls.islandSettingsLabel, enabled: true, checked: nil, verb: .settings))
     }
 }
