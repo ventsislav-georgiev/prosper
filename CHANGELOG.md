@@ -25,7 +25,7 @@ tag from the now-released section and put it on the new top draft.
   an editor replaces it) is picked up at once, not on the next edit. (#2281)
 - Diagnostics: a new "Record performance diagnostics" switch in Settings > General (off by default)
   keeps a local log of slow moments in Prosper (durations and whether a key, click or scroll caused
-  them; no text, titles or file names), kept 14 days and at most 20 MB (#2079)
+  them; no text, titles or file names), kept 14 days and at most 20 MB. (#2079)
 - Agent Sessions: a benched pool account shows the day it comes back, not only the time ("benched
   until Wed 16:00"). (#2287)
 
