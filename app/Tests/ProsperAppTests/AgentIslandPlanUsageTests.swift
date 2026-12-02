@@ -204,7 +204,7 @@ final class AgentIslandPlanUsageTests: XCTestCase {
             Self.explanation,
             "beta: 5h 62% free (resets Fri 10:00), week 38% free (resets Mon 08:00)",
             "alpha: 5h 52% free (resets Fri 10:00), week 92% free (resets Mon 08:00)",
-            "gamma: benched until 09:00",
+            "gamma: benched until Fri 09:00",
             "delta: no recent data"].joined(separator: "\n"))
         // One source: the popover's pool words over the same memory.
         let pool = try XCTUnwrap(rt.planLimits(now: now).pool)
@@ -232,7 +232,7 @@ final class AgentIslandPlanUsageTests: XCTestCase {
         let u = try XCTUnwrap(rt.planUsage(now: now))
         XCTAssertEqual(u.text, "5h 62% \u{00B7} week 38%", "the benched account's share is not free (the pool's rule)")
         XCTAssertEqual(u.help(timeZone: utc), ["Claude plan, free across all pool accounts: 5h 62% \u{00B7} week 38%", Self.explanation,
-                                               "alpha: benched until 09:00",
+                                               "alpha: benched until Fri 09:00",
                                                "beta: 5h 62% free (resets Fri 10:00), week 38% free (resets Mon 08:00)"].joined(separator: "\n"))
     }
 

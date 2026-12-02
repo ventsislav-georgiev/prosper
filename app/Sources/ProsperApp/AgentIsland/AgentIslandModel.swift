@@ -1782,7 +1782,7 @@ struct AgentPlanLimits: Equatable, Sendable {
 
     static func updatedText(_ at: Double, now: Double) -> String { "updated \(ago(at, now: now))" }
 
-    static func benchedText(_ until: Int, timeZone: TimeZone) -> String { "benched until \(clock(until, format: "HH:mm", timeZone: timeZone))" }
+    static func benchedText(_ until: Int, timeZone: TimeZone) -> String { "benched until \(clock(until, format: "EEE HH:mm", timeZone: timeZone))" }
 
     static let noData = "no recent data"
 

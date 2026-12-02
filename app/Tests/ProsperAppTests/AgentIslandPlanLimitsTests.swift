@@ -47,7 +47,9 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         let benched = account("a", util: ["five_hour": 0.95],
                               cooldown: ["five_hour": Int(now) + 6000, "seven_day": Int(now) + 9000, "seven_day_opus": Int(now) - 5])
         XCTAssertEqual(benched.benchedUntil, Int(now) + 6000, "the earliest cooldown still in force, as the pane's limited until")
-        XCTAssertEqual(AgentPlanLimits.benchedText(Int(now) + 6000, timeZone: utc), "benched until 09:40")
+        XCTAssertEqual(AgentPlanLimits.benchedText(Int(now) + 6000, timeZone: utc), "benched until Fri 09:40")
+        // #2287: a bench days away names its own day, never reads as today
+        XCTAssertEqual(AgentPlanLimits.benchedText(Int(now) + 3 * 86_400, timeZone: utc), "benched until Mon 08:00")
         let over = account("b", util: ["five_hour": 0.95], cooldown: ["five_hour": Int(now)])
         XCTAssertTrue(over.benchedUntil == nil, "a cooldown that ended: not benched")
     }
@@ -119,11 +121,11 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         XCTAssertEqual(AgentPlanLimits.compactStatus(alpha, timeZone: utc), nil, "limits: a card")
         XCTAssertEqual(AgentPlanLimits.compactStatus(beta, timeZone: utc), nil, "benched with limits: still a card")
         XCTAssertEqual(AgentPlanLimits.compactStatus(gamma, timeZone: utc), "no recent data")
-        XCTAssertEqual(AgentPlanLimits.compactStatus(delta, timeZone: utc), "benched until 09:40")
+        XCTAssertEqual(AgentPlanLimits.compactStatus(delta, timeZone: utc), "benched until Fri 09:40")
         let split = AgentPlanLimitsView.split(AgentPlanLimits(pool: nil, accounts: [gamma, alpha, delta, beta]), timeZone: utc)
         XCTAssertEqual(split.cards.map(\.label), ["beta", "alpha"], "most urgent first")
         XCTAssertEqual(split.compact.map(\.account.label), ["delta", "gamma"], "the order kept")
-        XCTAssertEqual(split.compact.map(\.status), ["benched until 09:40", "no recent data"])
+        XCTAssertEqual(split.compact.map(\.status), ["benched until Fri 09:40", "no recent data"])
     }
 
     /// #1947: every reset text is drawn at 10 pt with no scaling, so the widest real one fits its column as measured.
@@ -183,7 +185,7 @@ final class AgentIslandPlanLimitsTests: XCTestCase {
         let delta = AgentPlanLimits.Account(label: "delta", isCurrent: false, util: [:], at: nil, reset: [:],
                                             cooldown: ["five_hour": Int(now) + 6000], claims: claims, now: now)
         let spoken = ["alpha, 5 hour 15 percent, resets in 2 hours 14 minutes, Friday 10:14, updated 3 min ago",
-                      "delta, no recent data, benched until 09:40"]
+                      "delta, no recent data, benched until Fri 09:40"]
         XCTAssertEqual([alpha, delta].map { AgentPlanLimits.spoken($0, now: now, timeZone: utc) }, spoken, "#1898's words")
         let view = AgentPlanLimitsView(limits: AgentPlanLimits(pool: "5h 85% (more at Fri 09:00)", accounts: [alpha, delta]), now: now, timeZone: utc)
         let tree = AXTreeSupport.tree(view, CGSize(width: 340, height: 400)) { t in spoken.allSatisfy { s in t.contains { $0.reads(s) } } }
