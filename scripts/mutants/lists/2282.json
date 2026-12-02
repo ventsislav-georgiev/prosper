@@ -1,0 +1,33 @@
+{
+ "entry": "2282",
+ "filter": "AgentWindowD1Tests/testPaneNoOpDrop",
+ "mutants": [
+  {
+   "name": "2282-no-clear-layout",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            dragHints.verdicts.removeAll()   // #2282: a layout edit mid-drag never serves a stale verdict\n",
+   "new": "",
+   "note": "a layout edit mid-drag serves the old verdict",
+   "expect": "killed",
+   "result": "killed"
+  },
+  {
+   "name": "2282-no-clear-end",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        verdicts.removeAll()\n        if active",
+   "new": "        if active",
+   "note": "the drag's end keeps the verdicts",
+   "expect": "killed",
+   "result": "killed"
+  },
+  {
+   "name": "2282-key-ignores-zone",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "AgentDragHints.VerdictKey(token: token, pane: pane, zone: zone)",
+   "new": "AgentDragHints.VerdictKey(token: token, pane: pane, zone: .centre)",
+   "note": "every zone shares the centre's verdict",
+   "expect": "killed",
+   "result": "killed"
+  }
+ ]
+}
