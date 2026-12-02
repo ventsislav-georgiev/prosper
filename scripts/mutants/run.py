@@ -2,6 +2,7 @@
 """Mutation-check runner (#1578). Stdlib only; run with python3 -I.
 
   run.py [--dry-run] [--root DIR] [--logs DIR] [--timeout S] LIST.json...
+  run.py --anchors [--root DIR] LIST.json...   (no swift: every row's old occurs exactly once in its file)
   run.py --plan --shards N [--budget S] [--lists GLOB] [--since REV [--weekday D]] [--root DIR]   (prints a GitHub matrix)
 
 --since REV keeps only the lists touched in REV..HEAD (see changed_lists; an unknown REV keeps all) plus the
@@ -404,6 +405,29 @@ def interrupted(*_):
     raise KeyboardInterrupt
 
 
+def check_anchors(paths, root):
+    """--anchors: print each row whose `old` is not exactly once in its file; 1 if any (a CI step, seconds)."""
+    bad, n, cache = 0, 0, {}
+    for p in paths:
+        with open(p, encoding="utf-8") as fh:
+            ms = json.load(fh).get("mutants") or []
+        for m in ms:
+            n += 1
+            f = m.get("file", "")
+            if f not in cache:
+                try:
+                    with open(os.path.join(root, f), encoding="utf-8") as fh:
+                        cache[f] = fh.read()
+                except OSError:
+                    cache[f] = None
+            c = -1 if cache[f] is None else cache[f].count(m.get("old", ""))
+            if c != 1:
+                bad += 1
+                print(f"{os.path.basename(p)}: {m.get('name')}: 'old' occurs {c if c >= 0 else 'n/a (no such file)'} times in {f}")
+    print(f"{n} rows, {bad} not anchored exactly once")
+    return 1 if bad else 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("lists", nargs="*")
@@ -414,6 +438,7 @@ def main(argv):
     ap.add_argument("--budget", type=int, default=0,
                     help="seconds after which no new list or mutant starts (0: none); --plan: seconds per job")
     ap.add_argument("--plan", action="store_true")
+    ap.add_argument("--anchors", action="store_true", help="fail unless every row's old occurs exactly once in its file (no swift, no logs)")
     ap.add_argument("--shards", type=int, default=5)
     ap.add_argument("--lists", dest="pattern", default="*.json")
     ap.add_argument("--since", help="--plan: keep only lists whose files changed in REV..HEAD (unknown REV: all)"
@@ -426,6 +451,8 @@ def main(argv):
         return 0
     if not a.lists:
         ap.error("no list given")
+    if a.anchors:
+        return check_anchors(a.lists, os.path.abspath(a.root))
     os.makedirs(a.logs, exist_ok=True)
     # GitHub cancels with SIGINT then SIGTERM: both unwind through Mutant.__exit__.
     signal.signal(signal.SIGTERM, interrupted)

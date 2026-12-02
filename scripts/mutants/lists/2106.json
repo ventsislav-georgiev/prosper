@@ -61,8 +61,8 @@
   {
    "name": "menu-leading-divider",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "return actions + (actions.isEmpty ? [] : [.divider]) + here",
-   "new": "return actions + [.divider] + here",
+   "old": "return stats + actions + (actions.isEmpty ? [] : [.divider]) + here",
+   "new": "return stats + actions + [.divider] + here",
    "expect": "killed"
   },
   {

@@ -85,8 +85,8 @@
   {
    "name": "q-kept-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "XrayPanels.Kept(tasks: tasks, questions: questions,",
-   "new": "XrayPanels.Kept(tasks: tasks, questions: nil,",
+   "old": "XrayPanels.Kept(tasks: whole(.tasks, tasks), questions: whole(.questions, questions), ",
+   "new": "XrayPanels.Kept(tasks: whole(.tasks, tasks), questions: nil, ",
    "expect": "killed"
   },
   {

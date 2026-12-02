@@ -7,8 +7,7 @@
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowActions.swift",
    "old": "        if !AgentIsland.runsCodex(s, records: []) || s.state == .idle || s.state == .done { return nil }\n",
    "new": "        return nil\n",
-   "expect": "killed",
-   "filter": "XrayCommandPillTests"
+   "expect": "killed"
   },
   {
    "name": "one_line",

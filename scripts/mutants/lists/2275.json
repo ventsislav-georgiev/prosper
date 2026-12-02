@@ -14,7 +14,7 @@
   {
    "name": "2275-no-guard-drop",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "        guard dropChanges(token, into: pane, zone: dropZone(at: p, in: size)) else { return false }   // #2275: a no-op\n",
+   "old": "        guard dropChangesFresh(token, into: pane, zone: dropZone(at: p, in: size)) else { return false }   // #2275: a no-op, #2282: fresh\n",
    "new": "",
    "expect": "killed",
    "note": "the accept path takes a no-op drop again",

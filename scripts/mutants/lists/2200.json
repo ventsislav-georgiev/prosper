@@ -1,6 +1,6 @@
 {
  "entry": "2200",
- "filter": "XrayBottomPaneTests|XrayHonestLoadingTests/testBottomSessionListsReadBeforeTheFirstListing|XrayBottomFooterTests/testDividerDragTicksRunNoBottomListBody",
+ "filter": "XrayBottomPaneTests|XrayHonestLoadingTests/testBottomSessionListsReadBeforeTheFirstListing|XrayBottomFooterTests/testDividerDragTicksRunNoBottomListBody|XrayPRBadgeTests/testEachBadgeHoverShowsItsOwnHelp",
  "mutants": [
   {
    "name": "2200-parse-always-known",
@@ -53,16 +53,16 @@
   {
    "name": "2204-no-url",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "label: \"open\", url: pr.pullURL,",
-   "new": "label: \"open\",",
+   "old": "max: 160), url: pr.pullURL,",
+   "new": "max: 160),",
    "expect": "killed",
    "note": "#2204: the row that must fail is XrayBottomPaneTests/testPRRowPressOpensItsPullURLThroughThePanelSeam (no row url: no button, nothing opened)"
   },
   {
    "name": "2204-any-url",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "label: \"open\", url: pr.pullURL,",
-   "new": "label: \"open\", url: URL(string: pr.url),",
+   "old": "max: 160), url: pr.pullURL,",
+   "new": "max: 160), url: URL(string: pr.url),",
    "expect": "killed",
    "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (the lines url assertion and \"a non-github url: no button\") (the github.com.evil.example url gets a url and a button)"
   },
@@ -77,8 +77,8 @@
   {
    "name": "2204-no-help",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                .help(l.detail)\n",
-   "new": "",
+   "old": "list.line(drawn, tip: l.detail)",
+   "new": "list.line(drawn)",
    "expect": "killed",
    "note": "#2204: the row that must fail is testPRRowPressOpensItsPullURLThroughThePanelSeam (help == \"Fix the parser\") (AXHelp empty)"
   },

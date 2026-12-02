@@ -85,7 +85,7 @@
   {
    "name": "2229-dim-all",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        case .ci, .review: true\n        default: false\n",
+   "old": "        case .ci, .review, .approvals, .comments: true\n        default: false\n",
    "new": "        default: true\n",
    "expect": "killed",
    "note": "fromStatus true for every badge; testStaleRowsDimOnlyTheCIAndReviewBadges (conflict neutral, count 10)"

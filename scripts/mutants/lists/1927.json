@@ -26,8 +26,8 @@
   {
    "name": "empty-drop-any-pane",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if let source = layout.panes.first(where: { $0.target == nil && Self.emptyPaneToken($0.id) == token })?.id {",
-   "new": "if let source = layout.panes.first(where: { Self.emptyPaneToken($0.id) == token })?.id {",
+   "old": "if let source = layout.panes.first(where: { $0.target == nil && Self.emptyPaneToken($0.id) == token })?.id {\n            return move(",
+   "new": "if let source = layout.panes.first(where: { Self.emptyPaneToken($0.id) == token })?.id {\n            return move(",
    "expect": "killed"
   },
   {

@@ -149,8 +149,8 @@
   {
    "name": "2051-threads-zero-shown",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if let n = pr.threads, n > 0 { b.append(.threads(n)) }",
-   "new": "if let n = pr.threads { b.append(.threads(n)) }",
+   "old": "if let n = pr.threads, n > 0 { b.append(.threads(n, of:",
+   "new": "if let n = pr.threads { b.append(.threads(n, of:",
    "expect": "killed",
    "note": "#2051: XrayPRBadge.of: threads shown at 0; must fail: testBadgeWordsAndToneForEveryState (\"0 threads: nothing\")"
   },

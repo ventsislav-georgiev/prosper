@@ -152,8 +152,8 @@
   {
    "name": "no-follow-corpus",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "; put(\\.corpus, s.corpus); mark(.prompts, s.chapters == nil, final: s.complete) }",
-   "new": "; mark(.prompts, s.chapters == nil, final: s.complete) }",
+   "old": "chapterAnchors = s.anchors; put(\\.corpus, s.corpus) }",
+   "new": "chapterAnchors = s.anchors }",
    "expect": "killed",
    "note": " (re-anchored past #2183)"
   },

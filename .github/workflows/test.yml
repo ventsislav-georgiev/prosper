@@ -148,6 +148,12 @@ jobs:
         if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/test_shards_test.py
 
+      - name: Mutant anchors
+        # Every mutant row's `old` occurs exactly once in its file (#2338): a product edit that moves one fails here
+        # in seconds, not in the nightly mutants run. Shard 1 only; no swift.
+        if: ${{ matrix.shard == 1 }}
+        run: python3 -I -B scripts/mutants/run.py --anchors scripts/mutants/lists/*.json
+
       - name: Source mtimes self-test
         if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/restore_mtimes_test.py
