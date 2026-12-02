@@ -80,6 +80,35 @@ final class PerfDiagnosticsTests: XCTestCase {
         }
     }
 
+    // Old code: `Double(parts[0].replacingOccurrences(of: ",", with: ""))` drops every comma.
+    func testDecimalCommaIsADecimalSeparator() {
+        XCTAssertEqual(PerfDiagnostics.durationMs("1,5 s"), 1500)    // old: "15" -> 15000
+        XCTAssertEqual(PerfDiagnostics.durationMs("1,50 s"), 1500)   // old: "150" -> 150000
+        XCTAssertEqual(PerfDiagnostics.durationMs("12,5 min"), 750_000) // old: "125" -> 7_500_000
+    }
+
+    // Green on old code too (a thousands comma is stripped): guards the thousands rule.
+    func testThousandsCommaStaysGrouping() {
+        XCTAssertEqual(PerfDiagnostics.durationMs("1,500 ms"), 1500)
+        XCTAssertEqual(PerfDiagnostics.durationMs("20 sec"), 20_000)
+    }
+
+    // Old code: Double("1.234,5") is nil, so the whole hang is dropped.
+    func testBothSeparatorsLastOneIsDecimal() {
+        XCTAssertEqual(PerfDiagnostics.durationMs("1.234,5 ms"), 1234.5)
+        // old: comma stripped -> "1234.5" works, so green on old code
+        XCTAssertEqual(PerfDiagnostics.durationMs("1,234.5 ms"), 1234.5)
+        XCTAssertNil(PerfDiagnostics.durationMs("1,2,3.4 ms"))
+    }
+
+    // Old code: `s.split(separator: " ")` gives 3 parts for "1 500 ms" (parts.count == 2 fails) and U+202F/U+00A0 do not split.
+    func testNoBreakSpacesAndSpaceGrouping() {
+        XCTAssertEqual(PerfDiagnostics.durationMs("1 500 ms"), 1500)
+        XCTAssertEqual(PerfDiagnostics.durationMs("1\u{202F}500\u{202F}ms"), 1500)
+        XCTAssertEqual(PerfDiagnostics.durationMs("1,5\u{00A0}s"), 1500)
+        XCTAssertNil(PerfDiagnostics.durationMs("1 5 ms"))
+    }
+
     func testOddValuesNeverTrapAndAreDropped() {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         func one(_ duration: String, _ frames: String, end: String = "\"2034-01-01 00:00:00 +0000\"") -> [PerfRecord] {
