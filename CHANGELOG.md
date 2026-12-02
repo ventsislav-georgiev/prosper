@@ -51,8 +51,8 @@ tag from the now-released section and put it on the new top draft.
   current step, instead of refusing with "Couldn't confirm. Open in terminal". (#2311)
 - Agent Sessions: dragging a session over a sidebar group lights the group as one region, header and
   rows together, and the light no longer goes out over the thin space between two rows. (#2295)
-- X-Ray Questions: clicking Answer now puts the keyboard in the answer field, so typing goes there
-  instead of the session terminal; sending or pressing Esc gives the keys back to the terminal
+- X-ray Questions: clicking Answer now puts the keyboard in the answer field, so typing goes there
+  instead of the session terminal; sending or pressing Esc gives the keys back to the terminal.
   (#2314)
 
 ## v2.182.0
