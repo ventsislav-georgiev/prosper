@@ -219,8 +219,11 @@ final class XrayPRBadgeTests: XCTestCase {
             let j = try pr(#","approvals":2,"approvers":\#(junk),"ci":"pass""#)
             XCTAssertTrue(j.approvers.isEmpty && j.approvals == 2 && j.ci == .pass, junk)
         }
-        let mixed = try pr(#","approvers":["ok",1,null,"","a b","a_b","a/b","x\ny","é","-lead",["n"],"\#(String(repeating: "a", count: 40))","\#(String(repeating: "a", count: 39))"]"#)
-        XCTAssertEqual(mixed.approvers, ["ok", "-lead", String(repeating: "a", count: 39)])
+        let mixed = try pr(#","approvers":["ok",1,null,"","a b","a_b","a/b","x\ny","é","-lead","trail-","a--b","[bot]","-x[bot]",["n"],"\#(String(repeating: "a", count: 40))","\#(String(repeating: "a", count: 39))"]"#)
+        XCTAssertEqual(mixed.approvers, ["ok", String(repeating: "a", count: 39)])
+        // #2312: an App login keeps its [bot] suffix; the hyphen rules and the 39-char cap apply to the name before it.
+        let apps = try pr(#","approvers":["renovate[bot]","a-b[bot]","acme-bot[bot]","[bot]","x[bot]y","a[bot][bot]","\#(String(repeating: "a", count: 40))[bot]"]"#)
+        XCTAssertEqual(apps.approvers, ["renovate[bot]", "a-b[bot]", "acme-bot[bot]"])
         let many = (0..<25).map { "\"u\($0)\"" }.joined(separator: ",")
         let capped = try pr(#","approvers":[\#(many)]"#)
         XCTAssertEqual(capped.approvers.count, 20)
@@ -230,7 +233,7 @@ final class XrayPRBadgeTests: XCTestCase {
     /// #2289 (mutant list 2289). The login alphabet edges: each class's first and last character is kept, and the ASCII
     /// neighbours just outside each class (: @ [ ` {) are dropped.
     func testApproverLoginAlphabetEdges() throws {
-        let good = ["0", "9", "A", "Z", "a", "z", "-"], bad = [":", "@", "[", "`", "{", "/", "_"]
+        let good = ["0", "9", "A", "Z", "a", "z"], bad = [":", "@", "[", "`", "{", "/", "_", "-"]
         let q = { (xs: [String]) in xs.map { "\"\($0)\"" }.joined(separator: ",") }
         XCTAssertEqual(try pr(#","approvers":[\#(q(good))]"#).approvers, good)
         XCTAssertEqual(try pr(#","approvers":[\#(q(bad))]"#).approvers, [])
@@ -243,6 +246,8 @@ final class XrayPRBadgeTests: XCTestCase {
         XCTAssertEqual(XrayPRBadge.approvals(2, by: ["alice", "bob"]).help, "2 approvals: alice, bob")
         XCTAssertEqual(XrayPRBadge.approvals(1, by: ["alice"]).help, "1 approval: alice")
         XCTAssertEqual(XrayPRBadge.approvals(2, by: []).help, "2 approvals")
+        // #2312: fewer names than the count never reads as the whole list.
+        XCTAssertEqual(XrayPRBadge.approvals(3, by: ["alice", "renovate[bot]"]).help, "3 approvals: alice, renovate[bot], +1 more")
         XCTAssertEqual(XrayPRBadge.approvals(2, by: ["alice", "bob"]).words, "2 approvals")
         XCTAssertEqual(XrayPRBadges.help(.approvals(2, by: ["alice", "bob"]), stale: "12 minutes ago"),
                        "2 approvals: alice, bob (status from 12 minutes ago)")

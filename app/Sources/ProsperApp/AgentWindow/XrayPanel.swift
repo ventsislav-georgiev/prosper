@@ -2293,7 +2293,7 @@ enum XrayPRBadge: Equatable, Sendable {
         case .review(.required): "Review required"
         case .threads(let n, nil): n == 1 ? "1 unresolved review thread" : "\(n) unresolved review threads"
         case .threads(let n, let t?): "\(n) of \(t) review \(t == 1 ? "thread" : "threads") unresolved"
-        case .approvals(let n, let by): (n == 1 ? "1 approval" : "\(n) approvals") + (by.isEmpty ? "" : ": " + by.joined(separator: ", "))   // #2289
+        case .approvals(let n, let by): (n == 1 ? "1 approval" : "\(n) approvals") + (by.isEmpty ? "" : ": " + by.joined(separator: ", ") + (by.count < n ? ", +\(n - by.count) more" : ""))   // #2289
         case .comments(let n): n == 1 ? "1 conversation or inline comment" : "\(n) conversation and inline comments"
         case .conflict: "Merge conflict with the base branch"
         case .draft: "Draft pull request"

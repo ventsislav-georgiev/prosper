@@ -43,6 +43,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions Stats: each group shows its QA return (defects per $100 of QA spend) in the group
   comparison and on its own page, and a group's "Of capacity" share counts only this week's points
   (with an older kit, the window's points as before). (#2323)
+- X-ray PRs tab: an approver that is a GitHub App ("name[bot]") now shows in the approvers tooltip,
+  a login with a leading, trailing or doubled hyphen is rejected, and a tooltip listing fewer names
+  than the count ends in "+N more". (#2312)
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

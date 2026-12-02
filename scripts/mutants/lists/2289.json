@@ -5,7 +5,7 @@
   {
    "name": "help-names-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "(by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \"))",
+   "old": "(by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \") + (by.count < n ? \", +\\(n - by.count) more\" : \"\"))",
    "new": "\"\"",
    "expect": "killed"
   },
@@ -19,8 +19,8 @@
   {
    "name": "help-names-only-when-empty",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "(by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \"))",
-   "new": "(!by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \"))",
+   "old": "(by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \") + (by.count < n ? \", +\\(n - by.count) more\" : \"\"))",
+   "new": "(!by.isEmpty ? \"\" : \": \" + by.joined(separator: \", \") + (by.count < n ? \", +\\(n - by.count) more\" : \"\"))",
    "expect": "killed"
   },
   {
@@ -245,6 +245,41 @@
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "guard let a = v as? [Any] else { return [] }",
    "new": "guard let a = (v as? [Any]) ?? (v as? String).map({ [$0] }) else { return [] }",
+   "expect": "killed"
+  },
+  {
+   "name": "help-more-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(by.count < n ? \", +",
+   "new": "(false ? \", +",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-bot-suffix-ignored",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "$0.hasSuffix(\"[bot]\") ?",
+   "new": "false ?",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-leading-hyphen-ok",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "b.first != 45 &&",
+   "new": "true &&",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-trailing-hyphen-ok",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "b.last != 45",
+   "new": "true",
+   "expect": "killed"
+  },
+  {
+   "name": "approvers-double-hyphen-ok",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "{ $0 == 45 && $1 == 45 }",
+   "new": "{ _, _ in false }",
    "expect": "killed"
   }
  ]
