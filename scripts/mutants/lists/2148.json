@@ -93,8 +93,8 @@
   {
    "name": "2148-hints-always-off",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "            if hints.active {\n                let c = PaneLayout.dropRect(.centre, in: size)",
-   "new": "            if hints.active && false {\n                let c = PaneLayout.dropRect(.centre, in: size)",
+   "old": "            if hints.active, model.dropChangesAny(",
+   "new": "            if hints.active && false, model.dropChangesAny(",
    "expect": "killed",
    "note": "testPaneDragHintLayersFollowTheLiveLayoutAndSkipThePaneTree (every pane: no hints layer)"
   },

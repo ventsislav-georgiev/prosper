@@ -21,8 +21,8 @@
   {
    "name": "dock-onchange-unwired",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        if old.pane != new.pane { xrayFollow(from: old.pane) } else { xrayShown() }\n",
-   "new": "        if old.pane != new.pane { xrayFollow(from: old.pane) }\n",
+   "old": "        guard old.pane != new.pane else { xrayShown(); return }\n",
+   "new": "        guard old.pane != new.pane else { return }\n",
    "expect": "killed",
    "filter": "AgentWindowD1Tests/testXrayDockASessionChangeThroughTheModelTakesItsDrawerState"
   },
