@@ -182,6 +182,15 @@ final class XrayTasksParseTests: XCTestCase {
         XCTAssertEqual(XrayPanelModel.answerHeader(t).title, "Answer \(t.id): \(long)")
     }
 
+    /// #2296: the cap is 500 characters: 500 whole, 501 cut to 499 and an ellipsis (not 120, not 1000).
+    @MainActor func testTitleCapIsFiveHundred() throws {
+        let at = String(repeating: "a", count: 500), over = String(repeating: "a", count: 501)
+        XCTAssertEqual(XrayTasks.titleMax, 500)
+        XCTAssertEqual(try XCTUnwrap(parse([header, row("1", "pending", title: at), done]).tasks.first).title, at)
+        XCTAssertEqual(try XCTUnwrap(parse([header, row("1", "pending", title: over), done]).tasks.first).title,
+                       String(repeating: "a", count: 499) + "\u{2026}")
+    }
+
     func testCutDescriptionKeepsItsEllipsisAndFlag() throws {
         let t = try XCTUnwrap(card(#","description":"the start of it…","cut":true"#))
         XCTAssertEqual(t.description, "the start of it\u{2026}")

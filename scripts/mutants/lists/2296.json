@@ -1,0 +1,383 @@
+{
+ "entry": 2296,
+ "filter": "XrayAnswerTests|XrayTasksParseTests",
+ "mutants": [
+  {
+   "name": "return-when-blocked-sends",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return canSend ? .send : .hold",
+   "new": "return .send",
+   "expect": "killed"
+  },
+  {
+   "name": "return-when-blocked-newline",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return canSend ? .send : .hold",
+   "new": "return canSend ? .send : .newline",
+   "expect": "killed"
+  },
+  {
+   "name": "return-never-sends",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return canSend ? .send : .hold",
+   "new": "return .hold",
+   "expect": "killed"
+  },
+  {
+   "name": "return-when-blocked-passes",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return canSend ? .send : .hold",
+   "new": "return canSend ? .send : .pass",
+   "expect": "killed"
+  },
+  {
+   "name": "modified-return-sends",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return m.contains(.command) ? .pass : .newline",
+   "new": "return m.contains(.command) ? .pass : .send",
+   "expect": "killed"
+  },
+  {
+   "name": "modified-return-passes",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return m.contains(.command) ? .pass : .newline",
+   "new": "return .pass",
+   "expect": "killed"
+  },
+  {
+   "name": "modified-return-holds",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return m.contains(.command) ? .pass : .newline",
+   "new": "return m.contains(.command) ? .pass : .hold",
+   "expect": "killed"
+  },
+  {
+   "name": "command-return-newline",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return m.contains(.command) ? .pass : .newline",
+   "new": "return .newline",
+   "expect": "killed"
+  },
+  {
+   "name": "shift-not-a-modifier",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "intersection([.shift, .option, .control, .command])",
+   "new": "intersection([.option, .control, .command])",
+   "expect": "killed"
+  },
+  {
+   "name": "option-not-a-modifier",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "intersection([.shift, .option, .control, .command])",
+   "new": "intersection([.shift, .control, .command])",
+   "expect": "killed"
+  },
+  {
+   "name": "control-not-a-modifier",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "intersection([.shift, .option, .control, .command])",
+   "new": "intersection([.shift, .option, .command])",
+   "expect": "killed"
+  },
+  {
+   "name": "command-not-a-modifier",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "intersection([.shift, .option, .control, .command])",
+   "new": "intersection([.shift, .option, .control])",
+   "expect": "killed"
+  },
+  {
+   "name": "esc-passes",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return m.isEmpty ? .cancel : .pass",
+   "new": "return .pass",
+   "expect": "killed"
+  },
+  {
+   "name": "esc-with-modifier-cancels",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return m.isEmpty ? .cancel : .pass",
+   "new": "return .cancel",
+   "expect": "killed"
+  },
+  {
+   "name": "esc-holds",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return m.isEmpty ? .cancel : .pass",
+   "new": "return m.isEmpty ? .hold : .pass",
+   "expect": "killed"
+  },
+  {
+   "name": "esc-sends",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return m.isEmpty ? .cancel : .pass",
+   "new": "return m.isEmpty ? .send : .pass",
+   "expect": "killed"
+  },
+  {
+   "name": "marked-text-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "        guard !marked else { return .pass }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "marked-text-inverted",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "guard !marked else",
+   "new": "guard marked else",
+   "expect": "killed"
+  },
+  {
+   "name": "other-keys-act-as-return",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "guard key == .return else { return .pass }",
+   "new": "guard key == .return || key == .tab else { return .pass }",
+   "expect": "killed"
+  },
+  {
+   "name": "any-key-cancels",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "if key == .escape {",
+   "new": "if key == .escape || key == .tab {",
+   "expect": "killed"
+  },
+  {
+   "name": "view-send-held",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "case .send: panel.sendAnswer()",
+   "new": "case .send: break",
+   "expect": "survives",
+   "note": "not equivalent, untestable here: XrayAnswerEditor.key takes a SwiftUI KeyPress (no public init; only a posted key event builds one, which tests may not do); the decision it dispatches on is pinned by testTheFieldKeys."
+  },
+  {
+   "name": "view-cancel-held",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "case .cancel: panel.cancelAnswer()",
+   "new": "case .cancel: break",
+   "expect": "survives",
+   "note": "not equivalent, untestable here: XrayAnswerEditor.key takes a SwiftUI KeyPress (no public init; only a posted key event builds one, which tests may not do); the decision it dispatches on is pinned by testTheFieldKeys."
+  },
+  {
+   "name": "view-newline-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "            editor.insertNewlineIgnoringFieldEditor(nil)\n",
+   "new": "            _ = editor\n",
+   "expect": "survives",
+   "note": "not equivalent, untestable here: XrayAnswerEditor.key takes a SwiftUI KeyPress (no public init; only a posted key event builds one, which tests may not do); the decision it dispatches on is pinned by testTheFieldKeys."
+  },
+  {
+   "name": "view-pass-handled",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "case .pass: return .ignored",
+   "new": "case .pass: break",
+   "expect": "survives",
+   "note": "not equivalent, untestable here: XrayAnswerEditor.key takes a SwiftUI KeyPress (no public init; only a posted key event builds one, which tests may not do); the decision it dispatches on is pinned by testTheFieldKeys."
+  },
+  {
+   "name": "view-keys-return-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "onKeyPress(keys: [.return, .escape])",
+   "new": "onKeyPress(keys: [.return])",
+   "expect": "survives",
+   "note": "not equivalent, untestable here: XrayAnswerEditor.key takes a SwiftUI KeyPress (no public init; only a posted key event builds one, which tests may not do); the decision it dispatches on is pinned by testTheFieldKeys."
+  },
+  {
+   "name": "view-keys-escape-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "onKeyPress(keys: [.return, .escape])",
+   "new": "onKeyPress(keys: [.escape])",
+   "expect": "survives",
+   "note": "not equivalent, untestable here: XrayAnswerEditor.key takes a SwiftUI KeyPress (no public init; only a posted key event builds one, which tests may not do); the decision it dispatches on is pinned by testTheFieldKeys."
+  },
+  {
+   "name": "header-title-cut-120",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "(\"Answer \\(t.id): \\(t.title)\"",
+   "new": "(\"Answer \\(t.id): \\(t.title.prefix(120))\"",
+   "expect": "killed"
+  },
+  {
+   "name": "header-title-no-id",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "(\"Answer \\(t.id): \\(t.title)\"",
+   "new": "(\"Answer: \\(t.title)\"",
+   "expect": "killed"
+  },
+  {
+   "name": "header-title-id-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "(\"Answer \\(t.id): \\(t.title)\"",
+   "new": "(\"Answer \\(t.id)\"",
+   "expect": "killed"
+  },
+  {
+   "name": "header-body-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "return (\"Answer \\(t.id): \\(t.title)\", desc ?? t.note.flatMap { $0.isEmpty ? nil : $0 })",
+   "new": "return (\"Answer \\(t.id): \\(t.title)\", t.note.flatMap { $0.isEmpty ? nil : $0 })",
+   "expect": "killed"
+  },
+  {
+   "name": "header-note-over-description",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "desc ?? t.note.flatMap { $0.isEmpty ? nil : $0 })",
+   "new": "t.note.flatMap { $0.isEmpty ? nil : $0 } ?? desc)",
+   "expect": "killed"
+  },
+  {
+   "name": "header-note-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "desc ?? t.note.flatMap { $0.isEmpty ? nil : $0 })",
+   "new": "desc)",
+   "expect": "killed"
+  },
+  {
+   "name": "header-empty-note-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "desc ?? t.note.flatMap { $0.isEmpty ? nil : $0 })",
+   "new": "desc ?? t.note)",
+   "expect": "killed"
+  },
+  {
+   "name": "header-cut-mark-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": " + (t.descriptionCut ? \"\\n\" + XrayTaskCard.cutMark : \"\")",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "header-cut-mark-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "(t.descriptionCut ? \"\\n\" + XrayTaskCard.cutMark : \"\")",
+   "new": "(\"\\n\" + XrayTaskCard.cutMark)",
+   "expect": "killed"
+  },
+  {
+   "name": "header-blank-description-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "$0.allSatisfy(\\.isWhitespace) ? nil : $0 +",
+   "new": "false ? nil : $0 +",
+   "expect": "killed"
+  },
+  {
+   "name": "header-description-cut-first-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "nil : $0 + (t.descriptionCut",
+   "new": "nil : String($0.prefix(while: { $0 != \"\\n\" })) + (t.descriptionCut",
+   "expect": "killed"
+  },
+  {
+   "name": "title-cap-120",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "static let titleMax = 500",
+   "new": "static let titleMax = 120",
+   "expect": "killed"
+  },
+  {
+   "name": "title-cap-499",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "static let titleMax = 500",
+   "new": "static let titleMax = 499",
+   "expect": "killed"
+  },
+  {
+   "name": "title-cap-501",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "static let titleMax = 500",
+   "new": "static let titleMax = 501",
+   "expect": "killed"
+  },
+  {
+   "name": "title-cap-1000",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "static let titleMax = 500",
+   "new": "static let titleMax = 1000",
+   "expect": "killed"
+  },
+  {
+   "name": "title-parse-uses-120",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "OutsideText.shown(t.title ?? \"\", max: titleMax)",
+   "new": "OutsideText.shown(t.title ?? \"\", max: 120)",
+   "expect": "killed"
+  },
+  {
+   "name": "send-guard-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "guard canSend, let q = answerQuestion, let dch, let run else { return }",
+   "new": "guard let q = answerQuestion, let dch, let run else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "cansend-empty-allowed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "Self.answerCheck(answerText) == nil\n",
+   "new": "Self.answerCheck(answerText) != \"x\"\n",
+   "expect": "killed"
+  },
+  {
+   "name": "cansend-sending-allowed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "!sending && answerShown",
+   "new": "answerShown",
+   "expect": "killed"
+  },
+  {
+   "name": "cansend-not-open-allowed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "answerRow.map(Self.isOpen) == true && Self.answerCheck",
+   "new": "Self.answerCheck",
+   "expect": "killed"
+  },
+  {
+   "name": "check-empty-ok",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "if t.isEmpty { return \"\" }",
+   "new": "if t.isEmpty { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "check-untrimmed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "let t = text.trimmingCharacters(in: .whitespacesAndNewlines)\n        if t.isEmpty",
+   "new": "let t = text\n        if t.isEmpty",
+   "expect": "killed"
+  },
+  {
+   "name": "check-trims-spaces-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "let t = text.trimmingCharacters(in: .whitespacesAndNewlines)\n        if t.isEmpty",
+   "new": "let t = text.trimmingCharacters(in: .whitespaces)\n        if t.isEmpty",
+   "expect": "killed"
+  },
+  {
+   "name": "cancel-keeps-question",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "        answerQuestion = nil\n        answerText = \"\"\n        (answerLine, answerLineUntil) = (nil, nil)\n        answerFocused = false",
+   "new": "        answerText = \"\"\n        (answerLine, answerLineUntil) = (nil, nil)\n        answerFocused = false",
+   "expect": "killed"
+  },
+  {
+   "name": "cancel-keeps-text",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "        answerQuestion = nil\n        answerText = \"\"\n        (answerLine, answerLineUntil) = (nil, nil)\n        answerFocused = false",
+   "new": "        answerQuestion = nil\n        (answerLine, answerLineUntil) = (nil, nil)\n        answerFocused = false",
+   "expect": "killed"
+  },
+  {
+   "name": "sent-text-untrimmed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "let input = Data(answerText.trimmingCharacters(in: .whitespacesAndNewlines).utf8)",
+   "new": "let input = Data(answerText.utf8)",
+   "expect": "killed"
+  },
+  {
+   "name": "pick-sends",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+   "old": "func pick(_ c: XrayAnswerChip) { answerText = c.text; answerLine = nil; answerFocused = true }",
+   "new": "func pick(_ c: XrayAnswerChip) { answerText = c.text; answerLine = nil; answerFocused = true; sendAnswer() }",
+   "expect": "killed"
+  }
+ ]
+}

@@ -278,6 +278,33 @@ final class XrayAnswerTests: XCTestCase {
         XCTAssertEqual(XrayPanelModel.answerHeader(t).body, "short note", "a blank description is none")
     }
 
+    /// #2296 guards on Send: an empty ruling never runs dch (even when sendAnswer is called directly); a Send in flight is
+    /// not offered again; Cancel closes the box and drops the text; a chip fills the field but never sends by itself;
+    /// an empty note is no header body.
+    func testSendGuardsCancelAndChipNeverSend() async throws {
+        let rec = Recorder((0, Data(#"{"answered":true,"id":"OQ-7"}"#.utf8)))
+        let p = panel(rec: rec)
+        await send(p, " \n ")
+        XCTAssertEqual(rec.count("--answer"), 0, "a blank ruling is never sent")
+        p.answerText = "9090"
+        XCTAssertTrue(p.canSend)
+        p.sending = true
+        XCTAssertFalse(p.canSend, "one dch per Send: not offered while sending")
+        p.sending = false
+        let q = try XCTUnwrap(p.answerQuestion)
+        p.pick(try XCTUnwrap(XrayAnswerChip.of(q).first))
+        await p.answerTask?.value
+        XCTAssertEqual(rec.count("--answer"), 0, "a chip never sends by itself")
+        XCTAssertTrue(p.answerFocused)
+        p.cancelAnswer()
+        XCTAssertNil(p.answerQuestion)
+        XCTAssertEqual(p.answerText, "")
+        XCTAssertFalse(p.canSend)
+        var t = XrayTasks.Task(id: "OQ-9", title: "t", status: .pending, label: "OPEN", blockedBy: [])
+        t.note = ""
+        XCTAssertNil(XrayPanelModel.answerHeader(t).body, "an empty note is no body")
+    }
+
     /// Return alone sends only when Send would (else held: never a new line); Shift/Option/Control-Return add a line;
     /// Esc cancels; IME marked text and other keys go to the field.
     func testTheFieldKeys() {
