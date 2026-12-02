@@ -70,13 +70,15 @@ struct AgentStatsView: View {
                     AgentStatsKPIStrip(kpis: AgentStatsTable.kpis(d, level)).id("kpi")
                     AgentStatsBurnChart(bars: AgentStatsTable.burn(d, level, hourly: stats.window == .today)).id("chart")
                     if case .session(_, let n) = level {
-                        sessionDetail(d.sessions[n])
+                        sessionDetail(d, d.sessions[n])
                     } else {
                         AgentStatsTableView(stats: stats, rows: stats.rows)
                     }
                     // #2304: the capacity block at the group comparison and a group; the tier charts at the overview
                     if AgentStatsTable.showsCapacity(level) { AgentStatsResets(resets: AgentStatsTable.resets(d)).id("resets") }
                     if AgentStatsTable.showsTiers(level) { AgentStatsWorkers(totals: d.totals).id("workers") }
+                    // #2305: waste at every level with totals (a session's sits in its detail, after its workers)
+                    if case .session = level {} else { AgentStatsWaste(lines: AgentStatsTable.waste(d, level)).id("waste") }
                 }
                 .scrollTargetLayout()
                 .padding(sz(18))
@@ -87,7 +89,7 @@ struct AgentStatsView: View {
     }
 
     /// A session: its account mix, its workers by tier, its waste; sections top to bottom.
-    @ViewBuilder func sessionDetail(_ s: AgentStatsDoc.Session?) -> some View {
+    @ViewBuilder func sessionDetail(_ d: AgentStatsDoc, _ s: AgentStatsDoc.Session?) -> some View {
         if let s {
             AgentStatsSection(title: "Account mix") {
                 let rows = AgentStatsTable.accounts(s.totals), total = s.totals.points.total ?? 0
@@ -102,14 +104,7 @@ struct AgentStatsView: View {
                 }
             }.id("accounts")
             AgentStatsWorkers(totals: s.totals).id("workers")
-            AgentStatsSection(title: "Waste") {
-                let w = s.totals.waste
-                AgentStatsLine("Compactions", "\(w.compactions.count)"
-                               + (w.compactions.medianS.map { String(format: " \u{00B7} median %.0f s", $0) } ?? ""))
-                AgentStatsLine("Cache expiry rewrites", w.cacheExpiryRewritesUsd.map(AgentStatsTable.usd) ?? "\u{2014}")
-                AgentStatsLine("Workers over 200k tokens", "\(w.workersOver200k)")
-                AgentStatsLine("Acknowledgement messages", "\(w.ackMessages)")
-            }.id("waste")
+            AgentStatsWaste(lines: AgentStatsTable.waste(d, stats.level)).id("waste")
         } else {
             AgentStatsNote("No activity for this session in this window").id("none")
         }
@@ -160,7 +155,7 @@ struct AgentStatsTableView: View {
     @ObservedObject var stats: AgentStatsModel
     let rows: [AgentStatsRow]
 
-    static let numberColumns: [AgentStatsColumn] = [.points, .spend, .closed, .prs, .perClosed, .capacityShare]
+    static let numberColumns: [AgentStatsColumn] = [.points, .spend, .closed, .prs, .perClosed, .capacityShare, .compactions, .rewrites]
 
     var body: some View {
         let parent = rows.filter { !$0.dimmed }.compactMap(\.points).reduce(0, +)
@@ -203,6 +198,8 @@ struct AgentStatsTableView: View {
             cell(r.prs.map(String.init))
             cell(r.perClosed.map(AgentStatsTable.points))
             cell(r.capacityShare.map(AgentStatsTable.percent))
+            cell(r.compactions.map(String.init))
+            cell(r.rewrites.map(AgentStatsTable.usd))
         }
         .font(Neon.font(12.5)).foregroundStyle(Neon.textPrimary)
         .opacity(r.dimmed ? 0.55 : 1)
@@ -263,6 +260,19 @@ struct AgentStatsWorkers: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// #2305: the level's waste lines (AgentStatsTable.waste); nothing when the level has no totals.
+struct AgentStatsWaste: View {
+    let lines: [AgentStatsTable.WasteLine]
+
+    var body: some View {
+        if !lines.isEmpty {
+            AgentStatsSection(title: "Waste") {
+                ForEach(lines, id: \.title) { AgentStatsLine($0.title, $0.value) }
+            }
+        }
     }
 }
 

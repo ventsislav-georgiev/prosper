@@ -276,6 +276,9 @@ struct AgentStatsRow: Identifiable, Equatable {
     var perClosed: Double?
     /// #2304: the row's points as a share of a week's capacity (account_weeks x 100); nil: no points or no capacity.
     var capacityShare: Double?
+    /// #2305: the waste columns: compactions and the cache rewrites after idle gaps (USD), as read.
+    var compactions: Int?
+    var rewrites: Double?
     /// Ungrouped and Unattributed: dimmed, always last.
     var dimmed = false
     var note: String?
@@ -283,11 +286,12 @@ struct AgentStatsRow: Identifiable, Equatable {
 }
 
 enum AgentStatsColumn: String, CaseIterable, Hashable {
-    case name, points, spend, closed, prs, perClosed, capacityShare
+    case name, points, spend, closed, prs, perClosed, capacityShare, compactions, rewrites
     var title: String {
         switch self {
         case .name: "Name"; case .points: "Points"; case .spend: "Spend"
         case .closed: "Closed"; case .prs: "PRs merged"; case .perClosed: "Pts / entry"; case .capacityShare: "Of capacity"
+        case .compactions: "Compactions"; case .rewrites: "Idle rewrites"
         }
     }
 }
@@ -313,6 +317,8 @@ struct AgentStatsSort: Equatable {
             case .prs: r.prs.map(Double.init)
             case .perClosed: r.perClosed
             case .capacityShare: r.capacityShare
+            case .compactions: r.compactions.map(Double.init)
+            case .rewrites: r.rewrites
             }
         }
         let sorted = rows.filter { !$0.dimmed }.sorted { a, b in
@@ -340,7 +346,8 @@ enum AgentStatsTable {
                     target: AgentStatsLevel?) -> AgentStatsRow {
         AgentStatsRow(id: id, name: name, points: t.points.total, spend: t.spendUsd.total, closed: t.output.entriesClosed,
                       prs: t.output.prsMerged, perClosed: t.output.pointsPerClosedEntry,
-                      capacityShare: share(t.points.total, capacity), target: target)
+                      capacityShare: share(t.points.total, capacity), compactions: t.waste.compactions.count,
+                      rewrites: t.waste.cacheExpiryRewritesUsd, target: target)
     }
 
     /// #2304: points as a share of a week's capacity (each counted account-week is 100 points); nil without either.
@@ -452,6 +459,24 @@ enum AgentStatsTable {
         }
     }
 
+    struct WasteLine: Equatable { let title: String; let value: String }
+
+    /// #2305: the level's waste, at every level with totals (none for Ungrouped): compactions with their median and p90
+    /// duration, cache rewrites after idle gaps with their share of the level's spend (the one USD figure; only when
+    /// the spend is in the document and above zero), workers past a 200k peak context and courtesy-only messages (counts:
+    /// stats.py carries no USD for them, so no share). A null is shown as a dash or left out, never as zero.
+    static func waste(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [WasteLine] {
+        guard let t = totals(d, l) else { return [] }
+        let w = t.waste, c = w.compactions
+        let durations = [c.medianS.map { "median " + seconds($0) }, c.p90S.map { "p90 " + seconds($0) }].compactMap { $0 }
+        var rewrites = w.cacheExpiryRewritesUsd.map(usd) ?? "\u{2014}"
+        if let r = w.cacheExpiryRewritesUsd, let s = t.spendUsd.total, s > 0 { rewrites += " \u{00B7} " + percentFine(r / s) + " of spend" }
+        return [WasteLine(title: "Compactions", value: ([String(c.count)] + durations).joined(separator: " \u{00B7} ")),
+                WasteLine(title: "Cache rewrites after idle gaps", value: rewrites),
+                WasteLine(title: "Workers past 200k peak context", value: String(w.workersOver200k)),
+                WasteLine(title: "Courtesy-only messages", value: String(w.ackMessages))]
+    }
+
     struct KPI: Equatable { let title: String; let value: String; let detail: String? }
 
     /// The strip: week points used of capacity (overview and group, #2304), points in the window (with its share of
@@ -477,6 +502,9 @@ enum AgentStatsTable {
     static func points(_ v: Double) -> String { String(format: v >= 100 ? "%.0f" : "%.1f", v) }
     static func usd(_ v: Double) -> String { String(format: v >= 1000 ? "$%.0f" : "$%.2f", v) }
     static func percent(_ v: Double) -> String { String(format: "%.0f%%", v * 100) }
+    /// #2305: a share that is often under 1% (waste of spend): one decimal below 10%.
+    static func percentFine(_ v: Double) -> String { String(format: v < 0.1 ? "%.1f%%" : "%.0f%%", v * 100) }
+    static func seconds(_ v: Double) -> String { String(format: "%.0f s", v) }
 }
 
 /// The open Stats view's state: the level, the window, the one call's answer, each level's selection and scroll place.

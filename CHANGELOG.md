@@ -60,6 +60,10 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions Stats: the overview and each group now show every row's share of a week's capacity,
   the week used and each account's next weekly reset, and the overview and each session show worker
   spend by model/effort and review pass/fail per tier as charts. (#2304)
+- Agent Sessions Stats: the overview, each group and each session now show their waste (compactions
+  with median and p90 duration, cache rewrites after idle gaps with their share of spend, workers
+  past a 200k peak context, courtesy-only messages), and the group and session comparison tables
+  gain Compactions and Idle rewrites columns. (#2305)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own

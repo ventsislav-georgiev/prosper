@@ -127,12 +127,15 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(w[0].reviews, .init(pass: 1, fail: 0), "a review of a tier with no run in the window")
     }
 
-    func testWhatEachLevelShows() {
+    func testWhatEachLevelShows() throws {
+        let d = try doc()
         let levels: [AgentStatsLevel] = [.overview, .group(.named("Alpha")), .group(.ungrouped), .session(.named("Alpha"), "api")]
         XCTAssertEqual(levels.map(AgentStatsTable.showsCapacity), [true, true, true, false],
                        "the group comparison and a group: capacity share and resets")
         XCTAssertEqual(levels.map(AgentStatsTable.showsTiers), [true, false, false, true], "the overview and a session: tier charts")
         XCTAssertTrue(AgentStatsTableView.numberColumns.contains(.capacityShare))
+        XCTAssertEqual(levels.map { !AgentStatsTable.waste(d, $0).isEmpty }, [true, true, false, true],
+                       "#2305: waste at every level with totals")
     }
 
     func testTierChartSeries() throws {
@@ -168,6 +171,61 @@ final class AgentStatsTests: XCTestCase {
         s.click(.capacityShare)
         XCTAssertEqual(s.apply(over).map(\.name), ["Alpha", "Beta", "Ungrouped", "Unattributed"], "blanks and dimmed last")
         XCTAssertEqual(AgentStatsTable.percent(0.0075), "1%")
+    }
+
+    // MARK: phase 3 (#2305)
+
+    func testWasteAtEachLevelAsRead() throws {
+        let d = try doc()
+        func lines(_ l: AgentStatsLevel) -> [String] { AgentStatsTable.waste(d, l).map { $0.title + ": " + $0.value } }
+        XCTAssertEqual(lines(.overview), ["Compactions: 2 \u{00B7} median 30 s \u{00B7} p90 50 s",
+                                          "Cache rewrites after idle gaps: $1.25 \u{00B7} 1.0% of spend",
+                                          "Workers past 200k peak context: 1",
+                                          "Courtesy-only messages: 7"], "1.25 of 123.5 spend")
+        XCTAssertEqual(lines(.group(.named("Alpha"))), ["Compactions: 0", "Cache rewrites after idle gaps: $0.00 \u{00B7} 0.0% of spend",
+                                                       "Workers past 200k peak context: 0", "Courtesy-only messages: 0"],
+                       "null durations: left out, not shown as 0 s")
+        XCTAssertEqual(lines(.session(.named("Alpha"), "api"))[1], "Cache rewrites after idle gaps: $1.25 \u{00B7} 1.8% of spend",
+                       "the session's own spend (70)")
+        XCTAssertEqual(lines(.session(nil, "web"))[0], "Compactions: 0")
+        XCTAssertEqual(lines(.group(.ungrouped)), [], "no totals for Ungrouped: no waste invented")
+        XCTAssertEqual(lines(.session(nil, "gone")), [], "a session the document lacks")
+    }
+
+    func testWasteNullsAreNotZeros() throws {
+        let nulls = Self.fixture
+            .replacingOccurrences(of: "\"p90_s\": 50.0}, \"cache_expiry_rewrites_usd\": 1.25,\n",
+                                  with: "\"p90_s\": null}, \"cache_expiry_rewrites_usd\": null,\n")
+            .replacingOccurrences(of: #""spend_usd": {"main": 100.0, "workers": 23.5}"#, with: #""spend_usd": {"main": null, "workers": 23.5}"#)
+            .replacingOccurrences(of: #""spend_usd": {"main": 50.0, "workers": 20.0}"#, with: #""spend_usd": {"main": 0.0, "workers": 0.0}"#)
+        XCTAssertNotEqual(nulls, Self.fixture)
+        let d = try AgentStatsDoc.decode(Data(nulls.utf8))
+        XCTAssertNil(d.totals.waste.cacheExpiryRewritesUsd)
+        let over = AgentStatsTable.waste(d, .overview).map(\.value)
+        XCTAssertEqual(over[0], "2 \u{00B7} median 30 s", "a null p90: left out")
+        XCTAssertEqual(over[1], "\u{2014}", "a null USD: a dash, no share")
+        XCTAssertEqual(AgentStatsTable.waste(d, .session(nil, "api"))[1].value, "$1.25", "zero spend: no share of it")
+        XCTAssertNil(AgentStatsTable.children(d, .overview).first { $0.name == "Ungrouped" }?.rewrites)
+    }
+
+    func testComparisonCarriesWasteColumns() throws {
+        let d = try doc()
+        XCTAssertEqual(AgentStatsTableView.numberColumns.suffix(2), [.compactions, .rewrites])
+        let over = AgentStatsTable.children(d, .overview)
+        XCTAssertEqual(over.map(\.compactions), [0, 0, nil, nil], "Alpha, Beta, Ungrouped and Unattributed: none read")
+        XCTAssertEqual(over.map(\.rewrites), [0, 0, nil, nil])
+        let alpha = AgentStatsTable.children(d, .group(.named("Alpha")))
+        XCTAssertEqual(alpha.map(\.compactions), [2, 0])
+        XCTAssertEqual(alpha.map(\.rewrites), [1.25, 0])
+        var s = AgentStatsSort()
+        s.click(.rewrites)
+        let rows = alpha + [AgentStatsRow(id: "s:blank", name: "blank", note: "no activity")]
+        XCTAssertEqual(s.apply(rows).map(\.name), ["api", "web", "blank"], "highest first, a blank last")
+        s.click(.rewrites)
+        XCTAssertEqual(s.apply(rows).map(\.name), ["web", "api", "blank"], "lowest first, the blank still last")
+        s.click(.compactions)
+        XCTAssertEqual(s.apply(rows).map(\.name), ["api", "web", "blank"])
+        XCTAssertEqual(AgentStatsTable.percentFine(0.25), "25%")
     }
 
     // MARK: navigation
