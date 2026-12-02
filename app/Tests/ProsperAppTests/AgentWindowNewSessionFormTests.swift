@@ -387,7 +387,7 @@ extension AgentWindowD1Tests {
             }
             let name = try XCTUnwrap(formFields(host).dropFirst().first, "the Name field")
             XCTAssertEqual(name.stringValue, "", "no generated text")
-            XCTAssertEqual(name.placeholderString ?? name.placeholderAttributedString?.string, "Optional for a shell: the folder's name", "#1919: the shell's hint")
+            XCTAssertEqual(name.placeholderString ?? name.placeholderAttributedString?.string ?? "", "", "#1919: no hint")
             XCTAssertFalse(try start().enabled, "Start is dimmed while the name is empty")
             XCTAssertFalse(m.startNewSession(), "the submit path refuses")
             XCTAssertTrue(m.canStartNewShell, "#1919: the form's New shell does not need the name")

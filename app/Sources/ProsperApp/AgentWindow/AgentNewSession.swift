@@ -557,7 +557,7 @@ struct AgentNewSessionView: View {
                 }
             }
             field("Name", error: errors.name) {
-                TextField("Optional for a shell: the folder's name", text: Binding(get: { form.nameFieldText }, set: { model.setNewSessionName($0) }))
+                TextField("", text: Binding(get: { form.nameFieldText }, set: { model.setNewSessionName($0) }))
                     .focused($focus, equals: .name)
                     .accessibilityLabel("Name")
             }

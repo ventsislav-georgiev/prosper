@@ -43,6 +43,7 @@ tag from the now-released section and put it on the new top draft.
   the keys in the field so Return sends it. (#2296)
 - The phone's PRs tab now gets each open PR's CI, review, unresolved threads, draft, merge-conflict
   and auto-merge state and its approvers, plus when the statuses were last checked. (#2300)
+- The new session form's Name field starts empty, with no hint text. (#2308)
 
 ## v2.182.0
 - Ships dch 1.244.0: a Claude session shows Working only while Claude Code says it is busy (its own
