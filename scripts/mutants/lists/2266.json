@@ -5,8 +5,8 @@
   {
    "name": "2266-approvals-at-zero",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if let n = pr.approvals, n > 0 { b.append(.approvals(n)) }",
-   "new": "if let n = pr.approvals { b.append(.approvals(n)) }",
+   "old": "if let n = pr.approvals, n > 0 { b.append(.approvals(n, by: pr.approvers)) }",
+   "new": "if let n = pr.approvals { b.append(.approvals(n, by: pr.approvers)) }",
    "expect": "killed",
    "note": "An approvals badge shows at 0: testApprovalAndCommentBadges (\"0: nothing\")."
   },

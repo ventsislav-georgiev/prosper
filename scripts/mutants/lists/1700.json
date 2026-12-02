@@ -19,8 +19,8 @@
   {
    "name": "drop-locked-in-view",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "        guard AgentPaneLayout.splitsEnabled, case let .edge(side) = zone else { choose(id, into: pane); return true }",
-   "new": "        if layoutMade { return true }\n        guard AgentPaneLayout.splitsEnabled, case let .edge(side) = zone else { choose(id, into: pane); return true }",
+   "old": "        guard AgentPaneLayout.splitsEnabled, case let .edge(side) = zone else { choose(id, into: pane, fill: true); return true }",
+   "new": "        if layoutMade { return true }\n        guard AgentPaneLayout.splitsEnabled, case let .edge(side) = zone else { choose(id, into: pane, fill: true); return true }",
    "expect": "killed"
   },
   {
