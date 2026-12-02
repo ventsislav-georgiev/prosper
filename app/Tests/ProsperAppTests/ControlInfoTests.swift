@@ -33,7 +33,7 @@ final class ControlInfoTests: XCTestCase {
     private func call(_ cmd: String, _ args: [String: ControlJSON] = [:]) async -> ControlReply {
         var r = ControlRegistry()
         let changes = ControlChanges()
-        changes.present = { [weak self] text, _ in self?.shown.append(text) }
+        changes.present = { [weak self] text, _, _ in self?.shown.append(text) }
         r.changes = changes
         ControlRegistry.registerInfo(&r)
         return await r.reply(to: try! JSONEncoder().encode(ControlRequest(cmd: cmd, args: args)))

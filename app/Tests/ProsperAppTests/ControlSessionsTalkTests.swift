@@ -66,7 +66,7 @@ final class ControlSessionsTalkTests: XCTestCase {
         }
         ControlSessionsTalk.read = { key, done in self.reads.append(key); self.pendingRead = done }
         let changes = ControlChanges()
-        changes.present = { text, _ in self.notices.append(text) }
+        changes.present = { text, _, _ in self.notices.append(text) }
         try await body(changes)
     }
 

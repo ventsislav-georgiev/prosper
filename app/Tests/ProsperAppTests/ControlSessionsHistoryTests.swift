@@ -267,7 +267,7 @@ final class ControlSessionsHistoryTests: XCTestCase {
         ControlSessionsTalk.resumeBound = 2
         m.sayFirst = { key, text, _, then in self.said.append("\(key.name): \(text)"); self.pending = then }
         let changes = ControlChanges()
-        changes.present = { _, _ in }
+        changes.present = { _, _, _ in }
         try await body(m, changes)
     }
 

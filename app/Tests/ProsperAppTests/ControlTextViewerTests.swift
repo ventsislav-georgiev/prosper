@@ -214,7 +214,7 @@ final class ControlTextViewerTests: XCTestCase {
             var reg = ControlRegistry()
             let changes = ControlChanges()
             var notices: [String] = []
-            changes.present = { text, _ in notices.append(text) }
+            changes.present = { text, _, _ in notices.append(text) }
             reg.changes = changes
             reg.register(ControlTextViewer.command)
             let line = Data(#"{"cmd":"textviewer.open","args":{"path":"\#(f.path)"}}"#.utf8)

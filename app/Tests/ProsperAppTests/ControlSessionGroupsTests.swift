@@ -38,7 +38,7 @@ final class ControlSessionGroupsTests: XCTestCase {
         ControlSessionGroups.pinRecord = { self.pinned.append($0.name) }
         ControlSessionGroups.now = { AgentWindowD1Tests.now }
         let changes = ControlChanges()
-        changes.present = { text, _ in self.notices.append(text) }
+        changes.present = { text, _, _ in self.notices.append(text) }
         try body(changes)
     }
 
