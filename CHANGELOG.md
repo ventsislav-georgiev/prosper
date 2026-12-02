@@ -20,8 +20,10 @@ tag from the now-released section and put it on the new top draft.
 
 ## v2.184.0 *(unreleased)*
 - Agent Sessions Stats: Tab, Shift-Tab and Space now reach the Stats view's controls (the Today / 7 days / 30 days
-  picker and its buttons), while no key ever reaches a terminal hidden under it, and the hidden terminals leave the
-  accessibility tree while Stats shows. (#2326)
+  picker and its buttons), while no key ever reaches anything hidden under it: not a terminal, and not a button of the
+  hidden sidebar or panes (they leave keyboard focus while Stats shows, so Space can no longer press one out of sight).
+  The hidden terminals leave the accessibility tree, and opening or closing Stats tells assistive apps the window's
+  layout changed. (#2326)
 - Performance diagnostics now also save macOS MetricKit hang and diagnostic reports (hang duration, kind and the top
   call-stack frames only) while "Record performance diagnostics" is on. `ctl perf.report` summarises hangs per day
   (count, total and longest, with the longest hang's top frames) and counts the other diagnostics by kind. Lines in
