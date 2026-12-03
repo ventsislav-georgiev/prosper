@@ -1,0 +1,14 @@
+{
+ "entry": 2366,
+ "filter": "AgentWindowD1Tests/testXrayDock",
+ "mutants": [
+  {
+   "name": "2366-first-tell-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if let old { tell(old, now) }\n",
+   "new": "        _ = old\n",
+   "expect": "killed",
+   "note": "#2366: the first follow() no longer tells xrayShownChanged, so the session the window opens on keeps a closed drawer"
+  }
+ ]
+}

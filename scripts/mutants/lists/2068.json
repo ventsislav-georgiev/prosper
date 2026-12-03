@@ -5,10 +5,10 @@
   {
    "name": "dock-first-not-applied",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        model.firstShown = { [weak win] in win?.xrayShown() }   // #2068: the session the window opens on\n",
+   "old": "        model.xrayShownChanged = { [weak win] in win?.followXray($0, $1) }   // #2092: from the model, before the view update\n",
    "new": "\n",
-   "expect": "survives",
-   "note": "#2356: equivalent since #2092 (6bce520b): setVisible's follow() tells xrayShownChanged the first session (lastXrayShown was taken at wiring with no target), and followXray calls xrayShown() for the same pane, the call firstShown makes; SURVIVED 2026-12-03 with testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState green. firstShown is now redundant product code"
+   "expect": "killed",
+   "note": "#2366: firstShown deleted (redundant since #2092); the opening session's drawer state comes only through this wiring now: without it noteXrayShown has no listener and testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState (open=true) finds no panel"
   },
   {
    "name": "dock-compact-no-room",
