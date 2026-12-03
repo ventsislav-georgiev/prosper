@@ -66,6 +66,8 @@ extension XrayPanelModel {
     /// One tick (the product's ticker fires each second; rows call it with an injected clock).
     func tick() {
         guard !stopped else { return }
+        // #2373: the bottom pane's tab is not the panel's: a switch there begins (or a hidden drawer ends) a show here
+        readyTick()
         // #1475: a follow goes on (hidden keeps it)
         guard isCurrent() else { quiet.reset(); return cancel() }   // hidden by a selection change: SIGTERM; read again on return
         // #1475: a follow with no snapshot past the bound: today's reads instead
@@ -101,7 +103,9 @@ extension XrayPanelModel {
         if loaded, answered, !above() { topFolded = true; return }
         if topFolded { (topFolded, lastRead) = (false, .distantPast) }
         guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil && !refused.contains(.memory)) || prose || refsShown) else { return }
-        guard now().timeIntervalSince(lastRead) >= interval else { return }
+        // #2373: the open's reads that a cancel left out (hidden before they answered) start again at once on return,
+        // not at the poll's next 5 s / 15 s; the steady polls keep their cadence
+        guard !answered || now().timeIntervalSince(lastRead) >= interval else { return }
         // design 3.9: no Tasks retry after a refusal until the dch path's mtime moves (#2268: a failure retries, interval)
         if tab == .tasks, tasksStopped { return }   // #2259 (QA n1): one condition with stopped(.tasks)
         if !answered { readBoth() } else if !loaded {} else if tab == .memory { readMemory() } else if prose || refsShown { readChapters(dch, run) }
@@ -310,6 +314,7 @@ extension XrayPanelModel {
     func stop() {
         if loaded, !stopped, XrayPanels.keepRows() { panels?.keep(target, keptRows) }   // #1976: the next open draws these
         stopped = true
+        readyTick()   // #2373: a tab not ready by the close records nothing
         detachFollow()   // #1475
         stopTicker?()
         stopTicker = nil

@@ -49,6 +49,9 @@ tag from the now-released section and put it on the new top draft.
   of on every copy (a quit still saves the last clip).
 - Fixed: after Prosper restarts or updates, Stats and new sessions find the agent kit's tools
   without opening the kit's Settings page.
+- Improved: X-ray drawer tabs fill sooner: updates from a session's live X-ray stream are no longer
+  held back 100 ms each, and a drawer whose first read was interrupted by switching sessions reads
+  again at once instead of after 5 to 15 seconds.
 
 ## v2.184.0
 - Agent Sessions Stats: Tab, Shift-Tab and Space now reach the Stats view's controls (the Today / 7 days / 30 days

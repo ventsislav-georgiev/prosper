@@ -127,7 +127,8 @@ final class XrayFollow: ObservableObject {
             guard offMain else { return MainActor.assumeIsolated { f?.land(b.take(ls, b.next())) } }
             guard b.pending.add(ls) else { return }
             let g = f   // a weak var cannot be captured by the queue's closure; this holds the follow for one wait at most
-            b.queue.asyncAfter(deadline: .now() + XrayPendingLines.wait) { XrayFollow.onQueue(b, b.pending.drain(), nil, g) }
+            // #2373: at once after a quiet `wait` (the snapshot, each block), else at the last drain + `wait`
+            b.queue.asyncAfter(deadline: .now() + b.pending.delay()) { XrayFollow.onQueue(b, b.pending.drain(), nil, g) }
         }
     }
 
@@ -672,10 +673,22 @@ struct XrayLineSplit {
 /// #1629: a follow's lines read but not yet taken (#1638: on its queue). `add` is true for the first lines since the last drain:
 /// the reader schedules one drain for them and the lines after join it. Bounded as the main queue's blocks were: by
 /// what dch writes while main is busy (each line at most XrayLineSplit's cap).
+/// #2373: the drain runs at once when the last one is `wait` or more ago (the snapshot, a block after a quiet spell),
+/// else at the last drain + `wait`: still at most one take per `wait`, but sparse lines no longer wait 100 ms each.
 final class XrayPendingLines: Sendable {
     /// At most one take per follow per 100 ms (dch batches its deltas every 250 ms).
     static let wait = 0.1
     private let lines = OSAllocatedUnfairLock(initialState: [Data]())
+    /// #2373: the uptime (ns) of the last drain; 0: none yet.
+    private let drainedAt = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+    /// #2373: how long the drain for lines added `now` waits: 0 at a quiet `wait` past the last drain, else the rest of it.
+    func delay(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> TimeInterval {
+        let last = drainedAt.withLock { $0 }
+        guard last != 0, now > last else { return last == 0 ? 0 : Self.wait }   // a clock that went back: the full wait
+        let since = Double(now - last) / 1e9   // now > last: no wrap
+        return since >= Self.wait ? 0 : Self.wait - since
+    }
 
     func add(_ ls: [Data]) -> Bool {
         lines.withLock { held in
@@ -685,5 +698,8 @@ final class XrayPendingLines: Sendable {
         }
     }
 
-    func drain() -> [Data] { lines.withLock { held in defer { held = [] }; return held } }
+    func drain(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> [Data] {
+        drainedAt.withLock { $0 = now }
+        return lines.withLock { held in defer { held = [] }; return held }
+    }
 }

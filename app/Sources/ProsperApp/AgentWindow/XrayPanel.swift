@@ -419,7 +419,7 @@ final class XrayPanelModel: ObservableObject {
     var openSession: @MainActor (XraySearch.Group) -> Bool = { _ in false }
     /// #1355 (R1355-i1): why the Search tab went (exit 1 or 6), said where the strip lands; a new panel has none.
     @Published var searchGone: String?
-    @Published private(set) var loaded = false
+    @Published private(set) var loaded = false { didSet { if loaded != oldValue { readyTick() } } }   // #2373
     /// #2182 (operator 2026-11-29, "never lie the user that there is not data"): the tabs whose source answered at least
     /// once (before: loading, never "No …" or a count), and those whose last answer failed or was refused (a non-zero
     /// exit, bad JSON, over the cap, an unreached host with no rows kept): "… unavailable". Set through mark(_:_:); not
@@ -437,9 +437,14 @@ final class XrayPanelModel: ObservableObject {
     /// #2184, #2259: the tabs whose whole one-shot answer waits for the follow's block (land); the follow ending or
     /// failing settles them (keepShown).
     var awaitFollow: Set<XrayTab> = []
+    /// #2373: each shown tab's show, while it is not ready (ready(_:)): when it began; readyTick records the wait once.
+    private(set) var readyFrom: [XrayTab: Date] = [:]
+    /// #2373: the shown tabs whose ready op this show recorded; a tab leaves it when it is hidden (the next show records).
+    private(set) var readyDone: Set<XrayTab> = []
     @Published var tab: XrayTab {
         // #1972: another tab's list starts at its top; #2090: a kept list (keptTabs) is told so by listGen
-        didSet { if tab != oldValue { topRow = nil; listGen &+= 1; visitedTabs.insert(tab) } }
+        // #2373: the new tab's show begins (its ready op), the old one's ends
+        didSet { if tab != oldValue { topRow = nil; listGen &+= 1; visitedTabs.insert(tab); readyTick() } }
     }
     /// #2090: the tabs shown since this panel opened; their lists stay built (keptTabs), so a switch shows one.
     private(set) var visitedTabs: Set<XrayTab> = []
@@ -600,6 +605,7 @@ final class XrayPanelModel: ObservableObject {
 
     /// The one read on open: both forms, so the strip knows which tabs exist.
     func read(dch: String, run: @escaping XrayPanels.Run) {
+        readyTick()   // #2373: the shown tabs' show begins at the open (a tab already complete records ~0)
         (self.dch, self.run) = (dch, panels?.requests.run(for: target, cold: run) ?? run)   // #1561: remote: warm
         if stopTicker == nil { stopTicker = XrayPanels.ticker { [weak self] in self?.tick() } }
         // #1976: the last rows, on this frame; #1974 n2: never for the Todos chip, whose Tasks answer alone decides (kept
@@ -751,6 +757,7 @@ final class XrayPanelModel: ObservableObject {
         if follow == nil || follow?.state != nil { finishOpen() }   // #1475: else the first snapshot finishes it
         // #2182: a shown tab with no source said "Reading…" while the reads ran (answered is not published): unavailable now
         if drawn, !has(tab) || below().map(has) == false { objectWillChange.send() }
+        readyTick()   // #2373: a tab with no source is final now
     }
 
     /// #1976: one open read answered (or the kept rows were drawn): the shown tab draws once its rows are in, before
@@ -885,6 +892,7 @@ final class XrayPanelModel: ObservableObject {
         } else { pending.insert(t) }
         let after = (heard.contains(t), unavailable.contains(t), pending.contains(t))
         if has(t) ? was.2 != after.2 : was != after { objectWillChange.send() }
+        readyTick()   // #2373
     }
 
     /// #2259 (operator 2026-12-01, R1-R3 shared with the phone): the one place an answer for `t` reaches its rows. A
@@ -944,7 +952,7 @@ final class XrayPanelModel: ObservableObject {
     /// #2259 (R3): a refresh of `t` that failed, timed out or whose follow ended: the list on screen stays, as the last
     /// whole list, and "Updating…" goes. Nothing for a tab with no rows (its Reading… or "No …" stays).
     func keepShown(_ t: XrayTab) {
-        if has(t), !cut.contains(t), pending.remove(t) != nil { objectWillChange.send() }   // cut rows stay marked
+        if has(t), !cut.contains(t), pending.remove(t) != nil { objectWillChange.send(); readyTick() }   // cut rows stay marked
     }
 
     /// #2182: a source this panel reads for `t` (a tab with none says unavailable once the open's reads answered, never
@@ -1097,6 +1105,45 @@ final class XrayPanelModel: ObservableObject {
     func loading(_ tab: XrayTab) -> Bool {
         !has(tab) && tab != .search && !heard.contains(tab) && !unavailable.contains(tab) && !(answered && !sourced(tab))
     }
+    /// #2373: `t` shows what its source said is complete (the operator's 2026-11-29 rule): the drawer is drawn (loaded), the
+    /// tab is not Reading…, and no row on it waits for a whole list (no "Updating…" over kept or partial rows, no cut
+    /// rows). Rows or a "No …" or "… unavailable" line then are final.
+    func ready(_ t: XrayTab) -> Bool { loaded && !loading(t) && !pending.contains(t) && !cut.contains(t) }
+
+    /// #2373 (operator 2026-12-03, the 10 ms rule as the person sees it): the shown tabs (the top one unless folded or
+    /// Search, whose reads are the person's query; the bottom pane's Questions or Schedules) are timed from the moment
+    /// they show until ready(_:), wall time, as "xray.ready.<tab>" (once per show: a tab hidden before it is ready
+    /// records nothing; shown again, it records again). Called where readiness or the shown tabs move: the open, a
+    /// tab switch, mark, keepShown, loaded, answeredAll, and the ticker (the bottom pane's tab, which is not the panel's).
+    func readyTick() {
+        var shown: Set<XrayTab> = []
+        if !stopped, isCurrent() {
+            if tab != .search, above() { shown.insert(tab) }
+            if let b = below() { shown.insert(b) }
+        }
+        readyFrom = readyFrom.filter { shown.contains($0.key) }
+        readyDone.formIntersection(shown)
+        for t in shown where !readyDone.contains(t) {
+            let at = now(), from = readyFrom[t] ?? at
+            guard ready(t) else { readyFrom[t] = from; continue }
+            readyFrom[t] = nil
+            readyDone.insert(t)
+            Self.recordReady(t, at.timeIntervalSince(from))
+        }
+    }
+
+    /// #2373: "xray.ready.<tab>" with `seconds` of wall time, to the perf diagnostics (perf.report: count, p50/p95/max).
+    /// Written to the sink directly, not through PerfRecorder.recordOp: this is no main-thread time, so it never names
+    /// the slowest op of a stalled main iteration (#2359). Nothing while diagnostics are off.
+    nonisolated static func recordReady(_ t: XrayTab, _ seconds: TimeInterval, at: TimeInterval = Date().timeIntervalSince1970) {
+        guard let sink = PerfRecorder.sink, seconds.isFinite else { return }
+        let ns = UInt64(min(max(seconds, 0), 86_400) * 1e9)   // checked before UInt64(): finite, 0...1 day
+        sink.append(PerfRecord(t: at, type: "op", ms: PerfRecord.ms(ns), op: readyOp(t)))
+    }
+
+    /// #2373: the op name, the tab's rawValue lowercased ("xray.ready.tasks").
+    nonisolated static func readyOp(_ t: XrayTab) -> String { "xray.ready." + t.rawValue.lowercased() }
+
     /// #2183: `tab` has rows and a newer whole list is on its way (kept from the last panel, or dch said partial):
     /// "Updating…" over them. #2259: the rows are the last whole list (land), so the title counts them (R4).
     func updating(_ tab: XrayTab) -> Bool { has(tab) && pending.contains(tab) && (tab != .search || search != nil) }
