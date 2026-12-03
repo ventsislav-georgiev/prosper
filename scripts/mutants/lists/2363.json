@@ -1,0 +1,54 @@
+{
+ "entry": 2363,
+ "filter": "ClipboardOffMainCaptureTests",
+ "mutants": [
+  {
+   "name": "2363-debounce-off",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "        guard persistDelay > 0 else { return writeIndex(items, key) }\n",
+   "new": "        return writeIndex(items, key)\n",
+   "expect": "killed",
+   "note": "#2363 clipboard capture off main, index debounced"
+  },
+  {
+   "name": "2363-flush-skips-pending",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "        writePendingIndex()\n        writeQueue.sync {}\n",
+   "new": "        writeQueue.sync {}\n",
+   "expect": "killed",
+   "note": "#2363 clipboard capture off main, index debounced"
+  },
+  {
+   "name": "2363-quit-no-wait",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "        _ = inFlight.wait(timeout: .now() + timeout)\n",
+   "new": "        _ = inFlight.wait(timeout: .now())\n",
+   "expect": "killed",
+   "note": "#2363 clipboard capture off main, index debounced"
+  },
+  {
+   "name": "2363-concealed-offmain",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "        if let types = pb.types, !Self.concealedTypes.isDisjoint(with: Set(types)) {\n",
+   "new": "        if let types = pb.types, !Self.concealedTypes.isDisjoint(with: Set(types)), captureQueue == nil {\n",
+   "expect": "killed",
+   "note": "#2363 clipboard capture off main, index debounced"
+  },
+  {
+   "name": "2363-dedupe-inverted",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "if let a = first.sha256, let b = item.sha256 { duplicate = a == b }",
+   "new": "if let a = first.sha256, let b = item.sha256 { duplicate = a != b }",
+   "expect": "killed",
+   "note": "#2363 clipboard capture off main, index debounced"
+  },
+  {
+   "name": "2363-dup-blob-kept",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "                if let blob = item.blobFile { removeBlobFile(blob) }\n                return\n",
+   "new": "                return\n",
+   "expect": "killed",
+   "note": "#2363 clipboard capture off main, index debounced"
+  }
+ ]
+}
