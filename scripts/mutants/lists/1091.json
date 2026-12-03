@@ -16,7 +16,7 @@
    "old": "            rep = next\n            if captures >= Self.maxCaptures {",
    "new": "            if captures >= Self.maxCaptures {",
    "expect": "killed",
-   "note": "compares but keeps the older frame: after part, full, full it returns part; testChrome860SnapshotReturnsOnlyARepeatedFrame red"
+   "note": "keeps comparing against the first (part-drawn) capture, so no two captures match and snapshot throws \"snapshot incomplete\" at the bound; testChrome860SnapshotReturnsOnlyARepeatedFrame red"
   },
   {
    "name": "1091-bound-passes",
