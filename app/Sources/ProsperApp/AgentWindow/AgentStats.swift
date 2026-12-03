@@ -381,6 +381,26 @@ enum AgentStatsColumn: String, CaseIterable, Hashable {
         case .compactions: "Compactions"; case .rewrites: "Idle rewrites"
         }
     }
+
+    /// A row's number in this column (nil: the document does not carry it; Name: none). Sort and #2349 R5's column
+    /// visibility both read it.
+    func value(_ r: AgentStatsRow) -> Double? {
+        switch self {
+        case .name: nil
+        case .points: r.points
+        case .spend: r.spend
+        case .closed: r.closed.map(Double.init)
+        case .prs: r.prs.map(Double.init)
+        case .perClosed: r.perClosed
+        case .capacityShare: r.capacityShare
+        case .qaReturn: r.qaReturn
+        case .compactions: r.compactions.map(Double.init)
+        case .rewrites: r.rewrites
+        }
+    }
+
+    /// #2349 R5: the columns stats.py fills only through a session's ledger project.
+    static let ledgerColumns: [AgentStatsColumn] = [.closed, .prs, .perClosed]
 }
 
 struct AgentStatsSort: Equatable {
@@ -395,20 +415,7 @@ struct AgentStatsSort: Equatable {
     /// The rows in this order; a missing number sorts last either way; dimmed rows stay at the bottom in their order;
     /// ties by name.
     func apply(_ rows: [AgentStatsRow]) -> [AgentStatsRow] {
-        func key(_ r: AgentStatsRow) -> Double? {
-            switch column {
-            case .name: nil
-            case .points: r.points
-            case .spend: r.spend
-            case .closed: r.closed.map(Double.init)
-            case .prs: r.prs.map(Double.init)
-            case .perClosed: r.perClosed
-            case .capacityShare: r.capacityShare
-            case .qaReturn: r.qaReturn
-            case .compactions: r.compactions.map(Double.init)
-            case .rewrites: r.rewrites
-            }
-        }
+        func key(_ r: AgentStatsRow) -> Double? { column.value(r) }
         let sorted = rows.filter { !$0.dimmed }.sorted { a, b in
             if column == .name {
                 let o = a.name.localizedStandardCompare(b.name)
@@ -547,6 +554,22 @@ enum AgentStatsTable {
         if !w.isEmpty { out.append(.waste(w)) }
         return out
     }
+
+    /// #2349 R1: each section's header, by level: the comparison names what it compares.
+    static func sectionTitle(_ s: Section, _ l: AgentStatsLevel) -> String {
+        switch s {
+        case .table: l == .overview ? "Groups" : "Sessions"
+        case .accounts: "Account mix"
+        case .noSession: "Session"
+        case .resets: "Weekly resets"
+        case .workers: "Workers by tier"
+        case .waste: "Waste"
+        }
+    }
+
+    /// #2349 R1: the page's blocks top to bottom: the summary tiles, the burn chart, then sections(d, l) in its order.
+    static let summaryTitle = "Summary"
+    static let burnTitle = "Burn"
 
     /// One bar of a tier chart: the tier (x), its series (the colour) and the value as the document carries it.
     struct TierBar: Equatable { let tier: String; let series: String; let value: Double }
@@ -891,4 +914,51 @@ final class AgentStatsModel: ObservableObject {
         }
         return true
     }
+}
+
+/// #2349 R4: one plain sentence per metric, keyed by the title the view draws (a column header, a KPI tile, a waste line,
+/// a section header, a workers column). The view shows it as the tooltip and the accessibility help of that title; a
+/// title shared by a column and a tile (Points, Spend, PRs merged, QA return, Compactions) means the same there.
+enum AgentStatsHints {
+    static let table: [String: String] = [
+        // sections
+        AgentStatsTable.summaryTitle: "This view's totals for the chosen time window.",
+        AgentStatsTable.burnTitle: "Points burned per day (per hour for Today), one colour per group or session; the eight largest are named, the rest are Other.",
+        "Groups": "Each sidebar group's numbers; Ungrouped and Unattributed come last, dimmed.",
+        "Sessions": "Each session's numbers in this window; click a row or press Return to open it.",
+        "Session": "This session's numbers in this window.",
+        "Account mix": "Which accounts this session's points were spent on.",
+        "Weekly resets": "When each account's weekly limit starts over, with the projected use by then.",
+        "Workers by tier": "Workers grouped by model and effort: how many ran, what they cost and how their reviews went.",
+        "Waste": "Spend that bought little: compactions, cache rewrites after a pause, oversized workers and courtesy-only messages.",
+        // the comparison table's columns
+        "Name": "The group, session or account; click a row or press Return to open it.",
+        "Points": "Usage points burned in the whole window; 100 points is one account's weekly limit.",
+        "Spend": "Cost in dollars at list price, the main session plus its workers.",
+        "Closed": "Ledger entries closed in the window; only sessions linked to a ledger project have them.",
+        "PRs merged": "Pull requests merged in the window, from the linked ledger project.",
+        "Pts / entry": "Points burned for each closed ledger entry; lower is cheaper work.",
+        "Of capacity": "These points as a share of one week's capacity (100 points per account).",
+        "QA return": "Defects QA found for each $100 spent on QA sessions.",
+        "Compactions": "How many times the context was compacted, and those turns' share of spend; each one re-reads the conversation.",
+        "Idle rewrites": "Dollars spent rewriting the prompt cache after a pause long enough for it to expire.",
+        // the summary tiles (Points, Spend, PRs merged and QA return above)
+        "Week used": "Points used in each account's current reset week, out of 100 per account.",
+        "Week used (all accounts)": "Points used in each account's current reset week across all accounts, not only this group.",
+        "Entries closed": "Ledger entries closed in the window; only sessions linked to a ledger project have them.",
+        "Points per entry": "Points burned for each closed ledger entry; lower is cheaper work.",
+        // the waste lines (Compactions above)
+        "Cache rewrites after idle gaps": "Dollars spent rewriting the prompt cache after a pause long enough for it to expire, and their share of spend.",
+        "Workers past 200k peak context": "Workers whose context grew past 200k tokens, where every turn costs more.",
+        "Courtesy-only messages": "Messages that only acknowledged or thanked, each still a paid turn.",
+        // the workers list and the row's share bar
+        "Tier": "The model and effort a worker ran with.",
+        "Runs": "Workers started at this tier in the window.",
+        "Reviews": "Review verdicts on work done at this tier: passed and failed.",
+        shareBar: "This row's share of the points of the rows above it (Ungrouped and Unattributed not counted).",
+    ]
+    /// The key of the bar under each row's name (not a drawn title).
+    static let shareBar = "Share bar"
+
+    static func of(_ title: String) -> String? { table[title] }
 }

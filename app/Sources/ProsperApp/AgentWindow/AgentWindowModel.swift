@@ -1291,9 +1291,11 @@ final class AgentWindowModel: ObservableObject {
     /// sidebar's own last build; the one kit call starts off main.
     func openStats(_ level: AgentStatsLevel = .overview) {
         stats?.stop()
-        let groups = AgentStatsRequest.groups(sessions: built?.sessions ?? store?.sessions ?? [],
-                                              groups: built?.inputs.groups ?? store?.sessionGroups ?? [])
-        let m = AgentStatsModel(level: level, groups: groups, tool: AgentStatsRequest.toolPath(bins: statsBins()), runner: statsRunner)
+        let sessions = built?.sessions ?? store?.sessions ?? []
+        let groups = AgentStatsRequest.groups(sessions: sessions, groups: built?.inputs.groups ?? store?.sessionGroups ?? [])
+        // #2349 (from #2348 G5): a session stats.py keys by its Claude id shows its app title
+        let m = AgentStatsModel(level: level, groups: groups, tool: AgentStatsRequest.toolPath(bins: statsBins()), runner: statsRunner,
+                                titles: AgentStatsRequest.titles(sessions: sessions))
         let opening = stats == nil
         if opening { takeStatsKeys() }
         stats = m

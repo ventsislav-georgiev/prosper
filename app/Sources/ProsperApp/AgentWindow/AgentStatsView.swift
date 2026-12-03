@@ -39,7 +39,7 @@ struct AgentStatsView: View {
             ForEach(Array(crumbs.enumerated()), id: \.offset) { i, c in
                 if i > 0 { Image(systemName: "chevron.right").font(Neon.font(9)).foregroundStyle(Neon.textSecondary) }
                 Button { stats.open(c.level) } label: {
-                    Text(verbatim: OutsideText.shown(c.title, max: 60)).font(Neon.font(12.5, weight: i == crumbs.count - 1 ? .semibold : .regular))
+                    Text(verbatim: OutsideText.shown(c.title, max: 60)).font(Neon.font(13.5, weight: i == crumbs.count - 1 ? .semibold : .regular))
                         .foregroundStyle(i == crumbs.count - 1 ? Neon.textPrimary : Neon.textSecondary)
                         .lineLimit(1)
                 }
@@ -67,21 +67,35 @@ struct AgentStatsView: View {
             AgentEmptyState(icon: "chart.bar.xaxis", title: "Stats are unavailable", detail: why)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let d):
-            let level = stats.level
+            let level = stats.level, kpis = AgentStatsTable.kpis(d, level)
             ScrollView {
-                VStack(alignment: .leading, spacing: sz(18)) {
-                    AgentStatsKPIStrip(kpis: AgentStatsTable.kpis(d, level)).id("kpi")
-                    AgentStatsBurnChart(bars: AgentStatsTable.burn(d, level, hourly: stats.window == .today, name: stats.displayName)).id("chart")
+                // #2349 R1: one centred column of titled cards, at most contentMaxWidth wide, so a label and its value
+                // never sit at the two edges of a wide window
+                VStack(alignment: .leading, spacing: sz(16)) {
+                    if !kpis.isEmpty {
+                        AgentStatsSection(title: AgentStatsTable.summaryTitle) { AgentStatsKPIStrip(kpis: kpis) }.id("kpi")
+                    }
+                    AgentStatsSection(title: AgentStatsTable.burnTitle) {
+                        AgentStatsBurnChart(bars: AgentStatsTable.burn(d, level, hourly: stats.window == .today, name: stats.displayName))
+                    }
+                    .id("chart")
                     // h1: each section once, from this level's totals (AgentStatsTable.sections)
-                    ForEach(AgentStatsTable.sections(d, level)) { section($0, d).id($0.id) }
+                    ForEach(AgentStatsTable.sections(d, level)) { s in
+                        AgentStatsSection(title: AgentStatsTable.sectionTitle(s, level)) { section(s, d) }.id(s.id)
+                    }
                 }
                 .scrollTargetLayout()
-                .padding(sz(18))
+                .padding(sz(20))
+                .frame(maxWidth: sz(Self.contentMaxWidth))
+                .frame(maxWidth: .infinity)
             }
             .scrollPosition(id: Binding(get: { stats.scroll[level] }, set: { stats.scroll[level] = $0 }), anchor: .top)
             .id(level)   // each level its own scroll view, so its place comes back with it
         }
     }
+
+    /// #2349 R1: the content column's widest (points at UI scale 1, scaled by sz()).
+    static let contentMaxWidth: CGFloat = 960
 
     @ViewBuilder func section(_ s: AgentStatsTable.Section, _ d: AgentStatsDoc) -> some View {
         switch s {
@@ -94,17 +108,16 @@ struct AgentStatsView: View {
         }
     }
 
-    /// A session's account mix: each account's points and its share of the session's.
-    func accounts(_ t: AgentStatsDoc.Totals) -> some View {
-        AgentStatsSection(title: "Account mix") {
-            let rows = AgentStatsTable.accounts(t), total = t.points.total ?? 0
-            if rows.isEmpty { AgentStatsNote("No points in this window") }
+    /// A session's account mix: each account's points and its share of the session's, in a grid sized to its content.
+    @ViewBuilder func accounts(_ t: AgentStatsDoc.Totals) -> some View {
+        let rows = AgentStatsTable.accounts(t), total = t.points.total ?? 0
+        if rows.isEmpty { AgentStatsNote("No points in this window") }
+        Grid(alignment: .leading, horizontalSpacing: sz(16), verticalSpacing: sz(6)) {
             ForEach(rows) { r in
-                HStack {
+                GridRow {
                     Text(verbatim: r.name).lineLimit(1)
-                    Spacer()
+                    Text(r.points.map(AgentStatsTable.points) ?? "\u{2014}").monospacedDigit().gridColumnAlignment(.trailing)
                     AgentStatsShareBar(share: total > 0 ? (r.points ?? 0) / total : 0)
-                    Text(r.points.map(AgentStatsTable.points) ?? "\u{2014}").monospacedDigit().frame(width: sz(70), alignment: .trailing)
                 }
             }
         }
@@ -115,16 +128,22 @@ struct AgentStatsKPIStrip: View {
     let kpis: [AgentStatsTable.KPI]
 
     var body: some View {
-        HStack(alignment: .top, spacing: sz(12)) {
+        // #2349 R3: tiles wrap at a readable width instead of squeezing their details into one truncated line
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: sz(190)), spacing: sz(10), alignment: .top)], alignment: .leading, spacing: sz(10)) {
             ForEach(kpis, id: \.title) { k in
                 VStack(alignment: .leading, spacing: sz(3)) {
-                    Text(verbatim: k.title).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+                    Text(verbatim: k.title).font(Neon.font(12.5)).foregroundStyle(Neon.textSecondary)
                     Text(verbatim: k.value).font(Neon.font(22, weight: .semibold)).monospacedDigit().foregroundStyle(Neon.textPrimary)
-                    if let d = k.detail { Text(verbatim: d).font(Neon.font(10.5)).foregroundStyle(Neon.textSecondary).lineLimit(1) }
+                    if let d = k.detail {
+                        Text(verbatim: d).font(Neon.font(11.5)).foregroundStyle(Neon.textSecondary).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(sz(10))
                 .background(RoundedRectangle(cornerRadius: sz(8)).fill(Neon.stroke.opacity(0.35)))
+                .accessibilityElement(children: .combine)
+                .statsHint(k.title)
             }
         }
     }
@@ -142,7 +161,6 @@ struct AgentStatsBurnChart: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: sz(6)) {
-            Text("Burn").font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
             if bars.isEmpty {
                 AgentStatsNote("No points burned in this window").frame(height: sz(160))
             } else {
@@ -165,7 +183,7 @@ struct AgentStatsBurnChart: View {
                             Circle().fill(e.1).frame(width: sz(7), height: sz(7))
                             Text(verbatim: OutsideText.shown(e.0, max: 60)).lineLimit(1).truncationMode(.middle)
                         }
-                        .font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+                        .font(Neon.font(12)).foregroundStyle(Neon.textSecondary)
                     }
                 }
             }
@@ -181,12 +199,29 @@ struct AgentStatsTableView: View {
     static let numberColumns: [AgentStatsColumn] = [.points, .spend, .closed, .prs, .perClosed, .capacityShare, .compactions, .rewrites]
 
     /// #2323: the columns these rows show: QA return (after Of capacity) only when a row carries it, so a document
-    /// from an older kit draws the table as before.
+    /// from an older kit draws the table as before. #2349 R5: a column no row has a number in is left out (no column
+    /// of dashes; hiddenNote says why once); with no rows at all every column stays, so the header still reads.
     static func columns(_ rows: [AgentStatsRow]) -> [AgentStatsColumn] {
-        guard rows.contains(where: { $0.qaReturn != nil }), let i = numberColumns.firstIndex(of: .capacityShare) else { return numberColumns }
         var out = numberColumns
-        out.insert(.qaReturn, at: i + 1)
-        return out
+        if rows.contains(where: { $0.qaReturn != nil }), let i = numberColumns.firstIndex(of: .capacityShare) { out.insert(.qaReturn, at: i + 1) }
+        guard !rows.isEmpty else { return out }
+        return out.filter { c in rows.contains { c.value($0) != nil } }
+    }
+
+    /// #2349 R5: the always-there columns these rows leave out (QA return is opt-in, never listed).
+    static func hiddenColumns(_ rows: [AgentStatsRow]) -> [AgentStatsColumn] {
+        let shown = columns(rows)
+        return numberColumns.filter { !shown.contains($0) }
+    }
+
+    /// #2349 R5: one line under the table for the columns left out: the ledger ones are empty because no row here is
+    /// linked to a ledger project; any other has no number in this window. nil: none left out.
+    static func hiddenNote(_ hidden: [AgentStatsColumn]) -> String? {
+        let ledger = hidden.filter(AgentStatsColumn.ledgerColumns.contains), other = hidden.filter { !AgentStatsColumn.ledgerColumns.contains($0) }
+        var parts: [String] = []
+        if !ledger.isEmpty { parts.append(ledger.map(\.title).joined(separator: ", ") + " not shown: no session here is linked to a ledger project") }
+        if !other.isEmpty { parts.append(other.map(\.title).joined(separator: ", ") + " not shown: no row has a value in this window") }
+        return parts.isEmpty ? nil : parts.joined(separator: ". ") + "."
     }
 
     /// #2325: a row's compactions cell: the count, then its dollars' share of the row's spend when the kit carries them.
@@ -209,17 +244,20 @@ struct AgentStatsTableView: View {
 
     var body: some View {
         let parent = rows.filter { !$0.dimmed }.compactMap(\.points).reduce(0, +)
-        let qa = Self.columns(rows).contains(.qaReturn)
-        VStack(spacing: 0) {
+        let cols = Self.columns(rows)
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: sz(8)) {
                 header(.name).frame(maxWidth: .infinity, alignment: .leading)
-                ForEach(Self.columns(rows), id: \.self) { header($0).frame(width: sz(80), alignment: .trailing) }
+                ForEach(cols, id: \.self) { header($0).frame(width: Self.cellWidth, alignment: .trailing) }
             }
             .padding(.vertical, sz(6)).padding(.horizontal, sz(8))
             Rectangle().fill(Neon.stroke).frame(height: 1)
-            ForEach(rows) { r in row(r, parent: parent, qa: qa).id(r.id) }
+            ForEach(rows) { r in row(r, parent: parent, cols: cols).id(r.id) }
+            if let note = Self.hiddenNote(Self.hiddenColumns(rows)) { AgentStatsNote(note).padding(.top, sz(8)).padding(.horizontal, sz(8)) }
         }
     }
+
+    static var cellWidth: CGFloat { sz(84) }
 
     func header(_ c: AgentStatsColumn) -> some View {
         Button { stats.sort.click(c) } label: {
@@ -227,33 +265,27 @@ struct AgentStatsTableView: View {
                 Text(c.title)
                 if stats.sort.column == c { Image(systemName: stats.sort.descending ? "chevron.down" : "chevron.up").font(Neon.font(8)) }
             }
-            .font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textSecondary)
+            .font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textSecondary)
         }
         .buttonStyle(.plain)
+        .statsHint(c.title)
     }
 
-    func row(_ r: AgentStatsRow, parent: Double, qa: Bool) -> some View {
+    func row(_ r: AgentStatsRow, parent: Double, cols: [AgentStatsColumn]) -> some View {
         let selected = stats.selection[stats.level] == r.id
         return HStack(spacing: sz(8)) {
             VStack(alignment: .leading, spacing: sz(3)) {
                 HStack(spacing: sz(4)) {
                     Text(verbatim: OutsideText.shown(r.name, max: 80)).lineLimit(1)
-                    if let n = r.note { Text(verbatim: n).foregroundStyle(Neon.textSecondary).font(Neon.font(11)) }
+                    if let n = r.note { Text(verbatim: n).foregroundStyle(Neon.textSecondary).font(Neon.font(12)) }
                 }
-                if !r.dimmed, parent > 0 { AgentStatsShareBar(share: (r.points ?? 0) / parent) }
+                if !r.dimmed, parent > 0 { AgentStatsShareBar(share: (r.points ?? 0) / parent).statsHint(AgentStatsHints.shareBar) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            cell(r.points.map(AgentStatsTable.points))
-            cell(r.spend.map(AgentStatsTable.usd))
-            cell(r.closed.map(String.init))
-            cell(r.prs.map(String.init))
-            cell(r.perClosed.map(AgentStatsTable.points))
-            cell(r.capacityShare.map(AgentStatsTable.percent))
-            if qa { cell(Self.qaReturnText(r)).accessibilityLabel(Self.qaReturnLabel(r)) }
-            cell(Self.compactionsText(r)).accessibilityLabel(Self.compactionsLabel(r) ?? "\u{2014}")
-            cell(r.rewrites.map(AgentStatsTable.usd))
+            // #2349 R5: only the shown columns (cols), each cell in its header's order
+            ForEach(cols, id: \.self) { c in cellView(c, r) }
         }
-        .font(Neon.font(12.5)).foregroundStyle(Neon.textPrimary)
+        .font(Neon.font(13)).foregroundStyle(Neon.textPrimary)
         .opacity(r.dimmed ? 0.55 : 1)
         .padding(.vertical, sz(6)).padding(.horizontal, sz(8))
         .background(RoundedRectangle(cornerRadius: sz(5)).fill(selected ? Neon.blue.opacity(0.18) : .clear))
@@ -264,8 +296,33 @@ struct AgentStatsTableView: View {
         }
     }
 
+    /// A row's cell in column c: its text, with the spoken form where the cell abbreviates.
+    @ViewBuilder func cellView(_ c: AgentStatsColumn, _ r: AgentStatsRow) -> some View {
+        switch c {
+        case .qaReturn: cell(Self.qaReturnText(r)).accessibilityLabel(Self.qaReturnLabel(r))
+        case .compactions: cell(Self.compactionsText(r)).accessibilityLabel(Self.compactionsLabel(r) ?? "\u{2014}")
+        default: cell(Self.cellText(c, r))
+        }
+    }
+
+    /// The plain cells' text (QA return and Compactions have their own); nil draws a dash.
+    static func cellText(_ c: AgentStatsColumn, _ r: AgentStatsRow) -> String? {
+        switch c {
+        case .name: r.name
+        case .points: r.points.map(AgentStatsTable.points)
+        case .spend: r.spend.map(AgentStatsTable.usd)
+        case .closed: r.closed.map(String.init)
+        case .prs: r.prs.map(String.init)
+        case .perClosed: r.perClosed.map(AgentStatsTable.points)
+        case .capacityShare: r.capacityShare.map(AgentStatsTable.percent)
+        case .qaReturn: qaReturnText(r)
+        case .compactions: compactionsText(r)
+        case .rewrites: r.rewrites.map(AgentStatsTable.usd)
+        }
+    }
+
     func cell(_ s: String?) -> some View {
-        Text(verbatim: s ?? "\u{2014}").monospacedDigit().frame(width: sz(80), alignment: .trailing)
+        Text(verbatim: s ?? "\u{2014}").monospacedDigit().frame(width: Self.cellWidth, alignment: .trailing)
     }
 }
 
@@ -274,32 +331,41 @@ struct AgentStatsTableView: View {
 struct AgentStatsWorkers: View {
     let totals: AgentStatsDoc.Totals
 
+    /// #2349 R2: the list's column headers (each has a hint).
+    static let listHeaders = ["Tier", "Runs", "Spend", "Reviews"]
+
     var body: some View {
-        AgentStatsSection(title: "Workers by tier") {
-            if totals.workers.isEmpty {
-                AgentStatsNote("No workers in this window")
-            } else {
-                HStack(alignment: .top, spacing: sz(18)) {
-                    chart("Spend", AgentStatsTable.tierSpend(totals), empty: "No worker spend")
-                    chart("Reviews", AgentStatsTable.tierReviews(totals), empty: "No reviews")
+        if totals.workers.isEmpty {
+            AgentStatsNote("No workers in this window")
+        } else {
+            HStack(alignment: .top, spacing: sz(18)) {
+                chart("Spend", AgentStatsTable.tierSpend(totals), empty: "No worker spend")
+                chart("Reviews", AgentStatsTable.tierReviews(totals), empty: "No reviews")
+            }
+            // #2349 R2: a table sized to its content: each tier's numbers sit right beside its name, right-aligned
+            Grid(alignment: .leading, horizontalSpacing: sz(24), verticalSpacing: sz(6)) {
+                GridRow {
+                    ForEach(Self.listHeaders, id: \.self) { h in
+                        Text(h).font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textSecondary)
+                            .gridColumnAlignment(h == "Tier" ? .leading : .trailing).statsHint(h)
+                    }
+                }
+                ForEach(AgentStatsTable.workers(totals), id: \.tier) { w in
+                    GridRow {
+                        Text(verbatim: w.tier).lineLimit(1)
+                        Text(verbatim: String(w.count)).monospacedDigit()
+                        Text(w.usd.map(AgentStatsTable.usd) ?? "\u{2014}").monospacedDigit()
+                        Text("\(w.reviews.pass) pass \u{00B7} \(w.reviews.fail) fail").monospacedDigit().foregroundStyle(Neon.textSecondary)
+                    }
                 }
             }
-            ForEach(AgentStatsTable.workers(totals), id: \.tier) { w in
-                HStack {
-                    Text(verbatim: w.tier).lineLimit(1)
-                    Spacer()
-                    Text("\(w.count) run\(w.count == 1 ? "" : "s")").monospacedDigit()
-                    Text(w.usd.map(AgentStatsTable.usd) ?? "\u{2014}").monospacedDigit().frame(width: sz(80), alignment: .trailing)
-                    Text("\(w.reviews.pass) pass \u{00B7} \(w.reviews.fail) fail").monospacedDigit().foregroundStyle(Neon.textSecondary)
-                        .frame(width: sz(120), alignment: .trailing)
-                }
-            }
+            .padding(.top, sz(6))
         }
     }
 
     @ViewBuilder func chart(_ title: String, _ bars: [AgentStatsTable.TierBar], empty: String) -> some View {
         VStack(alignment: .leading, spacing: sz(4)) {
-            Text(title).font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+            Text(title).font(Neon.font(12)).foregroundStyle(Neon.textSecondary).statsHint(title)
             if bars.isEmpty {
                 AgentStatsNote(empty).frame(height: sz(140))
             } else {
@@ -320,11 +386,7 @@ struct AgentStatsWaste: View {
     let lines: [AgentStatsTable.WasteLine]
 
     var body: some View {
-        if !lines.isEmpty {
-            AgentStatsSection(title: "Waste") {
-                ForEach(lines, id: \.title) { AgentStatsLine($0.title, $0.value) }
-            }
-        }
+        AgentStatsLines(lines: lines.map { ($0.title, $0.value) }, hints: true)
     }
 }
 
@@ -333,10 +395,8 @@ struct AgentStatsResets: View {
     let resets: [(label: String, at: String)]
 
     var body: some View {
-        AgentStatsSection(title: "Weekly resets") {
-            if resets.isEmpty { AgentStatsNote("No account readings in this window") }
-            ForEach(Array(resets.enumerated()), id: \.offset) { _, r in AgentStatsLine(r.label, r.at) }
-        }
+        if resets.isEmpty { AgentStatsNote("No account readings in this window") }
+        AgentStatsLines(lines: resets.map { ($0.label, $0.at) }, hints: false)
     }
 }
 
@@ -355,29 +415,52 @@ struct AgentStatsShareBar: View {
     }
 }
 
+/// #2349 R1: one block of the page: a card with its header (the header's hint as tooltip and accessibility help) and
+/// its content in 13 pt (scaled).
 struct AgentStatsSection<Content: View>: View {
     let title: String
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: sz(6)) {
-            Text(title).font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textPrimary)
-            content.font(Neon.font(12.5)).foregroundStyle(Neon.textPrimary)
+        VStack(alignment: .leading, spacing: sz(10)) {
+            Text(title).font(Neon.font(14, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                .accessibilityAddTraits(.isHeader).statsHint(title)
+            content.font(Neon.font(13)).foregroundStyle(Neon.textPrimary)
         }
+        .padding(sz(14))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .neonCard()
     }
 }
 
 struct AgentStatsNote: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(Neon.font(12)).foregroundStyle(Neon.textSecondary) }
+    var body: some View { Text(text).font(Neon.font(13)).foregroundStyle(Neon.textSecondary) }
 }
 
-struct AgentStatsLine: View {
-    let title: String, value: String
-    init(_ title: String, _ value: String) { self.title = title; self.value = value }
+/// #2349 R2: label/value pairs in a grid sized to the widest label, so each value sits beside its label instead of
+/// at the far edge; `hints`: each label carries its AgentStatsHints sentence (the waste lines).
+struct AgentStatsLines: View {
+    let lines: [(title: String, value: String)]
+    let hints: Bool
+
     var body: some View {
-        HStack { Text(title); Spacer(); Text(verbatim: value).monospacedDigit() }
+        Grid(alignment: .leading, horizontalSpacing: sz(20), verticalSpacing: sz(6)) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                GridRow {
+                    Text(verbatim: l.title).foregroundStyle(Neon.textSecondary).statsHint(hints ? l.title : nil)
+                    Text(verbatim: l.value).monospacedDigit()
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// #2349 R4: the metric's hint (AgentStatsHints) as the hover tooltip and the accessibility help; none: as is.
+    @ViewBuilder func statsHint(_ title: String?) -> some View {
+        if let h = title.flatMap(AgentStatsHints.of) { help(h).accessibilityHint(h) } else { self }
     }
 }
 
@@ -392,7 +475,8 @@ struct AgentStatsSkeleton: View {
             VStack(spacing: sz(8)) { ForEach(0..<6, id: \.self) { _ in block(height: sz(22)) } }
             Spacer(minLength: 0)
         }
-        .padding(sz(18))
+        .padding(sz(20))
+        .frame(maxWidth: sz(AgentStatsView.contentMaxWidth))   // #2349 R1: the loaded page's column
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityLabel("Loading stats")
     }

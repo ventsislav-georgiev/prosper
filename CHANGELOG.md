@@ -75,6 +75,10 @@ tag from the now-released section and put it on the new top draft.
   header, labelled lines such as "Recommendation:", and code, bold, quotes, #refs and links styled;
   the answer box no longer lets the list show through it, and long suggested answers wrap within the
   pane.
+- Agent Sessions Stats is easier to read: each part sits in its own titled card in a centred column,
+  numbers sit next to their labels, text is larger, every metric explains itself on hover (and to
+  VoiceOver), columns with no data are hidden with one line saying why, and sessions show their app
+  titles instead of ids.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
