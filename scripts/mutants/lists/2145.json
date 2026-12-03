@@ -85,10 +85,10 @@
   {
    "name": "2145-q-clock-shared",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "        lastQuestions = now()\n        let env = target.env, a = target.args(\"questions\")",
-   "new": "        lastRead = now()\n        let env = target.env, a = target.args(\"questions\")",
+   "old": "        lastQuestions = now()\n        questionsRefreshAt = nil\n",
+   "new": "        lastRead = now()\n        questionsRefreshAt = nil\n",
    "expect": "killed",
-   "note": "XrayQuestionsTabTests/testQuestionsArePolledOnlyWhileShown (a read every tick past 30 s, not 3); filter: XrayQuestionsTabTests"
+   "note": "XrayQuestionsTabTests/testQuestionsArePolledOnlyWhileShown (a read every tick past 30 s, not 3); filter: XrayQuestionsTabTests (re-anchored by #2380)"
   },
   {
    "name": "2145-bottom-title-no-count",

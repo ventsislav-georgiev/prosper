@@ -45,10 +45,10 @@
   {
    "name": "2215-stale-is-failed",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": ": !p.stale && t.tasks.isEmpty",
-   "new": ": t.tasks.isEmpty",
+   "old": ": !p.stale && !p.refreshing && t.tasks.isEmpty",
+   "new": ": !p.refreshing && t.tasks.isEmpty",
    "expect": "killed",
-   "note": "#2215: XrayPanel.swift parse: \": !p.stale && t.tasks.isEmpty\" -> \": t.tasks.isEmpty\"; must fail: testDchStaleShapesAreAnswers (dch's stale kept empty list, source none + warn, reads .failed)."
+   "note": "#2215: XrayPanel.swift parse: \": !p.stale && t.tasks.isEmpty\" -> \": t.tasks.isEmpty\"; must fail: testDchStaleShapesAreAnswers (dch's stale kept empty list, source none + warn, reads .failed). (re-anchored by #2380)"
   },
   {
    "name": "2215-age-drops-stale",

@@ -1,0 +1,62 @@
+{
+  "entry": 2380,
+  "filter": "XrayQuestions",
+  "mutants": [
+    {
+      "name": "2380-parse-refreshing-absent-true",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "Int($0) : nil }, h.refreshing == true)",
+      "new": "Int($0) : nil }, h.refreshing != false)",
+      "expect": "killed",
+      "note": "#2380 a header without refreshing reads refreshing"
+    },
+    {
+      "name": "2380-reread-guard-not-due",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "let t = questionsRefreshAt, now() >= t {",
+      "new": "let t = questionsRefreshAt, t == t {",
+      "expect": "killed",
+      "note": "#2380 the re-read runs before it is due"
+    },
+    {
+      "name": "2380-cap-4",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "[0.5, 1, 3]",
+      "new": "[0.5, 1, 3, 3]",
+      "expect": "killed",
+      "note": "#2380 a 4th re-read"
+    },
+    {
+      "name": "2380-cap-2",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "[0.5, 1, 3]",
+      "new": "[0.5, 1]",
+      "expect": "killed",
+      "note": "#2380 only 2 re-reads"
+    },
+    {
+      "name": "2380-footer-not-on-refreshing",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "p.stale || p.refreshing ? p.age",
+      "new": "p.stale ? p.age",
+      "expect": "killed",
+      "note": "#2380 no age line on a refreshing answer"
+    },
+    {
+      "name": "2380-count-noted-on-refreshing",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "if p.final, !p.stale, !p.refreshing, let n",
+      "new": "if p.final, !p.stale, let n",
+      "expect": "killed",
+      "note": "#2380 a refreshing answer counts for the sidebar"
+    },
+    {
+      "name": "2380-hide-keeps-pending",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "questionsRefreshAt = nil }\n",
+      "new": "}\n",
+      "expect": "killed",
+      "note": "#2380 a hide leaves the re-read pending"
+    }
+  ]
+}

@@ -69,10 +69,10 @@
   {
    "name": "2210-stale-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "h.stale == true else { return (false, nil) }",
-   "new": "h.stale == false else { return (false, nil) }",
+   "old": "h.stale == true || h.refreshing == true else { return (false, nil, false) }",
+   "new": "h.stale == false || h.refreshing == true else { return (false, nil, false) }",
    "expect": "killed",
-   "note": "#2210: staleHeader: h.stale == false; the row that must fail is XrayQuestionsRetryTests/testStaleAgeShowsRowsAndTheLine (no \"Updated 5m ago\")"
+   "note": "#2210: staleHeader: h.stale == false; the row that must fail is XrayQuestionsRetryTests/testStaleAgeShowsRowsAndTheLine (no \"Updated 5m ago\") (re-anchored by #2380)"
   },
   {
    "name": "2210-negative-age",
@@ -85,10 +85,10 @@
   {
    "name": "2210-stale-counts",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "if p.final, !p.stale, let n = p.open",
-   "new": "if p.final, let n = p.open",
+   "old": "if p.final, !p.stale, !p.refreshing, let n = p.open",
+   "new": "if p.final, !p.refreshing, let n = p.open",
    "expect": "killed",
-   "note": "#2210: noteCounts without \"!p.stale\"; the row that must fail is XrayQuestionsRetryTests/testStaleAgeShowsRowsAndTheLine (a cached answer notes a sidebar count (noted 1, expected 0))"
+   "note": "#2210: noteCounts without \"!p.stale\"; the row that must fail is XrayQuestionsRetryTests/testStaleAgeShowsRowsAndTheLine (a cached answer notes a sidebar count (noted 1, expected 0)) (re-anchored by #2380)"
   }
  ]
 }
