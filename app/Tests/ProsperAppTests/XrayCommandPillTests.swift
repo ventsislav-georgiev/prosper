@@ -12,8 +12,8 @@ final class XrayCommandPillTests: XCTestCase {
     static let lines = [
         "  Run this:",
         "",
-        "  ! gcloud sql backups create --instance=canary",
-        "    --project=example --description=probe",
+        "  ! gcloud sql backups create --instance=canary --project=example",   // #2347: 65 columns, wraps at 80
+        "    --description=probe",
         "",
         "plain prose here",
         "$ ls -la",
@@ -42,8 +42,31 @@ final class XrayCommandPillTests: XCTestCase {
     func testTheJoinRule() {
         // the head row fills 20 columns: the URL was split mid-way
         XCTAssertEqual(V.commandBlock(["  ! https://ex.com/a", "  /b/c"], at: 1, cols: 20), .init(row: 0, text: "https://ex.com/a/b/c", last: 1, col: 2))
-        XCTAssertEqual(V.commandBlock(["  ! https://ex.com/a", "  /b/c"], at: 0, cols: 80), .init(row: 0, text: "https://ex.com/a /b/c", last: 1, col: 2))
+        // #2347: at 80 columns the same head row is short: "/b/c" would have fit after it, so it is no wrap
+        XCTAssertEqual(V.commandBlock(["  ! https://ex.com/a", "  /b/c"], at: 0, cols: 80), .init(row: 0, text: "https://ex.com/a", last: 0, col: 2))
+        XCTAssertTrue(V.commandBlock(["  ! https://ex.com/a", "  /b/c"], at: 1, cols: 80) == nil)
         XCTAssertEqual(V.commandBlock(["  $ make \\", "    all"], at: 0, cols: 80), .init(row: 0, text: "make all", last: 1, col: 2))
+    }
+
+    /// #2347: red if a row indented under a head joins it while the row above it did not reach the wrap edge (the
+    /// operator's Run sent "... owner/repo 2."), or if a head row that reached the edge stops taking its next row.
+    func testOnlyARealWrapJoins() {
+        let list = ["  1.", "  ! gh workflow disable release.yml -R owner/repo", "  2.", "  ! echo yes | sh push.sh --no-refresh", "  3."]
+        XCTAssertEqual(V.commandBlock(list, at: 1, cols: 160), .init(row: 1, text: "gh workflow disable release.yml -R owner/repo", last: 1, col: 2))
+        XCTAssertEqual(V.commandBlock(list, at: 3, cols: 160), .init(row: 3, text: "echo yes | sh push.sh --no-refresh", last: 3, col: 2))
+        for row in [0, 2, 4] { XCTAssertTrue(V.commandBlock(list, at: row, cols: 160) == nil, "row \(row)") }
+        // a short head, then prose at the same indent: the head alone
+        let prose = ["  ! make test", "  This runs the whole suite and takes a few minutes."]
+        XCTAssertEqual(V.commandBlock(prose, at: 0, cols: 80), .init(row: 0, text: "make test", last: 0, col: 2))
+        XCTAssertTrue(V.commandBlock(prose, at: 1, cols: 80) == nil)
+        // a head row that reached the edge (40 columns; "--region=eu" would not fit in 45) takes its next row
+        let wrap = ["  ! gcloud run deploy api --project=demo", "  --region=eu"]
+        XCTAssertEqual(V.commandBlock(wrap, at: 1, cols: 45), .init(row: 0, text: "gcloud run deploy api --project=demo --region=eu", last: 1, col: 2))
+        // the edge itself: at 52 columns " --region=eu" would just have fit (no wrap), at 51 it would not
+        XCTAssertEqual(V.commandBlock(wrap, at: 0, cols: 52), .init(row: 0, text: "gcloud run deploy api --project=demo", last: 0, col: 2))
+        XCTAssertEqual(V.commandBlock(wrap, at: 0, cols: 51)?.last, 1)
+        // no grid width known: no row counts as a wrap
+        XCTAssertEqual(V.commandBlock(wrap, at: 0, cols: 0)?.last, 0)
     }
 
     @MainActor

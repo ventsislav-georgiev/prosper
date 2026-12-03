@@ -63,6 +63,9 @@ tag from the now-released section and put it on the new top draft.
   compactions, 2.1% of spend". (#2344)
 - X-ray subagent click: a dch 1.254.0 "unverified" refusal of --view-agent now reads "dch has not been
   checked with this Claude Code version" (#2346)
+- Agent window: the hover Run and Copy buttons on a "! " or "$ " command no longer pick up the next
+  indented line (such as a list number "2.") as part of the command; only a line the command really
+  wrapped onto is joined.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

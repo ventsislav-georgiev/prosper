@@ -413,14 +413,22 @@ final class XrayGridMarksView: NSView {
 
     /// The command block row `row` is in: a head row whose text (after its indent and a Claude Code ⏺/● marker) starts
     /// with "! " or "$ ", then the rows under it indented at least as far and not at column 0 (Claude Code's hard wrap),
-    /// up to a blank, marker or other head row; joined as one line (`joined`) without the "! " / "$ ". Nil for any other
-    /// row, or past `cap` rows above it. Reads only the rows from the head to the block's end. Pure.
-    /// shortcut: a column-0 head takes no continuation (a shell's output follows it), and output indented under an
-    /// indented "$ " joins it; upgrade to the wrap width (the phone's oneLine fill rule) if that copies too much.
+    /// each only while the row above it wrapped (`wraps`), up to a blank, marker or other head row; joined as one line
+    /// (`joined`) without the "! " / "$ ". Nil for any other row, or past `cap` rows above it. Reads only the rows from
+    /// the head to the block's end. Pure.
+    /// shortcut: a column-0 head takes no continuation (a shell's output follows it).
     nonisolated static func commandBlock(_ lines: [String], at row: Int, cols: Int, cap: Int = 12) -> HoverCommand? {
         func indent(_ i: Int) -> Int { lines[i].prefix(while: \.isWhitespace).count }
         func body(_ i: Int) -> Substring { lines[i].drop(while: \.isWhitespace) }
         func cont(_ i: Int) -> Bool { body(i).first.map { !"⏺●⎿│╭╰".contains($0) } ?? false }
+        /// #2347: row `i + 1` continues row `i`: row `i` ends in " \\", or row `i + 1`'s first token would not have fit
+        /// after row `i` in `cols` (a word wrap; a short row above, like a list's "2." under a short head, is not one).
+        /// shortcut: the wrap box is `cols`; if Claude Code's right margin leaves a real wrap short of it, widen by the margin.
+        func wraps(_ i: Int) -> Bool {
+            let right = lines[i].reversed().drop(while: \.isWhitespace).count
+            if lines[i].prefix(right).hasSuffix(" \\") { return true }
+            return cols > 0 && right + 1 + body(i + 1).prefix(while: { !$0.isWhitespace }).count > cols
+        }
         /// The head's "!"/"$" column, its marker dropped; nil: not a head.
         func head(_ i: Int) -> Int? {
             var b = body(i), col = indent(i)
@@ -437,7 +445,7 @@ final class XrayGridMarksView: NSView {
         guard let col = head(top) else { return nil }
         var bottom = top
         while col > 0, bottom + 1 < lines.count, bottom - top < cap, cont(bottom + 1), head(bottom + 1) == nil,
-              indent(bottom + 1) >= col {
+              indent(bottom + 1) >= col, wraps(bottom) {
             bottom += 1
         }
         guard row <= bottom else { return nil }
