@@ -1,0 +1,54 @@
+{
+ "entry": 2364,
+ "filter": "TranscriptIdleWorkTests",
+ "mutants": [
+  {
+   "name": "2364-blocks-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "        if b != blocks { blocks = b }\n",
+   "new": "        blocks = b\n",
+   "expect": "killed",
+   "note": "#2364 publish only changed values"
+  },
+  {
+   "name": "2364-cwd-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "        if w != cwd { cwd = w }\n",
+   "new": "        cwd = w\n",
+   "expect": "killed",
+   "note": "#2364 publish only changed values"
+  },
+  {
+   "name": "2364-older-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "        if o != olderAvailable { olderAvailable = o }\n",
+   "new": "        olderAvailable = o\n",
+   "expect": "killed",
+   "note": "#2364 publish only changed values"
+  },
+  {
+   "name": "2364-blocks-count-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "        if b != blocks { blocks = b }\n",
+   "new": "        if b.count != blocks.count { blocks = b }\n",
+   "expect": "killed",
+   "note": "#2364 publish only changed values"
+  },
+  {
+   "name": "2364-todos-open-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "        if t == nil, todosOpen { todosOpen = false }\n",
+   "new": "        if t == nil, !todosOpen { todosOpen = false }\n",
+   "expect": "killed",
+   "note": "#2364 publish only changed values"
+  },
+  {
+   "name": "2364-pending-never",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTranscriptModel.swift",
+   "old": "        if p != toolPending { toolPending = p }\n",
+   "new": "        _ = p\n",
+   "expect": "killed",
+   "note": "#2364 publish only changed values"
+  }
+ ]
+}
