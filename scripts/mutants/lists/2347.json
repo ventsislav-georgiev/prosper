@@ -1,0 +1,30 @@
+{
+ "entry": "2347",
+ "filter": "XrayCommandPillTests",
+ "mutants": [
+  {
+   "name": "2347-no-wrap-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "              indent(bottom + 1) >= col, wraps(bottom) {",
+   "new": "              indent(bottom + 1) >= col {",
+   "expect": "killed",
+   "note": "every indented row joins again; testOnlyARealWrapJoins list row ('owner/repo 2.')"
+  },
+  {
+   "name": "2347-no-backslash",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "            if lines[i].prefix(right).hasSuffix(\" \\\\\") { return true }",
+   "new": "            if lines[i].prefix(right).hasSuffix(\" \\\\\") { return false }",
+   "expect": "killed",
+   "note": "a trailing ' \\\\' row stops taking its next row; testTheJoinRule make row"
+  },
+  {
+   "name": "2347-edge-ge",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "            return cols > 0 && right + 1 + body(i + 1).prefix(while: { !$0.isWhitespace }).count > cols",
+   "new": "            return cols > 0 && right + 1 + body(i + 1).prefix(while: { !$0.isWhitespace }).count >= cols",
+   "expect": "killed",
+   "note": "a row that just fits counts as a wrap; testOnlyARealWrapJoins cols 52 row"
+  }
+ ]
+}
