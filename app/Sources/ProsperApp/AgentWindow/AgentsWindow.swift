@@ -160,7 +160,6 @@ final class AgentsWindow {
         let win = AgentsNSWindow(contentViewController: content)
         win.model = model
         model.sidebarColumnChanged = { [weak win] in if let win { AgentsWindow.applyMinSize(win) } }
-        model.firstShown = { [weak win] in win?.xrayShown() }   // #2068: the session the window opens on
         model.xrayShownChanged = { [weak win] in win?.followXray($0, $1) }   // #2092: from the model, before the view update
         NotificationCenter.default.addObserver(win, selector: #selector(AgentsNSWindow.xrayGateOpened), name: XrayPanels.gateOpened, object: nil)   // #2068: removed when the window is freed
         // 4.2 Pick Another: the sidebar gets the keys (called on the main actor, from a button's action).

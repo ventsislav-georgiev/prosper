@@ -1498,12 +1498,11 @@ final class AgentWindowModel: ObservableObject {
     /// Told when the window shows or hides, so the island keeps the store current
     /// (it holds activity-only lists back while nothing shows them).
     var onVisible: (Bool) -> Void = { AgentIslandController.shared.windowWatching = $0 }
-    /// #2068: told once, when the focused pane's first session lands (settle); the window applies that session's X-ray
-    /// drawer state then (the area's onChange sees only later changes).
-    var firstShown: (() -> Void)?
     /// #2092: the focused pane or the session it shows changed (`old`, `new`), told at the end of the change (follow()),
     /// before the view update, so the window's X-ray drawer follows in the same pass (AgentsNSWindow.followXray). Only
-    /// while visible: a hidden window's changes are told once, when it shows again (setVisible's follow()).
+    /// while visible: a hidden window's changes are told once, when it shows again (setVisible's follow()). #2366: this is
+    /// also how the session a window opens on takes its X-ray drawer state (#2068): the wiring's `lastXrayShown` has no
+    /// session (the first fill lands at setVisible(true), refresh runs only while visible), so its first follow() tells it.
     var xrayShownChanged: ((_ old: XrayShown, _ new: XrayShown) -> Void)? { didSet { lastXrayShown = xrayShown } }
     struct XrayShown: Equatable {
         let pane: UUID
@@ -2547,7 +2546,6 @@ final class AgentWindowModel: ObservableObject {
             confirming = nil
             refusal = nil
             renameEdit = nil
-            if s != nil, let f = firstShown { firstShown = nil; f() }
         } else if focusedEnded != wasEnded {
             objectWillChange.send()   // the view reads focusedEnded: told even when the row stays (an emptied pane)
         } else {

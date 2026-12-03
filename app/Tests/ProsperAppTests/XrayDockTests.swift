@@ -273,10 +273,10 @@ extension AgentWindowD1Tests {
         return host
     }
 
-    /// #2068 (supervisor gap, QA R2055a): red without the new call (mutant dock-first-not-applied: makeWindow's
-    /// `model.firstShown` line gone): the area's onChange sees only later changes, so the session focused when the window
-    /// first shows kept a closed drawer whatever the window's drawer state (#2263). The model's first selection lands
-    /// at setVisible(true) on a window AgentsWindow.makeWindow built (never shown).
+    /// #2068 (supervisor gap, QA R2055a): the area's onChange sees only later changes, so the session focused when the
+    /// window first shows kept a closed drawer whatever the window's drawer state (#2263). #2366: the model tells that
+    /// first session through xrayShownChanged (red with makeWindow's wiring of it gone, mutant dock-first-not-applied).
+    /// The model's first selection lands at setVisible(true) on a window AgentsWindow.makeWindow built (never shown).
     @MainActor
     func testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState() throws {
         // #2263: the window's drawer state, open or closed
@@ -304,7 +304,7 @@ extension AgentWindowD1Tests {
     }
 
     /// #2068 round 2 (QA R2068a n1): the first window after launch shows its session before warm's probe lands (probed nil,
-    /// the gate closed): toggleXray refused and the one-shot firstShown is spent. Red without publish's post (mutant
+    /// the gate closed): toggleXray refused, and the first session's tell is spent. Red without publish's post (mutant
     /// dock-gate-open-not-applied, XrayPanel.swift publish): the drawer, open for the window (#2263), stays closed once the
     /// gate opens. Controls: a nil or below-gate publish opens nothing; a later publish (each window open probes again)
     /// leaves the drawer the person closed closed.
