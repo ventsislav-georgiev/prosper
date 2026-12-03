@@ -1,0 +1,46 @@
+{
+  "entry": 2378,
+  "filter": "AgentIslandControlsTests/testDchFollow",
+  "mutants": [
+    {
+      "name": "2378-include-agents",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+      "old": "    static let followAllArgs = [\"--restart\", \"--all\", \"--json\"]\n",
+      "new": "    static let followAllArgs = [\"--restart\", \"--all\", \"--include-agents\", \"--json\"]\n",
+      "expect": "killed",
+      "note": "#2378 the masters-only argv gains --include-agents"
+    },
+    {
+      "name": "2378-downgrade-guard",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+      "old": "            if launch, rows.allSatisfy({ DchCommand.isAtLeast(bundled, DchCommand.masterVersion($0.version)) }) {\n",
+      "new": "            if launch {\n",
+      "expect": "killed",
+      "note": "#2378 the no-newer-master guard on --all is dropped"
+    },
+    {
+      "name": "2378-once-per-version",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+      "old": "            let fresh = stale.filter { tried[$0.key] != bundled }\n",
+      "new": "            let fresh = stale\n",
+      "expect": "killed",
+      "note": "#2378 a session is tried again at the same version"
+    },
+    {
+      "name": "2378-always-bundled",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+      "old": "        if let control, DchCommand.isAtLeast(control.version, bundled.version) { return control }\n",
+      "new": "        if let control, control.path.isEmpty { return control }\n",
+      "expect": "killed",
+      "note": "#2378 the restart always runs the bundled dch, never an equal or newer control dch"
+    },
+    {
+      "name": "2378-remote-rows",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+      "old": "        let local = sessions.filter { !$0.key.dir.hasPrefix(\"@\") }\n",
+      "new": "        let local = sessions\n",
+      "expect": "killed",
+      "note": "#2378 remote (@host) rows are not skipped"
+    }
+  ]
+}
