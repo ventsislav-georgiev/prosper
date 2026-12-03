@@ -129,6 +129,62 @@
       "new": ")",
       "expect": "killed",
       "note": "worker sr2349a titles_not_wired"
+    },
+    {
+      "name": "2349-note-linked-reason-always",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "let unlinked = hidden.contains(.closed)",
+      "new": "let unlinked = true",
+      "expect": "killed",
+      "note": "worker sr2349b note_linked_reason_always"
+    },
+    {
+      "name": "2349-note-no-entry-reason-dropped",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "let noEntry = unlinked ? [] : hidden.filter { $0 == .perClosed }",
+      "new": "let noEntry: [AgentStatsColumn] = []",
+      "expect": "killed",
+      "note": "worker sr2349b note_no_entry_reason_dropped"
+    },
+    {
+      "name": "2349-note-no-entry-text-swapped",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "\" not shown: no entry closed in this window\")",
+      "new": "\" not shown: no row has a value in this window\")",
+      "expect": "killed",
+      "note": "worker sr2349b note_no_entry_text_swapped"
+    },
+    {
+      "name": "2349-note-prs-gets-no-entry-reason",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "hidden.filter { $0 == .perClosed }",
+      "new": "hidden.filter { $0 == .perClosed || $0 == .prs }",
+      "expect": "killed",
+      "note": "worker sr2349b note_prs_gets_no_entry_reason"
+    },
+    {
+      "name": "2349-note-linked-ignores-closed-hidden",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "let linked = unlinked ? hidden.filter(AgentStatsColumn.ledgerColumns.contains) : []",
+      "new": "let linked = hidden.filter(AgentStatsColumn.ledgerColumns.contains)",
+      "expect": "killed",
+      "note": "worker sr2349b note_linked_ignores_closed_hidden"
+    },
+    {
+      "name": "2349-worker-spend-key-dropped",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "title == \"Spend\" ? \"Worker spend\" : title",
+      "new": "title",
+      "expect": "killed",
+      "note": "worker sr2349b worker_spend_key_dropped"
+    },
+    {
+      "name": "2349-worker-spend-hint-renamed",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "\"Worker spend\": \"Cost",
+      "new": "\"Worker spend x\": \"Cost",
+      "expect": "killed",
+      "note": "worker sr2349b worker_spend_hint_renamed"
     }
   ]
 }
