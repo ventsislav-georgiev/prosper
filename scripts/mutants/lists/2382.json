@@ -1,0 +1,70 @@
+{
+  "entry": 2382,
+  "filter": "XrayQuestionsRefreshTests",
+  "mutants": [
+    {
+      "name": "2382-settle-always-note",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "if p.refreshing { self.quiet.settle(\"q\") } else { self.quiet.note(\"q\", r) }",
+      "new": "self.quiet.note(\"q\", r)",
+      "expect": "killed",
+      "note": "#2382 refreshing repeats stretch the poll"
+    },
+    {
+      "name": "2382-failed-keeps-due",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "        case .failed:\n            questionsRefreshAt = nil\n",
+      "new": "        case .failed:\n",
+      "expect": "killed",
+      "note": "#2382 a failure keeps the re-read due"
+    },
+    {
+      "name": "2382-refused-keeps-due",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "            questionsFails = 0\n            questionsRefreshAt = nil\n            land(.questions, failed: true) {}",
+      "new": "            questionsFails = 0\n            land(.questions, failed: true) {}",
+      "expect": "killed",
+      "note": "#2382 a refusal keeps the re-read due"
+    },
+    {
+      "name": "2382-no-rearm-on-show",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "            if questionsShownRefreshing { questionsRefreshAt = now() }",
+      "new": "            if questionsShownRefreshing { }",
+      "expect": "killed",
+      "note": "#2382 no re-arm at the show"
+    },
+    {
+      "name": "2382-consume-ignores-refreshing",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "            if questionsShownRefreshing { questionsRefreshAt = now() }",
+      "new": "            questionsRefreshAt = now()",
+      "expect": "killed",
+      "note": "#2382 re-arm for a non-refreshing answer"
+    },
+    {
+      "name": "2382-rearm-ignores-chain-cap",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "questionsRefreshAt != nil || questionsRefreshes < Self.questionsRefreshDelays.count { questionsRearm = true }",
+      "new": "true { questionsRearm = true }",
+      "expect": "killed",
+      "note": "#2382 re-arm after the chain is over"
+    },
+    {
+      "name": "2382-shown-flag-not-cleared",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "questionsShownRefreshing = p.refreshing   // #2382",
+      "new": "if p.refreshing { questionsShownRefreshing = true }",
+      "expect": "killed",
+      "note": "#2382 the refreshing fact outlives a fresh answer"
+    },
+    {
+      "name": "2382-rearm-only-on-tick-hide",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "        armRearm()   // #2382: before the clear\n        questionsRefreshAt = nil   // #2380",
+      "new": "        questionsRefreshAt = nil   // #2380",
+      "expect": "killed",
+      "note": "#2382 a selection hide does not re-arm"
+    }
+  ]
+}
