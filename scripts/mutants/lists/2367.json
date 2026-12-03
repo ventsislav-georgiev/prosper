@@ -1,0 +1,30 @@
+{
+ "entry": 2367,
+ "filter": "AgentStatsBurnChartA11yTests",
+ "mutants": [
+  {
+   "name": "2367-label-id",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+   "old": "OutsideText.shown(b.part, max: 60) + \", \" + b.x",
+   "new": "OutsideText.shown(b.id, max: 60) + \", \" + b.x",
+   "expect": "killed",
+   "note": "the spoken label names the row id: the pure row and the AX walk fail"
+  },
+  {
+   "name": "2367-drop-modifiers",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+   "old": "                        .accessibilityLabel(Self.spokenLabel(b))\n                        .accessibilityValue(Self.spokenValue(b))\n",
+   "new": "",
+   "expect": "killed",
+   "note": "no label and no value on the BarMark: the source pin fails (and the AX walk's title row)"
+  },
+  {
+   "name": "2367-drop-label",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+   "old": "                        .accessibilityLabel(Self.spokenLabel(b))\n",
+   "new": "",
+   "expect": "killed",
+   "note": "no label on the BarMark: the source pin fails"
+  }
+ ]
+}
