@@ -1905,7 +1905,9 @@ final class XrayBottomPane: ObservableObject {
     private func shownMoved() { for p in XrayPanels.shared.open.values { p.tick() } }
     /// #2332: the X-ray tabs above folded to their strip (Preferences.xrayTopCollapsed); the pane takes the rest. At most
     /// one half is folded: a stored pair of folds reads as the bottom's alone.
-    @Published private(set) var topCollapsed = Preferences.xrayTopCollapsed && Preferences.xrayBottomFraction != 0
+    @Published private(set) var topCollapsed = Preferences.xrayTopCollapsed && Preferences.xrayBottomFraction != 0 {
+        didSet { if topCollapsed != oldValue { shownMoved() } }   // #2376: the top folded or unfolded: its tab left or joined the shown
+    }
     /// #2332: the folded top's height: its tab strip (XrayPanelView.drawer draws it at this height).
     static var topStrip: CGFloat { sz(36) }
     var dragging: Bool { start != nil }

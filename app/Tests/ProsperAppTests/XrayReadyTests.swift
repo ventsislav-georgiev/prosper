@@ -139,8 +139,9 @@ final class XrayReadyTests: XCTestCase {
 
     /// A window model showing "api" (visible, single pane, fake terminals), the X-ray seams pointed at it; a poll panel
     /// on "api" open on its focused pane, current as the product's isCurrent (AgentsWindow.toggleXray), its open's reads
-    /// parked (held). All put back after; no window is built.
-    func returnRig(_ body: @MainActor (AgentWindowModel, XrayPanelModel, XrayPollTests.Clock, XrayPollTests.PollRun) async throws -> Void) async rethrows {
+    /// parked (held). All put back after; no window is built. #2376: `other`: the drawer on a pane that is not the focused
+    /// one (a split's other pane; the model seam answers this window for it): the product's paneState, (false, false).
+    func returnRig(other: Bool = false, _ body: @MainActor (AgentWindowModel, XrayPanelModel, XrayPollTests.Clock, XrayPollTests.PollRun) async throws -> Void) async rethrows {
         let d1 = AgentWindowD1Tests()
         let seams = (XrayPanels.model, XrayPanels.keepRows, XrayPanels.chaptersRead)
         defer {
@@ -157,14 +158,14 @@ final class XrayReadyTests: XCTestCase {
         XrayPanels.keepRows = { false }
         XrayPanels.chaptersRead = { _, _ in false }
         let clock = XrayPollTests.Clock(), run = XrayPollTests.PollRun(), p = XrayPollTests().panel(clock)
-        let pane = m.layout.focused, panels = XrayPanels.shared
+        let pane = other ? UUID() : m.layout.focused, panels = XrayPanels.shared
         panels.open[pane] = p   // wire: paneState is the model's (visible, live)
         p.isCurrent = { [weak m, weak p] in
             guard let m, let p else { return false }
             return panels.open[pane] === p && m.newSession == nil && XrayTarget.of(m.selectedRow) == p.target
         }
         shownAbove(p)
-        XCTAssertTrue(p.isCurrent() && p.paneState().visible && p.paneState().live, "control: shown and live")
+        XCTAssertTrue(p.isCurrent() && p.paneState().visible == !other && p.paneState().live == !other, "control: shown and live (focused)")
         run.hold = true
         p.read(dch: "/fake/dch", run: run.run)
         var n = 0
@@ -310,6 +311,82 @@ final class XrayReadyTests: XCTestCase {
             }
         }
         XCTAssertEqual(ops["xray.ready.questions"], [0])
+    }
+
+    // MARK: #2376 (QA v1187 n1 on #2375): the show ticks every open drawer; a top fold or unfold ticks at once
+
+    /// The drawer on a pane that is not the focused one: hidden, its session switched away (the ticker's tick, not the path
+    /// under test, ends its show) and back, then shown: its ready clock starts at the show, with no tick() call. Red with
+    /// the show ticking the focused pane's drawer alone (mutant show_focused_only).
+    func testShownAgainTicksADrawerOnAnotherPane() async throws {
+        try await returnRig(other: true) { m, p, clock, run in
+            XCTAssertTrue(XrayPanels.shared.open[m.layout.focused] == nil, "control: no drawer on the focused pane")
+            let old = p.reading
+            m.setVisible(false)
+            m.select(.live(key("web")))
+            clock.t = XrayPollTests.base + 1
+            p.tick()   // the 1 s ticker while hidden: not current, the show ends and the open's reads are cancelled
+            await old?.value
+            XCTAssertTrue(p.readyFrom.isEmpty, "control: not current, no show")
+            m.select(.live(key("api")))
+            clock.t = XrayPollTests.base + 2
+            m.setVisible(true)
+            XCTAssertTrue(p.readyFrom[.tasks] == XrayPollTests.base + 2, "the ready clock starts at the show")
+            XCTAssertTrue(p.reading == nil, "control: not the focused pane, so no read (paneState)")
+        }
+    }
+
+    /// The top half folded and unfolded (the chevron, XrayBottomPane.fold) under an open drawer whose top tab is Tasks,
+    /// with no tick() call: the fold ends Tasks' show at once and the unfold starts it at the unfold (timed from there to
+    /// the answer); folded again after the answer, the unfold reads at once. Red with the topCollapsed didSet hook
+    /// removed (mutant top_fold).
+    func testFoldingTheTopTimesAndPollsAtTheFold() async throws {
+        let b = XrayBottomPane.shared, d = Preferences.defaults, keys = ["xrayBottomFraction", "xrayTopCollapsed"]
+        XCTAssertFalse(d === UserDefaults.standard, "a private defaults store")
+        let saved = keys.map { d.object(forKey: $0) }, was = (b.collapsed, b.topCollapsed)
+        defer {
+            XrayPanels.shared.open = [:]
+            if was.0 { b.fold(top: false, true) } else if was.1 { b.fold(top: true, true) } else { b.reset() }
+            for (k, v) in zip(keys, saved) { if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } }
+        }
+        b.reset()
+        let ops = try await withSink {
+            let clock = XrayPollTests.Clock(), run = XrayPollTests.PollRun(), p = XrayPollTests().panel(clock)
+            XrayPanels.shared.open[UUID()] = p
+            p.paneState = { (true, true) }   // after wire (no model for this pane)
+            p.isCurrent = { true }
+            p.below = { nil }   // the top half alone; `above` is the product's (the shared pane's topCollapsed)
+            p.unfoldTop = {}
+            run.hold = true
+            p.read(dch: "/fake/dch", run: run.run)
+            let old = p.reading
+            var n = 0
+            while n < 10_000, run.held < 1 { n += 1; await Task.yield() }
+            XCTAssertTrue(p.readyFrom[.tasks] == XrayPollTests.base, "control: the open's show")
+            clock.t = XrayPollTests.base + 1
+            b.fold(top: true, true)
+            XCTAssertTrue(p.readyFrom.isEmpty, "folded: Tasks' show ends at the fold")
+            clock.t = XrayPollTests.base + 3
+            b.fold(top: true, false)
+            XCTAssertTrue(p.readyFrom[.tasks] == XrayPollTests.base + 3, "unfolded: Tasks' show starts at the unfold")
+            run.hold = false
+            clock.t = XrayPollTests.base + 3.5
+            run.answer()   // the open's parked reads answer (never left parked: no await on a held read)
+            await old?.value
+            XCTAssertTrue(p.answered, "control: the open answered")
+            XCTAssertEqual(run.tasksReads, 1)
+            clock.t = XrayPollTests.base + 4
+            b.fold(top: true, true)
+            XCTAssertTrue(p.topFolded, "folded after the answer: the poll stops at the fold")
+            clock.t = XrayPollTests.base + 4.5
+            b.fold(top: true, false)
+            // a read started here answers at once (hold is off); a missing one leaves `reading` nil: nothing awaited
+            XCTAssertTrue(p.reading != nil, "the unfold reads at once, before any tick")
+            await p.reading?.value
+            XCTAssertEqual(run.tasksReads, 2, "one read at the unfold")
+            p.stop()
+        }
+        XCTAssertEqual(ops["xray.ready.tasks"], [500, 0], "from the unfold to the answer; then complete on the unfold")
     }
 
     /// A follow's lines after a quiet `wait` are taken at once (the snapshot, a block); lines within `wait` of the last

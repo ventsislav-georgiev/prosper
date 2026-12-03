@@ -3949,7 +3949,8 @@ final class AgentWindowModel: ObservableObject {
         follow()
         // #2375: shown again: the drawer's session is current again; its ready clock and a cancelled open's re-read start
         // now, not at the poller's next 1 s tick (a hidden window's switch and return tells no change)
-        if v { XrayPanels.shared.open[layout.focused]?.tick() }
+        // #2376 (QA v1187 n1): every open drawer, not only the focused pane's (the drawer may sit on another pane)
+        if v { for p in XrayPanels.shared.open.values { p.tick() } }
     }
 
     /// #1632: the age clock, built but not scheduled (a row reads its tolerance without arming it). Ages show to the
