@@ -467,6 +467,7 @@ final class AgentIslandController {
         let was = Set(store.sessions.map(\.key))
         store.sessions = sessions
         reprobeIfStale()
+        followBundledDch(sessions)   // #2378
         checkAutoAllow()   // #751: decided before the list is published
         publish()
         let live = Set(sessions.map(\.key))
@@ -2137,6 +2138,57 @@ final class AgentIslandController {
     var runDch: @Sendable (_ path: String, _ args: [String], _ env: [String: String]) -> Data? = {
         DchCommand.runIsland(args: $1, env: $2, path: $0)
     }
+    /// #2378 seams: the dch Prosper ships (Contents/Resources/dch, trusted and probed; nil under XCTest, so no test
+    /// runs a real dch), and one master restart with it, bounded as the island's Restart (it waits on dch's own work).
+    var bundledDch: @Sendable () -> DchCommand.Binary? = {
+        guard NSClassFromString("XCTestCase") == nil, let p = Bundle.main.resourceURL?.appendingPathComponent("dch").path,
+              !DchCommand.trusted([p], home: NSHomeDirectory()).isEmpty, let v = DchCommand.probedVersion(p) else { return nil }
+        return DchCommand.Binary(path: p, version: v)
+    }
+    var runFollow: @Sendable (_ path: String, _ args: [String], _ env: [String: String]) -> Data? = {
+        DchCommand.runIsland(args: $1, env: $2, path: $0, timeout: DchActionRunner.restartBound)
+    }
+    /// #2378: the follow target once probed (followTarget; outer nil: not yet), each session tried at a version, the first list seen.
+    private var followBin: DchCommand.Binary??
+    private var followTried: [AgentSessionKey: [Int]] = [:]
+    private var followLaunched = false
+
+    /// #2378: every local master older than the dch Prosper ships moves onto it (masters only; agents keep running).
+    /// Probes the bundled and control binaries once (off main) for followTarget, then runs followJobs' restarts with it off the poll queue and logs dch's
+    /// master lines (a master that could not move says why there). A row tried at this version is not tried again.
+    private func followBundledDch(_ sessions: [AgentSession]) {
+        guard !sessions.isEmpty else { return }
+        guard let bin = followBin else {
+            followBin = .some(nil)   // probing; a list meanwhile waits for the answer
+            let probe = bundledDch, control = controlDch
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let b = AgentIsland.followTarget(control: control(), bundled: probe())
+                DispatchQueue.main.async { MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.followBin = .some(b)
+                    if b == nil { Self.log.info("dch follow: no bundled dch") }
+                    self.followBundledDch(self.store?.sessions ?? [])
+                } }
+            }
+            return
+        }
+        guard let bin else { return }
+        let launch = !followLaunched
+        followLaunched = true
+        let env = controlEnv, run = runFollow, v = DchCommand.versionString(bin.version), log = Self.log
+        for job in AgentIsland.followJobs(sessions, bundled: bin.version, tried: followTried, launch: launch) {
+            for n in job.names { followTried[AgentSessionKey(dir: job.dir, name: n)] = bin.version }
+            log.info("dch follow: \(job.args.joined(separator: " "), privacy: .public) onto dch \(v, privacy: .public)")
+            DispatchQueue.global(qos: .utility).async {
+                let out = run(bin.path, job.args, env(job.dir)).map { String(decoding: $0, as: UTF8.self) }
+                guard let out else { return log.info("dch follow: \(job.args.joined(separator: " "), privacy: .public) timed out") }
+                for o in out.split(separator: "\n").compactMap({ AgentIsland.jsonLine(String($0)) }) where o.isMaster {
+                    log.info("dch follow: \(o.name, privacy: .public) \(o.result ?? "", privacy: .public) \(o.detail ?? "", privacy: .public)")
+                }
+            }
+        }
+    }
+
     /// #792: `--build` per installed binary and version ("<path>@1.29.2": "full"), nil = timed out at `at`.
     private let dchBuilds = OSAllocatedUnfairLock<[String: (build: String?, at: Date)]>(initialState: [:])
 

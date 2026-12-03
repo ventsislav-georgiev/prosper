@@ -580,6 +580,43 @@ extension AgentIsland {
     /// #700: `-f`: current agents restart too.
     static let restartAllForceArgs = ["--restart", "--all", "--include-agents", "-f", "--json"]
 
+    /// #2378: masters only, never `--include-agents` or `-f`: dch re-execs each stale master onto the binary that runs
+    /// this (the bundled one) and leaves its agents running.
+    static let followAllArgs = ["--restart", "--all", "--json"]
+    static func followArgs(_ name: String) -> [String]? { named("--restart", [name], ["--json"]) }
+
+    /// #2378: the binary masters move onto. The rule is the version (never below the dch Prosper ships), not the path:
+    /// the control dch (Homebrew first, a path that survives the app moving) when it is at least the bundled one, a tie
+    /// included; else the bundled one. No bundled dch: nil (nothing to follow).
+    static func followTarget(control: DchCommand.Binary?, bundled: DchCommand.Binary?) -> DchCommand.Binary? {
+        guard let bundled else { return nil }
+        if let control, DchCommand.isAtLeast(control.version, bundled.version) { return control }
+        return bundled
+    }
+
+    /// #2378: the restarts that move local masters older than `bundled` onto it. Remote rows ("@host" dirs) are never
+    /// touched; a master at or above `bundled` is never restarted (no downgrade); a row in `tried` at this version is not
+    /// tried again. `launch` (the first list): one `--all` per dir, unless a master in that dir is newer than `bundled`
+    /// (dch's --all could move it down); otherwise (a session that shows up later) each stale row by name.
+    static func followJobs(_ sessions: [AgentSession], bundled: [Int], tried: [AgentSessionKey: [Int]],
+                           launch: Bool) -> [(dir: String, names: [String], args: [String])] {
+        guard DchCommand.isAtLeast(bundled, restartMinimum) else { return [] }
+        let local = sessions.filter { !$0.key.dir.hasPrefix("@") }
+        var jobs: [(dir: String, names: [String], args: [String])] = []
+        for dir in Set(local.map(\.key.dir)).sorted() {
+            let rows = local.filter { $0.key.dir == dir }
+            let stale = rows.filter { !DchCommand.isAtLeast(DchCommand.masterVersion($0.version), bundled) }
+            let fresh = stale.filter { tried[$0.key] != bundled }
+            guard !fresh.isEmpty else { continue }
+            if launch, rows.allSatisfy({ DchCommand.isAtLeast(bundled, DchCommand.masterVersion($0.version)) }) {
+                jobs.append((dir, fresh.map(\.key.name), followAllArgs))
+                continue
+            }
+            for s in fresh { if let args = followArgs(s.key.name) { jobs.append((dir, [s.key.name], args)) } }
+        }
+        return jobs
+    }
+
     // MARK: - --json results (#580)
 
     /// A row's verb: its done word and the minutes of its bound.

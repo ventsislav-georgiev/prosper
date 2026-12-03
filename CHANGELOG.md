@@ -22,6 +22,8 @@ tag from the now-released section and put it on the new top draft.
 - Improved: X-ray drawer tabs fill sooner: updates from a session's live X-ray stream are no longer
   held back 100 ms each, and a drawer whose first read was interrupted by switching sessions reads
   again at once instead of after 5 to 15 seconds.
+- Improved: when Prosper starts, sessions running an older dch than the one Prosper ships move to
+  the newer dch in place; their agents keep running.
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now

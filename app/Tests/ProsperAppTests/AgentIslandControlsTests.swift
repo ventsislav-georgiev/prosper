@@ -1805,6 +1805,97 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(f.args, [], "never a verb")
     }
 
+    // MARK: - #2378 masters follow the bundled dch
+
+    /// Masters only: no --include-agents, no -f, --json last.
+    func testDchFollowArgvRestartsMastersOnly() {
+        XCTAssertEqual(AgentIsland.followAllArgs, ["--restart", "--all", "--json"])
+        XCTAssertEqual(AgentIsland.followArgs("api"), ["--restart", "api", "--json"])
+        XCTAssertTrue(AgentIsland.followArgs("-x") == nil, "a name dch would read as a flag")
+    }
+
+    /// The target: the control dch (Homebrew first, a stable path) when at least the bundled one, a tie included; else
+    /// the bundled one; no bundled dch, nothing.
+    func testDchFollowTargetPrefersTheControlDchAtOrAboveTheBundledOne() {
+        let bundled = DchCommand.Binary(path: "/Users/example/Applications/Prosper.app/Contents/Resources/dch", version: [1, 90, 0])
+        func control(_ v: [Int]) -> DchCommand.Binary { DchCommand.Binary(path: "/opt/homebrew/bin/dch", version: v) }
+        XCTAssertEqual(AgentIsland.followTarget(control: control([1, 91, 0]), bundled: bundled), control([1, 91, 0]), "newer: control")
+        XCTAssertEqual(AgentIsland.followTarget(control: control([1, 90, 0]), bundled: bundled), control([1, 90, 0]), "a tie: control")
+        XCTAssertEqual(AgentIsland.followTarget(control: control([1, 89, 0]), bundled: bundled), bundled, "older: bundled")
+        XCTAssertEqual(AgentIsland.followTarget(control: nil, bundled: bundled), bundled)
+        XCTAssertTrue(AgentIsland.followTarget(control: control([1, 91, 0]), bundled: nil) == nil, "no bundled dch: nothing")
+    }
+
+    /// Launch: one --all per local dir with a master older than the bundled dch; a dir with a newer master goes by name
+    /// (never downgraded), a current or newer master is never named, remote rows and an ancient bundled dch run nothing.
+    func testDchFollowJobsPickStaleLocalMasters() {
+        let b = [1, 90, 0]
+        func jobs(_ s: [AgentSession], tried: [AgentSessionKey: [Int]] = [:], launch: Bool = true, bundled: [Int] = b) -> [String] {
+            AgentIsland.followJobs(s, bundled: bundled, tried: tried, launch: launch).map { "\($0.dir) \($0.args.joined(separator: " "))" }
+        }
+        XCTAssertEqual(jobs([session("api", version: "1.84.0"), session("api-qa", version: "1.90.0")]), ["/d --restart --all --json"])
+        XCTAssertEqual(jobs([session("api", version: "1.90.0"), session("api-qa", version: "1.91.0")]), [], "none older: nothing")
+        XCTAssertEqual(jobs([session("api", version: "")]), ["/d --restart --all --json"], "a master too old to say is older")
+        XCTAssertEqual(jobs([session("api", version: "1.84.0"), session("api-qa", version: "1.91.0")]), ["/d --restart api --json"],
+                       "a newer master in the dir: by name, so it is never moved down")
+        XCTAssertEqual(jobs([session("api", dir: "@host", version: "1.84.0")]), [], "remote rows are never touched")
+        XCTAssertEqual(jobs([session("api", dir: "@host", version: "1.84.0"), session("api", dir: "/e", version: "1.84.0")]),
+                       ["/e --restart --all --json"])
+        XCTAssertEqual(jobs([session("api", version: "1.84.0")], bundled: [1, 24, 0]), [], "a bundled dch without --restart")
+    }
+
+    /// After launch a stale row goes by name; one tried at this version is not tried again; a newer bundled version
+    /// tries it once more.
+    func testDchFollowJobsTryEachSessionOncePerVersion() {
+        let b = [1, 90, 0], api = AgentSessionKey(dir: "/d", name: "api")
+        let rows = [session("api", version: "1.84.0"), session("api-qa", version: "1.85.0"), session("ok", version: "1.90.0")]
+        func jobs(_ tried: [AgentSessionKey: [Int]], launch: Bool, bundled: [Int] = b) -> [[String]] {
+            AgentIsland.followJobs(rows, bundled: bundled, tried: tried, launch: launch).map(\.args)
+        }
+        XCTAssertEqual(jobs([:], launch: false), [["--restart", "api", "--json"], ["--restart", "api-qa", "--json"]])
+        XCTAssertEqual(jobs([api: b], launch: false), [["--restart", "api-qa", "--json"]])
+        XCTAssertEqual(jobs([api: b, AgentSessionKey(dir: "/d", name: "api-qa"): b], launch: false), [])
+        XCTAssertEqual(jobs([api: b], launch: false, bundled: [1, 91, 0]).count, 3, "a newer bundled dch tries again (1.90.0 is older too)")
+    }
+
+    private final class Follows: @unchecked Sendable {
+        let lock = NSLock()
+        var calls: [(path: String, args: [String], dir: String?)] = []
+    }
+
+    /// The hook: once the launch list arrives, the bundled dch runs one masters-only --all in the listed dir with its
+    /// socket dir; later ticks with the master still older run nothing more (once per version), and no island verb runs.
+    @MainActor
+    func testDchFollowRunsTheBundledDchOnceWhenTheLaunchListArrives() {
+        let f = FakeProc(), argvs = Argvs(), dir = tempDir(), box = Installed(), follows = Follows()
+        argvs.json = "[]"
+        box.dch = DchCommand.Binary(path: "/opt/homebrew/bin/dch", version: [1, 84, 0])
+        let bundled = DchCommand.Binary(path: "/Users/example/Applications/Prosper.app/Contents/Resources/dch", version: [1, 90, 0])
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("api.sock").path, contents: nil)
+        let c = launched(f, argvs, dir: dir)
+        c.controlDch = { box.lock.withLock { box.dch } }
+        c.bundledDch = { bundled }
+        c.runFollow = { path, args, env in
+            follows.lock.withLock { follows.calls.append((path, args, env["DCH_SOCKET_DIR"])) }
+            return Data(#"{"name":"api","phase":"master","result":"ok","detail":"1.84.0 -> 1.90.0"}"#.utf8)
+        }
+        let path = dir.path
+        c.makePoller = { Self.versionPoller(path, box) }
+        c.extLive = true
+        c.reload()
+        settle(c) { follows.lock.withLock { !follows.calls.isEmpty } }
+        let first = follows.lock.withLock { follows.calls }
+        XCTAssertEqual(first.count, 1)
+        XCTAssertEqual(first.last?.path, bundled.path, "the control dch (1.84.0) is older: the bundled binary")
+        XCTAssertEqual(first.last?.args, ["--restart", "--all", "--json"])
+        XCTAssertEqual(first.last?.dir, path)
+        box.lock.withLock { box.master = "1.85.0"; box.skew += 60 }   // the next tick lists the master, still older
+        settle(c) { c.store?.sessions.first?.version == "1.85.0" }
+        settle(c)
+        XCTAssertEqual(follows.lock.withLock { follows.calls.count }, 1, "not tried again at this version")
+        XCTAssertEqual(f.args, [], "no island verb")
+    }
+
     /// Visual evidence: the history-only island, collapsed (dim 0, no glyph)
     /// and open on History. Offscreen only.
     @MainActor
