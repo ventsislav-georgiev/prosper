@@ -214,12 +214,19 @@ struct AgentStatsTableView: View {
         return numberColumns.filter { !shown.contains($0) }
     }
 
-    /// #2349 R5: one line under the table for the columns left out: the ledger ones are empty because no row here is
-    /// linked to a ledger project; any other has no number in this window. nil: none left out.
-    static func hiddenNote(_ hidden: [AgentStatsColumn]) -> String? {
-        let ledger = hidden.filter(AgentStatsColumn.ledgerColumns.contains), other = hidden.filter { !AgentStatsColumn.ledgerColumns.contains($0) }
+    /// #2349 R5: one line under the table for the columns left out, each with its own reason. Closed hidden = no row has
+    /// a closed value = nothing here is linked to a ledger project, so the ledger columns hidden with it say so. With
+    /// Closed shown, Pts / entry (stats.py leaves it empty when nothing closed) says "no entry closed", and PRs merged
+    /// and every other column say no row has a value. nil: none left out.
+    static func hiddenNote(_ rows: [AgentStatsRow]) -> String? {
+        let hidden = hiddenColumns(rows)
+        let unlinked = hidden.contains(.closed)
+        let linked = unlinked ? hidden.filter(AgentStatsColumn.ledgerColumns.contains) : []
+        let noEntry = unlinked ? [] : hidden.filter { $0 == .perClosed }
+        let other = hidden.filter { !linked.contains($0) && !noEntry.contains($0) }
         var parts: [String] = []
-        if !ledger.isEmpty { parts.append(ledger.map(\.title).joined(separator: ", ") + " not shown: no session here is linked to a ledger project") }
+        if !linked.isEmpty { parts.append(linked.map(\.title).joined(separator: ", ") + " not shown: no session here is linked to a ledger project") }
+        if !noEntry.isEmpty { parts.append(noEntry.map(\.title).joined(separator: ", ") + " not shown: no entry closed in this window") }
         if !other.isEmpty { parts.append(other.map(\.title).joined(separator: ", ") + " not shown: no row has a value in this window") }
         return parts.isEmpty ? nil : parts.joined(separator: ". ") + "."
     }
@@ -253,7 +260,7 @@ struct AgentStatsTableView: View {
             .padding(.vertical, sz(6)).padding(.horizontal, sz(8))
             Rectangle().fill(Neon.stroke).frame(height: 1)
             ForEach(rows) { r in row(r, parent: parent, cols: cols).id(r.id) }
-            if let note = Self.hiddenNote(Self.hiddenColumns(rows)) { AgentStatsNote(note).padding(.top, sz(8)).padding(.horizontal, sz(8)) }
+            if let note = Self.hiddenNote(rows) { AgentStatsNote(note).padding(.top, sz(8)).padding(.horizontal, sz(8)) }
         }
     }
 
@@ -334,6 +341,9 @@ struct AgentStatsWorkers: View {
     /// #2349 R2: the list's column headers (each has a hint).
     static let listHeaders = ["Tier", "Runs", "Spend", "Reviews"]
 
+    /// #2349 n2: the hint key of a title here: Spend is this tier's worker spend, not the table's main-plus-workers one.
+    static func hintKey(_ title: String) -> String { title == "Spend" ? "Worker spend" : title }
+
     var body: some View {
         if totals.workers.isEmpty {
             AgentStatsNote("No workers in this window")
@@ -347,7 +357,7 @@ struct AgentStatsWorkers: View {
                 GridRow {
                     ForEach(Self.listHeaders, id: \.self) { h in
                         Text(h).font(Neon.font(12, weight: .semibold)).foregroundStyle(Neon.textSecondary)
-                            .gridColumnAlignment(h == "Tier" ? .leading : .trailing).statsHint(h)
+                            .gridColumnAlignment(h == "Tier" ? .leading : .trailing).statsHint(Self.hintKey(h))
                     }
                 }
                 ForEach(AgentStatsTable.workers(totals), id: \.tier) { w in
@@ -365,7 +375,7 @@ struct AgentStatsWorkers: View {
 
     @ViewBuilder func chart(_ title: String, _ bars: [AgentStatsTable.TierBar], empty: String) -> some View {
         VStack(alignment: .leading, spacing: sz(4)) {
-            Text(title).font(Neon.font(12)).foregroundStyle(Neon.textSecondary).statsHint(title)
+            Text(title).font(Neon.font(12)).foregroundStyle(Neon.textSecondary).statsHint(Self.hintKey(title))
             if bars.isEmpty {
                 AgentStatsNote(empty).frame(height: sz(140))
             } else {

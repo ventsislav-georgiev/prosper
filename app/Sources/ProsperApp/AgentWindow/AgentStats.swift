@@ -935,6 +935,7 @@ enum AgentStatsHints {
         "Name": "The group, session or account; click a row or press Return to open it.",
         "Points": "Usage points burned in the whole window; 100 points is one account's weekly limit.",
         "Spend": "Cost in dollars at list price, the main session plus its workers.",
+        "Worker spend": "Cost in dollars at list price of the workers at this tier.",
         "Closed": "Ledger entries closed in the window; only sessions linked to a ledger project have them.",
         "PRs merged": "Pull requests merged in the window, from the linked ledger project.",
         "Pts / entry": "Points burned for each closed ledger entry; lower is cheaper work.",

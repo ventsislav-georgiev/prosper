@@ -41,7 +41,7 @@ final class AgentStatsReadabilityTests: XCTestCase {
             }
         }
         titles.formUnion([AgentStatsTable.summaryTitle, AgentStatsTable.burnTitle, AgentStatsHints.shareBar, "Spend", "Reviews"])
-        titles.formUnion(AgentStatsWorkers.listHeaders)
+        titles.formUnion(AgentStatsWorkers.listHeaders.map(AgentStatsWorkers.hintKey))
         XCTAssertTrue(titles.isSuperset(of: ["Week used", "Week used (all accounts)", "Points per entry", "Entries closed", "QA return",
                                              "Cache rewrites after idle gaps", "Courtesy-only messages", "Workers past 200k peak context"]),
                       "the fixtures reach every tile and waste line")
@@ -55,6 +55,11 @@ final class AgentStatsReadabilityTests: XCTestCase {
                   AgentStatsHints.shareBar, "Burn", "Waste"] {
             XCTAssertNotNil(AgentStatsHints.of(t), t)
         }
+        // n2: the Workers-by-tier Spend header and chart title carry the worker-only hint, not the table's Spend one
+        XCTAssertEqual(AgentStatsWorkers.hintKey("Spend"), "Worker spend")
+        XCTAssertEqual(AgentStatsWorkers.hintKey("Reviews"), "Reviews")
+        XCTAssertEqual(AgentStatsHints.of(AgentStatsWorkers.hintKey("Spend")), "Cost in dollars at list price of the workers at this tier.")
+        XCTAssertNotEqual(AgentStatsHints.of("Spend"), AgentStatsHints.of(AgentStatsWorkers.hintKey("Spend")))
         XCTAssertNil(AgentStatsHints.of("acct-a"), "an account label is not a metric")
     }
 
@@ -67,7 +72,7 @@ final class AgentStatsReadabilityTests: XCTestCase {
             let rows = AgentStatsTable.children(d, l)
             XCTAssertEqual(AgentStatsTableView.columns(rows), [.points, .spend, .capacityShare, .compactions, .rewrites], "\(l)")
             XCTAssertEqual(AgentStatsTableView.hiddenColumns(rows), [.closed, .prs, .perClosed])
-            XCTAssertEqual(AgentStatsTableView.hiddenNote(AgentStatsTableView.hiddenColumns(rows)),
+            XCTAssertEqual(AgentStatsTableView.hiddenNote(rows),
                            "Closed, PRs merged, Pts / entry not shown: no session here is linked to a ledger project.")
         }
         // one row with a number keeps the column, dashes in the others
@@ -75,6 +80,7 @@ final class AgentStatsReadabilityTests: XCTestCase {
         XCTAssertEqual(AgentStatsTableView.columns(alpha), AgentStatsTableView.numberColumns)
         XCTAssertEqual(AgentStatsTableView.hiddenColumns(alpha), [])
         XCTAssertTrue(AgentStatsTableView.hiddenNote([]) == nil)
+        XCTAssertTrue(AgentStatsTableView.hiddenNote(alpha) == nil)
         XCTAssertEqual(AgentStatsTableView.columns(AgentStatsTable.children(d, .overview)), AgentStatsTableView.numberColumns)
         // no rows: every column stays, nothing to explain
         XCTAssertEqual(AgentStatsTableView.columns([]), AgentStatsTableView.numberColumns)
@@ -83,9 +89,21 @@ final class AgentStatsReadabilityTests: XCTestCase {
         let bare = [AgentStatsRow(id: "s:a", name: "api", points: 1, spend: 2, closed: 1), AgentStatsRow(id: "s:b", name: "web", points: 3)]
         XCTAssertEqual(AgentStatsTableView.columns(bare), [.points, .spend, .closed])
         XCTAssertEqual(AgentStatsTableView.hiddenColumns(bare), [.prs, .perClosed, .capacityShare, .compactions, .rewrites])
-        XCTAssertEqual(AgentStatsTableView.hiddenNote(AgentStatsTableView.hiddenColumns(bare)),
-                       "PRs merged, Pts / entry not shown: no session here is linked to a ledger project. "
-                       + "Of capacity, Compactions, Idle rewrites not shown: no row has a value in this window.")
+        // Closed shows (api closed 1) but nobody has Pts / entry: its own reason; PRs merged is only generic
+        XCTAssertEqual(AgentStatsTableView.hiddenNote(bare),
+                       "Pts / entry not shown: no entry closed in this window. "
+                       + "PRs merged, Of capacity, Compactions, Idle rewrites not shown: no row has a value in this window.")
+        // Closed shows with a Pts / entry too, only PRs merged empty: generic, never "no session is linked"
+        let noPrs = [AgentStatsRow(id: "s:a", name: "api", points: 1, spend: 2, closed: 1, perClosed: 4)]
+        XCTAssertEqual(AgentStatsTableView.hiddenNote(noPrs),
+                       "PRs merged, Of capacity, Compactions, Idle rewrites not shown: no row has a value in this window.")
+        // nothing linked: Closed is hidden too, so the three ledger columns say so
+        let unlinked = [AgentStatsRow(id: "s:a", name: "api", points: 1, spend: 2, capacityShare: 0.1, compactions: 1, rewrites: 0.5)]
+        XCTAssertEqual(AgentStatsTableView.hiddenNote(unlinked),
+                       "Closed, PRs merged, Pts / entry not shown: no session here is linked to a ledger project.")
+        // a group linked to a project that closed nothing and merged nothing: Closed shows as 0
+        let zero = [AgentStatsRow(id: "s:a", name: "api", points: 1, spend: 2, closed: 0, prs: 0, capacityShare: 0.1, compactions: 1, rewrites: 0.5)]
+        XCTAssertEqual(AgentStatsTableView.hiddenNote(zero), "Pts / entry not shown: no entry closed in this window.")
         let qa = [AgentStatsRow(id: "g:0", name: "Alpha", points: 1, qaReturn: 30)]
         XCTAssertTrue(AgentStatsTableView.columns(qa).contains(.qaReturn))
         XCTAssertFalse(AgentStatsTableView.hiddenColumns(bare + qa).contains(.qaReturn))

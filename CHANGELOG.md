@@ -79,6 +79,9 @@ tag from the now-released section and put it on the new top draft.
   numbers sit next to their labels, text is larger, every metric explains itself on hover (and to
   VoiceOver), columns with no data are hidden with one line saying why, and sessions show their app
   titles instead of ids.
+- The Stats table's note about hidden columns now gives the right reason for each column (no linked
+  ledger project, no entry closed, or no value), and the Workers-by-tier Spend header and chart say
+  they show the workers' spend only.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
