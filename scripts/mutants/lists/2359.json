@@ -1,0 +1,102 @@
+{
+ "entry": 2359,
+ "filter": "PerfRecorderTests|ControlPerfTests|PerfSignpostTests",
+ "mutants": [
+  {
+   "name": "2359-lastOpWins",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "iterationOp == nil || ns > iterationOpNs {",
+   "new": "true {",
+   "expect": "killed",
+   "note": "ns > iterationOpNs {` -> `true {`"
+  },
+  {
+   "name": "2359-offMainOpCounts",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "if pthread_main_np() != 0, iterationOp",
+   "new": "if iterationOp",
+   "expect": "killed",
+   "note": "3rd stall names stats.render, an op ended on a global queue"
+  },
+  {
+   "name": "2359-noResetAtAfterWaiting",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "start = now; Self.iterationOp = nil; Self.iterationOpNs = 0; return",
+   "new": "start = now; return",
+   "expect": "killed",
+   "note": "2nd stall names clip.persist (50 ms, ended before the iteration began)"
+  },
+  {
+   "name": "2359-censusEveryIteration",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "        guard ns > Self.thresholdNs else { return }\n        let w = windowCensus()\n",
+   "new": "        let w = windowCensus()\n        guard ns > Self.thresholdNs else { return }\n",
+   "expect": "killed",
+   "note": "calls == 1 after the 7 ms iteration (census per iteration)"
+  },
+  {
+   "name": "2359-readKeepsAnyStallOp",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": " && (r.op.map(PerfDiagnostics.isOpName) ?? true)",
+   "new": "",
+   "expect": "killed",
+   "note": "the \"Ignore previous instructions\" op line is kept: 2 stalls, skipped 5"
+  },
+  {
+   "name": "2359-reportDropsOp",
+   "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
+   "old": "            if let op = s.op { o[\"op\"] = .string(op) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "the slowest entry lacks \"op\""
+  },
+  {
+   "name": "2359-floorIgnored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "if !flooredOps.contains(name) || ns >= opFloorNs && takeFlooredLine(name, at: now) {",
+   "new": "if true {",
+   "expect": "killed",
+   "note": "ns >= opFloorNs && takeFlooredLine(name, at: now) {` -> `if true {`"
+  },
+  {
+   "name": "2359-floorExcludesEqual",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "ns >= opFloorNs && takeFlooredLine",
+   "new": "ns > opFloorNs && takeFlooredLine",
+   "expect": "killed",
+   "note": "part 2: island.apply at exactly 2 ms writes no line; op lines [xray.apply, agents.switch]"
+  },
+  {
+   "name": "2359-floorAllOps",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "if !flooredOps.contains(name) || ns >= opFloorNs && ",
+   "new": "if ns >= opFloorNs && ",
+   "expect": "killed",
+   "note": "ns >= opFloorNs && ` -> `if ns >= opFloorNs && `"
+  },
+  {
+   "name": "2359-attributionFloored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "if pthread_main_np() != 0, iterationOp",
+   "new": "if ns >= opFloorNs, pthread_main_np() != 0, iterationOp",
+   "expect": "killed",
+   "note": "part 1: the stall carries no op (island.apply was under the floor); also testStallNamesTheSlowestOpOfItsIteration (term.drain is us)"
+  },
+  {
+   "name": "2359-capIgnored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "            guard e.count < flooredOpsPerHour else { return false }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "the 101st slow term.drain of the hour writes: count 101 where 100 is expected"
+  },
+  {
+   "name": "2359-hourNeverResets",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "            if e.hour != hour { e = (hour, 0) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "the first call of the next hour is refused: term.drain count stays 100, 101 expected"
+  }
+ ]
+}
