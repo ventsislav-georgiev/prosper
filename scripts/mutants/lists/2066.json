@@ -19,8 +19,8 @@
   {
    "name": "bottom-tab-not-stored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "didSet { if tab != oldValue { Preferences.xrayBottomTab = tab } }",
-   "new": "didSet { }",
+   "old": "didSet { if tab != oldValue { Preferences.xrayBottomTab = tab; shownMoved() } }",
+   "new": "didSet { if tab != oldValue { shownMoved() } }",
    "expect": "killed"
   },
   {
