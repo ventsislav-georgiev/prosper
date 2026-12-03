@@ -1,0 +1,182 @@
+{
+  "entry": 2348,
+  "filter": "AgentStatsGlitchTests|AgentStatsTests",
+  "mutants": [
+    {
+      "name": "2348-burn-unsorted",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": ".sorted { ($0.element.key, $0.offset) < ($1.element.key, $1.offset) }",
+      "new": ".sorted { $0.offset < $1.offset }",
+      "expect": "killed",
+      "note": "worker sg2348a burn_unsorted"
+    },
+    {
+      "name": "2348-burn-sort-on-suffix",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "($0.element.key, $0.offset) < ($1.element.key, $1.offset)",
+      "new": "($0.element.bar.x, $0.offset) < ($1.element.bar.x, $1.offset)",
+      "expect": "killed",
+      "note": "worker sg2348a burn_sort_on_suffix"
+    },
+    {
+      "name": "2348-cap-off",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "guard ranked.count > cap else",
+      "new": "guard ranked.count > 1000 else",
+      "expect": "killed",
+      "note": "worker sg2348a cap_off"
+    },
+    {
+      "name": "2348-other-not-summed",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "out[i].points += b.points",
+      "new": "out[i].points = b.points",
+      "expect": "killed",
+      "note": "worker sg2348a other_not_summed"
+    },
+    {
+      "name": "2348-rank-ascending",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "return x != y ? x > y :",
+      "new": "return x != y ? x < y :",
+      "expect": "killed",
+      "note": "worker sg2348a rank_ascending"
+    },
+    {
+      "name": "2348-colours-repeat",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "palette[i % palette.count]",
+      "new": "palette[0]",
+      "expect": "killed",
+      "note": "worker sg2348a colours_repeat"
+    },
+    {
+      "name": "2348-tierkey-keeps-claude",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "if model.hasPrefix(\"claude-\") { model = model.dropFirst(7) }",
+      "new": "",
+      "expect": "killed",
+      "note": "worker sg2348a tierkey_keeps_claude"
+    },
+    {
+      "name": "2348-tierkey-any-effort",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "tierEfforts.contains(effort) ? family + \"/\" + effort : family",
+      "new": "effort.isEmpty ? family : family + \"/\" + effort",
+      "expect": "killed",
+      "note": "worker sg2348a tierkey_any_effort"
+    },
+    {
+      "name": "2348-tierkey-version-digits-only",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "\"0123456789.-\".contains($0)",
+      "new": "\"0123456789\".contains($0)",
+      "expect": "killed",
+      "note": "worker sg2348a tierkey_version_digits_only"
+    },
+    {
+      "name": "2348-workers-raw-key",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "let k = tierKey(w.tier)",
+      "new": "let k = w.tier",
+      "expect": "killed",
+      "note": "worker sg2348a workers_raw_key"
+    },
+    {
+      "name": "2348-merge-drops-pass",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "reviews: .init(pass: add(o.reviews.pass, w.reviews.pass)",
+      "new": "reviews: .init(pass: o.reviews.pass",
+      "expect": "killed",
+      "note": "worker sg2348a merge_drops_pass"
+    },
+    {
+      "name": "2348-merge-overflow-wraps",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "return o ? Int.max : r",
+      "new": "return r",
+      "expect": "killed",
+      "note": "worker sg2348a merge_overflow_wraps"
+    },
+    {
+      "name": "2348-merge-null-usd-as-zero",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "usd: o.usd.flatMap { a in w.usd.map { a + $0 } }",
+      "new": "usd: (o.usd ?? 0) + (w.usd ?? 0)",
+      "expect": "killed",
+      "note": "worker sg2348a merge_null_usd_as_zero"
+    },
+    {
+      "name": "2348-ungrouped-totals-nil",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "case .group(.ungrouped): d.ungroupedTotals",
+      "new": "case .group(.ungrouped): nil",
+      "expect": "killed",
+      "note": "worker sg2348a ungrouped_totals_nil"
+    },
+    {
+      "name": "2348-ungrouped-row-note-only",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "var u = d.ungroupedTotals.map {",
+      "new": "var u = (nil as AgentStatsDoc.Totals?).map {",
+      "expect": "killed",
+      "note": "worker sg2348a ungrouped_row_note_only"
+    },
+    {
+      "name": "2348-ungrouped-share-beside-weekly",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "if weekBased { u.capacityShare = nil }",
+      "new": "if weekBased && false { u.capacityShare = nil }",
+      "expect": "killed",
+      "note": "worker sg2348a ungrouped_share_beside_weekly"
+    },
+    {
+      "name": "2348-display-ignores-titles",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "if let t = titles[n] { return t }",
+      "new": "",
+      "expect": "killed",
+      "note": "worker sg2348a display_ignores_titles"
+    },
+    {
+      "name": "2348-display-full-uuid",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "UUID(uuidString: n) == nil ? n :",
+      "new": "true ? n :",
+      "expect": "killed",
+      "note": "worker sg2348a display_full_uuid"
+    },
+    {
+      "name": "2348-titles-map-to-id",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "if !t.isEmpty, t != id { out[id] = t }",
+      "new": "if !t.isEmpty, t != id { out[id] = id }",
+      "expect": "killed",
+      "note": "worker sg2348a titles_map_to_id"
+    },
+    {
+      "name": "2348-children-raw-name",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "row(\"s:\" + n, name(n), $0.totals",
+      "new": "row(\"s:\" + n, n, $0.totals",
+      "expect": "killed",
+      "note": "worker sg2348a children_raw_name"
+    },
+    {
+      "name": "2348-crumb-raw-name",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "out.append((name(n), self))",
+      "new": "out.append((n, self))",
+      "expect": "killed",
+      "note": "worker sg2348a crumb_raw_name"
+    },
+    {
+      "name": "2348-g10-points-wording",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "\"whole window \\u{00B7} \" + percent(p / cap)",
+      "new": "percent(p / cap)",
+      "expect": "killed",
+      "note": "worker sg2348a g10_points_wording"
+    }
+  ]
+}
