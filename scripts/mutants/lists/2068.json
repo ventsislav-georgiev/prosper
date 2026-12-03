@@ -7,7 +7,8 @@
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
    "old": "        model.firstShown = { [weak win] in win?.xrayShown() }   // #2068: the session the window opens on\n",
    "new": "\n",
-   "expect": "killed"
+   "expect": "survives",
+   "note": "#2356: equivalent since #2092 (6bce520b): setVisible's follow() tells xrayShownChanged the first session (lastXrayShown was taken at wiring with no target), and followXray calls xrayShown() for the same pane, the call firstShown makes; SURVIVED 2026-12-03 with testXrayDockTheSessionTheWindowOpensOnTakesItsDrawerState green. firstShown is now redundant product code"
   },
   {
    "name": "dock-compact-no-room",

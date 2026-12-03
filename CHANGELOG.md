@@ -84,6 +84,8 @@ tag from the now-released section and put it on the new top draft.
   they show the workers' spend only.
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now
   stay two series with two colours in the burn chart and its key, instead of merging into one.
+- Internal test upkeep: the nightly mutation checks run their intended tests again (stale filters
+  and anchors fixed, a hanging Codex sign-in test now fails fast); no change to the app.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

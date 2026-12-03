@@ -196,6 +196,15 @@ final class CodexLoginTests: XCTestCase {
                 }
             }
         }
+        /// #2356: ends a child whose stop never came (no stop counted), so a test that awaits the sign-in after a quit
+        /// fails on its stop assertion instead of hanging the run (nightly 2026-12-03: terminate_skips_stop was a HANG).
+        func release() {
+            let c = lock.withLock { () -> CheckedContinuation<Int32?, Never>? in
+                defer { cont = nil }
+                return cont
+            }
+            c?.resume(returning: 143)
+        }
     }
 
     func testCancelStopsTheChildAndCleansUp() async throws {
@@ -454,6 +463,7 @@ final class CodexLoginTests: XCTestCase {
         CodexLogin.Live.terminate()
         XCTAssertEqual(child.stops, 1, "the live child got its stop (SIGTERM to its own pid)")
         XCTAssertEqual(scratchLeft(r), [], "the scratch is removed on the quit path itself")
+        if child.stops == 0 { child.release() }   // #2356: a missed stop fails above, never hangs here
         _ = await task.value
         XCTAssertFalse(CodexLogin.Live.isActive)
     }
@@ -471,6 +481,7 @@ final class CodexLoginTests: XCTestCase {
         XCTAssertTrue(CodexLogin.Live.isActive, "the first slot stays")
         CodexLogin.Live.terminate()
         XCTAssertEqual(child.stops, 1, "quit still stops the first child")
+        if child.stops == 0 { child.release() }   // #2356: a missed stop fails above, never hangs here
         _ = await task.value
     }
 

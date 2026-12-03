@@ -1,6 +1,6 @@
 {
  "entry": "1091",
- "filter": "AgentWindowD1Tests/testChrome860",
+ "filter": "AgentWindowD1Tests/testChrome860SnapshotReturnsOnlyARepeatedFrame",
  "mutants": [
   {
    "name": "1091-no-stability-compare",

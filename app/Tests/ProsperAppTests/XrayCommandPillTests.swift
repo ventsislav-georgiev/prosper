@@ -120,6 +120,11 @@ final class XrayCommandPillTests: XCTestCase {
         m.commandHover(Self.at(row: 5))
         XCTAssertTrue(m.pill.isHidden, "prose")
         XCTAssertTrue(m.hoveredCommand == nil)
+        // #2356: the move above stays in the pill's #1954 corridor, which returns before the row check; with the pill
+        // hidden there is no corridor, so this move in the same prose row is the one the per-row read rule decides.
+        let reads = m.commandReads
+        m.commandHover(CGPoint(x: 100, y: 5 * 17 + 9))
+        XCTAssertEqual(m.commandReads, reads, "a move in the same row reads nothing, no pill shown")
         m.commandHover(Self.at(row: 2))
         XCTAssertFalse(m.pill.isHidden)
         m.commandHover(Self.at(row: 5))

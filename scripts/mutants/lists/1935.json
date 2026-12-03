@@ -1,6 +1,6 @@
 {
  "entry": 1935,
- "filter": "AgentWindowD1Tests/testAgentWindowCardResume",
+ "filter": "AgentWindowD1Tests/testAgentWindowCardResume|AgentIslandControlsTests/testResumeFailuresFrom1282ReadInWordsOnTheRow",
  "mutants": [
   {
    "name": "busy-armed",

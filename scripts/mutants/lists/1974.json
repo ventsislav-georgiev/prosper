@@ -47,9 +47,10 @@
   {
    "name": "q-unreached-clears",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "if p.kind != .memory, unreached(p.status) {   // Memory's caller decides (readMemory)",
-   "new": "if p.kind != .memory, p.kind != .questions, unreached(p.status) {   // Memory's caller decides (readMemory)",
-   "expect": "killed"
+   "old": "        put(\\.unreachable, unreached(p.status))\n        switch p.outcome {",
+   "new": "        put(\\.unreachable, false)\n        switch p.outcome {",
+   "expect": "killed",
+   "note": "#2356: re-anchored; since #2210 take() returns into takeQuestions before its unreached branch, so the old row (questions skip that branch) was equivalent and SURVIVED 2026-12-03. Now: a Questions read on an unreachable host stops saying so; XrayQuestionsTabTests.testNoTabWithoutRows red (exit 4: p.unreachable)"
   },
   {
    "name": "q-open-no-read",

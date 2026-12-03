@@ -1,6 +1,6 @@
 {
  "entry": "2012",
- "filter": "AgentPoolMigrationTests",
+ "filter": "AgentPoolMigrationTests|ControlAgentPoolHoldTests/testBothAreChangesWithTheirArgs",
  "mutants": [
   {
    "name": "dir_move_skipped",

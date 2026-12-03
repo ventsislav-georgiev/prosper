@@ -5817,11 +5817,14 @@ final class AgentIslandControlsTests: XCTestCase {
         c.setExpanded(true)
         settle(c) { c.store?.history.count == 1 }
         let store = try XCTUnwrap(c.store)
-        func resume(_ line: String) -> String? {
+        // #1935 (#2356): `failed` runs once per ended job whose row does not read "Resumed…" (main only: a box, no lock)
+        final class Calls: @unchecked Sendable { var n = 0 }
+        let failedCalls = Calls()
+        func resume(_ line: String, status: Int32 = 1) -> String? {
             let before = reads.count
             f.output = line + "\n"
-            f.status = 1
-            c.resume(rows[0])
+            f.status = status
+            c.resume(rows[0], failed: { failedCalls.n += 1 })
             XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
             f.release.signal()
             settle(c) { reads.count == before + 1 }
@@ -5834,6 +5837,10 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(resume(#"{"name":"work","as":"work","result":"failed","reason":"not_utf8","detail":"","session_id":"S"}"#),
                        "Not resumed: its record has bytes that are not UTF-8; CLAUDE_CONFIG_DIR='/Users/me/claude work' claude --resume S")
         XCTAssertEqual(f.args.last, ["--revive", "work.json", "--json"])
+        XCTAssertEqual(failedCalls.n, 3, "#1935: each failed resume calls `failed` once")
+        let ok = resume(#"{"name":"work","as":"work","result":"ok","reason":"","detail":"revived as work in /src","session_id":"S"}"#, status: 0)
+        XCTAssertTrue(ok?.hasPrefix("Resumed") == true, "the ok line reads Resumed: \(ok ?? "nil")")
+        XCTAssertEqual(failedCalls.n, 3, "#1935: a resume that worked never calls `failed`")
     }
 
     /// QA #533 L-1: --all's skip line names its record, "(record <file>)": it lands on

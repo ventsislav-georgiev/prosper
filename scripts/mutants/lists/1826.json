@@ -20,14 +20,14 @@
    "name": "side-locked-refused",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "        countDryRun()\n        return layout.show(target(id), placement: placement,",
-   "new": "        countDryRun()\n        if placement == .side, layoutLocked, parked == nil { return .failure(.layoutLocked) }\n        return layout.show(target(id), placement: placement,",
+   "new": "        countDryRun()\n        if placement == .side, layoutMade, parked == nil { return .failure(.cap) }\n        return layout.show(target(id), placement: placement,",
    "expect": "killed"
   },
   {
    "name": "divider-locked-hidden",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "guard AgentPaneLayout.splitsEnabled, size.width.isFinite",
-   "new": "guard AgentPaneLayout.splitsEnabled, !layoutLocked, size.width.isFinite",
+   "new": "guard AgentPaneLayout.splitsEnabled, !layoutMade, size.width.isFinite",
    "expect": "killed"
   },
   {

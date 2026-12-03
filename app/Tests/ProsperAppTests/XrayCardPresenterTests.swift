@@ -146,6 +146,14 @@ final class XrayCardPresenterTests: XCTestCase {
                                        isARepeat: false, keyCode: 53))
     }
 
+    /// #2356: the text view that ate Esc (SwiftUI's selectable text), as a plain NSTextView: its keyDown swallows every
+    /// key. A stock NSTextView passed an unhandled Esc up the chain to the panel's cancelOperation on the CI runner, so
+    /// with it the rows below stayed green with no sendEvent hook (nightly 2026-12-03: no-sendevent-hook SURVIVED).
+    final class EatsKeys: NSTextView {
+        var eaten = 0
+        override func keyDown(with event: NSEvent) { eaten += 1 }
+    }
+
     /// `view` (in the never-shown panel) becomes its first responder, as a click in the card's text makes it.
     func focus(_ panel: XrayCardPanel, _ view: NSView) {
         panel.contentView?.addSubview(view)
@@ -159,8 +167,10 @@ final class XrayCardPresenterTests: XCTestCase {
         var ran = 0
         show(p) { ran += 1 }
         let panel = try XCTUnwrap(p.panel)
-        focus(panel, NSTextView())
+        let text = EatsKeys()
+        focus(panel, text)
         panel.sendEvent(try escapeEvent())
+        XCTAssertEqual(text.eaten, 0, "the Esc never reached the text view")
         XCTAssertEqual(ran, 1)
         XCTAssertFalse(p.isShown)
         XCTAssertEqual(shows(), [.showKey, .hide])
@@ -173,8 +183,10 @@ final class XrayCardPresenterTests: XCTestCase {
         show(p) { log.append("a") }
         let first = try XCTUnwrap(p.panel)
         push(p) { log.append("b") }
-        focus(try XCTUnwrap(p.panel), NSTextView())
+        let text = EatsKeys()
+        focus(try XCTUnwrap(p.panel), text)
         p.panel?.sendEvent(try escapeEvent())
+        XCTAssertEqual(text.eaten, 0, "the Esc never reached the text view")
         XCTAssertEqual(log, ["b"])
         XCTAssertTrue(p.panel === first)
         p.close()

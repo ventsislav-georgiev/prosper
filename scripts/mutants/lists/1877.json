@@ -1,6 +1,6 @@
 {
  "entry": "1877",
- "filter": "ControlSessionsHistoryTests|ControlSessionsTalkTests|AgentIslandSayFirstTests|AgentWindowUnsentFirstTests",
+ "filter": "ControlSessionsHistoryTests|ControlSessionsTalkTests|AgentIslandSayFirstTests|AgentWindowUnsentFirstTests|AgentWindowD1Tests/testUnsentFirstShowsOverTheTerminalAndTypesNothing",
  "mutants": [
   {
    "name": "say_no_record",

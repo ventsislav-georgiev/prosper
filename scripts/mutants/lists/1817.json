@@ -6,14 +6,14 @@
    "name": "close-locked-refused",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "        let shown = layout.focused\n        if case let .success(l) = layout.close(pane) {",
-   "new": "        if layoutLocked, parked == nil { paneRefusal = .layoutLocked; return }\n        let shown = layout.focused\n        if case let .success(l) = layout.close(pane) {",
+   "new": "        if layoutMade, parked == nil { paneRefusal = .noRoom; return }\n        let shown = layout.focused\n        if case let .success(l) = layout.close(pane) {",
    "expect": "killed"
   },
   {
    "name": "perform-close-locked-refused",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "            if parked != nil { return true }",
-   "new": "            if layoutLocked { if parked == nil { paneRefusal = .layoutLocked }; return true }",
+   "new": "            if layoutMade { if parked == nil { paneRefusal = .noRoom }; return true }",
    "expect": "killed"
   },
   {

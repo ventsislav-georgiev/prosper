@@ -41,14 +41,14 @@
    "name": "closepane-locked-in-view",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "        let shown = layout.focused\n        if case let .success(l) = layout.close(pane) {",
-   "new": "        if parked != nil { paneRefusal = .layoutLocked; return }\n        let shown = layout.focused\n        if case let .success(l) = layout.close(pane) {",
+   "new": "        if parked != nil { paneRefusal = .noRoom; return }\n        let shown = layout.focused\n        if case let .success(l) = layout.close(pane) {",
    "expect": "killed"
   },
   {
    "name": "perform-close-notice-in-view",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "if parked != nil { return true }",
-   "new": "if parked != nil { paneRefusal = .layoutLocked; return true }",
+   "new": "if parked != nil { paneRefusal = .noRoom; return true }",
    "expect": "killed"
   },
   {
