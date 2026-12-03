@@ -175,19 +175,161 @@ final class XrayQuestionsRefreshTests: XCTestCase {
         }
     }
 
-    /// A hidden bottom pane leaves no re-read pending; shown again, no re-read comes. One read in flight at a time.
-    func testHideLeavesNoPendingAndOneInFlight() async {
+    /// A hidden bottom pane leaves no re-read pending; #2382: shown again with a refreshing answer still shown, a read
+    /// comes at the first visible tick (not the 30 s poll); with any other answer shown, none until the poll.
+    func testHideThenShowRereadsAtOnceOnlyForARefreshingAnswer() async {
         let r = R.Runner((0, Self.refreshing))
         await opened(r) { p, clock in
             var shown = false
             p.below = { shown ? .questions : nil }
-            var a = await tick(p, clock, r, 0.6)
+            var a = await tick(p, clock, r, 0.2)
             XCTAssertFalse(a, "hidden: no re-read")
+            XCTAssertTrue(p.questionsRefreshAt == nil, "a hidden tick drops the pending re-read")
+            a = await tick(p, clock, r, 1)
+            XCTAssertFalse(a, "still hidden: the due time passed, no read")
             shown = true
-            a = await tick(p, clock, r, 0.7)
-            XCTAssertFalse(a, "shown again: the pending re-read was dropped")
-            XCTAssertEqual(r.count("questions"), 1)
+            a = await tick(p, clock, r, 2)
+            XCTAssertTrue(a, "(a) shown again: a read at the show tick")
+            XCTAssertEqual(r.count("questions"), 2)
+            a = await tick(p, clock, r, 2.9)
+            XCTAssertFalse(a, "the chain goes on from there: 1 s after")
+            a = await tick(p, clock, r, 3)
+            XCTAssertTrue(a, "the second re-read, 1 s after the show's read")
         }
+        let r2 = R.Runner((0, Q.out))
+        await opened(r2) { p, clock in
+            var shown = false
+            p.below = { shown ? .questions : nil }
+            var a = await tick(p, clock, r2, 0.2)
+            XCTAssertFalse(a)
+            shown = true
+            a = await tick(p, clock, r2, 2)
+            XCTAssertFalse(a, "(b) not a refreshing answer: no read at the show")
+            a = await tick(p, clock, r2, 29)
+            XCTAssertFalse(a)
+            a = await tick(p, clock, r2, 30)
+            XCTAssertTrue(a, "the poll")
+        }
+        let r3 = R.Runner((0, Self.refreshing))
+        await opened(r3) { p, clock in
+            for s in [0.5, 1.5, 4.5] {
+                let a = await tick(p, clock, r3, s)
+                XCTAssertTrue(a, "re-read at \(s)")
+            }
+            XCTAssertEqual(r3.count("questions"), 4)
+            var shown = true
+            p.below = { shown ? .questions : nil }
+            shown = false
+            var a = await tick(p, clock, r3, 5)
+            XCTAssertFalse(a)
+            shown = true
+            a = await tick(p, clock, r3, 6)
+            XCTAssertFalse(a, "(c) the chain is over: no extra read at the show")
+            XCTAssertEqual(r3.count("questions"), 4)
+        }
+        let r4 = R.Runner((0, Self.refreshing))
+        await opened(r4) { p, clock in
+            var shown = true
+            p.below = { shown ? .questions : nil }
+            r4.questions = (1, Data())
+            var a = await tick(p, clock, r4, 0.5)
+            XCTAssertTrue(a, "the re-read fails: the refreshing answer stays shown")
+            shown = false
+            a = await tick(p, clock, r4, 0.6)
+            XCTAssertFalse(a)
+            shown = true
+            r4.questions = (0, Q.out)
+            a = await tick(p, clock, r4, 0.7)
+            XCTAssertTrue(a, "a failure keeps the fact: read at the show")
+        }
+        let r5 = R.Runner((0, Self.refreshing))
+        await opened(r5) { p, clock in
+            var shown = false
+            p.below = { shown ? .questions : nil }
+            var a = await tick(p, clock, r5, 0.2)
+            XCTAssertFalse(a, "hidden: the re-read is re-armed for the show")
+            p.takeQuestions((0, Q.out))   // a read in flight at the hide lands while hidden: not refreshing
+            shown = true
+            a = await tick(p, clock, r5, 2)
+            XCTAssertFalse(a, "(d) the answer now shown is not refreshing: no read at the show")
+            XCTAssertEqual(r5.count("questions"), 1)
+        }
+    }
+
+    /// #2382: the hide that is a selection change (the panel is not the current one: cancel) re-arms the same way,
+    /// including a re-read that was pending when the third answer landed (chain count 3, due at 4.5 s).
+    func testSelectionHideRearmsAPendingRead() async {
+        let r = R.Runner((0, Self.refreshing))
+        await opened(r) { p, clock in
+            for s in [0.5, 1.5] {
+                let a = await tick(p, clock, r, s)
+                XCTAssertTrue(a)
+            }
+            XCTAssertTrue(p.questionsRefreshAt != nil, "the third re-read is pending, the chain count at its cap")
+            p.isCurrent = { false }
+            var a = await tick(p, clock, r, 2)
+            XCTAssertFalse(a, "not the current panel: no read")
+            XCTAssertTrue(p.questionsRefreshAt == nil)
+            p.isCurrent = { true }
+            a = await tick(p, clock, r, 2.5)
+            XCTAssertTrue(a, "back: the pending re-read comes at once, not at 4.5 s")
+        }
+    }
+
+    /// #2382: the fact follows the shown answer: a fresh answer after a refreshing one clears it.
+    func testFreshAnswerClearsTheRefreshingFactBeforeAHide() async {
+        let r = R.Runner((0, Self.refreshing))
+        await opened(r) { p, clock in
+            var shown = true
+            p.below = { shown ? .questions : nil }
+            r.questions = (0, Q.out)
+            var a = await tick(p, clock, r, 0.5)
+            XCTAssertTrue(a, "the re-read: a fresh answer")
+            shown = false
+            a = await tick(p, clock, r, 0.6)
+            XCTAssertFalse(a)
+            shown = true
+            a = await tick(p, clock, r, 1)
+            XCTAssertFalse(a, "the shown answer is not refreshing: no read at the show")
+            XCTAssertEqual(r.count("questions"), 2)
+        }
+    }
+
+    /// n2 (QA v1191): identical refreshing answers never stretch the poll (settle, not note): the third identical one,
+    /// then the poll 30 s after it, not 60.
+    func testIdenticalRefreshingAnswersDoNotStretchThePoll() async {
+        let r = R.Runner((0, Self.refreshing))
+        await opened(r) { p, clock in
+            for s in [0.5, 1.5, 4.5] {
+                let a = await tick(p, clock, r, s)
+                XCTAssertTrue(a, "re-read at \(s)")
+            }
+            XCTAssertEqual(r.count("questions"), 4, "four identical refreshing answers")
+            var a = await tick(p, clock, r, 34.4)
+            XCTAssertFalse(a)
+            a = await tick(p, clock, r, 34.5)
+            XCTAssertTrue(a, "the poll 30 s after the last read, not 60")
+        }
+    }
+
+    /// n2: a failed or refused Questions answer that lands while a re-read is pending (a take, not a read: a read clears
+    /// the due time itself) leaves no re-read when the old due time passes.
+    func testFailedOrRefusedAnswerClearsThePendingRereadDue() async {
+        for status: Int32 in [1, 2] {
+            let r = R.Runner((0, Self.refreshing))
+            await opened(r) { p, clock in
+                XCTAssertTrue(p.questionsRefreshAt != nil, "the open's refreshing answer: a re-read pending")
+                p.takeQuestions((status, Data()))
+                XCTAssertTrue(p.questionsRefreshAt == nil, "exit \(status) clears it")
+                let a = await tick(p, clock, r, 0.5)
+                XCTAssertFalse(a, "exit \(status): no re-read when the old due time passes")
+                XCTAssertEqual(r.count("questions"), 1)
+            }
+        }
+    }
+
+    /// One read in flight at a time; a cancel leaves no re-read pending.
+    func testOneInFlightAndCancelLeavesNoPending() async {
         let r2 = R.Runner((0, Self.refreshing))
         await opened(r2) { p, clock in
             clock.t = XrayChaptersTests.base + 0.5

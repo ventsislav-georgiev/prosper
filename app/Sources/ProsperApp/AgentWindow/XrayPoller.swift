@@ -86,7 +86,12 @@ extension XrayPanelModel {
         if let u = answerLineUntil, now() >= u { (answerLine, answerLineUntil) = (nil, nil) }   // #2024: the 6 s line, on this ticker
         let below = self.below()   // #2145: the bottom pane's Questions or Schedules
         // #2380: a hidden panel or tab leaves no re-read pending
+        if !(s.visible && below == .questions && XrayPanels.questionsTab()) { armRearm() }   // #2382: before the clear
         if !(s.visible && below == .questions && XrayPanels.questionsTab()) { questionsRefreshAt = nil }
+        else if questionsRearm {   // #2382: shown again: a refreshing answer still shown, its chain not over: read at once
+            questionsRearm = false
+            if questionsShownRefreshing { questionsRefreshAt = now() }
+        }
         if s.visible, tab == .tasks || below == .questions || tab == .memory || stopped(tab) || below == .schedules && stopped(.schedules) { agesTick() }   // #1972 (QA f2): ages move on a quiet ledger; #2259: staleLine
         if s.visible { prsTick() }   // #2229: the PRs tab's "Status from <age> ago" moves with the minute (one comparison)
         if s.visible, below == .schedules { schedulesTick() }   // #2014: the countdowns, on this ticker (no timer of their own)
@@ -139,6 +144,7 @@ extension XrayPanelModel {
     func readQuestions(_ dch: String, _ run: @escaping XrayPanels.Run, again: Bool = false) {
         lastQuestions = now()
         questionsRefreshAt = nil
+        questionsRearm = false
         if !again { questionsRefreshes = 0 }
         let env = target.env, a = target.args("questions")
         reading = Task { [weak self] in
@@ -167,6 +173,7 @@ extension XrayPanelModel {
                 put(\.questions, p.tasks)
                 let since: Date? = p.stale || p.refreshing ? p.age.map { now().addingTimeInterval(-TimeInterval($0)) } ?? Date.distantPast : nil
                 put(\.questionsStaleSince, since)
+                questionsShownRefreshing = p.refreshing   // #2382
                 questionsGoodAt = since ?? now()   // #2215: the shown answer's time, for a failure past the retries
                 // #2380: a whole refreshing answer is read again; one that is not (or a partial one) ends the chain
                 if p.final, p.refreshing, questionsRefreshes < Self.questionsRefreshDelays.count {
@@ -321,11 +328,18 @@ extension XrayPanelModel {
     /// #2268: a Tasks answer (or a refusal) ends the failures: the backoff, the warn, the cut-short rows.
     func tasksAnswered() { (tasksFails, tasksWhy, tasksPartial, followFailedTasks) = (0, nil, nil, nil) }
 
+    /// #2382: a hide dropped the re-read (questionsRefreshAt = nil, by the caller after this): if the shown answer is still refreshing and a re-read was pending or the chain not over, the next
+    /// show of Questions re-arms it (questionsRearm); a failure's or a refusal's own retry otherwise.
+    private func armRearm() {
+        if questionsShownRefreshing, questionsRefreshAt != nil || questionsRefreshes < Self.questionsRefreshDelays.count { questionsRearm = true }
+    }
+
     /// The read in flight, if any, is cancelled (the product runner SIGTERMs its dch).
     func cancel() {
         reading?.cancel()
         reading = nil
         pendingMemory = false
+        armRearm()   // #2382: before the clear
         questionsRefreshAt = nil   // #2380: a hide leaves no re-read pending
         keepShown(.search)   // #2259: a search cancelled in flight leaves its hits without "Updating…"
     }
