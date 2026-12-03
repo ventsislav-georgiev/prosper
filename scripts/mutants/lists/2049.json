@@ -5,8 +5,8 @@
   {
    "name": "richtext_link_unrouted",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
-   "old": "r.style.contains(.link) ? XrayInk.accentInk : XrayInk.textPrimary",
-   "new": "r.style.contains(.link) ? Neon.blue : XrayInk.textPrimary",
+   "old": "r.style.contains(.link) || r.style.contains(.ref) ? XrayInk.accentInk : XrayInk.textPrimary",
+   "new": "r.style.contains(.link) || r.style.contains(.ref) ? Neon.blue : XrayInk.textPrimary",
    "expect": "killed"
   },
   {
