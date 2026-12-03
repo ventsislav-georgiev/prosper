@@ -246,7 +246,9 @@ A native watcher stays dormant until at least one **enabled** extension subscrib
 otherwise only runs when clipboard history is on. Subscribing starts it (history stays
 off, and nothing is written to the history store). Concealed/transient clips —
 passwords, OTPs — never reach a handler. A `host.clipboard.write()` from a handler does
-**not** re-fire the event, so writing back the cleaned-up value cannot loop.
+**not** re-fire the event, so writing back the cleaned-up value cannot loop. The event fires
+when the copy is seen, and the copy joins the host's clipboard history moments later (about
+0.1 s for a large image), so a handler that reads history at once may not see it yet.
 
 **Durable named-handler timers** survive relaunch and re-invoke a global by name (no live closure):
 

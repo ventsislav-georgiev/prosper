@@ -205,4 +205,64 @@ final class ClipboardOffMainCaptureTests: XCTestCase {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         XCTAssertEqual(names, [], "no blob, no index")
     }
+
+    // MARK: - Removals skip the debounce (#2363 f1)
+
+    // Each row: a store with a 60 s delay and a quit center that is never posted, its index flushed
+    // first (so disk holds the rows), then one removal and a fresh store read from the same dir with
+    // no flush and no quit: what a crash right after the removal would load at the next launch.
+
+    /// A delete is on disk when it returns.
+    func testDeleteWritesTheIndexBeforeTheDebounce() {
+        let key = SymmetricKey(size: .bits256)
+        let dir = tempDir(), s = store(dir, key: key, delay: 60)
+        s.addText("example keep")
+        s.addText("example gone")
+        s.flush()
+        XCTAssertEqual(store(dir, key: key, delay: 0).items.count, 2, "disk holds both rows first")
+        guard let gone = s.items.first(where: { $0.preview == "example gone" }) else { return XCTFail("no row") }
+        let writes = s.indexWrites
+        s.delete(gone)
+        XCTAssertEqual(s.indexWrites, writes + 1, "written on the delete call, not 60 s later")
+        let reread = store(dir, key: key, delay: 0)
+        XCTAssertEqual(reread.items.map(\.preview), ["example keep"], "the deleted row does not come back")
+    }
+
+    /// Clear All is on disk when it returns: only the pinned row is left.
+    func testClearAllWritesTheIndexBeforeTheDebounce() {
+        let key = SymmetricKey(size: .bits256)
+        let dir = tempDir(), s = store(dir, key: key, delay: 60)
+        s.addText("example pinned")
+        if let first = s.items.first { s.togglePin(first) }
+        s.addText("example one")
+        s.addText("example two")
+        s.flush()
+        XCTAssertEqual(store(dir, key: key, delay: 0).items.count, 3, "disk holds all three rows first")
+        s.clearAll()
+        let reread = store(dir, key: key, delay: 0)
+        XCTAssertEqual(reread.items.map(\.preview), ["example pinned"], "only the pinned row comes back")
+        XCTAssertTrue(reread.items.allSatisfy(\.pinned))
+    }
+
+    /// A lowered retention cap is on disk when applyMaxItemsChange returns; an unchanged cap (a sync
+    /// reload calls it too) drops nothing and writes nothing at once.
+    func testLoweredCapWritesTheIndexBeforeTheDebounce() {
+        let k = "clipboardHistoryMaxItems", d = Preferences.defaults, saved = d.object(forKey: k)
+        addTeardownBlock { if let saved { d.set(saved, forKey: k) } else { d.removeObject(forKey: k) } }
+        d.removeObject(forKey: k)   // the default cap, 500
+        let key = SymmetricKey(size: .bits256)
+        let dir = tempDir(), s = store(dir, key: key, delay: 60)
+        for i in 0..<12 { s.addText("example \(i)") }
+        s.flush()
+        XCTAssertEqual(store(dir, key: key, delay: 0).items.count, 12, "disk holds all twelve rows first")
+        let writes = s.indexWrites
+        s.applyMaxItemsChange()
+        XCTAssertEqual(s.indexWrites, writes, "nothing dropped: no write at once")
+        Preferences.clipboardHistoryMaxItems = 10
+        s.applyMaxItemsChange()
+        XCTAssertEqual(s.items.count, 10)
+        let reread = store(dir, key: key, delay: 0)
+        XCTAssertEqual(reread.items.map(\.id), s.items.map(\.id), "the two oldest rows do not come back")
+        XCTAssertFalse(reread.items.contains { $0.preview == "example 0" || $0.preview == "example 1" })
+    }
 }

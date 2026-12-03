@@ -251,7 +251,7 @@ final class ClipboardStore: ObservableObject {
     func delete(_ item: ClipboardItem) {
         if let blob = item.blobFile { removeBlobFile(blob) }
         items.removeAll { $0.id == item.id }
-        persist()
+        persist(now: true)   // #2363 f1: a removal is on disk before this returns
     }
 
     /// Toggles the pinned flag and re-sorts (pinned first, newest within group).
@@ -278,7 +278,7 @@ final class ClipboardStore: ObservableObject {
         }
         items.removeAll { !$0.pinned }
         if unreadIndex { clearedWhileUnread = true; markCleared() }
-        persist()
+        persist(now: true)   // #2363 f1: a removal is on disk before this returns
     }
 
     // MARK: - From the phone (#617)
@@ -427,9 +427,11 @@ final class ClipboardStore: ObservableObject {
         }
     }
 
-    private func evictIfNeeded() {
+    /// True when it dropped rows.
+    @discardableResult
+    private func evictIfNeeded() -> Bool {
         let unpinned = items.filter { !$0.pinned }
-        guard unpinned.count > maxItems else { return }
+        guard unpinned.count > maxItems else { return false }
         // Items are already sorted (pinned first, newest first), so the oldest
         // unpinned sit at the tail — drop everything beyond the cap.
         let victims = unpinned.suffix(unpinned.count - maxItems)
@@ -438,9 +440,13 @@ final class ClipboardStore: ObservableObject {
             removeBlobFile(item.blobFile!)
         }
         items.removeAll { victimIDs.contains($0.id) }
+        return true
     }
 
-    private func persist() {
+    /// #2363 f1: `now` is a user's removal (delete, Clear All, a lowered cap): on a debounced store the
+    /// index is written before this returns, behind any write already queued, so a crash cannot bring
+    /// the removed rows back. With no key nothing is written or scheduled either way (#1285).
+    private func persist(now: Bool = false) {
         // #1285: no key, no write: the index on disk and its blobs stay as they are.
         guard let key = self.key() else { return refuse() }
         // #2359 op, kept around this same function: since #2363 it times only the main thread's share.
@@ -468,6 +474,14 @@ final class ClipboardStore: ObservableObject {
         }
         notice = nil
         guard persistDelay > 0 else { return writeIndex(items, key) }
+        if now {
+            // A pending burst write is folded into this one. writeQueue's jobs never wait on main, so
+            // waiting on it from main cannot deadlock (flush does the same).
+            pendingIndexWrite?.cancel()
+            pendingIndexWrite = nil
+            let snapshot = items
+            return writeQueue.sync { writeIndex(snapshot, key) }
+        }
         // #2363: one index write per burst: a write already scheduled will carry this change too.
         guard pendingIndexWrite == nil else { return }
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.writePendingIndex() } }
@@ -659,8 +673,8 @@ final class ClipboardStore: ObservableObject {
     /// Re-applies the (possibly lowered) retention cap after the user changes it
     /// in Settings, evicting now-excess entries immediately.
     func applyMaxItemsChange() {
-        evictIfNeeded()
-        persist()
+        // #2363 f1: rows the lowered cap dropped are a removal; no drop (a sync reload calls this too) waits as before.
+        persist(now: evictIfNeeded())
     }
 
     nonisolated private static func textPreview(_ s: String, limit: Int = 140) -> String {
