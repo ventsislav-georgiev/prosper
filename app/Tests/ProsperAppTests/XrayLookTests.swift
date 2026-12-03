@@ -365,7 +365,8 @@ final class XrayLookTests: XCTestCase {
         let want: [(String, String, Int)] = [("XrayPanel.swift", ".foregroundStyle(XrayInk.accentInk)", 2),
                                              // #2066: the bottom pane's tab capsule was the 4th; #2191: both strips left
                                              ("XrayPanel.swift", "XrayInk.accentRing.opacity", 2),   // #2191: the two tab strips use XrayTabLabelStyle
-                                             ("XrayAnswer.swift", "XrayInk.accentRing.opacity", 2),
+                                             // the chip's fill and stroke; #2350: the option row's letter badge, fill and stroke
+                                             ("XrayAnswer.swift", "XrayInk.accentRing.opacity", 5),
                                              // #2049: the cards' rich text, the ref card's tabs and sentence, the chapter
                                              // card's ref underline, all in the card panel on XrayInk.surface
                                              ("XrayRichText.swift", "? XrayInk.accentInk : XrayInk.textPrimary", 1),
