@@ -46,29 +46,87 @@ extension AgentWindowD1Tests {
         func pending(_ v: NSView) -> Bool { pendingView(v) || (windowed && v.layer.map(pendingLayer) == true) }
         let start = Date(), deadline = start.addingTimeInterval(0.3), quietTurns = windowed ? 1 : 2
         var turns = 0, quiet = 0
-        repeat {
+        @discardableResult func turn() -> Bool {
             v.layoutSubtreeIfNeeded()
             v.displayIfNeeded()
             CATransaction.flush()   // #1592: commit this turn's layer changes (their layout and display run in the commit)
             // In a window, the old full 5 ms turn (#2249 changed only the off-window settle).
-            var handled = false
-            if windowed { RunLoop.current.run(until: Date().addingTimeInterval(0.005)) }
-            else { handled = CFRunLoopRunInMode(.defaultMode, 0.005, true) == .handledSource }
+            if windowed { RunLoop.current.run(until: Date().addingTimeInterval(0.005)); return false }
+            return CFRunLoopRunInMode(.defaultMode, 0.005, true) == .handledSource
+        }
+        repeat {
+            let handled = turn()
             turns += 1
             quiet = handled || pending(v) ? 0 : quiet + 1
         } while quiet < quietTurns && Date() < deadline
         // #1592: how the settle ended, for a failure message (a CI-only red: cut at the bound, or settled and still stale).
-        Self.lastSettle = String(format: "%@ after %d turns, %.3f s", quiet < quietTurns ? "cut at the bound, still pending" : "settled",
-                                 turns, Date().timeIntervalSince(start))
-        v.layoutSubtreeIfNeeded()
-        v.displayIfNeeded()
-        let rep = try XCTUnwrap(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: Int((v.bounds.width * backing).rounded()),
-            pixelsHigh: Int((v.bounds.height * backing).rounded()), bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        rep.size = v.bounds.size
-        v.cacheDisplay(in: v.bounds, to: rep)
+        let settle = String(format: "%@ after %d turns, %.3f s", quiet < quietTurns ? "cut at the bound, still pending" : "settled",
+                            turns, Date().timeIntervalSince(start))
+        func capture() throws -> NSBitmapImageRep {
+            v.layoutSubtreeIfNeeded()
+            v.displayIfNeeded()
+            let rep = try XCTUnwrap(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int((v.bounds.width * backing).rounded()),
+                pixelsHigh: Int((v.bounds.height * backing).rounded()), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            rep.size = v.bounds.size
+            v.cacheDisplay(in: v.bounds, to: rep)
+            return rep
+        }
+        // #1091: a settled tree can still capture a part-drawn frame (CI, loaded runner: ~10% of the canvas through an
+        // opaque NeonSidebarSurface and window, the next view's render clean). Only a frame that a capture one turn
+        // later reproduces byte for byte is data; a tree that never repeats a frame within the bound is a failure.
+        var rep = try capture(), captures = 1
+        while true {
+            turn()
+            let next = try capture()
+            captures += 1
+            if next.bytesPerRow == rep.bytesPerRow, memcmp(next.bitmapData!, rep.bitmapData!, rep.bytesPerRow * rep.pixelsHigh) == 0 { break }
+            rep = next
+            if captures >= Self.maxCaptures {
+                Self.lastSettle = "\(settle); no two captures in a row matched in \(captures)"
+                throw SnapshotIncomplete(errorDescription: "snapshot incomplete: \(Self.lastSettle)")
+            }
+        }
+        Self.lastSettle = "\(settle); stable after \(captures) captures"
         return rep
+    }
+
+    /// #1091: the bound on snapshot's captures (two is the minimum: the frame and the one that repeats it).
+    static let maxCaptures = 6
+
+    /// #1091: snapshot's failure when no frame repeats within the bound (a thrown error fails the calling test).
+    struct SnapshotIncomplete: LocalizedError { let errorDescription: String? }
+
+    /// #1091: snapshot returns only a frame a second capture repeats. A view whose first capture is part-drawn (the
+    /// dark fill at 0.9 over magenta, as on CI) comes back fully drawn; one that never repeats a frame is an error.
+    @MainActor
+    func testChrome860SnapshotReturnsOnlyARepeatedFrame() throws {
+        final class PartDrawn: NSView {
+            var captures = 0, partUntil = 1, alternate = false
+            override func cacheDisplay(in rect: NSRect, to rep: NSBitmapImageRep) { captures += 1; super.cacheDisplay(in: rect, to: rep) }
+            override func draw(_ dirtyRect: NSRect) {
+                let part = alternate ? captures % 2 == 1 : captures <= partUntil
+                NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1).setFill()
+                bounds.fill()
+                NSColor(srgbRed: 0.03, green: 0.05, blue: 0.08, alpha: part ? 0.9 : 1).setFill()
+                bounds.fill(using: .sourceOver)
+            }
+        }
+        let size = CGSize(width: 40, height: 40)
+        for backing: CGFloat in [1, 2] {
+            let v = PartDrawn(frame: CGRect(origin: .zero, size: size))
+            let rep = try snapshot(v, backing: backing)
+            let p = try XCTUnwrap(pixel(rep, CGPoint(x: 20, y: 20), in: size))
+            XCTAssertEqual(p.redComponent, 0.03, accuracy: 0.01, "the fully drawn frame, not the first (x\(Int(backing))): \(rgba(p))")
+            XCTAssertEqual(v.captures, 3, "part, full, full again (x\(Int(backing))): \(Self.lastSettle)")
+            let never = PartDrawn(frame: CGRect(origin: .zero, size: size))
+            never.alternate = true
+            XCTAssertThrowsError(try snapshot(never, backing: backing), "a frame that never repeats (x\(Int(backing)))") {
+                XCTAssertTrue("\($0.localizedDescription)".hasPrefix("snapshot incomplete: "), "\($0.localizedDescription)")
+            }
+            XCTAssertEqual(never.captures, Self.maxCaptures, "x\(Int(backing))")
+        }
     }
 
     /// `n` backing pixels of `rep` as an area in pt² (the same number at backing 1 and 2).

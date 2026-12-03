@@ -1,0 +1,30 @@
+{
+ "entry": "1091",
+ "filter": "AgentWindowD1Tests/testChrome860",
+ "mutants": [
+  {
+   "name": "1091-no-stability-compare",
+   "file": "app/Tests/ProsperAppTests/AgentWindowChromeTests.swift",
+   "old": "if next.bytesPerRow == rep.bytesPerRow, memcmp(next.bitmapData!, rep.bitmapData!, rep.bytesPerRow * rep.pixelsHigh) == 0 { break }",
+   "new": "break",
+   "expect": "killed",
+   "note": "the first capture is data again: the part-drawn self-check frame (0.9 over magenta) comes back; testChrome860SnapshotReturnsOnlyARepeatedFrame red at backing 1"
+  },
+  {
+   "name": "1091-return-the-first-capture",
+   "file": "app/Tests/ProsperAppTests/AgentWindowChromeTests.swift",
+   "old": "            rep = next\n            if captures >= Self.maxCaptures {",
+   "new": "            if captures >= Self.maxCaptures {",
+   "expect": "killed",
+   "note": "compares but keeps the older frame: after part, full, full it returns part; testChrome860SnapshotReturnsOnlyARepeatedFrame red"
+  },
+  {
+   "name": "1091-bound-passes",
+   "file": "app/Tests/ProsperAppTests/AgentWindowChromeTests.swift",
+   "old": "                throw SnapshotIncomplete(errorDescription: \"snapshot incomplete: \\(Self.lastSettle)\")",
+   "new": "                return rep",
+   "expect": "killed",
+   "note": "a frame that never repeats passes as data; XCTAssertThrowsError in testChrome860SnapshotReturnsOnlyARepeatedFrame red"
+  }
+ ]
+}
