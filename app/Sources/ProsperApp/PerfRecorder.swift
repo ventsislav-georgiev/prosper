@@ -309,7 +309,7 @@ final class PerfRecorder {
     nonisolated static let opFloorNs: UInt64 = 2_000_000
     nonisolated static let flooredOps: Set<String> = [
         "island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret", "term.drain", "transcript.publish",
-        "clip.capture", "ext.menubar.set", "stats.render",
+        "clip.capture", "extmenu.set", "stats.render",
     ]
 
     /// #2359: a floored op also writes at most this many op lines per clock hour; past it, its lines are dropped until

@@ -41,7 +41,7 @@ final class PerfSignpostTests: XCTestCase {
             for m in source.matches(of: /Perf\.end\("([^"]*)"/) { ended.insert(String(m.1)) }
         }
         let wanted: Set<String> = ["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret", "term.drain",
-                                   "clip.capture", "clip.persist", "transcript.publish", "ext.menubar.set", "stats.render",
+                                   "clip.capture", "clip.persist", "transcript.publish", "extmenu.set", "stats.render",
                                    "dock.policy"]
         XCTAssertEqual(wanted.subtracting(begun), [], "stall-source ops never begun")
         XCTAssertEqual(wanted.subtracting(ended), [], "stall-source ops never ended")

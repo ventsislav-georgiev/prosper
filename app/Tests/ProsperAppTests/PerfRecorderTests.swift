@@ -168,7 +168,7 @@ final class PerfRecorderTests: XCTestCase {
     func testFlooredOpsWriteOnlySlowCallsButStillNameTheStall() throws {
         XCTAssertEqual(PerfRecorder.opFloorNs, 2_000_000)
         XCTAssertEqual(PerfRecorder.flooredOps, ["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret",
-                                                 "term.drain", "transcript.publish", "clip.capture", "ext.menubar.set",
+                                                 "term.drain", "transcript.publish", "clip.capture", "extmenu.set",
                                                  "stats.render"])
         let store = PerfStore(dir: try tempDir())
         let r = PerfRecorder(store: store)

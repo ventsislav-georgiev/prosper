@@ -58,7 +58,7 @@ final class ExtensionMenuBarCoalesceTests: XCTestCase {
         let start = Date()
         for _ in 0..<n { set(json) }
         let perCallMs = Date().timeIntervalSince(start) * 1000 / Double(n)
-        print("ext.menubar.set first=\(String(format: "%.3f", firstMs)) ms, no-op=\(String(format: "%.4f", perCallMs)) ms/call")
+        print("extmenu.set first=\(String(format: "%.3f", firstMs)) ms, no-op=\(String(format: "%.4f", perCallMs)) ms/call")
         XCTAssertLessThan(perCallMs, 2.0)
     }
 
