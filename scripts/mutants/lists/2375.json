@@ -5,7 +5,7 @@
     {
       "name": "2375-return-on-show",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-      "old": "        if v { XrayPanels.shared.open[layout.focused]?.tick() }\n",
+      "old": "        if v { for p in XrayPanels.shared.open.values { p.tick() } }\n",
       "new": "",
       "expect": "killed",
       "note": "#2375 the window shown again no longer ticks the focused drawer"

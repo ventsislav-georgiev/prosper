@@ -1,0 +1,22 @@
+{
+  "entry": 2376,
+  "filter": "XrayReadyTests",
+  "mutants": [
+    {
+      "name": "2376-show-focused-only",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        if v { for p in XrayPanels.shared.open.values { p.tick() } }\n",
+      "new": "        if v { XrayPanels.shared.open[layout.focused]?.tick() }\n",
+      "expect": "killed",
+      "note": "#2376 the window shown again ticks only the focused pane's drawer"
+    },
+    {
+      "name": "2376-top-fold",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "        didSet { if topCollapsed != oldValue { shownMoved() } }   // #2376: the top folded or unfolded: its tab left or joined the shown\n",
+      "new": "        didSet { _ = oldValue }\n",
+      "expect": "killed",
+      "note": "#2376 a top-half fold or unfold no longer ticks the open panels"
+    }
+  ]
+}
