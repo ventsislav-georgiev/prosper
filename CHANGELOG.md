@@ -66,6 +66,10 @@ tag from the now-released section and put it on the new top draft.
 - Agent window: the hover Run and Copy buttons on a "! " or "$ " command no longer pick up the next
   indented line (such as a list number "2.") as part of the command; only a line the command really
   wrapped onto is joined.
+- Agent Sessions Stats: the burn chart keys at most eight sessions plus "Other" under the chart (it
+  no longer draws over the table), its days are in date order, Ungrouped shows its totals, sessions
+  without a title show a short id, one model tier is one row however it was spelled, and the
+  capacity numbers say which period they count.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

@@ -35,7 +35,7 @@ struct AgentStatsView: View {
             .buttonStyle(.plain).foregroundStyle(Neon.textPrimary)
             .help("Back (Esc)")
             .accessibilityLabel("Back")
-            let crumbs = stats.level.crumbs
+            let crumbs = stats.level.crumbs(named: stats.displayName)
             ForEach(Array(crumbs.enumerated()), id: \.offset) { i, c in
                 if i > 0 { Image(systemName: "chevron.right").font(Neon.font(9)).foregroundStyle(Neon.textSecondary) }
                 Button { stats.open(c.level) } label: {
@@ -71,7 +71,7 @@ struct AgentStatsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: sz(18)) {
                     AgentStatsKPIStrip(kpis: AgentStatsTable.kpis(d, level)).id("kpi")
-                    AgentStatsBurnChart(bars: AgentStatsTable.burn(d, level, hourly: stats.window == .today)).id("chart")
+                    AgentStatsBurnChart(bars: AgentStatsTable.burn(d, level, hourly: stats.window == .today, name: stats.displayName)).id("chart")
                     // h1: each section once, from this level's totals (AgentStatsTable.sections)
                     ForEach(AgentStatsTable.sections(d, level)) { section($0, d).id($0.id) }
                 }
@@ -131,7 +131,14 @@ struct AgentStatsKPIStrip: View {
 }
 
 struct AgentStatsBurnChart: View {
-    let bars: [(x: String, part: String, points: Double)]
+    let bars: [AgentStatsTable.BurnBar]
+
+    /// #2348 G1: the colour of each key entry, in AgentStatsTable.burnSeries' order; Other is grey. Nine entries at
+    /// most, so no colour repeats.
+    static let palette: [Color] = [.blue, .green, .orange, .purple, .red, .cyan, .yellow, .pink]
+    static func colours(_ parts: [String]) -> [Color] {
+        parts.enumerated().map { i, p in p == AgentStatsTable.otherPart ? .gray : palette[i % palette.count] }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: sz(6)) {
@@ -139,12 +146,28 @@ struct AgentStatsBurnChart: View {
             if bars.isEmpty {
                 AgentStatsNote("No points burned in this window").frame(height: sz(160))
             } else {
-                Chart(Array(bars.enumerated()), id: \.offset) { _, b in
+                // #2348 G1/G3/G4: Swift Charts' own legend sat inside the fixed frame: a hundred entries took the plot's
+                // height (the y labels stacked) and spilled over the table. Its legend is off; the capped key is a row
+                // of its own under the chart, so the plot keeps its height and nothing draws past the frame.
+                let s = AgentStatsTable.burnSeries(bars), colours = Self.colours(s.parts)
+                Chart(Array(s.bars.enumerated()), id: \.offset) { _, b in
                     BarMark(x: .value("Time", b.x), y: .value("Points", b.points))
                         .foregroundStyle(by: .value("Part", b.part))
                 }
-                .chartLegend(position: .bottom, alignment: .leading)
+                .chartForegroundStyleScale(domain: s.parts, range: colours)
+                .chartLegend(.hidden)
                 .frame(height: sz(160))
+                .clipped()
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: sz(150)), spacing: sz(10), alignment: .leading)],
+                          alignment: .leading, spacing: sz(4)) {
+                    ForEach(Array(zip(s.parts, colours).enumerated()), id: \.offset) { _, e in
+                        HStack(spacing: sz(5)) {
+                            Circle().fill(e.1).frame(width: sz(7), height: sz(7))
+                            Text(verbatim: OutsideText.shown(e.0, max: 60)).lineLimit(1).truncationMode(.middle)
+                        }
+                        .font(Neon.font(11)).foregroundStyle(Neon.textSecondary)
+                    }
+                }
             }
         }
     }
@@ -261,7 +284,7 @@ struct AgentStatsWorkers: View {
                     chart("Reviews", AgentStatsTable.tierReviews(totals), empty: "No reviews")
                 }
             }
-            ForEach(totals.workers, id: \.tier) { w in
+            ForEach(AgentStatsTable.workers(totals), id: \.tier) { w in
                 HStack {
                     Text(verbatim: w.tier).lineLimit(1)
                     Spacer()

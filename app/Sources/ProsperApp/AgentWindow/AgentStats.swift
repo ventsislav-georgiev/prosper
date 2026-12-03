@@ -129,8 +129,13 @@ struct AgentStatsDoc: Decodable, Equatable, Sendable {
     let groups: [Group]
     let sessions: [String: Session]
     let ungrouped: [String]
+    /// #2348 G6: stats.py's `ungrouped_totals` (the ungrouped sessions' total()); nil: an older kit.
+    let ungroupedTotals: Totals?
     let unattributed: Unattributed
     let capacity: Capacity
+    enum CodingKeys: String, CodingKey {
+        case schema, window, totals, groups, sessions, ungrouped, ungroupedTotals = "ungrouped_totals", unattributed, capacity
+    }
 
     enum DecodeError: Error, Equatable { case schema(Int) }
 
@@ -188,14 +193,17 @@ enum AgentStatsLevel: Hashable, Sendable {
     }
 
     /// "All sessions > Group > Session": each part's title and the level a click on it opens.
-    var crumbs: [(title: String, level: AgentStatsLevel)] {
+    var crumbs: [(title: String, level: AgentStatsLevel)] { crumbs(named: { $0 }) }
+
+    /// #2348 G5: the crumbs with a session's shown name (AgentStatsModel.displayName).
+    func crumbs(named name: (String) -> String) -> [(title: String, level: AgentStatsLevel)] {
         var out: [(String, AgentStatsLevel)] = [(Self.overviewTitle, .overview)]
         switch self {
         case .overview: break
         case .group(let g): out.append((g.title, self))
         case .session(let g, let n):
             if let g { out.append((g.title, .group(g))) }
-            out.append((n, self))
+            out.append((name(n), self))
         }
         return out
     }
@@ -231,6 +239,18 @@ enum AgentStatsRequest {
         if !h.isEmpty { return h }
         if let id = s.claudeSessionID, !id.isEmpty { return id }
         return nil
+    }
+
+    /// #2348 G5: each app session's Claude session id to its shown title, for a document session stats.py could only
+    /// key by its file id (a transcript with no custom title).
+    static func titles(sessions: [AgentSession]) -> [String: String] {
+        var out: [String: String] = [:]
+        for s in sessions {
+            guard let id = s.claudeSessionID, !id.isEmpty else { continue }
+            let t = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty, t != id { out[id] = t }
+        }
+        return out
     }
 
     /// The sidebar's groups as it draws them (AgentIsland.split: pattern matches plus manual moves), each with its
@@ -443,18 +463,19 @@ enum AgentStatsTable {
         switch l {
         case .overview: d.totals
         case .group(.named(let n)): group(d, n)?.totals
-        case .group(.ungrouped): nil
+        case .group(.ungrouped): d.ungroupedTotals
         case .session(_, let n): d.sessions[n]?.totals
         }
     }
 
     /// The children compared at a level: the groups (then Ungrouped and Unattributed, dimmed) at the overview, the
     /// members inside a group; a session has none (its account mix is its own table).
-    static func children(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [AgentStatsRow] {
+    /// #2348 G5: `name` turns a session's document name into the shown one (AgentStatsModel.displayName).
+    static func children(_ d: AgentStatsDoc, _ l: AgentStatsLevel, name: (String) -> String = { $0 }) -> [AgentStatsRow] {
         func sessions(_ names: [String], _ g: AgentStatsGroupRef) -> [AgentStatsRow] {
             names.map { n in
-                d.sessions[n].map { row("s:" + n, n, $0.totals, capacity: d.capacity, target: .session(g, n)) }
-                    ?? AgentStatsRow(id: "s:" + n, name: n, note: "no activity", target: .session(g, n))
+                d.sessions[n].map { row("s:" + n, name(n), $0.totals, capacity: d.capacity, target: .session(g, n)) }
+                    ?? AgentStatsRow(id: "s:" + n, name: name(n), note: "no activity", target: .session(g, n))
             }
         }
         switch l {
@@ -462,13 +483,18 @@ enum AgentStatsTable {
             var out = d.groups.enumerated().map { i, g in
                 row("g:\(i)", g.name ?? "Sessions", g.totals, capacity: d.capacity, group: g, target: g.name.map { .group(.named($0)) })
             }
-            if !d.ungrouped.isEmpty {
-                out.append(AgentStatsRow(id: "ungrouped", name: ungroupedTitle, dimmed: true,
-                                         note: d.ungrouped.count == 1 ? "1 session" : "\(d.ungrouped.count) sessions",
-                                         target: .group(.ungrouped)))
-            }
             // #2325 n2: beside groups measured on this week's points, Unattributed's window points are no comparable share
             let weekBased = d.groups.contains { $0.weekPoints != nil }
+            if !d.ungrouped.isEmpty {
+                // #2348 G6: the row carries ungrouped_totals when the kit writes them (an older kit: the count only);
+                // like Unattributed, its window points are no share beside week-based groups
+                var u = d.ungroupedTotals.map { row("ungrouped", ungroupedTitle, $0, capacity: d.capacity, target: .group(.ungrouped)) }
+                    ?? AgentStatsRow(id: "ungrouped", name: ungroupedTitle, target: .group(.ungrouped))
+                if weekBased { u.capacityShare = nil }
+                u.dimmed = true
+                u.note = d.ungrouped.count == 1 ? "1 session" : "\(d.ungrouped.count) sessions"
+                out.append(u)
+            }
             out.append(AgentStatsRow(id: "unattributed", name: unattributedTitle, points: d.unattributed.points,
                                      capacityShare: weekBased ? nil : share(d.unattributed.points, d.capacity), dimmed: true))
             return out
@@ -525,14 +551,47 @@ enum AgentStatsTable {
     /// One bar of a tier chart: the tier (x), its series (the colour) and the value as the document carries it.
     struct TierBar: Equatable { let tier: String; let series: String; let value: Double }
 
+    /// #2348 G7: one key per tier. stats.py takes a claim's `--worker` text, a description's `[model/x]` or the agent
+    /// type as written, so one tier arrives as claude-opus-5-5/low, opus-5.5/low and opus/low. As the kit's todo.py
+    /// norm_tier: a known model family (an optional "claude-" and a version of digits, "." and "-" dropped), then its
+    /// effort when the effort is a known word; an effort that is not one ("opus/10") leaves the model alone. Anything
+    /// else (an agent type: haiku is a family, claude-code-guide and web-fetch are not; "?", "main") is kept as written.
+    static func tierKey(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let parts = s.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        var model = Substring(parts.first ?? "")
+        if model.hasPrefix("claude-") { model = model.dropFirst(7) }
+        guard let family = tierFamilies.first(where: { f in
+            model.hasPrefix(f) && model.dropFirst(f.count).allSatisfy { "0123456789.-".contains($0) }
+        }) else { return raw }
+        let effort = parts.count > 1 ? String(parts[1]) : ""
+        return tierEfforts.contains(effort) ? family + "/" + effort : family
+    }
+    static let tierFamilies = ["opus", "sonnet", "haiku", "fable"]
+    static let tierEfforts: Set<String> = ["low", "medium", "high", "xhigh", "max"]
+
+    /// #2348 G7: the totals' tiers merged by tierKey, in key order (stats.py's order): runs and verdicts add up (an
+    /// overflow stops at Int.max); spend adds up, null when any merged part's is null (never read as zero).
+    static func workers(_ t: AgentStatsDoc.Totals) -> [AgentStatsDoc.Tier] {
+        func add(_ a: Int, _ b: Int) -> Int { let (r, o) = a.addingReportingOverflow(b); return o ? Int.max : r }
+        var out: [String: AgentStatsDoc.Tier] = [:]
+        for w in t.workers {
+            let k = tierKey(w.tier)
+            guard let o = out[k] else { out[k] = .init(tier: k, count: w.count, usd: w.usd, reviews: w.reviews); continue }
+            out[k] = .init(tier: k, count: add(o.count, w.count), usd: o.usd.flatMap { a in w.usd.map { a + $0 } },
+                           reviews: .init(pass: add(o.reviews.pass, w.reviews.pass), fail: add(o.reviews.fail, w.reviews.fail)))
+        }
+        return out.values.sorted { $0.tier < $1.tier }
+    }
+
     /// Spend by tier (stats.py's `tier`, model/effort): a tier with no list-price spend (only reviews) is left out.
     static func tierSpend(_ t: AgentStatsDoc.Totals) -> [TierBar] {
-        t.workers.compactMap { w in w.usd.flatMap { $0 > 0 ? TierBar(tier: w.tier, series: "Spend", value: $0) : nil } }
+        workers(t).compactMap { w in w.usd.flatMap { $0 > 0 ? TierBar(tier: w.tier, series: "Spend", value: $0) : nil } }
     }
 
     /// Reviews by the reviewed tier: Pass and Fail stacked, zero counts left out.
     static func tierReviews(_ t: AgentStatsDoc.Totals) -> [TierBar] {
-        t.workers.flatMap { w in
+        workers(t).flatMap { w in
             [("Pass", w.reviews.pass), ("Fail", w.reviews.fail)].compactMap { s, n in
                 n > 0 ? TierBar(tier: w.tier, series: s, value: Double(n)) : nil
             }
@@ -574,20 +633,56 @@ enum AgentStatsTable {
         return f.string(from: t)
     }
 
+    typealias BurnBar = (x: String, part: String, points: Double)
+
     /// The chart's bars: (time, part, points) over the window, by hour for Today, else by day, one part per child
-    /// (the level's own name at a session, or at a level with no children).
-    static func burn(_ d: AgentStatsDoc, _ l: AgentStatsLevel, hourly: Bool) -> [(x: String, part: String, points: Double)] {
-        func series(_ t: AgentStatsDoc.Totals, _ part: String) -> [(x: String, part: String, points: Double)] {
-            hourly ? t.points.byHour.compactMap { h in h.points.map { (String(h.hour.suffix(5)), part, $0) } }
-                : t.points.byDay.compactMap { x in x.points.map { (String(x.day.suffix(5)), part, $0) } }
+    /// (the level's own name at a session, or at a level with no children). #2348 G2: in time order (a category axis
+    /// takes its order from the first bar of each value, and each part's series starts on its own first day), sorted
+    /// on the full day or hour so a window across a year end stays in order; one time keeps its parts' order. G5:
+    /// `name` turns a session's document name into the shown one.
+    static func burn(_ d: AgentStatsDoc, _ l: AgentStatsLevel, hourly: Bool, name: (String) -> String = { $0 }) -> [BurnBar] {
+        func series(_ t: AgentStatsDoc.Totals, _ part: String) -> [(key: String, bar: BurnBar)] {
+            hourly ? t.points.byHour.compactMap { h in h.points.map { (h.hour, (String(h.hour.suffix(5)), part, $0)) } }
+                : t.points.byDay.compactMap { x in x.points.map { (x.day, (String(x.day.suffix(5)), part, $0)) } }
         }
-        switch l {
-        case .overview: return d.groups.flatMap { series($0.totals, $0.name ?? "Sessions") }
-        case .group(.named(let n)):
-            return (group(d, n)?.members ?? []).flatMap { m in d.sessions[m].map { series($0.totals, m) } ?? [] }
-        case .group(.ungrouped): return d.ungrouped.flatMap { m in d.sessions[m].map { series($0.totals, m) } ?? [] }
-        case .session(_, let n): return d.sessions[n].map { series($0.totals, n) } ?? []
+        func members(_ ms: [String]) -> [(key: String, bar: BurnBar)] {
+            ms.flatMap { m in d.sessions[m].map { series($0.totals, name(m)) } ?? [] }
         }
+        let out: [(key: String, bar: BurnBar)] = switch l {
+        case .overview: d.groups.flatMap { series($0.totals, $0.name ?? "Sessions") }
+        case .group(.named(let n)): members(group(d, n)?.members ?? [])
+        case .group(.ungrouped): members(d.ungrouped)
+        case .session(_, let n): d.sessions[n].map { series($0.totals, name(n)) } ?? []
+        }
+        return out.enumerated().sorted { ($0.element.key, $0.offset) < ($1.element.key, $1.offset) }.map(\.element.bar)
+    }
+
+    /// #2348 G1: the most parts a burn chart colours one by one; the rest are summed per time as `otherPart`.
+    static let burnPartCap = 8
+    static let otherPart = "Other"
+
+    /// #2348 G1: the burn chart's series and its key: at most `cap` parts, those with the most points in the window
+    /// (ties by name), then the rest summed per time as "Other" (only when more than `cap` parts). The bars keep their
+    /// time order; `parts` is the colour key's order (the chart draws no legend of its own, so a level with a hundred
+    /// sessions keys nine colours under the chart and nothing draws over the table).
+    static func burnSeries(_ bars: [BurnBar], cap: Int = burnPartCap) -> (bars: [BurnBar], parts: [String]) {
+        var sums: [String: Double] = [:], firstSeen: [String] = []
+        for b in bars {
+            if sums[b.part] == nil { firstSeen.append(b.part) }
+            sums[b.part, default: 0] += b.points
+        }
+        let ranked = firstSeen.sorted { a, b in
+            let (x, y) = (sums[a] ?? 0, sums[b] ?? 0)
+            return x != y ? x > y : a.localizedStandardCompare(b) == .orderedAscending
+        }
+        guard ranked.count > cap else { return (bars, ranked) }
+        let kept = Set(ranked.prefix(max(cap, 0)))
+        var out: [BurnBar] = [], other: [String: Int] = [:]
+        for b in bars {
+            if kept.contains(b.part) { out.append(b); continue }
+            if let i = other[b.x] { out[i].points += b.points } else { other[b.x] = out.count; out.append((b.x, otherPart, b.points)) }
+        }
+        return (out, Array(ranked.prefix(max(cap, 0))) + [otherPart])
     }
 
     struct WasteLine: Equatable { let title: String; let value: String }
@@ -624,15 +719,16 @@ enum AgentStatsTable {
         var out: [KPI] = []
         if showsCapacity(l), cap > 0, let used = d.capacity.weekPointsUsed {
             // n2: the capacity reading is account-wide; beside a group's own points it says so
+            // #2348 G10: this one counts each account's current reset week only; Points below counts the whole window
             out.append(KPI(title: l == .overview ? "Week used" : "Week used (all accounts)", value: points(used),
-                           detail: "of \(points(cap)) (\(d.capacity.accountWeeks) account-weeks)"))
+                           detail: "of \(points(cap)) this reset week (\(d.capacity.accountWeeks) account-weeks)"))
         }
         let g: AgentStatsDoc.Group? = if case .group(.named(let n)) = l { group(d, n) } else { nil }
         if let p = t.points.total {
             // #2323: a group's share from its current-week points when the kit carries them; #2325 n1: named in the detail,
             // so the percent visibly comes from them and not from the window's value above it
             let detail = g?.weekPoints.map { points($0) + " this week \u{00B7} " + percent($0 / cap) + " of capacity" }
-                ?? percent(p / cap) + " of a week's capacity"
+                ?? "whole window \u{00B7} " + percent(p / cap) + " of one week's capacity"
             out.append(KPI(title: "Points", value: points(p), detail: cap > 0 ? detail : nil))
         }
         if let s = t.spendUsd.total { out.append(KPI(title: "Spend", value: usd(s), detail: "list price")) }
@@ -650,6 +746,13 @@ enum AgentStatsTable {
         guard let r = g?.defectsPer100UsdQa, let qa = g?.qaSpend else { return KPI(title: "QA return", value: defects, detail: "no QA spend") }
         let share = g?.qaShare.map { " \u{00B7} " + percent($0) + " of spend" } ?? ""
         return KPI(title: "QA return", value: points(r), detail: "defects / $100 QA (\(defects), \(usd(qa)))" + share)
+    }
+
+    /// #2348 G5: stats.py keys a session with no custom title or agent name by its transcript's file id (a UUID): its
+    /// app title when one is known, else the id's first 8 characters and an ellipsis. Any other name as written.
+    static func displayName(_ n: String, titles: [String: String]) -> String {
+        if let t = titles[n] { return t }
+        return UUID(uuidString: n) == nil ? n : String(n.prefix(8)) + "\u{2026}"
     }
 
     static func points(_ v: Double) -> String { String(format: v >= 100 ? "%.0f" : "%.1f", v) }
@@ -684,10 +787,14 @@ final class AgentStatsModel: ObservableObject {
     var now: () -> Date = Date.init
     private var task: Task<Void, Never>?
     private var generation = 0
+    /// #2348 G5: a Claude session id to its shown title (AgentStatsRequest.titles), from the opener.
+    nonisolated let titles: [String: String]
     /// The argv of the last call (tests read it).
     private(set) var lastArgv: [String]?
 
-    init(level: AgentStatsLevel, groups: [(name: String, members: [String])], tool: String?, runner: AgentStatsRunning) {
+    init(level: AgentStatsLevel, groups: [(name: String, members: [String])], tool: String?, runner: AgentStatsRunning,
+         titles: [String: String] = [:]) {
+        self.titles = titles
         self.level = level
         self.groups = groups
         self.tool = tool
@@ -753,8 +860,11 @@ final class AgentStatsModel: ObservableObject {
     /// The comparison rows of the current level in the shown order (none until the call returns).
     var rows: [AgentStatsRow] {
         guard case .loaded(let d) = phase else { return [] }
-        return sort.apply(AgentStatsTable.children(d, level))
+        return sort.apply(AgentStatsTable.children(d, level, name: displayName))
     }
+
+    /// #2348 G5: a session's document name as shown (AgentStatsTable.displayName with this model's titles).
+    nonisolated func displayName(_ n: String) -> String { AgentStatsTable.displayName(n, titles: titles) }
 
     /// The arrows: the selection moves one drillable-or-not row, clamped; none selected: the first (down) or last (up).
     func move(_ by: Int) {

@@ -190,8 +190,8 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(r.map(\.label), ["acct-a", "unlabeled-1"])
         XCTAssertEqual(r.map(\.at), ["Sat 5 Dec, 08:00", "no reading"])
         let g = AgentStatsTable.kpis(d, .group(.named("Alpha")))
-        XCTAssertEqual(g.first, .init(title: "Week used (all accounts)", value: "120", detail: "of 200 (2 account-weeks)"))
-        XCTAssertEqual(g[1].detail, "15% of a week's capacity")
+        XCTAssertEqual(g.first, .init(title: "Week used (all accounts)", value: "120", detail: "of 200 this reset week (2 account-weeks)"))
+        XCTAssertEqual(g[1].detail, "whole window \u{00B7} 15% of one week's capacity")
         var s = AgentStatsSort()
         s.click(.capacityShare)
         XCTAssertEqual(s.apply(over).map(\.name), ["Alpha", "Beta", "Ungrouped", "Unattributed"], "blanks and dimmed last")
@@ -255,7 +255,7 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(AgentStatsTable.kpis(d, .group(.named("Alpha")))[1], .init(title: "Points", value: "30.0", detail: "20.0 this week \u{00B7} 10% of capacity"))
         let old = try doc()   // an older kit: the window's points, as before
         XCTAssertEqual(AgentStatsTable.children(old, .overview).map(\.capacityShare), [0.15, 0.01, nil, 0.0075])
-        XCTAssertEqual(AgentStatsTable.kpis(old, .group(.named("Alpha")))[1].detail, "15% of a week's capacity")
+        XCTAssertEqual(AgentStatsTable.kpis(old, .group(.named("Alpha")))[1].detail, "whole window \u{00B7} 15% of one week's capacity")
     }
 
     // MARK: phase 3 (#2305)
