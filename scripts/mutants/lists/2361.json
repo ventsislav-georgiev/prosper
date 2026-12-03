@@ -1,0 +1,54 @@
+{
+ "entry": 2361,
+ "filter": "AutocompleteTapCallbackTests",
+ "mutants": [
+  {
+   "name": "2361-coalesce-off",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "        guard !retriggerPending else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2361 key tap off-callback"
+  },
+  {
+   "name": "2361-live-hop-inline",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "        DispatchQueue.main.async { MainActor.assumeIsolated { work() } }\n",
+   "new": "        work()\n",
+   "expect": "killed",
+   "note": "#2361 key tap off-callback"
+  },
+  {
+   "name": "2361-timeout-call-deleted",
+   "file": "app/Sources/ProsperApp/Autocomplete/AXCaret.swift",
+   "old": "        AXUIElementSetMessagingTimeout(focused, messagingTimeout)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "#2361 key tap off-callback"
+  },
+  {
+   "name": "2361-timeout-zero",
+   "file": "app/Sources/ProsperApp/Autocomplete/AXCaret.swift",
+   "old": "    static let messagingTimeout: Float = 0.25\n",
+   "new": "    static let messagingTimeout: Float = 0\n",
+   "expect": "killed",
+   "note": "#2361 key tap off-callback"
+  },
+  {
+   "name": "2361-accept-reads-inline",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "                let wordAccept = keyCode == Self.kTab || optionHeld\n",
+   "new": "                _ = Self.caretReader()\n                let wordAccept = keyCode == Self.kTab || optionHeld\n",
+   "expect": "killed",
+   "note": "#2361 key tap off-callback"
+  },
+  {
+   "name": "2361-retrigger-reads-inline",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "    private func retriggerAfterTap() {\n        guard !retriggerPending",
+   "new": "    private func retriggerAfterTap() {\n        forceActivatedFieldRect = Self.caretReader()?.fieldScreenRect ?? .infinite\n        guard !retriggerPending",
+   "expect": "killed",
+   "note": "#2361 key tap off-callback"
+  }
+ ]
+}
