@@ -1,0 +1,14 @@
+{
+ "entry": 2370,
+ "filter": "AutocompleteTapCallbackTests/testCaretReadsCarryAShortMessagingTimeout",
+ "mutants": [
+  {
+   "name": "2370-systemwide-timeout-deleted",
+   "file": "app/Sources/ProsperApp/Autocomplete/AXCaret.swift",
+   "old": "        AXUIElementSetMessagingTimeout(systemWide, messagingTimeout)\n",
+   "new": "\n",
+   "expect": "killed",
+   "note": "#2370 the system-wide focused-element read is bounded too"
+  }
+ ]
+}
