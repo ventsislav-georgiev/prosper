@@ -1,0 +1,22 @@
+{
+  "entry": 2379,
+  "filter": "AgentIslandControlsTests/testDchFollow",
+  "mutants": [
+    {
+      "name": "2379-global-queue",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+      "old": "            followQueue.async {   // #2379",
+      "new": "            DispatchQueue.global(qos: .utility).async {   // #2379",
+      "expect": "killed",
+      "note": "#2379 the follow restarts run concurrently again"
+    },
+    {
+      "name": "2379-empty-version-stale",
+      "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+      "old": "                guard !v.isEmpty, !DchCommand.isAtLeast(v, bundled), tried[s.key] != bundled,\n",
+      "new": "                guard !DchCommand.isAtLeast(v, bundled), tried[s.key] != bundled,\n",
+      "expect": "killed",
+      "note": "#2379 a row of unknown version counts as stale (QA v1188 f1 downgrade path)"
+    }
+  ]
+}

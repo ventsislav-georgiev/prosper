@@ -5,26 +5,26 @@
     {
       "name": "2378-include-agents",
       "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
-      "old": "    static let followAllArgs = [\"--restart\", \"--all\", \"--json\"]\n",
-      "new": "    static let followAllArgs = [\"--restart\", \"--all\", \"--include-agents\", \"--json\"]\n",
+      "old": "    static func followArgs(_ name: String) -> [String]? { named(\"--restart\", [name], [\"--json\"]) }\n",
+      "new": "    static func followArgs(_ name: String) -> [String]? { named(\"--restart\", [name], [\"--include-agents\", \"--json\"]) }\n",
       "expect": "killed",
-      "note": "#2378 the masters-only argv gains --include-agents"
+      "note": "#2378 the masters-only by-name argv gains --include-agents (re-anchored by #2379: --all removed)"
     },
     {
       "name": "2378-downgrade-guard",
       "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
-      "old": "            if launch, rows.allSatisfy({ DchCommand.isAtLeast(bundled, DchCommand.masterVersion($0.version)) }) {\n",
-      "new": "            if launch {\n",
+      "old": "                guard !v.isEmpty, !DchCommand.isAtLeast(v, bundled), tried[s.key] != bundled,\n",
+      "new": "                guard !v.isEmpty, tried[s.key] != bundled,\n",
       "expect": "killed",
-      "note": "#2378 the no-newer-master guard on --all is dropped"
+      "note": "#2378 a master at or above the bundled dch is restarted too (re-anchored by #2379)"
     },
     {
       "name": "2378-once-per-version",
       "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
-      "old": "            let fresh = stale.filter { tried[$0.key] != bundled }\n",
-      "new": "            let fresh = stale\n",
+      "old": "                guard !v.isEmpty, !DchCommand.isAtLeast(v, bundled), tried[s.key] != bundled,\n",
+      "new": "                guard !v.isEmpty, !DchCommand.isAtLeast(v, bundled),\n",
       "expect": "killed",
-      "note": "#2378 a session is tried again at the same version"
+      "note": "#2378 a session is tried again at the same version (re-anchored by #2379)"
     },
     {
       "name": "2378-always-bundled",
