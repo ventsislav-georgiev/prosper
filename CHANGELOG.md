@@ -95,6 +95,10 @@ tag from the now-released section and put it on the new top draft.
 - Improved: a terminal pane that prints fast now updates at most once per screen frame instead of
   once per chunk of output, so the app stays smoother while a session streams; a single burst (like
   a keystroke echo) still shows at once.
+- Improved: typing in other apps no longer waits on Prosper when you accept a suggestion (Tab or →)
+  or ask for a fresh one (Ctrl+` or ⌥.); the text-field reads now run after the key goes through,
+  and a field that is slow to answer is given up on after a quarter second instead of several
+  seconds.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

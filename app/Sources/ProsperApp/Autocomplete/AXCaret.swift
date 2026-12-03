@@ -75,6 +75,10 @@ enum AXCaret {
         }
     }
 
+    /// #2361: per-element AX messaging timeout for the caret reads (seconds), the
+    /// value the other main-thread AX readers use (MenuBarAX, the island).
+    static let messagingTimeout: Float = 0.25
+
     /// Returns the text before/after the caret and the caret's screen rect, or
     /// nil if the focused element does not expose usable text.
     static func currentContext() -> CaretContext? {
@@ -83,6 +87,9 @@ enum AXCaret {
         guard let focused = copyElement(systemWide, kAXFocusedUIElementAttribute) else {
             return nil
         }
+        // #2361: this read runs on main; a busy app would otherwise hold it for the
+        // system default (seconds). Bound every read on the field to messagingTimeout.
+        AXUIElementSetMessagingTimeout(focused, messagingTimeout)
 
         let textBefore: String
         let textAfter: String

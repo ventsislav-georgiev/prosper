@@ -72,6 +72,19 @@ final class AutocompleteEngine {
     private let mirrorWindow = MirrorOverlayWindow()
     private let accessoryButton = AccessoryButton()
     private var debounceTimer: Timer?
+    /// #2361: the cross-process AX caret read the suggestion step makes, behind one
+    /// seam so a test can stand in a slow fake and prove the tap callback never waits
+    /// on it. Production never installs anything else.
+    static var caretReader: @MainActor () -> CaretContext? = { AXCaret.currentContext() }
+    /// #2361: runs keystroke work AFTER the tap callback has returned its swallow
+    /// decision (the OS holds the keystroke until the callback returns). FIFO on the
+    /// main queue, so per-keystroke order is kept. Tests capture the work instead.
+    static var afterTap: @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void = { work in
+        DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
+    }
+    /// #2361: a retrigger (Ctrl+` / ⌥.) is queued on `afterTap`; more presses before
+    /// it runs coalesce into that one request.
+    private var retriggerPending = false
     /// Throttle for the instant-ghost fresh caret read (bounds heavy AX cost).
     private var lastInstantCaretRead = Date.distantPast
 
@@ -81,8 +94,8 @@ final class AutocompleteEngine {
         set { accessoryButton.onClick = newValue }
     }
 
-    // Current suggestion state (main thread only).
-    private var currentSuggestion: String?
+    // Current suggestion state (main thread only). Internal (#2361) so a test seeds a ghost.
+    var currentSuggestion: String?
     private var currentCaretRect: CGRect?
     private var currentFieldRect: CGRect?
     // B2 n-best: the runners-up from the last pause-fire, keyed by anchor text, so a
@@ -613,7 +626,8 @@ final class AutocompleteEngine {
     // MARK: - Tap callback
 
     /// Handles a tap event on the main actor. Returns true to swallow the key.
-    private func handle(
+    /// Internal (#2361) so a test drives it the way the tap callback does.
+    func handle(
         type: CGEventType, keyCode: Int64, optionHeld: Bool,
         controlHeld: Bool, commandHeld: Bool, shiftHeld: Bool, fnHeld: Bool, typed: String,
         isRepeat: Bool = false
@@ -724,7 +738,7 @@ final class AutocompleteEngine {
         // little context) and any Esc suppression for the current field, then
         // requests immediately (no debounce — this is an explicit ask).
         if keyCode == Self.kBacktick, controlHeld {
-            refreshSuggestion()
+            retriggerAfterTap()
             return true
         }
 
@@ -732,7 +746,7 @@ final class AutocompleteEngine {
         // fresh completion immediately. Swallowed so the app never receives the
         // "…" the keystroke would otherwise type.
         if keyCode == Self.kPeriod, optionHeld, !controlHeld {
-            refreshSuggestion()
+            retriggerAfterTap()
             return true
         }
 
@@ -767,10 +781,19 @@ final class AutocompleteEngine {
                 // Tab accepts one word at a time (press repeatedly to walk the
                 // suggestion word by word). RightArrow accepts the whole
                 // suggestion; ⌥→ accepts a single word.
-                if keyCode == Self.kTab || optionHeld {
-                    acceptFirstWord()
-                } else {
-                    acceptCurrentSuggestion()
+                // #2361: the swallow is decided here from the live ghost; the accept
+                // itself (an AX re-read of the field, then synthetic insertion) runs
+                // after the callback, in key order with every other keystroke's work.
+                let wordAccept = keyCode == Self.kTab || optionHeld
+                Self.afterTap { [weak self] in
+                    // A click or app switch between the key and this hop already
+                    // dismissed the ghost: nothing left to accept.
+                    guard let self, let live = self.currentSuggestion, !live.isEmpty else { return }
+                    if wordAccept {
+                        self.acceptFirstWord()
+                    } else {
+                        self.acceptCurrentSuggestion()
+                    }
                 }
                 return true // swallow the key
             }
@@ -808,7 +831,7 @@ final class AutocompleteEngine {
         // decision (this path always passes the key through), so hop them onto
         // the next main-runloop tick. main.async is FIFO, so per-keystroke
         // ordering is preserved.
-        DispatchQueue.main.async { [weak self] in
+        Self.afterTap { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // Type-through: the user typed exactly what the ghost predicted
@@ -1049,10 +1072,23 @@ final class AutocompleteEngine {
     /// an explicit ask).
     func refreshSuggestion() {
         escSuppressedFieldRect = nil
-        forceActivatedFieldRect = AXCaret.currentContext()?.fieldScreenRect ?? .infinite
+        forceActivatedFieldRect = Self.caretReader()?.fieldScreenRect ?? .infinite
         debounceTimer?.invalidate()
         clearSuggestion()
         requestSuggestion()
+    }
+
+    /// #2361: the tap-side retrigger. The swallow is unconditional, so the whole
+    /// refresh (two AX reads) runs after the callback; presses that arrive before
+    /// the hop runs ask once.
+    private func retriggerAfterTap() {
+        guard !retriggerPending else { return }
+        retriggerPending = true
+        Self.afterTap { [weak self] in
+            guard let self else { return }
+            self.retriggerPending = false
+            self.refreshSuggestion()
+        }
     }
 
     private func requestSuggestion(burst: Bool = false) {
@@ -1108,7 +1144,7 @@ final class AutocompleteEngine {
         }
 
         let caretOp = Perf.begin("ax.caret")   // #2359: the cross-process AX read, measured
-        let caretContext = AXCaret.currentContext()
+        let caretContext = Self.caretReader()
         Perf.end("ax.caret", caretOp)
         guard let context = caretContext else {
             // No focused text element (focus moved to a non-text control): tear
@@ -1730,7 +1766,7 @@ final class AutocompleteEngine {
     /// nothing matches, or when the alternate is already what's shown.
     private func tryCandidateSwap() {
         guard let buffer = candidateBuffer,
-              let context = AXCaret.currentContext() else { return }
+              let context = Self.caretReader() else { return }
         let before = context.textBefore
         let bundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         // Yield to the higher-priority sources (fix-carryover, recall): both are
@@ -1868,7 +1904,7 @@ final class AutocompleteEngine {
         guard let suggestion = currentSuggestion, !suggestion.isEmpty else { return nil }
         if isFix || replaceLength > 0 { return suggestion }
         guard let anchor = lastRenderedBefore,
-              let live = AXCaret.currentContext()?.textBefore else { return suggestion }
+              let live = Self.caretReader()?.textBefore else { return suggestion }
         switch Self.reconcile(suggestion: suggestion, anchor: anchor, live: live) {
         case .show(let s): return s
         case .reschedule: return nil
