@@ -83,6 +83,8 @@ enum AXCaret {
     /// nil if the focused element does not expose usable text.
     static func currentContext() -> CaretContext? {
         let systemWide = AXUIElementCreateSystemWide()
+        // #2370: the focused-element read messages the frontmost app on main; bound it too.
+        AXUIElementSetMessagingTimeout(systemWide, messagingTimeout)
 
         guard let focused = copyElement(systemWide, kAXFocusedUIElementAttribute) else {
             return nil

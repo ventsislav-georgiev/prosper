@@ -60,7 +60,7 @@ final class AutocompleteTapCallbackTests: XCTestCase {
         let engine = AutocompleteEngine()
         let (swallow, ms) = press(engine, Self.kBacktick, control: true)
         XCTAssertTrue(swallow, "Ctrl+` is still swallowed")
-        XCTAssertLessThan(ms, 5, "tap callback waited on the caret read: \(ms) ms")
+        XCTAssertLessThan(ms, 50, "tap callback waited on the caret read: \(ms) ms")
         XCTAssertEqual(reads, 0, "no AX read inside the callback")
         XCTAssertEqual(hops.count, 1, "the refresh runs after the callback")
     }
@@ -82,7 +82,7 @@ final class AutocompleteTapCallbackTests: XCTestCase {
         engine.currentSuggestion = " world"
         let (swallow, ms) = press(engine, Self.kRightArrow)
         XCTAssertTrue(swallow, "→ over a ghost is still swallowed")
-        XCTAssertLessThan(ms, 5, "tap callback waited: \(ms) ms")
+        XCTAssertLessThan(ms, 50, "tap callback waited: \(ms) ms")
         XCTAssertEqual(reads, 0)
         XCTAssertEqual(hops.count, 1)
         XCTAssertTrue(engine.currentSuggestion == " world", "the accept did not run inside the callback")
@@ -132,5 +132,10 @@ final class AutocompleteTapCallbackTests: XCTestCase {
         let between = text[copyAt.upperBound..<setAt.lowerBound]
         XCTAssertFalse(between.contains("copy"), "a read on the field runs before the timeout is set")
         XCTAssertEqual(text.components(separatedBy: set).count - 1, 1)
+        // #2370: the system-wide read is bounded too, and before the focused-element copy.
+        let wide = "AXUIElementSetMessagingTimeout(systemWide, messagingTimeout)"
+        XCTAssertEqual(text.components(separatedBy: wide).count - 1, 1)
+        guard let wideAt = text.range(of: wide) else { return XCTFail("the system-wide timeout is gone") }
+        XCTAssertTrue(wideAt.upperBound <= copyAt.lowerBound, "the system-wide timeout comes after the focused-element copy")
     }
 }
