@@ -1891,12 +1891,18 @@ final class XrayBottomPane: ObservableObject {
     static var floor: CGFloat { sz(120) }
     static var strip: CGFloat { sz(32) }
     static var snap: CGFloat { sz(24) }
-    @Published private(set) var fraction: CGFloat = Preferences.xrayBottomFraction.map { CGFloat($0) } ?? XrayBottomPane.standard
+    @Published private(set) var fraction: CGFloat = Preferences.xrayBottomFraction.map { CGFloat($0) } ?? XrayBottomPane.standard {
+        didSet { if (fraction == 0) != (oldValue == 0) { shownMoved() } }   // #2375: folded or unfolded: `shown` moved
+    }
     /// The drawn height and the fraction when the drag began; nil between drags.
     @Published private var start: (drawn: CGFloat, fraction: CGFloat)?
     @Published var tab = Preferences.xrayBottomTab {
-        didSet { if tab != oldValue { Preferences.xrayBottomTab = tab } }
+        didSet { if tab != oldValue { Preferences.xrayBottomTab = tab; shownMoved() } }   // #2375
     }
+    /// #2375: the tab shown here (`shown`) moved: each open panel (below() reads it) ticks now, so the ready clock of the
+    /// tab now shown starts at the switch and a due poll for it reads at once, not at the next 1 s tick. tick() is
+    /// clock-gated, so no read beyond the poll's own cadence.
+    private func shownMoved() { for p in XrayPanels.shared.open.values { p.tick() } }
     /// #2332: the X-ray tabs above folded to their strip (Preferences.xrayTopCollapsed); the pane takes the rest. At most
     /// one half is folded: a stored pair of folds reads as the bottom's alone.
     @Published private(set) var topCollapsed = Preferences.xrayTopCollapsed && Preferences.xrayBottomFraction != 0

@@ -1524,6 +1524,7 @@ final class AgentWindowModel: ObservableObject {
         guard now != old else { return }
         lastXrayShown = now
         if let old { tell(old, now) }
+        XrayPanels.shared.open[now.pane]?.tick()   // #2375: a drawer left open (its session shown again) re-reads and times now
     }
     /// The age clock: while visible the rows are rebuilt at least this often, so a row's age is never more than
     /// this behind (#1114: whole minutes, so at most one minute low, for at most this long past the minute).
@@ -3946,6 +3947,9 @@ final class AgentWindowModel: ObservableObject {
             refresh()
         }
         follow()
+        // #2375: shown again: the drawer's session is current again; its ready clock and a cancelled open's re-read start
+        // now, not at the poller's next 1 s tick (a hidden window's switch and return tells no change)
+        if v { XrayPanels.shared.open[layout.focused]?.tick() }
     }
 
     /// #1632: the age clock, built but not scheduled (a row reads its tolerance without arming it). Ages show to the

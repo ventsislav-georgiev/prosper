@@ -135,6 +135,183 @@ final class XrayReadyTests: XCTestCase {
         p.stop()
     }
 
+    // MARK: #2375 (QA v1186 f1 on #2373): the return and the bottom switch start the clock and the re-read at once
+
+    /// A window model showing "api" (visible, single pane, fake terminals), the X-ray seams pointed at it; a poll panel
+    /// on "api" open on its focused pane, current as the product's isCurrent (AgentsWindow.toggleXray), its open's reads
+    /// parked (held). All put back after; no window is built.
+    func returnRig(_ body: @MainActor (AgentWindowModel, XrayPanelModel, XrayPollTests.Clock, XrayPollTests.PollRun) async throws -> Void) async rethrows {
+        let d1 = AgentWindowD1Tests()
+        let seams = (XrayPanels.model, XrayPanels.keepRows, XrayPanels.chaptersRead)
+        defer {
+            XrayPanels.shared.open = [:]
+            (XrayPanels.model, XrayPanels.keepRows, XrayPanels.chaptersRead) = seams
+        }
+        let m = d1.windowModel(d1.store([d1.session("api", .idle, agent: "claude"), d1.session("web", .idle, agent: "claude")]))
+        defer { m.close() }
+        m.terminal.request = { AgentTerminalSpawn.local($0, cols: $1, rows: $2, dch: "/opt/example/bin/dch", env: [:]) }
+        m.terminal.spawn = { _, _ in AgentTerminalTests.FakeChild() }
+        m.setVisible(true)
+        m.select(.live(AgentSessionKey(dir: "/tmp/dch-test", name: "api")))
+        XrayPanels.model = { [weak m] _ in m }
+        XrayPanels.keepRows = { false }
+        XrayPanels.chaptersRead = { _, _ in false }
+        let clock = XrayPollTests.Clock(), run = XrayPollTests.PollRun(), p = XrayPollTests().panel(clock)
+        let pane = m.layout.focused, panels = XrayPanels.shared
+        panels.open[pane] = p   // wire: paneState is the model's (visible, live)
+        p.isCurrent = { [weak m, weak p] in
+            guard let m, let p else { return false }
+            return panels.open[pane] === p && m.newSession == nil && XrayTarget.of(m.selectedRow) == p.target
+        }
+        shownAbove(p)
+        XCTAssertTrue(p.isCurrent() && p.paneState().visible && p.paneState().live, "control: shown and live")
+        run.hold = true
+        p.read(dch: "/fake/dch", run: run.run)
+        var n = 0
+        while n < 10_000, run.held < 1 { n += 1; await Task.yield() }
+        try await body(m, p, clock, run)
+        p.stop()
+    }
+
+    func key(_ n: String) -> AgentSessionKey { AgentSessionKey(dir: "/tmp/dch-test", name: n) }
+
+    /// Hidden, switched to "web" (the ticker's tick cancels the open's reads) and back to "api", then shown: the window
+    /// tells no change (now == last), yet the drawer is current again. Its ready clock starts and its reads start again at
+    /// the show itself, with no tick() call. Red with the setVisible hook removed (mutant return_on_show): no read, no op.
+    func testShownAgainAfterAHiddenSwitchReadsAndTimesAtTheShow() async throws {
+        let ops = try await withSink {
+            try await returnRig { m, p, clock, run in
+                let old = p.reading
+                m.setVisible(false)
+                m.select(.live(key("web")))
+                XCTAssertFalse(p.isCurrent(), "control: another session")
+                clock.t = XrayPollTests.base + 1
+                p.tick()   // the 1 s ticker while hidden (not the path under test): the open's reads are cancelled
+                await old?.value
+                XCTAssertFalse(p.answered, "control: the open never answered")
+                XCTAssertTrue(p.readyFrom.isEmpty, "control: not current, no show")
+                m.select(.live(key("api")))
+                let before = run.tasksReads
+                run.hold = false
+                clock.t = XrayPollTests.base + 2
+                m.setVisible(true)
+                XCTAssertTrue(p.readyFrom[.tasks] == XrayPollTests.base + 2, "the ready clock starts at the show")
+                XCTAssertTrue(p.reading != nil, "the open's reads start again at the show, before any tick")
+                clock.t = XrayPollTests.base + 2.25
+                await p.reading?.value
+                XCTAssertEqual(run.tasksReads, before + 1)
+                XCTAssertTrue(p.answered)
+            }
+        }
+        XCTAssertEqual(ops["xray.ready.tasks"], [250], "from the show to the answer")
+    }
+
+    /// Visible: a switch to "web" whose handler left the drawer open (the told change; toggleXray refuses before closing
+    /// anything when XrayPanels.dch() is nil) cancels the open's reads at the switch, and the switch back starts the clock
+    /// and the reads at once, with no tick() call. Red with the noteXrayShown hook removed (mutant return_on_told).
+    func testAToldSwitchAwayAndBackCancelsAndReadsAtTheSwitch() async throws {
+        let ops = try await withSink {
+            try await returnRig { m, p, clock, run in
+                var told = 0
+                m.xrayShownChanged = { _, _ in told += 1 }   // the drawer stays open, as under a closed gate
+                let old = p.reading
+                clock.t = XrayPollTests.base + 1
+                m.select(.live(key("web")))
+                XCTAssertEqual(told, 1, "control: the switch is told")
+                // a read left running is parked (run.hold) and would never answer: fail, release and stop it, never hang
+                guard p.reading == nil else {
+                    XCTFail("hidden by the switch: the open's reads are cancelled at once")
+                    run.hold = false; run.answer(); old?.cancel(); return
+                }
+                await old?.value
+                XCTAssertTrue(p.readyFrom.isEmpty)
+                let before = run.tasksReads
+                run.hold = false
+                clock.t = XrayPollTests.base + 3
+                m.select(.live(key("api")))
+                XCTAssertEqual(told, 2)
+                XCTAssertTrue(p.readyFrom[.tasks] == XrayPollTests.base + 3, "the ready clock starts at the return")
+                XCTAssertTrue(p.reading != nil, "the open's reads start again at the return, before any tick")
+                clock.t = XrayPollTests.base + 3.5
+                await p.reading?.value
+                XCTAssertEqual(run.tasksReads, before + 1)
+                XCTAssertTrue(p.answered)
+            }
+        }
+        XCTAssertEqual(ops["xray.ready.tasks"], [500])
+    }
+
+    /// An open panel on the shared bottom pane (its product `below`), the Questions seam on, the open's reads answered;
+    /// the pane at `tab`, folded or not. XrayBottomPane.shared and its stored keys are put back after.
+    func bottomRig(tab: XrayBottomTab, folded: Bool,
+                   _ body: @MainActor (XrayBottomPane, XrayPanelModel, XrayQuestionsTabTests.Clock, XrayQuestionsRetryTests.Runner) async throws -> Void) async rethrows {
+        let b = XrayBottomPane.shared, d = Preferences.defaults, keys = ["xrayBottomTab", "xrayBottomFraction", "xrayTopCollapsed"]
+        XCTAssertFalse(d === UserDefaults.standard, "a private defaults store")
+        let saved = keys.map { d.object(forKey: $0) }, was = (b.tab, b.collapsed, b.topCollapsed)
+        let gate = (XrayPanels.questionsTab, XrayPanels.keepRows)
+        defer {
+            XrayPanels.shared.open = [:]
+            b.tab = was.0
+            if was.1 { b.fold(top: false, true) } else if was.2 { b.fold(top: true, true) } else { b.reset() }
+            for (k, v) in zip(keys, saved) { if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } }
+            (XrayPanels.questionsTab, XrayPanels.keepRows) = gate
+        }
+        XrayPanels.questionsTab = { true }
+        XrayPanels.keepRows = { false }
+        b.reset()
+        b.tab = tab
+        if folded { b.fold(top: false, true) }
+        let r = XrayQuestionsRetryTests.Runner((0, XrayQuestionsTabTests.out)), clock = XrayQuestionsTabTests.Clock()
+        let p = XrayQuestionsRetryTests().panel()
+        p.now = { clock.t }
+        p.mtime = { _ in XrayChaptersTests.base }
+        XrayPanels.shared.open[UUID()] = p
+        p.paneState = { (true, true) }   // after wire (no model for this pane)
+        p.above = { true }
+        p.unfoldTop = {}
+        p.read(dch: "/fake/dch", run: r.run)
+        await p.reading?.value
+        XCTAssertTrue(p.answered && p.has(.questions), "control: the open read Questions")
+        XCTAssertTrue(p.below() == nil, "control: no panel tab shown below")
+        try await body(b, p, clock, r)
+        p.stop()
+    }
+
+    /// The bottom pane switched to Questions 40 s after the open: its show (complete: ~0) is timed from the switch and its
+    /// due 30 s poll reads at the switch, with no tick() call. Red with the tab didSet hook removed (bottom_tab_switch).
+    func testABottomTabSwitchTimesAndPollsAtTheSwitch() async throws {
+        let ops = try await withSink {
+            try await bottomRig(tab: .agents, folded: false) { b, p, clock, r in
+                clock.t = XrayChaptersTests.base + 40
+                b.show(.questions)
+                XCTAssertTrue(p.readyDone.contains(.questions), "timed at the switch (complete on show)")
+                XCTAssertTrue(p.reading != nil, "the due poll starts at the switch, before any tick")
+                clock.t = XrayChaptersTests.base + 40.5
+                await p.reading?.value
+                XCTAssertEqual(r.count("questions"), 2, "one poll: the open's and this")
+            }
+        }
+        XCTAssertEqual(ops["xray.ready.questions"], [0])
+    }
+
+    /// The bottom pane folded at Questions, unfolded by a header group's show (the same tab: no tab change): the show is
+    /// timed and the due poll reads at the unfold, with no tick() call. Red with the fraction didSet hook removed
+    /// (bottom_unfold).
+    func testUnfoldingTheBottomPaneTimesAndPollsAtTheUnfold() async throws {
+        let ops = try await withSink {
+            try await bottomRig(tab: .questions, folded: true) { b, p, clock, r in
+                clock.t = XrayChaptersTests.base + 40
+                b.show(.questions)
+                XCTAssertFalse(b.collapsed, "control: unfolded")
+                XCTAssertTrue(p.readyDone.contains(.questions), "timed at the unfold")
+                XCTAssertTrue(p.reading != nil, "the due poll starts at the unfold, before any tick")
+                await p.reading?.value
+                XCTAssertEqual(r.count("questions"), 2, "one poll: the open's and this")
+            }
+        }
+        XCTAssertEqual(ops["xray.ready.questions"], [0])
+    }
+
     /// A follow's lines after a quiet `wait` are taken at once (the snapshot, a block); lines within `wait` of the last
     /// drain wait out the rest of it (still one take per `wait`). Red at base: every first line waited the full 100 ms.
     func testPendingLinesDrainAtOnceAfterAQuietWait() {
