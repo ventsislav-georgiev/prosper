@@ -1,0 +1,54 @@
+{
+  "entry": 2355,
+  "filter": "AgentStatsGlitchTests|AgentStatsTests",
+  "mutants": [
+    {
+      "name": "2355-keyByLabel",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "if sums[b.id] == nil { firstSeen.append(b.id); label[b.id] = b.part }\n            sums[b.id, default: 0] += b.points",
+      "new": "if sums[b.part] == nil { firstSeen.append(b.part); label[b.part] = b.part }\n            sums[b.part, default: 0] += b.points",
+      "expect": "killed",
+      "note": "worker sb2355a keyByLabel"
+    },
+    {
+      "name": "2355-foldKeepsByLabel",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "if kept.contains(b.id) {",
+      "new": "if kept.contains(b.part) {",
+      "expect": "killed",
+      "note": "worker sb2355a foldKeepsByLabel"
+    },
+    {
+      "name": "2355-chartColourByLabel",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": ".foregroundStyle(by: .value(\"Part\", b.id))",
+      "new": ".foregroundStyle(by: .value(\"Part\", b.part))",
+      "expect": "survives",
+      "note": "DESCRIBED ONLY by the worker: no test reaches the SwiftUI chart body"
+    },
+    {
+      "name": "2355-sessionIdIsName",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "series($0.totals, name(m), \"s:\" + m)",
+      "new": "series($0.totals, name(m), name(m))",
+      "expect": "killed",
+      "note": "worker sb2355a sessionIdIsName"
+    },
+    {
+      "name": "2355-groupIdIsName",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "\"g:\\(i)\") }",
+      "new": "g.name ?? \"Sessions\") }",
+      "expect": "killed",
+      "note": "worker sb2355a groupIdIsName"
+    },
+    {
+      "name": "2355-otherNotGrey",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "p == AgentStatsTable.otherID ? .gray",
+      "new": "p == AgentStatsTable.otherID ? palette[0]",
+      "expect": "killed",
+      "note": "worker sb2355a otherNotGrey"
+    }
+  ]
+}

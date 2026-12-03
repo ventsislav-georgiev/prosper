@@ -37,10 +37,10 @@
     {
       "name": "2348-rank-ascending",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
-      "old": "return x != y ? x > y :",
-      "new": "return x != y ? x < y :",
+      "old": "            if x != y { return x > y }",
+      "new": "            if x != y { return x < y }",
       "expect": "killed",
-      "note": "worker sg2348a rank_ascending"
+      "note": "worker sg2348a rank_ascending (re-anchored after #2355)"
     },
     {
       "name": "2348-colours-repeat",
