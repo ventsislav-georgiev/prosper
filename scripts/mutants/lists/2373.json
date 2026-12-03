@@ -1,0 +1,46 @@
+{
+  "entry": 2373,
+  "filter": "XrayReadyTests",
+  "mutants": [
+    {
+      "name": "2373-ready-at-partial",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "func ready(_ t: XrayTab) -> Bool { loaded && !loading(t) && !pending.contains(t) && !cut.contains(t) }",
+      "new": "func ready(_ t: XrayTab) -> Bool { loaded && !loading(t) && !cut.contains(t) }",
+      "expect": "killed",
+      "note": "#2373 ready(_:) ignores pending: the ready op is recorded at partial rows"
+    },
+    {
+      "name": "2373-ready-never-recorded",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "            Self.recordReady(t, at.timeIntervalSince(from))\n",
+      "new": "            _ = from\n",
+      "expect": "killed",
+      "note": "#2373 the xray.ready op is never recorded"
+    },
+    {
+      "name": "2373-ready-no-bottom",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "            if let b = below() { shown.insert(b) }\n",
+      "new": "",
+      "expect": "killed",
+      "note": "#2373 the bottom pane's tab is not timed"
+    },
+    {
+      "name": "2373-first-read-waits-timer",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+      "old": "guard !answered || now().timeIntervalSince(lastRead) >= interval else { return }",
+      "new": "guard now().timeIntervalSince(lastRead) >= interval else { return }",
+      "expect": "killed",
+      "note": "#2373 a cancelled first read waits for the poll timer again"
+    },
+    {
+      "name": "2373-pending-full-wait",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
+      "old": "        return since >= Self.wait ? 0 : Self.wait - since\n",
+      "new": "        return Self.wait\n",
+      "expect": "killed",
+      "note": "#2373 follow lines wait the full 100 ms again"
+    }
+  ]
+}

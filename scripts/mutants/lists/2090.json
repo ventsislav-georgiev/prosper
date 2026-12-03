@@ -26,8 +26,8 @@
   {
    "name": "tab-switch-clears-memo",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "topRow = nil; listGen &+= 1; visitedTabs.insert(tab) }",
-   "new": "topRow = nil; listGen &+= 1; visitedTabs.insert(tab); promptMemo = nil }",
+   "old": "topRow = nil; listGen &+= 1; visitedTabs.insert(tab); readyTick() }",
+   "new": "topRow = nil; listGen &+= 1; visitedTabs.insert(tab); readyTick(); promptMemo = nil }",
    "expect": "killed"
   },
   {
