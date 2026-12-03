@@ -1,0 +1,54 @@
+{
+ "entry": 2365,
+ "filter": "ExtensionMenuBarCoalesceTests",
+ "mutants": [
+  {
+   "name": "2365-M1_title_always",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionMenuBar.swift",
+   "old": "if let button = item.button, last?.title != title || last?.icon != icon {",
+   "new": "if let button = item.button, true || last?.title != title || last?.icon != icon {",
+   "expect": "killed",
+   "note": "#2365 menu bar no-op set"
+  },
+  {
+   "name": "2365-M2_menu_always",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionMenuBar.swift",
+   "old": "if menuKey != nil, last?.menu == menuKey { return }",
+   "new": "if false, menuKey != nil, last?.menu == menuKey { return }",
+   "expect": "killed",
+   "note": "#2365 menu bar no-op set"
+  },
+  {
+   "name": "2365-M3_title_ignores_icon",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionMenuBar.swift",
+   "old": "if let button = item.button, last?.title != title || last?.icon != icon {",
+   "new": "if let button = item.button, last?.title != title {",
+   "expect": "killed",
+   "note": "#2365 menu bar no-op set"
+  },
+  {
+   "name": "2365-M4_remove_keeps_draw",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionMenuBar.swift",
+   "old": "        drawn[k] = nil\n        if let item = items.removeValue(forKey: k)",
+   "new": "        if let item = items.removeValue(forKey: k)",
+   "expect": "killed",
+   "note": "#2365 menu bar no-op set"
+  },
+  {
+   "name": "2365-M5_removeAll_keeps_draw",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionMenuBar.swift",
+   "old": "            items[k] = nil\n            drawn[k] = nil\n",
+   "new": "            items[k] = nil\n",
+   "expect": "killed",
+   "note": "#2365 menu bar no-op set"
+  },
+  {
+   "name": "2365-M6_menu_ignores_rows",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionMenuBar.swift",
+   "old": "let menuKey = try? JSONSerialization.data(withJSONObject: entries, options: [.sortedKeys])",
+   "new": "let menuKey = try? JSONSerialization.data(withJSONObject: [entries.count], options: [.sortedKeys])",
+   "expect": "killed",
+   "note": "#2365 menu bar no-op set"
+  }
+ ]
+}
