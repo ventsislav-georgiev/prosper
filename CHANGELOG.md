@@ -92,6 +92,9 @@ tag from the now-released section and put it on the new top draft.
   hour and its points, never by the internal row id the chart keys its colours on.
 - Performance diagnostics now name the slowest piece of work inside each recorded main-thread stall,
   and count Prosper's windows by kind, so the cause of a stall can be found.
+- Improved: a terminal pane that prints fast now updates at most once per screen frame instead of
+  once per chunk of output, so the app stays smoother while a session streams; a single burst (like
+  a keystroke echo) still shows at once.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

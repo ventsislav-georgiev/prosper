@@ -47,8 +47,10 @@ final class AgentTerminalTests: XCTestCase {
     final class FakeScreen: AgentTerminalScreen {
         let events: AgentTerminalScreenEvents
         var fed: [UInt8] = []
+        /// #2362: feed calls (one per drain that had bytes).
+        var feeds = 0
         init(_ events: AgentTerminalScreenEvents) { self.events = events }
-        func feed(_ bytes: [UInt8]) { fed += bytes }
+        func feed(_ bytes: [UInt8]) { fed += bytes; feeds += 1 }
     }
 
     /// Delays run only when the test advances time.
@@ -292,6 +294,112 @@ final class AgentTerminalTests: XCTestCase {
         box.close()
         wait(for: [closed], timeout: 5)
         XCTAssertEqual(box.count, 0)
+    }
+
+    /// #2362 (stalls R3): red if a put after a quiet frame waits, a put inside the frame of the last take does not wait
+    /// out the rest of it, or an empty take restarts the frame. A fake clock in ns.
+    func testInboxDelaysADrainOnlyInsideTheFrameOfTheLastTake() {
+        final class Now: @unchecked Sendable { var ns: UInt64 = 1_000_000_000 }
+        let t = Now()
+        let box = AgentTerminalInbox(frame: 0.016, now: { t.ns })
+        XCTAssertTrue(box.put([1]))
+        XCTAssertEqual(box.delay(), 0, "a first burst drains at once")
+        XCTAssertEqual(box.take(), [1])
+        t.ns += 4_000_000
+        XCTAssertTrue(box.put([2]))
+        XCTAssertEqual(box.delay(), 0.012, accuracy: 1e-9, "4 ms after a take: the rest of the frame")
+        XCTAssertFalse(box.put([3]), "joined to the held drain")
+        t.ns += 12_000_000
+        XCTAssertEqual(box.take(), [2, 3], "in order, joined")
+        t.ns += 16_000_000
+        XCTAssertTrue(box.put([4]))
+        XCTAssertEqual(box.delay(), 0, "a frame quiet: no added latency")
+        XCTAssertEqual(box.take(), [4])
+        t.ns += 20_000_000
+        XCTAssertEqual(box.take(), [], "an empty take")
+        XCTAssertTrue(box.put([5]))
+        XCTAssertEqual(box.delay(), 0, "an empty take is no feed: the frame is the last real one's")
+        XCTAssertEqual(AgentTerminalInbox(frame: 0).delay(), 0)
+        XCTAssertEqual(AgentTerminalInbox.displayFrame, 1.0 / 60, accuracy: 1e-9)
+    }
+
+    /// #2362 (done-when): 20 puts in one main turn are one feed of the joined bytes.
+    @MainActor
+    func testTwentyPutsInOneMainTurnAreOneFeed() {
+        let rig = Rig()
+        rig.c.attach(Self.key)
+        rig.grid(80, 24)
+        guard let io = rig.ios.first else { return XCTFail("no client") }
+        for i in 0..<20 { io.output(Array("\(i),".utf8)) }
+        wait("fed") { rig.screen?.fed.isEmpty == false }
+        spin()
+        XCTAssertEqual(rig.screen?.feeds, 1)
+        XCTAssertEqual(String(decoding: rig.screen?.fed ?? [], as: UTF8.self), (0..<20).map { "\($0)," }.joined())
+        rig.c.detach()
+    }
+
+    /// #2362 (stalls R3): measured before/after. A pump that hands over a burst every ~1 ms for ~60 ms while main is idle
+    /// made one main hop and feed per burst (the parent: ~60); now at most one per display frame (~4-5). Red at more
+    /// feeds than frames elapsed + 2, or a lost, doubled or reordered byte. The TD2362 line prints the numbers.
+    @MainActor
+    func testStreamingOutputFeedsAtMostOncePerFrame() {
+        let before = stream(frame: 0)   // the parent's hand-off: a hop per put
+        let after = stream(frame: AgentTerminalInbox.displayFrame)
+        print("TD2362 streaming 60 bursts: before \(before.feeds) feeds in \(String(format: "%.3f", before.took)) s, "
+              + "after \(after.feeds) feeds in \(String(format: "%.3f", after.took)) s")
+        XCTAssertGreaterThanOrEqual(after.feeds, 1)
+        // Takes are a frame apart, so the bound is the frames the stream took, + 2 (a slow host stretches the pump and
+        // the bound with it; one feed per burst stays far over it while bursts come faster than a frame).
+        XCTAssertLessThanOrEqual(after.feeds, Int(after.took / AgentTerminalInbox.displayFrame) + 2,
+                                 "\(after.feeds) feeds in \(after.took) s")
+    }
+
+    /// 60 bursts from a pump thread, ~1 ms apart, main idle; every byte checked. The feeds and the seconds it took.
+    @MainActor
+    private func stream(frame: TimeInterval, file: StaticString = #filePath, line: UInt = #line) -> (feeds: Int, took: TimeInterval) {
+        let rig = Rig()
+        rig.c.drainFrame = frame
+        rig.c.attach(Self.key)
+        rig.grid(80, 24)
+        guard let io = rig.ios.first else { XCTFail("no client", file: file, line: line); return (0, 0) }
+        let n = 60
+        let done = expectation(description: "pumped")
+        let start = Date()
+        DispatchQueue.global().async {
+            for i in 0..<n { io.output(Array("b\(i);".utf8)); usleep(1000) }
+            done.fulfill()
+        }
+        let want = (0..<n).map { "b\($0);" }.joined()
+        wait("all fed", file: file, line: line) { rig.screen?.fed.count == want.utf8.count }
+        let took = Date().timeIntervalSince(start)
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(String(decoding: rig.screen?.fed ?? [], as: UTF8.self), want, "in order, nothing lost or doubled",
+                       file: file, line: line)
+        let feeds = rig.screen?.feeds ?? 0
+        rig.c.detach()
+        return (feeds, took)
+    }
+
+    /// #2362: red if a drain held for the frame loses the tail when the client exits first: the exit feeds it to this
+    /// screen before the end shows.
+    @MainActor
+    func testExitDrainsATailHeldForTheFrame() {
+        let rig = Rig()
+        rig.c.drainFrame = 30   // the held drain never fires inside the row
+        rig.c.attach(Self.key)
+        rig.grid(80, 24)
+        guard let io = rig.ios.first else { return XCTFail("no client") }
+        io.output(Array("head|".utf8))
+        wait("head fed") { rig.screen?.fed.isEmpty == false }
+        io.output(Array("tail".utf8))
+        spin()
+        XCTAssertEqual(String(decoding: rig.screen?.fed ?? [], as: UTF8.self), "head|", "inside the frame: held")
+        rig.live = false   // the session is gone: an exit 0 ends it (no reattach)
+        io.exit(0)
+        wait("ended") { rig.c.phase == .ended }
+        XCTAssertEqual(String(decoding: rig.screen?.fed ?? [], as: UTF8.self), "head|tail", "the tail reached the screen")
+        XCTAssertEqual(rig.screen?.feeds, 2)
+        rig.c.detach()
     }
 
     @MainActor
@@ -708,6 +816,7 @@ final class AgentTerminalTests: XCTestCase {
             _ = NSApplication.shared
             self.rig = rig
             rig.c.makeScreen = { AgentGhosttyScreen($0) }
+            rig.c.drainFrame = 0   // #2362: `output` parses before it returns; the coalescing has its own rows
             host.look = { [app] in app }
             host.pasteboard = { [pb] in pb }
             host.owner = rig.c

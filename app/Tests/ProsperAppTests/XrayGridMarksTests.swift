@@ -54,6 +54,7 @@ final class XrayGridMarksTests: XCTestCase {
         let r = Rig(t: t, v: v)
         t.spawn = { [weak r] _, io in let c = AgentTerminalTests.FakeChild(); r?.child = c; r?.io = io; return c }
         t.makeScreen = { AgentTerminalTests.FakeScreen($0) }
+        t.drainFrame = 0   // #2362: a hop per put, so a main.async queued after an output runs after its drain
         v.owner = t
         t.view = v
         v.gridMetrics = grid

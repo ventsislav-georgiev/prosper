@@ -118,12 +118,35 @@ final class AgentGhosttyScreen: AgentTerminalScreen {
 /// The pump-to-main hand-off: the pump appends, main drains everything at once with at most one
 /// drain block in flight. Past `cap` unfed bytes the pump waits, so the pty stops being read, the
 /// dch client blocks and the master (OUT_CAP) is the bound. `close` wakes a waiting pump for good.
+/// #2362 (stalls R3): at most one drain per `frame` while output streams. A burst after a quiet frame drains at
+/// once; one inside the frame of the last take waits out the rest of it (`delay`), and what arrives meanwhile joins it.
 final class AgentTerminalInbox: @unchecked Sendable {
     static let cap = 1 << 20
+    /// One display frame at 60 Hz.
+    static let displayFrame: TimeInterval = 1.0 / 60
     private let cond = NSCondition()
     private var buffer: [UInt8] = []
     private var scheduled = false
     private var closed = false
+    private let frameNs: UInt64
+    private let now: @Sendable () -> UInt64
+    /// When a take last handed bytes to main (`now` ns); nil: never.
+    private var lastTake: UInt64?
+
+    init(frame: TimeInterval = AgentTerminalInbox.displayFrame, now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) {
+        frameNs = frame > 0 && frame.isFinite ? UInt64((min(frame, 60) * 1e9).rounded()) : 0
+        self.now = now
+    }
+
+    /// How long the drain a put just scheduled waits: 0 unless the last take is under a frame old.
+    func delay() -> TimeInterval {
+        cond.lock()
+        defer { cond.unlock() }
+        guard let last = lastTake else { return 0 }
+        let t = now()
+        let elapsed = t >= last ? t - last : 0
+        return elapsed >= frameNs ? 0 : Double(frameNs - elapsed) / 1e9
+    }
 
     /// True when the caller must schedule a drain (none in flight).
     func put(_ bytes: [UInt8]) -> Bool {
@@ -143,6 +166,7 @@ final class AgentTerminalInbox: @unchecked Sendable {
         let out = buffer
         buffer = []
         scheduled = false
+        if !out.isEmpty { lastTake = now() }
         cond.broadcast()
         return out
     }
@@ -503,6 +527,8 @@ final class AgentTerminalController: ObservableObject {
     var keptInboxBytes: Int { kept.reduce(0) { $0 + $1.inbox.count } }
     /// Main-thread drains that reached a kept inbox: one per keep at most (the inbox stays scheduled, so no more hops).
     private(set) var keptDrains = 0
+    /// #2362: the inbox's coalescing window (a test widens it to hold a drain back for sure).
+    var drainFrame = AgentTerminalInbox.displayFrame
     /// #1793: the `dch --passive|--active` processes asked for (at most one per keep or restore; none below dch 1.130.0).
     private(set) var passiveToggles = 0
     private static var keptTick = 0
@@ -745,7 +771,7 @@ final class AgentTerminalController: ObservableObject {
     private func start() {
         guard let key, key != launching, let grid, child == nil, phase == .attaching,
               screenWaitOver || (versionKnown && screenGrid.map({ $0 == grid }) == true) else { return }
-        let box = AgentTerminalInbox()
+        let box = AgentTerminalInbox(frame: drainFrame)
         inbox = box
         // Every attach asks again, a re-attach too: it always has a fresh screen (no history kept to repeat).
         let asks = version.map { DchCommand.isAtLeast($0, Self.scrollbackDch) } ?? false
@@ -791,7 +817,9 @@ final class AgentTerminalController: ObservableObject {
         AgentTerminalIO(
             output: { [weak owner] bytes in
                 guard box.put(bytes) else { return }
-                DispatchQueue.main.async { MainActor.assumeIsolated { owner?.drain(box) } }
+                let wait = box.delay()   // #2362: one main hop per frame while it streams, none held for a lone burst
+                guard wait > 0 else { return DispatchQueue.main.async { MainActor.assumeIsolated { owner?.drain(box) } } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait) { MainActor.assumeIsolated { owner?.drain(box) } }
             },
             exit: { [weak owner] code in
                 DispatchQueue.main.async { MainActor.assumeIsolated { owner?.childExited(code, box) } }
@@ -891,6 +919,8 @@ final class AgentTerminalController: ObservableObject {
     }
 
     private func childExited(_ code: Int32, _ box: AgentTerminalInbox) {
+        // #2362: a drain held for the frame may still be pending: the tail reaches this screen before the exit's effects.
+        if box === inbox { drain(box) }
         guard box === inbox, let key else {
             // #1782: a kept client that ended (the session ended, or it was detached) is dropped; showing it attaches anew.
             if let i = kept.firstIndex(where: { $0.inbox === box }) { release(kept.remove(at: i), exited: true) }
