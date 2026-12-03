@@ -47,6 +47,8 @@ tag from the now-released section and put it on the new top draft.
 - Improved: copying an image or text no longer makes Prosper stutter: the clipboard history now
   encodes, encrypts and saves in the background, and saves its list once per burst of copies instead
   of on every copy (a quit still saves the last clip).
+- Fixed: after Prosper restarts or updates, Stats and new sessions find the agent kit's tools
+  without opening the kit's Settings page.
 
 ## v2.184.0
 - Agent Sessions Stats: Tab, Shift-Tab and Space now reach the Stats view's controls (the Today / 7 days / 30 days

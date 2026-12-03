@@ -311,6 +311,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         KitRuntimes.shared = KitRuntimes(configHome: ManagedConfigProvider.live.stateOnly()?.roots.configHome,
                                          records: { [weak self] in self?.extensions.records ?? [] }, loginPath: { LoginPath.read() },
                                          make: { KitRuntime(provider: .live, store: $0, isTrusted: $1) })
+        // #2372: the registry is loaded (discover() above): validate the live kits again off main, then a Stats view
+        // opened meanwhile without its tool reads the bins again
+        KitRuntimes.shared?.restoreAtLaunch { AgentsWindow.shared.model?.kitBinsChanged() }
         Task.detached { _ = ManagedConfigProvider.live.get() }
         // An `.invoke` key rule (hammerspoon-compat hotkeys) re-invokes its named Lua
         // handler off-main on the owning extension's lane, exactly like a timer/event.

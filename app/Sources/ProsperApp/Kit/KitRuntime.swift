@@ -156,6 +156,7 @@ final class KitRuntime: @unchecked Sendable {
     private var wiring: String? // nil: the last wiring landed
     private var sluggedHere = false // this drive's shims step wrote kit.env's first KIT_SLUG (QA R1408-i1)
     private var busy = false // #918 S1: an op holds the runtime
+    private var waiters: [CheckedContinuation<Bool, Never>] = [] // #2372: launch restores waiting for the op to end
     static let busyText = "busy: another kit action is running"
     /// Why the persisted state was not restored at init (nil: restored, or no file). The runtime then starts with nothing
     /// applied, and every call that needs an applied kit is refused with this text.
@@ -238,7 +239,41 @@ final class KitRuntime: @unchecked Sendable {
         }
     }
 
-    private func end() { lock.withLock { busy = false } }
+    private func end() {
+        let w = lock.withLock { () -> [CheckedContinuation<Bool, Never>] in
+            busy = false
+            defer { waiters = [] }
+            return waiters
+        }
+        for c in w { c.resume(returning: true) } // try begin() again
+    }
+
+    /// #2372: like begin(), but a busy runtime is waited for, never refused: each end() wakes the waiters to try again.
+    private func beginWhenFree() async {
+        while await withCheckedContinuation({ (c: CheckedContinuation<Bool, Never>) in
+            let took = lock.withLock { () -> Bool in
+                guard busy else { busy = true; return true }
+                waiters.append(c)
+                return false
+            }
+            if took { c.resume(returning: false) }
+        }) {}
+    }
+
+    /// #2372: a launch restore is waiting for the op that holds the runtime (a row's observation point).
+    var restoreWaiting: Bool { lock.withLock { !waiters.isEmpty } }
+
+    /// #2372: after a relaunch, once, off main: restoreKits for a trusted kit with an applied state, so liveBins answers
+    /// without the pane's refresh. No managed config is needed (restoreKits reads only the kit's own dirs). Busy: waits
+    /// for the op to end and then restores (the op may have restored already: restoreKits skips a validated version).
+    /// R1423-i2 holds: a live copy that fails the re-validation stays out of `kits`.
+    func restoreAtLaunch(_ ext: LoadedExtension) async {
+        guard isTrusted(ext.id), current != nil else { return }
+        await beginWhenFree()
+        defer { end() } // restoreAtLaunch
+        let host = await ExtensionRegistry.bundleVersion
+        _ = restoreKits(ext, host: host) // launch
+    }
 
     private var configHome: URL { URL(fileURLWithPath: store.layout.configHome, isDirectory: true) }
 

@@ -1303,6 +1303,13 @@ final class AgentWindowModel: ObservableObject {
         m.load()
     }
 
+    /// #2372: the live kit bins changed (the launch restore finished): an open Stats view that found no tool opens again
+    /// at its level with the bins read again; an open one with its tool, or none open, stays as it is.
+    func kitBinsChanged() {
+        guard let s = stats, s.tool == nil, AgentStatsRequest.toolPath(bins: statsBins()) != nil else { return }
+        openStats(s.level)
+    }
+
     /// #2326 seam: how the window's accessibility notice is posted (tests record it).
     var statsAXPost: (NSWindow, NSAccessibility.Notification) -> Void = { NSAccessibility.post(element: $0, notification: $1) }
 

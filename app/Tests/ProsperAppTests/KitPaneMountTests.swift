@@ -240,6 +240,121 @@ final class KitPaneMountTests: XCTestCase {
         XCTAssertTrue(src.contains("KitPaneView(model: model, opener: KitPaneOpener("), "the mount shows KitPaneView with the opener")
     }
 
+    // MARK: #2372: the launch restore
+
+    /// Polls `ok` (lock-only reads) every 10 ms for up to 10 s.
+    private func until(_ ok: () -> Bool) async -> Bool {
+        for _ in 0..<1000 {
+            if ok() { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return ok()
+    }
+
+    /// An applied kit, then a relaunch (a fresh owner over the same roots): no bin before the launch hook, the bin after
+    /// it, with no pane refresh; `done` ran. A disabled kit at launch is not restored (enabled later: still no bin).
+    func testLaunchRestoreValidatesTheLiveKitWithoutAPaneRefresh() async throws {
+        final class Box { var rec: ExtensionRecord? }
+        let e = try kitPaneEnv()
+        let box = Box()
+        box.rec = ExtensionRecord(loaded: try kitPaneSource(e, id: Self.ext), enabled: true, trusted: true)
+        let first = kitPaneOwner(e) { box.rec.map { [$0] } ?? [] }
+        let applied = try await XCTUnwrap(first.runtime(for: Self.ext)).apply(try XCTUnwrap(box.rec).loaded, source: .local, otherKitSlugs: [])
+        XCTAssertTrue(applied.refused == nil && applied.failures.isEmpty, "\(String(describing: applied.refused)) \(applied.failures)")
+        let bin = try KitStore.layout(configHome: e.roots.configHome, extID: Self.ext).bin
+
+        let again = kitPaneOwner(e) { box.rec.map { [$0] } ?? [] }
+        XCTAssertEqual(again.liveBins(), [], "after a relaunch, before the launch hook")
+        @MainActor final class Done { var ran = false }
+        let done = Done()
+        await again.restoreAtLaunch { done.ran = true }.value
+        XCTAssertTrue(done.ran, "done ran on main")
+        XCTAssertEqual(again.liveBins(), [bin], "validated at launch, no pane opened")
+
+        box.rec = ExtensionRecord(loaded: try kitPaneSource(e, id: Self.ext), enabled: false, trusted: true)
+        let off = kitPaneOwner(e) { box.rec.map { [$0] } ?? [] }
+        await off.restoreAtLaunch().value
+        box.rec = ExtensionRecord(loaded: try kitPaneSource(e, id: Self.ext), enabled: true, trusted: true)
+        XCTAssertEqual(off.liveBins(), [], "disabled at launch: not restored")
+    }
+
+    /// R1423-i2 at launch: a live copy changed on disk after the apply fails the re-validation and adds no bin.
+    func testLaunchRestoreOfATamperedLiveDirAddsNoBin() async throws {
+        let e = try kitPaneEnv()
+        let rec = ExtensionRecord(loaded: try kitPaneSource(e, id: Self.ext), enabled: true, trusted: true)
+        let first = kitPaneOwner(e) { [rec] }
+        let applied = try await XCTUnwrap(first.runtime(for: Self.ext)).apply(rec.loaded, source: .local, otherKitSlugs: [])
+        XCTAssertTrue(applied.refused == nil && applied.failures.isEmpty, "\(String(describing: applied.refused)) \(applied.failures)")
+        let layout = try KitStore.layout(configHome: e.roots.configHome, extID: Self.ext)
+        let toml = URL(fileURLWithPath: layout.live).appendingPathComponent("extension.toml")
+        let original = try Data(contentsOf: toml)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: toml.path)
+        try Data(String(decoding: original, as: UTF8.self).replacingOccurrences(of: "\"1.0.0\"", with: "\"1.0.9\"").utf8).write(to: toml)
+
+        let again = kitPaneOwner(e) { [rec] }
+        let rt = try XCTUnwrap(again.runtime(for: Self.ext))
+        XCTAssertEqual(rt.current?.live.version, "1.0.0", "the state file still names a live version")
+        await again.restoreAtLaunch().value
+        XCTAssertFalse(rt.liveValidated, "not validated again")
+        XCTAssertEqual(again.liveBins(), [], "a tampered live copy adds nothing")
+    }
+
+    /// Busy at launch: an op holds the runtime (a refresh whose config read is held, so its own restore never runs); the
+    /// launch restore waits for it instead of dropping, and once the op ends it validates the live kit.
+    func testLaunchRestoreWaitsForABusyRuntimeThenValidates() async throws {
+        final class Hold: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entered = false
+            let go = DispatchSemaphore(value: 0)
+            var isEntered: Bool { lock.withLock { entered } }
+            func make() -> Result<ManagedConfig, ManagedConfigRefusalReason> {
+                lock.withLock { entered = true }
+                go.wait()
+                return .failure(.outsideRoot)
+            }
+        }
+        let e = try kitPaneEnv()
+        let rec = ExtensionRecord(loaded: try kitPaneSource(e, id: Self.ext), enabled: true, trusted: true)
+        let first = kitPaneOwner(e) { [rec] }
+        let applied = try await XCTUnwrap(first.runtime(for: Self.ext)).apply(rec.loaded, source: .local, otherKitSlugs: [])
+        XCTAssertTrue(applied.refused == nil && applied.failures.isEmpty, "\(String(describing: applied.refused)) \(applied.failures)")
+        let bin = try KitStore.layout(configHome: e.roots.configHome, extID: Self.ext).bin
+
+        let hold = Hold()
+        let held = ManagedConfigProvider(make: { hold.make() })
+        let again = KitRuntimes(configHome: e.roots.configHome, records: { [rec] }, loginPath: { nil },
+                                make: { store, trusted in KitRuntime(provider: held, store: store, isTrusted: trusted) })
+        let rt = try XCTUnwrap(again.runtime(for: Self.ext))
+        let ext = rec.loaded
+        let op = Task.detached { await rt.refresh(ext) }
+        let entered = await until { hold.isEntered }
+        XCTAssertTrue(entered, "the op holds the runtime")
+        let launch = again.restoreAtLaunch()
+        let waiting = await until { rt.restoreWaiting }
+        XCTAssertTrue(waiting, "the launch restore waits for the op")
+        XCTAssertEqual(again.liveBins(), [], "busy: not validated yet")
+        hold.go.signal()
+        let status = await op.value
+        XCTAssertTrue(status == nil, "the op ended without its own restore (no managed config)")
+        await launch.value
+        XCTAssertEqual(again.liveBins(), [bin], "validated once the op ended")
+        XCTAssertFalse(rt.restoreWaiting)
+    }
+
+    /// The launch wiring: AppDelegate starts the restore once, after the registry's discover() and the owner, and hands
+    /// the Agent Sessions window's Stats re-read as its `done`. The source is read; nothing is launched.
+    func testAppDelegateRestoresKitsAtLaunchAfterDiscover() throws {
+        let src = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/AppDelegate.swift"), encoding: .utf8)
+        let call = "KitRuntimes.shared?.restoreAtLaunch { AgentsWindow.shared.model?.kitBinsChanged() }"
+        XCTAssertEqual(src.components(separatedBy: "restoreAtLaunch").count, 2, "one call")
+        let discover = src.range(of: "extensions.discover()")?.lowerBound
+        let owner = src.range(of: "KitRuntimes.shared = KitRuntimes(")?.lowerBound
+        let restore = src.range(of: call)?.lowerBound
+        XCTAssertTrue(discover != nil && owner != nil && restore != nil, "the three anchors are in AppDelegate")
+        if let discover, let owner, let restore { XCTAssertTrue(discover < owner && owner < restore, "after the registry and the owner") }
+    }
+
     // MARK: #1438
 
     /// R1425-s1: an applied, validated kit whose extension is then disabled adds no bin to liveBins or to a spawn's

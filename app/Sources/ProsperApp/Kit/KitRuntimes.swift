@@ -65,13 +65,25 @@ final class KitRuntimes {
         return Set(kitRecords().filter { $0.id != id }.compactMap { try? KitStore(configHome: configHome, extID: $0.id).recordedSlug() })
     }
 
+    /// #2372: once per launch, after the registry loaded: each enabled, trusted kit's runtime validates its applied
+    /// versions again off main (KitRuntime.restoreAtLaunch), so liveBins (Stats, a new session's PATH) answers without
+    /// the kit's Settings page. `done` runs on main after the last kit. Never blocks the caller.
+    @discardableResult
+    func restoreAtLaunch(done: @escaping @MainActor @Sendable () -> Void = {}) -> Task<Void, Never> {
+        let work = kitRecords().filter(\.isLive).compactMap { rec in runtime(for: rec.id).map { ($0, rec.loaded) } }
+        return Task.detached {
+            for (rt, ext) in work { await rt.restoreAtLaunch(ext) }
+            await done()
+        }
+    }
+
     /// #917 S7 (#1426): the bin dirs KitSessionEnv appends to a spawned session's PATH: each enabled, trusted kit with a live
     /// version and at least one tools piece switched on, in the registry's order. An untrusted or never-applied kit, or
     /// one whose tools pieces are all off, adds nothing.
     /// shortcut: the registry's order stands for install order and the record's manifest for the live one's pieces; read
     /// the live copy's manifest if an update may add or drop a tools piece before it is applied.
     /// R1423-i2: only a live version validated in this run (a lock-only read, no managed config): one a relaunch has not
-    /// validated again, or restoreKits refused, adds nothing until the pane's refresh validates it.
+    /// validated again (restoreAtLaunch, #2372, or the pane's refresh), or restoreKits refused, adds nothing.
     func liveBins() -> [String] {
         kitRecords().compactMap { rec -> String? in
             guard rec.isLive, let raw = rec.manifest.contributes?.kit, let rt = runtime(for: rec.id),

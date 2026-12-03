@@ -408,6 +408,37 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(AgentStatsLevel.group(.ungrouped).crumbs.map(\.title), ["All sessions", "Ungrouped"])
     }
 
+    /// #2372: Stats opened before the launch restore found no tool; when the bins change it opens again at its level with
+    /// the tool. With its tool, or with no bin yet, it stays the same model.
+    func testKitBinsChangedReopensAStatsViewThatFoundNoTool() throws {
+        let w = AgentWindowD1Tests()
+        let m = w.windowModel(w.store([]))
+        defer { m.close() }
+        m.statsRunner = FakeRunner(.success(Data(Self.fixture.utf8)))
+        let bin = tempDir().appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let tool = bin.appendingPathComponent(AgentStatsRequest.tool)
+        try Data("#!/bin/sh\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        m.kitBinsChanged()
+        XCTAssertTrue(m.stats == nil, "closed: nothing opens")
+        m.statsBins = { [] }
+        m.openStats(.group(.ungrouped))
+        let before = try XCTUnwrap(m.stats)
+        XCTAssertTrue(before.tool == nil)
+        m.kitBinsChanged()
+        XCTAssertTrue(m.stats === before, "no bin yet: the same model")
+        m.statsBins = { [bin.path] }
+        m.kitBinsChanged()
+        let after = try XCTUnwrap(m.stats)
+        XCTAssertFalse(after === before, "opened again")
+        XCTAssertEqual(after.tool, tool.path)
+        XCTAssertEqual(after.level, .group(.ungrouped), "at its level")
+        m.kitBinsChanged()
+        XCTAssertTrue(m.stats === after, "with its tool: the same model")
+        m.closeStats()
+    }
+
     func testDrillBackEscAndBreadcrumbJumps() async throws {
         let w = AgentWindowD1Tests()
         let m = w.windowModel(w.store([]))
