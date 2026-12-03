@@ -1,0 +1,46 @@
+{
+  "entry": 2372,
+  "filter": "KitPaneMountTests|AgentStatsTests/testKitBinsChangedReopensAStatsViewThatFoundNoTool",
+  "mutants": [
+    {
+      "name": "2372-launch-hook-removed",
+      "file": "app/Sources/ProsperApp/AppDelegate.swift",
+      "old": "        KitRuntimes.shared?.restoreAtLaunch { AgentsWindow.shared.model?.kitBinsChanged() }\n",
+      "new": "",
+      "expect": "killed",
+      "note": "#2372 AppDelegate starts the launch restore"
+    },
+    {
+      "name": "2372-launch-restore-noop",
+      "file": "app/Sources/ProsperApp/Kit/KitRuntimes.swift",
+      "old": "            for (rt, ext) in work { await rt.restoreAtLaunch(ext) }\n",
+      "new": "            _ = work\n",
+      "expect": "killed",
+      "note": "#2372 the launch restore validates each live kit"
+    },
+    {
+      "name": "2372-livevalidated-gate-removed",
+      "file": "app/Sources/ProsperApp/Kit/KitRuntimes.swift",
+      "old": "let live = rt.current?.live.version, !live.isEmpty, rt.liveValidated else",
+      "new": "let live = rt.current?.live.version, !live.isEmpty else",
+      "expect": "killed",
+      "note": "#2372 R1423-i2: an unvalidated or tampered live copy adds no bin"
+    },
+    {
+      "name": "2372-busy-drops-restore",
+      "file": "app/Sources/ProsperApp/Kit/KitRuntime.swift",
+      "old": "        await beginWhenFree()\n        defer { end() } // restoreAtLaunch\n",
+      "new": "        guard begin() else { return }\n        defer { end() } // restoreAtLaunch\n",
+      "expect": "killed",
+      "note": "#2372 a busy runtime is waited for, not dropped"
+    },
+    {
+      "name": "2372-stats-no-reopen",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        openStats(s.level)\n    }\n\n    /// #2326 seam",
+      "new": "        _ = s\n    }\n\n    /// #2326 seam",
+      "expect": "killed",
+      "note": "#2372 a Stats view without its tool reopens once the bins change"
+    }
+  ]
+}
