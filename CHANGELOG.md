@@ -99,6 +99,9 @@ tag from the now-released section and put it on the new top draft.
   or ask for a fresh one (Ctrl+` or ⌥.); the text-field reads now run after the key goes through,
   and a field that is slow to answer is given up on after a quarter second instead of several
   seconds.
+- Improved: Agent Island does less work every second while a session is working: an unchanged island
+  is no longer re-placed and redrawn on each poll, and session lists that pile up while Prosper is
+  busy are applied once instead of one by one.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

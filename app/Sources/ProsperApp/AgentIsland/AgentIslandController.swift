@@ -27,6 +27,44 @@ final class AgentIslandPanel: NSPanel {
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { onEscape?() } else { super.keyDown(with: event) }
     }
+    /// #2360: setFrame calls (layout's and AppKit's own), the rows' counter seam.
+    private(set) var frameSets = 0
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        frameSets += 1
+        super.setFrame(frameRect, display: flag)
+    }
+}
+
+/// #2360 (stalls R1): the poll queue's lists wait here for ONE main hop. Each list is the whole list (a tick's, a
+/// follow line's or a forced refresh's, all sent from the one serial poll queue), so one that arrives while another
+/// waits replaces it: a backlog behind a busy main thread is one apply, one store publish and one sidebar refresh, not
+/// one per list, and the newest list always lands last. A replaced list's `before` still runs, ahead of the landing.
+final class AgentIslandListHop: @unchecked Sendable {
+    typealias Before = @MainActor @Sendable () -> Void
+    private let lock = NSLock()
+    private var waiting: (sessions: [AgentSession], dirs: [String], before: [Before])?
+    private let land: @MainActor @Sendable ([AgentSession], [String]) -> Void
+    init(_ land: @escaping @MainActor @Sendable ([AgentSession], [String]) -> Void) { self.land = land }
+
+    /// Any thread. The first list since the last landing schedules the hop; later ones only replace what it lands.
+    func send(_ sessions: [AgentSession], _ dirs: [String], before: Before? = nil) {
+        lock.lock()
+        let first = waiting == nil
+        waiting = (sessions, dirs, (waiting?.before ?? []) + (before.map { [$0] } ?? []))
+        lock.unlock()
+        guard first else { return }
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.drain() } }
+    }
+
+    @MainActor private func drain() {
+        lock.lock()
+        let w = waiting
+        waiting = nil
+        lock.unlock()
+        guard let w else { return }
+        for b in w.before { b() }
+        land(w.sessions, w.dirs)
+    }
 }
 
 /// The app is never active behind the island, so the first click must count.
@@ -72,6 +110,12 @@ final class AgentIslandController {
     /// Internal for #1112's tests, which set a never-shown panel after expanding; only makePanel sets it in the app.
     var panel: AgentIslandPanel?
     private(set) var timer: DispatchSourceTimer?
+    /// #2360: the one main hop the poll queue's lists take to apply; internal for the rows (they send through it).
+    private(set) var hop: AgentIslandListHop?
+    /// #2360: the frame layout() last asked of the panel and the frame the panel then had. Both again: no setFrame.
+    private var panelPlaced: (asked: NSRect, got: NSRect)?
+    /// #2360 seam: orders the island panel in. Tests pass a recorder: a test never orders a window front.
+    var orderPanelFront: @MainActor (NSWindow) -> Void = { $0.orderFrontRegardless() }
     private(set) var outsideClick: Any?
     /// #1112: while expanded, the local click monitor and the key-window and menu-tracking observers (on `center`).
     private(set) var ownClick: Any?
@@ -346,15 +390,14 @@ final class AgentIslandController {
         onStoreChanged?()
         let poller = makePoller(), hidden = screen.hidden
         // #2163: dch's --ls-json --follow lines reach the same apply a tick's list does (parsed on the poll queue).
-        let stream: @Sendable ([AgentSession], [String]) -> Void = { [weak self] sessions, dirs in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.apply(sessions, dirs: dirs) } }
-        }
+        // #2360: the stream's lines and the ticks' lists share one hop (the latest whole list lands).
+        let hop = AgentIslandListHop { [weak self] sessions, dirs in self?.apply(sessions, dirs: dirs) }
+        self.hop = hop
+        let stream: @Sendable ([AgentSession], [String]) -> Void = { sessions, dirs in hop.send(sessions, dirs) }
         let q = queue
         q.async { poller.hidden = hidden; poller.stream = (q, stream) }
         self.poller = poller
-        let t = Self.makePollTimer(poller, queue: queue, every: pollEvery, onTick: seedTick()) { [weak self] sessions, dirs in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.apply(sessions, dirs: dirs) } }
-        }
+        let t = Self.makePollTimer(poller, queue: queue, every: pollEvery, onTick: seedTick(), onSessions: stream)
         t.resume()
         timer = t
         // #581: once per build, so the island can show with history and no live
@@ -1067,11 +1110,10 @@ final class AgentIslandController {
     /// new alias as soon as the poll gate lets it fetch. #2105 `force` (Move to group, one per user action, never on the
     /// timer): lists past the gate and always applies; `before` runs on main just before that list (no poller: at once).
     private func refreshList(force: Bool = false, before: (@MainActor @Sendable () -> Void)? = nil) {
-        guard let poller else { before?(); return }
-        queue.async { [weak self] in
+        guard let poller, let hop else { before?(); return }
+        queue.async {
             guard let sessions = poller.tick(force: force) else { return }
-            let dirs = poller.listedDirs
-            DispatchQueue.main.async { MainActor.assumeIsolated { before?(); self?.apply(sessions, dirs: dirs) } }
+            hop.send(sessions, poller.listedDirs, before: before)   // #2360: the ticks' hop, so the newest list lands last
         }
     }
 
@@ -1558,8 +1600,14 @@ final class AgentIslandController {
         if let g = currentGeometry(), g != store.geometry { store.geometry = g }
         guard shown else { panel?.orderOut(nil); return }
         let panel = self.panel ?? makePanel(store)
-        panel.setFrame(store.geometry.frame(store.size), display: true)
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        // #2360 (stalls R1): an unchanged frame is not set again (it forced a display of the panel on every tick); a
+        // frame the panel no longer has (another panel, AppKit moved it) is.
+        let frame = store.geometry.frame(store.size)
+        if panelPlaced.map({ $0.asked != frame || $0.got != panel.frame }) ?? true {
+            panel.setFrame(frame, display: true)
+            panelPlaced = (frame, panel.frame)
+        }
+        if !panel.isVisible { orderPanelFront(panel) }
     }
 
     private func makePanel(_ store: AgentIslandStore) -> AgentIslandPanel {
@@ -2684,6 +2732,8 @@ final class AgentIslandController {
         sleepObservers = []
         if let poller { queue.async { poller.stopFollows() } }   // #2163: each follow child by its own pid
         poller = nil
+        hop = nil   // a list still waiting lands on `timer == nil` and is dropped there, as before
+        panelPlaced = nil
         deferred = nil
         screen = ScreenGate()
         panel?.orderOut(nil)
