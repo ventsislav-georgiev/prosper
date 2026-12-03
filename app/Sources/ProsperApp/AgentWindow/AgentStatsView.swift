@@ -155,8 +155,8 @@ struct AgentStatsBurnChart: View {
     /// #2348 G1: the colour of each key entry, in AgentStatsTable.burnSeries' order; Other is grey. Nine entries at
     /// most, so no colour repeats.
     static let palette: [Color] = [.blue, .green, .orange, .purple, .red, .cyan, .yellow, .pink]
-    static func colours(_ parts: [String]) -> [Color] {
-        parts.enumerated().map { i, p in p == AgentStatsTable.otherPart ? .gray : palette[i % palette.count] }
+    static func colours(_ ids: [String]) -> [Color] {
+        ids.enumerated().map { i, p in p == AgentStatsTable.otherID ? .gray : palette[i % palette.count] }
     }
 
     var body: some View {
@@ -167,12 +167,12 @@ struct AgentStatsBurnChart: View {
                 // #2348 G1/G3/G4: Swift Charts' own legend sat inside the fixed frame: a hundred entries took the plot's
                 // height (the y labels stacked) and spilled over the table. Its legend is off; the capped key is a row
                 // of its own under the chart, so the plot keeps its height and nothing draws past the frame.
-                let s = AgentStatsTable.burnSeries(bars), colours = Self.colours(s.parts)
+                let s = AgentStatsTable.burnSeries(bars), colours = Self.colours(s.ids)
                 Chart(Array(s.bars.enumerated()), id: \.offset) { _, b in
                     BarMark(x: .value("Time", b.x), y: .value("Points", b.points))
-                        .foregroundStyle(by: .value("Part", b.part))
+                        .foregroundStyle(by: .value("Part", b.id))
                 }
-                .chartForegroundStyleScale(domain: s.parts, range: colours)
+                .chartForegroundStyleScale(domain: s.ids, range: colours)
                 .chartLegend(.hidden)
                 .frame(height: sz(160))
                 .clipped()

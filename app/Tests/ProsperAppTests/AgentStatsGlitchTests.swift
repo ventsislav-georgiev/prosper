@@ -54,7 +54,7 @@ final class AgentStatsGlitchTests: XCTestCase {
         // 12 parts: p0 burns most; p10 and p11 tie and go by name
         var bars: [AgentStatsTable.BurnBar] = []
         for x in ["11-30", "12-01"] {
-            for i in 0..<12 { bars.append((x, "p\(i)", Double(20 - min(i, 10)))) }
+            for i in 0..<12 { bars.append((x, "p\(i)", Double(20 - min(i, 10)), "s:p\(i)")) }
         }
         let s = AgentStatsTable.burnSeries(bars)
         XCTAssertEqual(s.parts, ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "Other"])
@@ -65,7 +65,7 @@ final class AgentStatsGlitchTests: XCTestCase {
         XCTAssertEqual(AgentStatsTable.burnSeries(Array(bars.prefix(8))).parts, ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7"],
                        "eight parts: no Other")
         XCTAssertEqual(AgentStatsTable.burnSeries(Array(bars.prefix(8))).bars.count, 8)
-        let tie: [AgentStatsTable.BurnBar] = [("12-01", "zeta", 1), ("12-01", "alpha", 1)]
+        let tie: [AgentStatsTable.BurnBar] = [("12-01", "zeta", 1, "s:zeta"), ("12-01", "alpha", 1, "s:alpha")]
         XCTAssertEqual(AgentStatsTable.burnSeries(tie).parts, ["alpha", "zeta"], "ties by name")
     }
 
@@ -78,11 +78,50 @@ final class AgentStatsGlitchTests: XCTestCase {
         XCTAssertEqual(s.parts.count, 9)
         XCTAssertEqual(s.parts.first, "s97", "the most points first")
         XCTAssertEqual(s.parts.last, "Other")
-        XCTAssertEqual(Set(s.bars.map(\.part)), Set(s.parts), "every bar's colour is in the key")
-        let c = AgentStatsBurnChart.colours(s.parts)
+        XCTAssertEqual(Set(s.bars.map(\.id)), Set(s.ids), "every bar's colour is in the key")
+        let c = AgentStatsBurnChart.colours(s.ids)
         XCTAssertEqual(c.count, 9)
         XCTAssertEqual(Set(c.dropLast()).count, 8, "no colour repeats among the parts")
         XCTAssertEqual(c.last, .gray)
+    }
+
+    // MARK: #2355 series keyed by row id
+
+    /// Two sessions that show the same name (same title, or the same first 8 characters of a UUID) stay two series.
+    func testSameShownNameStaysTwoSeriesWithTwoColours() throws {
+        let a = "00000000-0000-4000-8000-000000000001", b = "00000000-0000-4000-8000-0000000000ff"
+        let d = try Self.doc(adding: [Self.session(a, days: [("2026-12-01", 5)]), Self.session(b, days: [("2026-12-01", 3)])],
+                             ungrouped: [a, b])
+        // same title for both
+        var titled = AgentStatsTable.burnSeries(AgentStatsTable.burn(d, .group(.ungrouped), hourly: false, name: { _ in "api" }))
+        XCTAssertEqual(titled.parts, ["api", "api"], "two key entries, the same label")
+        XCTAssertEqual(titled.ids, ["s:" + a, "s:" + b])
+        XCTAssertEqual(titled.bars.count, 2)
+        XCTAssertEqual(Set(titled.bars.map(\.id)).count, 2)
+        XCTAssertTrue(Set(AgentStatsBurnChart.colours(titled.ids)).count == 2, "two colours")
+        // no titles: both show "00000000" plus an ellipsis
+        titled = AgentStatsTable.burnSeries(AgentStatsTable.burn(d, .group(.ungrouped), hourly: false,
+                                                                 name: { AgentStatsTable.displayName($0, titles: [:]) }))
+        XCTAssertEqual(titled.parts, ["00000000\u{2026}", "00000000\u{2026}"])
+        XCTAssertEqual(titled.ids.count, 2)
+    }
+
+    /// The fold keys by id too: nine same-label sessions give eight series and Other, no point lost.
+    func testSameLabelSeriesFoldIntoOtherByRowId() {
+        var bars: [AgentStatsTable.BurnBar] = []
+        for i in 0..<10 { bars.append(("12-01", "api", Double(20 - i), "s:\(i)")) }
+        let s = AgentStatsTable.burnSeries(bars)
+        XCTAssertEqual(s.ids, (0..<8).map { "s:\($0)" } + [AgentStatsTable.otherID])
+        XCTAssertEqual(s.parts.count, 9)
+        XCTAssertEqual(s.bars.filter { $0.id == AgentStatsTable.otherID }.map(\.points), [12 + 11])
+        XCTAssertEqual(s.bars.map(\.points).reduce(0, +), bars.map(\.points).reduce(0, +))
+    }
+
+    /// The overview keys two groups with one name apart, by index.
+    func testGroupsAreKeyedByIndex() throws {
+        let d = try AgentStatsDoc.decode(Data(AgentStatsTests.fixture.utf8))
+        let ids = AgentStatsTable.burn(d, .overview, hourly: false).map(\.id)
+        XCTAssertTrue(ids.allSatisfy { $0.hasPrefix("g:") }, "a group's series is its row id")
     }
 
     // MARK: G5 shown names

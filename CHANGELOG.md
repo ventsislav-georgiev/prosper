@@ -82,6 +82,8 @@ tag from the now-released section and put it on the new top draft.
 - The Stats table's note about hidden columns now gives the right reason for each column (no linked
   ledger project, no entry closed, or no value), and the Workers-by-tier Spend header and chart say
   they show the workers' spend only.
+- Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now
+  stay two series with two colours in the burn chart and its key, instead of merging into one.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

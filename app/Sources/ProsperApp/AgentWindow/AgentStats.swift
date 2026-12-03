@@ -656,7 +656,8 @@ enum AgentStatsTable {
         return f.string(from: t)
     }
 
-    typealias BurnBar = (x: String, part: String, points: Double)
+    /// #2355: `part` is the shown label only; `id` (the row id: "s:" + document name, "g:" + group index) is the series.
+    typealias BurnBar = (x: String, part: String, points: Double, id: String)
 
     /// The chart's bars: (time, part, points) over the window, by hour for Today, else by day, one part per child
     /// (the level's own name at a session, or at a level with no children). #2348 G2: in time order (a category axis
@@ -664,18 +665,18 @@ enum AgentStatsTable {
     /// on the full day or hour so a window across a year end stays in order; one time keeps its parts' order. G5:
     /// `name` turns a session's document name into the shown one.
     static func burn(_ d: AgentStatsDoc, _ l: AgentStatsLevel, hourly: Bool, name: (String) -> String = { $0 }) -> [BurnBar] {
-        func series(_ t: AgentStatsDoc.Totals, _ part: String) -> [(key: String, bar: BurnBar)] {
-            hourly ? t.points.byHour.compactMap { h in h.points.map { (h.hour, (String(h.hour.suffix(5)), part, $0)) } }
-                : t.points.byDay.compactMap { x in x.points.map { (x.day, (String(x.day.suffix(5)), part, $0)) } }
+        func series(_ t: AgentStatsDoc.Totals, _ part: String, _ id: String) -> [(key: String, bar: BurnBar)] {
+            hourly ? t.points.byHour.compactMap { h in h.points.map { (h.hour, (String(h.hour.suffix(5)), part, $0, id)) } }
+                : t.points.byDay.compactMap { x in x.points.map { (x.day, (String(x.day.suffix(5)), part, $0, id)) } }
         }
         func members(_ ms: [String]) -> [(key: String, bar: BurnBar)] {
-            ms.flatMap { m in d.sessions[m].map { series($0.totals, name(m)) } ?? [] }
+            ms.flatMap { m in d.sessions[m].map { series($0.totals, name(m), "s:" + m) } ?? [] }
         }
         let out: [(key: String, bar: BurnBar)] = switch l {
-        case .overview: d.groups.flatMap { series($0.totals, $0.name ?? "Sessions") }
+        case .overview: d.groups.enumerated().flatMap { i, g in series(g.totals, g.name ?? "Sessions", "g:\(i)") }
         case .group(.named(let n)): members(group(d, n)?.members ?? [])
         case .group(.ungrouped): members(d.ungrouped)
-        case .session(_, let n): d.sessions[n].map { series($0.totals, name(n)) } ?? []
+        case .session(_, let n): d.sessions[n].map { series($0.totals, name(n), "s:" + n) } ?? []
         }
         return out.enumerated().sorted { ($0.element.key, $0.offset) < ($1.element.key, $1.offset) }.map(\.element.bar)
     }
@@ -683,29 +684,35 @@ enum AgentStatsTable {
     /// #2348 G1: the most parts a burn chart colours one by one; the rest are summed per time as `otherPart`.
     static let burnPartCap = 8
     static let otherPart = "Other"
+    /// #2355: Other's series id: no row id has this form.
+    static let otherID = "other"
 
     /// #2348 G1: the burn chart's series and its key: at most `cap` parts, those with the most points in the window
     /// (ties by name), then the rest summed per time as "Other" (only when more than `cap` parts). The bars keep their
     /// time order; `parts` is the colour key's order (the chart draws no legend of its own, so a level with a hundred
     /// sessions keys nine colours under the chart and nothing draws over the table).
-    static func burnSeries(_ bars: [BurnBar], cap: Int = burnPartCap) -> (bars: [BurnBar], parts: [String]) {
-        var sums: [String: Double] = [:], firstSeen: [String] = []
+    static func burnSeries(_ bars: [BurnBar], cap: Int = burnPartCap) -> (bars: [BurnBar], parts: [String], ids: [String]) {
+        // #2355: a series is its row id; the label (`part`) only names it, so equal labels stay two series
+        var sums: [String: Double] = [:], label: [String: String] = [:], firstSeen: [String] = []
         for b in bars {
-            if sums[b.part] == nil { firstSeen.append(b.part) }
-            sums[b.part, default: 0] += b.points
+            if sums[b.id] == nil { firstSeen.append(b.id); label[b.id] = b.part }
+            sums[b.id, default: 0] += b.points
         }
         let ranked = firstSeen.sorted { a, b in
             let (x, y) = (sums[a] ?? 0, sums[b] ?? 0)
-            return x != y ? x > y : a.localizedStandardCompare(b) == .orderedAscending
+            if x != y { return x > y }
+            let (la, lb) = (label[a] ?? "", label[b] ?? "")
+            return la != lb ? la.localizedStandardCompare(lb) == .orderedAscending : a < b
         }
-        guard ranked.count > cap else { return (bars, ranked) }
-        let kept = Set(ranked.prefix(max(cap, 0)))
+        let names = { (ids: [String]) in ids.map { label[$0] ?? "" } }
+        guard ranked.count > cap else { return (bars, names(ranked), ranked) }
+        let top = Array(ranked.prefix(max(cap, 0))), kept = Set(top)
         var out: [BurnBar] = [], other: [String: Int] = [:]
         for b in bars {
-            if kept.contains(b.part) { out.append(b); continue }
-            if let i = other[b.x] { out[i].points += b.points } else { other[b.x] = out.count; out.append((b.x, otherPart, b.points)) }
+            if kept.contains(b.id) { out.append(b); continue }
+            if let i = other[b.x] { out[i].points += b.points } else { other[b.x] = out.count; out.append((b.x, otherPart, b.points, otherID)) }
         }
-        return (out, Array(ranked.prefix(max(cap, 0))) + [otherPart])
+        return (out, names(top) + [otherPart], top + [otherID])
     }
 
     struct WasteLine: Equatable { let title: String; let value: String }
