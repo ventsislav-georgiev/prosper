@@ -70,6 +70,11 @@ tag from the now-released section and put it on the new top draft.
   no longer draws over the table), its days are in date order, Ungrouped shows its totals, sessions
   without a title show a short id, one model tier is one row however it was spelled, and the
   capacity numbers say which period they count.
+- X-ray Questions: a question now reads as structured text in the answer box and in its detail card:
+  options as rows with a letter badge and Recommended marked, "Update <date>" notes under their own
+  header, labelled lines such as "Recommendation:", and code, bold, quotes, #refs and links styled;
+  the answer box no longer lets the list show through it, and long suggested answers wrap within the
+  pane.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

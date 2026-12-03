@@ -4647,6 +4647,11 @@ struct XrayTaskCard: View {
         }
     }
 
+    /// #2350 S4: the field drawn as XrayQuestionBody's blocks: the description, for a question's card and a task's alike
+    /// (a free win: a task's description gains the same inline styles and Update sections; option rows need an "(a)",
+    /// "(b)" run, so prose stays prose). Copy still copies the plain fields.
+    static func structured(_ label: String) -> Bool { label == "Description" }
+
     /// The raw url, re-checked: http or https with a host, else nil (shown as text only).
     static func openable(_ raw: String?) -> URL? {
         guard let raw, let u = URL(string: raw), let s = u.scheme?.lowercased(), s == "http" || s == "https",
@@ -4673,13 +4678,22 @@ struct XrayTaskCard: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: sz(6)) {
                     ForEach(Array(Self.fields(task, now: now).enumerated()), id: \.offset) { _, f in
-                        VStack(alignment: .leading, spacing: sz(1)) {
-                            Text(verbatim: f.label).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                            Text(verbatim: f.value).font(Neon.font(11.5)).foregroundStyle(XrayInk.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        if Self.structured(f.label) {
+                            // #2350 S4: the description as blocks (options, updates, inline styles), read block by block
+                            VStack(alignment: .leading, spacing: sz(2)) {
+                                Text(verbatim: f.label).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                                    .accessibilityAddTraits(.isHeader)
+                                XrayQuestionBodyView(text: f.value, size: 11.5)
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: sz(1)) {
+                                Text(verbatim: f.label).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                                Text(verbatim: f.value).font(Neon.font(11.5)).foregroundStyle(XrayInk.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("\(f.label): \(f.value)")
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(f.label): \(f.value)")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

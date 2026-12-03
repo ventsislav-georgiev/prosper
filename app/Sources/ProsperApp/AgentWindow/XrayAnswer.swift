@@ -145,6 +145,12 @@ extension XrayPanelModel {
         return ("Answer \(t.id): \(t.title)", desc ?? t.note.flatMap { $0.isEmpty ? nil : $0 })
     }
 
+    /// #2350 S3: the small badges under the editor's heading: the status (with a label that says more, "OPEN" for a
+    /// ledger's question), then the age ("5m ago") from updated, else created; none when unknown.
+    static func answerBadges(_ t: XrayTasks.Task, now: Date) -> [String] {
+        [XrayTaskRow.label(t) ?? XrayTaskRow.statusName(t.status)] + (XrayTaskRow.age(t.updated ?? t.created, now: now).map { ["\($0.short) ago"] } ?? [])
+    }
+
     enum AnswerKey: Equatable { case send, newline, cancel, hold, pass }
 
     /// #2296: a key in the ruling field. Return alone sends (only when Send would; else held, never a new line);
@@ -224,7 +230,7 @@ struct XrayAnswerEditor: View {
 
     var body: some View {
         if let q = panel.answerQuestion {
-            VStack(alignment: .leading, spacing: sz(4)) {
+            VStack(alignment: .leading, spacing: sz(6)) {
                 header(q)
                 let chips = XrayAnswerChip.of(q)
                 if !chips.isEmpty {
@@ -232,6 +238,7 @@ struct XrayAnswerEditor: View {
                         ForEach(chips) { c in XrayAnswerChipView(chip: c) { panel.pick(c) } }
                     }
                 }
+                Rectangle().fill(XrayInk.stroke).frame(height: 1).accessibilityHidden(true)   // #2350 S3: the question above, the ruling below
                 TextField("Your ruling", text: $panel.answerText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .font(Neon.font(XrayText.row))
@@ -250,28 +257,57 @@ struct XrayAnswerEditor: View {
                 }
                 .font(Neon.font(XrayText.small, weight: .medium))
             }
-            .padding(sz(6))
+            .padding(sz(8))
             .background(RoundedRectangle(cornerRadius: sz(6)).fill(XrayInk.follows ? XrayInk.stroke.opacity(0.35) : XrayInk.card))   // #2041: off, the island's inner card
+            .overlay(RoundedRectangle(cornerRadius: sz(6)).stroke(XrayInk.stroke, lineWidth: 1))   // #2350 S3: its outline
             .padding(.top, sz(4))
+            .background(Self.backdrop)   // #2350 S0: opaque, the rows scrolled under the inset never show through
+            .contentShape(Rectangle())   // nor take a click through it
         } else if panel.answerLine != nil {
-            status.padding(.top, sz(4))
+            status.padding(.top, sz(4)).frame(maxWidth: .infinity, alignment: .leading).background(Self.backdrop).contentShape(Rectangle())
         }
     }
 
-    /// #2296: the whole question, wrapped; past the cap it scrolls, so the chips, field and buttons stay in view.
+    /// #2350 S0 (operator 2026-12-03: the rows showed through the box): the inset sits over the list's ScrollView, whose
+    /// rows scroll under it, so it is drawn on the pane's own opaque surface first and its translucent card on that.
+    static var backdrop: Color { XrayInk.surface }
+    /// #2350: the body's region grows to this before it scrolls (was 120 for title and body together).
+    static let bodyCap: CGFloat = 170
+
+    /// #2296: the whole question; #2350 S3: the title as a heading, the status and age as badges, then the structured body
+    /// (XrayQuestionBodyView) in its own region; past the cap it scrolls with its scroller shown and a fade at the
+    /// bottom edge (operator: a cut line gave no sign it continues), so the chips, field and buttons stay in view.
     func header(_ q: XrayTasks.Task) -> some View {
         let h = XrayPanelModel.answerHeader(q)
-        let text = VStack(alignment: .leading, spacing: sz(2)) {
-            Text(verbatim: h.title).font(Neon.font(XrayText.small, weight: .semibold))
-            if let b = h.body { Text(verbatim: b).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary) }
+        return VStack(alignment: .leading, spacing: sz(4)) {
+            Text(verbatim: h.title).font(Neon.font(XrayText.row, weight: .semibold)).foregroundStyle(XrayInk.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: sz(4)) {
+                ForEach(XrayPanelModel.answerBadges(q, now: panel.now()), id: \.self) { b in
+                    Text(verbatim: b).font(Neon.font(XrayText.small - 1.5, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                        .padding(.horizontal, sz(5)).padding(.vertical, sz(1))
+                        .overlay(Capsule().stroke(XrayInk.stroke, lineWidth: 1))
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if let b = h.body {
+                let text = XrayQuestionBodyView(text: b).padding(sz(6))
+                ViewThatFits(in: .vertical) {
+                    text
+                    ScrollView(.vertical) { text }
+                        .scrollIndicators(.visible)
+                        .frame(height: sz(Self.bodyCap))
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.86),
+                                                     .init(color: .black.opacity(0.15), location: 1)], startPoint: .top, endPoint: .bottom))
+                }
+                .frame(maxHeight: sz(Self.bodyCap))
+                .background(RoundedRectangle(cornerRadius: sz(5)).fill(Self.backdrop.opacity(0.55)))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Question")
+            }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        return ViewThatFits(in: .vertical) {
-            text
-            ScrollView(.vertical) { text }.frame(height: sz(120))
-        }
-        .frame(maxHeight: sz(120))
     }
 
     /// #2296: the field's Return and Esc (XrayPanelModel.answerKey); a new line goes in at the caret as the field
@@ -378,15 +414,16 @@ struct XrayAnswerChipView: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: sz(4)) {
-                if chip.recommended { Text(verbatim: "Recommended").font(Neon.font(XrayText.small - 1, weight: .semibold)) }
-                Text(verbatim: chip.shown).font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1)
+                if chip.recommended { Text(verbatim: "Recommended").font(Neon.font(XrayText.small - 1, weight: .semibold)).fixedSize() }
+                // #2350: cut at the pane's width (XrayChipFlow proposes it), the whole text in the help tag and value
+                Text(verbatim: chip.shown).font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1).truncationMode(.tail)
             }
             .foregroundStyle(XrayInk.textPrimary)
             .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
             .background(Capsule().fill(chip.recommended ? XrayInk.accentRing.opacity(0.2) : .clear))
             .overlay(Capsule().stroke(chip.recommended ? XrayInk.accentRing.opacity(0.6) : XrayInk.stroke, lineWidth: 1))
             .contentShape(Capsule())
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(.plain)
         .help(chip.text)
@@ -402,13 +439,19 @@ struct XrayChipFlow: Layout {
     private func rows(_ width: CGFloat, _ subviews: Subviews) -> [(CGPoint, CGSize)] {
         var out: [(CGPoint, CGSize)] = [], x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0
         for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
+            let s = Self.fit(v.sizeThatFits(.unspecified), width) { v.sizeThatFits(ProposedViewSize(width: $0, height: nil)) }
             if x > 0, x + s.width > width { (x, y, line) = (0, y + line + spacing, 0) }
             out.append((CGPoint(x: x, y: y), s))
             x += s.width + spacing
             line = max(line, s.height)
         }
         return out
+    }
+
+    /// #2350 (operator: the Recommended chip ran off the pane): a chip wider than the row is measured again at the row's
+    /// width, where it cuts its text; one that fits keeps its own size.
+    static func fit(_ ideal: CGSize, _ width: CGFloat, _ at: (CGFloat) -> CGSize) -> CGSize {
+        ideal.width > width && width.isFinite && width > 0 ? at(width) : ideal
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -421,5 +464,76 @@ struct XrayChipFlow: Layout {
         for (v, p) in zip(subviews, rows(bounds.width, subviews)) {
             v.place(at: CGPoint(x: bounds.minX + p.0.x, y: bounds.minY + p.0.y), proposal: ProposedViewSize(p.1))
         }
+    }
+}
+
+/// #2350 (operator 2026-12-03): a question's body drawn as XrayQuestionBody's blocks, in reading order: paragraphs,
+/// labelled lead-ins, option rows (the letter on a badge, "Recommended" marked), and each Update under a thin rule with
+/// its date as a small header. Parsed off main once per text (XrayQuestionBody.parse, memoised); until then, and for a
+/// body with no structure, it reads as the plain text did.
+struct XrayQuestionBodyView: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
+    let text: String
+    var size: CGFloat = XrayText.small
+    @State private var parsed: (text: String, blocks: [XrayQuestionBody.Block])?
+
+    var body: some View {
+        Group {
+            if let p = parsed, p.text == text {
+                VStack(alignment: .leading, spacing: sz(5)) {
+                    ForEach(Array(p.blocks.enumerated()), id: \.offset) { _, b in block(b) }
+                }
+            } else {
+                Text(verbatim: text).font(Neon.font(size)).foregroundStyle(XrayInk.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: text) {
+            let t = text
+            let b = await XrayQuestionBody.parse(t)
+            if !Task.isCancelled { parsed = (t, b) }
+        }
+    }
+
+    @ViewBuilder func block(_ b: XrayQuestionBody.Block) -> some View {
+        switch b {
+        case .paragraph(let r):
+            rich(r)
+        case .labelled(let l, let r):
+            VStack(alignment: .leading, spacing: sz(1)) {
+                Text(verbatim: l).font(Neon.font(size - 1.5, weight: .semibold)).foregroundStyle(XrayInk.textSecondary)
+                if !r.isEmpty { rich(r) }
+            }
+            .accessibilityElement(children: .combine)
+        case .option(let letter, let rec, let r):
+            HStack(alignment: .firstTextBaseline, spacing: sz(6)) {
+                Text(verbatim: letter).font(Neon.font(size - 1, weight: .bold, design: .monospaced)).foregroundStyle(XrayInk.textPrimary)
+                    .frame(minWidth: sz(16), minHeight: sz(16))
+                    .background(Circle().fill(rec ? XrayInk.accentRing.opacity(0.45) : XrayInk.stroke))
+                VStack(alignment: .leading, spacing: sz(2)) {
+                    if rec { Text(verbatim: "Recommended").font(Neon.font(size - 2, weight: .semibold)).foregroundStyle(XrayInk.accentInk) }
+                    rich(r)
+                }
+            }
+            .padding(.horizontal, sz(6)).padding(.vertical, sz(4))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: sz(5)).fill(rec ? XrayInk.accentRing.opacity(0.12) : XrayInk.card))
+            .overlay(RoundedRectangle(cornerRadius: sz(5)).stroke(rec ? XrayInk.accentRing.opacity(0.5) : XrayInk.stroke, lineWidth: 1))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(XrayQuestionBody.optionLabel(letter, recommended: rec))
+            .accessibilityValue(XrayQuestionBody.plain(r))
+        case .update(let h):
+            VStack(alignment: .leading, spacing: sz(3)) {
+                Rectangle().fill(XrayInk.stroke).frame(height: 1).accessibilityHidden(true)
+                Text(verbatim: h).font(Neon.font(size - 1.5, weight: .semibold)).foregroundStyle(XrayInk.textSecondary)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .padding(.top, sz(3))
+        }
+    }
+
+    func rich(_ r: [XrayRich.Run]) -> some View {
+        Text(XrayRich.attributed(r, size: size)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
     }
 }
