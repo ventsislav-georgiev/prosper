@@ -1,0 +1,150 @@
+{
+  "entry": 2350,
+  "filter": "XrayQuestionBodyTests",
+  "mutants": [
+    {
+      "name": "2350-update-options",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "for s in parts.indices.prefix(1) {",
+      "new": "for s in parts.indices.prefix(99) {",
+      "expect": "killed",
+      "note": "worker qs2350a m1_update_options"
+    },
+    {
+      "name": "2350-min-two",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "if found < 2 {",
+      "new": "if found < 1 {",
+      "expect": "killed",
+      "note": "worker qs2350a m2_min_two"
+    },
+    {
+      "name": "2350-in-order",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "m.letter == letters[next]",
+      "new": "letters.contains(m.letter)",
+      "expect": "killed",
+      "note": "worker qs2350a m3_in_order"
+    },
+    {
+      "name": "2350-boundary-any",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "        return j < i && \".;:\".contains(c[j - 1])\n",
+      "new": "        return j < i\n",
+      "expect": "killed",
+      "note": "worker qs2350a m4_boundary_any"
+    },
+    {
+      "name": "2350-recommended",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "return ok(j + w.count + 1 - i) ? (c[i + 1], true, j + w.count + 1 - i) : nil",
+      "new": "return ok(j + w.count + 1 - i) ? (c[i + 1], false, j + w.count + 1 - i) : nil",
+      "expect": "killed",
+      "note": "worker qs2350a m5_recommended"
+    },
+    {
+      "name": "2350-update-header",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "guard t.prefix(7).lowercased() == \"update \" else { return nil }",
+      "new": "guard t.prefix(7) == \"XXXXXXX\" else { return nil }",
+      "expect": "killed",
+      "note": "worker qs2350a m6_update_header"
+    },
+    {
+      "name": "2350-quote",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "let base = q ? r.style.union(.quote) : r.style",
+      "new": "let base = r.style",
+      "expect": "killed",
+      "note": "worker qs2350a m7_quote"
+    },
+    {
+      "name": "2350-ref-before",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "if i > 0, c[i - 1].isLetter || c[i - 1].isNumber || \"#-_\".contains(c[i - 1]) { return nil }",
+      "new": "if i > 0, c[i - 1].isLetter { return nil }",
+      "expect": "killed",
+      "note": "worker qs2350a m8_ref_before"
+    },
+    {
+      "name": "2350-url-short",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "return (j - i, short(raw))",
+      "new": "return (j - i, raw)",
+      "expect": "killed",
+      "note": "worker qs2350a m9_url_short"
+    },
+    {
+      "name": "2350-code-kept",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "if r.style.contains(.code) || r.text == \"\\n\" { out.append(r); continue }",
+      "new": "if r.text == \"\\n\" { out.append(r); continue }",
+      "expect": "killed",
+      "note": "worker qs2350a m10_code_kept"
+    },
+    {
+      "name": "2350-memo",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "        if let b = cached(text) { return b }\n        return await",
+      "new": "        return await",
+      "expect": "killed",
+      "note": "worker qs2350a m11_memo"
+    },
+    {
+      "name": "2350-labels",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "static let labels = [\"What it blocks\", \"Recommendation\", \"Blocks\", \"Options\"]",
+      "new": "static let labels: [String] = []",
+      "expect": "killed",
+      "note": "worker qs2350a m12_labels"
+    },
+    {
+      "name": "2350-badges-age",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+      "old": "+ (XrayTaskRow.age(t.updated ?? t.created, now: now).map { [\"\\($0.short) ago\"] } ?? [])",
+      "new": "+ []",
+      "expect": "killed",
+      "note": "worker qs2350a m13_badges_age"
+    },
+    {
+      "name": "2350-chip-fit",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+      "old": "ideal.width > width && width.isFinite && width > 0 ? at(width) : ideal",
+      "new": "ideal",
+      "expect": "killed",
+      "note": "worker qs2350a m14_chip_fit"
+    },
+    {
+      "name": "2350-backdrop",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayAnswer.swift",
+      "old": "static var backdrop: Color { XrayInk.surface }",
+      "new": "static var backdrop: Color { XrayInk.card }",
+      "expect": "killed",
+      "note": "worker qs2350a m15_backdrop"
+    },
+    {
+      "name": "2350-card-desc",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "static func structured(_ label: String) -> Bool { label == \"Description\" }",
+      "new": "static func structured(_ label: String) -> Bool { false }",
+      "expect": "killed",
+      "note": "worker qs2350a m16_card_desc"
+    },
+    {
+      "name": "2350-trim-semicolon",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "let t = trim(pc.body[(m.at + m.len)..<max(m.at + m.len, end)], drop: \";\")",
+      "new": "let t = trim(pc.body[(m.at + m.len)..<max(m.at + m.len, end)])",
+      "expect": "killed",
+      "note": "worker qs2350a m17_trim_semicolon"
+    },
+    {
+      "name": "2350-option-label",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRichText.swift",
+      "old": "\"option \\(letter)\" + (recommended ? \", recommended\" : \"\")",
+      "new": "\"option \\(letter)\"",
+      "expect": "killed",
+      "note": "worker qs2350a m18_option_label"
+    }
+  ]
+}
