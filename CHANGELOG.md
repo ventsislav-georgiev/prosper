@@ -42,6 +42,8 @@ tag from the now-released section and put it on the new top draft.
 - Improved: extension menu bar items no longer redraw their title or rebuild their menu when an
   extension re-sends the same state, which removes small stalls from extensions that update on a
   timer.
+- Improved: an open agent pane no longer redraws its header each time the transcript gains lines
+  that change nothing shown, which trims main-thread work while an agent is busy.
 
 ## v2.184.0
 - Agent Sessions Stats: Tab, Shift-Tab and Space now reach the Stats view's controls (the Today / 7 days / 30 days

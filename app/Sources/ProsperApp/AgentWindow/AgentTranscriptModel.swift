@@ -464,7 +464,7 @@ final class AgentTranscriptModel: ObservableObject {
     /// #821: where Claude Code keeps the session's tasks (tests point it at a temp dir).
     var taskStoreDirectory: (AgentTranscriptSource) -> URL? = AgentTaskStore.directory
     private(set) var watchArms = 0
-    /// #1632: publish() runs (each one re-sends the transcript to SwiftUI); a poll that read nothing adds none.
+    /// #1632: publish() runs; a poll that read nothing adds none. #2364: a run sends to SwiftUI only what changed.
     private(set) var publishes = 0
 
     var counts: [String: TierCounts] { assembler.counts() }
@@ -711,20 +711,30 @@ final class AgentTranscriptModel: ObservableObject {
         let perfOp = Perf.begin("transcript.publish")   // #2359: measurement only
         defer { Perf.end("transcript.publish", perfOp) }
         publishes += 1
-        blocks = assembler.blocks
+        // #2364 (stalls R5): every @Published write sends objectWillChange even when equal, and each send re-runs the
+        // pane views that observe this model. Write only what changed, so a poll whose lines changed nothing shown
+        // (hidden entries, an equal task store) sends nothing. Array == is O(1) on an unchanged buffer (the assembler
+        // copies on write) and on a change of count.
+        let b = assembler.blocks
+        if b != blocks { blocks = b }
         // #1354: the outline also sees the asides (peer prompts) at or after the first loaded block; the view never does.
         // #1633: the read folded them in off main; an unchanged outline is the same buffer, so the compare is O(1).
         let c = assembler.outline.chapters
         if c != chapters { chapters = c }
-        hiddenCount = assembler.hiddenTotal
-        cwd = assembler.cwd
+        let h = assembler.hiddenTotal
+        if h != hiddenCount { hiddenCount = h }
+        let w = assembler.cwd
+        if w != cwd { cwd = w }
         let t = assembler.todos
         if t != todos { todos = t }
-        if t == nil { todosOpen = false }
-        toolPending = assembler.toolPending
+        if t == nil, todosOpen { todosOpen = false }
+        let p = assembler.toolPending
+        if p != toolPending { toolPending = p }
         syncAsk()
-        olderAvailable = (tail?.earliestLoaded ?? 0) > 0 || assembler.dropped > 0
-        banner = assembler.latestVersion.map(ClaudeCodeCompat.isNewer) == true ? ClaudeCodeCompat.newerBanner : nil
+        let o = (tail?.earliestLoaded ?? 0) > 0 || assembler.dropped > 0
+        if o != olderAvailable { olderAvailable = o }
+        let n = assembler.latestVersion.map(ClaudeCodeCompat.isNewer) == true ? ClaudeCodeCompat.newerBanner : nil
+        if n != banner { banner = n }
         evaluate()
     }
 

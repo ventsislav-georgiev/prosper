@@ -89,6 +89,93 @@ final class TranscriptIdleWorkTests: XCTestCase {
         XCTAssertEqual(m.chapters, TranscriptOutline.chapters(m.blocks))
     }
 
+    /// #2364 (stalls R5): a 2k-block pane whose poll brings only noise lines (hidden entries) still publishes, but sends
+    /// SwiftUI only the hidden count, and the blocks publisher not at all. Measured on the parent: 7 sends per such poll
+    /// (blocks, hiddenCount, cwd, todosOpen, toolPending, olderAvailable, banner: every write sent, equal or not).
+    /// Red under mutants blocks-always, cwd-always, older-always.
+    func testANoisePollOnA2kBlockPaneSendsOnlyTheHiddenCount() throws {
+        let url = tempDir().appendingPathComponent("noise.jsonl")
+        try JumpFixture.write(url, JumpFixture.turns(700))   // 2100 blocks: the 2k memory bound drops the oldest 100
+        let m = JumpFixture.model(url)
+        defer { m.stop() }
+        XCTAssertEqual(m.blocks.count, 2_000)
+        XCTAssertTrue(m.olderAvailable)
+        let p0 = m.publishes, blocks0 = m.blocks, hidden0 = m.hiddenCount
+        var sends = 0, blockSends = 0
+        let sub = m.objectWillChange.sink { sends += 1 }
+        let subBlocks = m.$blocks.dropFirst().sink { _ in blockSends += 1 }
+        defer { sub.cancel(); subBlocks.cancel() }
+        try JumpFixture.append(url, (0..<5).map { _ in JumpFixture.entry("file-history-snapshot", [:]) })
+        m.tick()
+        XCTAssertEqual(m.publishes, p0 + 1, "new lines: one publish, as before")
+        XCTAssertEqual(m.hiddenCount, hidden0 + 5)
+        XCTAssertTrue(m.blocks == blocks0)
+        XCTAssertEqual(blockSends, 0, "no block changed: the blocks are not re-sent")
+        XCTAssertEqual(sends, 1, "only the hidden count changed: one send (7 on the parent)")
+        XCTAssertEqual(m.mode, .conversation)
+    }
+
+    /// #2364: a poll that does change something publishes the same values as a pane that read the file whole: a new turn
+    /// at the 2k bound (the count stays 2000: the front drops), and a late tool result that changes a block in place.
+    /// Red under mutants blocks-count-only and pending-never.
+    func testAGrowingPollPublishesWhatAWholeReadShows() throws {
+        let url = tempDir().appendingPathComponent("grow.jsonl")
+        try JumpFixture.write(url, JumpFixture.turns(700))
+        let m = JumpFixture.model(url)
+        defer { m.stop() }
+        var blockSends = 0
+        let subBlocks = m.$blocks.dropFirst().sink { _ in blockSends += 1 }
+        defer { subBlocks.cancel() }
+        let first0 = m.blocks.first?.id
+        try JumpFixture.append(url, JumpFixture.turns(1, from: 700))
+        m.tick()
+        XCTAssertEqual(blockSends, 1)
+        XCTAssertEqual(m.blocks.count, 2_000, "the bound keeps the count: the change is in the content")
+        XCTAssertNotEqual(m.blocks.first?.id, first0)
+        let call = JumpFixture.entry("assistant", ["message": ["role": "assistant", "content": [
+            ["type": "tool_use", "id": "c9", "name": "Bash", "input": ["command": "make test"]]]]])
+        try JumpFixture.append(url, [JumpFixture.user("Run the tests"), call])
+        m.tick()
+        XCTAssertTrue(m.toolPending)
+        let count = m.blocks.count
+        try JumpFixture.append(url, [JumpFixture.entry("user", ["message": ["role": "user", "content": [
+            ["type": "tool_result", "tool_use_id": "c9", "content": "1 failed", "is_error": true]]]])])
+        m.tick()
+        XCTAssertEqual(m.blocks.count, count, "the result fills its call's block in place")
+        XCTAssertEqual(blockSends, 3)
+        XCTAssertFalse(m.toolPending)
+        XCTAssertTrue(m.chapters.last?.hasError == true)
+        let whole = JumpFixture.model(url)
+        defer { whole.stop() }
+        XCTAssertTrue(m.blocks == whole.blocks, "the blocks a whole read shows")
+        XCTAssertEqual(m.chapters, TranscriptOutline.chapters(m.blocks))
+        XCTAssertEqual(m.hiddenCount, whole.hiddenCount)
+        XCTAssertEqual(m.cwd, whole.cwd)
+        XCTAssertTrue(m.todos == whole.todos)
+        XCTAssertEqual(m.toolPending, whole.toolPending)
+        XCTAssertEqual(m.olderAvailable, whole.olderAvailable)
+        XCTAssertEqual(m.banner, whole.banner)
+        XCTAssertEqual(m.mode, whole.mode)
+    }
+
+    /// #2364: the guard keeps the list-closing rule: a publish with no todo list closes an open list (one send for it).
+    /// Red under mutant todos-open-kept.
+    func testAPublishWithNoTodosStillClosesTheList() throws {
+        let url = tempDir().appendingPathComponent("todos.jsonl")
+        try JumpFixture.write(url, JumpFixture.turns(1))
+        let m = JumpFixture.model(url)
+        defer { m.stop() }
+        XCTAssertTrue(m.todos == nil)
+        m.todosOpen = true
+        var sends = 0
+        let sub = m.objectWillChange.sink { sends += 1 }
+        defer { sub.cancel() }
+        try JumpFixture.append(url, [JumpFixture.entry("file-history-snapshot", [:])])
+        m.tick()
+        XCTAssertFalse(m.todosOpen)
+        XCTAssertEqual(sends, 2, "the hidden count and the closed list")
+    }
+
     func testTheTranscriptTickAndTheAgeClockHaveATolerance() throws {
         let url = tempDir().appendingPathComponent("tol.jsonl")
         try JumpFixture.write(url, JumpFixture.turns(1))
