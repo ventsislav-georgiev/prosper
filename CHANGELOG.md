@@ -18,7 +18,29 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.184.0 *(unreleased)*
+## v2.185.0 *(unreleased)*
+- Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now
+  stay two series with two colours in the burn chart and its key, instead of merging into one.
+- Internal test upkeep: the nightly mutation checks run their intended tests again (stale filters
+  and anchors fixed, a hanging Codex sign-in test now fails fast); no change to the app.
+- Internal test upkeep: the Agent Sessions window backdrop test sets the theme store as well as the
+  live theme, so it no longer fails when it runs first in a process; no change to the app.
+- Fixed: in Stats, VoiceOver reads each bar of the burn chart by the session's title, its day or
+  hour and its points, never by the internal row id the chart keys its colours on.
+- Performance diagnostics now name the slowest piece of work inside each recorded main-thread stall,
+  and count Prosper's windows by kind, so the cause of a stall can be found.
+- Improved: a terminal pane that prints fast now updates at most once per screen frame instead of
+  once per chunk of output, so the app stays smoother while a session streams; a single burst (like
+  a keystroke echo) still shows at once.
+- Improved: typing in other apps no longer waits on Prosper when you accept a suggestion (Tab or →)
+  or ask for a fresh one (Ctrl+` or ⌥.); the text-field reads now run after the key goes through,
+  and a field that is slow to answer is given up on after a quarter second instead of several
+  seconds.
+- Improved: Agent Island does less work every second while a session is working: an unchanged island
+  is no longer re-placed and redrawn on each poll, and session lists that pile up while Prosper is
+  busy are applied once instead of one by one.
+
+## v2.184.0
 - Agent Sessions Stats: Tab, Shift-Tab and Space now reach the Stats view's controls (the Today / 7 days / 30 days
   picker and its buttons), while no key ever reaches anything hidden under it: not a terminal, and not a button of the
   hidden sidebar or panes (they leave keyboard focus while Stats shows, so Space can no longer press one out of sight),
@@ -82,26 +104,6 @@ tag from the now-released section and put it on the new top draft.
 - The Stats table's note about hidden columns now gives the right reason for each column (no linked
   ledger project, no entry closed, or no value), and the Workers-by-tier Spend header and chart say
   they show the workers' spend only.
-- Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now
-  stay two series with two colours in the burn chart and its key, instead of merging into one.
-- Internal test upkeep: the nightly mutation checks run their intended tests again (stale filters
-  and anchors fixed, a hanging Codex sign-in test now fails fast); no change to the app.
-- Internal test upkeep: the Agent Sessions window backdrop test sets the theme store as well as the
-  live theme, so it no longer fails when it runs first in a process; no change to the app.
-- Fixed: in Stats, VoiceOver reads each bar of the burn chart by the session's title, its day or
-  hour and its points, never by the internal row id the chart keys its colours on.
-- Performance diagnostics now name the slowest piece of work inside each recorded main-thread stall,
-  and count Prosper's windows by kind, so the cause of a stall can be found.
-- Improved: a terminal pane that prints fast now updates at most once per screen frame instead of
-  once per chunk of output, so the app stays smoother while a session streams; a single burst (like
-  a keystroke echo) still shows at once.
-- Improved: typing in other apps no longer waits on Prosper when you accept a suggestion (Tab or →)
-  or ask for a fresh one (Ctrl+` or ⌥.); the text-field reads now run after the key goes through,
-  and a field that is slow to answer is given up on after a quarter second instead of several
-  seconds.
-- Improved: Agent Island does less work every second while a session is working: an unchanged island
-  is no longer re-placed and redrawn on each poll, and session lists that pile up while Prosper is
-  busy are applied once instead of one by one.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a
