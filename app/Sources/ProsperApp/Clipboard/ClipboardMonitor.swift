@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Watches the general pasteboard and feeds new entries into `ClipboardStore`.
 ///
@@ -8,7 +9,12 @@ import AppKit
 /// `org.nspasteboard.TransientType`) are never stored — privacy first.
 @MainActor
 final class ClipboardMonitor {
-    static let shared = ClipboardMonitor()
+    /// #2363: the live monitor seals and encodes captures off main, on its own serial queue. Under XCTest
+    /// the shared one keeps the inline path (rows that drive `shared` read history right after a poll,
+    /// as `ClipboardStore.defaultDir` keeps tests off the real store); ClipboardOffMainCaptureTests
+    /// builds monitors with a queue of their own.
+    static let shared = ClipboardMonitor(captureQueue: NSClassFromString("XCTestCase") != nil ? nil
+        : DispatchQueue(label: "prosper.clipboard.capture", qos: .userInitiated))
 
     /// Read by the wiring tests (#1292); only `applyPause` writes it.
     private(set) var timer: Timer?
@@ -85,19 +91,66 @@ final class ClipboardMonitor {
     //
     // HARD guard — above it we keep metadata only (no bytes), so a pathological
     // clip (e.g. a 1 GB paste) can't spike memory or stall the UI.
-    private static let softTextBytes = 1 * 1024 * 1024         // ≤1 MB text → encrypt
+    nonisolated private static let softTextBytes = 1 * 1024 * 1024         // ≤1 MB text → encrypt
     nonisolated static let maxTextBytes = 100 * 1024 * 1024        // >100 MB text → metadata only
-    private static let softImageBytes = 8 * 1024 * 1024        // ≤8 MB PNG → encrypt
+    nonisolated private static let softImageBytes = 8 * 1024 * 1024        // ≤8 MB PNG → encrypt
     nonisolated static let maxImagePixels = 50_000_000             // >50 MP → metadata only (no decode)
 
+    /// #2363: nil = a recorded copy is encoded, sealed and stored inside `poll` (the parent's path,
+    /// kept for monitors tests build directly); set = `poll` only reads the pasteboard and hands the
+    /// PNG encode, sha256, encryption and blob write to this serial queue; the row joins history on
+    /// main afterwards, in copy order.
+    private let captureQueue: DispatchQueue?
+    /// #2363: queued captures not yet in history; `flushCaptures` waits on it.
+    nonisolated private let inFlight = DispatchGroup()
+    /// #2363: sealed captures in queue order, waiting for main. A nil item = the seal failed.
+    nonisolated private let sealed = OSAllocatedUnfairLock(initialState: [(store: ClipboardStore, item: ClipboardItem?)]())
+
     /// #1292: the two centers are the seam; a test passes private ones and posts on them.
+    /// #2363: `terminateCenter` likewise, for the quit flush of a monitor with a `captureQueue`.
     init(workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
-         distributedCenter: NotificationCenter = DistributedNotificationCenter.default()) {
+         distributedCenter: NotificationCenter = DistributedNotificationCenter.default(),
+         captureQueue: DispatchQueue? = nil, terminateCenter: NotificationCenter = .default) {
+        self.captureQueue = captureQueue
         for (name, event) in ScreenGate.notifications {
             let center = ScreenGate.center(for: event) == .distributed ? distributedCenter : workspaceCenter
             sleepObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.screen.apply(event); self?.applyPause() }
             })
+        }
+        // #2363: a copy still being sealed at quit reaches history and index.json before the app exits.
+        if captureQueue != nil {
+            sleepObservers.append(terminateCenter.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.flushCaptures() }
+            })
+        }
+    }
+
+    /// #2363 quit path: waits (bounded) for the queued captures, puts them in history and has each
+    /// store write its index now. Main is blocked meanwhile, so the queue's own main hops wait.
+    func flushCaptures(timeout: TimeInterval = 2) {
+        _ = inFlight.wait(timeout: .now() + timeout)
+        var stores = drainSealed()
+        stores.append(store())
+        for s in stores { s.flush() }
+    }
+
+    /// #2363: moves every sealed capture into its store, in queue order; the stores touched.
+    @discardableResult
+    private func drainSealed() -> [ClipboardStore] {
+        let batch = sealed.withLock { b in defer { b.removeAll() }; return b }
+        for entry in batch { entry.store.insertCaptured(entry.item) }
+        return batch.map(\.store)
+    }
+
+    /// #2363: `work` runs on `captureQueue`; its row then joins history on main.
+    private func submit(_ queue: DispatchQueue, _ store: ClipboardStore, _ work: @escaping @Sendable () -> ClipboardItem?) {
+        inFlight.enter()
+        queue.async { [weak self, sealed, inFlight] in
+            let item = work()
+            sealed.withLock { $0.append((store: store, item: item)) }
+            inFlight.leave()
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { _ = self?.drainSealed() } }
         }
     }
 
@@ -198,6 +251,8 @@ final class ClipboardMonitor {
             return nil
         }
 
+        if let captureQueue { return captureOffMain(pb, record: captureHistory, queue: captureQueue) }
+
         // 1. Files (one or many) — reference by path, don't copy bytes.
         if let urls = pb.readObjects(forClasses: [NSURL.self],
                                      options: [.urlReadingFileURLsOnly: true]) as? [URL],
@@ -246,6 +301,60 @@ final class ClipboardMonitor {
         return nil
     }
 
+    /// #2363: `capture` for a monitor with a `captureQueue`. The same classification (files, then an
+    /// image, then text) and the same thresholds, read on main; every recorded copy goes through the
+    /// queue, so rows join history in copy order, dated at this poll. Differs from the inline path only
+    /// for an image that cannot be PNG-encoded: the event already said "image" (its history row is
+    /// still the text, when the pasteboard had some, as before); an unrecorded image is never encoded.
+    private func captureOffMain(_ pb: NSPasteboard, record: Bool, queue: DispatchQueue) -> (kind: String, text: String?)? {
+        let store = store(), date = Date()
+        if let urls = pb.readObjects(forClasses: [NSURL.self],
+                                     options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            if record { for url in urls { submit(queue, store) { store.sealCapture(.file(url), date: date) } } }
+            return ("file", nil)
+        }
+        let string = pb.string(forType: .string)
+        let text = string.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           let image = images.first {
+            let (w, h) = Self.pixelSize(of: image)
+            if w > 0, h > 0, w * h > Self.maxImagePixels {
+                if record { submit(queue, store) { store.sealCapture(.oversizeImage(width: w, height: h), date: date) } }
+                return ("image", nil)
+            }
+            if record {
+                let size = image.size
+                // shortcut: NSImage is not Sendable; main hands it over and never touches it again, and
+                // tiffRepresentation off main is what NSImage supports for an image no one else draws.
+                nonisolated(unsafe) let handed = image
+                let fallback = text.map { Self.textPayload($0) }
+                submit(queue, store) {
+                    if let png = Self.pngData(from: handed) {
+                        return store.sealCapture(.image(png: png, width: Int(size.width), height: Int(size.height),
+                                                        encrypt: png.count <= Self.softImageBytes), date: date)
+                    }
+                    return fallback.flatMap { store.sealCapture($0, date: date) }
+                }
+            }
+            return ("image", nil)
+        }
+        guard let text else { return nil }
+        if record {
+            let payload = Self.textPayload(text)
+            submit(queue, store) { store.sealCapture(payload, date: date) }
+        }
+        return ("text", text)
+    }
+
+    /// The text thresholds `capture` applies, as a store payload.
+    nonisolated private static func textPayload(_ string: String) -> ClipboardStore.CapturePayload {
+        let bytes = string.utf8.count
+        // HARD guard → metadata-only marker; else keep + restore, encrypted below the soft threshold.
+        if bytes > maxTextBytes { return .oversizeText(byteCount: bytes, preview: String(string.prefix(140))) }
+        return .text(string, encrypt: bytes <= softTextBytes)
+    }
+
     /// `clipboard.changed` payload. `text` is carried only for `kind == "text"`, and
     /// only up to `maxEventTextBytes`.
     static func changePayload(kind: String, text: String?) -> String {
@@ -286,7 +395,7 @@ final class ClipboardMonitor {
         return (w, h)
     }
 
-    private static func pngData(from image: NSImage) -> Data? {
+    nonisolated private static func pngData(from image: NSImage) -> Data? {
         guard let tiff = image.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff) else { return nil }
         return rep.representation(using: .png, properties: [:])

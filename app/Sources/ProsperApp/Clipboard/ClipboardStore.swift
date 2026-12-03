@@ -9,7 +9,11 @@ import os
 /// `@MainActor` + `ObservableObject` so the SwiftUI panel observes it directly.
 @MainActor
 final class ClipboardStore: ObservableObject {
-    static let shared = ClipboardStore()
+    /// #2363: the live store writes its index once per burst of copies, off main.
+    static let shared = ClipboardStore(persistDelay: ClipboardStore.burstDelay)
+
+    /// #2363: how long a persist waits for more changes before index.json is written once.
+    nonisolated static let burstDelay: TimeInterval = 0.5
 
     @Published private(set) var items: [ClipboardItem] = []
 
@@ -24,7 +28,7 @@ final class ClipboardStore: ObservableObject {
     private var receivingCancel: [UUID: @Sendable () -> Void] = [:]
 
     nonisolated let dir: URL
-    private let indexURL: URL
+    nonisolated private let indexURL: URL
     /// #1067 test seam: told each blob name readBlob opens, on the reading thread. @Sendable, so
     /// a closure made in MainActor code is not MainActor-isolated and may run on any queue.
     nonisolated let onBlobRead: (@Sendable (String) -> Void)?
@@ -44,7 +48,7 @@ final class ClipboardStore: ObservableObject {
     private var clearedWhileUnread = false
     /// #1294: an empty file beside index.json, made by Clear All while unreadIndex (no key needed): the
     /// clear survives a quit. load() then keeps only the pinned rows; the next successful persist removes it.
-    private let clearedURL: URL
+    nonisolated private let clearedURL: URL
     /// #1285: a plain line for the panel while history is not being saved; nil otherwise.
     @Published private(set) var notice: String?
     static let keyNotice = "Clipboard history is not being saved: Prosper cannot read its device key. New clips are kept until Prosper quits."
@@ -61,10 +65,23 @@ final class ClipboardStore: ObservableObject {
             .appending(path: "clipboard", directoryHint: .isDirectory)
     }
 
-    /// `dir` is a seam: tests pass a tempDir(), never the real store.
+    /// #2363: 0 writes index.json inline on every persist (the parent's behaviour, kept for direct
+    /// `ClipboardStore(dir:)` callers); above 0 the first persist of a burst schedules one write that
+    /// many seconds later, encoded, sealed and written on `writeQueue`.
+    private let persistDelay: TimeInterval
+    private var pendingIndexWrite: DispatchWorkItem?
+    nonisolated private let writeQueue = DispatchQueue(label: "prosper.clipboard.index", qos: .utility)
+    /// #2363 counter seam: index.json writes made, on any thread.
+    nonisolated private let indexWriteCount = OSAllocatedUnfairLock(initialState: 0)
+    nonisolated var indexWrites: Int { indexWriteCount.withLock { $0 } }
+
+    /// `dir` is a seam: tests pass a tempDir(), never the real store. #2363: `terminateCenter` is where
+    /// a debounced store hears the app quit (tests pass a private center and post on it).
     init(dir base: URL = ClipboardStore.defaultDir, onBlobRead: (@Sendable (String) -> Void)? = nil,
-         onSeal: (@Sendable (UUID) -> Void)? = nil, keySource: @escaping ClipboardCrypto.KeySource = ClipboardCrypto.deviceKey) {
+         onSeal: (@Sendable (UUID) -> Void)? = nil, keySource: @escaping ClipboardCrypto.KeySource = ClipboardCrypto.deviceKey,
+         persistDelay: TimeInterval = 0, terminateCenter: NotificationCenter = .default) {
         dir = base
+        self.persistDelay = persistDelay
         self.keySource = keySource
         indexURL = base.appending(path: "index.json")
         clearedURL = base.appending(path: "index.cleared")
@@ -72,6 +89,14 @@ final class ClipboardStore: ObservableObject {
         self.onSeal = onSeal
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         if load() { sweep() }
+        // #2363: a quit with an index write still pending writes it before the app exits. The app's
+        // willTerminate observers all run before AppDelegate's atexit { _exit(0) } (AppDelegate.swift).
+        // The token is never removed: the observer holds the store weakly.
+        if persistDelay > 0 {
+            _ = terminateCenter.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.flush() }
+            }
+        }
     }
 
     // MARK: - Public API
@@ -79,72 +104,109 @@ final class ClipboardStore: ObservableObject {
     /// Adds a text entry, persisting the full text to a blob file. The text is
     /// content-classified (link / email / color / plain) for icon + filtering.
     func addText(_ string: String, encrypt: Bool = true) {
-        // Skip duplicates of the most-recent textual entry.
-        if let first = items.first, first.kind.isTextual,
-           let path = first.blobFile,
-           readBlob(path).flatMap({ String(data: $0, encoding: .utf8) }) == string {
-            return
-        }
-        let id = UUID()
-        let blob = "\(id.uuidString).txt"
-        let bytes = string.utf8.count
-        guard writeBlob(Data(string.utf8), to: blob, encrypt: encrypt) else {
-            NSLog("prosper: clipboard text write failed")
-            return
-        }
-        let preview = Self.textPreview(string)
-        insert(ClipboardItem(id: id, kind: Self.classify(string), createdAt: Date(), preview: preview,
-                             byteCount: bytes, blobFile: blob, sourcePath: nil, fileName: nil,
-                             sha256: Self.sha256(Data(string.utf8))))
+        insertCaptured(sealCapture(.text(string, encrypt: encrypt), date: Date()))
     }
 
     /// Adds an image entry, persisting PNG bytes to a blob file.
     func addImage(_ image: NSImage, pngData: Data, encrypt: Bool = true) {
-        let id = UUID()
-        let blob = "\(id.uuidString).png"
-        guard writeBlob(pngData, to: blob, encrypt: encrypt) else {
-            NSLog("prosper: clipboard image write failed")
-            return
-        }
         let size = image.size
-        let preview = "Image \(Int(size.width))×\(Int(size.height))"
-        insert(ClipboardItem(id: id, kind: .image, createdAt: Date(), preview: preview,
-                             byteCount: pngData.count, blobFile: blob, sourcePath: nil, fileName: nil,
-                             sha256: Self.sha256(pngData)))
+        insertCaptured(sealCapture(.image(png: pngData, width: Int(size.width), height: Int(size.height), encrypt: encrypt), date: Date()))
     }
 
     /// Records an oversize image as a metadata-only entry: no blob is decoded or
     /// stored (it would spike memory), so the row shows its dimensions and a
     /// placeholder, and paste-back is unavailable. Keeps the UI fast on huge clips.
     func addOversizeImage(width: Int, height: Int) {
-        let preview = width > 0 && height > 0
-            ? "Image \(width)×\(height) — too large to store"
-            : "Image — too large to store"
-        insert(ClipboardItem(id: UUID(), kind: .image, createdAt: Date(), preview: preview,
-                             byteCount: 0, blobFile: nil, sourcePath: nil, fileName: nil))
+        insertCaptured(sealCapture(.oversizeImage(width: width, height: height), date: Date()))
     }
 
     /// Records oversize text as a metadata-only entry (preview snippet only, no
     /// blob). Avoids persisting/encrypting multi-megabyte payloads.
     func addOversizeText(byteCount: Int, preview: String) {
-        let snippet = Self.textPreview(preview)
-        let mb = Double(byteCount) / (1024 * 1024)
-        let label = snippet.isEmpty
-            ? String(format: "Large text — %.1f MB, too large to store", mb)
-            : snippet
-        insert(ClipboardItem(id: UUID(), kind: .text, createdAt: Date(), preview: label,
-                             byteCount: byteCount, blobFile: nil, sourcePath: nil, fileName: nil))
+        insertCaptured(sealCapture(.oversizeText(byteCount: byteCount, preview: preview), date: Date()))
     }
 
     /// Adds a file reference (the file itself is not copied into the store).
     func addFile(_ url: URL) {
-        let path = url.path
-        if let first = items.first, first.kind == .file, first.sourcePath == path { return }
-        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-        let size = (attrs?[.size] as? Int) ?? 0
-        let name = url.lastPathComponent
-        insert(ClipboardItem(id: UUID(), kind: .file, createdAt: Date(), preview: name,
-                             byteCount: size, blobFile: nil, sourcePath: path, fileName: name))
+        insertCaptured(sealCapture(.file(url), date: Date()))
+    }
+
+    /// #2363: one local copy as the monitor read it on main. `width`/`height` of an image are its
+    /// point size (the row's preview), as `addImage` always showed.
+    enum CapturePayload: Sendable {
+        case text(String, encrypt: Bool)
+        case image(png: Data, width: Int, height: Int, encrypt: Bool)
+        case oversizeImage(width: Int, height: Int)
+        case oversizeText(byteCount: Int, preview: String)
+        case file(URL)
+    }
+
+    /// #2363: the costly half of an add, safe off main: preview, classify, sha256 and the sealed blob
+    /// (a fresh name, so a duplicate never touches a kept row's blob). Nil when the blob write fails.
+    nonisolated func sealCapture(_ payload: CapturePayload, date: Date) -> ClipboardItem? {
+        switch payload {
+        case .text(let string, let encrypt):
+            let id = UUID(), blob = "\(id.uuidString).txt", data = Data(string.utf8)
+            guard writeBlob(data, to: blob, encrypt: encrypt) else {
+                NSLog("prosper: clipboard text write failed")
+                return nil
+            }
+            return ClipboardItem(id: id, kind: Self.classify(string), createdAt: date, preview: Self.textPreview(string),
+                                 byteCount: data.count, blobFile: blob, sourcePath: nil, fileName: nil,
+                                 sha256: Self.sha256(data))
+        case .image(let png, let w, let h, let encrypt):
+            let id = UUID(), blob = "\(id.uuidString).png"
+            guard writeBlob(png, to: blob, encrypt: encrypt) else {
+                NSLog("prosper: clipboard image write failed")
+                return nil
+            }
+            return ClipboardItem(id: id, kind: .image, createdAt: date, preview: "Image \(w)×\(h)",
+                                 byteCount: png.count, blobFile: blob, sourcePath: nil, fileName: nil,
+                                 sha256: Self.sha256(png))
+        case .oversizeImage(let width, let height):
+            let preview = width > 0 && height > 0
+                ? "Image \(width)×\(height) — too large to store"
+                : "Image — too large to store"
+            return ClipboardItem(id: UUID(), kind: .image, createdAt: date, preview: preview,
+                                 byteCount: 0, blobFile: nil, sourcePath: nil, fileName: nil)
+        case .oversizeText(let byteCount, let preview):
+            let snippet = Self.textPreview(preview)
+            let mb = Double(byteCount) / (1024 * 1024)
+            let label = snippet.isEmpty
+                ? String(format: "Large text — %.1f MB, too large to store", mb)
+                : snippet
+            return ClipboardItem(id: UUID(), kind: .text, createdAt: date, preview: label,
+                                 byteCount: byteCount, blobFile: nil, sourcePath: nil, fileName: nil)
+        case .file(let url):
+            let path = url.path, name = url.lastPathComponent
+            let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int ?? 0
+            return ClipboardItem(id: UUID(), kind: .file, createdAt: date, preview: name,
+                                 byteCount: size, blobFile: nil, sourcePath: path, fileName: name)
+        }
+    }
+
+    /// #2363: the main half of an add. The parent's dedupe, checked against the newest row now: a text
+    /// equal to the newest textual row, or a file whose path is the newest file row's, is dropped
+    /// (and its fresh blob removed). Equal text = equal sha256 when both rows carry one (every local
+    /// and phone text does, over the UTF-8 bytes), else the newest row's blob read back, as before.
+    func insertCaptured(_ item: ClipboardItem?) {
+        guard let item else { return }
+        if let first = items.first {
+            let duplicate: Bool
+            if item.kind.isTextual, first.kind.isTextual, let path = first.blobFile, let mine = item.blobFile {
+                if let a = first.sha256, let b = item.sha256 { duplicate = a == b }
+                else { duplicate = readBlob(path) == readBlob(mine) }
+            } else if item.kind == .file, first.kind == .file {
+                duplicate = first.sourcePath == item.sourcePath
+            } else {
+                duplicate = false
+            }
+            if duplicate {
+                if let blob = item.blobFile { removeBlobFile(blob) }
+                return
+            }
+        }
+        insert(item)
     }
 
     /// Writes the entry back onto the general pasteboard.
@@ -381,6 +443,7 @@ final class ClipboardStore: ObservableObject {
     private func persist() {
         // #1285: no key, no write: the index on disk and its blobs stay as they are.
         guard let key = self.key() else { return refuse() }
+        // #2359 op, kept around this same function: since #2363 it times only the main thread's share.
         let perfOp = Perf.begin("clip.persist")   // #2359: measurement only
         defer { Perf.end("clip.persist", perfOp) }
         if unreadIndex {
@@ -404,6 +467,34 @@ final class ClipboardStore: ObservableObject {
             held.withLock { _ = $0.removeValue(forKey: name) }
         }
         notice = nil
+        guard persistDelay > 0 else { return writeIndex(items, key) }
+        // #2363: one index write per burst: a write already scheduled will carry this change too.
+        guard pendingIndexWrite == nil else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.writePendingIndex() } }
+        pendingIndexWrite = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + persistDelay, execute: work)
+    }
+
+    /// #2363: the scheduled write, now: the history as it is at this moment goes to `writeQueue`
+    /// (serial, so snapshots land in the order taken). No-op when nothing is pending.
+    private func writePendingIndex() {
+        guard let work = pendingIndexWrite else { return }
+        work.cancel()
+        pendingIndexWrite = nil
+        // persist scheduled it with the key in hand, and a key once read is cached.
+        guard let key = self.key() else { return }
+        let snapshot = items
+        writeQueue.async { self.writeIndex(snapshot, key) }
+    }
+
+    /// #2363: writes a pending index now and waits for every queued write (the quit path).
+    func flush() {
+        writePendingIndex()
+        writeQueue.sync {}
+    }
+
+    /// JSON-encode, seal and atomically write the whole history; on main inline, or on `writeQueue`.
+    nonisolated private func writeIndex(_ items: [ClipboardItem], _ key: SymmetricKey) {
         do {
             let json = try JSONEncoder().encode(items)
             let sealed = try ClipboardCrypto.encrypt(json, key: key)
@@ -413,6 +504,7 @@ final class ClipboardStore: ObservableObject {
         } catch {
             NSLog("prosper: clipboard index write failed: \(error.localizedDescription)")
         }
+        indexWriteCount.withLock { $0 += 1 }
     }
 
     /// True only when index.json was read and decoded: the sweep runs only then.
@@ -451,12 +543,12 @@ final class ClipboardStore: ObservableObject {
 
     /// #1296: only lstat says regular file (never followed): a folder, link or FIFO of that name is ignored
     /// and never removed; a name that exists but is not a regular file is logged once, at load.
-    private func markerIsRegular() -> Bool {
+    nonisolated private func markerIsRegular() -> Bool {
         var st = stat()
         return lstat(clearedURL.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
     }
 
-    private func removeMarker() { if markerIsRegular() { unlink(clearedURL.path) } }
+    nonisolated private func removeMarker() { if markerIsRegular() { unlink(clearedURL.path) } }
 
     /// #1296: a regular marker that is empty, or whose hash is the index.json on disk now. A mismatch means
     /// the index was rewritten after the clear (a crash before the unlink): ignored, removed at the next persist.

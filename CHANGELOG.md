@@ -44,6 +44,9 @@ tag from the now-released section and put it on the new top draft.
   timer.
 - Improved: an open agent pane no longer redraws its header each time the transcript gains lines
   that change nothing shown, which trims main-thread work while an agent is busy.
+- Improved: copying an image or text no longer makes Prosper stutter: the clipboard history now
+  encodes, encrypts and saves in the background, and saves its list once per burst of copies instead
+  of on every copy (a quit still saves the last clip).
 
 ## v2.184.0
 - Agent Sessions Stats: Tab, Shift-Tab and Space now reach the Stats view's controls (the Today / 7 days / 30 days
