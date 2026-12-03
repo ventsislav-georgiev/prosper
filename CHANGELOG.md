@@ -39,6 +39,9 @@ tag from the now-released section and put it on the new top draft.
 - Improved: Agent Island does less work every second while a session is working: an unchanged island
   is no longer re-placed and redrawn on each poll, and session lists that pile up while Prosper is
   busy are applied once instead of one by one.
+- Improved: extension menu bar items no longer redraw their title or rebuild their menu when an
+  extension re-sends the same state, which removes small stalls from extensions that update on a
+  timer.
 
 ## v2.184.0
 - Agent Sessions Stats: Tab, Shift-Tab and Space now reach the Stats view's controls (the Today / 7 days / 30 days

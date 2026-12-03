@@ -43,6 +43,14 @@ final class ExtensionMenuBar: NSObject, NSMenuDelegate {
 
     /// Live status items keyed by "extID\u{1}id". Readable for tests.
     private(set) var items: [String: NSStatusItem] = [:]
+    /// #2365: what the last `set` drew per key. Extensions re-set from timers, mostly
+    /// unchanged; an unchanged part is not redrawn (no button relayout, no menu rebuild).
+    /// `menu` is the row list re-encoded with sorted keys (nil: could not encode, rebuild).
+    private struct Drawn: Equatable { let title: String, icon: String, menu: Data? }
+    private var drawn: [String: Drawn] = [:]
+    /// Counter seam for tests: button (title + image) updates and menu builds done by `set`.
+    private(set) var titleSets = 0
+    private(set) var menuBuilds = 0
     /// QA OQ-6: tests swap in a private `NSStatusBar()` so nothing lands on the real menu bar.
     var statusBar: NSStatusBar = ProsperStatusItems.bar
     /// The app-wide toast panel and its pending auto-hide. Readable for tests.
@@ -82,8 +90,8 @@ final class ExtensionMenuBar: NSObject, NSMenuDelegate {
     /// Upsert a status item. `json` = { title, icon (SF symbol name), menu:[ {title,
     /// handler, payload, enabled, checked, stay} | {separator:true} ] }. A row with no
     /// handler or enabled:false is disabled; stay:true runs the handler on a click
-    /// without closing the menu (Return still closes it). Re-rendered on every
-    /// call so the extension just re-sets it whenever its state changes.
+    /// without closing the menu (Return still closes it). The extension just re-sets
+    /// it whenever its state changes; a part equal to the last draw is left alone (#2365).
     func set(extensionID: String, id: String, json: String) {
         // Debug guard for #199: status items and menus are AppKit state; every
         // caller must already be on main (LiveExtensionHostServices hops there).
@@ -105,16 +113,23 @@ final class ExtensionMenuBar: NSObject, NSMenuDelegate {
             ProsperStatusItems.register(item, role: .content, name: name)
         }
 
-        if let button = item.button {
-            button.title = (obj["title"] as? String) ?? ""
-            if let icon = obj["icon"] as? String, !icon.isEmpty {
-                button.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
-            } else {
-                button.image = nil
-            }
+        let title = (obj["title"] as? String) ?? ""
+        let icon = (obj["icon"] as? String) ?? ""
+        let entries = obj["menu"] as? [[String: Any]] ?? []
+        // Sorted keys: Lua tables encode in no fixed key order. `true` and `1` stay apart.
+        let menuKey = try? JSONSerialization.data(withJSONObject: entries, options: [.sortedKeys])
+        let last = drawn[k]
+        drawn[k] = Drawn(title: title, icon: icon, menu: menuKey)
+
+        if let button = item.button, last?.title != title || last?.icon != icon {
+            titleSets += 1
+            button.title = title
+            button.image = icon.isEmpty ? nil : NSImage(systemSymbolName: icon, accessibilityDescription: nil)
         }
 
-        let entries = obj["menu"] as? [[String: Any]] ?? []
+        // Equal rows: the menu built last time is what this call would build. Return early.
+        if menuKey != nil, last?.menu == menuKey { return }
+        menuBuilds += 1
         if entries.isEmpty {
             item.menu = nil
         } else {
@@ -151,6 +166,7 @@ final class ExtensionMenuBar: NSObject, NSMenuDelegate {
     func remove(extensionID: String, id: String) {
         assert(Thread.isMainThread, "ExtensionMenuBar mutated off the main thread")
         let k = Self.key(extensionID, id)
+        drawn[k] = nil
         if let item = items.removeValue(forKey: k) { statusBar.removeStatusItem(item) }
     }
 
@@ -161,6 +177,7 @@ final class ExtensionMenuBar: NSObject, NSMenuDelegate {
         for (k, item) in items where k.hasPrefix(prefix) {
             statusBar.removeStatusItem(item)
             items[k] = nil
+            drawn[k] = nil
         }
     }
 
