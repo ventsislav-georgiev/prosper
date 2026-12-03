@@ -1,0 +1,134 @@
+{
+  "entry": 2349,
+  "filter": "AgentStatsReadabilityTests",
+  "mutants": [
+    {
+      "name": "2349-columns-keep-empty",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "        guard !rows.isEmpty else { return out }\n        return out.filter { c in rows.contains { c.value($0) != nil } }",
+      "new": "        return out",
+      "expect": "killed",
+      "note": "worker sr2349a columns_keep_empty"
+    },
+    {
+      "name": "2349-columns-empty-rows-filter",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "        guard !rows.isEmpty else { return out }\n",
+      "new": "",
+      "expect": "killed",
+      "note": "worker sr2349a columns_empty_rows_filter"
+    },
+    {
+      "name": "2349-hidden-lists-qa",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "        return numberColumns.filter { !shown.contains($0) }",
+      "new": "        return (numberColumns + [.qaReturn]).filter { !shown.contains($0) }",
+      "expect": "killed",
+      "note": "worker sr2349a hidden_lists_qa"
+    },
+    {
+      "name": "2349-note-ledger-reason-swapped",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "\" not shown: no session here is linked to a ledger project\")",
+      "new": "\" not shown: no row has a value in this window\")",
+      "expect": "killed",
+      "note": "worker sr2349a note_ledger_reason_swapped"
+    },
+    {
+      "name": "2349-note-empty-not-nil",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "return parts.isEmpty ? nil : parts.joined",
+      "new": "return parts.isEmpty ? \"\" : parts.joined",
+      "expect": "killed",
+      "note": "worker sr2349a note_empty_not_nil"
+    },
+    {
+      "name": "2349-ledger-columns-short",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "static let ledgerColumns: [AgentStatsColumn] = [.closed, .prs, .perClosed]",
+      "new": "static let ledgerColumns: [AgentStatsColumn] = [.closed, .prs]",
+      "expect": "killed",
+      "note": "worker sr2349a ledger_columns_short"
+    },
+    {
+      "name": "2349-value-prs-reads-closed",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "        case .prs: r.prs.map(Double.init)\n        case .perClosed: r.perClosed\n        case .capacityShare: r.capacityShare\n        case .qaReturn: r.qaReturn",
+      "new": "        case .prs: r.closed.map(Double.init)\n        case .perClosed: r.perClosed\n        case .capacityShare: r.capacityShare\n        case .qaReturn: r.qaReturn",
+      "expect": "killed",
+      "note": "worker sr2349a value_prs_reads_closed"
+    },
+    {
+      "name": "2349-celltext-perclosed-usd",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "        case .perClosed: r.perClosed.map(AgentStatsTable.points)",
+      "new": "        case .perClosed: r.perClosed.map(AgentStatsTable.usd)",
+      "expect": "killed",
+      "note": "worker sr2349a celltext_perclosed_usd"
+    },
+    {
+      "name": "2349-section-title-table-fixed",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "        case .table: l == .overview ? \"Groups\" : \"Sessions\"",
+      "new": "        case .table: \"Groups\"",
+      "expect": "killed",
+      "note": "worker sr2349a section_title_table_fixed"
+    },
+    {
+      "name": "2349-section-title-resets",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "        case .resets: \"Weekly resets\"",
+      "new": "        case .resets: \"Resets\"",
+      "expect": "killed",
+      "note": "worker sr2349a section_title_resets"
+    },
+    {
+      "name": "2349-hint-dropped-week-used",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "        \"Week used\": \"Points used",
+      "new": "        \"Week used x\": \"Points used",
+      "expect": "killed",
+      "note": "worker sr2349a hint_dropped_week_used"
+    },
+    {
+      "name": "2349-hint-dropped-idle-rewrites",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "        \"Idle rewrites\": \"Dollars",
+      "new": "        \"Idle rewrites x\": \"Dollars",
+      "expect": "killed",
+      "note": "worker sr2349a hint_dropped_idle_rewrites"
+    },
+    {
+      "name": "2349-hint-dropped-share-bar",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "        shareBar: \"This row's",
+      "new": "        \"Share bar x\": \"This row's",
+      "expect": "killed",
+      "note": "worker sr2349a hint_dropped_share_bar"
+    },
+    {
+      "name": "2349-hint-no-period",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+      "old": "\"Workers started at this tier in the window.\"",
+      "new": "\"Workers started at this tier in the window\"",
+      "expect": "killed",
+      "note": "worker sr2349a hint_no_period"
+    },
+    {
+      "name": "2349-max-width-changed",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
+      "old": "static let contentMaxWidth: CGFloat = 960",
+      "new": "static let contentMaxWidth: CGFloat = .infinity",
+      "expect": "killed",
+      "note": "worker sr2349a max_width_changed"
+    },
+    {
+      "name": "2349-titles-not-wired",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": ",\n                                titles: AgentStatsRequest.titles(sessions: sessions))",
+      "new": ")",
+      "expect": "killed",
+      "note": "worker sr2349a titles_not_wired"
+    }
+  ]
+}
