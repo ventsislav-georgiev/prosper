@@ -49,6 +49,38 @@
    "new": "                return\n",
    "expect": "killed",
    "note": "#2363 clipboard capture off main, index debounced"
+  },
+  {
+   "name": "2363-delete-debounced",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "items.removeAll { $0.id == item.id }\n        persist(now: true)",
+   "new": "items.removeAll { $0.id == item.id }\n        persist()",
+   "expect": "killed",
+   "note": "#2363 r2: a removal writes index.json at once (QA v1174 f1)"
+  },
+  {
+   "name": "2363-clearall-debounced",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "if unreadIndex { clearedWhileUnread = true; markCleared() }\n        persist(now: true)",
+   "new": "if unreadIndex { clearedWhileUnread = true; markCleared() }\n        persist()",
+   "expect": "killed",
+   "note": "#2363 r2: a removal writes index.json at once (QA v1174 f1)"
+  },
+  {
+   "name": "2363-cap-debounced",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "persist(now: evictIfNeeded())",
+   "new": "evictIfNeeded(); persist()",
+   "expect": "killed",
+   "note": "#2363 r2: a removal writes index.json at once (QA v1174 f1)"
+  },
+  {
+   "name": "2363-cap-always-now",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "persist(now: evictIfNeeded())",
+   "new": "evictIfNeeded(); persist(now: true)",
+   "expect": "killed",
+   "note": "#2363 r2: a removal writes index.json at once (QA v1174 f1)"
   }
  ]
 }
