@@ -88,6 +88,8 @@ tag from the now-released section and put it on the new top draft.
   and anchors fixed, a hanging Codex sign-in test now fails fast); no change to the app.
 - Internal test upkeep: the Agent Sessions window backdrop test sets the theme store as well as the
   live theme, so it no longer fails when it runs first in a process; no change to the app.
+- Fixed: in Stats, VoiceOver reads each bar of the burn chart by the session's title, its day or
+  hour and its points, never by the internal row id the chart keys its colours on.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

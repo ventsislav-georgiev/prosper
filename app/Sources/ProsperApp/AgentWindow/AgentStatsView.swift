@@ -159,6 +159,10 @@ struct AgentStatsBurnChart: View {
         ids.enumerated().map { i, p in p == AgentStatsTable.otherID ? .gray : palette[i % palette.count] }
     }
 
+    /// #2367: what VoiceOver says for one bar: the part's shown title and its time, then its points. Never the id.
+    static func spokenLabel(_ b: AgentStatsTable.BurnBar) -> String { OutsideText.shown(b.part, max: 60) + ", " + b.x }
+    static func spokenValue(_ b: AgentStatsTable.BurnBar) -> String { AgentStatsTable.points(b.points) + " points" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: sz(6)) {
             if bars.isEmpty {
@@ -171,6 +175,9 @@ struct AgentStatsBurnChart: View {
                 Chart(Array(s.bars.enumerated()), id: \.offset) { _, b in
                     BarMark(x: .value("Time", b.x), y: .value("Points", b.points))
                         .foregroundStyle(by: .value("Part", b.id))
+                        // #2367: the series value is the row id ("s:<doc name>"); VoiceOver reads the title instead
+                        .accessibilityLabel(Self.spokenLabel(b))
+                        .accessibilityValue(Self.spokenValue(b))
                 }
                 .chartForegroundStyleScale(domain: s.ids, range: colours)
                 .chartLegend(.hidden)
