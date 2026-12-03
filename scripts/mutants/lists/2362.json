@@ -1,0 +1,54 @@
+{
+ "entry": 2362,
+ "filter": "AgentTerminalTests/testInboxDelaysADrainOnlyInsideTheFrameOfTheLastTake|AgentTerminalTests/testTwentyPutsInOneMainTurnAreOneFeed|AgentTerminalTests/testStreamingOutputFeedsAtMostOncePerFrame|AgentTerminalTests/testExitDrainsATailHeldForTheFrame",
+ "mutants": [
+  {
+   "name": "2362-no-delay",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "let wait = box.delay()   //",
+   "new": "let wait = 0.0 * box.delay()   //",
+   "expect": "killed",
+   "note": "#2362 frame coalescing"
+  },
+  {
+   "name": "2362-after-is-async",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "DispatchQueue.main.asyncAfter(deadline: .now() + wait) { MainActor.assumeIsolated { owner?.drain(box) } }",
+   "new": "DispatchQueue.main.async { MainActor.assumeIsolated { owner?.drain(box) } }",
+   "expect": "killed",
+   "note": "#2362 frame coalescing"
+  },
+  {
+   "name": "2362-exit-no-tail",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        if box === inbox { drain(box) }\n",
+   "new": "\n",
+   "expect": "killed",
+   "note": "#2362 frame coalescing"
+  },
+  {
+   "name": "2362-first-waits",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard let last = lastTake else { return 0 }",
+   "new": "guard let last = lastTake else { return Double(frameNs) / 1e9 }",
+   "expect": "killed",
+   "note": "#2362 frame coalescing"
+  },
+  {
+   "name": "2362-empty-take-stamps",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "if !out.isEmpty { lastTake = now() }",
+   "new": "lastTake = now()",
+   "expect": "killed",
+   "note": "#2362 frame coalescing"
+  },
+  {
+   "name": "2362-whole-frame",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": ": Double(frameNs - elapsed) / 1e9",
+   "new": ": Double(frameNs) / 1e9",
+   "expect": "killed",
+   "note": "#2362 frame coalescing"
+  }
+ ]
+}
