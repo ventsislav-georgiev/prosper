@@ -809,6 +809,8 @@ final class AgentTerminalController: ObservableObject {
         if backlogged { return box.unschedule() }
         let bytes = box.take()
         guard !bytes.isEmpty else { return }
+        let perfOp = Perf.begin("term.drain")   // #2359: measurement only
+        defer { Perf.end("term.drain", perfOp) }
         screen.feed(bytes)
         view?.marks.output()   // #1559, #1628: marks whose text changed off now, all placed again once output rests
         fed = true

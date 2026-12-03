@@ -103,6 +103,26 @@ final class ControlPerfTests: XCTestCase {
         XCTAssertEqual(o["enabled"], .bool(true))
     }
 
+    /// #2359: a stall's slowest op, op time, window total and class counts reach the slowest list when the record
+    /// has them; a record without them keeps the old shape (no new keys, not even null).
+    func testSlowestCarriesTheOpAndWindowFieldsWhenPresent() throws {
+        let s = try tempStore()
+        var named = stall(40, at(0) + 2)
+        named.op = "island.apply"
+        named.opMs = 12.5
+        named.allWindows = 61
+        named.windowClasses = ["NSStatusBarWindow": 30, "NSWindow": 20, "NSPanel": 5]
+        try write(s, 0, line(stall(30, at(0) + 1)) + line(named))
+        let j = ControlPerf.json(s.read(since: at(0), until: at(0) + 60), since: at(0), until: at(0) + 60, slowest: 5, enabled: true)
+        guard case .object(let o) = j, case .array(let slow)? = o["slowest"] else { return XCTFail("\(j)") }
+        XCTAssertEqual(slow, [
+            .object(["t": .number(at(0) + 2), "ms": .number(40), "event": .string("key"), "windows": .number(2), "panes": .null,
+                     "op": .string("island.apply"), "opMs": .number(12.5), "allWindows": .number(61),
+                     "windowClasses": .object(["NSStatusBarWindow": .number(30), "NSWindow": .number(20), "NSPanel": .number(5)])]),
+            .object(["t": .number(at(0) + 1), "ms": .number(30), "event": .string("key"), "windows": .number(2), "panes": .null]),
+        ])
+    }
+
     func testMalformedLinesCountAsSkipped() throws {
         let s = try tempStore()
         try write(s, 0, "not json\n" + #"{"t":1}"# + "\n\n" + line(op("x", 5, at(0))) + #"{"t":1,"type":"op","ms":2}"#)   // last: op without a name, no newline

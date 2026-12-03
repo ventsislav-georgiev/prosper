@@ -708,6 +708,8 @@ final class AgentTranscriptModel: ObservableObject {
     }
 
     private func publish() {
+        let perfOp = Perf.begin("transcript.publish")   // #2359: measurement only
+        defer { Perf.end("transcript.publish", perfOp) }
         publishes += 1
         blocks = assembler.blocks
         // #1354: the outline also sees the asides (peer prompts) at or after the first loaded block; the view never does.

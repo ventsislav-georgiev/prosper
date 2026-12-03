@@ -381,6 +381,8 @@ final class ClipboardStore: ObservableObject {
     private func persist() {
         // #1285: no key, no write: the index on disk and its blobs stay as they are.
         guard let key = self.key() else { return refuse() }
+        let perfOp = Perf.begin("clip.persist")   // #2359: measurement only
+        defer { Perf.end("clip.persist", perfOp) }
         if unreadIndex {
             // The key is back: the history on disk joins the clips captured meanwhile.
             if let disk = readIndex(key) {

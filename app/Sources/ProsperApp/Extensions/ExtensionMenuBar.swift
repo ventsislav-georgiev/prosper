@@ -88,6 +88,8 @@ final class ExtensionMenuBar: NSObject, NSMenuDelegate {
         // Debug guard for #199: status items and menus are AppKit state; every
         // caller must already be on main (LiveExtensionHostServices hops there).
         assert(Thread.isMainThread, "ExtensionMenuBar mutated off the main thread")
+        let perfOp = Perf.begin("ext.menubar.set")   // #2359: measurement only
+        defer { Perf.end("ext.menubar.set", perfOp) }
         guard let obj = Self.object(json) else { return }
         let k = Self.key(extensionID, id)
         let isNew = items[k] == nil

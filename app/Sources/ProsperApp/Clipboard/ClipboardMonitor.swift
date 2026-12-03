@@ -180,7 +180,10 @@ final class ClipboardMonitor {
         // Concealed clips return nil here, so the event honours the same privacy
         // guard as history — a password copy never reaches an extension.
         let record = captureHistory && pb.changeCount != skipHistoryChange
-        guard let captured = capture(pb, record: record) else { return }
+        let perfOp = Perf.begin("clip.capture")   // #2359: measurement only
+        let capturedOrNil = capture(pb, record: record)
+        Perf.end("clip.capture", perfOp)
+        guard let captured = capturedOrNil else { return }
         guard !suppressed, shouldEmitChange?() ?? true, let emitChange else { return }
         emitChange(Self.changePayload(kind: captured.kind, text: captured.text))
     }

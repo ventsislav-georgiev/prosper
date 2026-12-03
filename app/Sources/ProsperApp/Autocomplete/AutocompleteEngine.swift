@@ -358,8 +358,9 @@ final class AutocompleteEngine {
             options: .defaultTap,
             eventsOfInterest: CGEventMask(mask),
             callback: { _, type, event, userInfo -> Unmanaged<CGEvent>? in
-                let signpost = Perf.signposter.beginInterval("tap.callback")
-                defer { Perf.signposter.endInterval("tap.callback", signpost) }
+                // #2359: the key tap's own op (it was the mouse taps' "tap.callback" signpost), so perf.report sees it.
+                let perfOp = Perf.begin("tap.key")
+                defer { Perf.end("tap.key", perfOp) }
                 guard let userInfo else { return Unmanaged.passUnretained(event) }
                 // Skip events we synthesized ourselves (accept insertion / backspaces)
                 // so they don't clear the live suggestion or trigger a fresh request.
@@ -1106,7 +1107,10 @@ final class AutocompleteEngine {
             AXEnhancedUI.enableIfNeeded(for: frontApp)
         }
 
-        guard let context = AXCaret.currentContext() else {
+        let caretOp = Perf.begin("ax.caret")   // #2359: the cross-process AX read, measured
+        let caretContext = AXCaret.currentContext()
+        Perf.end("ax.caret", caretOp)
+        guard let context = caretContext else {
             // No focused text element (focus moved to a non-text control): tear
             // down the overlays instead of letting the indicator linger on the
             // previous field.

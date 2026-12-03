@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MetricKit
+import os
 
 /// #2079: one line of the performance diagnostics. Numbers, fixed op names and event kinds only: never text,
 /// titles, paths or session names. `type` is "stall" (a main run-loop iteration over the threshold), "op"
@@ -16,6 +17,11 @@ struct PerfRecord: Codable, Equatable {
     var panes: Int?        // stall: agent-window panes, nil while that window is not open
     var kind: String?      // diag: crash, cpu, disk, launch
     var frames: [String]?  // hang, diag: "binaryName+0xoffset", innermost first, at most PerfDiagnostics.maxFrames
+    // #2359 (stall; op above too): the slowest op that ended on main inside the stalled iteration and its ms; every
+    // window NSApp holds (shown or not); the most common window classes (at most PerfRecorder.topClasses) by count.
+    var opMs: Double?
+    var allWindows: Int?
+    var windowClasses: [String: Int]?
 
     static func ms(_ ns: UInt64) -> Double { (Double(ns) / 10_000).rounded() / 100 }
 }
@@ -144,7 +150,11 @@ final class PerfStore: @unchecked Sendable {
             guard r.t.isFinite, r.ms.isFinite, (r.frames ?? []).allSatisfy(PerfDiagnostics.isFrame),
                   (r.frames?.count ?? 0) <= PerfDiagnostics.maxFrames else { return false }
             switch r.type {
-            case "stall": return PerfRecorder.eventKinds.contains(r.event ?? "")
+            case "stall":
+                // #2359: the added fields, when present, are bounded like the rest (a hand-edited line puts no text out).
+                return PerfRecorder.eventKinds.contains(r.event ?? "") && (r.op.map(PerfDiagnostics.isOpName) ?? true)
+                    && (r.opMs.map { $0.isFinite && $0 >= 0 } ?? true) && (r.allWindows ?? 0) >= 0
+                    && (r.windowClasses.map(PerfRecorder.validClasses) ?? true)
             case "op": return r.op.map(PerfDiagnostics.isOpName) ?? false
             case "hang": return r.ms >= 0
             case "diag": return PerfDiagnostics.diagKinds.contains(r.kind ?? "")
@@ -221,6 +231,13 @@ final class PerfRecorder {
     private(set) var observer: CFRunLoopObserver?
     private var start: UInt64 = 0
     private var lastEventTime: TimeInterval = -1
+    /// #2359: the windows at a recorded stall (never per iteration). A row swaps it; the default reads NSApp.windows.
+    var windowCensus: () -> WindowCensus = {
+        PerfRecorder.census((NSApp?.windows ?? []).map { (NSStringFromClass(type(of: $0)), $0.isVisible) })
+    }
+    /// #2359: the slowest op that ended on main since the last after-waiting, and its ns. Main only (recordOp checks).
+    nonisolated(unsafe) static var iterationOp: String?
+    nonisolated(unsafe) static var iterationOpNs: UInt64 = 0
 
     /// #2285: the MetricKit subscriber, installed while recording is on and removed when it is turned off.
     private(set) var metricSubscriber: PerfMetricSubscriber?
@@ -266,22 +283,97 @@ final class PerfRecorder {
     /// One observer callout. `event` is NSApp.currentEvent, which outlives its iteration: an event whose timestamp
     /// differs from the last one seen arrived in this iteration, else the iteration handled no user event ("none").
     func tick(_ activity: CFRunLoopActivity, now: UInt64, event: NSEvent?) {
-        if activity == .afterWaiting { start = now; return }
+        if activity == .afterWaiting { start = now; Self.iterationOp = nil; Self.iterationOpNs = 0; return }
         guard start != 0 else { return }
         let ns = now &- start
         start = 0
+        let op = Self.iterationOp, opNs = Self.iterationOpNs
+        Self.iterationOp = nil
+        Self.iterationOpNs = 0
         var kind = "none"
         if let event, event.timestamp != lastEventTime {
             lastEventTime = event.timestamp
             if ns > Self.thresholdNs { kind = Self.kind(event.type) }
         }
         guard ns > Self.thresholdNs else { return }
+        let w = windowCensus()
         store.append(PerfRecord(t: Date().timeIntervalSince1970, type: "stall", ms: PerfRecord.ms(ns), event: kind,
-                                windows: NSApp?.windows.count(where: \.isVisible) ?? 0, panes: paneCount?()))
+                                op: op, windows: w.visible, panes: paneCount?(), opMs: op == nil ? nil : PerfRecord.ms(opNs),
+                                allWindows: w.all, windowClasses: w.top))
     }
 
-    nonisolated static func recordOp(_ name: String, ns: UInt64) {
-        sink?.append(PerfRecord(t: Date().timeIntervalSince1970, type: "op", ms: PerfRecord.ms(ns), op: name))
+    /// #2359: a floored op writes its "op" line only at `opFloorNs` or more. 2 ms is a quarter of the 8 ms stall
+    /// threshold, so every op that can make up a real share of a stall is still written, and it drops the fast calls of
+    /// these per-poll, per-keystroke and per-output ops (the 1 s island poll alone is 86,400 calls a day), which would
+    /// fill the 5 MB day file (`PerfStore.dayMaxBytes`) and so drop the day's stall records. Attribution is never floored.
+    nonisolated static let opFloorNs: UInt64 = 2_000_000
+    nonisolated static let flooredOps: Set<String> = [
+        "island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret", "term.drain", "transcript.publish",
+        "clip.capture", "ext.menubar.set", "stats.render",
+    ]
+
+    /// #2359: a floored op also writes at most this many op lines per clock hour; past it, its lines are dropped until
+    /// the next hour. Bound: 10 ops x 100 x 24 x ~75 B = ~1.8 MB/day, under the 5 MB day share whatever the load.
+    nonisolated static let flooredOpsPerHour = 100
+    /// Floored names only: name -> (clock hour, lines written in it). recordOp also runs off main, hence the lock.
+    private nonisolated static let flooredLines = OSAllocatedUnfairLock(initialState: [String: (hour: Double, count: Int)]())
+
+    /// #2359: takes one of `name`'s op lines for the clock hour of `t`; false once the hour's `flooredOpsPerHour` are used.
+    nonisolated static func takeFlooredLine(_ name: String, at t: TimeInterval) -> Bool {
+        let hour = (t / 3600).rounded(.down)
+        return flooredLines.withLock { m in
+            var e = m[name] ?? (hour, 0)
+            if e.hour != hour { e = (hour, 0) }
+            guard e.count < flooredOpsPerHour else { return false }
+            e.count += 1
+            m[name] = e
+            return true
+        }
+    }
+
+    /// `now` is a seam for the hourly cap's rows; callers use the default.
+    nonisolated static func recordOp(_ name: String, ns: UInt64, now: TimeInterval = Date().timeIntervalSince1970) {
+        guard let sink else { return }
+        if !flooredOps.contains(name) || ns >= opFloorNs && takeFlooredLine(name, at: now) {
+            sink.append(PerfRecord(t: now, type: "op", ms: PerfRecord.ms(ns), op: name))
+        }
+        // #2359: the stall record names the slowest op of its iteration, floored or not; only main ops run inside a main iteration.
+        if pthread_main_np() != 0, iterationOp == nil || ns > iterationOpNs {
+            iterationOp = name
+            iterationOpNs = ns
+        }
+    }
+
+    /// #2359: the window counts a stall record carries.
+    struct WindowCensus: Equatable {
+        var visible: Int
+        var all: Int
+        var top: [String: Int]
+    }
+
+    nonisolated static let topClasses = 3
+    nonisolated static let maxClassBytes = 64
+
+    /// #2359: visible and total counts, and the `topClasses` most common classes over all windows (ties by name), each
+    /// name cut to `maxClassBytes` with every byte outside [A-Za-z0-9._] made "_".
+    nonisolated static func census(_ windows: [(cls: String, visible: Bool)]) -> WindowCensus {
+        var counts: [String: Int] = [:]
+        for w in windows {
+            let name = String(decoding: w.cls.utf8.prefix(maxClassBytes).map { classByte($0) ? $0 : 0x5F }, as: UTF8.self)
+            counts[name.isEmpty ? "_" : name, default: 0] += 1
+        }
+        let top = counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(topClasses)
+        return WindowCensus(visible: windows.count(where: { $0.visible }), all: windows.count,
+                            top: Dictionary(uniqueKeysWithValues: top.map { ($0.key, $0.value) }))
+    }
+
+    private nonisolated static func classByte(_ b: UInt8) -> Bool {
+        (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b == 0x2E || b == 0x5F
+    }
+
+    /// #2359: a stored class histogram, checked again on read: at most `topClasses` names in the write-side set, counts >= 0.
+    nonisolated static func validClasses(_ c: [String: Int]) -> Bool {
+        c.count <= topClasses && c.allSatisfy { !$0.key.isEmpty && $0.key.utf8.count <= maxClassBytes && $0.key.utf8.allSatisfy(classByte) && $0.value >= 0 }
     }
 
     /// The only `event` values a stall record may carry: `kind(_:)` returns the first four, `tick` writes "none".

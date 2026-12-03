@@ -31,6 +31,8 @@ enum DockPolicy {
     private static var demotionDelay = defaultDemotionDelay
     private static func liveSetPolicy(_ target: NSApplication.ActivationPolicy) {
         guard NSApp.activationPolicy() != target else { return }
+        let perfOp = Perf.begin("dock.policy")   // #2359: the flip itself, measured
+        defer { Perf.end("dock.policy", perfOp) }
         NSApp.setActivationPolicy(target)
         if target == .regular { NSApp.activate(ignoringOtherApps: true) }
     }

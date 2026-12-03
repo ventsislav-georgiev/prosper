@@ -406,6 +406,8 @@ final class AgentIslandController {
 
     private func apply(_ sessions: [AgentSession], dirs: [String]) {
         guard timer != nil, let store else { return }   // a tick that raced teardown
+        let perfOp = Perf.begin("island.apply")   // #2359: measurement only
+        defer { Perf.end("island.apply", perfOp) }
         listedDirs = dirs
         let sessions = withMoved(withSent(sessions))
         // #768: only ages moved and nobody sees them (collapsed, or the display
@@ -441,7 +443,9 @@ final class AgentIslandController {
         // #1320 (QA #535 INFO c): the island's own History tab open is that edge too (its Resume interrupted count).
         if !was.isEmpty, sessions.isEmpty || (windowWatching || store.historyTab) && !was.isSubset(of: live) { refreshHistory() }
         refreshCards()
+        let layoutOp = Perf.begin("island.layout")
         layout()
+        Perf.end("island.layout", layoutOp)
     }
 
     /// #534: a Settings row-detail toggle; #571: the sort, the sidekick tabs

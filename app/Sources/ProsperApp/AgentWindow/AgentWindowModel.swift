@@ -2421,6 +2421,8 @@ final class AgentWindowModel: ObservableObject {
                          groups: [SessionGroup], details: AgentIslandRowDetails, actions: [AgentSessionKey: String]) {
         // Hidden or closed: nothing is rebuilt; showing again reads the store afresh.
         guard visible, !closed else { return }
+        let perfOp = Perf.begin("sidebar.refresh")   // #2359: measurement only
+        defer { Perf.end("sidebar.refresh", perfOp) }
         refreshes += 1
         // #1469: an effort switch's next answer; one that kept another level says so on its row.
         for (key, text) in interaction.effortLanded(sessions) { refusal = AgentWindowRefusal(id: .live(key), text: text) }

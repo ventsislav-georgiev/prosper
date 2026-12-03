@@ -25,6 +25,30 @@ final class PerfSignpostTests: XCTestCase {
         XCTAssertNil(state)
     }
 
+    /// #2359: the stall-source ops exist in the sources, and every name Perf.begin/Perf.end is given there is one
+    /// perf.report keeps (letters and dots only, PerfDiagnostics.isOpName), so no op line is skipped on read.
+    func testStallSourceOpsAreBegunAndEveryOpNameIsReportable() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/ProsperApp")
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        var begun = Set<String>(), ended = Set<String>()
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            guard source.contains("Perf.") else { continue }
+            for m in source.matches(of: /Perf\.begin\("([^"]*)"\)/) { begun.insert(String(m.1)) }
+            for m in source.matches(of: /Perf\.end\("([^"]*)"/) { ended.insert(String(m.1)) }
+        }
+        let wanted: Set<String> = ["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret", "term.drain",
+                                   "clip.capture", "clip.persist", "transcript.publish", "ext.menubar.set", "stats.render",
+                                   "dock.policy"]
+        XCTAssertEqual(wanted.subtracting(begun), [], "stall-source ops never begun")
+        XCTAssertEqual(wanted.subtracting(ended), [], "stall-source ops never ended")
+        for name in begun.union(ended) { XCTAssertTrue(PerfDiagnostics.isOpName(name), name) }
+        XCTAssertFalse(PerfDiagnostics.isOpName("tap.key2"))
+    }
+
     /// #337: optional interval states end only through Perf.end. Direct endInterval calls
     /// are allowed only on non-optional, same-scope states (defer / CATransaction pairs).
     func testNoDirectEndIntervalOnOptionalState() throws {

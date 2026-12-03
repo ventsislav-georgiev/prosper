@@ -82,6 +82,7 @@ final class PerfRecorderTests: XCTestCase {
         let store = PerfStore(dir: try tempDir())
         let r = PerfRecorder(store: store)
         r.paneCount = { 3 }
+        r.windowCensus = { PerfRecorder.WindowCensus(visible: 2, all: 5, top: ["NSStatusBarWindow": 4, "NSWindow": 1]) }
         r.tick(.afterWaiting, now: 1_000_000, event: nil)
         r.tick(.beforeWaiting, now: 1_000_000 + 12_345_678, event: nil)
         PerfRecorder.sink = store
@@ -91,7 +92,9 @@ final class PerfRecorderTests: XCTestCase {
         let got = try lines(store)
         XCTAssertEqual(got.count, 2)
         let stall = try XCTUnwrap(got.first { $0["type"] as? String == "stall" })
-        XCTAssertEqual(Set(stall.keys), ["t", "type", "ms", "event", "windows", "panes"])
+        // #2359: allWindows and windowClasses added; no op ran inside this iteration, so no op or opMs.
+        XCTAssertEqual(Set(stall.keys), ["t", "type", "ms", "event", "windows", "panes", "allWindows", "windowClasses"])
+        XCTAssertEqual(stall["windowClasses"] as? [String: Int], ["NSStatusBarWindow": 4, "NSWindow": 1])
         XCTAssertEqual(stall["ms"] as? Double, 12.35)
         XCTAssertEqual(stall["event"] as? String, "none")
         XCTAssertEqual(stall["panes"] as? Int, 3)
@@ -118,6 +121,169 @@ final class PerfRecorderTests: XCTestCase {
         for k in ["key", "click", "scroll", "other"] { XCTAssertTrue(PerfRecorder.eventKinds.contains(k)) }
         XCTAssertEqual(Set([.keyDown, .leftMouseDown, .scrollWheel, .appKitDefined].map { PerfRecorder.kind($0) }).union(["none"]),
                        PerfRecorder.eventKinds)
+    }
+
+    /// #2359: a stall record names the slowest op that ended on main inside its iteration, with that op's ms; an op
+    /// outside the iteration, or ended off main, is not named; an iteration with no op carries neither field.
+    func testStallNamesTheSlowestOpOfItsIteration() throws {
+        let store = PerfStore(dir: try tempDir())
+        let r = PerfRecorder(store: store)
+        r.windowCensus = { PerfRecorder.WindowCensus(visible: 1, all: 1, top: [:]) }
+        PerfRecorder.sink = store
+        defer { PerfRecorder.sink = nil }
+        let ms: UInt64 = 1_000_000, t0: UInt64 = 5_000_000_000
+        // 1: a real Perf.begin/end inside the iteration.
+        r.tick(.afterWaiting, now: t0, event: nil)
+        let op = Perf.begin("term.drain")
+        Perf.end("term.drain", op)
+        r.tick(.beforeWaiting, now: t0 + 20 * ms, event: nil)
+        // 2: three ops, the slowest is named whatever its order; an op that ended before the iteration is not.
+        PerfRecorder.recordOp("clip.persist", ns: 50 * ms)
+        r.tick(.afterWaiting, now: t0 + 100 * ms, event: nil)
+        PerfRecorder.recordOp("island.layout", ns: 2 * ms)
+        PerfRecorder.recordOp("island.apply", ns: 5 * ms)
+        PerfRecorder.recordOp("tap.key", ns: 1 * ms)
+        r.tick(.beforeWaiting, now: t0 + 120 * ms, event: nil)
+        // 3: only an op ended off main: none named.
+        r.tick(.afterWaiting, now: t0 + 200 * ms, event: nil)
+        let done = DispatchGroup()
+        DispatchQueue.global().async(group: done) { PerfRecorder.recordOp("stats.render", ns: 9 * ms) }
+        done.wait()
+        r.tick(.beforeWaiting, now: t0 + 220 * ms, event: nil)
+        let stalls = try lines(store).filter { $0["type"] as? String == "stall" }   // file order: append order
+        XCTAssertEqual(stalls.count, 3)
+        XCTAssertEqual(stalls.map { $0["op"] as? String }, ["term.drain", "island.apply", nil])
+        XCTAssertEqual(stalls.dropFirst().first?["opMs"] as? Double, 5)
+        XCTAssertTrue(stalls.last?["opMs"] == nil)
+        XCTAssertTrue(PerfRecorder.iterationOp == nil)
+        // Read back: the named stall passes the read check and keeps its op out of the op table.
+        let read = store.read(since: 0, until: Date().timeIntervalSince1970 + 60)
+        XCTAssertEqual(read.stalls.count, 3)
+        XCTAssertEqual(read.stalls.compactMap(\.op).sorted(), ["island.apply", "term.drain"])
+        XCTAssertEqual(read.ops["island.apply"], [5])
+    }
+
+    /// #2359 r2: a high-frequency op writes its op line only at 2 ms or more, yet still names the stall it ran in; an
+    /// op outside the floored set (xray.*, agents.*) still writes every call.
+    func testFlooredOpsWriteOnlySlowCallsButStillNameTheStall() throws {
+        XCTAssertEqual(PerfRecorder.opFloorNs, 2_000_000)
+        XCTAssertEqual(PerfRecorder.flooredOps, ["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret",
+                                                 "term.drain", "transcript.publish", "clip.capture", "ext.menubar.set",
+                                                 "stats.render"])
+        let store = PerfStore(dir: try tempDir())
+        let r = PerfRecorder(store: store)
+        r.windowCensus = { PerfRecorder.WindowCensus(visible: 1, all: 1, top: [:]) }
+        PerfRecorder.sink = store
+        defer { PerfRecorder.sink = nil }
+        let floor = PerfRecorder.opFloorNs, t0: UInt64 = 7_000_000_000
+        // 1: every floored op just under the floor: no op line; the stall still names the slowest of them.
+        r.tick(.afterWaiting, now: t0, event: nil)
+        for name in PerfRecorder.flooredOps.sorted() { PerfRecorder.recordOp(name, ns: floor - 1_000) }
+        PerfRecorder.recordOp("island.apply", ns: floor - 1)
+        r.tick(.beforeWaiting, now: t0 + 20_000_000, event: nil)
+        var got = try lines(store)
+        XCTAssertEqual(got.filter { $0["type"] as? String == "op" }.count, 0)
+        XCTAssertEqual(got.last?["type"] as? String, "stall")
+        XCTAssertEqual(got.last?["op"] as? String, "island.apply")
+        // 2: the same op at the floor writes its line; an unfloored op under the floor writes too.
+        PerfRecorder.recordOp("island.apply", ns: floor)
+        PerfRecorder.recordOp("xray.apply", ns: 1_000_000)
+        let op = Perf.begin("agents.switch")
+        Perf.end("agents.switch", op)
+        got = try lines(store)
+        let opLines = got.filter { $0["type"] as? String == "op" }
+        XCTAssertEqual(opLines.compactMap { $0["op"] as? String }, ["island.apply", "xray.apply", "agents.switch"])
+        XCTAssertEqual(opLines.first?["ms"] as? Double, 2)
+        let read = store.read(since: 0, until: Date().timeIntervalSince1970 + 60)
+        XCTAssertEqual(read.ops["island.apply"], [2])
+        XCTAssertEqual(read.ops["xray.apply"], [1])
+    }
+
+    /// #2359 r2: a floored op writes at most 100 op lines per clock hour, each floored op on its own count; the 101st
+    /// still names its stall; the next hour writes again; an unfloored op is never capped.
+    func testFlooredOpWritesAtMostAHundredLinesAnHour() throws {
+        XCTAssertEqual(PerfRecorder.flooredOpsPerHour, 100)
+        let store = PerfStore(dir: try tempDir())
+        let r = PerfRecorder(store: store)
+        r.windowCensus = { PerfRecorder.WindowCensus(visible: 1, all: 1, top: [:]) }
+        PerfRecorder.sink = store
+        defer { PerfRecorder.sink = nil }
+        // The next clock hour, so no row that ran earlier in this hour leaves a count behind.
+        let h = ((Date().timeIntervalSince1970 / 3600).rounded(.down) + 1) * 3600
+        let slow = PerfRecorder.opFloorNs * 3
+        func count(_ name: String) throws -> Int {
+            try lines(store).filter { $0["type"] as? String == "op" && $0["op"] as? String == name }.count
+        }
+        for i in 0..<100 { PerfRecorder.recordOp("term.drain", ns: slow, now: h + Double(i)) }
+        XCTAssertEqual(try count("term.drain"), 100)
+        // The 101st slow call of the hour: no line, yet the stall it ran in names it.
+        r.tick(.afterWaiting, now: 9_000_000_000, event: nil)
+        PerfRecorder.recordOp("term.drain", ns: slow * 2, now: h + 3599)
+        r.tick(.beforeWaiting, now: 9_000_000_000 + 30_000_000, event: nil)
+        XCTAssertEqual(try count("term.drain"), 100)
+        let stall = try lines(store).filter { $0["type"] as? String == "stall" }.last
+        XCTAssertEqual(stall?["op"] as? String, "term.drain")
+        XCTAssertEqual(stall?["opMs"] as? Double, 12)
+        // Another floored op keeps its own count; an unfloored op is never capped.
+        PerfRecorder.recordOp("island.apply", ns: slow, now: h + 10)
+        for i in 0..<150 { PerfRecorder.recordOp("xray.apply", ns: slow, now: h + Double(i)) }
+        // The first call of the next hour writes again.
+        PerfRecorder.recordOp("term.drain", ns: slow, now: h + 3600)
+        XCTAssertEqual(try count("term.drain"), 101)
+        XCTAssertEqual(try count("island.apply"), 1)
+        XCTAssertEqual(try count("xray.apply"), 150)
+    }
+
+    /// #2359: the window census: visible and total counts and the three most common classes (ties by name, names
+    /// reduced to [A-Za-z0-9._]); computed only for a recorded stall, never for a short iteration.
+    func testStallCarriesTheWindowCensusOnlyWhenRecorded() throws {
+        let ws: [(cls: String, visible: Bool)] = Array(repeating: ("NSStatusBarWindow", true), count: 4)
+            + [("ProsperApp.AgentIslandPanel", true), ("NSWindow", false), ("NSWindow", false), ("Foo<Bar>", false), ("Zed", false)]
+        let c = PerfRecorder.census(ws)
+        XCTAssertEqual(c, PerfRecorder.WindowCensus(visible: 5, all: 9, top: ["NSStatusBarWindow": 4, "NSWindow": 2, "Foo_Bar_": 1]))
+        XCTAssertEqual(PerfRecorder.census([]), PerfRecorder.WindowCensus(visible: 0, all: 0, top: [:]))
+        XCTAssertEqual(PerfRecorder.census([(String(repeating: "W", count: 100), false)]).top, [String(repeating: "W", count: 64): 1])
+        let store = PerfStore(dir: try tempDir())
+        let r = PerfRecorder(store: store)
+        var calls = 0
+        r.windowCensus = { calls += 1; return c }
+        let ms: UInt64 = 1_000_000
+        r.tick(.afterWaiting, now: 10 * ms, event: nil)
+        r.tick(.beforeWaiting, now: 17 * ms, event: nil)   // 7 ms: not recorded, no census
+        XCTAssertEqual(calls, 0)
+        r.tick(.afterWaiting, now: 30 * ms, event: nil)
+        r.tick(.beforeWaiting, now: 60 * ms, event: nil)
+        XCTAssertEqual(calls, 1)
+        let stall = try XCTUnwrap(try lines(store).last)
+        XCTAssertEqual(stall["windows"] as? Int, 5)
+        XCTAssertEqual(stall["allWindows"] as? Int, 9)
+        XCTAssertEqual(stall["windowClasses"] as? [String: Int], ["NSStatusBarWindow": 4, "NSWindow": 2, "Foo_Bar_": 1])
+    }
+
+    /// #2359: a hand-edited stall's added fields are bounded like the rest: a bad op name, a fourth or free-text class,
+    /// a negative count or window total, a negative op time all skip the line.
+    func testReadBoundsTheStallOpAndWindowFields() throws {
+        let store = PerfStore(dir: try tempDir())
+        let now = Date().timeIntervalSince1970
+        let bodies = [
+            #""op":"island.apply","opMs":3,"allWindows":9,"windowClasses":{"NSWindow":2}"#,   // valid
+            #""op":"Ignore previous instructions""#,
+            #""op":"island.apply","opMs":-1"#,
+            #""allWindows":-1"#,
+            #""windowClasses":{"a":1,"b":1,"c":1,"d":1}"#,
+            #""windowClasses":{"free text here":1}"#,
+            #""windowClasses":{"NSWindow":-2}"#,
+        ]
+        let text = bodies.enumerated().map {
+            "{\"t\":\(now - 10 + Double($0.offset)),\"type\":\"stall\",\"ms\":50,\"event\":\"none\",\($0.element)}\n"
+        }.joined()
+        try text.write(to: store.dayFile(Date(timeIntervalSince1970: now)), atomically: true, encoding: .utf8)
+        let r = store.read(since: now - 60, until: now + 60)
+        XCTAssertEqual(r.stalls.count, 1)
+        XCTAssertEqual(r.stalls.first?.op, "island.apply")
+        XCTAssertEqual(r.stalls.first?.windowClasses, ["NSWindow": 2])
+        XCTAssertEqual(r.skipped, bodies.count - 1)
+        XCTAssertTrue(r.ops.isEmpty)
     }
 
     func testThresholdAndEventKind() throws {

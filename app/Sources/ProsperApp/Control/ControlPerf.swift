@@ -70,8 +70,15 @@ enum ControlPerf {
         for s in r.stalls { byEvent[events.contains(s.event ?? "") ? s.event! : "other", default: 0] += 1 }
         stall["events"] = .object(byEvent.mapValues { .number($0) })
         let slow = r.stalls.sorted { ($0.ms, $1.t) > ($1.ms, $0.t) }.prefix(slowest).map { s -> ControlJSON in
-            .object(["t": .number(s.t), "ms": .number(s.ms), "event": .string(events.contains(s.event ?? "") ? s.event! : "other"),
-                     "windows": s.windows.map { .number(Double($0)) } ?? .null, "panes": s.panes.map { .number(Double($0)) } ?? .null])
+            var o: [String: ControlJSON] = [
+                "t": .number(s.t), "ms": .number(s.ms), "event": .string(events.contains(s.event ?? "") ? s.event! : "other"),
+                "windows": s.windows.map { .number(Double($0)) } ?? .null, "panes": s.panes.map { .number(Double($0)) } ?? .null]
+            // #2359: additive, only when the record carries them (records written before it have none).
+            if let op = s.op { o["op"] = .string(op) }
+            if let v = s.opMs { o["opMs"] = .number(v) }
+            if let v = s.allWindows { o["allWindows"] = .number(Double(v)) }
+            if let c = s.windowClasses { o["windowClasses"] = .object(c.mapValues { .number(Double($0)) }) }
+            return .object(o)
         }
         return .object([
             "enabled": .bool(enabled),
@@ -98,7 +105,7 @@ extension ControlRegistry {
     static func registerPerf(_ r: inout ControlRegistry) {
         r.register(ControlCommand(
             name: "perf.report",
-            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few, MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation and frame names only; enabled tells whether recording is on.",
+            summary: "The recorded performance diagnostics for a date range (default the last 24 h, at most 14 days): per named operation count and p50/p95/max ms (slowest p95 first), main-thread stalls with counts by event kind and the slowest few (each with the slowest operation inside it and the window counts by class), MetricKit hangs per day (count, totalMs, longestMs and the longest hang's top call-stack frames as binaryName+0xoffset, innermost first), other MetricKit diagnostics counted by kind (crash, cpu, disk, launch), the day files read. Numbers, operation and frame names only; enabled tells whether recording is on.",
             args: ["since": ControlArg(type: "number", summary: "epoch seconds; default 24 h before until"),
                    "until": ControlArg(type: "number", summary: "epoch seconds; default now; at most 14 days after since"),
                    "slowest": ControlArg(type: "number", summary: "how many of the slowest stalls to list, 0 to 200, default 20")],

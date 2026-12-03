@@ -165,8 +165,10 @@ final class StatsController {
                     return
                 }
                 self.heldSnapshot = nil
+                let perfOp = Perf.begin("stats.render")   // #2359: the publish and resize pass (the redraw lands in the commit)
                 self.store.snapshot = snap
                 self.resizeItems()
+                Perf.end("stats.render", perfOp)
             }
         }
         Self.startPrimed(p, popupShown: popover.isShown, screenHidden: screenHidden)
