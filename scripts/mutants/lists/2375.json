@@ -1,0 +1,38 @@
+{
+  "entry": 2375,
+  "filter": "XrayReadyTests",
+  "mutants": [
+    {
+      "name": "2375-return-on-show",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        if v { XrayPanels.shared.open[layout.focused]?.tick() }\n",
+      "new": "",
+      "expect": "killed",
+      "note": "#2375 the window shown again no longer ticks the focused drawer"
+    },
+    {
+      "name": "2375-return-on-told",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+      "old": "        XrayPanels.shared.open[now.pane]?.tick()   // #2375: a drawer left open (its session shown again) re-reads and times now\n",
+      "new": "",
+      "expect": "killed",
+      "note": "#2375 a told session switch no longer ticks the drawer"
+    },
+    {
+      "name": "2375-bottom-tab-switch",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "didSet { if tab != oldValue { Preferences.xrayBottomTab = tab; shownMoved() } }",
+      "new": "didSet { if tab != oldValue { Preferences.xrayBottomTab = tab } }",
+      "expect": "killed",
+      "note": "#2375 a bottom-pane tab switch no longer ticks the open panels"
+    },
+    {
+      "name": "2375-bottom-unfold",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "        didSet { if (fraction == 0) != (oldValue == 0) { shownMoved() } }   // #2375: folded or unfolded: `shown` moved\n",
+      "new": "        didSet { _ = oldValue }\n",
+      "expect": "killed",
+      "note": "#2375 folding or unfolding the bottom pane no longer ticks the open panels"
+    }
+  ]
+}
