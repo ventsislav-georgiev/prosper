@@ -2151,7 +2151,7 @@ final class AgentIslandController {
     /// #2378: the follow target once probed (followTarget; outer nil: not yet), each session tried at a version, the first list seen.
     private var followBin: DchCommand.Binary??
     private var followTried: [AgentSessionKey: [Int]] = [:]
-    private var followLaunched = false
+    private let followQueue = DispatchQueue(label: "dch.follow", qos: .utility)
 
     /// #2378: every local master older than the dch Prosper ships moves onto it (masters only; agents keep running).
     /// Probes the bundled and control binaries once (off main) for followTarget, then runs followJobs' restarts with it off the poll queue and logs dch's
@@ -2173,13 +2173,11 @@ final class AgentIslandController {
             return
         }
         guard let bin else { return }
-        let launch = !followLaunched
-        followLaunched = true
         let env = controlEnv, run = runFollow, v = DchCommand.versionString(bin.version), log = Self.log
-        for job in AgentIsland.followJobs(sessions, bundled: bin.version, tried: followTried, launch: launch) {
+        for job in AgentIsland.followJobs(sessions, bundled: bin.version, tried: followTried) {
             for n in job.names { followTried[AgentSessionKey(dir: job.dir, name: n)] = bin.version }
             log.info("dch follow: \(job.args.joined(separator: " "), privacy: .public) onto dch \(v, privacy: .public)")
-            DispatchQueue.global(qos: .utility).async {
+            followQueue.async {   // #2379: one at a time, in job order (each restart re-snapshots every live follow of that session)
                 let out = run(bin.path, job.args, env(job.dir)).map { String(decoding: $0, as: UTF8.self) }
                 guard let out else { return log.info("dch follow: \(job.args.joined(separator: " "), privacy: .public) timed out") }
                 for o in out.split(separator: "\n").compactMap({ AgentIsland.jsonLine(String($0)) }) where o.isMaster {

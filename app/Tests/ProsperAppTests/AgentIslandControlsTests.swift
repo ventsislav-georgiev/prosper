@@ -1807,9 +1807,8 @@ final class AgentIslandControlsTests: XCTestCase {
 
     // MARK: - #2378 masters follow the bundled dch
 
-    /// Masters only: no --include-agents, no -f, --json last.
+    /// Masters only, always by name: no --all, no --include-agents, no -f, --json last.
     func testDchFollowArgvRestartsMastersOnly() {
-        XCTAssertEqual(AgentIsland.followAllArgs, ["--restart", "--all", "--json"])
         XCTAssertEqual(AgentIsland.followArgs("api"), ["--restart", "api", "--json"])
         XCTAssertTrue(AgentIsland.followArgs("-x") == nil, "a name dch would read as a flag")
     }
@@ -1826,36 +1825,38 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertTrue(AgentIsland.followTarget(control: control([1, 91, 0]), bundled: nil) == nil, "no bundled dch: nothing")
     }
 
-    /// Launch: one --all per local dir with a master older than the bundled dch; a dir with a newer master goes by name
-    /// (never downgraded), a current or newer master is never named, remote rows and an ancient bundled dch run nothing.
+    /// Every stale local row goes by name, in sorted dir then row order; a newer or current master is never named, a row
+    /// with no known version ("") is never stale, remote rows and an ancient bundled dch run nothing.
     func testDchFollowJobsPickStaleLocalMasters() {
         let b = [1, 90, 0]
-        func jobs(_ s: [AgentSession], tried: [AgentSessionKey: [Int]] = [:], launch: Bool = true, bundled: [Int] = b) -> [String] {
-            AgentIsland.followJobs(s, bundled: bundled, tried: tried, launch: launch).map { "\($0.dir) \($0.args.joined(separator: " "))" }
+        func jobs(_ s: [AgentSession], tried: [AgentSessionKey: [Int]] = [:], bundled: [Int] = b) -> [String] {
+            AgentIsland.followJobs(s, bundled: bundled, tried: tried).map { "\($0.dir) \($0.args.joined(separator: " "))" }
         }
-        XCTAssertEqual(jobs([session("api", version: "1.84.0"), session("api-qa", version: "1.90.0")]), ["/d --restart --all --json"])
+        XCTAssertEqual(jobs([session("api", version: "1.84.0"), session("api-qa", version: "1.90.0")]), ["/d --restart api --json"])
         XCTAssertEqual(jobs([session("api", version: "1.90.0"), session("api-qa", version: "1.91.0")]), [], "none older: nothing")
-        XCTAssertEqual(jobs([session("api", version: "")]), ["/d --restart --all --json"], "a master too old to say is older")
-        XCTAssertEqual(jobs([session("api", version: "1.84.0"), session("api-qa", version: "1.91.0")]), ["/d --restart api --json"],
-                       "a newer master in the dir: by name, so it is never moved down")
+        XCTAssertEqual(jobs([session("api", version: "")]), [], "a master whose version is unknown is never stale")
+        XCTAssertEqual(jobs([session("api", version: "1.84.0"), session("new", version: "1.91.0"), session("none", version: "")]),
+                       ["/d --restart api --json"], "one stale, one newer, one unknown: only the stale one, by name")
         XCTAssertEqual(jobs([session("api", dir: "@host", version: "1.84.0")]), [], "remote rows are never touched")
         XCTAssertEqual(jobs([session("api", dir: "@host", version: "1.84.0"), session("api", dir: "/e", version: "1.84.0")]),
-                       ["/e --restart --all --json"])
+                       ["/e --restart api --json"])
+        XCTAssertEqual(jobs([session("b", dir: "/e", version: "1.84.0"), session("a", dir: "/d", version: "1.84.0"),
+                             session("c", dir: "/d", version: "1.85.0")]),
+                       ["/d --restart a --json", "/d --restart c --json", "/e --restart b --json"], "sorted dirs, then row order")
         XCTAssertEqual(jobs([session("api", version: "1.84.0")], bundled: [1, 24, 0]), [], "a bundled dch without --restart")
     }
 
-    /// After launch a stale row goes by name; one tried at this version is not tried again; a newer bundled version
-    /// tries it once more.
+    /// One tried at this version is not tried again; a newer bundled version tries it once more.
     func testDchFollowJobsTryEachSessionOncePerVersion() {
         let b = [1, 90, 0], api = AgentSessionKey(dir: "/d", name: "api")
         let rows = [session("api", version: "1.84.0"), session("api-qa", version: "1.85.0"), session("ok", version: "1.90.0")]
-        func jobs(_ tried: [AgentSessionKey: [Int]], launch: Bool, bundled: [Int] = b) -> [[String]] {
-            AgentIsland.followJobs(rows, bundled: bundled, tried: tried, launch: launch).map(\.args)
+        func jobs(_ tried: [AgentSessionKey: [Int]], bundled: [Int] = b) -> [[String]] {
+            AgentIsland.followJobs(rows, bundled: bundled, tried: tried).map(\.args)
         }
-        XCTAssertEqual(jobs([:], launch: false), [["--restart", "api", "--json"], ["--restart", "api-qa", "--json"]])
-        XCTAssertEqual(jobs([api: b], launch: false), [["--restart", "api-qa", "--json"]])
-        XCTAssertEqual(jobs([api: b, AgentSessionKey(dir: "/d", name: "api-qa"): b], launch: false), [])
-        XCTAssertEqual(jobs([api: b], launch: false, bundled: [1, 91, 0]).count, 3, "a newer bundled dch tries again (1.90.0 is older too)")
+        XCTAssertEqual(jobs([:]), [["--restart", "api", "--json"], ["--restart", "api-qa", "--json"]])
+        XCTAssertEqual(jobs([api: b]), [["--restart", "api-qa", "--json"]])
+        XCTAssertEqual(jobs([api: b, AgentSessionKey(dir: "/d", name: "api-qa"): b]), [])
+        XCTAssertEqual(jobs([api: b], bundled: [1, 91, 0]).count, 3, "a newer bundled dch tries again (1.90.0 is older too)")
     }
 
     private final class Follows: @unchecked Sendable {
@@ -1863,7 +1864,7 @@ final class AgentIslandControlsTests: XCTestCase {
         var calls: [(path: String, args: [String], dir: String?)] = []
     }
 
-    /// The hook: once the launch list arrives, the bundled dch runs one masters-only --all in the listed dir with its
+    /// The hook: once the launch list arrives, the bundled dch restarts the stale master by name in the listed dir with its
     /// socket dir; later ticks with the master still older run nothing more (once per version), and no island verb runs.
     @MainActor
     func testDchFollowRunsTheBundledDchOnceWhenTheLaunchListArrives() {
@@ -1887,13 +1888,50 @@ final class AgentIslandControlsTests: XCTestCase {
         let first = follows.lock.withLock { follows.calls }
         XCTAssertEqual(first.count, 1)
         XCTAssertEqual(first.last?.path, bundled.path, "the control dch (1.84.0) is older: the bundled binary")
-        XCTAssertEqual(first.last?.args, ["--restart", "--all", "--json"])
+        XCTAssertEqual(first.last?.args, ["--restart", "api", "--json"])
         XCTAssertEqual(first.last?.dir, path)
         box.lock.withLock { box.master = "1.85.0"; box.skew += 60 }   // the next tick lists the master, still older
         settle(c) { c.store?.sessions.first?.version == "1.85.0" }
         settle(c)
         XCTAssertEqual(follows.lock.withLock { follows.calls.count }, 1, "not tried again at this version")
         XCTAssertEqual(f.args, [], "no island verb")
+    }
+
+    /// Nonisolated, as sockPoller: its closures run on the poll queue.
+    nonisolated private static func threeStaleOneNewPoller(_ dir: String) -> AgentIslandPoller {
+        AgentIslandPoller(now: { Date().timeIntervalSince1970 }, dirs: { [dir] }, list: { dirs, _ in
+            dirs.flatMap { d in [("api", "1.84.0"), ("api-qa", "1.85.0"), ("api-ux", "1.86.0"), ("new", "1.91.0")].map {
+                AgentSession(key: AgentSessionKey(dir: d, name: $0.0), alias: "", activity: 0, state: .idle, agents: 0, version: $0.1)
+            } }
+        })
+    }
+
+    /// #2379: the per-name restarts run one at a time, in list order (a newer master in the dir is never named).
+    @MainActor
+    func testDchFollowRunsPerNameRestartsOneAtATimeInOrder() {
+        final class Live: @unchecked Sendable { let lock = NSLock(); var live = 0, maxLive = 0, names: [String] = [] }
+        let f = FakeProc(), argvs = Argvs(), dir = tempDir(), live = Live()
+        argvs.json = "[]"
+        let bundled = DchCommand.Binary(path: "/Users/example/Applications/Prosper.app/Contents/Resources/dch", version: [1, 90, 0])
+        for n in ["api", "api-qa", "api-ux", "new"] { FileManager.default.createFile(atPath: dir.appendingPathComponent("\(n).sock").path, contents: nil) }
+        let c = launched(f, argvs, dir: dir)
+        c.controlDch = { nil }
+        c.bundledDch = { bundled }
+        c.runFollow = { _, args, _ in
+            live.lock.withLock { live.live += 1; live.maxLive = max(live.maxLive, live.live); live.names.append(args.dropFirst().first ?? "") }
+            Thread.sleep(forTimeInterval: 0.03)
+            live.lock.withLock { live.live -= 1 }
+            return Data()
+        }
+        let path = dir.path
+        c.makePoller = { Self.threeStaleOneNewPoller(path) }
+        c.extLive = true
+        c.reload()
+        settle(c) { live.lock.withLock { live.names.count >= 3 && live.live == 0 } }
+        live.lock.withLock {
+            XCTAssertEqual(live.names, ["api", "api-qa", "api-ux"], "by name, in list order")
+            XCTAssertEqual(live.maxLive, 1, "no two restarts overlap")
+        }
     }
 
     /// Visual evidence: the history-only island, collapsed (dim 0, no glyph)
