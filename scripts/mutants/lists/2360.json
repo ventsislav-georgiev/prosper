@@ -1,0 +1,54 @@
+{
+ "entry": 2360,
+ "filter": "AgentIslandControllerTests",
+ "mutants": [
+  {
+   "name": "2360-M1_always_set_frame",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        if panelPlaced.map({ $0.asked != frame || $0.got != panel.frame }) ?? true {",
+   "new": "        if true {",
+   "expect": "killed",
+   "note": "#2360 island setFrame skip / list hop"
+  },
+  {
+   "name": "2360-M2_ignore_moved_panel",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        if panelPlaced.map({ $0.asked != frame || $0.got != panel.frame }) ?? true {",
+   "new": "        if panelPlaced.map({ $0.asked != frame }) ?? true {",
+   "expect": "killed",
+   "note": "#2360 island setFrame skip / list hop"
+  },
+  {
+   "name": "2360-M3_ignore_new_frame",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        if panelPlaced.map({ $0.asked != frame || $0.got != panel.frame }) ?? true {",
+   "new": "        if panelPlaced.map({ $0.got != panel.frame }) ?? true {",
+   "expect": "killed",
+   "note": "#2360 island setFrame skip / list hop"
+  },
+  {
+   "name": "2360-M4_hop_keeps_oldest_list",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        waiting = (sessions, dirs, (waiting?.before ?? []) + (before.map { [$0] } ?? []))",
+   "new": "        waiting = first ? (sessions, dirs, before.map { [$0] } ?? []) : (waiting!.sessions, waiting!.dirs, waiting!.before + (before.map { [$0] } ?? []))",
+   "expect": "killed",
+   "note": "#2360 island setFrame skip / list hop"
+  },
+  {
+   "name": "2360-M5_hop_drops_replaced_before",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        waiting = (sessions, dirs, (waiting?.before ?? []) + (before.map { [$0] } ?? []))",
+   "new": "        waiting = (sessions, dirs, before.map { [$0] } ?? [])",
+   "expect": "killed",
+   "note": "#2360 island setFrame skip / list hop"
+  },
+  {
+   "name": "2360-M6_hop_per_list",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        guard first else { return }\n        DispatchQueue.main.async { MainActor.assumeIsolated { self.drain() } }",
+   "new": "        _ = first\n        let w = waiting!\n        lock.lock(); waiting = nil; lock.unlock()\n        DispatchQueue.main.async { MainActor.assumeIsolated { for b in w.before { b() }; self.land(w.sessions, w.dirs) } }",
+   "expect": "killed",
+   "note": "#2360 island setFrame skip / list hop"
+  }
+ ]
+}
