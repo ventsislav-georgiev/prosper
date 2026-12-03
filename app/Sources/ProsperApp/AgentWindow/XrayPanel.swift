@@ -336,6 +336,9 @@ struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs)
     /// "age" in whole seconds (nil: absent or not a sane number). An older dch sends neither: fresh.
     var stale = false
     var age: Int?
+    /// #2380 (dch #856): the header's "refreshing":true: a kept answer shown at once while dch rewrites it (age as stale;
+    /// malformed or absent: false). Re-read by the poller (XrayPoller questionsRefreshDelays).
+    var refreshing = false
     /// #2268: .tasks: dch's tasks_command warn (XrayTasks.commandWarn) that made this read a failure; nil: none.
     var why: String?
 
@@ -524,6 +527,10 @@ final class XrayPanelModel: ObservableObject {
     /// #2210 (dch #789): the shown Questions rows are dch's cached answer from this time (now less its "age");
     /// .distantPast: stale with no age; nil: fresh. The faint "Updated 5m ago" line (questionsFooter).
     @Published var questionsStaleSince: Date?
+    /// #2380 (dch #856): when the next re-read of a refreshing answer is due (nil: none pending), and how many of the
+    /// chain have been scheduled (XrayPoller questionsRefreshDelays caps it). A tick starts the read, no timer.
+    var questionsRefreshAt: Date?
+    var questionsRefreshes = 0
     /// #2215 (QA n1): when the shown Questions answer was good (now at a fresh answer, a stale one's since); nil before
     /// any answer. A failure past the retries puts it in questionsStaleSince, so kept rows or a kept "No questions"
     /// say how old they are; the next answer sets both again.
@@ -702,9 +709,9 @@ final class XrayPanelModel: ObservableObject {
             // #2215 (dch 1.231.0): a stale kept answer also carries the failed run's warn, and a kept empty list's source
             // is "none": stale is read first, and a stale answer (rows or none) is an answer
             if kind == .questions {
-                (p.stale, p.age) = staleHeader(r.out)
+                (p.stale, p.age, p.refreshing) = staleHeader(r.out)
                 p.outcome = t.schema == nil ? .failed : t.schema != 1 ? .refused
-                    : !p.stale && t.tasks.isEmpty && t.source == "none" && t.headerWarn?.isEmpty == false ? .failed : .answer
+                    : !p.stale && !p.refreshing && t.tasks.isEmpty && t.source == "none" && t.headerWarn?.isEmpty == false ? .failed : .answer
             }
             // #2268 (dch 1.243.0): a failed tasks_command never makes dch exit non-zero: it answers its built-in list
             // (or none) with the warn on the header, or the command's rows cut short with it on the done line. Either is
@@ -728,21 +735,24 @@ final class XrayPanelModel: ObservableObject {
     /// #2210 (dch #789): the first line's "stale" and "age" (seconds). One decode of that line alone (at most
     /// XrayTasks.maxLine bytes), off main with the parse; a malformed or absent stale reads fresh, as an older dch's.
     /// #2215 (QA INFO 1): each key decoded on its own, so a malformed age (a string) keeps stale:true ("Updated earlier").
-    nonisolated static func staleHeader(_ out: Data) -> (stale: Bool, age: Int?) {
+    /// #2380 (dch #856): also "refreshing" (a kept answer being rewritten; its "age" is read as stale's). "cached" alone
+    /// is a current answer: (false, nil, false).
+    nonisolated static func staleHeader(_ out: Data) -> (stale: Bool, age: Int?, refreshing: Bool) {
         struct Head: Decodable {
-            let stale: Bool?, age: Double?
-            enum K: String, CodingKey { case stale, age }
+            let stale: Bool?, age: Double?, refreshing: Bool?
+            enum K: String, CodingKey { case stale, age, refreshing }
             init(from d: Decoder) throws {
                 let c = try d.container(keyedBy: K.self)
                 stale = try? c.decodeIfPresent(Bool.self, forKey: .stale)   // try? flattens: a wrong type is nil
                 age = try? c.decodeIfPresent(Double.self, forKey: .age)
+                refreshing = try? c.decodeIfPresent(Bool.self, forKey: .refreshing)
             }
         }
         let end = out.firstIndex(of: 0x0A) ?? out.endIndex
         guard out.distance(from: out.startIndex, to: end) <= XrayTasks.maxLine,
-              let h = try? JSONDecoder().decode(Head.self, from: out[out.startIndex..<end]), h.stale == true else { return (false, nil) }
+              let h = try? JSONDecoder().decode(Head.self, from: out[out.startIndex..<end]), h.stale == true || h.refreshing == true else { return (false, nil, false) }
         // checked before Int(): finite, not negative, at most ~31 years
-        return (true, h.age.flatMap { $0.isFinite && $0 >= 0 && $0 <= 1e9 ? Int($0) : nil })
+        return (h.stale == true, h.age.flatMap { $0.isFinite && $0 >= 0 && $0 <= 1e9 ? Int($0) : nil }, h.refreshing == true)
     }
 
     /// #2091: parse, off the main actor (a detached task, as XrayRichBlock.parse); the caller takes the value on main.

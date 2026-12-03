@@ -25,6 +25,8 @@ tag from the now-released section and put it on the new top draft.
 - Improved: when Prosper starts, sessions running an older dch than the one Prosper ships move to
   the newer dch in place, one at a time. Their agents keep running; terminal history above the
   screen is reset.
+- Improved: the X-ray Questions tab shows the answer dch keeps at once and swaps in the fresh one
+  when dch finishes refreshing it (needs a dch that keeps answers).
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now

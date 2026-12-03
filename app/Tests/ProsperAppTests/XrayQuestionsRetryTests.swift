@@ -228,12 +228,12 @@ final class XrayQuestionsRetryTests: XCTestCase {
     /// one Decodable for both keys (XrayPanel.swift:636) threw on the string, so stale read false and the footer was [].
     func testStaleWithABadAgeIsStillStale() {
         let h = #"{"schema":1,"session":"api","source":"command","title":"example questions","partial":false,"cached":true,"age":"300","stale":true}"#
-        XCTAssertTrue(XrayPanelModel.staleHeader(XrayPanelTasksTests.ndjson([h, Q.done])) == (true, nil))
+        XCTAssertTrue(XrayPanelModel.staleHeader(XrayPanelTasksTests.ndjson([h, Q.done])) == (true, nil, false))
         let p = panel()
         p.takeQuestions((0, XrayPanelTasksTests.ndjson([h] + Q.rows + [Q.done])))
         XCTAssertEqual(p.questionsFooter, ["Updated earlier"])
         let s = #"{"schema":1,"source":"command","partial":false,"age":300,"stale":"true"}"#
-        XCTAssertTrue(XrayPanelModel.staleHeader(XrayPanelTasksTests.ndjson([s, Q.done])) == (false, nil), "only a boolean true is stale")
+        XCTAssertTrue(XrayPanelModel.staleHeader(XrayPanelTasksTests.ndjson([s, Q.done])) == (false, nil, false), "only a boolean true is stale")
     }
 
     /// #2215: dch 1.231.0's exact headers (dch.c xr_qs_print, xray.c xr_tasks_print): a stale kept answer carries the
