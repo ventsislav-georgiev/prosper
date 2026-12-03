@@ -2166,7 +2166,7 @@ final class AgentIslandController {
                 DispatchQueue.main.async { MainActor.assumeIsolated {
                     guard let self else { return }
                     self.followBin = .some(b)
-                    if b == nil { Self.log.info("dch follow: no bundled dch") }
+                    if b == nil { Self.log.notice("dch follow: no bundled dch") }
                     self.followBundledDch(self.store?.sessions ?? [])
                 } }
             }
@@ -2176,12 +2176,12 @@ final class AgentIslandController {
         let env = controlEnv, run = runFollow, v = DchCommand.versionString(bin.version), log = Self.log
         for job in AgentIsland.followJobs(sessions, bundled: bin.version, tried: followTried) {
             for n in job.names { followTried[AgentSessionKey(dir: job.dir, name: n)] = bin.version }
-            log.info("dch follow: \(job.args.joined(separator: " "), privacy: .public) onto dch \(v, privacy: .public)")
+            log.notice("dch follow: \(job.args.joined(separator: " "), privacy: .public) onto dch \(v, privacy: .public)")
             followQueue.async {   // #2379: one at a time, in job order (each restart re-snapshots every live follow of that session)
                 let out = run(bin.path, job.args, env(job.dir)).map { String(decoding: $0, as: UTF8.self) }
-                guard let out else { return log.info("dch follow: \(job.args.joined(separator: " "), privacy: .public) timed out") }
+                guard let out else { return log.notice("dch follow: \(job.args.joined(separator: " "), privacy: .public) timed out") }
                 for o in out.split(separator: "\n").compactMap({ AgentIsland.jsonLine(String($0)) }) where o.isMaster {
-                    log.info("dch follow: \(o.name, privacy: .public) \(o.result ?? "", privacy: .public) \(o.detail ?? "", privacy: .public)")
+                    log.notice("dch follow: \(o.name, privacy: .public) \(o.result ?? "", privacy: .public) \(o.detail ?? "", privacy: .public)")
                 }
             }
         }
