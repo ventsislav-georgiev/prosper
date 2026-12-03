@@ -329,7 +329,8 @@ extension XrayPanelModel {
     func tasksAnswered() { (tasksFails, tasksWhy, tasksPartial, followFailedTasks) = (0, nil, nil, nil) }
 
     /// #2382: a hide dropped the re-read (questionsRefreshAt = nil, by the caller after this): if the shown answer is still refreshing and a re-read was pending or the chain not over, the next
-    /// show of Questions re-arms it (questionsRearm); a failure's or a refusal's own retry otherwise.
+    /// show of Questions re-arms it (questionsRearm). A failed or refused re-read keeps the refreshing answer shown, so a
+    /// hide and show after one also reads once at the show, ahead of its 2/5/15 s backoff or the 30 s poll.
     private func armRearm() {
         if questionsShownRefreshing, questionsRefreshAt != nil || questionsRefreshes < Self.questionsRefreshDelays.count { questionsRearm = true }
     }

@@ -531,8 +531,9 @@ final class XrayPanelModel: ObservableObject {
     /// chain have been scheduled (XrayPoller questionsRefreshDelays caps it). A tick starts the read, no timer.
     var questionsRefreshAt: Date?
     var questionsRefreshes = 0
-    /// #2382: the shown Questions answer said "refreshing" (a failure keeps it; any other answer clears it), and a hide
-    /// dropped a pending (or in-flight) re-read of it: the first tick that shows Questions again reads at once.
+    /// #2382: the shown Questions answer said "refreshing" (a failure or a refusal keeps it; any other answer clears
+    /// it), and a hide dropped a pending re-read of it or left its chain not over: the first tick that shows Questions
+    /// again reads at once. A selection cancel during the third re-read's flight is not re-armed: the 30 s poll goes on.
     var questionsShownRefreshing = false
     var questionsRearm = false
     /// #2215 (QA n1): when the shown Questions answer was good (now at a fresh answer, a stale one's since); nil before
