@@ -349,7 +349,7 @@ def changed_lists(files, root, since):
 # run lists took 43701 s, 8% over the old 100 + 85 per mutant; each shard was filled to 15000 s by estimate, so the last
 # lists got NOT RUN). EST_MUTANT_OF: lists (by number) whose observed per-mutant time is over 10% above the default.
 EST_LIST, EST_MUTANT = 60, 110
-EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 145, 1544: 140, 896: 125, 1570: 140, 1247: 190}
+EST_MUTANT_OF = {1638: 125, 1645: 145, 1785: 145, 1544: 140, 896: 125, 1570: 140, 1247: 190, 1997: 860, 1959: 750}
 
 
 def plan(pattern, shards, root=REPO, since=None, budget=0, weekday=None):
