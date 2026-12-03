@@ -86,6 +86,8 @@ tag from the now-released section and put it on the new top draft.
   stay two series with two colours in the burn chart and its key, instead of merging into one.
 - Internal test upkeep: the nightly mutation checks run their intended tests again (stale filters
   and anchors fixed, a hanging Codex sign-in test now fails fast); no change to the app.
+- Internal test upkeep: the Agent Sessions window backdrop test sets the theme store as well as the
+  live theme, so it no longer fails when it runs first in a process; no change to the app.
 
 ## v2.183.0
 - Agent change notices stack (up to 3, then "+N more") instead of replacing each other; each has an X, and a

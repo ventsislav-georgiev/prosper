@@ -445,8 +445,15 @@ extension AgentWindowD1Tests {
     /// 1.0 without frost does not.
     @MainActor
     func testChrome860BodyIsSettingsBackdropAtTheLiveOpacity() throws {
+        // #2357: the store first (its init seeds ThemeRuntime from the stored opacity, 0.9 by default), so `saved` is
+        // the pair the store and the runtime agree on, and both are put back.
+        let theme = ThemeStore.shared, savedStore = (theme.opacity, theme.frost)
         let saved = (ThemeRuntime.scale, ThemeRuntime.palette, ThemeRuntime.opacity, ThemeRuntime.frost)
-        defer { (ThemeRuntime.scale, ThemeRuntime.palette, ThemeRuntime.opacity, ThemeRuntime.frost) = saved }
+        defer {
+            theme.setOpacity(savedStore.0)
+            theme.setFrost(savedStore.1)
+            (ThemeRuntime.scale, ThemeRuntime.palette, ThemeRuntime.opacity, ThemeRuntime.frost) = saved
+        }
         let m = windowModel(store([session("prosper", .working), session("infra", .blocked), session("notes", .idle)]))
         m.setVisible(true)
         defer { m.close() }
@@ -480,8 +487,15 @@ extension AgentWindowD1Tests {
                     let smoke = !frost && (dark ? scale == 1.0 && opacity < 1 : scale == 0.7 && opacity == 1)
                     guard heavy || smoke else { continue }
                     for backing: CGFloat in [1, 2] {
+                        // #2357: through the store too. A store re-sync (Reduce transparency or Increase contrast
+                        // changing) writes ThemeRuntime from the store's own value: a fresh process (this row first,
+                        // nothing before it setting the store) holds the 0.9 default, which faded the "opaque" body to
+                        // ~0.9 over magenta on the nightly mutants runner. The post below makes that re-sync happen here.
+                        theme.setOpacity(opacity)
+                        theme.setFrost(frost)
                         ThemeRuntime.opacity = opacity
                         ThemeRuntime.frost = frost
+                        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
                         let tag = "\(dark ? "dark" : "light")-s\(scale)-o\(opacity)\(frost ? "-frost" : "")-x\(Int(backing))"
                         let size = CGSize(width: 1000 * scale, height: 680 * scale)
                         let side = AgentWindowModel.fullSidebarWidth + 1
@@ -504,8 +518,11 @@ extension AgentWindowD1Tests {
                             seen.append(pixel(tx, CGPoint(x: side + 4 * scale, y: 4 * scale), in: size))
                             seenS.append(pixel(s, CGPoint(x: 4 * scale, y: 4 * scale), in: detail))
                         }
+                        XCTAssertTrue(ThemeRuntime.opacity == opacity && ThemeRuntime.frost == frost,
+                                      "#2357: the case's opacity and frost held through its renders (\(tag)): "
+                                      + "\(ThemeRuntime.opacity) \(ThemeRuntime.frost)")
                         // Frost's blur is AppKit's to draw offscreen; only the plain fade is pinned here.
-                        guard !frost, let a = seen[0], let b = seen[1] else { continue }
+                        guard !frost, let a = seen.first ?? nil, let b = seen.last ?? nil, seen.count == 2 else { continue }
                         let through = abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent)
                         if opacity < 1 {
                             XCTAssertGreaterThan(through, 0.1, "opacity \(opacity): the backdrop behind shows through (\(tag))")
