@@ -45,8 +45,8 @@
   {
    "name": "2385-figures-kept",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "OutsideText.shown(viewAgentDetail($0), max: 100)",
-   "new": "OutsideText.shown($0, max: 100)",
+   "old": "viewAgentDialogOpen(viewAgentDetail((o[\"detail\"] as? String) ?? \"\"))",
+   "new": "viewAgentDialogOpen((o[\"detail\"] as? String) ?? \"\")",
    "expect": "killed",
    "note": "#2385 the timeout line keeps dch's focus figures"
   }

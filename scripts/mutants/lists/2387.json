@@ -1,0 +1,54 @@
+{
+ "entry": 2387,
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "2387-suffix-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        let (plain, dialogOpen) = viewAgentDialogOpen(viewAgentDetail((o[\"detail\"] as? String) ?? \"\"))",
+   "new": "        let (plain, dialogOpen) = ((o[\"detail\"] as? String).map(viewAgentDetail) ?? \"\", false)",
+   "expect": "killed",
+   "note": "the dialog_open token is never stripped: the raw code shows"
+  },
+  {
+   "name": "2387-esc-form-missed",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if cut == nil, t.hasSuffix(\")\"), let r",
+   "new": "        if false, cut == nil, t.hasSuffix(\")\"), let r",
+   "expect": "killed",
+   "note": "the 1.275.0 \"dialog_open (Esc not verified on X)\" form is not recognised"
+  },
+  {
+   "name": "2387-strip-before-figures",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "viewAgentDialogOpen(viewAgentDetail((o[\"detail\"] as? String) ?? \"\"))",
+   "new": "viewAgentDialogOpen((o[\"detail\"] as? String) ?? \"\")",
+   "expect": "killed",
+   "note": "the token strip runs before the #2385 focus-figure strip"
+  },
+  {
+   "name": "2387-reason-not-busy",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "reason == \"busy\" || reason == \"dialog_open\"",
+   "new": "reason == \"busy\"",
+   "expect": "killed",
+   "note": "reason dialog_open no longer reads as busy (#2318)"
+  },
+  {
+   "name": "2387-note-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "+ \"; \" + viewAgentDialogNote)",
+   "new": ")",
+   "expect": "killed",
+   "note": "the suffix is stripped but the words are not added"
+  },
+  {
+   "name": "2387-token-any-word",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "cut == t.startIndex || [\";\", \" \"].contains(t[t.index(before: cut)])",
+   "new": "true",
+   "expect": "killed",
+   "note": "a word ending in dialog_open is cut as the token"
+  }
+ ]
+}
