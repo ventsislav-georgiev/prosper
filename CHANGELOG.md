@@ -34,6 +34,9 @@ tag from the now-released section and put it on the new top draft.
 - Improved: with dch 1.275.0 or later, clicking a subagent (or Main) in the X-ray Agents tab while
   Claude is working switches the view at once instead of waiting for the turn to end; an older dch
   still queues the switch as before.
+- Improved: when a click on a subagent in the X-ray Agents tab is refused and dch could not close
+  the subagent task list, the line under the list now says the task list may still be open in the
+  terminal instead of showing a raw "dialog_open" code. (#2387)
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now

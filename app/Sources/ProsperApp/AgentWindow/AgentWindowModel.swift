@@ -1608,7 +1608,13 @@ final class AgentWindowModel: ObservableObject {
         let reason = (o["reason"] as? String).map { OutsideText.shown($0, max: 40) } ?? ""
         // #2385: dch 1.275.0's Main-row timeout reads "<why> (focus read as N, row M); focus back on the composer" (or
         // "; the focus may not be on the composer"): the debug figures dropped and room kept so the focus outcome shows
-        let detail = (o["detail"] as? String).map { OutsideText.shown(viewAgentDetail($0), max: 100) } ?? ""
+        // #2387: dch 1.275.0+ ends a refusal's detail with its dialog_open token when it could not close the subagent
+        // task list: stripped, and said in words last (the detail keeps the rest of the 100 characters)
+        let (plain, dialogOpen) = viewAgentDialogOpen(viewAgentDetail((o["detail"] as? String) ?? ""))
+        let main = OutsideText.shown(plain, max: 100).contains("view moved to main")
+        let detail = dialogOpen
+            ? (plain.isEmpty ? viewAgentDialogNote : OutsideText.shown(plain, max: 100 - viewAgentDialogNote.count - 2) + "; " + viewAgentDialogNote)
+            : OutsideText.shown(plain, max: 100)
         switch r {
         case "switched": return .shown(target)
         case "already_main" where target == "main": return .shown("main")
@@ -1618,7 +1624,7 @@ final class AgentWindowModel: ObservableObject {
         case "refused":
             // dch's close rule after a refusal can take the view to main; its detail then says so
             return .refused(detail.isEmpty ? (reason.isEmpty ? "dch could not switch" : reason) : detail,
-                            main: detail.contains("view moved to main"))
+                            main: main)
         default: return .refused("unexpected answer from dch")
         }
     }
@@ -1626,6 +1632,20 @@ final class AgentWindowModel: ObservableObject {
     nonisolated static func viewAgentDetail(_ d: String) -> String {
         guard let r = d.range(of: " (focus read as "), let end = d[r.upperBound...].firstIndex(of: ")") else { return d }
         return String(d[..<r.lowerBound] + d[d.index(after: end)...])
+    }
+    nonisolated static let viewAgentDialogNote = "the task list may still be open in the terminal"
+    /// #2387: `d` less a trailing dialog_open token (dch 1.277.0 "<detail>; dialog_open", 1.275.0 "dialog_open (Esc not
+    /// verified on <x>)") and whether one was there. A token inside the text, or a reason, is not touched.
+    nonisolated static func viewAgentDialogOpen(_ d: String) -> (String, Bool) {
+        var t = d.trimmingCharacters(in: .whitespaces)
+        let token = "dialog_open"
+        var cut = t.hasSuffix(token) ? t.index(t.endIndex, offsetBy: -token.count) : nil
+        if cut == nil, t.hasSuffix(")"), let r = t.range(of: token + " (Esc not verified on ", options: .backwards) { cut = r.lowerBound }
+        // the token stands alone: at the start or after a "; " or a space, never the tail of another word
+        guard let cut, cut == t.startIndex || [";", " "].contains(t[t.index(before: cut)]) else { return (d, false) }
+        t = String(t[..<cut])
+        while let l = t.last, l == ";" || l == " " { t.removeLast() }
+        return (t, true)
     }
     /// Where that call runs: off main in the app; under XCTest inline, so a fake's answer is in at once.
     var remoteOffMain = NSClassFromString("XCTestCase") == nil

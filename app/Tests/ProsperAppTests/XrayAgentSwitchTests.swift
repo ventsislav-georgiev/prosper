@@ -678,6 +678,29 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(AgentWindowModel.viewAgentDetail("x (focus read as 2, row 3)"), "x")
     }
 
+    /// #2387: dch's dialog_open detail suffix (both forms) is said in words, after the #2385 figures strip. Mutants
+    /// 2387-suffix-kept, 2387-esc-form-missed, 2387-strip-before-figures, 2387-reason-not-busy, 2387-note-dropped fail rows.
+    func testDialogOpenDetailSuffixReadsAsWords() {
+        let note = AgentWindowModel.viewAgentDialogNote
+        func map(_ reason: String, _ detail: String) -> XrayAgentView {
+            let json = try? JSONSerialization.data(withJSONObject: ["name": "api", "result": "refused", "reason": reason, "detail": detail])
+            return AgentWindowModel.viewAgentResult(json, target: "a1")
+        }
+        XCTAssertEqual(map("timeout", "no /tasks dialog seen; dialog_open"), .refused("no /tasks dialog seen; " + note))
+        XCTAssertEqual(map("not_listed", "a1 is not listed; dialog_open"), .refused("a1 is not listed; " + note))
+        XCTAssertEqual(map("not_listed", "a1 is not listed; dialog_open (Esc not verified on Ghostty)"), .refused("a1 is not listed; " + note))
+        XCTAssertEqual(map("timeout", "dialog_open (Esc not verified on Ghostty)"), .refused(note), "the Esc form alone")
+        XCTAssertEqual(map("timeout", "No focus (focus read as 1, row 0); focus back on the composer; dialog_open"),
+                       .refused("No focus; focus back on the composer; " + note), "figures and suffix")
+        XCTAssertEqual(map("timeout", "no /tasks dialog seen"), .refused("no /tasks dialog seen"), "no suffix: as is")
+        XCTAssertEqual(map("timeout", "the dialog_open flag was set"), .refused("the dialog_open flag was set"), "mid-text token stays")
+        XCTAssertEqual(map("timeout", "undialog_open"), .refused("undialog_open"), "not a word of its own")
+        XCTAssertEqual(map("ambiguous", "two rows; view moved to main; dialog_open"), .refused("two rows; view moved to main; " + note, main: true))
+        XCTAssertEqual(map("dialog_open", "x; dialog_open"), .busy, "the reason form stays busy")
+        let long = map("timeout", String(repeating: "w", count: 300) + "; dialog_open")
+        if case .refused(let t, _) = long { XCTAssertLessThanOrEqual(t.count, 100); XCTAssertTrue(t.hasSuffix(note)) } else { XCTFail("refused") }
+    }
+
     /// Red at base (no XrayAgentTail): prompt, answers and tool calls as one line each; tool results and thinking left out.
     func testTailShowsMessagesAndToolCalls() throws {
         let f = tempDir().appendingPathComponent("agent-a1.jsonl")
