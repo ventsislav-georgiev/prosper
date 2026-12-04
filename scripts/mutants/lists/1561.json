@@ -5,8 +5,8 @@
   {
    "name": "m1-local-goes-warm",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": "guard target.dir == nil, let spawn else { return cold }",
-   "new": "guard let spawn else { return cold }",
+   "old": "        if let dir = target.dir {\n            guard localOn(target) else { return cold }",
+   "new": "        if let dir = target.dir, false {\n            guard localOn(target) else { return cold }",
    "expect": "killed"
   },
   {
@@ -54,8 +54,8 @@
   {
    "name": "m8-dial-per-request",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": "        if let child { return child }\n",
-   "new": "\n",
+   "old": "        if let child { return child }\n        guard let c = spawn(path, [\"--xray\", name,",
+   "new": "\n        guard let c = spawn(path, [\"--xray\", name,",
    "expect": "killed"
   },
   {

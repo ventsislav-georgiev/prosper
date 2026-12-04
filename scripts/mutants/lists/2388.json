@@ -1,0 +1,54 @@
+{
+ "entry": 2388,
+ "filter": "XrayLocalReaderTests|XrayRequestsTests",
+ "mutants": [
+  {
+   "name": "2388-route-in-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "let id = Int32(r)\n",
+   "new": "let id = asks.keys.min() ?? Int32(r)\n",
+   "expect": "killed",
+   "note": "an answer goes to the oldest ask, not its own req"
+  },
+  {
+   "name": "2388-one-ask-at-a-time",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "static let maxAsks = 8\n",
+   "new": "static let maxAsks = 1\n",
+   "expect": "killed",
+   "note": "asks no longer run at once"
+  },
+  {
+   "name": "2388-no-version-gate",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": " && XrayPanels.probed.map { DchCommand.isAtLeast($0.version, Self.localDch) } == true",
+   "new": "",
+   "expect": "killed",
+   "note": "a dch below 1.274.0 is dialled"
+  },
+  {
+   "name": "2388-refused-not-cold",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "case \"refused\", \"lost\", \"busy\": return nil",
+   "new": "case \"lost\", \"busy\": return nil",
+   "expect": "killed",
+   "note": "a refused ask does not fall back to the cold read"
+  },
+  {
+   "name": "2388-hide-keeps-local",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "        for r in locals.values { Task { await r.close() } }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "window hide leaves the local reader open"
+  },
+  {
+   "name": "2388-early-over-follow",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "follow?.state == nil && p.status == 0 &&",
+   "new": "p.status == 0 &&",
+   "expect": "killed",
+   "note": "the reader snapshot lands over the follow state"
+  }
+ ]
+}
