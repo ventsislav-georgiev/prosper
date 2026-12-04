@@ -56,6 +56,10 @@ tag from the now-released section and put it on the new top draft.
   errors when its loading mark first appears. (#2394)
 - Improved: the X-ray drawer no longer shifts while it loads: the tabs show at once, counts fill
   fixed slots (over 99 shows as 99+), and "Updating…" sits in the footer. (#2396)
+- Added: the X-ray PRs tab always shows how old its status is ("Status from just now", "Status from
+  5m ago"), with a refresh button at the end of that line that re-reads the session's pull requests
+  now and picks up ones its subagents opened that were missed (needs the Prosper Agent Kit 0.4.18
+  with System Access). (#2395)
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now

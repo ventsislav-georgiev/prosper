@@ -3255,8 +3255,6 @@ struct XrayBottomList: View {
     let lines: [XrayBottomLine]?
     let empty: String
     let unknown: String
-    /// #2229: one quiet line above the rows while there are any (the PRs tab's "Status from 7m ago").
-    var header: String? = nil
     var footer: String? = nil
     /// #2053: a row above the others while there are any (the Agents tab's Main).
     var lead: XrayBottomLine? = nil
@@ -3268,11 +3266,6 @@ struct XrayBottomList: View {
     var body: some View {
         let _ = Self.bodyProbe?()
         VStack(spacing: 0) {
-            if let header, let lines, !lines.isEmpty {
-                Text(verbatim: header).font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, sz(10)).padding(.top, sz(XrayText.pad))
-            }
             if let lines, !lines.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -3811,14 +3804,28 @@ struct XrayBottomPRs: View, Equatable {
     let merged: Int
     /// The line while `lines` is nil.
     let unknownText: String
-    /// #2229: "Status from 7m ago" above the rows while the kit's last status read is older than `staleAfter`; nil else.
+    /// #2395 (operator 2026-12-04, "it says always even when fresh"): the status row's text, whatever the age: "Status
+    /// from just now" under `justNow`, "Status from 7m ago" past it; nil (the row drawn blank) while no read is known.
     let status: String?
+    /// #2395: the Refresh button's session; nil for a remote or ended one (its slot stays, empty).
+    let refresh: XrayPRRefresh.Target?
 
-    /// #2229: a status read older than this is said and its badges dim.
+    /// #2229: a status read older than this dims its badges (and says its age on each row).
     static let staleAfter: TimeInterval = 300
+    /// #2395: a status read younger than this is "just now".
+    static let justNow: TimeInterval = 60
+
+    /// #2395: the status row's text for the kit's last status read (`checked`, epoch seconds) at `now`; nil when no read
+    /// is known (an older kit, no good read yet). A `checked` ahead of `now` (clock skew) is "just now".
+    static func statusLine(_ checked: Int?, now: TimeInterval) -> String? {
+        guard let checked else { return nil }
+        let at = TimeInterval(checked)
+        if now - at < justNow { return "Status from just now" }
+        return XrayTaskRow.age(Date(timeIntervalSince1970: at), now: Date(timeIntervalSince1970: now)).map { "Status from \($0.short) ago" }
+    }
 
     /// #2229: the age of the kit's last status read (`checked`, epoch seconds) at `now`, once it is past `staleAfter`;
-    /// nil when fresh or unknown (an older kit, no good read yet): no line, badges as they are.
+    /// nil when fresh or unknown (an older kit, no good read yet): badges as they are (#2395: the row says the age anyway).
     static func statusAge(_ checked: Int?, now: TimeInterval) -> (short: String, spoken: String)? {
         guard let checked else { return nil }
         let at = TimeInterval(checked)
@@ -3829,8 +3836,10 @@ struct XrayBottomPRs: View, Equatable {
     init(_ s: AgentSession?, now: TimeInterval = Date().timeIntervalSince1970) {
         merged = max(0, s?.meta?.merged ?? 0)
         unknownText = s == nil ? Self.unknown : Self.unreported
-        let age = s?.meta.flatMap { $0.hasPRs ? Self.statusAge($0.checked, now: now) : nil }   // #2229: once per list
-        status = age.map { "Status from \($0.short) ago" }
+        refresh = XrayPRRefresh.Target(s)
+        let checked = s?.meta.flatMap { $0.hasPRs ? $0.checked : nil }
+        let age = Self.statusAge(checked, now: now)   // #2229: once per list; the dim, only past staleAfter
+        status = Self.statusLine(checked, now: now)   // #2395: the row's text, at any age
         lines = s?.meta.flatMap { m in
             guard m.hasPRs else { return nil }
             return m.openPRs.enumerated().compactMap { i, pr in
@@ -3841,14 +3850,48 @@ struct XrayBottomPRs: View, Equatable {
         }
     }
 
-    /// #2229: `status` moves only with the rows' `stale`, which `lines` holds.
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.merged == b.merged && a.unknownText == b.unknownText }
+    /// #2395: `status` moves on its own now (a fresh read's minutes), and `refresh` holds `checked`, which ends the
+    /// Refresh button's spin.
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.lines == b.lines && a.merged == b.merged && a.unknownText == b.unknownText && a.status == b.status && a.refresh == b.refresh
+    }
 
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("prs")
-        XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,
-                       header: status, footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)
+        VStack(spacing: 0) {
+            XrayPRStatusRow(status: status, refresh: refresh)   // #2395: always drawn, one height, above the rows
+            XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,
+                           footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)
+        }
             .task { await XrayAutoMerge.shared.probe() }   // #2223: gh looked up off main when the tab shows, until found
+    }
+}
+
+/// #2395 (operator 2026-12-04, "it moves the state up and down … it will also serve as the row with the refresh button at
+/// the end on right"): the PRs tab's status row, drawn in every state at one height from the first frame: the status
+/// age (blank while none is known), then the Refresh arrow in a slot of fixed size at the right end, empty while there
+/// is no button (a remote or ended session, no live `prs.refresh` command). So neither the text nor the button coming
+/// moves a row or reflows the text.
+struct XrayPRStatusRow: View {
+    let status: String?
+    let refresh: XrayPRRefresh.Target?
+    /// The Refresh slot's side (scaled), the button's or its empty frame's.
+    static let slot: CGFloat = 16
+
+    var body: some View {
+        HStack(spacing: sz(4)) {
+            Text(verbatim: status ?? " ").font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary)
+                .lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityHidden(status == nil)
+            Group {
+                if let refresh, XrayPRRefresh.shared.shows(refresh) { XrayPRRefreshButton(target: refresh) }
+                else { Color.clear.accessibilityHidden(true) }
+            }
+                .frame(width: sz(Self.slot), height: sz(Self.slot))
+        }
+        .frame(height: sz(XrayText.rowHeight))
+        .padding(.horizontal, sz(10))
     }
 }
 

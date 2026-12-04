@@ -58,7 +58,8 @@ final class XrayPRStatusAgeTests: XCTestCase {
     }
 
     /// Red before #2229. Older than 5 minutes: the list's line "Status from 10m ago" and each row stale, its AX value the
-    /// age in words; 5 minutes or less, or no stamp: no line, no stale row, no AX value. Mutants 2229-fresh-stale,
+    /// age in words; 5 minutes or less, or no stamp: no stale row, no AX value (#2395: the line says the age anyway, blank
+    /// with no stamp). Mutants 2229-fresh-stale,
     /// 2229-never-stale, 2229-no-header, 2229-row-not-stale and 2229-ax-no-age fail here.
     func testPastFiveMinutesTheListSaysTheAgeAndEachRowIsStale() {
         let stale = XrayBottomPRs(session(checked: Int(Self.now) - 600), now: Self.now)
@@ -68,10 +69,12 @@ final class XrayPRStatusAgeTests: XCTestCase {
         XCTAssertEqual(stale.lines?.first?.axValue, "Status from 10 minutes ago")
         XCTAssertEqual(XrayBottomPRs(session(checked: Int(Self.now) - 7200), now: Self.now).status, "Status from 2h ago")
 
-        for (checked, why) in [(Int(Self.now) - 240, "4 minutes"), (Int(Self.now) - 300, "exactly 5 minutes"), (nil, "no stamp"),
-                               (Int(Self.now) + 60, "a little ahead")] {
+        // #2395 (operator 2026-12-04): the line is said at every age now; the rows stay as #2229 drew them
+        for (checked, line, why) in [(Int(Self.now) - 240, "Status from 4m ago", "4 minutes"),
+                                     (Int(Self.now) - 300, "Status from 5m ago", "exactly 5 minutes"), (nil, nil, "no stamp"),
+                                     (Int(Self.now) + 60, "Status from just now", "a little ahead")] {
             let fresh = XrayBottomPRs(session(checked: checked), now: Self.now)
-            XCTAssertTrue(fresh.status == nil, why)
+            XCTAssertEqual(fresh.status, line, why)
             XCTAssertEqual(fresh.lines?.map(\.stale), [nil, nil], why)
             XCTAssertEqual(fresh.lines?.first?.axValue, "", why)
         }
