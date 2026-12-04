@@ -532,7 +532,9 @@ final class XrayPanelModel: ObservableObject {
     var lastQuestions = Date.distantPast
     /// #2210: `--questions` reads that failed in a row (an answer or a refusal resets it): the poll's backoff
     /// (XrayPoller questionsInterval), and past the retries with no answer ever, "Questions unavailable".
-    var questionsFails = 0
+    /// #2399: published (set through put): questionsOpen reads it, so a failed read with nothing else moving still
+    /// takes the folded bottom's dot down (XrayFoldedBottom observes the panel).
+    @Published var questionsFails = 0
     /// #2210 (dch #789): the shown Questions rows are dch's cached answer from this time (now less its "age");
     /// .distantPast: stale with no age; nil: fresh. The faint "Updated 5m ago" line (questionsFooter).
     @Published var questionsStaleSince: Date?
@@ -2124,7 +2126,13 @@ struct XrayBottomView: View {
             if bottom.collapsed {   // #2392: the names alone, dimmed (no capsule, no count built)
                 if let panel { XrayFoldedBottom(panel: panel, bottom: bottom) } else { XrayFoldedRow(bottom: bottom, questionsOpen: nil) }
             } else {
-                tabs
+                // #2399: a drawer narrower than the capsule (its minimum width, at every scale) scrolls the tabs, as the
+                // top's strip does: the capsule yields, the chevron keeps its slot inside the strip. Picked by width alone
+                // (the slots are fixed), so no count flips it.
+                ViewThatFits(in: .horizontal) {
+                    tabs
+                    ScrollView(.horizontal, showsIndicators: false) { tabs }
+                }
                 Spacer(minLength: 0)
             }
             XrayFoldButton(bottom: bottom, top: false)   // #2332

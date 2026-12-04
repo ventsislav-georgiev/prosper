@@ -22,6 +22,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,
   shorter command from the session matches the first row, and a "$ " shell prompt no longer takes
   the indented output under it as part of the command. (#2401)
+- X-ray: in a narrow drawer the bottom tabs now scroll instead of pushing the fold chevron out of
+  view, and a folded bottom's Questions dot goes away as soon as a Questions read fails instead of
+  showing an out-of-date count. (#2399)
 
 ## v2.186.0
 - Improved: X-ray drawer tabs fill sooner: updates from a session's live X-ray stream are no longer

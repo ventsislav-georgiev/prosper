@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
@@ -184,31 +185,69 @@ final class XrayDrawerFoldTests: XCTestCase {
         }
     }
 
-    /// #2337 (QA v1113 n2): the bottom chevron has its own slot after the tabs: at the drawer's minimum width and the
-    /// largest UI scale its frame does not overlap the last tab's (Shells), so it neither covers nor takes that tab's
-    /// clicks. Measured in a hosting view in a window that is never shown. Red when the chevron overlays the capsule.
+    /// #2337 (QA v1113 n2), #2399 (QA v1216): at the drawer's minimum width the bottom chevron stays inside the strip and
+    /// pressable at UI scales 0.7, 0.85, 1.0 and the largest: the fixed-slot capsule (#2397, wider than that width at
+    /// every scale) yields by scrolling, never by pushing the chevron out; the first tab and any scroll area end before
+    /// the chevron, so it neither covers nor takes a tab's clicks. An AX press (no event built or posted) folds the pane.
+    /// Hosting views in windows that are never shown. Red with the capsule back to a plain fixed child of the strip
+    /// (mutant 2399-capsule-pushes-chevron): the overflowing row is centred and the chevron is laid out past the edge.
     func testTheBottomChevronNeverCoversTheLastTab() {
         _ = ThemeStore.shared   // #1510: warm before the scale is pinned
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
         withClearedKeys {
-            let scale = AppearanceSettingsPane.sizePresets.max() ?? 1
-            ThemeRuntime.scale = scale
-            let b = XrayBottomPane()
-            let width = XrayDrawerWidth.width(stored: XrayDrawerWidth.minimum, offered: 10_000)
-            XCTAssertEqual(width, XrayDrawerWidth.minimum * scale, accuracy: 0.001, "control: the minimum drawer")
-            let size = CGSize(width: width, height: 200)
-            let last = XrayBottomTab.allCases.last!, fold = XrayFoldButton.label(top: false, folded: false)
-            // the shared AX helper: a window never shown, this process's AX flags on and put back
-            let all = AXTreeSupport.tree(XrayBottomView(bottom: b, total: 200).frame(width: size.width, height: size.height), size) {
-                $0.contains { $0.reads(last.spoken) } && $0.contains { $0.reads(fold) }
+            let first = XrayBottomTab.allCases.first!, fold = XrayFoldButton.label(top: false, folded: false)
+            for scale in [0.7, 0.85, 1.0, AppearanceSettingsPane.sizePresets.max() ?? 1] as [CGFloat] {
+                ThemeRuntime.scale = scale
+                let b = XrayBottomPane()
+                b.fold(top: false, false)   // the previous scale's press stored the fold
+                let width = XrayDrawerWidth.width(stored: XrayDrawerWidth.minimum, offered: 10_000)
+                XCTAssertEqual(width, XrayDrawerWidth.minimum * scale, accuracy: 0.001, "control: the minimum drawer")
+                let size = CGSize(width: width, height: 200)
+                let (win, host) = AXTreeSupport.hosted(XrayBottomView(bottom: b, total: 200).frame(width: width, height: 200), size)
+                defer { win.contentView = nil; win.close() }
+                let all = AXTreeSupport.poll(host) { $0.contains { $0.reads(first.spoken) } && $0.contains { $0.reads(fold) } }
+                print("XRAYCHEVRON \(scale) \(width) \(all.filter { !$0.names.isEmpty || $0.role == "AXScrollArea" }.map { ($0.role, $0.name, $0.frame) })")
+                guard let tab = all.first(where: { $0.reads(first.spoken) })?.frame, let chevron = all.first(where: { $0.reads(fold) })?.frame
+                else { XCTFail("the first tab and the chevron are both drawn at \(scale)"); continue }
+                XCTAssertGreaterThan(chevron.width, 0)
+                XCTAssertGreaterThanOrEqual(chevron.minX, -0.5, "the chevron \(chevron) inside the strip at \(scale), \(width) pt")
+                XCTAssertLessThanOrEqual(chevron.maxX, width + 0.5, "the chevron \(chevron) inside the strip at \(scale), \(width) pt")
+                XCTAssertLessThanOrEqual(tab.maxX, chevron.minX + 0.5, "\(first.spoken) \(tab) clear of the chevron \(chevron) at \(scale)")
+                for area in all where area.role == "AXScrollArea" {
+                    XCTAssertLessThanOrEqual(area.frame.maxX, chevron.minX + 0.5, "the scrolled tabs \(area.frame) end before the chevron at \(scale)")
+                }
+                let buttons = Self.objects(host, label: fold).filter { $0.responds(to: NSSelectorFromString("accessibilityPerformPress")) }
+                XCTAssertEqual(buttons.count, 1, "one pressable chevron at \(scale)")
+                if let button = buttons.first { XCTAssertTrue(Self.press(button)) }
+                XCTAssertTrue(b.collapsed, "the chevron folds the pane at \(scale)")
+                XCTAssertFalse(win.isVisible, "never shown")
             }
-            print("XRAYCHEVRON \(all.filter { !$0.names.isEmpty }.map { ($0.name, $0.frame) })")
-            guard let tab = all.first(where: { $0.reads(last.spoken) })?.frame, let chevron = all.first(where: { $0.reads(fold) })?.frame
-            else { return XCTFail("the last tab and the chevron are both drawn") }
-            XCTAssertGreaterThan(tab.width, 0)
-            XCTAssertGreaterThan(chevron.width, 0)
-            XCTAssertFalse(tab.intersects(chevron), "the chevron \(chevron) clear of \(last.spoken) \(tab) at \(scale), \(width) pt")
-            XCTAssertGreaterThanOrEqual(chevron.minX, tab.maxX, "after it")
         }
+    }
+
+    /// Every AX object under `host` whose label is `label` (as XrayBottomPaneTests.objects).
+    static func objects(_ host: NSView, label: String) -> [NSObject] {
+        var out: [NSObject] = []
+        func walk(_ e: Any, depth: Int) {
+            guard depth < 60, let o = e as? NSObject else { return }
+            if o.responds(to: Selector(("accessibilityLabel"))) {
+                let v = o.value(forKey: "accessibilityLabel")
+                if ((v as? String) ?? (v as? NSAttributedString)?.string) == label { out.append(o) }
+            }
+            for k in o.value(forKey: "accessibilityChildren") as? [Any] ?? [] { walk(k, depth: depth + 1) }
+        }
+        walk(host, depth: 0)
+        return out
+    }
+
+    /// AX press (no event is built or posted) on the hosted, never-shown view's own tree (as XrayBottomPaneTests.press).
+    static func press(_ o: NSObject) -> Bool {
+        let sel = NSSelectorFromString("accessibilityPerformPress")
+        guard o.responds(to: sel) else { return false }
+        if let p = o as? NSAccessibilityProtocol { return p.accessibilityPerformPress() }
+        _ = o.perform(sel)
+        return true
     }
 
     // MARK: #2392 the folded row: names alone, dimmed
@@ -290,6 +329,59 @@ final class XrayDrawerFoldTests: XCTestCase {
             XCTAssertFalse(b.collapsed, "the row unfolds the bottom")
             XCTAssertEqual(b.tab, .schedules, "on its last tab")
         }
+    }
+
+    /// #2399 (QA v1216 n1): each name of the folded bottom, pressed in the hosted view (an AX press: no event built or
+    /// posted, the window never shown), unfolds the pane on ITS tab, not another. This runs the view body's own closure
+    /// (XrayFoldedRow's ForEach), which the row above skips by calling pick. Red when a name opens another tab (mutant
+    /// 2392-wrong-tab).
+    func testFoldedBottomNamePressOpensItsTab() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        withClearedKeys {
+            let b = XrayBottomPane()
+            let (win, host) = AXTreeSupport.hosted(XrayBottomView(bottom: b, total: 600), CGSize(width: 480, height: 600))
+            defer { win.contentView = nil; win.close() }
+            let expand = XrayFoldButton.label(top: false, folded: true)
+            for t in XrayBottomTab.allCases {
+                b.fold(top: false, true)
+                let tree = AXTreeSupport.poll(host) { n in n.contains { $0.reads(expand) } && n.contains { $0.reads(t.spoken) } }
+                XCTAssertTrue(tree.contains { $0.reads(expand) }, "\(t): folded \(tree.map(\.names))")
+                let names = Self.objects(host, label: t.spoken).filter { $0.responds(to: NSSelectorFromString("accessibilityPerformPress")) }
+                XCTAssertEqual(names.count, 1, "\(t): one pressable name")
+                guard let name = names.first else { continue }
+                XCTAssertTrue(Self.press(name), "\(t): pressed")
+                XCTAssertFalse(b.collapsed, "\(t): unfolded")
+                XCTAssertEqual(b.tab, t, "\(t): on its own tab")
+            }
+            XCTAssertFalse(win.isVisible, "never shown")
+        }
+    }
+
+    /// #2399 (QA v1216): a failed Questions read after an answer moves nothing but the failure count, and questionsOpen
+    /// (the folded bottom's dot) reads it: the panel's observers are told, so XrayFoldedBottom drops the dot at once
+    /// instead of drawing the last answer's count until another publish. Red with questionsFails unpublished (mutant
+    /// 2399-fails-unpublished).
+    func testAFailedQuestionsReadRedrawsTheFoldedDot() {
+        let gate = XrayPanels.questionsTab
+        defer { XrayPanels.questionsTab = gate }
+        XrayPanels.questionsTab = { true }
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        defer { p.stop() }
+        p.now = { XrayPanelTasksTests.now }
+        p.takeQuestions((0, XrayQuestionsTabTests.out))
+        XCTAssertEqual(p.questionsOpen, 2, "control: the dot's count")
+        var sent = 0
+        let sink = p.objectWillChange.sink { _ in sent += 1 }
+        defer { sink.cancel() }
+        p.takeQuestions((1, Data()))
+        XCTAssertTrue(p.questionsOpen == nil, "a failed read: the kept count is not current")
+        XCTAssertGreaterThan(sent, 0, "the panel's observers are told")
+        sent = 0
+        p.takeQuestions((0, XrayQuestionsTabTests.out))
+        XCTAssertEqual(p.questionsOpen, 2, "an answer: current again")
+        XCTAssertGreaterThan(sent, 0, "and told")
     }
 
     /// #2392: the accent dot after Questions only while a question is known open: 2 open draws it and says "Questions, 2

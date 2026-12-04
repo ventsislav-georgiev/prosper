@@ -171,7 +171,7 @@ extension XrayPanelModel {
         put(\.unreachable, unreached(p.status))
         switch p.outcome {
         case .answer:
-            questionsFails = 0
+            put(\.questionsFails, 0)
             land(.questions, final: p.final, ended: true) {   // #2259: a partial answer leaves the shown list (or Reading…)
                 put(\.questions, p.tasks)
                 let since: Date? = p.stale || p.refreshing ? p.age.map { now().addingTimeInterval(-TimeInterval($0)) } ?? Date.distantPast : nil
@@ -190,12 +190,12 @@ extension XrayPanelModel {
                 Self.noteCounts(AgentSessionKey(dir: dir, name: target.name), n)
             }
         case .refused:
-            questionsFails = 0
+            put(\.questionsFails, 0)
             questionsRefreshAt = nil
             land(.questions, failed: true) {}
         case .failed:
             questionsRefreshAt = nil
-            questionsFails = min(questionsFails + 1, Self.questionsBackoff.count + 1)
+            put(\.questionsFails, min(questionsFails + 1, Self.questionsBackoff.count + 1))
             keepShown(.questions)   // #2259 (R3)
             if questionsFails > Self.questionsBackoff.count, !has(.questions), !heard.contains(.questions) { mark(.questions, true) }
             // #2215 (QA n1): past the 2/5/15 s retries, the answer still shown (rows or "No questions") says its age
