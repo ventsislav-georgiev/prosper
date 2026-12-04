@@ -311,7 +311,7 @@ final class XrayPanels: ObservableObject {
 
 /// #2091: one dch answer parsed (XrayPanelModel.parse), handed from the off-main parse to the main actor's take.
 struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs), as XrayStateBuilder.Taken
-    enum Kind: Sendable { case tasks, memory, questions, chapters, refs }
+    enum Kind: Sendable { case tasks, memory, questions, chapters, refs, schedules }
     let kind: Kind
     let status: Int32
     /// .chapters: XrayPanels.refsTab() when the read started (takeChapters puts the refs only then).
@@ -322,6 +322,8 @@ struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs)
     var anchors: [String: Int] = [:]
     var refs: XrayRefs?
     var corpus: XrayChapters.Corpus?
+    /// #2389: .schedules: the local reader's `--schedules` answer (the whole block, as dch printed it).
+    var schedules: XraySchedules?
     /// #2183: the list is whole (XrayTasks.final, XrayMemory.final), read before tasksTab or an empty Memory drops the
     /// value. A one-shot chapters or refs read is final: its complete false is a cut that stays (the "\u{2265}" counts).
     var final = true
@@ -644,6 +646,10 @@ final class XrayPanelModel: ObservableObject {
         // cold fallback, the follow is coming); its answer lands only while the follow still has none (the loop below)
         let early = c == nil && follow != nil && follow?.state == nil ? panels?.requests.warmOnly(for: target) : nil
         let snapshot = target.chaptersArgs
+        // #2389: Schedules too, beside a follow that carries --schedules with no schedules block yet: asked of the local
+        // reader warm only (it answers --schedules as of the ask, not from a kept answer); earlySchedules decides
+        let sc = follow?.withSchedules == true && follow?.state?.schedules == nil ? panels?.requests.warmOnly(for: target) : nil
+        let s = target.args("schedules")
         let chapters: @Sendable () async -> (status: Int32, out: Data)? = {
             if let c { return await run(dch, c, env) }
             guard let early else { return nil }
@@ -669,6 +675,10 @@ final class XrayPanelModel: ObservableObject {
                     guard let r = await questions() else { return nil }
                     return await XrayPanelModel.parsed(.questions, r)
                 }
+                g.addTask {
+                    guard let sc else { return nil }
+                    return await XrayPanelModel.parsed(.schedules, await sc(dch, s, env))
+                }
                 for await p in g {
                     // #1368: closed or switched away: the SIGTERMed answer is not news; #1974: the reads still out end too
                     guard !Task.isCancelled, let self else { g.cancelAll(); return }
@@ -676,6 +686,7 @@ final class XrayPanelModel: ObservableObject {
                     // #2388: the reader's snapshot never lands over the follow's (newer) state, nor says a tab is
                     // unavailable (a failed or partial answer: the follow fills it)
                     if p.beforeFollow, !self.earlyFill(p) { continue }
+                    if p.kind == .schedules, !self.earlySchedules(p) { continue }   // #2389
                     let sp = Perf.begin("xray.apply")   // #2077, #2091: the publish, on main (no parse)
                     defer { Perf.end("xray.apply", sp) }
                     self.take(p)
@@ -692,6 +703,15 @@ final class XrayPanelModel: ObservableObject {
     /// answer (exit 0, its chapters and, when read, its refs); else the follow's first snapshot fills the tabs, as before.
     func earlyFill(_ p: XrayParsed) -> Bool {
         follow?.state == nil && p.status == 0 && (p.kind == .refs ? p.refs != nil : p.chapters != nil && (!p.refsRead || p.refs != nil))
+    }
+
+    /// #2389: the local reader's schedules beside a follow land only while the follow has delivered no schedules block
+    /// (its block always wins after), and only a whole answer (exit 0, dch's header, not partial: a done line); a
+    /// failed or partial one leaves the tab to the follow, as before. Not held for the follow (#2184): dch answers a
+    /// reader's --schedules as of the ask (README v1.277.0:1555-1560), so it is as new as the follow's block.
+    func earlySchedules(_ p: XrayParsed) -> Bool {
+        guard let sc = p.schedules, sc.schema == 1, !sc.partial else { return false }   // a non-zero exit parses none
+        return follow?.withSchedules == true && follow?.state?.schedules == nil
     }
 
     /// The open's answers as bytes, parsed here on main (rows and the perf harness); the reads parse off main (readBoth).
@@ -745,6 +765,7 @@ final class XrayPanelModel: ObservableObject {
             }
         case .memory: p.memory = XrayMemory.parse(r.out); p.final = p.memory?.final ?? true; if p.memory?.count == 0 { p.memory = nil }
         case .refs: p.refs = XrayRefs.parse(r.out)
+        case .schedules: p.schedules = XraySchedules.parse(r.out.split(separator: 0x0A, omittingEmptySubsequences: true).map { Data($0) })   // #2389
         case .chapters:
             // one JSON decode for the four reads of the same bytes (each one's parse(Data) has this same guard)
             guard r.out.count <= XrayChapters.maxBytes,

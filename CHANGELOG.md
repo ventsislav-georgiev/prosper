@@ -40,6 +40,9 @@ tag from the now-released section and put it on the new top draft.
 - Improved: X-ray drawer tabs for sessions on this Mac fill from one warm dch reader per Agents
   window instead of starting a dch process per tab (needs dch 1.274.0 or newer; older dch works as
   before).
+- Improved: X-ray Schedules for a local session now fills from the resident dch reader (dch
+  1.274.0+) before the live follow starts, so the tab is ready on open instead of waiting for the
+  follow.
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now

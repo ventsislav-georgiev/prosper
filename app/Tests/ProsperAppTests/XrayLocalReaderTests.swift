@@ -111,6 +111,11 @@ final class XrayLocalReaderTests: XCTestCase {
         while !cond(), Date() < end { try? await Task.sleep(nanoseconds: 1_000_000) }
     }
 
+    func untilAsync(_ cond: @escaping () async -> Bool) async {
+        let end = Date().addingTimeInterval(5)
+        while !(await cond()), Date() < end { try? await Task.sleep(nanoseconds: 1_000_000) }
+    }
+
     func requests(_ spawns: Spawns) -> XrayRequests {
         let r = XrayRequests()
         r.spawn = spawns.spawn
@@ -229,10 +234,12 @@ final class XrayLocalReaderTests: XCTestCase {
             let t = Task { await run(Self.path, ["--xray", "api", "--tasks", "--json"], [:]) }
             let w = Task { await run(Self.path, ["--xray", "api", "--memory", "--json"], [:]) }   // shares the dial
             await until { spawns.children.last?.nextLines == 1 }   // the dial is reading the ready line
-            try? await Task.sleep(nanoseconds: 100_000_000)   // the second ask is waiting on the same dial
+            // #2389 (QA v1210 n1): waits on the reader's own counts, not on sleeps a loaded runner can outrun
+            guard let reader = r.locals[Self.local.dir ?? ""] else { t.cancel(); w.cancel(); return XCTFail("no reader") }
+            await untilAsync { await reader.joined == 1 }   // the second ask is waiting on the same dial
             guard let c = spawns.children.last else { t.cancel(); w.cancel(); return XCTFail("no dial") }
             if viaWindowClosed { r.windowClosed() } else { r.closeAll() }
-            try? await Task.sleep(nanoseconds: 100_000_000)   // the close's Task has run (it closes nothing yet)
+            await untilAsync { await reader.generation == 1 }   // the close's Task has run (it closes nothing yet)
             c.push(Self.ready)   // the ready line comes after the close
             let (a, b) = (await t.value, await w.value)
             XCTAssertEqual(a.status, -1, "\(viaWindowClosed)")
@@ -325,7 +332,10 @@ final class XrayLocalReaderTests: XCTestCase {
 
     // MARK: the drawer: the reader's snapshot beside the follow
 
-    func withPanel(_ body: (XrayFollowTests.Fake, XrayPanelModel, Spawns, XrayRequestsTests.Cold) async throws -> Void) async rethrows {
+    /// `schedules` (#2389): the reader's --schedules answer, nil: refused (exit 2, as an ask it does not take); `hold`:
+    /// held instead (the row answers it). `target`: the panel's (a remote one has no reader). No until with no reader.
+    func withPanel(target: XrayTarget = XrayLocalReaderTests.local, schedules: [String]? = nil, exit: Int = 0, hold: Bool = false,
+                   _ body: (XrayFollowTests.Fake, XrayPanelModel, Spawns, XrayRequestsTests.Cold) async throws -> Void) async rethrows {
         let (ok, follow) = (XrayPanels.followOK, XrayPanels.follow)
         defer { (XrayPanels.followOK, XrayPanels.follow) = (ok, follow) }
         let fake = XrayFollowTests.Fake()
@@ -339,13 +349,15 @@ final class XrayLocalReaderTests: XCTestCase {
                 case "--json": nil
                 case "--tasks": XrayLocalReaderTests.answer(n, [XrayPanelTasksTests.header] + XrayPanelTasksTests.rows + [XrayPanelTasksTests.done])
                 case "--memory": XrayLocalReaderTests.answer(n, XrayPanelTasksTests.memory)
+                case "--schedules" where hold: nil
+                case "--schedules" where schedules != nil: XrayLocalReaderTests.answer(n, schedules ?? [], exit: exit)
                 default: XrayLocalReaderTests.answer(n, [], exit: 2, why: "refused")
                 }
             }
         }
         panels.requests.spawn = spawns.spawn
         defer { panels.requests.windowClosed() }
-        let p = XrayPanelModel(target: Self.local, tab: .prompts)
+        let p = XrayPanelModel(target: target, tab: .prompts)
         p.now = { XrayChaptersTests.base }
         p.paneState = { (true, true) }
         p.mtime = { _ in XrayChaptersTests.base }
@@ -353,7 +365,9 @@ final class XrayLocalReaderTests: XCTestCase {
         p.panels = panels
         let cold = XrayRequestsTests.Cold()
         p.read(dch: Self.path, run: cold.run)
-        await until { spawns.children.last?.req(["api", "--json"]) != nil }
+        if target.dir != nil, XrayPanels.probed.map({ DchCommand.isAtLeast($0.version, XrayRequests.localDch) }) == true {
+            await until { spawns.children.last?.req(["api", "--json"]) != nil }
+        }
         try await body(fake, p, spawns, cold)
         p.stop()
     }
@@ -401,6 +415,86 @@ final class XrayLocalReaderTests: XCTestCase {
             XCTAssertFalse(p.unavailable.contains(.prompts))
             fake.send(1, XrayFollowTests.snapshot())
             XCTAssertEqual(p.dchChapters?.count, 6)
+        }
+    }
+
+    // MARK: #2389: Schedules from the reader beside the follow
+
+    typealias S = XrayFollowSchedulesTests
+    static let schedulesArgv = ["api", "--schedules", "--json"]
+
+    /// The reader's snapshot answered as failed (exit 1): Prompts is left to the follow, and `reading` can end.
+    func failSnapshot(_ spawns: Spawns) async throws {
+        let c = try XCTUnwrap(spawns.children.last), n = try XCTUnwrap(c.req(["api", "--json"]))
+        Self.answer(n, [], exit: 1).forEach(c.push)
+    }
+
+    /// The reader's whole --schedules answer fills Schedules before the follow says anything, and the tab is ready (not
+    /// held for the follow: dch answers the reader's --schedules as of the ask); the follow's block then replaces it.
+    /// The reader's whole Tasks answer stays held for the follow's block (#2184 kept, report.txt). Red at base: no
+    /// --schedules ask (no rows before the follow).
+    func testTheReaderFillsSchedulesBeforeTheFollow() async throws {
+        try await withPanel(schedules: S.schedules([S.cron("c1"), S.wakeup()])) { fake, p, spawns, cold in
+            try await failSnapshot(spawns)
+            await p.reading?.value
+            XCTAssertTrue(p.follow?.state == nil, "control: the follow has sent nothing")
+            XCTAssertTrue(spawns.children.last?.req(Self.schedulesArgv) != nil, "asked of the reader")
+            XCTAssertTrue(cold.calls.allSatisfy { !$0.contains("--schedules") }, "never cold")
+            XCTAssertEqual(p.schedules?.schedules.map(\.id), ["c1", "wakeup"])
+            XCTAssertTrue(p.heard.contains(.schedules) && !p.pending.contains(.schedules), "ready on the reader's answer")
+            XCTAssertFalse(p.awaitFollow.contains(.schedules))
+            XCTAssertTrue(p.awaitFollow.contains(.tasks) && p.pending.contains(.tasks), "#2184: Tasks waits for the follow's block")
+            for l in [XrayFollowTests.snapshot()] + S.schedules([S.cron("c2")]) { fake.send(1, l) }
+            XCTAssertEqual(p.schedules?.schedules.map(\.id), ["c2"], "the follow's block lands over the reader's")
+            XCTAssertTrue(p.heard.contains(.schedules) && !p.pending.contains(.schedules))
+        }
+    }
+
+    /// The follow's schedules block lands first: the reader's answer, later, is dropped. Red with earlySchedules' follow
+    /// check gone (the reader's c1 over the follow's c2).
+    func testAFollowSchedulesBlockThatLandsFirstWins() async throws {
+        try await withPanel(schedules: [], hold: true) { fake, p, spawns, _ in
+            try await failSnapshot(spawns)
+            for l in [XrayFollowTests.snapshot()] + S.schedules([S.cron("c2")]) { fake.send(1, l) }
+            XCTAssertEqual(p.schedules?.schedules.map(\.id), ["c2"])
+            let c = try XCTUnwrap(spawns.children.last), n = try XCTUnwrap(c.req(Self.schedulesArgv))
+            Self.answer(n, S.schedules([S.cron("c1")])).forEach(c.push)
+            await p.reading?.value
+            XCTAssertEqual(p.schedules?.schedules.map(\.id), ["c2"], "the reader's later answer never lands over the follow's block")
+        }
+    }
+
+    /// A failed answer (exit 1), a partial one (no done line) or one with no header leaves Schedules to the follow: no
+    /// rows, not heard, not unavailable; the follow's block fills it. Red with earlySchedules' status, partial or schema
+    /// check gone.
+    func testAFailedOrPartialReaderAnswerLeavesSchedulesToTheFollow() async throws {
+        let whole = S.schedules([S.cron("c1")])
+        for (name, lines, exit) in [("failed", whole, 1), ("partial", Array(whole.dropLast()), 0), ("no header", Array(whole.dropFirst()), 0)] {
+            try await withPanel(schedules: lines, exit: exit) { fake, p, spawns, _ in
+                try await failSnapshot(spawns)
+                await p.reading?.value
+                XCTAssertTrue(spawns.children.last?.req(Self.schedulesArgv) != nil, name)
+                XCTAssertTrue(p.schedules == nil, name)
+                XCTAssertFalse(p.heard.contains(.schedules), name)
+                XCTAssertFalse(p.unavailable.contains(.schedules), name)
+                for l in [XrayFollowTests.snapshot()] + S.schedules([S.cron("c2")]) { fake.send(1, l) }
+                XCTAssertEqual(p.schedules?.schedules.map(\.id), ["c2"], name)
+            }
+        }
+    }
+
+    /// A remote target, or a local dch before 1.274.0: no reader, no --schedules ask (warm or cold); Schedules waits for
+    /// the follow as before. Red if the ask went through `run` (cold) instead of warmOnly.
+    func testNoReaderNoSchedulesAsk() async throws {
+        for (name, target, version) in [("remote", XrayFollowTests.target("host:api"), [1, 277, 0]), ("old dch", Self.local, [1, 273, 0])] {
+            XrayPanels.probed = DchCommand.Binary(path: Self.path, version: version)
+            try await withPanel(target: target, schedules: S.schedules([S.cron("c1")])) { fake, p, spawns, cold in
+                await p.reading?.value
+                XCTAssertTrue(fake.args.last?.contains("--schedules") == true, "control: the follow carries Schedules (\(name))")
+                XCTAssertTrue(spawns.children.allSatisfy { $0.req(Self.schedulesArgv) == nil }, name)
+                XCTAssertTrue(cold.calls.allSatisfy { !$0.contains("--schedules") }, name)
+                XCTAssertTrue(p.schedules == nil, name)
+            }
         }
     }
 }

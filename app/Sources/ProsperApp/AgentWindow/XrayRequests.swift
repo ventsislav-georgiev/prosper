@@ -281,7 +281,9 @@ actor XrayLocalReader {
     private(set) var failed = false
     private(set) var dials = 0
     /// close() bumps it: a dial that resumes into a newer one was closed meanwhile (a hide or close during the dial).
-    private var generation = 0
+    private(set) var generation = 0
+    /// #2389 (QA v1210 n1): asks that joined a dial already in flight (rows wait on it instead of sleeping).
+    private(set) var joined = 0
     private var n: Int32 = 0
     private struct Ask {
         let child: ObjectIdentifier
@@ -337,7 +339,7 @@ actor XrayLocalReader {
         if let child { return child }
         let g = generation
         let t: Task<(any XrayRequestChild)?, Never>
-        if let dialing { t = dialing } else {
+        if let dialing { t = dialing; joined += 1 } else {
             let spawn = spawn, timeout = timeout
             t = Task { await Self.open(spawn, path, env, timeout) }
             dialing = t

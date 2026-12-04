@@ -270,7 +270,7 @@ extension XrayPanelModel {
             let tabs: [XrayTab] = switch p.kind {
             case .tasks: [.tasks]
             case .refs: [.refs]
-            case .memory, .questions: []   // their own takes decide
+            case .memory, .questions, .schedules: []   // their own takes decide (#2389: readBoth's earlySchedules takes exit 0 only)
             case .chapters: p.refsRead ? [.prompts, .refs] : [.prompts]
             }
             for t in tabs { land(t, failed: true) {} }   // #2259 (R3): rows shown stay, without "Updating…"
@@ -306,6 +306,9 @@ extension XrayPanelModel {
             put(\.unreachable, false)
             if p.refs == nil { refused.insert(.refs) }
             land(.refs, failed: p.refs == nil) { put(\.refs, p.refs) }
+        case .schedules:   // #2389: a whole answer only (readBoth's earlySchedules): ready, the follow's block replaces it
+            guard let sc = p.schedules else { return }
+            land(.schedules) { put(\.schedules, Self.schedulesTab(sc)) }
         }
     }
 
