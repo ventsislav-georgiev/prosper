@@ -18,7 +18,9 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.186.0 *(unreleased)*
+## v2.187.0 *(unreleased)*
+
+## v2.186.0
 - Improved: X-ray drawer tabs fill sooner: updates from a session's live X-ray stream are no longer
   held back 100 ms each, and a drawer whose first read was interrupted by switching sessions reads
   again at once instead of after 5 to 15 seconds.
