@@ -411,23 +411,30 @@ final class XrayGridMarksView: NSView {
         owner.run(owner.key, text) { [weak owner] in owner?.show($0) }
     }
 
+    /// #2354: the columns Claude Code leaves free at the right of a wrapped "! cmd" echo. Measured on a v2.1.332 capture at
+    /// 107 columns (XrayWrapCaptureTests): the widest echo row is 106 (the box is at least 106), and a 98-column row wrapped
+    /// before an 8-letter word that would have ended at 107 (the box is under 107). A token split mid-way is assumed to fill
+    /// the same box (not captured).
+    nonisolated static let wrapMargin = 1
+
     /// The command block row `row` is in: a head row whose text (after its indent and a Claude Code ⏺/● marker) starts
-    /// with "! " or "$ ", then the rows under it indented at least as far and not at column 0 (Claude Code's hard wrap),
-    /// each only while the row above it wrapped (`wraps`), up to a blank, marker or other head row; joined as one line
-    /// (`joined`) without the "! " / "$ ". Nil for any other row, or past `cap` rows above it. Reads only the rows from
-    /// the head to the block's end. Pure.
-    /// shortcut: a column-0 head takes no continuation (a shell's output follows it).
+    /// with "! " or "$ ", then the rows under it indented at least as far and not at column 0 (Claude Code's hard wrap;
+    /// under a column-0 head, Claude Code's own "! cmd" echo, its 2-column continuation indent, #2354), each only while
+    /// the row above it wrapped (`wraps`), up to a blank, marker or other head row; joined as one line (`joined`) without
+    /// the "! " / "$ ". Nil for any other row, or past `cap` rows above it. Reads only the rows from the head to the
+    /// block's end. Pure.
     nonisolated static func commandBlock(_ lines: [String], at row: Int, cols: Int, cap: Int = 12) -> HoverCommand? {
         func indent(_ i: Int) -> Int { lines[i].prefix(while: \.isWhitespace).count }
         func body(_ i: Int) -> Substring { lines[i].drop(while: \.isWhitespace) }
         func cont(_ i: Int) -> Bool { body(i).first.map { !"⏺●⎿│╭╰".contains($0) } ?? false }
         /// #2347: row `i + 1` continues row `i`: row `i` ends in " \\", or row `i + 1`'s first token would not have fit
-        /// after row `i` in `cols` (a word wrap; a short row above, like a list's "2." under a short head, is not one).
-        /// shortcut: the wrap box is `cols`; if Claude Code's right margin leaves a real wrap short of it, widen by the margin.
+        /// after row `i` in Claude Code's wrap box (a word wrap; a short row above, like a list's "2." under a short head,
+        /// or a real line break in a multi-line command, is not one).
+        /// #2354: the box is `cols - wrapMargin` (`wrapMargin`), not `cols`.
         func wraps(_ i: Int) -> Bool {
             let right = lines[i].reversed().drop(while: \.isWhitespace).count
             if lines[i].prefix(right).hasSuffix(" \\") { return true }
-            return cols > 0 && right + 1 + body(i + 1).prefix(while: { !$0.isWhitespace }).count > cols
+            return cols > wrapMargin && right + 1 + body(i + 1).prefix(while: { !$0.isWhitespace }).count > cols - wrapMargin
         }
         /// The head's "!"/"$" column, its marker dropped; nil: not a head.
         func head(_ i: Int) -> Int? {
@@ -444,8 +451,8 @@ final class XrayGridMarksView: NSView {
         }
         guard let col = head(top) else { return nil }
         var bottom = top
-        while col > 0, bottom + 1 < lines.count, bottom - top < cap, cont(bottom + 1), head(bottom + 1) == nil,
-              indent(bottom + 1) >= col, wraps(bottom) {
+        while bottom + 1 < lines.count, bottom - top < cap, cont(bottom + 1), head(bottom + 1) == nil,
+              indent(bottom + 1) >= (col > 0 ? col : 2), wraps(bottom) {
             bottom += 1
         }
         guard row <= bottom else { return nil }
@@ -457,8 +464,9 @@ final class XrayGridMarksView: NSView {
     }
 
     /// Wrapped rows as the one line they were (prosper-ios TerminalMath.oneLine, cols only): each row trimmed, joined with
-    /// " "; with "" when the row above filled `cols` and its last token plus this row's first would not fit its wrap box
-    /// (a long token split mid-way); a trailing " \\" drops the backslash. Pure.
+    /// " "; with "" when the row above filled `cols` or Claude Code's box (`cols - wrapMargin`, #2354) and its last token
+    /// plus this row's first would not fit that box less the row's indent (a long token split mid-way); a trailing " \\"
+    /// drops the backslash. Pure.
     nonisolated static func joined(_ rows: [String], cols: Int) -> String {
         var out = "", full: (tail: Int, box: Int)?
         for row in rows {
@@ -475,8 +483,9 @@ final class XrayGridMarksView: NSView {
                 while out.last?.isWhitespace == true { out.removeLast() }
                 continue
             }
-            if cols > 0, right.count % cols == 0 {
-                full = (right.reversed().prefix(while: { !$0.isWhitespace }).count, cols - (right.count - line.count))
+            let fill = cols > 0 && right.count % cols == 0 ? cols : cols > wrapMargin && right.count == cols - wrapMargin ? right.count : 0
+            if fill > 0 {
+                full = (right.reversed().prefix(while: { !$0.isWhitespace }).count, fill - (right.count - line.count))
             }
         }
         return out

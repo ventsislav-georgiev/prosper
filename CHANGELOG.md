@@ -45,6 +45,8 @@ tag from the now-released section and put it on the new top draft.
   follow.
 - Improved: with dch 1.280.0 or later, the X-ray drawer's Tasks and Memory tabs show as ready as
   soon as a fresh answer arrives, instead of waiting for the live feed. (#2391)
+- Fixed: Run and Copy on a long "!" command that Claude Code wrapped over several lines now take the
+  whole command. (#2354)
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now

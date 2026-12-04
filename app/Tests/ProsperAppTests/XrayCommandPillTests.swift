@@ -62,11 +62,128 @@ final class XrayCommandPillTests: XCTestCase {
         // a head row that reached the edge (40 columns; "--region=eu" would not fit in 45) takes its next row
         let wrap = ["  ! gcloud run deploy api --project=demo", "  --region=eu"]
         XCTAssertEqual(V.commandBlock(wrap, at: 1, cols: 45), .init(row: 0, text: "gcloud run deploy api --project=demo --region=eu", last: 1, col: 2))
-        // the edge itself: at 52 columns " --region=eu" would just have fit (no wrap), at 51 it would not
-        XCTAssertEqual(V.commandBlock(wrap, at: 0, cols: 52), .init(row: 0, text: "gcloud run deploy api --project=demo", last: 0, col: 2))
-        XCTAssertEqual(V.commandBlock(wrap, at: 0, cols: 51)?.last, 1)
+        // the edge itself (#2354: the box is cols less Claude Code's 1-column margin): at 53 columns " --region=eu" would
+        // just have fit (no wrap), at 52 it would not
+        XCTAssertEqual(V.commandBlock(wrap, at: 0, cols: 53), .init(row: 0, text: "gcloud run deploy api --project=demo", last: 0, col: 2))
+        XCTAssertEqual(V.commandBlock(wrap, at: 0, cols: 52)?.last, 1)
         // no grid width known: no row counts as a wrap
         XCTAssertEqual(V.commandBlock(wrap, at: 0, cols: 0)?.last, 0)
+    }
+
+    /// #2354: two "!" commands Claude Code v2.1.332 itself wrapped at 107 columns, then its ⎿ output block, as
+    /// ProsperApp ctl sessions.screen read them (rows copied as captured; "\u{A0}" is the no-break space after ⎿). The
+    /// first was typed with a leading space ("!  echo"), the second plain ("! echo"): a column-0 head, continuation rows
+    /// indented 2, every row ending 1 to 9 columns short of 107 at a word break.
+    static let capture = [
+        "!  echo wrap-capture-2354 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike",
+        "  november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu one two three four",
+        "  five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen",
+        "  nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix twentyseven twentyeight",
+        "  twentynine thirty end-of-line",
+        "  ⎿ \u{A0}wrap-capture-2354 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike",
+        "     november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu one two three",
+        "     four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen",
+        "     nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix twentyseven",
+        "     twentyeight twentynine thirty end-of-line",
+        "",
+        "! echo wrap-clean-2354 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike",
+        "  november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu one two three four",
+        "  five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen",
+        "  end-of-line",
+        "  ⎿ \u{A0}wrap-clean-2354 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november",
+        "     oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu one two three four five",
+        "     six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen",
+        "     end-of-line",
+        "",
+    ]
+    static let captureCols = 107
+    static let captured = "echo wrap-capture-2354 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike "
+        + "november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu one two three four five six "
+        + "seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone "
+        + "twentytwo twentythree twentyfour twentyfive twentysix twentyseven twentyeight twentynine thirty end-of-line"
+    static let capturedClean = "echo wrap-clean-2354 alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima "
+        + "mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu one two three four five "
+        + "six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen end-of-line"
+
+    /// #2354: red if a row of a command Claude Code wrapped is left out (a column-0 head taking no continuation, or the
+    /// box read as the full 107 columns: the 98-column row before "nineteen" ends 9 short), or if any ⎿ output row
+    /// joins the command or reads as a block of its own.
+    func testTheCapturedWrapJoinsWhole() {
+        let c = Self.capture, cols = Self.captureCols
+        XCTAssertEqual(c.count, 20)
+        for row in 0...4 {
+            XCTAssertEqual(V.commandBlock(c, at: row, cols: cols), .init(row: 0, text: Self.captured, last: 4, col: 0), "row \(row)")
+        }
+        for row in 11...14 {
+            XCTAssertEqual(V.commandBlock(c, at: row, cols: cols), .init(row: 11, text: Self.capturedClean, last: 14, col: 0), "row \(row)")
+        }
+        for row in [5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 19] {
+            XCTAssertTrue(V.commandBlock(c, at: row, cols: cols) == nil, "row \(row)")
+        }
+    }
+
+    /// #2354: the box measured from the capture is cols - 1. Red if a real line break joins (a next word that would have
+    /// ended at column 106 fits: a multi-line command's own newline), if the capture's own edge (ending at 107) stops
+    /// joining, if a column-0 row (shell output) joins a column-0 head, if the ⎿ block joins under a row that filled the
+    /// box, or if a token split at the box's end gets a space (and one split at a short row gets none).
+    func testTheWrapBoxIsColsLessTheMargin() {
+        let c = Self.capture, cols = Self.captureCols
+        XCTAssertEqual(V.wrapMargin, 1)
+        XCTAssertEqual(c[2].count, 98)
+        XCTAssertEqual(V.commandBlock([c[0], c[1], c[2], "  sixteen"], at: 0, cols: cols)?.last, 2, "a line break, not a wrap")
+        XCTAssertTrue(V.commandBlock([c[0], c[1], c[2], "  sixteen"], at: 3, cols: cols) == nil)
+        XCTAssertEqual(V.commandBlock([c[0], c[1], c[2], "  nineteen"], at: 0, cols: cols)?.last, 3)
+        XCTAssertEqual(c[12].count, cols - 1)
+        XCTAssertEqual(V.commandBlock([c[11], c[12], "five six"], at: 0, cols: cols)?.last, 1, "column 0: not a continuation")
+        XCTAssertEqual(V.commandBlock([c[11], c[12], c[15]], at: 0, cols: cols)?.last, 1, "⎿ never joins")
+        XCTAssertTrue(V.commandBlock([c[11], c[12], c[15]], at: 2, cols: cols) == nil)
+        XCTAssertEqual(V.commandBlock(["! https://ex.com/abc", "  /d/e"], at: 1, cols: 21), .init(row: 0, text: "https://ex.com/abc/d/e", last: 1, col: 0))
+        XCTAssertEqual(V.commandBlock(["! https://ex.com/abc", "  /d/e"], at: 1, cols: 22)?.text, "https://ex.com/abc /d/e")
+
+        // KNOWN FALSE JOIN, kept as today's behaviour until #2393 takes the command from the transcript (flip this row
+        // there): a "! cmd" line in Claude's prose (105 columns) with prose rows under it, at the operator's ~108-column
+        // pane (estimated from the report's screenshot). Each next first token would not have fit (110, 109, 110 > 107),
+        // so geometry reads all four rows as one wrapped command; the parent (box 108) joined them too. At 110 columns
+        // the parent left the head alone (110 > 110 is false) and the measured box (109) joins it: the one-column cost.
+        let prose = [
+            "  ! cd /Users/example/.todos/proj-1/work/42200/dns/terraform-stack-eu && make apply PROJECT=dns LAYER=dns",
+            "  Once the two new DNS names resolve, I will confirm that the api image with the new plugin is now on",
+            "  running in every environment. Then I will put the plugin and the outbound name changes back (landing",
+            "  #26060) and watch the rollout. The other two workers are still running now.",
+        ]
+        XCTAssertEqual(prose.first?.count, 105)
+        XCTAssertEqual(V.commandBlock(prose, at: 0, cols: 108)?.last, 3, "#2393: today a false join")
+    }
+
+    /// #2354: red if Copy or Run on any row of the captured wrap takes less than the whole one-line command, or a click on
+    /// its ⎿ output copies anything.
+    func testRunAndCopyTakeTheCapturedWrapWhole() throws {
+        let r = try rig(Self.capture), m = r.marks
+        r.v.gridMetrics = TerminalGridMetrics(columns: UInt16(Self.captureCols), rows: 24, widthPixels: 1712, heightPixels: 816,
+                                              cellWidthPixels: 16, cellHeightPixels: 34)
+        let pb = NSPasteboard(name: .init("eu.illegible.prosper.test.2354.\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        r.v.pasteboard = { pb }
+        var sent: [String] = []
+        r.t.runOff = { _ in nil }
+        r.t.run = { _, text, tell in sent.append(text); tell(AgentWindowText.ran) }
+        m.commandHover(Self.at(row: 3))
+        m.copyCommand()
+        XCTAssertEqual(pb.string(forType: .string), Self.captured)
+        m.runCommand()
+        XCTAssertEqual(sent.last, Self.captured)
+        m.hideCommand()
+        m.commandHover(Self.at(row: 14))
+        m.copyCommand()
+        XCTAssertEqual(pb.string(forType: .string), Self.capturedClean)
+        m.runCommand()
+        XCTAssertEqual(sent.last, Self.capturedClean)
+        XCTAssertEqual(sent.count, 2)
+        m.hideCommand()
+        pb.clearContents()
+        m.commandHover(Self.at(row: 7))
+        m.copyCommand()
+        XCTAssertTrue(pb.string(forType: .string) == nil, "the ⎿ block is no command")
     }
 
     @MainActor
