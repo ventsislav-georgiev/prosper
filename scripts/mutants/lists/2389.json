@@ -1,0 +1,46 @@
+{
+ "entry": 2389,
+ "filter": "XrayLocalReaderTests|XrayFollowSchedulesTests",
+ "mutants": [
+  {
+   "name": "2389-M1-no-schedules-ask",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let sc = follow?.withSchedules == true && follow?.state?.schedules == nil ? panels?.requests.warmOnly(for: target) : nil",
+   "new": "let sc: XrayPanels.Run? = nil",
+   "expect": "killed",
+   "note": "no --schedules asked of the reader beside the follow"
+  },
+  {
+   "name": "2389-M2-no-follow-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        return follow?.withSchedules == true && follow?.state?.schedules == nil\n",
+   "new": "        return follow?.withSchedules == true\n",
+   "expect": "killed",
+   "note": "the reader schedules land over the follow block"
+  },
+  {
+   "name": "2389-M4-no-partial-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard let sc = p.schedules, sc.schema == 1, !sc.partial else { return false }",
+   "new": "guard let sc = p.schedules, sc.schema == 1 else { return false }",
+   "expect": "killed",
+   "note": "a partial reader schedules answer lands"
+  },
+  {
+   "name": "2389-M5-held-for-follow",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "            land(.schedules) { put(\\.schedules, Self.schedulesTab(sc)) }",
+   "new": "            land(.schedules, ended: true) { put(\\.schedules, Self.schedulesTab(sc)) }",
+   "expect": "killed",
+   "note": "the reader schedules answer is held for the follow (#2184 hold)"
+  },
+  {
+   "name": "2389-M6-cold-ask",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let sc = follow?.withSchedules == true && follow?.state?.schedules == nil ? panels?.requests.warmOnly(for: target) : nil",
+   "new": "let sc: XrayPanels.Run? = follow?.withSchedules == true && follow?.state?.schedules == nil ? run : nil",
+   "expect": "killed",
+   "note": "the schedules ask beside the follow spawns cold dch"
+  }
+ ]
+}
