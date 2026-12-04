@@ -1,6 +1,6 @@
 {
  "entry": "2124",
- "filter": "AgentWindowD1Tests/testInViewResizeKeepingTheShownPanesFollowsNothing|AgentWindowD1Tests/testInViewRowsAreTheOtherShownPanesSessions|AgentWindowPaneAreaTests|XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip",
+ "filter": "AgentWindowD1Tests/testInViewResizeKeepingTheShownPanesFollowsNothing|AgentWindowD1Tests/testInViewRowsAreTheOtherShownPanesSessions|AgentWindowPaneAreaTests|XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsTheNamesStrip",
  "mutants": [
   {
    "name": "follow-every-resize",
@@ -39,8 +39,8 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "                    if !strip.isEmpty {\n                        ViewThatFits(in: .horizontal) {",
    "new": "                    if true {\n                        ViewThatFits(in: .horizontal) {",
-   "expect": "killed",
-   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: no strip copy built while reading (0 strip bodies) #2392: re-anchored."
+   "expect": "survives",
+   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsTheNamesStrip: no strip copy built while reading (0 strip bodies) #2392: re-anchored. Since #2396 an equivalent mutant: not folded, `strip` is XrayTabStrip.items(panel), the tab names from the first frame, so it is never empty where this check sits (QA v1216 F3 re-run)."
   },
   {
    "name": "2124-strip-never",
@@ -48,7 +48,7 @@
    "old": "                    if !strip.isEmpty {\n                        ViewThatFits(in: .horizontal) {",
    "new": "                    if strip.isEmpty {\n                        ViewThatFits(in: .horizontal) {",
    "expect": "killed",
-   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: the tabs came: the strip is built #2392: re-anchored."
+   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsTheNamesStrip: the tabs came: the strip is built #2392: re-anchored."
   },
   {
    "name": "2124-probe-off",
@@ -56,7 +56,7 @@
    "old": "        let _ = XrayPaneProbe.bodies?[\"strip\", default: 0] += 1",
    "new": "        let _ = XrayPaneProbe.bodies?[\"strip\", default: 0] += 0",
    "expect": "killed",
-   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: the tabs came: the strip is built (the probe is what the row reads)"
+   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsTheNamesStrip: the tabs came: the strip is built (the probe is what the row reads)"
   }
  ]
 }
