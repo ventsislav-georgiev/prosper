@@ -122,6 +122,87 @@ final class ProsperTraceLoaderTests: XCTestCase {
         XCTAssertTrue(box.width > 60 && box.height > 60, "the outline fills the view: \(box)")
     }
 
+    /// #2394: what `p` holds, in order: the points of its moves and curves, and its closes and other elements.
+    private func pathPoints(_ p: CGPath?) -> (pts: [CGPoint], moves: Int, closes: Int, other: Int) {
+        var r = (pts: [CGPoint](), moves: 0, closes: 0, other: 0)
+        p?.applyWithBlock { e in
+            switch e.pointee.type {
+            case .moveToPoint: r.moves += 1; r.pts.append(e.pointee.points[0])
+            case .addCurveToPoint: r.pts += (0..<3).map { e.pointee.points[$0] }
+            case .closeSubpath: r.closes += 1
+            default: r.other += 1
+            }
+        }
+        return r
+    }
+
+    private func allFinite(_ pts: [CGPoint]) -> Bool { pts.allSatisfy { $0.x.isFinite && $0.y.isFinite } }
+
+    /// #2394 (QA v1213 n1): ProsperTraceLoader's makeNSView builds the view at frame .zero; its bounds inset by half a
+    /// line (line = max(1, 0) = 1) is CGRectNull (origin +inf), whose points CoreGraphics logged as "invalid numeric
+    /// value" (346 lines a loader) and closed with "no current point". CG drops a non-finite element itself, so the
+    /// layer paths alone cannot show the guard: the box's points are asserted too. At a real size the whole outline.
+    func testZeroFrameLoaderBuildsNoNonFinitePathAndTheOutlineOnceSized() {
+        let v = ProsperTraceLoaderView(frame: .zero, reduceMotion: { false }, center: NotificationCenter(),
+                                       generation: Empty().eraseToAnyPublisher())
+        let box = v.bounds.insetBy(dx: 0.5, dy: 0.5)
+        XCTAssertTrue(box.isNull, "the 0x0 view's box is CGRectNull: \(box)")
+        for laps in [1, 2] {
+            XCTAssertEqual(VulcanOutline.points(in: box, laps: laps).count, 0, "x\(laps): nothing handed to CG at 0x0")
+        }
+        for (name, p) in [("outline", v.outlineLayer.path), ("lit", v.litLayer.path)] {
+            let r = pathPoints(p)
+            XCTAssertTrue(r.pts.isEmpty && r.moves == 0 && r.closes == 0 && r.other == 0, "\(name) at 0x0: \(r)")
+        }
+        v.setFrameSize(NSSize(width: 48, height: 48))
+        let sized = pathPoints(v.outlineLayer.path), track = pathPoints(v.litLayer.path)
+        XCTAssertTrue(allFinite(sized.pts) && allFinite(track.pts))
+        XCTAssertEqual(sized.pts.count, 1 + 3 * VulcanOutline.cubics.count / 6, "the whole outline once sized")
+        XCTAssertEqual(track.pts.count, 1 + 6 * VulcanOutline.cubics.count / 6, "and the doubled track")
+    }
+
+    /// #2394: a rect with no finite room (null, a NaN or infinite origin, a NaN or infinite side) gives no points and
+    /// the empty path; a finite rect, even 0x0, keeps every point, all finite.
+    func testOutlinePointsInARectWithoutFiniteRoomAreNone() {
+        let bad = [("null inset", CGRect.zero.insetBy(dx: 0.5, dy: 0.5)), ("null", CGRect.null),
+                   ("NaN x", CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10)),
+                   ("infinite y", CGRect(x: 0, y: CGFloat.infinity, width: 10, height: 10)),
+                   ("infinite width", CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 10)),
+                   ("NaN height", CGRect(x: 0, y: 0, width: 10, height: CGFloat.nan))]
+        for (name, rect) in bad {
+            for laps in [1, 2] {
+                XCTAssertEqual(VulcanOutline.points(in: rect, laps: laps).count, 0, "\(name) x\(laps): points")
+                let r = pathPoints(VulcanOutline.path(in: rect, laps: laps))
+                XCTAssertTrue(r.pts.isEmpty && r.moves == 0 && r.closes == 0 && r.other == 0, "\(name) x\(laps): \(r)")
+            }
+        }
+        let n = VulcanOutline.cubics.count / 6
+        for rect in [CGRect.zero, CGRect(x: 0, y: 0, width: 100, height: 100), CGRect(x: -7, y: 3, width: 30, height: 12)] {
+            for laps in [1, 2] {
+                let pts = VulcanOutline.points(in: rect, laps: laps)
+                XCTAssertTrue(allFinite(pts), "\(rect) x\(laps)")
+                XCTAssertEqual(pts.count, 1 + 3 * laps * n, "\(rect) x\(laps): a finite rect is no early return")
+            }
+        }
+    }
+
+    /// #2394: the path is exactly its points (one move to the first, a cubic per following three, one close), and the
+    /// geometry is the parent's: the start at (x * side, side - y * side) in a 100 x 100 rect.
+    func testPathIsExactlyItsPoints() {
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 100)
+        for laps in [1, 2] {
+            let pts = VulcanOutline.points(in: rect, laps: laps), r = pathPoints(VulcanOutline.path(in: rect, laps: laps))
+            XCTAssertEqual(r.pts, pts, "x\(laps)")
+            XCTAssertTrue(r.moves == 1 && r.closes == 1 && r.other == 0, "x\(laps): \(r.moves) \(r.closes) \(r.other)")
+        }
+        let first = VulcanOutline.points(in: rect).first ?? CGPoint(x: -1, y: -1)
+        XCTAssertEqual(first.x, VulcanOutline.start.x * 100, accuracy: 1e-9)
+        XCTAssertEqual(first.y, 100 - VulcanOutline.start.y * 100, accuracy: 1e-9)
+        let last = VulcanOutline.points(in: rect).last ?? CGPoint(x: -1, y: -1)
+        XCTAssertEqual(last.x, (VulcanOutline.cubics.suffix(2).first ?? -1) * 100, accuracy: 1e-9)
+        XCTAssertEqual(last.y, 100 - (VulcanOutline.cubics.last ?? -1) * 100, accuracy: 1e-9)
+    }
+
     func testReduceMotionGivesNoStrokeAnimationButAPulseAtFullInk() throws {
         let v = loader(reduce: true), win = offscreenWindow()
         win.contentView?.addSubview(v)

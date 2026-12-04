@@ -52,6 +52,8 @@ tag from the now-released section and put it on the new top draft.
   open the half where you left it. (#2392)
 - Fixed: Run and Copy on a "!" command in Claude's reply no longer pull in the paragraph under it.
   (#2393)
+- Fixed: the X-ray drawer no longer floods the system log with CoreGraphics "invalid numeric value"
+  errors when its loading mark first appears. (#2394)
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now

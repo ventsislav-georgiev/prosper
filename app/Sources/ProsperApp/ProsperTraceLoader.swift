@@ -72,20 +72,33 @@ enum VulcanOutline {
 
     /// The outline fitted into `rect` (aspect kept, centred), y flipped for an unflipped (y-up) layer.
     /// `laps` > 1 draws it end to end that many times as ONE subpath (the lit segment's track).
+    /// #2394: no points means the empty path (no move, no close), so CoreGraphics never sees a non-finite value.
     static func path(in rect: CGRect, laps: Int = 1) -> CGPath {
-        let side = min(rect.width, rect.height)
-        let ox = rect.midX - side / 2, oy = rect.midY + side / 2
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * side, y: oy - y * side) }
-        let p = CGMutablePath()
-        p.move(to: pt(start.x, start.y))
-        for _ in 0..<max(1, laps) {
-            for i in stride(from: 0, to: cubics.count - 5, by: 6) {
-                p.addCurve(to: pt(cubics[i + 4], cubics[i + 5]), control1: pt(cubics[i], cubics[i + 1]),
-                           control2: pt(cubics[i + 2], cubics[i + 3]))
-            }
+        let pts = points(in: rect, laps: laps), p = CGMutablePath()
+        guard let first = pts.first else { return p }
+        p.move(to: first)
+        for i in stride(from: 1, to: pts.count - 2, by: 3) {
+            p.addCurve(to: pts[i + 2], control1: pts[i], control2: pts[i + 1])
         }
         p.closeSubpath()
         return p
+    }
+
+    /// What `path(in:laps:)` hands to CoreGraphics: the start, then (control 1, control 2, end) per cubic, lap after lap.
+    /// #2394: a rect with no finite room (CGRectNull from insetting a 0x0 view's bounds: origin +inf; a NaN or infinite
+    /// side) gives no points; every point would be non-finite and CoreGraphics logs one "invalid numeric value" each.
+    static func points(in rect: CGRect, laps: Int = 1) -> [CGPoint] {
+        guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite) else { return [] }
+        let side = min(rect.width, rect.height)
+        let ox = rect.midX - side / 2, oy = rect.midY + side / 2
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * side, y: oy - y * side) }
+        var pts = [pt(start.x, start.y)]
+        for _ in 0..<max(1, laps) {
+            for i in stride(from: 0, to: cubics.count - 5, by: 6) {
+                pts += [pt(cubics[i], cubics[i + 1]), pt(cubics[i + 2], cubics[i + 3]), pt(cubics[i + 4], cubics[i + 5])]
+            }
+        }
+        return pts
     }
 }
 
