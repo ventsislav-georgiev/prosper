@@ -329,6 +329,9 @@ final class XrayGridMarksView: NSView {
     }
     /// The block under the pointer while its pill shows; nil: none.
     private(set) var hoveredCommand: HoverCommand?
+    /// #2393: the screen's block `hoveredCommand` was resolved from (what commandStill compares), and its sources.
+    private var screenCommand: HoverCommand?
+    let commandSources = CommandSources()
     /// The row `hoveredCommand` was read for: a move inside the same row reads no viewport text.
     private var commandRow: Int?
     /// Rows count the work: viewport reads for the pill (one per row the pointer enters).
@@ -355,7 +358,26 @@ final class XrayGridMarksView: NSView {
         commandRow = c.row
         commandReads += 1
         let lines = (host?.viewportText() ?? "").components(separatedBy: "\n")
-        guard let cmd = Self.commandBlock(lines, at: c.row, cols: Int(g.columns)), g.cellHeightPixels > 0 else { return }
+        guard let screen = Self.commandBlock(lines, at: c.row, cols: Int(g.columns)), g.cellHeightPixels > 0 else { return }
+        // #2393: the transcript's line, when one matches, ends the command; a row past it (prose under it) shows no pill
+        let cmd = CommandSources.resolve(screen, lines, sources: commandSources.commands)
+        guard c.row <= cmd.last else { return }
+        screenCommand = screen
+        showCommand(cmd, lines, g)
+        commandSources.refresh(host?.owner.flatMap { $0.transcriptPath($0.key) }) { [weak self] in self?.commandSourced() }
+    }
+
+    /// #2393: the transcript's commands changed while the pill is up: the shown block resolved again (one viewport read).
+    private func commandSourced() {
+        guard !pill.isHidden, let screen = screenCommand, let g = host?.gridMetrics else { return }
+        let lines = (host?.viewportText() ?? "").components(separatedBy: "\n")
+        guard commandStill(lines) else { return hideCommand() }
+        let cmd = CommandSources.resolve(screen, lines, sources: commandSources.commands)
+        if cmd != hoveredCommand { showCommand(cmd, lines, g) }
+    }
+
+    /// The pill and its corridor for `cmd`.
+    private func showCommand(_ cmd: HoverCommand, _ lines: [String], _ g: TerminalGridMetrics) {
         hoveredCommand = cmd
         let scale = max(window?.backingScaleFactor ?? 2, 1), h = CGFloat(g.cellHeightPixels) / scale
         let o = AgentTerminalHostView.gridOrigin, head = o.y + CGFloat(cmd.row) * h
@@ -377,14 +399,15 @@ final class XrayGridMarksView: NSView {
     func hideCommand() {
         commandRow = nil
         hoveredCommand = nil
+        screenCommand = nil
         commandCorridor = .null
         if !pill.isHidden { pill.isHidden = true }
     }
 
     /// #2040: the shown block is still the one at its row (one viewport read); false: it changed or moved, hide.
     private func commandStill(_ lines: [String]) -> Bool {
-        guard let cmd = hoveredCommand, let g = host?.gridMetrics else { return false }
-        return Self.commandBlock(lines, at: cmd.row, cols: Int(g.columns)) == cmd
+        guard hoveredCommand != nil, let cmd = screenCommand, let g = host?.gridMetrics else { return false }
+        return Self.commandBlock(lines, at: cmd.row, cols: Int(g.columns)) == cmd   // #2393: the screen's block
     }
 
     /// #2040: the shown command's text if the viewport still holds it where it was shown; else the pill goes and nil

@@ -1869,6 +1869,7 @@ final class AgentWindowModel: ObservableObject {
             guard let self else { return }
             interaction.run(command, session: liveSession(key), tell: tell)
         }
+        terminal.transcriptPath = { [weak self] key in self?.liveSession(key)?.transcriptPath }   // #2393
     }
 
     /// #1953: a pane's session by key, live rows only (focusedLive's rule: listed in the store now, the window open).

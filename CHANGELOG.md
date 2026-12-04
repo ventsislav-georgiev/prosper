@@ -50,6 +50,8 @@ tag from the now-released section and put it on the new top draft.
 - Changed: a folded X-ray drawer half now shows only its tab names, dimmed, with a dot after
   Questions while a question waits; click a name to open that tab, or anywhere else on the row to
   open the half where you left it. (#2392)
+- Fixed: Run and Copy on a "!" command in Claude's reply no longer pull in the paragraph under it.
+  (#2393)
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now
