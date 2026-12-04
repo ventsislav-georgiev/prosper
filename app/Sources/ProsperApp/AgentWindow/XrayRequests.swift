@@ -280,6 +280,8 @@ actor XrayLocalReader {
     /// A dial that failed (no process, no ready line, not local:true): every ask runs cold until the next hide or close.
     private(set) var failed = false
     private(set) var dials = 0
+    /// close() bumps it: a dial that resumes into a newer one was closed meanwhile (a hide or close during the dial).
+    private var generation = 0
     private var n: Int32 = 0
     private struct Ask {
         let child: ObjectIdentifier
@@ -302,7 +304,8 @@ actor XrayLocalReader {
         await acquire()
         defer { release() }
         guard !Task.isCancelled else { return (-1, Data()) }
-        guard let c = await dial(path, env) else { return Task.isCancelled ? (-1, Data()) : nil }
+        let g = generation
+        guard let c = await dial(path, env) else { return Task.isCancelled || generation != g ? (-1, Data()) : nil }
         n = n == Int32.max ? 1 : n + 1   // dch takes 1...2147483647
         let id = n
         guard let line = XrayRequestLine.line(["req": Int(id), "argv": argv]), line.count <= Self.maxAsk else { return nil }
@@ -321,19 +324,31 @@ actor XrayLocalReader {
     }
 
     /// Stdin EOF: dch answers the asks running, then exits 0; the next ask dials again (a failed dial is forgotten).
+    /// A dial in flight is closed too: it ends its fresh reader when it resumes (see dial) and its asks answer -1.
     func close() {
+        generation += 1
         child?.closeInput()
         child = nil
+        dialing = nil
         failed = false
     }
 
     private func dial(_ path: String, _ env: [String: String]) async -> (any XrayRequestChild)? {
         if let child { return child }
-        if let dialing { return await dialing.value }
-        let spawn = spawn, timeout = timeout
-        let t = Task { await Self.open(spawn, path, env, timeout) }
-        dialing = t
+        let g = generation
+        let t: Task<(any XrayRequestChild)?, Never>
+        if let dialing { t = dialing } else {
+            let spawn = spawn, timeout = timeout
+            t = Task { await Self.open(spawn, path, env, timeout) }
+            dialing = t
+        }
         let c = await t.value
+        guard generation == g else {   // closed during the dial: the fresh reader ends, no pump, no child
+            c?.closeInput()
+            c?.terminate()
+            return nil
+        }
+        guard dialing == t else { return child }   // another ask that shared this dial already took it
         dialing = nil
         dials += 1
         guard let c else { failed = true; return nil }

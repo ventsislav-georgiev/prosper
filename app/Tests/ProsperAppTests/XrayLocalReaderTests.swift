@@ -19,16 +19,20 @@ final class XrayLocalReaderTests: XCTestCase {
         private var waiter: CheckedContinuation<Data?, Never>?
         private var ended = false
         private var _writes: [[String: Any]] = []
-        private var _inputClosed = false
+        private var _inputClosed = false, _terminated = false, _nextLines = 0
         let reply: @Sendable (_ n: Int, _ argv: [String]) -> [String]?
 
-        init(start: String = XrayLocalReaderTests.ready, reply: @escaping @Sendable (_ n: Int, _ argv: [String]) -> [String]?) {
+        /// `start` nil: the ready line is held; the row pushes it by hand.
+        init(start: String? = XrayLocalReaderTests.ready, reply: @escaping @Sendable (_ n: Int, _ argv: [String]) -> [String]?) {
             self.reply = reply
-            push(start)
+            if let start { push(start) }
         }
 
         var writes: [[String: Any]] { lock.withLock { _writes } }
         var inputClosed: Bool { lock.withLock { _inputClosed } }
+        var terminated: Bool { lock.withLock { _terminated } }
+        /// The reads of its stdout so far: the dial's ready line is one, a pump's reads are the others.
+        var nextLines: Int { lock.withLock { _nextLines } }
         /// The N of the last ask sent with `argv`.
         func req(_ argv: [String]) -> Int? { writes.last { ($0["argv"] as? [String]) == argv }?["req"] as? Int }
 
@@ -56,6 +60,7 @@ final class XrayLocalReaderTests: XCTestCase {
         func nextLine() async -> Data? {
             await withCheckedContinuation { c in
                 lock.withLock {
+                    _nextLines += 1
                     if !queued.isEmpty { c.resume(returning: queued.removeFirst()) }
                     else if ended { c.resume(returning: nil) }
                     else { waiter = c }
@@ -64,7 +69,7 @@ final class XrayLocalReaderTests: XCTestCase {
         }
 
         func closeInput() { lock.withLock { _inputClosed = true }; end() }
-        func terminate() { end() }
+        func terminate() { lock.withLock { _terminated = true }; end() }
     }
 
     final class Spawns: @unchecked Sendable {
@@ -214,6 +219,55 @@ final class XrayLocalReaderTests: XCTestCase {
         }
     }
 
+    /// #2390: a hide (or close) while the dial waits for the ready line: when the line comes, the fresh reader gets stdin
+    /// EOF and is terminated, no pump reads it, and the ask that dialled it answers -1 (as a cancel), not cold. The next
+    /// ask dials fresh. Red with close() not bumping the generation (the reader kept, a pump started).
+    func testHideDuringTheDialEndsTheFreshReader() async {
+        for viaWindowClosed in [false, true] {
+            let spawns = Spawns { LocalChild(start: nil, reply: XrayLocalReaderTests.echo) }, cold = XrayRequestsTests.Cold()
+            let r = requests(spawns), run = r.run(for: Self.local, cold: cold.run)
+            let t = Task { await run(Self.path, ["--xray", "api", "--tasks", "--json"], [:]) }
+            let w = Task { await run(Self.path, ["--xray", "api", "--memory", "--json"], [:]) }   // shares the dial
+            await until { spawns.children.last?.nextLines == 1 }   // the dial is reading the ready line
+            try? await Task.sleep(nanoseconds: 100_000_000)   // the second ask is waiting on the same dial
+            guard let c = spawns.children.last else { t.cancel(); w.cancel(); return XCTFail("no dial") }
+            if viaWindowClosed { r.windowClosed() } else { r.closeAll() }
+            try? await Task.sleep(nanoseconds: 100_000_000)   // the close's Task has run (it closes nothing yet)
+            c.push(Self.ready)   // the ready line comes after the close
+            let (a, b) = (await t.value, await w.value)
+            XCTAssertEqual(a.status, -1, "\(viaWindowClosed)")
+            XCTAssertEqual(b.status, -1, "\(viaWindowClosed)")
+            XCTAssertEqual(cold.calls, [])
+            XCTAssertTrue(c.inputClosed)
+            XCTAssertTrue(c.terminated)
+            XCTAssertEqual(c.nextLines, 1, "no pump on the fresh reader")
+            XCTAssertEqual(c.writes.count, 0)
+            guard !viaWindowClosed else { continue }
+            let next = Task { await run(Self.path, ["--xray", "api", "--json"], [:]) }
+            await until { spawns.calls.count == 2 }
+            spawns.children.last?.push(Self.ready)
+            let nr = await next.value
+            XCTAssertEqual(form(nr), "--json", "the next ask dials fresh")
+            XCTAssertEqual(spawns.calls.count, 2)
+        }
+    }
+
+    /// A dial with no close in between is as before: the reader kept, pumped, the ask answered.
+    func testADialWithNoCloseKeepsTheReader() async {
+        let spawns = Spawns { LocalChild(start: nil, reply: XrayLocalReaderTests.echo) }, cold = XrayRequestsTests.Cold()
+        let run = requests(spawns).run(for: Self.local, cold: cold.run)
+        let t = Task { await run(Self.path, ["--xray", "api", "--tasks", "--json"], [:]) }
+        await until { spawns.children.last?.nextLines == 1 }
+        spawns.children.last?.push(Self.ready)
+        let a = await t.value
+        XCTAssertEqual(form(a), "--tasks")
+        let c = spawns.children.last
+        XCTAssertEqual(c?.inputClosed, false)
+        XCTAssertEqual(c?.terminated, false)
+        XCTAssertEqual(spawns.calls.count, 1)
+        XCTAssertEqual(cold.calls, [])
+    }
+
     /// The reader's stdout ends with an ask out: that ask runs cold; the next ask dials again. Red with a lost ask
     /// left waiting (the until times out) or answered -1.
     func testALostReaderRunsItsAskCold() async {
@@ -244,6 +298,8 @@ final class XrayLocalReaderTests: XCTestCase {
                        ["api", "--search", "login", "--scope", "project", "--json"])
         for (a, s) in [(["--xray", "api", "--follow", "--json"], nil), (["--xray", "api", "--clear", "--json"], nil),
                        (["--xray", "api", "--answer", "-", "--json"], "yes\n"), (["--xray", "api", "--tasks", "--follow", "--json"], nil),
+                       (["--xray", "api", "--tasks", "--requests", "--json"], nil), (["--xray", "api", "--tasks", "--clear", "--json"], nil),
+                       (["--xray", "api", "--tasks", "--answer", "-", "--json"], "y\n"),
                        (["--xray", "api", "--tasks"], nil), (["--xray", "other", "--tasks", "--json"], nil), (["--xray", "api"], nil),
                        (["--xray", "api", "--json"], "x\n"), (["--xray", "api", "--ref", "-", "--json"], "-x\n"),
                        (["--xray", "api", "--ref", "-", "--json"], "a\nb\n"), (["--xray", "api", "--ref", "-", "--json"], "ab"),
