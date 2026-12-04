@@ -1,0 +1,41 @@
+{
+ "entry": "2394",
+ "filter": "ProsperTraceLoaderTests",
+ "mutants": [
+  {
+   "name": "2394-no-guard",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\\.isFinite) else { return [] }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2394-size-only",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\\.isFinite) else { return [] }\n",
+   "new": "        guard [rect.width, rect.height].allSatisfy(\\.isFinite) else { return [] }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2394-origin-only",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\\.isFinite) else { return [] }\n",
+   "new": "        guard [rect.minX, rect.minY].allSatisfy(\\.isFinite) else { return [] }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2394-path-moves-anyway",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        guard let first = pts.first else { return p }\n",
+   "new": "        let first = pts.first ?? .zero\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2394-path-skips-a-cubic",
+   "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
+   "old": "        for i in stride(from: 1, to: pts.count - 2, by: 3) {\n",
+   "new": "        for i in stride(from: 4, to: pts.count - 2, by: 3) {\n",
+   "expect": "killed"
+  }
+ ]
+}

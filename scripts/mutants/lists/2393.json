@@ -1,0 +1,48 @@
+{
+ "entry": "2393",
+ "filter": "CommandSourceTests",
+ "mutants": [
+  {
+   "name": "resolver_ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "let cmd = CommandSources.resolve(screen, lines, sources: commandSources.commands)\n        guard c.row <= cmd.last else { return }",
+   "new": "let cmd = screen\n        guard c.row <= cmd.last else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "oldest_match",
+   "file": "app/Sources/ProsperApp/AgentWindow/CommandSource.swift",
+   "old": "m.last > best?.last ?? Int.min else { continue }",
+   "new": "m.last >= best?.last ?? Int.min else { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "prefix_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/CommandSource.swift",
+   "old": "guard let m = match(s, screen), m.used >= headCount,",
+   "new": "guard let m = match(s, screen),",
+   "expect": "killed"
+  },
+  {
+   "name": "last_not_narrowed",
+   "file": "app/Sources/ProsperApp/AgentWindow/CommandSource.swift",
+   "old": "text: best.text, last: best.last, col: cmd.col)",
+   "new": "text: best.text, last: cmd.last, col: cmd.col)",
+   "expect": "killed"
+  },
+  {
+   "name": "fallback_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/CommandSource.swift",
+   "old": "guard let best else { return cmd }",
+   "new": "guard let best else { return XrayGridMarksView.HoverCommand(row: cmd.row, text: \"\", last: cmd.row, col: cmd.col) }",
+   "expect": "killed"
+  },
+  {
+   "name": "word_end_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/CommandSource.swift",
+   "old": "guard j > 0, let end = screen.prefix(j).last, end.ends else { return nil }",
+   "new": "guard j > 0, let end = screen.prefix(j).last else { return nil }",
+   "expect": "killed"
+  }
+ ]
+}
