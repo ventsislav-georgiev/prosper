@@ -130,7 +130,9 @@ extension XrayPanelModel {
         lastRead = now()
         let env = target.env, a = target.args("tasks")
         reading = Task { [weak self] in
-            let r = await run(dch, a, env), p = await XrayPanelModel.parsed(.tasks, r)   // #2091: off main
+            // #2091: off main. #2391 (QA v1214 n1): plain parsed, not readFresh: this poll never runs beside a follow
+            // that carries Tasks, so no #2184 hold applies to its answer.
+            let r = await run(dch, a, env), p = await XrayPanelModel.parsed(.tasks, r)
             guard !Task.isCancelled, let self else { return }
             self.reading = nil
             self.quiet.note("t", r)
