@@ -1,0 +1,30 @@
+{
+ "entry": 2386,
+ "filter": "AgentIslandControlsTests",
+ "mutants": [
+  {
+   "name": "2386-from-empty",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "jobs.append((dir, [s.key.name], args, s.version))",
+   "new": "jobs.append((dir, [s.key.name], args, \"\"))",
+   "expect": "killed",
+   "note": "the job carries no from-version: the follow log line loses it"
+  },
+  {
+   "name": "2386-from-bundled",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "jobs.append((dir, [s.key.name], args, s.version))",
+   "new": "jobs.append((dir, [s.key.name], args, DchCommand.versionString(bundled)))",
+   "expect": "killed",
+   "note": "the job carries the bundled (target) version as from: the log line reads from X onto X"
+  },
+  {
+   "name": "2386-from-first",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "jobs.append((dir, [s.key.name], args, s.version))",
+   "new": "jobs.append((dir, [s.key.name], args, local.first?.version ?? \"\"))",
+   "expect": "killed",
+   "note": "every job carries the first listed master's version, not its own row's"
+  }
+ ]
+}
