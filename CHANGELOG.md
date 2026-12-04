@@ -28,10 +28,9 @@ tag from the now-released section and put it on the new top draft.
 - Improved: the X-ray Questions tab shows the answer dch keeps at once and swaps in the fresh one
   when dch finishes refreshing it.
 - Ships dch 1.277.0: the X-ray drawer's first snapshot arrives in about 35 ms with its Tasks, Memory
-  and Schedules tabs already complete, the Schedules tab reads in about 12 ms instead of half a
-  second, open questions answer at once and refresh in the background, clicking a subagent row works
-  on Claude Code 2.1.332 and no longer leaves its task list open after a refusal, and restarting a
-  session never moves it to an older dch. (#2384, #2377)
+  and Schedules tabs already complete, open questions answer at once and refresh in the background,
+  clicking a subagent row works on Claude Code 2.1.332, and restarting a session never moves it to
+  an older dch. (#2384, #2377)
 - Improved: with dch 1.275.0 or later, clicking a subagent (or Main) in the X-ray Agents tab while
   Claude is working switches the view at once instead of waiting for the turn to end; an older dch
   still queues the switch as before.
