@@ -21,8 +21,8 @@
   {
    "name": "2210-failure-wipes-rows",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "            questionsFails = min(questionsFails + 1, Self.questionsBackoff.count + 1)\n",
-   "new": "            questionsFails = min(questionsFails + 1, Self.questionsBackoff.count + 1); put(\\.questions, nil)\n",
+   "old": "            put(\\.questionsFails, min(questionsFails + 1, Self.questionsBackoff.count + 1))\n",
+   "new": "            put(\\.questionsFails, min(questionsFails + 1, Self.questionsBackoff.count + 1)); put(\\.questions, nil)\n",
    "expect": "killed",
    "note": "#2210: .failed also does put(\\.questions, nil); the row that must fail is XrayQuestionsRetryTests/testFailureAfterRowsKeepsThem (also XrayQuestionsTabTests/testNoTabWithoutRows) (rows go on a failed poll)"
   },
@@ -45,8 +45,8 @@
   {
    "name": "2210-refusal-fast-retry",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "        case .refused:\n            questionsFails = 0\n",
-   "new": "        case .refused:\n            questionsFails = 1\n",
+   "old": "        case .refused:\n            put(\\.questionsFails, 0)\n",
+   "new": "        case .refused:\n            put(\\.questionsFails, 1)\n",
    "expect": "killed",
    "note": "#2210: .refused sets questionsFails = 1; the row that must fail is XrayQuestionsRetryTests/testRefusalSaysUnavailable (also XrayQuestionsTabTests/testAnOlderDchsRefusalHidesTheTab) (a refusal is read again every 2 s)"
   },

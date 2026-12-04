@@ -1,0 +1,20 @@
+{
+ "entry": "2399",
+ "filter": "XrayDrawerFoldTests",
+ "mutants": [
+  {
+   "name": "2399-fails-unpublished",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "    @Published var questionsFails = 0\n",
+   "new": "    var questionsFails = 0\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2399-capsule-pushes-chevron",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                ViewThatFits(in: .horizontal) {\n                    tabs\n                    ScrollView(.horizontal, showsIndicators: false) { tabs }\n                }\n",
+   "new": "                tabs\n",
+   "expect": "killed"
+  }
+ ]
+}

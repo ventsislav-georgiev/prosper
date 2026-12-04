@@ -35,8 +35,8 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "XrayFoldedName(name: n) { pick(i) }",
    "new": "XrayFoldedName(name: n) { pick(min(i + 1, names.count - 1)) }",
-   "expect": "survives",
-   "note": "the body's ForEach closure is reached only by a click (no test synthesises one, operator rule); the rows call pick(i) directly, so a shifted index in the view body is read, not run (gate 2026-12-04: EXIT 0)"
+   "expect": "killed",
+   "note": "killed by XrayDrawerFoldTests.testFoldedBottomNamePressOpensItsTab (#2399)"
   },
   {
    "name": "2392-row-noop-top",
