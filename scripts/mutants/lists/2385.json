@@ -1,0 +1,54 @@
+{
+ "entry": 2385,
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "2385-gate-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if ref.busy && !ref.switchesBusy { state.hold",
+   "new": "if ref.busy { state.hold",
+   "expect": "killed",
+   "note": "#2385 a 1.275.0 busy click holds"
+  },
+  {
+   "name": "2385-threshold",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static let busySwitchDch = [1, 275, 0]",
+   "new": "static let busySwitchDch = [1, 276, 0]",
+   "expect": "killed",
+   "note": "#2385 the switch-mid-turn dch is 1.276.0"
+  },
+  {
+   "name": "2385-unknown-new",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "midTurn = DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.busySwitchDch)",
+   "new": "midTurn = s.version.isEmpty || DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.busySwitchDch)",
+   "expect": "killed",
+   "note": "#2385 an empty master version reads as new"
+  },
+  {
+   "name": "2385-gate-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if ref.busy && !ref.switchesBusy { state.hold",
+   "new": "if ref.busy && false { state.hold",
+   "expect": "killed",
+   "note": "#2385 an older master switches a busy row at once"
+  },
+  {
+   "name": "2385-busy-answer-refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "case \"refused\" where reason == \"busy\" || reason == \"dialog_open\": return .busy",
+   "new": "case \"refused\" where reason == \"dialog_open\": return .busy",
+   "expect": "killed",
+   "note": "#2385 dch's busy answer no longer queues"
+  },
+  {
+   "name": "2385-figures-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "OutsideText.shown(viewAgentDetail($0), max: 100)",
+   "new": "OutsideText.shown($0, max: 100)",
+   "expect": "killed",
+   "note": "#2385 the timeout line keeps dch's focus figures"
+  }
+ ]
+}

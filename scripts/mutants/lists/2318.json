@@ -5,7 +5,7 @@
   {
    "name": "2318-busy-click-runs-dch",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if ref.busy { state.hold(ref.target, ref.key) } else {",
+   "old": "if ref.busy && !ref.switchesBusy { state.hold(ref.target, ref.key) } else {",
    "new": "if false { state.hold(ref.target, ref.key) } else {",
    "expect": "killed",
    "note": "busy click runs dch; testBusyClickOpensTheLiveViewAndTypesNoKeys (dch 0)"
