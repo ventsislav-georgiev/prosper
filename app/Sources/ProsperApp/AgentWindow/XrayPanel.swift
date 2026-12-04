@@ -341,6 +341,8 @@ struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs)
     var refreshing = false
     /// #2268: .tasks: dch's tasks_command warn (XrayTasks.commandWarn) that made this read a failure; nil: none.
     var why: String?
+    /// #2388: the local reader's snapshot asked beside a follow (readBoth): taken only by earlyFill's rule.
+    var beforeFollow = false
 
     /// Rows count the work: every parse, and the ones run on the main thread (the reads must add none there).
     static let parses = OSAllocatedUnfairLock(initialState: (all: 0, main: 0))
@@ -638,9 +640,14 @@ final class XrayPanelModel: ObservableObject {
         // #1475: a follow carries the chapters and refs: no chapters read beside it
         let refsOnly = !fromDch(), c = follow == nil && (!refsOnly || XrayPanels.refsTab()) ? target.chaptersArgs : nil
         let refsRead = XrayPanels.refsTab()   // #2091: takeChapters' gate, read here: the parse runs off main
+        // #2388: beside a follow with no state yet, the snapshot is asked of the window's local reader too (warm only: no
+        // cold fallback, the follow is coming); its answer lands only while the follow still has none (the loop below)
+        let early = c == nil && follow != nil && follow?.state == nil ? panels?.requests.warmOnly(for: target) : nil
+        let snapshot = target.chaptersArgs
         let chapters: @Sendable () async -> (status: Int32, out: Data)? = {
-            guard let c else { return nil }
-            return await run(dch, c, env)
+            if let c { return await run(dch, c, env) }
+            guard let early else { return nil }
+            return await early(dch, snapshot, env)
         }
         let questions: @Sendable () async -> (status: Int32, out: Data)? = {
             guard let q else { return nil }
@@ -654,7 +661,9 @@ final class XrayPanelModel: ObservableObject {
                 g.addTask { await XrayPanelModel.parsed(.memory, await run(dch, b, env)) }
                 g.addTask {
                     guard let r = await chapters() else { return nil }
-                    return await XrayPanelModel.parsed(refsOnly ? .refs : .chapters, r, refs: refsRead)
+                    var p = await XrayPanelModel.parsed(refsOnly ? .refs : .chapters, r, refs: refsRead)
+                    p.beforeFollow = c == nil
+                    return p
                 }
                 g.addTask {
                     guard let r = await questions() else { return nil }
@@ -664,6 +673,9 @@ final class XrayPanelModel: ObservableObject {
                     // #1368: closed or switched away: the SIGTERMed answer is not news; #1974: the reads still out end too
                     guard !Task.isCancelled, let self else { g.cancelAll(); return }
                     guard let p else { continue }
+                    // #2388: the reader's snapshot never lands over the follow's (newer) state, nor says a tab is
+                    // unavailable (a failed or partial answer: the follow fills it)
+                    if p.beforeFollow, !self.earlyFill(p) { continue }
                     let sp = Perf.begin("xray.apply")   // #2077, #2091: the publish, on main (no parse)
                     defer { Perf.end("xray.apply", sp) }
                     self.take(p)
@@ -674,6 +686,12 @@ final class XrayPanelModel: ObservableObject {
             self?.reading = nil
             self?.answeredAll()
         }
+    }
+
+    /// #2388: the local reader's snapshot beside a follow lands only while the follow has no state, and only a whole
+    /// answer (exit 0, its chapters and, when read, its refs); else the follow's first snapshot fills the tabs, as before.
+    func earlyFill(_ p: XrayParsed) -> Bool {
+        follow?.state == nil && p.status == 0 && (p.kind == .refs ? p.refs != nil : p.chapters != nil && (!p.refsRead || p.refs != nil))
     }
 
     /// The open's answers as bytes, parsed here on main (rows and the perf harness); the reads parse off main (readBoth).

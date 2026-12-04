@@ -5,6 +5,10 @@ import Foundation
 // dch.1 :2567). A remote pane's --json, --ref, --chapter and --clear reads go to the host as NDJSON requests on one
 // child, one at a time, instead of one dch per read. --tasks, --memory and the follow stay cold spawns: dch takes
 // only the request forms there. #1611: --search (with --scope) is one since dch 1.110.0 (#501), sent warm from there on.
+// #2388 (dch #847, 1.274.0; README v1.277.0:1522-1565): a LOCAL target's read forms go to one resident
+// `dch --xray --requests --json` reader per window and socket dir (XrayLocalReader): no session in the dial, the session
+// is argv[0] of each ask, up to 8 asks at once, answers out of order (routed by req). Below 1.274.0, a failed dial, a
+// ready line that is not local:true, an ask refused or lost: the cold one-shot, as before.
 
 /// The `--requests` child: one NDJSON line out, one line in. The product's is XrayRequestProcess; rows put a fake.
 protocol XrayRequestChild: AnyObject, Sendable {
@@ -28,11 +32,33 @@ final class XrayRequests: NSObject {
     var spawn: Spawn? = NSClassFromString("XCTestCase") == nil ? XrayRequests.process : nil
     nonisolated static let process: Spawn = { path, args, env in XrayRequestProcess.start(path, args, env) }
     private(set) var lines: [String: XrayRequestLine] = [:]
+    /// #2388: the window's local readers, by socket dir (the dial's env names it; one dir in practice, so one reader).
+    private(set) var locals: [String: XrayLocalReader] = [:]
+    /// #2388: the local dch that takes `--xray --requests --json` with no session (dch #847).
+    nonisolated static let localDch = [1, 274, 0]
 
-    /// `cold` for a local target (dir set) or no spawn; else a Run that sends the request forms through the target's
-    /// connection, dialled on its first request. Any other form, bound stdin, a dial that failed or `busy`: `cold`.
+    /// #2388: a local target's reads may go to the local reader: a spawn (not XCTest with no fake) and the probed dch
+    /// at localDch or later.
+    func localOn(_ target: XrayTarget) -> Bool {
+        target.dir != nil && spawn != nil && XrayPanels.probed.map { DchCommand.isAtLeast($0.version, Self.localDch) } == true
+    }
+
+    /// No spawn: `cold`. A local target (dir set): its read forms through the window's local reader when localOn, else
+    /// `cold` (#2388). A remote one: a Run that sends the request forms through the target's connection, dialled on its
+    /// first request. Any other form, bound stdin (remote), a dial that failed or `busy`: `cold`.
     func run(for target: XrayTarget, cold: @escaping XrayPanels.Run) -> XrayPanels.Run {
-        guard target.dir == nil, let spawn else { return cold }
+        guard let spawn else { return cold }
+        if let dir = target.dir {
+            guard localOn(target) else { return cold }
+            let reader = locals[dir] ?? XrayLocalReader(spawn: spawn)
+            locals[dir] = reader
+            let name = target.name
+            return { path, args, env in
+                guard let argv = XrayRequests.localForm(args, name: name, stdin: XrayPanels.stdin.get()),
+                      let r = await reader.ask(path, argv, env) else { return await cold(path, args, env) }
+                return r
+            }
+        }
         let line = lines[target.name] ?? XrayRequestLine(name: target.name, spawn: spawn)
         lines[target.name] = line
         let name = target.name, search = XraySearch.scoped(XrayPanels.probed?.version)   // #1611: dch 1.110.0 takes --search
@@ -62,13 +88,47 @@ final class XrayRequests: NSObject {
         }
     }
 
+    /// #2388: a local target's reader run with no cold fallback (a cold answer reads -1), for the snapshot asked beside
+    /// a follow (XrayPanelModel.readBoth); nil when the local reader is off for it.
+    func warmOnly(for target: XrayTarget) -> XrayPanels.Run? {
+        localOn(target) ? run(for: target, cold: { _, _, _ in (-1, Data()) }) : nil
+    }
+
+    /// #2388: the local reader's ask forms (README v1.277.0:1527-1532): what follows `dch --xray`, the session first,
+    /// for the snapshot (`<n> --json` alone) and --tasks, --memory, --schedules, --questions, --ref, --search, --since,
+    /// --chapter, --prompts, --refs ending in --json; nil (cold) for anything else (--follow, --clear, --answer, ...).
+    /// `stdin` (XrayTarget.viaStdin's "-" form): the text goes in place of the "-" right after the flag (an ask is not in
+    /// ps), only as one line not starting with "-"; else nil (cold, with its stdin, as before).
+    nonisolated static let localForms: Set<String> = ["--tasks", "--memory", "--schedules", "--questions", "--ref", "--search",
+                                                      "--since", "--chapter", "--prompts", "--refs"]
+    nonisolated static func localForm(_ args: [String], name: String, stdin: Data? = nil) -> [String]? {
+        guard args.count >= 3, args.first == "--xray", args.dropFirst().first == name, args.last == "--json" else { return nil }
+        var rest = Array(args.dropFirst())   // the session, then the flags
+        guard let flag = rest.dropFirst().first else { return nil }
+        if flag == "--json" { return rest.count == 2 && stdin == nil ? rest : nil }
+        guard localForms.contains(flag),
+              !rest.dropFirst().contains(where: { ["--follow", "--clear", "--answer", "--requests"].contains($0) }) else { return nil }
+        guard let stdin else { return rest }
+        guard rest.count >= 4, rest[2] == "-", rest.filter({ $0 == "-" }).count == 1,
+              let s = String(data: stdin, encoding: .utf8), s.hasSuffix("\n") else { return nil }
+        let text = String(s.dropLast())
+        guard !text.isEmpty, !text.hasPrefix("-"), !text.contains(where: \.isNewline) else { return nil }
+        rest[2] = text
+        return rest
+    }
+
     /// Hide: every child gets stdin EOF (a running request ends cancelled); the next request dials again.
-    func closeAll() { for l in lines.values { Task { await l.close() } } }
+    /// #2388: the local readers too (their running asks answer, then dch exits).
+    func closeAll() {
+        for l in lines.values { Task { await l.close() } }
+        for r in locals.values { Task { await r.close() } }
+    }
 
     /// Close: as hide, and the connections go.
     func windowClosed() {
         closeAll()
         lines = [:]
+        locals = [:]
     }
 
     /// The Agents window's hide (not visible: miniaturized, covered, another Space, the app hidden) and close.
@@ -204,6 +264,156 @@ actor XrayRequestLine {
 
     private func release() {
         if waiting.isEmpty { busy = false } else { waiting.removeFirst().resume() }   // busy passes to the next
+    }
+}
+
+/// #2388: the window's local reader (`dch --xray --requests --json`, no session): asks at once, up to maxAsks, each
+/// with a fresh N; one pump reads stdout and hands each line to its ask by `req` (answers come out of ask order).
+actor XrayLocalReader {
+    /// dch runs 8 asks at once (past that its stdin waits): the 9th waits here instead.
+    static let maxAsks = 8
+    /// dch's ask line cap (README v1.277.0:1534): a longer one would be refused; it runs cold without the round trip.
+    static let maxAsk = 64 << 10
+    private let spawn: XrayRequests.Spawn
+    private var child: (any XrayRequestChild)?
+    private var dialing: Task<(any XrayRequestChild)?, Never>?
+    /// A dial that failed (no process, no ready line, not local:true): every ask runs cold until the next hide or close.
+    private(set) var failed = false
+    private(set) var dials = 0
+    private var n: Int32 = 0
+    private struct Ask {
+        let child: ObjectIdentifier
+        var out = Data(), over = false
+        let done: CheckedContinuation<(status: Int32, out: Data)?, Never>
+    }
+    private var asks: [Int32: Ask] = [:]
+    private var running = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// An ask with no end line by then reads as a cold read's timeout (-1); its late lines are dropped.
+    let timeout: TimeInterval
+
+    init(spawn: @escaping XrayRequests.Spawn, timeout: TimeInterval = DchCommand.remoteTimeout) {
+        (self.spawn, self.timeout) = (spawn, timeout)
+    }
+
+    /// One ask (`argv`: what follows `dch --xray`, the session first). nil: run it cold (no reader, refused, lost).
+    func ask(_ path: String, _ argv: [String], _ env: [String: String]) async -> (status: Int32, out: Data)? {
+        guard !failed else { return nil }
+        await acquire()
+        defer { release() }
+        guard !Task.isCancelled else { return (-1, Data()) }
+        guard let c = await dial(path, env) else { return Task.isCancelled ? (-1, Data()) : nil }
+        n = n == Int32.max ? 1 : n + 1   // dch takes 1...2147483647
+        let id = n
+        guard let line = XrayRequestLine.line(["req": Int(id), "argv": argv]), line.count <= Self.maxAsk else { return nil }
+        let ns = UInt64(max(0, timeout) * 1e9)
+        let watchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: ns)
+            if !Task.isCancelled { await self?.finish(id, (-1, Data())) }
+        }
+        defer { watchdog.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { k in
+                asks[id] = Ask(child: ObjectIdentifier(c), done: k)
+                c.write(line)
+            }
+        } onCancel: { Task { [weak self] in await self?.finish(id, (-1, Data())) } }
+    }
+
+    /// Stdin EOF: dch answers the asks running, then exits 0; the next ask dials again (a failed dial is forgotten).
+    func close() {
+        child?.closeInput()
+        child = nil
+        failed = false
+    }
+
+    private func dial(_ path: String, _ env: [String: String]) async -> (any XrayRequestChild)? {
+        if let child { return child }
+        if let dialing { return await dialing.value }
+        let spawn = spawn, timeout = timeout
+        let t = Task { await Self.open(spawn, path, env, timeout) }
+        dialing = t
+        let c = await t.value
+        dialing = nil
+        dials += 1
+        guard let c else { failed = true; return nil }
+        child = c
+        Task { [weak self] in
+            while let raw = await c.nextLine() { await self?.route(raw) }
+            await self?.lost(c)
+        }
+        return c
+    }
+
+    /// The dial: dch's ready line must be {"schema":1,"ready":{"local":true}} (an older dch's ready or exit line: nil).
+    nonisolated static func open(_ spawn: XrayRequests.Spawn, _ path: String, _ env: [String: String],
+                                 _ timeout: TimeInterval) async -> (any XrayRequestChild)? {
+        guard let c = spawn(path, ["--xray", "--requests", "--json"], env) else { return nil }
+        let ns = UInt64(max(0, timeout) * 1e9)   // a dial that hangs is ended, as a cold read's timeout
+        let watchdog = Task { try? await Task.sleep(nanoseconds: ns); if !Task.isCancelled { c.terminate() } }
+        let first = await c.nextLine()
+        watchdog.cancel()
+        let o = first.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        guard ((o?["ready"] as? [String: Any])?["local"] as? Bool) == true else {
+            c.closeInput()
+            c.terminate()
+            return nil
+        }
+        return c
+    }
+
+    /// One stdout line to its ask: `line` appended under the read's byte cap, `exit` ends it; stderr, other or unknown
+    /// N (a late answer, `"req":null`) and a line that is not one JSON object are dropped.
+    private func route(_ raw: Data) {
+        guard let o = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let r = o["req"] as? Int, r >= 1, r <= Int(Int32.max) else { return }   // checked before Int32()
+        let id = Int32(r)
+        guard var a = asks[id] else { return }
+        if let l = o["line"] {
+            guard !a.over else { return }
+            let bytes = (l as? String).map { Data($0.utf8) }
+                ?? (JSONSerialization.isValidJSONObject(l) ? try? JSONSerialization.data(withJSONObject: l) : nil) ?? Data()
+            // the read's byte cap, checked before the append (XrayPanels.maxReadBytes, as runBounded's outputLimit)
+            if bytes.count >= XrayPanels.maxReadBytes - a.out.count { a.over = true } else {
+                a.out.append(bytes)
+                a.out.append(0x0A)
+            }
+            asks[id] = a
+        } else if o.keys.contains("exit") {
+            finish(id, Self.status(exit: o["exit"] as? Int ?? -1, why: o["why"] as? String, over: a.over, out: a.out))
+        }
+    }
+
+    /// The end line to today's statuses: over the cap (Prosper's or dch's `cap`) -> overCap; `cancel` and `timeout` ->
+    /// -1; `refused` (dch's own refusal of the ask), `lost` and `busy` -> nil (cold, once); else the one-shot's exit.
+    static func status(exit e: Int, why: String?, over: Bool, out: Data) -> (status: Int32, out: Data)? {
+        if over || why == "cap" { return (XrayPanels.overCap, Data()) }
+        switch why {
+        case "refused", "lost", "busy": return nil
+        case "cancel", "timeout": return (-1, Data())
+        default: return (Int32(clamping: e), out)
+        }
+    }
+
+    private func finish(_ id: Int32, _ r: (status: Int32, out: Data)?) {
+        asks.removeValue(forKey: id)?.done.resume(returning: r)
+    }
+
+    /// The reader's stdout ended (dch went away, or a line past maxLine): its asks still out run cold; the next dials.
+    private func lost(_ c: any XrayRequestChild) {
+        if child === c { child = nil }
+        c.closeInput()
+        c.terminate()
+        let mine = ObjectIdentifier(c)
+        for (id, a) in asks where a.child == mine { finish(id, nil) }
+    }
+
+    private func acquire() async {
+        if running < Self.maxAsks { running += 1 } else { await withCheckedContinuation { waiting.append($0) } }
+    }
+
+    private func release() {
+        if waiting.isEmpty { running -= 1 } else { waiting.removeFirst().resume() }   // the slot passes to the next
     }
 }
 

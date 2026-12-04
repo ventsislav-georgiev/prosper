@@ -37,6 +37,9 @@ tag from the now-released section and put it on the new top draft.
 - Improved: when a click on a subagent in the X-ray Agents tab is refused and dch could not close
   the subagent task list, the line under the list now says the task list may still be open in the
   terminal instead of showing a raw "dialog_open" code. (#2387)
+- Improved: X-ray drawer tabs for sessions on this Mac fill from one warm dch reader per Agents
+  window instead of starting a dch process per tab (needs dch 1.274.0 or newer; older dch works as
+  before).
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now
