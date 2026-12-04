@@ -79,17 +79,118 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
                     let name = fitting(XrayTabStrip(items: [.init(tab: t, title: t.rawValue, spoken: "")], tab: .search, counts: false,
                                                     select: { _ in })).width
                     XCTAssertGreaterThan(blank, name + 10, "\(t): the slot is reserved")
+                    // "i do not want big gaps either": the slot is " 99+" (a space and three glyphs), not " ≥9999"
+                    let slot = fitting(Text(verbatim: " 99+").font(Neon.font(10.5, weight: .medium)).monospacedDigit()).width
+                    XCTAssertEqual(blank - name, slot, accuracy: 1.5, "\(t): the slot is as wide as \" 99+\" and no wider")
                 }
             }
             XCTAssertFalse(XrayPillText.slotted(.search))
             let search = fitting(XrayTabStrip(items: [.init(tab: .search, title: "Search", spoken: "")], tab: .tasks, counts: true, select: { _ in })).width
             let names = fitting(XrayTabStrip(items: [.init(tab: .search, title: "Search", spoken: "")], tab: .tasks, counts: false, select: { _ in })).width
             XCTAssertEqual(search, names, accuracy: 0.5, "Search: no slot")
+            // #2396 amend (operator 2026-12-04, "keep them over 99"): the slot is "99+"; three digits or more show as it
+            XCTAssertEqual(XrayPillText.template, "99+")
+            XCTAssertEqual(XrayPillText.count("Tasks 3", name: "Tasks"), "3")
             XCTAssertEqual(XrayPillText.count("Tasks 83", name: "Tasks"), "83")
-            XCTAssertEqual(XrayPillText.count("Refs \u{2265}12", name: "Refs"), "\u{2265}12")
-            XCTAssertEqual(XrayPillText.count("Memory 123456", name: "Memory"), XrayPillText.template, "never past the slot")
+            XCTAssertEqual(XrayPillText.count("Tasks 99", name: "Tasks"), "99")
+            XCTAssertEqual(XrayPillText.count("Tasks 100", name: "Tasks"), "99+")
+            XCTAssertEqual(XrayPillText.count("Tasks 1237", name: "Tasks"), "99+")
+            XCTAssertEqual(XrayPillText.count("Refs \u{2265}12", name: "Refs"), "\u{2265}12", "a short dch-capped count as is")
+            XCTAssertEqual(XrayPillText.count("Refs \u{2265}1999", name: "Refs"), "99+", "a long dch-capped count capped too")
+            XCTAssertEqual(XrayPillText.count("Memory 123456", name: "Memory"), "99+", "never past the slot")
+            XCTAssertEqual(XrayPillText.count("Schedules 2 \u{21BB}", name: "Schedules"), "2 \u{21BB}", "#2014: the /loop marker kept")
+            XCTAssertEqual(XrayPillText.count("Schedules 500 \u{21BB}", name: "Schedules"), "99+ \u{21BB}")
             XCTAssertTrue(XrayPillText.count("Tasks", name: "Tasks") == nil, "the name alone: blank")
             XCTAssertTrue(XrayPillText.count("Tasks ", name: "Tasks") == nil)
+        }
+    }
+
+    /// The count sits in the middle of its "99+" slot (operator: "i do not want big gaps either"): the ink of "3" is
+    /// centred where the ink of "99+" is, never at the slot's leading edge. Rendered offscreen (ImageRenderer), no name
+    /// so the count's ink is the only ink. Red with the count leading-aligned (mutant 2396b-count-leading).
+    func testTheCountIsCentredInItsSlot() {
+        func inkCentre(_ count: String) -> CGFloat? {
+            let r = ImageRenderer(content: XrayPillText(name: "", count: count, slot: true)
+                .font(.system(size: 24, weight: .medium)).foregroundStyle(Color.black))
+            r.scale = 1
+            guard let cg = r.cgImage else { return nil }
+            let w = cg.width, h = cg.height
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            let drawn: Bool = px.withUnsafeMutableBytes { buf in
+                guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return false }
+                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return true
+            }
+            guard drawn else { return nil }
+            let cols = (0..<w).filter { x in (0..<h).contains { y in px[(y * w + x) * 4 + 3] > 40 } }
+            guard let lo = cols.first, let hi = cols.last else { return nil }
+            return CGFloat(lo + hi) / 2
+        }
+        let one = inkCentre("3"), two = inkCentre("42"), full = inkCentre("99+")
+        XCTAssertTrue(one != nil && two != nil && full != nil, "rendered: \(String(describing: one)) \(String(describing: full))")
+        if let one, let two, let full {
+            XCTAssertEqual(one, full, accuracy: 2, "\"3\" centred in the slot")
+            XCTAssertEqual(two, full, accuracy: 2, "\"42\" centred in the slot")
+        }
+    }
+
+    /// #2397: each bottom pill (PRs, Questions, Schedules, Agents, Shells) is as wide with no count, 0, 7, 42, 99, 100 and
+    /// 5000, so the capsule's width and every pill's x stay as counts arrive; 100 and 5000 show "99+",
+    /// VoiceOver keeps the number (XrayBottomTitles.spoken). Red with a bottom pill drawn without its slot (mutant
+    /// 2396b-bottom-no-slot) and with the slot back to "≥9999" through the fit check below (2396b-template-wide).
+    func testEachBottomPillAndTheCapsuleKeepTheirWidth() {
+        let saved = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = saved }
+        ThemeRuntime.scale = 1.0
+        let v = XrayBottomView(panel: nil, total: 400)
+        let counts: [Int?] = [nil, 0, 7, 42, 99, 100, 5000]
+        func title(_ t: XrayBottomTab, _ n: Int?) -> String {
+            let base = XrayBottomTitles.title(t, count: n)
+            return t == .schedules && n != nil ? base + XrayPillText.loop : base
+        }
+        for t in XrayBottomTab.allCases {
+            let widths = counts.map { n in fitting(v.button(t, title: XrayBottomTitles.title(t, count: n), spoken: "")).width }
+            XCTAssertGreaterThan(widths.first ?? 0, 0, "\(t) measured")
+            let name = fitting(Text(verbatim: t.rawValue).font(Neon.font(10.5, weight: .medium)).padding(.horizontal, sz(8))).width
+            XCTAssertGreaterThan(widths.first ?? 0, name + 10, "\(t): the slot is reserved")
+            XCTAssertEqual(Set(widths.map { ($0 * 2).rounded() }).count, 1, "\(t): one width for every count: \(widths)")
+            if t == .schedules {   // #2014: the /loop marker coming or going moves nothing either
+                let looped = counts.map { n in fitting(v.button(t, title: title(t, n), spoken: "")).width }
+                XCTAssertEqual(Set((widths + looped).map { ($0 * 2).rounded() }).count, 1, "Schedules with the loop marker: \(looped)")
+            }
+        }
+        let capsules = counts.map { n in fitting(v.capsule { t in v.button(t, title: title(t, n), spoken: "") }).width }
+        let real = fitting(v.tabs).width   // the pane's own capsule (no panel, no store: names, blank slots)
+        XCTAssertGreaterThan(real, 0)
+        XCTAssertEqual(Set((capsules + [real]).map { ($0 * 2).rounded() }).count, 1, "the capsule keeps its width: \(capsules) \(real)")
+        for t in [XrayBottomTab.prs, .agents, .shells] {
+            XCTAssertEqual(XrayPillText.count(XrayBottomTitles.title(t, count: 100), name: t.rawValue), "99+")
+            XCTAssertEqual(XrayPillText.count(XrayBottomTitles.title(t, count: 5000), name: t.rawValue), "99+")
+            XCTAssertEqual(XrayPillText.count(XrayBottomTitles.title(t, count: 42), name: t.rawValue), "42")
+        }
+        XCTAssertEqual(XrayBottomTitles.spoken(.prs, count: 100), "Pull requests, 100 open", "VoiceOver keeps the number")
+        XCTAssertEqual(XrayBottomTitles.spoken(.agents, count: 5000), "Agents, 5000 running")
+        XCTAssertEqual(XrayPillText.count("Questions 5000", name: "Questions"), "99+")
+    }
+
+    /// #2397: the bottom strip (the capsule with every slot, the gaps either side of the Spacer, the fold chevron and the
+    /// 10 pt padding each side) fits the default drawer width at 0.7, 0.85 and 1.0 (XrayDrawerWidthTests' measure for the
+    /// top's header). Red with the slot back to "≥9999" (mutant 2396b-template-wide).
+    func testTheBottomCapsuleFitsTheDefaultWidth() {
+        let saved = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = saved }
+        for scale: CGFloat in [0.7, 0.85, 1.0] {
+            ThemeRuntime.scale = scale
+            let v = XrayBottomView(panel: nil, total: 400)
+            let capsule = fitting(v.tabs).width
+            let fold = fitting(XrayFoldButton(top: false)).width
+            let strip = capsule + 2 * sz(6) + fold + 2 * sz(10)
+            let drawn = XrayDrawerWidth.width(stored: XrayDrawerWidth.standard, offered: 10_000)
+            print("XRAYBOTTOMWIDTH scale \(scale) capsule \(capsule) fold \(fold) strip \(strip) drawn \(drawn)")
+            XCTAssertGreaterThan(capsule, 0, "measured at \(scale)")
+            XCTAssertLessThanOrEqual(strip, drawn, "the bottom strip fits at \(scale)")
         }
     }
 
@@ -173,5 +274,68 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
             XCTAssertEqual(s.2, a.2, accuracy: 0.5)
         }
         XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    // MARK: #2396 amend: the audit's changed lines (the first row's y equal across the states)
+
+    /// The topmost node (AX frames: y up) whose names hold `text`, polled until `done` holds on the tree.
+    func top(_ host: NSView, _ text: String, until done: @escaping ([AXTreeNode]) -> Bool = { _ in true }) -> CGFloat? {
+        let tree = AXTreeSupport.poll(host) { nodes in nodes.contains { $0.names.contains { $0.contains(text) } && $0.frame.height > 0 } && done(nodes) }
+        return tree.filter { $0.names.contains { $0.contains(text) } && $0.frame.height > 0 }.map(\.frame.maxY).max()
+    }
+
+    /// Search: a note that comes over the shown hits (a failed or too large answer keeps them, a bad query leaves them:
+    /// takeSearch, runSearch) sits in the fixed footer, so the first hit stays; the footer says it. Red with the note
+    /// back above the hits (mutant 2396b-search-note-above).
+    func testASearchNoteMovesNoHit() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let p = XrayPanelModel(target: XrayTarget(name: "api", dir: "/tmp/dch-test"), tab: .search)
+        p.now = { XrayPanelTasksTests.now }
+        p.fromDch = { true }
+        p.searchable = true
+        p.apply(tasks: (0, XrayPanelTasksTests.tasksOut), memory: (0, XrayPanelTasksTests.ndjson(XrayPanelTasksTests.memory)),
+                chapters: (0, XrayRefsParseTests.object(refs: XrayRefsTabTests.three)))
+        defer { p.stop() }
+        p.search = XraySearch.parse(XraySearchTabTests.hits(3).out)
+        XCTAssertTrue(p.loaded && p.tab == .search && p.search != nil, "control: hits shown")
+        let (win, host) = AXTreeSupport.hosted(XrayPanelView(panel: p), CGSize(width: 480, height: 600))
+        defer { win.contentView = nil; win.close() }
+        let hit = "fix the login test 0", note = "The search failed"
+        let before = top(host, hit)
+        p.searchNote = note
+        let with = top(host, hit) { nodes in nodes.contains { $0.names.contains(note) } }
+        p.searchNote = nil
+        let after = top(host, hit) { nodes in !nodes.contains { $0.names.contains(note) } }
+        XCTAssertTrue(before != nil && with != nil && after != nil, "measured: \(String(describing: before)) \(String(describing: with))")
+        if let b = before, let w = with, let a = after {
+            XCTAssertEqual(b, w, accuracy: 0.5, "the first hit stays while the note shows")
+            XCTAssertEqual(b, a, accuracy: 0.5)
+        }
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    /// Agents: Main (#2053/#2222) comes and goes with dch's `viewing`; on a Claude session its row is kept blank while it
+    /// is not offered, so the first subagent row stays. Red with no kept row (mutant 2396b-main-no-slot).
+    func testMainComingMovesNoAgentRow() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let rows = [XrayBottomLine(id: "1", title: "worker-one", detail: "Fix the parser"), XrayBottomLine(id: "2", title: "worker-two")]
+        let main = XrayBottomLine(id: "main", title: "Main", detail: "the session's own view")
+        func firstRow(lead: XrayBottomLine?) -> CGFloat? {
+            let (win, host) = AXTreeSupport.hosted(XrayBottomList(symbol: "cpu", lines: rows, empty: "", unknown: "", lead: lead, leadSlot: true),
+                                                   CGSize(width: 480, height: 300))
+            defer { win.contentView = nil; win.close() }
+            XCTAssertFalse(win.isVisible, "never shown")
+            return top(host, "worker-one")
+        }
+        let without = firstRow(lead: nil), with = firstRow(lead: main)
+        XCTAssertTrue(without != nil && with != nil, "measured: \(String(describing: without)) \(String(describing: with))")
+        if let a = without, let b = with { XCTAssertEqual(a, b, accuracy: 0.5, "the first subagent row stays as Main comes") }
+        XCTAssertTrue(XrayBottomAgents(XrayAgentSwitchTests.session(), now: 10_000).mainSlot, "a Claude session keeps Main's row")
+        XCTAssertFalse(XrayBottomAgents(XrayAgentSwitchTests.session(agent: "codex"), now: 10_000).mainSlot, "no switching: no row kept")
+        XCTAssertFalse(XrayBottomAgents(nil, now: 10_000).mainSlot)
     }
 }

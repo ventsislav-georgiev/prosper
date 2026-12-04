@@ -2134,19 +2134,24 @@ struct XrayBottomView: View {
 
     /// The bottom tabs' capsule.
     var tabs: some View {
-        HStack(spacing: 0) {
-            ForEach(XrayBottomTab.allCases, id: \.self) { t in
-                // #2145: Questions and Schedules carry the panel's count, redrawn by its own observer
-                if let panel, t.xray != nil {
-                    XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1) }
-                } else if let store, t.xray == nil {
-                    // #2241: PRs, Agents and Shells carry the count of the rows they list, redrawn by the island store's own
-                    // observer (the one their lists use), not the strip's owner
-                    XrayBottomSessionTitle(store: store, target: target, tab: t) { button(t, title: $0, spoken: $1) }
-                } else {
-                    button(t, title: t.rawValue, spoken: t.spoken)
-                }
+        capsule { t in
+            // #2145: Questions and Schedules carry the panel's count, redrawn by its own observer
+            if let panel, t.xray != nil {
+                XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1) }
+            } else if let store, t.xray == nil {
+                // #2241: PRs, Agents and Shells carry the count of the rows they list, redrawn by the island store's own
+                // observer (the one their lists use), not the strip's owner
+                XrayBottomSessionTitle(store: store, target: target, tab: t) { button(t, title: $0, spoken: $1) }
+            } else {
+                button(t, title: t.rawValue, spoken: t.spoken)
             }
+        }
+    }
+
+    /// #2397: the capsule around one pill per bottom tab (XrayDrawerFixedLayoutTests measures it with set titles).
+    func capsule<P: View>(@ViewBuilder _ pill: @escaping (XrayBottomTab) -> P) -> some View {
+        HStack(spacing: 0) {
+            ForEach(XrayBottomTab.allCases, id: \.self) { t in pill(t) }
         }
         .padding(sz(2))
         .overlay(Capsule().stroke(XrayInk.stroke, lineWidth: 1))
@@ -2157,7 +2162,8 @@ struct XrayBottomView: View {
 
     func button(_ t: XrayBottomTab, title: String, spoken: String) -> some View {
         Button { bottom.show(t) } label: {
-            Text(verbatim: title)
+            // #2397: the count in a fixed "99+" slot (XrayPillText), so the capsule never moves as counts arrive
+            XrayPillText(name: t.rawValue, count: XrayPillText.count(title, name: t.rawValue), slot: true)
                 .font(Neon.font(10.5, weight: .medium))
                 .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
                 .xrayTabLabel(selected: t == bottom.tab)
@@ -3254,6 +3260,9 @@ struct XrayBottomList: View {
     var footer: String? = nil
     /// #2053: a row above the others while there are any (the Agents tab's Main).
     var lead: XrayBottomLine? = nil
+    /// #2396 amend (audit): the lead's row is kept, blank, while there is none, so Main coming or going (dch's `viewing`
+    /// moving) moves no row under it.
+    var leadSlot = false
     @Environment(\.xrayBottomOpen) var open
 
     var body: some View {
@@ -3267,7 +3276,7 @@ struct XrayBottomList: View {
             if let lines, !lines.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        if let lead { item(lead) }
+                        if let lead { item(lead) } else if leadSlot { Color.clear.frame(height: sz(XrayText.rowHeight)).accessibilityHidden(true) }
                         ForEach(lines) { l in item(l) }
                     }
                         .font(Neon.font(XrayText.row))
@@ -3345,6 +3354,8 @@ struct XrayBottomAgents: View, Equatable {
     /// row is clickable, or dch's `viewing` names a subagent; with no `viewing` from dch, a whenAway row that shows only
     /// while Prosper's own last switch left a subagent shown (XrayAgentSwitch.shows). `viewing` "main": none.
     let main: XrayBottomLine?
+    /// #2396 amend (audit): Main can come here (a Claude session): its row is kept while it is not offered.
+    let mainSlot: Bool
 
     /// #2053: a click switches Claude Code's view only for a Claude session (dch gives `subagents` on Claude rows only;
     /// Codex excluded by name too). The session here is always live and local (XrayBottomLists.session).
@@ -3355,8 +3366,9 @@ struct XrayBottomAgents: View, Equatable {
     static func viewable(_ a: DchSubagent) -> Bool { a.state == "running" && !a.id.isEmpty && a.runInBackground != false }
 
     init(_ s: AgentSession?, now: TimeInterval) {
-        guard let s, let all = s.subagents else { (lines, finished, main) = (nil, 0, nil); return }
+        guard let s, let all = s.subagents else { (lines, finished, main, mainSlot) = (nil, 0, nil, false); return }
         let switching = Self.switchable(s)
+        mainSlot = switching
         let busy = s.state == .working, midTurn = DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.busySwitchDch)
         let live = all.filter(\.live)
         finished = all.count - live.count
@@ -3383,12 +3395,12 @@ struct XrayBottomAgents: View, Equatable {
                                                  busy: busy, switchesBusy: midTurn)) : nil
     }
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main && a.mainSlot == b.mainSlot }
 
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("agents")
         XrayBottomList(symbol: AgentSidebar.Count.agents.symbol, lines: lines, empty: Self.empty, unknown: Self.unknown,
-                       footer: finished > 0 ? "\(finished) finished" : nil, lead: main)
+                       footer: finished > 0 ? "\(finished) finished" : nil, lead: main, leadSlot: mainSlot)
     }
 }
 
@@ -4238,7 +4250,6 @@ struct XrayPanelView: View {
                 .focused($filterFocus, equals: .search)
                 .onSubmit { panel.runSearch() }
                 .accessibilityLabel(panel.searchFieldLabel)
-            if let n = panel.searchNote { faint(n) }
             if panel.searchReading { XrayLoadingLine(text: XrayPanelModel.reading) }   // #2259: a new query, no hits yet
             if let s = panel.search {
                 if s.hits.isEmpty && s.others.isEmpty { faint("No hits") }
@@ -4269,7 +4280,9 @@ struct XrayPanelView: View {
                     }
                 }
             }
-            footerBar(.search, panel.searchFooter)   // #2396
+            // #2396 amend (audit): searchNote ("The search failed", too large, a bad query) comes with the shown hits kept
+            // (takeSearch, runSearch): in the fixed footer, never above them
+            footerBar(.search, (panel.searchNote.map { [$0] } ?? []) + panel.searchFooter)   // #2396
         }
         .padding(sz(10))
     }
@@ -4582,22 +4595,29 @@ struct XrayTabStrip: View, Equatable {
     }
 }
 
-/// #2396 (operator 2026-12-04, "Fixed count slot"): a top tab pill's text: the name, then a slot as wide as the widest
-/// count it can show ("≥9999", drawn hidden, monospaced digits: the #2336 template), the count filling it in place and
-/// blank until known. The pill's width is the name's and the slot's alone, so no count that comes or changes moves it.
+/// #2396 (operator 2026-12-04, "Fixed count slot"): a tab pill's text: the name, then a slot as wide as the widest
+/// count it can show ("99+", drawn hidden, monospaced digits: the #2336 template), the count centred in it and blank
+/// until known. The pill's width is the name's and the slot's alone, so no count that comes or changes moves it.
+/// #2396 amend (operator 2026-12-04, "keep them over 99 or something" and "i do not want big gaps either"): the slot is
+/// "99+", not "≥9999", and the count is centred in it, so a short count leaves about a digit's slack each side.
+/// #2397: the bottom capsule's pills use it too. Schedules' /loop marker (#2014) is drawn with its count in the slot,
+/// with no room of its own (the capsule must fit the default drawer at 0.7): it moves nothing, and a two-digit count
+/// with the marker reaches a little past the slot into the pill's padding.
 struct XrayPillText: View {
     let name: String
     let count: String?
     let slot: Bool
-    static let template = "\u{2265}9999"
+    static let template = "99+"
+    static let loop = " \u{21BB}"
 
     var body: some View {
         HStack(spacing: 0) {
             Text(verbatim: name)
             if slot {
-                Text(verbatim: " " + Self.template).monospacedDigit().lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
-                    .overlay(alignment: .leading) {
-                        if let count { Text(verbatim: " " + count).monospacedDigit().lineLimit(1).fixedSize() }
+                Text(verbatim: " ")
+                Text(verbatim: Self.template).monospacedDigit().lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
+                    .overlay(alignment: .center) {
+                        if let count { Text(verbatim: count).monospacedDigit().lineLimit(1).fixedSize() }
                     }
             }
         }
@@ -4606,13 +4626,16 @@ struct XrayPillText: View {
     /// Search's pill has no count to show (its hits are the person's query, read on Return): no slot.
     static func slotted(_ t: XrayTab) -> Bool { t != .search }
 
-    /// The count part of a tab `title` ("Tasks 83" → "83", "Refs ≥12" → "≥12"); nil for the name alone. Past four digits
-    /// it is "≥9999", so it never outgrows the slot (no Int conversion: the digits are counted).
+    /// The count part of a tab `title` ("Tasks 83" → "83", "Refs ≥12" → "≥12", "Schedules 2 ↻" → "2 ↻"); nil for the name
+    /// alone. Three digits or more (a dch-capped "≥1999" too) it is "99+", so it never outgrows the slot (no Int
+    /// conversion: the digits are counted); the /loop marker is kept after it.
     static func count(_ title: String, name: String) -> String? {
         guard title.hasPrefix(name + " ") else { return nil }
-        let c = String(title.dropFirst(name.count + 1))
+        var c = String(title.dropFirst(name.count + 1))
+        let mark = c.hasSuffix(loop) ? loop : ""
+        c = String(c.dropLast(mark.count))
         guard !c.isEmpty else { return nil }
-        return c.filter(\.isNumber).count > 4 ? template : c
+        return c.filter(\.isNumber).count > 2 ? template + mark : c + mark
     }
 }
 

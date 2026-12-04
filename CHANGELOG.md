@@ -54,6 +54,8 @@ tag from the now-released section and put it on the new top draft.
   (#2393)
 - Fixed: the X-ray drawer no longer floods the system log with CoreGraphics "invalid numeric value"
   errors when its loading mark first appears. (#2394)
+- Improved: the X-ray drawer no longer shifts while it loads: the tabs show at once, counts fill
+  fixed slots (over 99 shows as 99+), and "Updating…" sits in the footer. (#2396)
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now
