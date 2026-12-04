@@ -3280,12 +3280,13 @@ struct XrayBottomList: View {
                 }
                 XrayBottomEmpty(text: lines == nil ? unknown : empty)
             }
-            if let footer, lines != nil {
-                Rectangle().fill(XrayInk.stroke).frame(height: 1)
-                Text(verbatim: footer).font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: sz(XrayText.rowHeight), alignment: .leading)
-                    .padding(.horizontal, sz(10))
-            }
+            // #2396: the footer is always there at its height (blank while there is none, or under `unknown`), so the
+            // PRs merged line coming moves nothing
+            Rectangle().fill(XrayInk.stroke).frame(height: 1)
+            Text(verbatim: lines == nil ? " " : footer ?? " ").font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: sz(XrayText.rowHeight), maxHeight: sz(XrayText.rowHeight), alignment: .leading)
+                .padding(.horizontal, sz(10))
+                .accessibilityHidden(lines == nil || footer == nil)
         }
     }
 
@@ -4006,15 +4007,37 @@ struct XrayPanelView: View {
     }
 
     @ViewBuilder var drawer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if !folded {
+                Rectangle().fill(XrayInk.stroke).frame(height: 1)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .focusable()
+        .focused($drawerFocus)
+        .focusEffectDisabled()
+        .onExitCommand { panel.escape(.top) }
+        .onKeyPress { k in panel.key(k.characters, command: k.modifiers.contains(.command)) ? .handled : .ignored }
+        .onChange(of: panel.filterFocused) { _, v in filterFocus = v ? panel.tab : nil }
+        .onChange(of: filterFocus) { _, v in panel.filterFocused = v != nil }
+        .onChange(of: drawerFocus) { _, v in if v { panel.noteFocus(.top) } }
+    }
+
+    /// The drawer's head: the strip row and (unfolded) the corpus line. #2396: the same height loaded or not, whatever
+    /// the counts (XrayDrawerFixedLayoutTests measures it).
+    @ViewBuilder var header: some View {
         // #2090: the titles once per body (they were counted in each strip copy); a copy redraws only when they change
-        let strip = panel.loaded && !folded ? XrayTabStrip.items(panel) : []   // #2182: tabs are always there; #2124: none built while Reading…; #2392: none folded
+        // #2182: tabs are always there; #2396: from the first frame (#2124: no count worked out while Reading…); #2392: none folded
+        let strip = folded ? [] : XrayTabStrip.items(panel)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: sz(6)) {
                 if folded {
                     XrayFoldedRow(top: panel)   // #2392: the names alone, dimmed (no strip, no count built)
                 } else {
                     // Narrow: the counts go first, then the names scroll (design 3.1); capsule buttons ignore no UI scale.
-                    // #2124: no tabs yet (Reading..., or none): no strip, so an open builds none of its three copies or the scroll view
+                    // #2396: each count sits in a fixed slot (XrayPillText), so a variant's width is the drawer's alone:
+                    // a count that comes or changes never flips the choice
                     if !strip.isEmpty {
                         ViewThatFits(in: .horizontal) {
                             XrayTabStrip(items: strip, tab: panel.tab, counts: true, select: panel.select).equatable()
@@ -4036,24 +4059,16 @@ struct XrayPanelView: View {
             }
             .padding(.horizontal, sz(10)).padding(.vertical, folded ? 0 : sz(6))
             .frame(height: folded ? XrayBottomPane.topStrip : nil)
-            if !folded, let l = panel.corpusLine {   // #1566: the corpus label, wrapped (a shell's carries the clear note)
-                Text(verbatim: l).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if !folded {   // #1566: the corpus label (a shell's carries the clear note)
+                // #2396: one line from the first frame, blank until dch's label comes (it never pushes the list down);
+                // a longer label is cut, the whole of it the help
+                let l = panel.corpusLine
+                Text(verbatim: l ?? " ").font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                    .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                    .help(l ?? "").accessibilityHidden(l == nil)
                     .padding(.horizontal, sz(10)).padding(.bottom, sz(6))
             }
-            if !folded {
-                Rectangle().fill(XrayInk.stroke).frame(height: 1)
-                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
         }
-        .focusable()
-        .focused($drawerFocus)
-        .focusEffectDisabled()
-        .onExitCommand { panel.escape(.top) }
-        .onKeyPress { k in panel.key(k.characters, command: k.modifiers.contains(.command)) ? .handled : .ignored }
-        .onChange(of: panel.filterFocused) { _, v in filterFocus = v ? panel.tab : nil }
-        .onChange(of: filterFocus) { _, v in panel.filterFocused = v != nil }
-        .onChange(of: drawerFocus) { _, v in if v { panel.noteFocus(.top) } }
     }
 
     @ViewBuilder var content: some View {
@@ -4089,16 +4104,14 @@ struct XrayPanelView: View {
         }
     }
 
-    /// #2183: a tab's rows, under "Updating…" while they are not the whole list (XrayPanelModel.updating): one check per
-    /// body, nothing per row. list(t) keeps one slot in both states, so its identity (and #1972 scroll anchor) survives
-    /// the line going away.
-    func rows(_ t: XrayTab) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if panel.updating(t) {
-                XrayLoadingLine(text: XrayPanelModel.updatingText).padding(.horizontal, sz(10)).padding(.top, sz(6))
-            }
-            list(t)
-        }
+    /// #2183: a tab's rows. #2396 (operator 2026-12-04): "Updating…" is drawn in the tab's fixed footer (footerBar), never
+    /// above the list, so it coming or going moves no row.
+    func rows(_ t: XrayTab) -> some View { list(t) }
+
+    /// #2396: every tab's one footer line at one fixed height (XrayFooterLine): the spinner and "Updating…" while `t`
+    /// is updating (XrayPanelModel.updating, #2183/#2259 unchanged), else the tab's footer `lines`, else blank.
+    func footerBar(_ t: XrayTab, _ lines: [String]) -> some View {
+        XrayFooterLine(updating: panel.updating(t), lines: lines)
     }
 
     @ViewBuilder func list(_ t: XrayTab) -> some View {
@@ -4172,7 +4185,7 @@ struct XrayPanelView: View {
             // #2024: an inset, so opening the editor or a new status line moves no row (the list's bottom edge only)
             .safeAreaInset(edge: .bottom, spacing: 0) { if questions { XrayAnswerEditor(panel: panel) } }
             .modifier(XrayAnchoredScroll(panel: panel, tab: tab, shown: .init(gen: panel.paneGen(tab), ids: lines.map(\.id))))   // #1972, #1979; #2231
-            ForEach(footer, id: \.self) { faint($0) }
+            footerBar(tab, footer)   // #2396
         }
         .padding(sz(10))
     }
@@ -4198,7 +4211,7 @@ struct XrayPanelView: View {
             }
             .modifier(XrayAnchoredScroll(panel: panel, tab: .prompts, shown: .init(gen: panel.listGen, ids: m.ids)))   // #1972, #1979
             filterBar(panel.promptFooter(.prompts))
-            ForEach(panel.staleLine(.prompts) + panel.goneFooter, id: \.self) { faint($0) }   // #1389: "host unreachable"; #2259
+            footerBar(.prompts, panel.staleLine(.prompts) + panel.goneFooter)   // #1389: "host unreachable"; #2259; #2396
         }
         .padding(sz(10))
     }
@@ -4256,7 +4269,7 @@ struct XrayPanelView: View {
                     }
                 }
             }
-            ForEach(panel.searchFooter, id: \.self) { faint($0) }
+            footerBar(.search, panel.searchFooter)   // #2396
         }
         .padding(sz(10))
     }
@@ -4284,7 +4297,7 @@ struct XrayPanelView: View {
             .modifier(XrayAnchoredScroll(panel: panel, tab: .refs, shown: .init(gen: panel.listGen, ids: lines.map(\.id))))   // #1972, #1979
             if let n = panel.refsEmpty { faint(n) }
             filterBar(panel.refsChips)
-            ForEach(panel.refsFooter, id: \.self) { faint($0) }
+            footerBar(.refs, panel.refsFooter)   // #2396
         }
         .padding(sz(10))
     }
@@ -4318,7 +4331,7 @@ struct XrayPanelView: View {
             }
             .modifier(XrayAnchoredScroll(panel: panel, tab: .memory, shown: .init(gen: panel.listGen, ids: lines.map(\.id))))   // #1972, #1979
             // #2227: "<shown> of <total>" while a filter is typed (the tab and a lone group say no count)
-            ForEach(panel.memoryFilterNote(lines) + panel.staleLine(.memory) + panel.goneFooter, id: \.self) { faint($0) }
+            footerBar(.memory, panel.memoryFilterNote(lines) + panel.staleLine(.memory) + panel.goneFooter)   // #2396
         }
         .padding(sz(10))
     }
@@ -4515,7 +4528,11 @@ struct XrayFilterChipView: View {
 /// those change (Equatable; `select` is the same panel's).
 struct XrayTabStrip: View, Equatable {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
-    struct Item: Equatable { let tab: XrayTab, title: String, spoken: String }
+    struct Item: Equatable {
+        let tab: XrayTab, title: String, spoken: String
+        /// #2396: the count drawn in the pill's slot (nil: blank); Search keeps no slot (XrayPillText.slotted).
+        var count: String? { XrayPillText.count(title, name: tab.rawValue) }
+    }
     let items: [Item]
     let tab: XrayTab
     let counts: Bool
@@ -4523,8 +4540,11 @@ struct XrayTabStrip: View, Equatable {
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.items == b.items && a.tab == b.tab && a.counts == b.counts }
 
+    /// #2396: the names before the open's reads answered (not loaded), no count worked out (#2124's intent: nothing heavy
+    /// while Reading…), so the strip is there at its final size from the first frame; then the titles and counts.
     static func items(_ panel: XrayPanelModel) -> [Item] {
-        panel.tabs.map { Item(tab: $0, title: panel.title($0), spoken: panel.spoken($0)) }
+        guard panel.loaded else { return panel.tabs.map { Item(tab: $0, title: $0.rawValue, spoken: "\($0.rawValue), loading") } }
+        return panel.tabs.map { Item(tab: $0, title: panel.title($0), spoken: panel.spoken($0)) }
     }
 
     /// The strip as XrayPanelView draws it for `panel` (XrayDrawerWidthTests measures it).
@@ -4542,7 +4562,7 @@ struct XrayTabStrip: View, Equatable {
             ForEach(items, id: \.tab) { item in
                 let t = item.tab
                 Button { select(t) } label: {
-                    Text(verbatim: counts ? item.title : t.rawValue)
+                    XrayPillText(name: t.rawValue, count: item.count, slot: counts && XrayPillText.slotted(t))   // #2396
                         .font(Neon.font(10.5, weight: .medium))
                         .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
                         .xrayTabLabel(selected: t == tab)
@@ -4559,6 +4579,62 @@ struct XrayTabStrip: View, Equatable {
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("X-Ray tabs")
+    }
+}
+
+/// #2396 (operator 2026-12-04, "Fixed count slot"): a top tab pill's text: the name, then a slot as wide as the widest
+/// count it can show ("≥9999", drawn hidden, monospaced digits: the #2336 template), the count filling it in place and
+/// blank until known. The pill's width is the name's and the slot's alone, so no count that comes or changes moves it.
+struct XrayPillText: View {
+    let name: String
+    let count: String?
+    let slot: Bool
+    static let template = "\u{2265}9999"
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Text(verbatim: name)
+            if slot {
+                Text(verbatim: " " + Self.template).monospacedDigit().lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
+                    .overlay(alignment: .leading) {
+                        if let count { Text(verbatim: " " + count).monospacedDigit().lineLimit(1).fixedSize() }
+                    }
+            }
+        }
+    }
+
+    /// Search's pill has no count to show (its hits are the person's query, read on Return): no slot.
+    static func slotted(_ t: XrayTab) -> Bool { t != .search }
+
+    /// The count part of a tab `title` ("Tasks 83" → "83", "Refs ≥12" → "≥12"); nil for the name alone. Past four digits
+    /// it is "≥9999", so it never outgrows the slot (no Int conversion: the digits are counted).
+    static func count(_ title: String, name: String) -> String? {
+        guard title.hasPrefix(name + " ") else { return nil }
+        let c = String(title.dropFirst(name.count + 1))
+        guard !c.isEmpty else { return nil }
+        return c.filter(\.isNumber).count > 4 ? template : c
+    }
+}
+
+/// #2396 (operator 2026-12-04, "the updating can be in the footer, instead of pushing the list down"): a tab's footer,
+/// one line at one height in every state (a hidden XrayLoadingLine holds it): the spinner and "Updating…" while
+/// `updating`, else `lines` joined by " · " (cut to one line, the whole as help), else blank.
+struct XrayFooterLine: View {
+    let updating: Bool
+    let lines: [String]
+    var text: String { lines.joined(separator: " \u{00B7} ") }
+
+    var body: some View {
+        XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                if updating {
+                    XrayLoadingLine(text: XrayPanelModel.updatingText)
+                } else if !lines.isEmpty {
+                    Text(verbatim: text).font(Neon.font(XrayText.small, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                        .lineLimit(1).truncationMode(.tail).help(text)
+                }
+            }
     }
 }
 

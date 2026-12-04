@@ -108,9 +108,9 @@ final class XrayPanelPromptMemoTests: XCTestCase {
         XCTAssertEqual(p.keptTabs, [.tasks, .prompts], "#2182: Memory, which went empty, is built again only when shown (not all at once on its return)")
     }
 
-    /// #2124: an open draws "Reading..." with no tab strip: none of its three ViewThatFits copies (nor the scroll view) is
-    /// built until the tabs come. Red with the parent's unguarded ViewThatFits (mutant strip-always: the empty strip built).
-    func testOpenBeforeTheReadBuildsNoTabStrip() {
+    /// #2124, changed on purpose by #2396 (operator 2026-12-04: the drawer never grows when the tabs come): an open
+    /// draws the strip from the first frame, names only (no title or count worked out while Reading…), then the counts.
+    func testOpenBeforeTheReadBuildsTheNamesStrip() {
         let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
         p.now = { XrayPanelTasksTests.now }
         XrayPaneProbe.bodies = [:]
@@ -120,11 +120,13 @@ final class XrayPanelPromptMemoTests: XCTestCase {
         func settle() { for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() } }
         settle()
         XCTAssertFalse(p.loaded)
-        XCTAssertEqual(XrayPaneProbe.bodies?["strip"] ?? 0, 0, "Reading...: no strip copy built")
+        XCTAssertGreaterThan(XrayPaneProbe.bodies?["strip"] ?? 0, 0, "#2396: Reading...: the strip is there")
+        XCTAssertEqual(XrayTabStrip.items(p).map(\.title), p.tabs.map(\.rawValue), "#2124: the names alone, no count worked out")
+        XCTAssertTrue(XrayTabStrip.items(p).allSatisfy { $0.count == nil }, "blank slots")
         p.apply(tasks: AgentPanePerfTests.tasks, memory: AgentPanePerfTests.memory)
         settle()
         XCTAssertTrue(p.loaded && !p.tabs.isEmpty)
-        XCTAssertGreaterThan(XrayPaneProbe.bodies?["strip"] ?? 0, 0, "the tabs came: the strip is built")
+        XCTAssertEqual(XrayTabStrip.items(p).map(\.title), p.tabs.map(p.title), "the tabs came: their titles")
         XCTAssertFalse(win.isVisible)
     }
 
