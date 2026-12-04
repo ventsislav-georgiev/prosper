@@ -27,7 +27,7 @@ tag from the now-released section and put it on the new top draft.
   screen is reset.
 - Improved: the X-ray Questions tab shows the answer dch keeps at once and swaps in the fresh one
   when dch finishes refreshing it.
-- Ships dch 1.279.0: the X-ray drawer's first snapshot arrives in about 35 ms with its Tasks, Memory
+- Ships dch 1.281.0: the X-ray drawer's first snapshot arrives in about 35 ms with its Tasks, Memory
   and Schedules tabs already complete, open questions answer at once and refresh in the background,
   clicking a subagent row works on Claude Code 2.1.332, and restarting a session never moves it to
   an older dch. (#2384, #2377)
