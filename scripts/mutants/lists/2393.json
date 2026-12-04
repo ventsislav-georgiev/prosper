@@ -5,7 +5,7 @@
   {
    "name": "resolver_ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
-   "old": "let cmd = CommandSources.resolve(screen, lines, sources: commandSources.commands)\n        guard c.row <= cmd.last else { return }",
+   "old": "let cmd = CommandSources.resolve(screen, lines, cols: Int(g.columns), sources: commandSources.commands)\n        guard c.row <= cmd.last else { return }",
    "new": "let cmd = screen\n        guard c.row <= cmd.last else { return }",
    "expect": "killed"
   },

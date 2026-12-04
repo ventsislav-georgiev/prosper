@@ -1,0 +1,34 @@
+{
+ "entry": "2401",
+ "filter": "CommandSourceTests|XrayCommandPillTests",
+ "mutants": [
+  {
+   "name": "2401-glue-guard-off",
+   "file": "app/Sources/ProsperApp/AgentWindow/CommandSource.swift",
+   "old": "            if m.last < cmd.last, glued(cmd, lines, cols: cols, at: m.last) { continue }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2401-glued-never",
+   "file": "app/Sources/ProsperApp/AgentWindow/CommandSource.swift",
+   "old": "        return after.count > before.count && after.dropFirst(before.count).first?.isWhitespace == false\n",
+   "new": "        return false\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2401-glued-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/CommandSource.swift",
+   "old": "        guard cmd.row <= row, row < cmd.last, cmd.last < lines.count else { return false }\n",
+   "new": "        guard cmd.row <= row, row < cmd.last, cmd.last < lines.count else { return true }\n        return true\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2401-dollar-col0-takes",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "              col > 0 || lines[top].hasPrefix(\"!\"),",
+   "new": "              true,",
+   "expect": "killed"
+  }
+ ]
+}

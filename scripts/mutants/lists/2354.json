@@ -26,15 +26,8 @@
   {
    "name": "output_joined",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
-   "old": "        func cont(_ i: Int) -> Bool { body(i).first.map { !\"\u23fa\u25cf\u23bf\u2502\u256d\u2570\".contains($0) } ?? false }",
-   "new": "        func cont(_ i: Int) -> Bool { body(i).first.map { !\"\u23fa\u25cf\u2502\u256d\u2570\".contains($0) } ?? false }",
-   "expect": "killed"
-  },
-  {
-   "name": "multiline_joined",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
-   "old": "count > cols - wrapMargin\n",
-   "new": "count >= cols - wrapMargin\n",
+   "old": "        func cont(_ i: Int) -> Bool { body(i).first.map { !\"⏺●⎿│╭╰\".contains($0) } ?? false }",
+   "new": "        func cont(_ i: Int) -> Bool { body(i).first.map { !\"⏺●│╭╰\".contains($0) } ?? false }",
    "expect": "killed"
   },
   {
