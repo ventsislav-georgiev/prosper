@@ -21,8 +21,8 @@
   {
    "name": "2390-ask-cold-not-minus1",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": "return Task.isCancelled || generation != g ? (-1, Data()) : nil }",
-   "new": "return Task.isCancelled ? (-1, Data()) : nil }",
+   "old": "return Task.isCancelled || generation != g ? (-1, Data(), false) : nil }",
+   "new": "return Task.isCancelled ? (-1, Data(), false) : nil }",
    "expect": "killed",
    "note": "an ask whose dial was closed runs cold (a dch spawn for a hidden window)"
   },

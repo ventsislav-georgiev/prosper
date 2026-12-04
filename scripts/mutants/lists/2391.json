@@ -1,0 +1,54 @@
+{
+ "entry": "2391",
+ "filter": "XrayLocalReaderTests",
+ "mutants": [
+  {
+   "name": "kept-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "kept: o.keys.contains(\"kept_ms\"),",
+   "new": "kept: false,",
+   "expect": "killed",
+   "note": "kept_ms never read: a kept answer reads fresh"
+  },
+  {
+   "name": "gate-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "let marks = XrayPanels.probed.map { DchCommand.isAtLeast($0.version, Self.keptDch) } == true",
+   "new": "let marks = true",
+   "expect": "killed",
+   "note": "any dch version treated as marking kept answers"
+  },
+  {
+   "name": "gate-lowered",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "nonisolated static let keptDch = [1, 280, 0]",
+   "new": "nonisolated static let keptDch = [1, 279, 0]",
+   "expect": "killed",
+   "note": "keptDch lowered to 1.279.0, which never sends kept_ms"
+  },
+  {
+   "name": "kept-as-fresh",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "if marks, !r.kept {",
+   "new": "if marks {",
+   "expect": "killed",
+   "note": "a kept answer marks the tab ready"
+  },
+  {
+   "name": "fresh-unused",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "mark(t, failed, final: final && (!held || fresh))",
+   "new": "mark(t, failed, final: final && !held)",
+   "expect": "killed",
+   "note": "land ignores fresh: the #2184 hold stays"
+  },
+  {
+   "name": "schedules-held",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "land(.schedules) { put(\\.schedules, Self.schedulesTab(sc)) }",
+   "new": "land(.schedules, ended: true) { put(\\.schedules, Self.schedulesTab(sc)) }",
+   "expect": "killed",
+   "note": "the reader Schedules answer goes through the follow path"
+  }
+ ]
+}
