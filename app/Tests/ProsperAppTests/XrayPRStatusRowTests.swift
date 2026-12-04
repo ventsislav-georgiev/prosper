@@ -85,6 +85,40 @@ final class XrayPRStatusRowTests: XCTestCase {
         }
     }
 
+    /// QA v1216 F2: a failed Refresh's text takes the status text's place in the same row, at the same height (a long
+    /// reason truncated to one line), its full text read by VoiceOver; the next checked move brings the status back.
+    /// Red with the failure not shown (mutant 2395f-failure-not-shown) and with a taller row (2395f-failure-wraps).
+    func testAFailureSaysWhyInTheSameRow() async throws {
+        _ = ThemeStore.shared
+        let model = XrayPRRefresh()
+        model.available = { true }
+        model.timeout = .seconds(600)
+        let why = "failed: prs-tools is off " + String(repeating: "and a long reason ", count: 20)
+        model.run = { _ in why }
+        defer { model.reset() }
+        let prs = XrayBottomPRs(session(checked: Int(Self.now) - 10), now: Self.now)
+        let t = try XCTUnwrap(prs.refresh)
+        let plain = XrayPRStatusRow(status: prs.status, refresh: t, model: model)
+        let before = NSHostingView(rootView: plain.frame(width: 300)).fittingSize.height
+        model.click(t)
+        for _ in 0..<5 { await Task.yield() }
+        let row = XrayPRStatusRow(status: prs.status, refresh: t, model: model)
+        XCTAssertEqual(row.text, XrayPRRefresh.failure(why))
+        XCTAssertTrue(row.text?.hasPrefix("Refresh failed: prs-tools is off") == true)
+        let after = NSHostingView(rootView: row.frame(width: 300)).fittingSize.height
+        XCTAssertGreaterThan(before, 0)
+        XCTAssertEqual((after * 2).rounded(), (before * 2).rounded(), "same height: \(before) \(after)")
+        let moved = try XCTUnwrap(XrayBottomPRs(session(checked: Int(Self.now)), now: Self.now).refresh)
+        XCTAssertEqual(XrayPRStatusRow(status: "Status from just now", refresh: moved, model: model).text, "Status from just now")
+
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let (win, host) = AXTreeSupport.hosted(row, CGSize(width: 300, height: 40))
+        defer { win.contentView = nil; win.close() }
+        XCTAssertFalse(win.isVisible, "never shown")
+        XCTAssertTrue(top(host, "Refresh failed: prs-tools is off") != nil, "VoiceOver reads the failure")
+    }
+
     /// The topmost node (AX frames: y up) whose names hold `text`, polled until it is there.
     func top(_ host: NSView, _ text: String) -> CGFloat? {
         let tree = AXTreeSupport.poll(host) { nodes in nodes.contains { $0.names.contains { $0.contains(text) } && $0.frame.height > 0 } }

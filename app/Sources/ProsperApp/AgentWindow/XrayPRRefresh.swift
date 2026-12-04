@@ -6,7 +6,10 @@ import SwiftUI
 /// that its hook missed, and pushes them to dch at once; the list then moves through the meta as always. Prosper knows
 /// no kit path: without a live extension that has the command there is no button.
 /// Spins from the click until the meta's `checked` moves or `timeout` passes; a click while it spins does nothing.
-/// Publishes only on a click and its timeout: no poll.
+/// QA v1216 F2: the button needs the command's extension live AND granted System Access (the kit's handler runs
+/// host.process.run, which only the privileged tier has); a run that fails (no reply, or the kit's "failed: <why>")
+/// ends the spin at once and the status row says why until the next click, a moved `checked` or `failureShown`.
+/// Publishes only on a click, its reply and its timers: no poll.
 @MainActor final class XrayPRRefresh: ObservableObject {
     static let shared = XrayPRRefresh()
     static let commandID = "prs.refresh"
@@ -16,18 +19,44 @@ import SwiftUI
 
     /// Each spinning session's `checked` at its click.
     @Published private(set) var started: [AgentSessionKey: Int?] = [:]
+    /// QA v1216 F2: each session's last failed run: the row's text and the `checked` it was clicked at.
+    @Published private(set) var failed: [AgentSessionKey: (text: String, checked: Int?)] = [:]
     private var timers: [AgentSessionKey: Task<Void, Never>] = [:]
+    /// Each session's click count: a reply from an older click is dropped.
+    private var clicks: [AgentSessionKey: Int] = [:]
 
-    /// Seams: whether a live extension has the command, and the run (the registry's off-main lane).
-    var available: @MainActor () -> Bool = {
-        CommandRouter.registry?.command(id: XrayPRRefresh.commandID)?.record.isLive == true
-    }
-    var run: @MainActor (String) async -> Void = { query in
-        _ = await CommandRouter.registry?.invokeAsync(commandID: XrayPRRefresh.commandID, query: query)
+    /// Seams: whether a live extension with System Access has the command (the same `record.privileged` that picks the
+    /// host tier in `invokeAsync`), and the run (the registry's off-main lane), whose reply comes back.
+    var available: @MainActor () -> Bool = { XrayPRRefresh.runs(CommandRouter.registry?.command(id: XrayPRRefresh.commandID)?.record) }
+    var run: @MainActor (String) async -> String? = { query in
+        await CommandRouter.registry?.invokeAsync(commandID: XrayPRRefresh.commandID, query: query)
     }
     var timeout: Duration = .seconds(15)
+    var failureShown: Duration = .seconds(30)
 
-    /// The button is drawn: a live session and a live command. One dictionary lookup, no I/O.
+    /// The command's extension can run it: live (enabled and trusted) and with System Access, the `record.privileged`
+    /// that `ExtensionRegistry.invokeAsync` hands the host as its tier (only that tier has host.process.run).
+    static func runs(_ record: ExtensionRecord?) -> Bool {
+        guard let record else { return false }
+        return record.isLive && record.privileged
+    }
+
+    /// The row's text for a run's reply; nil for a success. A nil reply (the kit declined, its extension went away or
+    /// timed out) and the kit's "failed: <why>" are failures; any other line (empty included) is its success.
+    static func failure(_ reply: String?) -> String? {
+        guard let reply else { return "Refresh failed: no reply from the kit" }
+        guard reply.hasPrefix("failed:") else { return nil }
+        let why = OutsideText.shown(reply.dropFirst("failed:".count).trimmingCharacters(in: .whitespacesAndNewlines), max: 300)
+        return why.isEmpty ? "Refresh failed" : "Refresh failed: \(why)"
+    }
+
+    /// The failure the row shows for `t`, while its `checked` has not moved since the click.
+    func failure(_ t: Target) -> String? {
+        guard let f = failed[t.key], f.checked == t.checked else { return nil }
+        return f.text
+    }
+
+    /// The button is drawn: a live session and a command its extension can run (`runs`). One dictionary lookup, no I/O.
     func shows(_ t: Target?) -> Bool { t != nil && available() }
 
     /// Spinning: clicked, and the meta's `checked` has not moved since (a timeout drops the click).
@@ -39,21 +68,36 @@ import SwiftUI
     func click(_ t: Target) {
         guard !spinning(t) else { return }
         started[t.key] = .some(t.checked)
-        let query = t.query, key = t.key, run = run, timeout = timeout
+        failed[t.key] = nil
+        let query = t.query, key = t.key, checked = t.checked, run = run
+        let n = (clicks[key] ?? 0) &+ 1
+        clicks[key] = n
+        clear(key, after: timeout)
+        Task { [weak self] in
+            let reply = await run(query)
+            guard let self, self.clicks[key] == n, let text = Self.failure(reply) else { return }   // a success spins on
+            self.started[key] = nil
+            self.failed[key] = (text, checked)
+            self.clear(key, after: self.failureShown)
+        }
+    }
+
+    /// After `delay`, ends the session's spin and its failure text; replaces the session's last timer.
+    private func clear(_ key: AgentSessionKey, after delay: Duration) {
         timers[key]?.cancel()
         timers[key] = Task { [weak self] in
-            try? await Task.sleep(for: timeout)
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             self.started[key] = nil
+            self.failed[key] = nil
             self.timers[key] = nil
         }
-        Task { await run(query) }
     }
 
     /// Tests only: back to no click.
     func reset() {
         timers.values.forEach { $0.cancel() }
-        (timers, started) = ([:], [:])
+        (timers, started, failed, clicks) = ([:], [:], [:], [:])
     }
 }
 

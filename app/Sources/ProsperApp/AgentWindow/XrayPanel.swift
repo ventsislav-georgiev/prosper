@@ -3871,21 +3871,28 @@ struct XrayBottomPRs: View, Equatable {
 /// the end on right"): the PRs tab's status row, drawn in every state at one height from the first frame: the status
 /// age (blank while none is known), then the Refresh arrow in a slot of fixed size at the right end, empty while there
 /// is no button (a remote or ended session, no live `prs.refresh` command). So neither the text nor the button coming
-/// moves a row or reflows the text.
+/// moves a row or reflows the text. QA v1216 F2: a failed Refresh says why in place of the status text (one line,
+/// truncated, its full text in the help), same font and height.
 struct XrayPRStatusRow: View {
     let status: String?
     let refresh: XrayPRRefresh.Target?
+    @ObservedObject var model = XrayPRRefresh.shared
     /// The Refresh slot's side (scaled), the button's or its empty frame's.
     static let slot: CGFloat = 16
 
+    /// The row's text: a failed Refresh's while it lasts, else the status age.
+    var text: String? { refresh.flatMap { model.failure($0) } ?? status }
+
     var body: some View {
+        let shown = text
         HStack(spacing: sz(4)) {
-            Text(verbatim: status ?? " ").font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary)
+            Text(verbatim: shown ?? " ").font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary)
                 .lineLimit(1).truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityHidden(status == nil)
+                .help(shown ?? "")
+                .accessibilityHidden(shown == nil)
             Group {
-                if let refresh, XrayPRRefresh.shared.shows(refresh) { XrayPRRefreshButton(target: refresh) }
+                if let refresh, model.shows(refresh) { XrayPRRefreshButton(model: model, target: refresh) }
                 else { Color.clear.accessibilityHidden(true) }
             }
                 .frame(width: sz(Self.slot), height: sz(Self.slot))
