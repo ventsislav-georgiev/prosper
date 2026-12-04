@@ -2898,6 +2898,11 @@ struct XrayAgentRef: Equatable, Sendable {
     var whenAway = false
     /// #2318: the session is mid-turn (dch `working`): a click opens the read-only view and queues the switch, no dch.
     var busy = false
+    /// #2385: the session's dch master is at or above busySwitchDch, whose `--view-agent` switches mid-turn: a busy click
+    /// then switches at once like an idle one. False (an older master, or one too old to say its version): #2318's hold.
+    var switchesBusy = false
+    /// #2385: dch 1.275.0 (#871): `--view-agent` drives a busy turn too.
+    static let busySwitchDch = [1, 275, 0]
     /// #2318: the subagent's own transcript (`transcript(_:id:)`); nil for Main or a path that cannot be built safely.
     var transcript: String? = nil
     /// dch's word for the view: the id, or "main".
@@ -3022,10 +3027,11 @@ struct XrayAgentSwitch: Equatable {
         guard state.begin(target, viewing: viewing, key: key) else { return }
         Task { @MainActor in let r = await go(); self.state.finish(r) }
     }
-    /// #2318: a row's click. Busy: the read-only view and the queued switch, `go` (dch, which types keys) never runs;
+    /// #2318: a row's click. Busy (and #2385: a master below 1.275.0): the read-only view and the queued switch, `go` (dch, which types keys) never runs;
     /// idle: the switch as before.
     func click(_ ref: XrayAgentRef, _ go: @escaping @MainActor () async -> XrayAgentView) {
-        if ref.busy { state.hold(ref.target, ref.key) } else { run(ref.target, viewing: ref.viewing, key: ref.key, go) }
+        // #2385: a master that switches mid-turn runs it now; dch's own busy answer still queues it (finish(.busy))
+        if ref.busy && !ref.switchesBusy { state.hold(ref.target, ref.key) } else { run(ref.target, viewing: ref.viewing, key: ref.key, go) }
     }
     /// #2318: `ref`'s row saw its session's busy flag change: on idle, a switch queued on that row runs once.
     func busyChanged(_ ref: XrayAgentRef, _ go: @escaping @MainActor () async -> XrayAgentView) {
@@ -3202,6 +3208,7 @@ struct XrayBottomAgents: View, Equatable {
     init(_ s: AgentSession?, now: TimeInterval) {
         guard let s, let all = s.subagents else { (lines, finished, main) = (nil, 0, nil); return }
         let switching = Self.switchable(s)
+        let busy = s.state == .working, midTurn = DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.busySwitchDch)
         let live = all.filter(\.live)
         finished = all.count - live.count
         // newest first; an unknown start last; ties keep dch's order
@@ -3217,14 +3224,14 @@ struct XrayBottomAgents: View, Equatable {
                                   age: XrayBottomLists.age(a.started, now: now),
                                   agent: switching && Self.viewable(a)
                                     ? XrayAgentRef(key: s.key, id: a.id, name: detail.isEmpty ? title : detail, viewing: s.viewing,
-                                                   busy: s.state == .working, transcript: XrayAgentRef.transcript(s.transcriptPath, id: a.id))
+                                                   busy: busy, switchesBusy: midTurn, transcript: XrayAgentRef.transcript(s.transcriptPath, id: a.id))
                                     : nil)
         }
         let viewable = live.contains(where: Self.viewable), away = s.viewing.map { $0 != "main" }
         main = switching && (viewable || away != false)
             ? XrayBottomLine(id: "main", title: "Main", detail: "the session's own view",
                              agent: XrayAgentRef(key: s.key, id: nil, name: "Main", viewing: s.viewing, whenAway: !viewable && away == nil,
-                                                 busy: s.state == .working)) : nil
+                                                 busy: busy, switchesBusy: midTurn)) : nil
     }
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main }

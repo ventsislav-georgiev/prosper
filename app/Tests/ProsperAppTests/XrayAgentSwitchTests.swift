@@ -569,6 +569,115 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(runs, 2, "the queued switch ran at the next idle edge")
     }
 
+    // MARK: #2385 dch 1.275.0 switches mid-turn
+
+    /// The busy session "api" on a master of `version`, as the Agents list builds its refs.
+    static func refs(_ version: String) -> (sub: XrayAgentRef?, main: XrayAgentRef?) {
+        var s = session()
+        s.version = version
+        let a = XrayBottomAgents(s, now: 10_000)
+        return (a.lines?.compactMap(\.agent).first, a.main?.agent)
+    }
+
+    /// Red at base (no switchesBusy). Mutants 2385-gate-dropped (the version check in click gone), 2385-threshold
+    /// (busySwitchDch 1.276.0) and 2385-unknown-new (an empty version read as new) fail their lines: only a master at or
+    /// above 1.275.0 switches a busy row at once, the subagent row and Main alike.
+    func testBusyRowsSwitchNowOnlyFromDch1275() {
+        XCTAssertEqual(XrayAgentRef.busySwitchDch, [1, 275, 0])
+        for v in ["1.275.0", "1.275.1", "1.300.0", "2.0.0", "1.275.0-rc1"] {
+            let r = Self.refs(v)
+            XCTAssertTrue(r.sub?.busy == true && r.sub?.switchesBusy == true, v)
+            XCTAssertTrue(r.main?.busy == true && r.main?.switchesBusy == true, "Main too: \(v)")
+        }
+        for v in ["1.274.0", "1.274.99", "1.99.0", "", "dch", "0.0.0"] {
+            let r = Self.refs(v)
+            XCTAssertTrue(r.sub?.switchesBusy == false, "holds: \(v)")
+            XCTAssertTrue(r.main?.switchesBusy == false, "Main holds: \(v)")
+        }
+    }
+
+    /// 1.275.0: a busy click runs dch at once, as an idle click (no read-only view, no queue); Main the same.
+    func testBusyClickOnDch1275SwitchesAtOnce() async {
+        let sw = XrayAgentSwitchModel()
+        var dch: [String] = []
+        func settle() async { for _ in 0..<200 where sw.state.pending != nil { await Task.yield() } }
+        let r = Self.refs("1.275.0")
+        guard let sub = r.sub, let main = r.main else { return XCTFail("rows") }
+        sw.click(sub) { dch.append("a1"); return .shown("a1") }
+        XCTAssertEqual(sw.state.pending, "a1", "the switch runs now")
+        XCTAssertTrue(sw.state.queued == nil && sw.state.live == nil && sw.state.line == nil, "nothing queued")
+        await settle()
+        XCTAssertEqual(dch, ["a1"])
+        XCTAssertEqual(sw.state.shown, "a1")
+        sw.click(main) { dch.append("main"); return .shown("main") }
+        await settle()
+        XCTAssertEqual(dch, ["a1", "main"], "Main switches at once too")
+        XCTAssertEqual(sw.state.shown, "main")
+        sw.busyChanged(XrayAgentRef(key: Self.key, id: "a1", name: "a1", switchesBusy: true)) { dch.append("again"); return .shown("a1") }
+        await settle()
+        XCTAssertEqual(dch, ["a1", "main"], "the turn's end runs nothing: nothing was queued")
+    }
+
+    /// 1.274.0 and an unknown version: today's #2318 hold (the read-only view, the switch queued, dch never called).
+    func testBusyClickBelowDch1275OrUnknownHolds() {
+        for v in ["1.274.0", ""] {
+            let sw = XrayAgentSwitchModel()
+            var dch = 0
+            guard let sub = Self.refs(v).sub, let main = Self.refs(v).main else { return XCTFail("rows \(v)") }
+            sw.click(sub) { dch += 1; return .shown("a1") }
+            XCTAssertEqual(dch, 0, v)
+            XCTAssertTrue(sw.state.pending == nil, v)
+            XCTAssertEqual(sw.state.live, "a1", v)
+            XCTAssertEqual(sw.state.queued, "a1", v)
+            XCTAssertEqual(sw.state.line, XrayAgentSwitch.busy, v)
+            sw.click(main) { dch += 1; return .shown("main") }
+            XCTAssertEqual(dch, 0, "Main holds: \(v)")
+            XCTAssertEqual(sw.state.queued, "main", v)
+        }
+    }
+
+    /// An idle click on a new master is the plain switch; a busy answer from it (it can still say busy, mutant
+    /// 2385-busy-answer-refused) queues the switch for the turn's end as before.
+    func testNewMasterIdleClickAndBusyAnswer() async {
+        let sw = XrayAgentSwitchModel()
+        var runs = 0
+        func settle() async { for _ in 0..<200 where sw.state.pending != nil { await Task.yield() } }
+        let idle = XrayAgentRef(key: Self.key, id: "a1", name: "a1", busy: false, switchesBusy: true)
+        sw.click(idle) { runs += 1; return .shown("a1") }
+        await settle()
+        XCTAssertEqual(runs, 1)
+        XCTAssertEqual(sw.state.shown, "a1")
+        guard let busy = Self.refs("1.275.0").main else { return XCTFail("Main") }
+        sw.click(busy) { runs += 1; return .busy }
+        await settle()
+        XCTAssertEqual(runs, 2, "ran at once")
+        XCTAssertEqual(sw.state.queued, "main")
+        XCTAssertEqual(sw.state.line, XrayAgentSwitch.busy)
+        sw.busyChanged(XrayAgentRef(key: Self.key, id: nil, name: "Main", busy: false, switchesBusy: true)) { runs += 1; return .shown("main") }
+        await settle()
+        XCTAssertEqual(runs, 3, "the queued switch ran at the turn's end")
+        XCTAssertEqual(sw.state.shown, "main")
+    }
+
+    /// dch 1.275.0's Main-row refusals: `timeout`, the detail ending in the focus outcome. The line under the row keeps
+    /// the reason and the outcome and drops dch's debug figures (mutant 2385-figures-kept fails the exact lines).
+    func testTimeoutDetailReadsAsALine() {
+        func line(_ detail: String) -> String? {
+            var s = XrayAgentSwitch()
+            _ = s.begin("main")
+            let json = try? JSONSerialization.data(withJSONObject: ["name": "api", "result": "refused", "reason": "timeout", "detail": detail])
+            s.finish(AgentWindowModel.viewAgentResult(json, target: "main"))
+            return s.line
+        }
+        XCTAssertEqual(line("Down did not focus the panel's rows (focus read as 1, row 0); focus back on the composer"),
+                       "Couldn't switch: Down did not focus the panel's rows; focus back on the composer")
+        XCTAssertEqual(line("Down did not move the focus off the composer (focus read as 0, row -1); the focus may not be on the composer"),
+                       "Couldn't switch: Down did not move the focus off the composer; the focus may not be on the composer")
+        XCTAssertEqual(line("no /tasks dialog seen"), "Couldn't switch: no /tasks dialog seen", "other details as is")
+        XCTAssertEqual(AgentWindowModel.viewAgentDetail("a (focus read as 1"), "a (focus read as 1", "unclosed: as is")
+        XCTAssertEqual(AgentWindowModel.viewAgentDetail("x (focus read as 2, row 3)"), "x")
+    }
+
     /// Red at base (no XrayAgentTail): prompt, answers and tool calls as one line each; tool results and thinking left out.
     func testTailShowsMessagesAndToolCalls() throws {
         let f = tempDir().appendingPathComponent("agent-a1.jsonl")

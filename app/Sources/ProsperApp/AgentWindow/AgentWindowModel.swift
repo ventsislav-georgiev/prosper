@@ -1606,7 +1606,9 @@ final class AgentWindowModel: ObservableObject {
         guard out.count <= 4096, let o = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any], let r = o["result"] as? String
         else { return .refused("unexpected answer from dch") }
         let reason = (o["reason"] as? String).map { OutsideText.shown($0, max: 40) } ?? ""
-        let detail = (o["detail"] as? String).map { OutsideText.shown($0, max: 60) } ?? ""
+        // #2385: dch 1.275.0's Main-row timeout reads "<why> (focus read as N, row M); focus back on the composer" (or
+        // "; the focus may not be on the composer"): the debug figures dropped and room kept so the focus outcome shows
+        let detail = (o["detail"] as? String).map { OutsideText.shown(viewAgentDetail($0), max: 100) } ?? ""
         switch r {
         case "switched": return .shown(target)
         case "already_main" where target == "main": return .shown("main")
@@ -1619,6 +1621,11 @@ final class AgentWindowModel: ObservableObject {
                             main: detail.contains("view moved to main"))
         default: return .refused("unexpected answer from dch")
         }
+    }
+    /// #2385: `d` less dch's " (focus read as N, row M)" figures (the first such part only), else `d` as is.
+    nonisolated static func viewAgentDetail(_ d: String) -> String {
+        guard let r = d.range(of: " (focus read as "), let end = d[r.upperBound...].firstIndex(of: ")") else { return d }
+        return String(d[..<r.lowerBound] + d[d.index(after: end)...])
     }
     /// Where that call runs: off main in the app; under XCTest inline, so a fake's answer is in at once.
     var remoteOffMain = NSClassFromString("XCTestCase") == nil
