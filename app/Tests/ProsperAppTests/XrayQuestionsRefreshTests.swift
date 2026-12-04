@@ -182,6 +182,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
         await opened(r) { p, clock in
             var shown = false
             p.below = { shown ? .questions : nil }
+            p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
             var a = await tick(p, clock, r, 0.2)
             XCTAssertFalse(a, "hidden: no re-read")
             XCTAssertTrue(p.questionsRefreshAt == nil, "a hidden tick drops the pending re-read")
@@ -200,6 +201,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
         await opened(r2) { p, clock in
             var shown = false
             p.below = { shown ? .questions : nil }
+            p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
             var a = await tick(p, clock, r2, 0.2)
             XCTAssertFalse(a)
             shown = true
@@ -219,6 +221,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
             XCTAssertEqual(r3.count("questions"), 4)
             var shown = true
             p.below = { shown ? .questions : nil }
+            p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
             shown = false
             var a = await tick(p, clock, r3, 5)
             XCTAssertFalse(a)
@@ -231,6 +234,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
         await opened(r4) { p, clock in
             var shown = true
             p.below = { shown ? .questions : nil }
+            p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
             r4.questions = (1, Data())
             var a = await tick(p, clock, r4, 0.5)
             XCTAssertTrue(a, "the re-read fails: the refreshing answer stays shown")
@@ -246,6 +250,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
         await opened(r5) { p, clock in
             var shown = false
             p.below = { shown ? .questions : nil }
+            p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
             var a = await tick(p, clock, r5, 0.2)
             XCTAssertFalse(a, "hidden: the re-read is re-armed for the show")
             p.takeQuestions((0, Q.out))   // a read in flight at the hide lands while hidden: not refreshing
@@ -282,6 +287,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
         await opened(r) { p, clock in
             var shown = true
             p.below = { shown ? .questions : nil }
+            p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
             r.questions = (0, Q.out)
             var a = await tick(p, clock, r, 0.5)
             XCTAssertTrue(a, "the re-read: a fresh answer")

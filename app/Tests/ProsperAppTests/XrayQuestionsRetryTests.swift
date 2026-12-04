@@ -50,6 +50,7 @@ final class XrayQuestionsRetryTests: XCTestCase {
         p.mtime = { _ in XrayChaptersTests.base }
         p.panels = XrayPanels()
         p.below = { shown ? .questions : nil }
+        p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
         p.read(dch: "/fake/dch", run: r.run)
         await p.reading?.value
         try await body(p, clock)

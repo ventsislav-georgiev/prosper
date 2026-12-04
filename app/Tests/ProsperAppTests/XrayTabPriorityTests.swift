@@ -118,6 +118,7 @@ final class XrayTabPriorityTests: XCTestCase {
         p.schedules = XraySchedules.parse(XrayFollowSchedulesTests.schedules([XrayFollowSchedulesTests.wakeup(next: 90)]).map { Data($0.utf8) })
         var shown: XrayTab?
         p.below = { shown }
+        p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
         let r0 = p.schedulesRedraws
         for s in 1...5 { clock.t = XrayFollowSchedulesTests.base + TimeInterval(s); p.tick() }
         XCTAssertEqual(p.schedulesRedraws, r0, "not shown: no countdown redraw")

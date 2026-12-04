@@ -27,6 +27,7 @@ final class XrayReadyTests: XCTestCase {
     func shownAbove(_ p: XrayPanelModel, below: XrayTab? = nil) {
         p.above = { true }
         p.below = { below }
+        p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
         p.unfoldTop = {}
     }
 

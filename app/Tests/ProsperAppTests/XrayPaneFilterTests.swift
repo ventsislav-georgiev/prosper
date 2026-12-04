@@ -16,6 +16,7 @@ final class XrayPaneFilterTests: XCTestCase {
         p.apply(tasks: (0, XrayPanelTasksTests.tasksOut), memory: (0, XrayPanelTasksTests.ndjson(XrayPanelTasksTests.memory)))
         p.takeQuestions((0, XrayQuestionsTabTests.out))
         p.below = { below }
+        p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
         return p
     }
 
