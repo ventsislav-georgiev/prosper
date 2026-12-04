@@ -1,0 +1,83 @@
+{
+ "entry": "2395",
+ "filter": "XrayPRRefreshTests|XrayPRStatusRowTests|XrayPRStatusAgeTests",
+ "mutants": [
+  {
+   "name": "2395-shows-no-command",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
+   "old": "{ t != nil && available() }",
+   "new": "{ t != nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "2395-double-click",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
+   "old": "        guard !spinning(t) else { return }\n",
+   "new": "        _ = spinning(t)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395-checked-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
+   "old": "        return at == t.checked\n",
+   "new": "        _ = at; return true\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395-no-timeout",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
+   "old": "            self.started[key] = nil\n",
+   "new": "            _ = key\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395-eq-no-refresh",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": " && a.refresh == b.refresh\n",
+   "new": "\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395b-just-now-nil",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if now - at < justNow { return \"Status from just now\" }\n",
+   "new": "        if now - at < justNow { return nil }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395b-hidden-no-rows",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            XrayPRStatusRow(status: status, refresh: refresh)   // #2395: always drawn, one height, above the rows\n",
+   "new": "            if lines?.isEmpty == false { XrayPRStatusRow(status: status, refresh: refresh) }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395b-slot-collapses",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                else { Color.clear.accessibilityHidden(true) }\n",
+   "new": "                else { EmptyView() }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395b-dim-fresh",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard now - at > staleAfter else { return nil }\n",
+   "new": "        guard now - at > justNow else { return nil }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395b-just-now-threshold",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if now - at < justNow { return \"Status from just now\" }\n",
+   "new": "        if now - at <= justNow { return \"Status from just now\" }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2395b-status-not-equal",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "a.unknownText == b.unknownText && a.status == b.status && a.refresh == b.refresh",
+   "new": "a.unknownText == b.unknownText && a.refresh == b.refresh",
+   "expect": "killed"
+  }
+ ]
+}

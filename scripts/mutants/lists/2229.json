@@ -53,10 +53,10 @@
   {
    "name": "2229-no-header",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "status = age.map { \"Status from \\($0.short) ago\" }",
+   "old": "status = Self.statusLine(checked, now: now)",
    "new": "status = nil",
    "expect": "killed",
-   "note": "status = nil; same row (\"Status from 10m ago\" missing)"
+   "note": "status = nil; same row (\"Status from 10m ago\" missing) Re-anchored after #2395 (statusLine says the age at any age)."
   },
   {
    "name": "2229-row-not-stale",

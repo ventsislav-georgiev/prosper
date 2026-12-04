@@ -45,10 +45,10 @@
   {
    "name": "2200-eq-drops-unknown",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "a.lines == b.lines && a.merged == b.merged && a.unknownText == b.unknownText }",
-   "new": "a.lines == b.lines && a.merged == b.merged }",
-   "expect": "killed",
-   "note": "#2200: the row that must fail is testPRsWithoutAPRsObjectAreUnknownNeverNone (\"part of the body's equality\") (two bodies differing only in their unknown line compare equal (the .equatable() body would keep a stale line))"
+   "old": "a.merged == b.merged && a.unknownText == b.unknownText && a.status == b.status",
+   "new": "a.merged == b.merged && a.status == b.status",
+   "expect": "survives",
+   "note": "#2200: the row that must fail is testPRsWithoutAPRsObjectAreUnknownNeverNone (\"part of the body's equality\") (two bodies differing only in their unknown line compare equal (the .equatable() body would keep a stale line)) Since #2395 an equivalent mutant: `refresh` (XrayPRRefreshTarget) is nil exactly when the session is nil, the only case whose unknownText differs, so == still tells the two lists apart."
   },
   {
    "name": "2204-no-url",
@@ -88,7 +88,7 @@
    "old": "                if let open {\n",
    "new": "                if let open = open ?? { _ in } {\n",
    "expect": "killed",
-   "note": "#2204: the row that must fail is XrayBottomPaneTests/testPRRowWithoutAnOpenerIsPlainText (with no panel the row becomes a button \"Open repo#12 \u2026\")"
+   "note": "#2204: the row that must fail is XrayBottomPaneTests/testPRRowWithoutAnOpenerIsPlainText (with no panel the row becomes a button \"Open repo#12 …\")"
   },
   {
    "name": "2204-env-not-set",
