@@ -290,6 +290,7 @@ final class XrayQuestionsTabTests: XCTestCase {
             XCTAssertEqual(rec.count("questions"), 1, "the open reads it once")
             XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
             XCTAssertTrue(p.has(.questions))
+            p.bottomFolded = { false }   // #2392: a folded bottom polls (testAFoldedBottomKeepsTheQuestionsPoll)
             p.below = { nil }   // #2145: the bottom pane on another tab
             for s in 1...40 {   // Tasks shown: its 5 s poll, no questions read
                 clock.t = XrayChaptersTests.base + Double(s)
@@ -305,13 +306,44 @@ final class XrayQuestionsTabTests: XCTestCase {
                 await p.reading?.value
             }
             XCTAssertEqual(rec.count("questions"), 3, "every 30 s while Questions shows (and the answer changes nothing: 30 then 60)")
-            p.below = { nil }   // #2145: folded or another bottom tab: no more reads
+            p.below = { nil }   // #2145: another bottom tab: no more reads
             for s in 101...200 {
                 clock.t = XrayChaptersTests.base + Double(s)
                 p.tick()
                 await p.reading?.value
             }
             XCTAssertEqual(rec.count("questions"), 3, "not polled once Questions no longer shows")
+            p.stop()
+        }
+    }
+
+    /// #2392: a folded bottom keeps the Questions poll at its cadence (its row's dot is drawn from it); another bottom tab
+    /// unfolded reads none. Red when the fold stops the poll (mutant 2392-folded-no-poll).
+    func testAFoldedBottomKeepsTheQuestionsPoll() async {
+        await withQuestions {
+            let clock = Clock(), rec = Recorder(questions: (0, Self.out)), p = live(clock, tab: .tasks)
+            var folded = false
+            p.below = { nil }
+            p.bottomFolded = { folded }
+            p.read(dch: "/fake/dch", run: rec.run)
+            await p.reading?.value
+            XCTAssertEqual(rec.count("questions"), 1, "the open reads it once")
+            @MainActor func ticks(_ r: ClosedRange<Int>) async {
+                for s in r {
+                    clock.t = XrayChaptersTests.base + Double(s)
+                    p.tick()
+                    await p.reading?.value
+                }
+            }
+            await ticks(1...40)
+            XCTAssertEqual(rec.count("questions"), 1, "another bottom tab: none")
+            folded = true
+            await ticks(41...100)
+            XCTAssertEqual(rec.count("questions"), 3, "folded: every 30 s, as shown (30 then 60 for an unchanged answer)")
+            XCTAssertEqual(p.questionsOpen, 2, "the dot's count is current")
+            folded = false
+            await ticks(101...200)
+            XCTAssertEqual(rec.count("questions"), 3, "unfolded on another tab: none again")
             p.stop()
         }
     }

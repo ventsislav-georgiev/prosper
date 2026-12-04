@@ -105,7 +105,8 @@ extension XrayPanelModel {
         let refsShown = tab == .refs && refs != nil && follow == nil && !refused.contains(.refs)   // #1415: only while Refs is the shown tab (gate A keeps it nil)
         let streamed = follow?.carriesTasks == true   // #1475 c: the follow carries Tasks and Memory: no poll beside it
         // #1974: never carried by the follow. #2210: polled whatever the last read said (a failure, an empty list, a refusal)
-        let asked = below == .questions && XrayPanels.questionsTab()
+        // #2392: and while the bottom is folded: its row's dot (questionsOpen) is drawn from this poll, at its cadence
+        let asked = (below == .questions || bottomFolded()) && XrayPanels.questionsTab()
         // #1976: an open drawn early (kept rows, its tab answered) whose reads a cancel left out still reads them all
         guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil && !refused.contains(.memory)) || asked || prose || refsShown) else { return }
         // #2380: a refreshing answer's re-read, when due (one read in flight: reading == nil above); it moves lastQuestions

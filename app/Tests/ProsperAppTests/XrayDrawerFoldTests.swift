@@ -210,4 +210,144 @@ final class XrayDrawerFoldTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(chevron.minX, tab.maxX, "after it")
         }
     }
+
+    // MARK: #2392 the folded row: names alone, dimmed
+
+    /// #2392: a folded top's row is its tabs' names in the strip's order, no count, no dot, each spoken by its name; the
+    /// folded drawer builds no tab strip (no title or count worked out), the unfolded one builds it as before. Hosted in a
+    /// window that is never shown. Red when the folded top draws the pill strip (mutant 2392-top-counts).
+    func testFoldedTopDrawsTheNamesAndNoCount() {
+        _ = ThemeStore.shared   // #1510: warm before the scale is pinned
+        withClearedKeys {
+            let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+            p.now = { XrayPanelTasksTests.now }
+            p.apply(tasks: AgentPanePerfTests.tasks, memory: AgentPanePerfTests.memory)
+            XCTAssertTrue(p.loaded && p.count(.tasks) > 0, "control: the strip would count")
+            let row = XrayFoldedRow(top: p)
+            XCTAssertEqual(row.names.map(\.title), p.tabs.map(\.rawValue), "the names, in the strip's order")
+            XCTAssertEqual(row.names.map(\.spoken), p.tabs.map(\.rawValue), "VoiceOver: the name alone")
+            XCTAssertFalse(row.names.contains { $0.dot }, "no dot on the top")
+            XCTAssertFalse(row.names.contains { ($0.title + $0.spoken).contains(where: \.isNumber) }, "no count")
+            XrayPaneProbe.bodies = [:]
+            defer { XrayPaneProbe.bodies = nil; p.stop() }
+            @MainActor func strips(folded: Bool) -> Int {
+                XrayPaneProbe.bodies = [:]
+                let (win, host) = AXTreeSupport.hosted(XrayPanelView(panel: p, folded: folded), CGSize(width: 480, height: 600))
+                defer { win.contentView = nil; win.close() }
+                for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() }
+                XCTAssertFalse(win.isVisible, "never shown")
+                return XrayPaneProbe.bodies?["strip"] ?? 0
+            }
+            XCTAssertEqual(strips(folded: true), 0, "folded: no tab strip built")
+            XCTAssertGreaterThan(strips(folded: false), 0, "unfolded: the strip as before")
+        }
+    }
+
+    /// #2392: a name of the folded top unfolds it on that tab (#2332's select, through its seam), each name its own tab;
+    /// a click on the rest of the row unfolds it on the tab it showed. Red when a name opens another tab (mutant
+    /// 2392-wrong-tab) or the row's click does nothing (mutant 2392-row-noop).
+    func testFoldedTopNameOpensItsTabAndTheRowItsLastTab() {
+        withClearedKeys {
+            let b = XrayBottomPane()
+            let p = XrayPanelModel(target: XrayTarget(name: "api", dir: "/tmp/dch-test"), tab: .tasks)
+            p.unfoldTop = { b.showTop() }
+            let tabs = p.tabs
+            XCTAssertGreaterThan(tabs.count, 1)
+            for (i, t) in tabs.enumerated() {
+                b.fold(top: true, true)
+                XrayFoldedRow(top: p).pick(i)
+                XCTAssertFalse(b.topCollapsed, "\(t): unfolded")
+                XCTAssertEqual(p.tab, t, "on that tab")
+            }
+            let last = tabs.dropFirst().first ?? .tasks   // neither the first nor the last name picked above
+            p.select(last)
+            b.fold(top: true, true)
+            XrayFoldedRow(top: p).unfold()
+            XCTAssertFalse(b.topCollapsed, "the row unfolds the top")
+            XCTAssertEqual(p.tab, last, "on its last tab")
+            XCTAssertFalse(b.collapsed, "the bottom stays unfolded")
+        }
+    }
+
+    /// #2392: a folded bottom's row: its five names in order, no count; a name unfolds the pane on that tab; the rest of
+    /// the row unfolds it on the tab it showed. Red as the top's row (mutants 2392-wrong-tab, 2392-row-noop).
+    func testFoldedBottomNameOpensItsTabAndTheRowItsLastTab() {
+        withClearedKeys {
+            let b = XrayBottomPane()
+            let row = XrayFoldedRow(bottom: b, questionsOpen: nil)
+            XCTAssertEqual(row.names.map(\.title), ["PRs", "Questions", "Schedules", "Agents", "Shells"])
+            XCTAssertEqual(row.names.map(\.spoken), XrayBottomTab.allCases.map(\.spoken))
+            XCTAssertFalse(row.names.contains { $0.dot })
+            for (i, t) in XrayBottomTab.allCases.enumerated() {
+                b.fold(top: false, true)
+                XrayFoldedRow(bottom: b, questionsOpen: nil).pick(i)
+                XCTAssertFalse(b.collapsed, "\(t): unfolded")
+                XCTAssertEqual(b.tab, t, "on that tab")
+            }
+            b.show(.schedules)
+            b.fold(top: false, true)
+            XrayFoldedRow(bottom: b, questionsOpen: nil).unfold()
+            XCTAssertFalse(b.collapsed, "the row unfolds the bottom")
+            XCTAssertEqual(b.tab, .schedules, "on its last tab")
+        }
+    }
+
+    /// #2392: the accent dot after Questions only while a question is known open: 2 open draws it and says "Questions, 2
+    /// open"; 0 and unknown (nil) draw none and say the name alone. The panel's questionsOpen is nil before any answer,
+    /// after a failed read and with the Questions read off; an answer with none open is 0. Red when the dot shows at 0
+    /// (mutant 2392-dot-at-zero) or from an unknown count (mutant 2392-dot-unknown).
+    func testQuestionsDotOnlyWhileAQuestionIsOpen() {
+        withClearedKeys {
+            let b = XrayBottomPane()
+            func questions(_ open: Int?) -> XrayFoldedRow.Name? {
+                XrayFoldedRow(bottom: b, questionsOpen: open).names.first { $0.title == "Questions" }
+            }
+            XCTAssertEqual(questions(2), XrayFoldedRow.Name(title: "Questions", spoken: "Questions, 2 open", dot: true))
+            XCTAssertEqual(questions(0), XrayFoldedRow.Name(title: "Questions", spoken: "Questions", dot: false))
+            XCTAssertEqual(questions(nil), XrayFoldedRow.Name(title: "Questions", spoken: "Questions", dot: false))
+            XCTAssertEqual(XrayFoldedRow(bottom: b, questionsOpen: 3).names.filter(\.dot).count, 1, "Questions alone")
+        }
+        let gate = XrayPanels.questionsTab
+        defer { XrayPanels.questionsTab = gate }
+        XrayPanels.questionsTab = { true }
+        let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
+        p.now = { XrayPanelTasksTests.now }
+        XCTAssertTrue(p.questionsOpen == nil, "no answer yet: unknown")
+        p.takeQuestions((0, XrayQuestionsTabTests.out))
+        XCTAssertEqual(p.questionsOpen, 2, "the answer's open questions")
+        p.takeQuestions((1, Data()))
+        XCTAssertTrue(p.questionsOpen == nil, "a failed read: the kept count is not current")
+        p.takeQuestions((0, XrayPanelTasksTests.ndjson([XrayQuestionsTabTests.header, XrayQuestionsTabTests.done])))
+        XCTAssertEqual(p.questionsOpen, 0, "an answer with none: 0, no dot")
+        p.takeQuestions((0, XrayQuestionsTabTests.out))
+        XrayPanels.questionsTab = { false }
+        XCTAssertTrue(p.questionsOpen == nil, "no Questions read: unknown")
+    }
+
+    /// #2392: the folded bottom builds no count title (no PRs, Agents or Shells title body); unfolded, its strip counts
+    /// as before. Hosted in a window that is never shown. Red when the folded bottom draws the capsule (mutant
+    /// 2392-bottom-counts).
+    func testFoldedBottomBuildsNoCountTitle() {
+        _ = ThemeStore.shared
+        withClearedKeys {
+            let store = AgentIslandStore(geometry: AgentWindowD1Tests.geometry)
+            store.sessions = [XrayBottomPaneTests.session()]
+            let b = XrayBottomPane()
+            b.fold(top: false, true)
+            var log: [String] = []
+            XrayBottomTitles.probe = { log.append($0) }
+            defer { XrayBottomTitles.probe = nil }
+            let t = XrayTarget(name: "api", dir: XrayBottomPaneTests.dir)
+            let (win, host) = AXTreeSupport.hosted(XrayBottomView(bottom: b, target: t, store: store, total: 600), CGSize(width: 480, height: 600))
+            defer { win.contentView = nil; win.close() }
+            @MainActor func settle() { for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() } }
+            settle()
+            XCTAssertGreaterThan(log.filter { $0 == "strip" }.count, 0, "control: the folded strip is drawn")
+            XCTAssertEqual(log.filter { $0 != "strip" }, [], "folded: no count title built")
+            b.fold(top: false, false)
+            settle()
+            XCTAssertGreaterThan(log.filter { $0 == "Shells" }.count, 0, "unfolded: the count titles as before")
+            XCTAssertFalse(win.isVisible, "never shown")
+        }
+    }
 }

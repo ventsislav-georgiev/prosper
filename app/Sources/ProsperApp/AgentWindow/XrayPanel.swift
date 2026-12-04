@@ -1156,6 +1156,8 @@ final class XrayPanelModel: ObservableObject {
     /// #2332: the top half shows its tab (false: folded to its strip, its polls stop). Seams, as `below`.
     var above: () -> Bool = { !XrayBottomPane.shared.topCollapsed }
     var unfoldTop: () -> Void = { XrayBottomPane.shared.showTop() }
+    /// #2392: the bottom pane is folded to its strip: the Questions poll goes on (its row's dot, questionsOpen). A seam.
+    var bottomFolded: () -> Bool = { XrayBottomPane.shared.collapsed }
     /// #2332: a poll found the top folded; the first tick it is unfolded again reads at once.
     var topFolded = false
 
@@ -1170,6 +1172,14 @@ final class XrayPanelModel: ObservableObject {
         case .memory: memory?.count ?? 0
         case .schedules: schedules?.shown(now: now()).count ?? 0   // #2014: pending rows; #2180: the rows the tab lists (a derived expired one is no count)
         }
+    }
+    /// #2392: the open questions a folded bottom's dot is drawn from (XrayFoldedRow); nil while unknown or not current:
+    /// no Questions read, none answered yet, kept rows with no answer since (pending), unavailable, a failed last read
+    /// (the rows kept from before it), or dch's stale or refreshing cached answer (questionsStaleSince).
+    var questionsOpen: Int? {
+        guard XrayPanels.questionsTab(), heard.contains(.questions), !pending.contains(.questions), !unavailable.contains(.questions),
+              questionsFails == 0, questionsStaleSince == nil else { return nil }
+        return questions?.open ?? 0
     }
     /// #2182: `tab` has no rows and its source has not answered yet (its title has no count, its list says "Reading…").
     /// #2183: a partial answer is not one (mark keeps it out of heard), so no "No …" while dch says rows may be missing.
@@ -2111,8 +2121,12 @@ struct XrayBottomView: View {
         // #2337 (QA v1113 n2): the chevron has its own slot after a Spacer, as the top's does; an overlay drew it over the
         // last tab (and took its clicks) in a drawer narrower than the capsule and the chevron
         return HStack(spacing: sz(6)) {
-            tabs
-            Spacer(minLength: 0)
+            if bottom.collapsed {   // #2392: the names alone, dimmed (no capsule, no count built)
+                if let panel { XrayFoldedBottom(panel: panel, bottom: bottom) } else { XrayFoldedRow(bottom: bottom, questionsOpen: nil) }
+            } else {
+                tabs
+                Spacer(minLength: 0)
+            }
             XrayFoldButton(bottom: bottom, top: false)   // #2332
         }
         .padding(.horizontal, sz(10))
@@ -2199,6 +2213,84 @@ struct XrayFoldButton: View {
         .help(Self.label(top: top, folded: folded))
         .accessibilityLabel(Self.label(top: top, folded: folded))
     }
+}
+
+/// #2392 (operator 2026-12-04: "the idea of collapsing is to stop seeing that info ... just show a text/name in dimmed
+/// text"): a folded drawer half's row: its tab names in the strip's order, joined by " \u{00B7} ", in the dim ink, on one
+/// line (the later names truncate first). No pill, no count: only Questions may carry the accent dot while a question is
+/// open. A name unfolds the half on that tab; a click anywhere else on the row unfolds it on the tab it showed.
+struct XrayFoldedRow: View {
+    struct Name: Equatable { let title: String, spoken: String; var dot = false }
+    let names: [Name]
+    let pick: @MainActor (Int) -> Void
+    let unfold: @MainActor () -> Void
+
+    /// The folded names' ink: the secondary ink at the faint mark's 0.6 (the task rows' blocked link); a hovered name is
+    /// drawn in the unselected tab ink (XrayTabLabelStyle.text(false)).
+    static var dim: Color { XrayInk.textSecondary.opacity(0.6) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(names.enumerated()), id: \.offset) { i, n in
+                if i > 0 { Text(verbatim: " \u{00B7} ").foregroundStyle(Self.dim).accessibilityHidden(true) }
+                XrayFoldedName(name: n) { pick(i) }.layoutPriority(Double(names.count - i))
+            }
+        }
+        .font(Neon.font(10.5, weight: .medium))
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { unfold() }
+    }
+}
+
+extension XrayFoldedRow {
+    /// The folded top: the panel's tabs (their names only: no title or count is worked out); a name selects its tab,
+    /// which unfolds the top (XrayPanelModel.select, #2332); the row unfolds it on the tab it showed.
+    init(top panel: XrayPanelModel) {
+        let tabs = panel.tabs
+        self.init(names: tabs.map { Name(title: $0.rawValue, spoken: $0.rawValue) },
+                  pick: { i in if tabs.indices.contains(i) { panel.select(tabs[i]) } }, unfold: { panel.unfoldTop() })
+    }
+
+    /// The folded bottom: its tabs; Questions with the dot and "Questions, N open" only while `open` (the panel's
+    /// questionsOpen) is known and above 0. A name shows its tab (which unfolds the pane); the row unfolds it on its tab.
+    init(bottom: XrayBottomPane, questionsOpen open: Int?) {
+        let tabs = XrayBottomTab.allCases
+        self.init(names: tabs.map { t in
+            let n = t == .questions ? open.flatMap { $0 > 0 ? $0 : nil } : nil
+            return Name(title: t.rawValue, spoken: n.map { "\(t.spoken), \($0) open" } ?? t.spoken, dot: n != nil)
+        }, pick: { i in if tabs.indices.contains(i) { bottom.show(tabs[i]) } }, unfold: { bottom.fold(top: false, false) })
+    }
+}
+
+/// #2392: one folded name: dim, brighter while hovered; Questions' accent dot after it.
+struct XrayFoldedName: View {
+    let name: XrayFoldedRow.Name
+    let action: @MainActor () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button { action() } label: {
+            HStack(spacing: sz(3)) {
+                Text(verbatim: name.title).truncationMode(.tail)
+                if name.dot { Circle().fill(XrayInk.accentInk).frame(width: sz(5), height: sz(5)) }
+            }
+            .foregroundStyle(hover ? XrayTabLabelStyle.text(false) : XrayFoldedRow.dim)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityLabel(name.spoken)
+    }
+}
+
+/// #2392: the folded bottom's row, redrawn by the panel's own observer (as XrayBottomTitle) when its Questions move.
+struct XrayFoldedBottom: View {
+    @ObservedObject var panel: XrayPanelModel
+    @ObservedObject var bottom: XrayBottomPane
+
+    var body: some View { XrayFoldedRow(bottom: bottom, questionsOpen: panel.questionsOpen) }
 }
 
 /// #2145: a bottom tab's name; Questions and Schedules with the panel's count ("Questions 2", "Schedules 1 \u{21BB}") while
@@ -3915,21 +4007,25 @@ struct XrayPanelView: View {
 
     @ViewBuilder var drawer: some View {
         // #2090: the titles once per body (they were counted in each strip copy); a copy redraws only when they change
-        let strip = panel.loaded ? XrayTabStrip.items(panel) : []   // #2182: tabs are always there; #2124: none built while Reading…
+        let strip = panel.loaded && !folded ? XrayTabStrip.items(panel) : []   // #2182: tabs are always there; #2124: none built while Reading…; #2392: none folded
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: sz(6)) {
-                // Narrow: the counts go first, then the names scroll (design 3.1); capsule buttons ignore no UI scale.
-                // #2124: no tabs yet (Reading..., or none): no strip, so an open builds none of its three copies or the scroll view
-                if !strip.isEmpty {
-                    ViewThatFits(in: .horizontal) {
-                        XrayTabStrip(items: strip, tab: panel.tab, counts: true, select: panel.select).equatable()
-                        XrayTabStrip(items: strip, tab: panel.tab, counts: false, select: panel.select).equatable()
-                        ScrollView(.horizontal, showsIndicators: false) {
+                if folded {
+                    XrayFoldedRow(top: panel)   // #2392: the names alone, dimmed (no strip, no count built)
+                } else {
+                    // Narrow: the counts go first, then the names scroll (design 3.1); capsule buttons ignore no UI scale.
+                    // #2124: no tabs yet (Reading..., or none): no strip, so an open builds none of its three copies or the scroll view
+                    if !strip.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            XrayTabStrip(items: strip, tab: panel.tab, counts: true, select: panel.select).equatable()
                             XrayTabStrip(items: strip, tab: panel.tab, counts: false, select: panel.select).equatable()
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                XrayTabStrip(items: strip, tab: panel.tab, counts: false, select: panel.select).equatable()
+                            }
                         }
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
                 XrayFoldButton(top: true)   // #2332
                 Button { panel.close() } label: {
                     Image(systemName: "xmark").font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
