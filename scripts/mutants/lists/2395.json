@@ -26,8 +26,8 @@
   {
    "name": "2395-no-timeout",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
-   "old": "            self.started[key] = nil\n",
-   "new": "            _ = key\n",
+   "old": "            self.started[key] = nil\n            self.failed[key] = nil\n",
+   "new": "            _ = key\n            self.failed[key] = nil\n",
    "expect": "killed"
   },
   {
@@ -78,6 +78,38 @@
    "old": "a.unknownText == b.unknownText && a.status == b.status && a.refresh == b.refresh",
    "new": "a.unknownText == b.unknownText && a.refresh == b.refresh",
    "expect": "killed"
+  },
+  {
+   "name": "2395f-no-privilege",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
+   "old": "return record.isLive && record.privileged",
+   "new": "return record.isLive",
+   "expect": "killed",
+   "note": "QA v1216 F2 (#2395)"
+  },
+  {
+   "name": "2395f-failure-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
+   "old": "let text = Self.failure(reply) else { return }",
+   "new": "let text = Self.failure(reply), false else { return }",
+   "expect": "killed",
+   "note": "QA v1216 F2 (#2395)"
+  },
+  {
+   "name": "2395f-failure-not-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
+   "old": "self.failed[key] = (text, checked)\n",
+   "new": "_ = (text, checked)\n",
+   "expect": "killed",
+   "note": "QA v1216 F2 (#2395)"
+  },
+  {
+   "name": "2395f-failure-not-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var text: String? { refresh.flatMap { model.failure($0) } ?? status }",
+   "new": "var text: String? { status }",
+   "expect": "killed",
+   "note": "QA v1216 F2 (#2395)"
   }
  ]
 }

@@ -19,8 +19,8 @@
   {
    "name": "2396-footer-collapses",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)\n            .frame(maxWidth: .infinity, alignment: .leading)\n",
-   "new": "        XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)\n            .frame(maxWidth: .infinity, alignment: .leading).frame(height: updating || !lines.isEmpty ? nil : 0)\n",
+   "old": "        XrayFooterLine.placeholder\n            .frame(maxWidth: .infinity, alignment: .leading)\n",
+   "new": "        XrayFooterLine.placeholder\n            .frame(maxWidth: .infinity, alignment: .leading).frame(height: updating || !lines.isEmpty ? nil : 0)\n",
    "expect": "killed"
   },
   {
@@ -85,6 +85,22 @@
    "old": "} else if leadSlot { Color.clear",
    "new": "} else if false && leadSlot { Color.clear",
    "expect": "killed"
+  },
+  {
+   "name": "2396f-placeholder-spinner",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        XrayFooterLine.placeholder\n            .frame(",
+   "new": "        XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)\n            .frame(",
+   "expect": "killed",
+   "note": "QA v1216 F1: killed by testTheHeightHolderIsNoLoadingLine (the hidden spinner is invisible offscreen; the body type is the pin)"
+  },
+  {
+   "name": "2396f-placeholder-height",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Color.clear.frame(width: spinnerSide, height: spinnerSide)\n            Text(verbatim: XrayPanelModel.updatingText).font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1)",
+   "new": "Color.clear.frame(width: spinnerSide, height: 0)\n            Text(verbatim: \"\").font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1)",
+   "expect": "killed",
+   "note": "QA v1216 F1: killed by testTheFooterHeightIsTheSameInEveryState"
   }
  ]
 }
