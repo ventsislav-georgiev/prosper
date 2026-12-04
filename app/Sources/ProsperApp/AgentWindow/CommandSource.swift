@@ -141,8 +141,9 @@ final class CommandSources {
     /// rows (a row break may stand for a space or none: a wrap; a backtick the screen lacks is dropped, the renderer's
     /// inline code), it covers the whole head row, all of it is on the screen, and it ends at a row's end or a word's end.
     /// Its text (backticks the screen lacks dropped, so never more than was shown) and the row it ends on replace the
-    /// block's. No source matches: `cmd` unchanged. Pure.
-    nonisolated static func resolve(_ cmd: XrayGridMarksView.HoverCommand, _ lines: [String],
+    /// block's. No source matches: `cmd` unchanged. #2401: a source that stops at a row whose token the screen join
+    /// (at `cols`) runs on into the next row (`glued`) is not taken. Pure.
+    nonisolated static func resolve(_ cmd: XrayGridMarksView.HoverCommand, _ lines: [String], cols: Int,
                                     sources: [String]) -> XrayGridMarksView.HoverCommand {
         guard !sources.isEmpty, cmd.row >= 0, cmd.row <= cmd.last, cmd.last < lines.count else { return cmd }
         let screen = cells(cmd, lines)
@@ -151,10 +152,25 @@ final class CommandSources {
         var best: (text: String, last: Int)?
         for s in sources {
             guard let m = match(s, screen), m.used >= headCount, m.last > best?.last ?? Int.min else { continue }
+            // #2401: an older, shorter command that ends where a split token goes on (the newer, whole one not yet in
+            // the transcript) would cut the command mid-token: the next source, or the screen join
+            if m.last < cmd.last, glued(cmd, lines, cols: cols, at: m.last) { continue }
             best = (m.text, m.last)
         }
         guard let best else { return cmd }
         return XrayGridMarksView.HoverCommand(row: cmd.row, text: best.text, last: best.last, col: cmd.col)
+    }
+
+    /// #2401: the screen join (XrayGridMarksView.joined at `cols`, the head's marker and "! " blanked as commandBlock
+    /// does) runs row `row` of `cmd` into row `row + 1` without a space: a token split at the row's end. False for the
+    /// block's last row or a row outside it. Pure.
+    nonisolated static func glued(_ cmd: XrayGridMarksView.HoverCommand, _ lines: [String], cols: Int, at row: Int) -> Bool {
+        guard cmd.row <= row, row < cmd.last, cmd.last < lines.count else { return false }
+        let head = String(repeating: " ", count: cmd.col + 2) + lines[cmd.row].dropFirst(cmd.col + 2)
+        let rows = [head] + lines[(cmd.row + 1)...(row + 1)]
+        let before = XrayGridMarksView.joined(Array(rows.dropLast()), cols: cols)
+        let after = XrayGridMarksView.joined(rows, cols: cols)
+        return after.count > before.count && after.dropFirst(before.count).first?.isWhitespace == false
     }
 
     /// One shown non-space character: its row, whether a space comes before it in the same row (nil: first in its row,

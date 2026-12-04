@@ -19,6 +19,9 @@ never leaks into release notes. When you start the next version's draft, drop th
 tag from the now-released section and put it on the new top draft.
 
 ## v2.187.0 *(unreleased)*
+- X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,
+  shorter command from the session matches the first row, and a "$ " shell prompt no longer takes
+  the indented output under it as part of the command. (#2401)
 
 ## v2.186.0
 - Improved: X-ray drawer tabs fill sooner: updates from a session's live X-ray stream are no longer

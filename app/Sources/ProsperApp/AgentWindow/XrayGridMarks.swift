@@ -360,7 +360,7 @@ final class XrayGridMarksView: NSView {
         let lines = (host?.viewportText() ?? "").components(separatedBy: "\n")
         guard let screen = Self.commandBlock(lines, at: c.row, cols: Int(g.columns)), g.cellHeightPixels > 0 else { return }
         // #2393: the transcript's line, when one matches, ends the command; a row past it (prose under it) shows no pill
-        let cmd = CommandSources.resolve(screen, lines, sources: commandSources.commands)
+        let cmd = CommandSources.resolve(screen, lines, cols: Int(g.columns), sources: commandSources.commands)
         guard c.row <= cmd.last else { return }
         screenCommand = screen
         showCommand(cmd, lines, g)
@@ -372,7 +372,7 @@ final class XrayGridMarksView: NSView {
         guard !pill.isHidden, let screen = screenCommand, let g = host?.gridMetrics else { return }
         let lines = (host?.viewportText() ?? "").components(separatedBy: "\n")
         guard commandStill(lines) else { return hideCommand() }
-        let cmd = CommandSources.resolve(screen, lines, sources: commandSources.commands)
+        let cmd = CommandSources.resolve(screen, lines, cols: Int(g.columns), sources: commandSources.commands)
         if cmd != hoveredCommand { showCommand(cmd, lines, g) }
     }
 
@@ -446,6 +446,10 @@ final class XrayGridMarksView: NSView {
     /// the row above it wrapped (`wraps`), up to a blank, marker or other head row; joined as one line (`joined`) without
     /// the "! " / "$ ". Nil for any other row, or past `cap` rows above it. Reads only the rows from the head to the
     /// block's end. Pure.
+    /// #2401: a column-0 "$ " head (a plain shell's prompt, not Claude Code's echo) takes no continuation: an indented
+    /// row under it is the command's output, even when the head row filled the wrap box.
+    /// shortcut: a plain shell's own wrap (column-0 rows) is not joined either; read the soft-wrap flag if Run ever
+    /// needs a wrapped shell command.
     nonisolated static func commandBlock(_ lines: [String], at row: Int, cols: Int, cap: Int = 12) -> HoverCommand? {
         func indent(_ i: Int) -> Int { lines[i].prefix(while: \.isWhitespace).count }
         func body(_ i: Int) -> Substring { lines[i].drop(while: \.isWhitespace) }
@@ -475,6 +479,7 @@ final class XrayGridMarksView: NSView {
         guard let col = head(top) else { return nil }
         var bottom = top
         while bottom + 1 < lines.count, bottom - top < cap, cont(bottom + 1), head(bottom + 1) == nil,
+              col > 0 || lines[top].hasPrefix("!"),   // #2401: a column-0 "$ " is a plain shell's prompt (output under it)
               indent(bottom + 1) >= (col > 0 ? col : 2), wraps(bottom) {
             bottom += 1
         }

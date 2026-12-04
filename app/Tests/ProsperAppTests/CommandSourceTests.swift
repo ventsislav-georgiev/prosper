@@ -38,7 +38,7 @@ final class CommandSourceTests: XCTestCase {
     func testTheOperatorsCaseTakesTheLineOnly() {
         let sources = S.commands(inText: Self.operatorMessage)
         XCTAssertEqual(sources, [Self.command])
-        let r = S.resolve(Self.operatorBlock(), Self.operatorRows, sources: sources)
+        let r = S.resolve(Self.operatorBlock(), Self.operatorRows, cols: 107, sources: sources)
         XCTAssertEqual(r.text, Self.command)
         XCTAssertEqual(r.last, 1, "the command's own row only")
         XCTAssertEqual(r.row, 1)
@@ -60,7 +60,7 @@ final class CommandSourceTests: XCTestCase {
         let sources = S.bashInputs(user)
         XCTAssertEqual(sources, [String(whole)])
         let block = V.HoverCommand(row: 0, text: V.joined(["  " + Self.wrapRows[0].dropFirst(2)] + Self.wrapRows[1...], cols: 107), last: 3, col: 0)
-        let r = S.resolve(block, Self.wrapRows, sources: ["echo wrap-clean-2354 alpha"] + sources)
+        let r = S.resolve(block, Self.wrapRows, cols: 107, sources: ["echo wrap-clean-2354 alpha"] + sources)
         XCTAssertEqual(r.text, String(whole))
         XCTAssertEqual(r.last, 3)
     }
@@ -69,12 +69,12 @@ final class CommandSourceTests: XCTestCase {
     /// source that does not cover the head row, runs past the screen or ends inside a word is taken.
     func testNoMatchKeepsTheScreenJoin() {
         let block = Self.operatorBlock()
-        XCTAssertEqual(S.resolve(block, Self.operatorRows, sources: []), block)
-        XCTAssertEqual(S.resolve(block, Self.operatorRows, sources: ["make apply PROJECT=dns"]), block, "another command")
-        XCTAssertEqual(S.resolve(block, Self.operatorRows, sources: ["cd"]), block, "short of the head row")
-        XCTAssertEqual(S.resolve(block, Self.operatorRows, sources: [Self.command + " && make plan"]), block, "past the screen")
-        XCTAssertEqual(S.resolve(block, Self.operatorRows, sources: [Self.command + " On"]), block, "inside a word")
-        XCTAssertEqual(S.resolve(block, Self.operatorRows, sources: [Self.command.replacingOccurrences(of: "&& make", with: "&&make")]),
+        XCTAssertEqual(S.resolve(block, Self.operatorRows, cols: 107, sources: []), block)
+        XCTAssertEqual(S.resolve(block, Self.operatorRows, cols: 107, sources: ["make apply PROJECT=dns"]), block, "another command")
+        XCTAssertEqual(S.resolve(block, Self.operatorRows, cols: 107, sources: ["cd"]), block, "short of the head row")
+        XCTAssertEqual(S.resolve(block, Self.operatorRows, cols: 107, sources: [Self.command + " && make plan"]), block, "past the screen")
+        XCTAssertEqual(S.resolve(block, Self.operatorRows, cols: 107, sources: [Self.command + " On"]), block, "inside a word")
+        XCTAssertEqual(S.resolve(block, Self.operatorRows, cols: 107, sources: [Self.command.replacingOccurrences(of: "&& make", with: "&&make")]),
                        block, "a space the row does not show")
     }
 
@@ -85,14 +85,48 @@ final class CommandSourceTests: XCTestCase {
         for message in ["! `make deploy ENV=qa NAME=api`\nThen check the rollout.", "- `! make deploy ENV=qa NAME=api`",
                         "> ! make `deploy` ENV=qa `NAME=api`"] {
             let sources = S.commands(inText: message)
-            let r = S.resolve(block, rows, sources: sources)
+            let r = S.resolve(block, rows, cols: 107, sources: sources)
             XCTAssertEqual(r.text, "make deploy ENV=qa NAME=api", message)
             XCTAssertEqual(r.last, 0, message)
             XCTAssertFalse(r.text.contains("`"), message)
         }
         // a screen that shows them keeps them
         let ticked = V.HoverCommand(row: 0, text: "echo `date`", last: 0, col: 2)
-        XCTAssertEqual(S.resolve(ticked, ["  ! echo `date`"], sources: ["echo `date`"]).text, "echo `date`")
+        XCTAssertEqual(S.resolve(ticked, ["  ! echo `date`"], cols: 107, sources: ["echo `date`"]).text, "echo `date`")
+    }
+
+    /// #2401: a "!" input in the capture's shape (column-0 head, the row filling Claude Code's 106-column box at 107
+    /// columns, the continuation indented 2) whose URL Claude Code split mid-way at the row's end.
+    static let splitToken = "https://downloads.example.com/prosper/releases/2.186.0/artifacts/mac/ProsperApp-2.186.0-arm64-"
+    static let splitRows = ["! curl -fLO " + splitToken, "  notarized.zip", "  ⎿ \u{A0}  % Total    % Received"]
+
+    /// #2401: red if an older, shorter command that ends where the screen split a token (the whole, newer one not yet in
+    /// the transcript) narrows the block to the half token, or if the whole one, once read, stops winning. The other
+    /// side: a source ending at a word wrap (the captured rows, joined with a space) still narrows, #2393's case.
+    func testAnOlderShorterSourceNeverCutsASplitToken() {
+        let rows = Self.splitRows, cols = 107
+        XCTAssertEqual(rows.first?.count, cols - V.wrapMargin, "the head row fills the box")
+        let block = V.commandBlock(rows, at: 0, cols: cols)
+        XCTAssertEqual(block, .init(row: 0, text: "curl -fLO " + Self.splitToken + "notarized.zip", last: 1, col: 0))
+        guard let block else { return }
+        XCTAssertTrue(S.glued(block, rows, cols: cols, at: 0))
+        let older = "curl -fLO " + Self.splitToken
+        XCTAssertEqual(S.resolve(block, rows, cols: cols, sources: [older]), block, "the screen join, not the half token")
+        XCTAssertEqual(S.resolve(block, rows, cols: cols, sources: [older, "ls -la"]), block)
+        let whole = "curl -fLO " + Self.splitToken + "notarized.zip"
+        XCTAssertEqual(S.resolve(block, rows, cols: cols, sources: [whole, older]), block, "the whole one, once read")
+        XCTAssertEqual(S.resolve(block, rows, cols: cols, sources: [older, whole]).text, whole, "an older whole one too")
+
+        // the captured wrap: rows joined with a space are no split, so a command ending at a row's end still ends it
+        let wrap = Array(Self.wrapRows.prefix(3))
+        let wrapped = V.HoverCommand(row: 0, text: V.joined(["  " + wrap[0].dropFirst(2)] + wrap[1...], cols: cols), last: 2, col: 0)
+        XCTAssertFalse(S.glued(wrapped, wrap, cols: cols, at: 0))
+        XCTAssertFalse(S.glued(wrapped, wrap, cols: cols, at: 1))
+        XCTAssertFalse(S.glued(wrapped, wrap, cols: cols, at: 2), "the block's last row")
+        let shorter = String(wrap[0].dropFirst(2)) + " " + String(wrap[1].dropFirst(2))
+        let r = S.resolve(wrapped, wrap, cols: cols, sources: [shorter])
+        XCTAssertEqual(r.text, shorter)
+        XCTAssertEqual(r.last, 1)
     }
 
     /// One assistant text entry, one user entry, as Claude Code writes them.
@@ -125,10 +159,10 @@ final class CommandSourceTests: XCTestCase {
         // both fit these rows (a wrap may stand for a space or none): the newest wins
         let rows = ["  ! echo abc", "  def"]
         let block = V.HoverCommand(row: 0, text: "echo abc def", last: 1, col: 2)
-        let r = S.resolve(block, rows, sources: sources)
+        let r = S.resolve(block, rows, cols: 107, sources: sources)
         XCTAssertEqual(r.text, "echo abc def")
         XCTAssertEqual(r.last, 1)
-        XCTAssertEqual(S.resolve(block, rows, sources: sources.reversed()).text, "echo abcdef", "the order decides")
+        XCTAssertEqual(S.resolve(block, rows, cols: 107, sources: sources.reversed()).text, "echo abcdef", "the order decides")
         XCTAssertEqual(S.commands(inText: "$ make \\\n  all\n1. ! not a head"), ["make all", "not a head"])
     }
 

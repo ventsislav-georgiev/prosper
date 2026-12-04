@@ -140,11 +140,13 @@ final class XrayCommandPillTests: XCTestCase {
         XCTAssertEqual(V.commandBlock(["! https://ex.com/abc", "  /d/e"], at: 1, cols: 21), .init(row: 0, text: "https://ex.com/abc/d/e", last: 1, col: 0))
         XCTAssertEqual(V.commandBlock(["! https://ex.com/abc", "  /d/e"], at: 1, cols: 22)?.text, "https://ex.com/abc /d/e")
 
-        // KNOWN FALSE JOIN, kept as today's behaviour until #2393 takes the command from the transcript (flip this row
-        // there): a "! cmd" line in Claude's prose (105 columns) with prose rows under it, at the operator's ~108-column
-        // pane (estimated from the report's screenshot). Each next first token would not have fit (110, 109, 110 > 107),
-        // so geometry reads all four rows as one wrapped command; the parent (box 108) joined them too. At 110 columns
-        // the parent left the head alone (110 > 110 is false) and the measured box (109) joins it: the one-column cost.
+        // The screen join alone (no transcript line matches) cannot tell a wrapped command from prose under it: a "! cmd"
+        // line in Claude's prose (105 columns) with prose rows under it, at the operator's ~108-column pane (estimated
+        // from the report's screenshot). Each next first token would not have fit (110, 109, 110 > 107), so geometry
+        // reads all four rows as one wrapped command; the parent (box 108) joined them too. At 110 columns the parent
+        // left the head alone (110 > 110 is false) and the measured box (109) joins it: the one-column cost. This row
+        // pins that fallback; the transcript's line narrows it to the head row (#2393, CommandSources.resolve, pinned in
+        // CommandSourceTests.testTheOperatorsCaseTakesTheLineOnly).
         let prose = [
             "  ! cd /Users/example/.todos/proj-1/work/42200/dns/terraform-stack-eu && make apply PROJECT=dns LAYER=dns",
             "  Once the two new DNS names resolve, I will confirm that the api image with the new plugin is now on",
@@ -152,7 +154,27 @@ final class XrayCommandPillTests: XCTestCase {
             "  #26060) and watch the rollout. The other two workers are still running now.",
         ]
         XCTAssertEqual(prose.first?.count, 105)
-        XCTAssertEqual(V.commandBlock(prose, at: 0, cols: 108)?.last, 3, "#2393: today a false join")
+        XCTAssertEqual(V.commandBlock(prose, at: 0, cols: 108)?.last, 3, "the screen join alone: the transcript narrows it")
+    }
+
+    /// #2401: red if a column-0 "$ " head in a plain shell takes an indented output row as its continuation because the
+    /// head row filled the wrap box (at cols - 1 or at cols), or if Claude Code's own column-0 "! cmd" echo in the same
+    /// geometry (the capture's shape: continuation indented 2) stops joining.
+    func testAColumn0ShellPromptTakesNoIndentedOutput() {
+        let cmd = "grep -rn --include=*.swift 'commandBlock' app/Sources app/Tests docs/notes.md", cols = 80
+        let output = "  app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift:449: commandBlock"
+        for head in ["$ " + cmd, "$ " + cmd + "/"] {
+            XCTAssertGreaterThanOrEqual(head.count, cols - V.wrapMargin, "the head row fills the box")
+            let rows = [head, output, "$ "]
+            XCTAssertEqual(V.commandBlock(rows, at: 0, cols: cols)?.last, 0, head)
+            XCTAssertTrue(V.commandBlock(rows, at: 1, cols: cols) == nil, "output is no command")
+            // the same rows as Claude Code's "! cmd" echo: a wrap
+            let echo = ["!" + head.dropFirst(), output]
+            XCTAssertEqual(V.commandBlock(echo, at: 1, cols: cols)?.last, 1, head)
+        }
+        // an indented "$ " head (Claude's prose) still takes its wrap; the captured column-0 "!" echo still joins whole
+        XCTAssertEqual(V.commandBlock(["  $ " + cmd.prefix(74), "  --color=never"], at: 0, cols: cols)?.last, 1)
+        XCTAssertEqual(V.commandBlock(Self.capture, at: 3, cols: Self.captureCols)?.last, 4)
     }
 
     /// #2354: red if Copy or Run on any row of the captured wrap takes less than the whole one-line command, or a click on
