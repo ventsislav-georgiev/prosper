@@ -175,6 +175,14 @@ final class XrayAgentSwitchTests: XCTestCase {
         let (x, y) = (XrayBottomAgents(bgClaude, now: 10_000), XrayBottomAgents(bgCodex, now: 10_000))
         XCTAssertEqual(x.lines, y.lines)
         XCTAssertFalse(x == y, "the Main row is part of the list's equality")
+        // #2396: Claude vs Codex also differ in `mainSlot`; two Claude lists alike but for Main (dch says the view is Main,
+        // so none is offered) keep mutant 2053-eq-no-main red
+        var onMain = bgClaude
+        onMain.viewing = "main"
+        let z = XrayBottomAgents(onMain, now: 10_000)
+        XCTAssertTrue(x.main != nil && z.main == nil && x.mainSlot == z.mainSlot, "control: only Main differs")
+        XCTAssertEqual(x.lines, z.lines)
+        XCTAssertFalse(x == z, "the Main row is part of the list's equality (same slot)")
     }
 
     // MARK: #2221 run_in_background, #2222 viewing
