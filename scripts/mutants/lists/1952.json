@@ -24,13 +24,6 @@
    "expect": "killed"
   },
   {
-   "name": "col0-continues",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
-   "old": "while col > 0, bottom + 1 < lines.count,",
-   "new": "while bottom + 1 < lines.count,",
-   "expect": "killed"
-  },
-  {
    "name": "always-space",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
    "old": "out += full.map { $0.tail + head > $0.box } == true ? \"\" : \" \"",

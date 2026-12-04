@@ -1,0 +1,48 @@
+{
+ "entry": "2354",
+ "filter": "XrayCommandPillTests",
+ "mutants": [
+  {
+   "name": "margin_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "    nonisolated static let wrapMargin = 1\n",
+   "new": "    nonisolated static let wrapMargin = 0\n",
+   "expect": "killed"
+  },
+  {
+   "name": "col0_no_continuation",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "        while bottom + 1 < lines.count, bottom - top < cap,",
+   "new": "        while col > 0, bottom + 1 < lines.count, bottom - top < cap,",
+   "expect": "killed"
+  },
+  {
+   "name": "indent_ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "indent(bottom + 1) >= (col > 0 ? col : 2), wraps(bottom)",
+   "new": "indent(bottom + 1) >= col, wraps(bottom)",
+   "expect": "killed"
+  },
+  {
+   "name": "output_joined",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "        func cont(_ i: Int) -> Bool { body(i).first.map { !\"\u23fa\u25cf\u23bf\u2502\u256d\u2570\".contains($0) } ?? false }",
+   "new": "        func cont(_ i: Int) -> Bool { body(i).first.map { !\"\u23fa\u25cf\u2502\u256d\u2570\".contains($0) } ?? false }",
+   "expect": "killed"
+  },
+  {
+   "name": "multiline_joined",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": "count > cols - wrapMargin\n",
+   "new": "count >= cols - wrapMargin\n",
+   "expect": "killed"
+  },
+  {
+   "name": "split_fill_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
+   "old": " : cols > wrapMargin && right.count == cols - wrapMargin ? right.count : 0\n",
+   "new": " : 0\n",
+   "expect": "killed"
+  }
+ ]
+}

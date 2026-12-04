@@ -5,8 +5,8 @@
   {
    "name": "2347-no-wrap-check",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
-   "old": "              indent(bottom + 1) >= col, wraps(bottom) {",
-   "new": "              indent(bottom + 1) >= col {",
+   "old": "              indent(bottom + 1) >= (col > 0 ? col : 2), wraps(bottom) {",
+   "new": "              indent(bottom + 1) >= (col > 0 ? col : 2) {",
    "expect": "killed",
    "note": "every indented row joins again; testOnlyARealWrapJoins list row ('owner/repo 2.')"
   },
@@ -21,8 +21,8 @@
   {
    "name": "2347-edge-ge",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayGridMarks.swift",
-   "old": "            return cols > 0 && right + 1 + body(i + 1).prefix(while: { !$0.isWhitespace }).count > cols",
-   "new": "            return cols > 0 && right + 1 + body(i + 1).prefix(while: { !$0.isWhitespace }).count >= cols",
+   "old": ".prefix(while: { !$0.isWhitespace }).count > cols - wrapMargin",
+   "new": ".prefix(while: { !$0.isWhitespace }).count >= cols - wrapMargin",
    "expect": "killed",
    "note": "a row that just fits counts as a wrap; testOnlyARealWrapJoins cols 52 row"
   }
