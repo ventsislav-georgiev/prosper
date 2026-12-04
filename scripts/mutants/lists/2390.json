@@ -1,0 +1,46 @@
+{
+ "entry": 2390,
+ "filter": "XrayLocalReaderTests|XrayRequestsTests",
+ "mutants": [
+  {
+   "name": "2390-gen-not-bumped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "    func close() {\n        generation += 1\n",
+   "new": "    func close() {\n",
+   "expect": "killed",
+   "note": "close() leaves the generation: a dial resuming after a close keeps its reader"
+  },
+  {
+   "name": "2390-gen-check-off",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "        guard generation == g else {   // closed during the dial",
+   "new": "        guard true || generation == g else {   // closed during the dial",
+   "expect": "killed",
+   "note": "a dial resuming after a close keeps its reader and pumps it"
+  },
+  {
+   "name": "2390-ask-cold-not-minus1",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "return Task.isCancelled || generation != g ? (-1, Data()) : nil }",
+   "new": "return Task.isCancelled ? (-1, Data()) : nil }",
+   "expect": "killed",
+   "note": "an ask whose dial was closed runs cold (a dch spawn for a hidden window)"
+  },
+  {
+   "name": "2390-write-exclusion-off",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "!rest.dropFirst().contains(where: { [\"--follow\", \"--clear\", \"--answer\", \"--requests\"].contains($0) })",
+   "new": "true",
+   "expect": "killed",
+   "note": "--follow/--clear/--answer/--requests asks go to the reader"
+  },
+  {
+   "name": "2390-ready-local-any",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "guard ((o?[\"ready\"] as? [String: Any])?[\"local\"] as? Bool) == true else {",
+   "new": "guard o != nil else {",
+   "expect": "killed",
+   "note": "any JSON ready line is taken as the local reader"
+  }
+ ]
+}
