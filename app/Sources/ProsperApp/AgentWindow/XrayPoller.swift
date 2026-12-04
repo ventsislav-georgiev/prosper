@@ -232,7 +232,7 @@ extension XrayPanelModel {
         lastRead = now()
         let env = target.env, a = target.args("memory")
         reading = Task { [weak self] in
-            let r = await run(dch, a, env), p = await XrayPanelModel.parsed(.memory, r)   // #2091: off main
+            let (r, p) = await XrayPanelModel.readFresh(.memory, run, dch, a, env)   // #2091: off main; #2391: fresh
             guard !Task.isCancelled, let self else { return }
             self.reading = nil
             self.quiet.note("m", r)
@@ -284,13 +284,13 @@ extension XrayPanelModel {
             failed = p.status != 0
             // #1972: an unchanged poll publishes nothing. #2182; #2183, #2259: a partial or cut read never replaces the
             // rows (Reading… / Updating…); a failed one keeps them (R3)
-            land(.tasks, failed: failed, final: p.final, ended: true) { put(\.tasks, p.tasks) }
+            land(.tasks, failed: failed, final: p.final, ended: true, fresh: p.fresh) { put(\.tasks, p.tasks) }   // #2391
             if p.status == XrayPanels.overCap { tasksRefused = true }   // #1407: no Tasks read again until the panel is reopened
             if failed { failedMtime = dch.flatMap(mtime) }
         case .questions: break   // #2210: takeQuestions(_ p:), above
         case .memory:
             if p.status == 1 || p.status == 6 || p.status == XrayPanels.overCap { refused.insert(.memory) }   // #2259 (QA n2): as chapters: rows stay, no poll
-            land(.memory, failed: p.status != 0, final: p.final, ended: true) { takeMemory(p.memory) }   // #2259
+            land(.memory, failed: p.status != 0, final: p.final, ended: true, fresh: p.fresh) { takeMemory(p.memory) }   // #2259, #2391
         case .chapters:
             put(\.unreachable, false)
             // #1972: each through put: a poll's unchanged answer publishes nothing (no redraw, nothing moves)

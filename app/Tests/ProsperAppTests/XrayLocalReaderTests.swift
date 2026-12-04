@@ -89,9 +89,10 @@ final class XrayLocalReaderTests: XCTestCase {
     }
 
     /// One ask's answer as the reader writes it: each one-shot line (a JSON object) wrapped, a stderr line, the end line.
-    nonisolated static func answer(_ n: Int, _ lines: [String], exit: Int = 0, why: String? = nil) -> [String] {
+    /// #2391: `kept`: the end line's "kept_ms" (dch 1.280.0's mark of an answer from its cache).
+    nonisolated static func answer(_ n: Int, _ lines: [String], exit: Int = 0, why: String? = nil, kept: Int? = nil) -> [String] {
         lines.map { #"{"req":\#(n),"line":\#($0)}"# } + [#"{"req":\#(n),"stderr":"note"}"#,
-                                                        #"{"req":\#(n),"exit":\#(exit),"why":\#(why.map { "\"\($0)\"" } ?? "null")}"#]
+                                                        #"{"req":\#(n),"exit":\#(exit),"why":\#(why.map { "\"\($0)\"" } ?? "null")\#(kept.map { ",\"kept_ms\":\($0)" } ?? "")}"#]
     }
 
     /// Echo: one line naming the ask's flag, then exit 0.
@@ -328,14 +329,21 @@ final class XrayLocalReaderTests: XCTestCase {
         XCTAssertEqual(s(2, "timeout"), -1)
         XCTAssertEqual(s(1, nil), 1)
         XCTAssertEqual(XrayLocalReader.status(exit: 0, why: nil, over: false, out: out)?.out, out)
+        // #2391: kept_ms goes up with the answer and changes no mapping
+        XCTAssertEqual(XrayLocalReader.status(exit: 0, why: nil, kept: true, over: false, out: out)?.out, out)
+        XCTAssertEqual(XrayLocalReader.status(exit: 0, why: nil, kept: true, over: false, out: out)?.kept, true)
+        XCTAssertEqual(XrayLocalReader.status(exit: 0, why: nil, over: false, out: out)?.kept, false)
+        XCTAssertTrue(XrayLocalReader.status(exit: 2, why: "refused", kept: true, over: false, out: out) == nil)
+        XCTAssertEqual(XrayLocalReader.status(exit: 2, why: "timeout", kept: true, over: false, out: out)?.status, -1)
     }
 
     // MARK: the drawer: the reader's snapshot beside the follow
 
     /// `schedules` (#2389): the reader's --schedules answer, nil: refused (exit 2, as an ask it does not take); `hold`:
     /// held instead (the row answers it). `target`: the panel's (a remote one has no reader). No until with no reader.
+    /// #2391: `kept`: the Tasks, Memory and Schedules answers carry "kept_ms".
     func withPanel(target: XrayTarget = XrayLocalReaderTests.local, schedules: [String]? = nil, exit: Int = 0, hold: Bool = false,
-                   _ body: (XrayFollowTests.Fake, XrayPanelModel, Spawns, XrayRequestsTests.Cold) async throws -> Void) async rethrows {
+                   kept: Bool = false, _ body: (XrayFollowTests.Fake, XrayPanelModel, Spawns, XrayRequestsTests.Cold) async throws -> Void) async rethrows {
         let (ok, follow) = (XrayPanels.followOK, XrayPanels.follow)
         defer { (XrayPanels.followOK, XrayPanels.follow) = (ok, follow) }
         let fake = XrayFollowTests.Fake()
@@ -347,10 +355,11 @@ final class XrayLocalReaderTests: XCTestCase {
             LocalChild { n, argv in
                 switch argv.dropFirst().first {
                 case "--json": nil
-                case "--tasks": XrayLocalReaderTests.answer(n, [XrayPanelTasksTests.header] + XrayPanelTasksTests.rows + [XrayPanelTasksTests.done])
-                case "--memory": XrayLocalReaderTests.answer(n, XrayPanelTasksTests.memory)
+                case "--tasks": XrayLocalReaderTests.answer(n, [XrayPanelTasksTests.header] + XrayPanelTasksTests.rows + [XrayPanelTasksTests.done],
+                                                            kept: kept ? 3120 : nil)
+                case "--memory": XrayLocalReaderTests.answer(n, XrayPanelTasksTests.memory, kept: kept ? 0 : nil)
                 case "--schedules" where hold: nil
-                case "--schedules" where schedules != nil: XrayLocalReaderTests.answer(n, schedules ?? [], exit: exit)
+                case "--schedules" where schedules != nil: XrayLocalReaderTests.answer(n, schedules ?? [], exit: exit, kept: kept ? 15 : nil)
                 default: XrayLocalReaderTests.answer(n, [], exit: 2, why: "refused")
                 }
             }
@@ -495,6 +504,78 @@ final class XrayLocalReaderTests: XCTestCase {
                 XCTAssertTrue(cold.calls.allSatisfy { !$0.contains("--schedules") }, name)
                 XCTAssertTrue(p.schedules == nil, name)
             }
+        }
+    }
+
+    // MARK: #2391: a fresh reader answer is ready at once, a kept one waits for the follow's block (#2184)
+
+    /// The reader's answers to the open (snapshot failed, so the follow fills Prompts), with `version` the probed dch.
+    func readerOpen(_ version: [Int], kept: Bool, schedules: [String]? = nil,
+                    _ body: (XrayFollowTests.Fake, XrayPanelModel) async throws -> Void) async throws {
+        XrayPanels.probed = DchCommand.Binary(path: Self.path, version: version)
+        try await withPanel(schedules: schedules, kept: kept) { fake, p, spawns, cold in
+            try await failSnapshot(spawns)
+            await p.reading?.value
+            XCTAssertTrue(p.follow?.running == true && p.follow?.state == nil, "control: a live follow that sent nothing")
+            XCTAssertTrue(cold.calls.allSatisfy { !$0.contains("--tasks") && !$0.contains("--memory") }, "control: both from the reader")
+            XCTAssertEqual(p.tasks?.tasks.isEmpty, false, "control: the reader's tasks on Tasks")
+            XCTAssertEqual(p.memory?.count, 1, "control: the reader's memory on Memory")
+            try await body(fake, p)
+        }
+    }
+
+    /// dch 1.280.0, no kept_ms: Tasks and Memory are whole and final at once (not "Updating…"), before the follow says
+    /// anything; still in awaitFollow (an ended follow's replay never lands over them); the follow's block then lands.
+    /// Red at base (held: pending until the follow's block), or with the kept_ms read or keptDch gate not feeding land.
+    func testAFreshReaderAnswerIsReadyAtOnce() async throws {
+        try await readerOpen([1, 280, 0], kept: false) { fake, p in
+            for t: XrayTab in [.tasks, .memory] {
+                XCTAssertTrue(p.heard.contains(t) && !p.pending.contains(t), "\(t): ready on the fresh answer")
+                XCTAssertFalse(p.updating(t), "\(t)")
+                XCTAssertTrue(p.awaitFollow.contains(t), "\(t): kept from an ended follow's older replay")
+            }
+            fake.send(1, XrayFollowTests.snapshot())
+            for l in XrayFollowTasksTests.blocks(tasks: ["9"], memories: ["m9"]) { fake.send(1, l) }
+            XCTAssertEqual(p.tasks?.tasks.map(\.id), ["9"], "the follow's block lands over the reader's")
+            XCTAssertTrue(p.heard.contains(.tasks) && !p.pending.contains(.tasks) && !p.awaitFollow.contains(.tasks))
+        }
+    }
+
+    /// dch 1.280.0, kept_ms on the end line (any value, 0 included): the #2184 hold as before, Updating… until the
+    /// follow's block. Red with kept_ms ignored (every answer fresh) or a kept answer marked ready.
+    func testAKeptReaderAnswerWaitsForTheFollow() async throws {
+        try await readerOpen([1, 280, 0], kept: true) { fake, p in
+            for t: XrayTab in [.tasks, .memory] {
+                XCTAssertTrue(p.awaitFollow.contains(t) && p.pending.contains(t), "\(t): #2184 held")
+                XCTAssertTrue(p.updating(t), "\(t)")
+            }
+            fake.send(1, XrayFollowTests.snapshot())
+            for l in XrayFollowTasksTests.blocks(tasks: ["9"], memories: ["m9"]) { fake.send(1, l) }
+            for t: XrayTab in [.tasks, .memory] { XCTAssertFalse(p.pending.contains(t), "\(t): the block settles it") }
+        }
+    }
+
+    /// A dch below 1.280.0 never sends kept_ms: its answer with no key may be kept, so it stays held. 1.279.0 is the
+    /// release just below the gate. Red with the gate dropped or keptDch lowered.
+    func testAnOlderDchsAnswerWithNoKeyWaitsForTheFollow() async throws {
+        for v in [[1, 279, 0], [1, 274, 0]] {
+            try await readerOpen(v, kept: false) { _, p in
+                for t: XrayTab in [.tasks, .memory] {
+                    XCTAssertTrue(p.awaitFollow.contains(t) && p.pending.contains(t), "\(v) \(t): #2184 held")
+                }
+            }
+        }
+    }
+
+    /// kept_ms on a --schedules answer (dch never sends it there) changes nothing: Schedules lands whole and ready, not
+    /// held, as without it; the kept Tasks beside it stays held. Red if the reader's schedules answer went through the
+    /// #2184 hold.
+    func testKeptOnASchedulesAnswerIsIgnored() async throws {
+        try await readerOpen([1, 280, 0], kept: true, schedules: S.schedules([S.cron("c1")])) { _, p in
+            XCTAssertEqual(p.schedules?.schedules.map(\.id), ["c1"])
+            XCTAssertTrue(p.heard.contains(.schedules) && !p.pending.contains(.schedules), "ready on the reader's answer")
+            XCTAssertFalse(p.awaitFollow.contains(.schedules))
+            XCTAssertTrue(p.pending.contains(.tasks), "control: the kept Tasks is held")
         }
     }
 }

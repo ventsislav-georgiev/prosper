@@ -43,6 +43,8 @@ tag from the now-released section and put it on the new top draft.
 - Improved: X-ray Schedules for a local session now fills from the resident dch reader (dch
   1.274.0+) before the live follow starts, so the tab is ready on open instead of waiting for the
   follow.
+- Improved: with dch 1.280.0 or later, the X-ray drawer's Tasks and Memory tabs show as ready as
+  soon as a fresh answer arrives, instead of waiting for the live feed. (#2391)
 
 ## v2.185.0
 - Stats: two sessions with the same name (same title, or ids sharing their first 8 characters) now

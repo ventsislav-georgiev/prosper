@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 
 // #1561 (Phase H, X-R b): the warm `dch --xray host:name --requests --json` connection (dch README v1.99.0:1278-1323,
 // dch.1 :2567). A remote pane's --json, --ref, --chapter and --clear reads go to the host as NDJSON requests on one
@@ -36,6 +37,9 @@ final class XrayRequests: NSObject {
     private(set) var locals: [String: XrayLocalReader] = [:]
     /// #2388: the local dch that takes `--xray --requests --json` with no session (dch #847).
     nonisolated static let localDch = [1, 274, 0]
+    /// #2391 (dch #886, 1.280.0): the local dch whose reader puts "kept_ms" on a kept answer's end line, so one without
+    /// it is fresh (an older dch never sends the key: below this, every answer may be kept, as before).
+    nonisolated static let keptDch = [1, 280, 0]
 
     /// #2388: a local target's reads may go to the local reader: a spawn (not XCTest with no fake) and the probed dch
     /// at localDch or later.
@@ -53,10 +57,13 @@ final class XrayRequests: NSObject {
             let reader = locals[dir] ?? XrayLocalReader(spawn: spawn)
             locals[dir] = reader
             let name = target.name
+            let marks = XrayPanels.probed.map { DchCommand.isAtLeast($0.version, Self.keptDch) } == true   // #2391
             return { path, args, env in
                 guard let argv = XrayRequests.localForm(args, name: name, stdin: XrayPanels.stdin.get()),
                       let r = await reader.ask(path, argv, env) else { return await cold(path, args, env) }
-                return r
+                // #2391: an answer with no kept_ms from a dch that marks kept ones is fresh: told to the caller's box
+                if marks, !r.kept { XrayPanels.fresh.get()?.withLock { $0 = true } }
+                return (r.status, r.out)
             }
         }
         let line = lines[target.name] ?? XrayRequestLine(name: target.name, spawn: spawn)
@@ -285,10 +292,11 @@ actor XrayLocalReader {
     /// #2389 (QA v1210 n1): asks that joined a dial already in flight (rows wait on it instead of sleeping).
     private(set) var joined = 0
     private var n: Int32 = 0
+    typealias Answer = (status: Int32, out: Data, kept: Bool)
     private struct Ask {
         let child: ObjectIdentifier
         var out = Data(), over = false
-        let done: CheckedContinuation<(status: Int32, out: Data)?, Never>
+        let done: CheckedContinuation<Answer?, Never>
     }
     private var asks: [Int32: Ask] = [:]
     private var running = 0
@@ -301,20 +309,21 @@ actor XrayLocalReader {
     }
 
     /// One ask (`argv`: what follows `dch --xray`, the session first). nil: run it cold (no reader, refused, lost).
-    func ask(_ path: String, _ argv: [String], _ env: [String: String]) async -> (status: Int32, out: Data)? {
+    /// #2391: `kept`: its end line carried "kept_ms" (dch answered from its cache); false for -1 (a timeout, a cancel).
+    func ask(_ path: String, _ argv: [String], _ env: [String: String]) async -> Answer? {
         guard !failed else { return nil }
         await acquire()
         defer { release() }
-        guard !Task.isCancelled else { return (-1, Data()) }
+        guard !Task.isCancelled else { return (-1, Data(), false) }
         let g = generation
-        guard let c = await dial(path, env) else { return Task.isCancelled || generation != g ? (-1, Data()) : nil }
+        guard let c = await dial(path, env) else { return Task.isCancelled || generation != g ? (-1, Data(), false) : nil }
         n = n == Int32.max ? 1 : n + 1   // dch takes 1...2147483647
         let id = n
         guard let line = XrayRequestLine.line(["req": Int(id), "argv": argv]), line.count <= Self.maxAsk else { return nil }
         let ns = UInt64(max(0, timeout) * 1e9)
         let watchdog = Task { [weak self] in
             try? await Task.sleep(nanoseconds: ns)
-            if !Task.isCancelled { await self?.finish(id, (-1, Data())) }
+            if !Task.isCancelled { await self?.finish(id, (-1, Data(), false)) }
         }
         defer { watchdog.cancel() }
         return await withTaskCancellationHandler {
@@ -322,7 +331,7 @@ actor XrayLocalReader {
                 asks[id] = Ask(child: ObjectIdentifier(c), done: k)
                 c.write(line)
             }
-        } onCancel: { Task { [weak self] in await self?.finish(id, (-1, Data())) } }
+        } onCancel: { Task { [weak self] in await self?.finish(id, (-1, Data(), false)) } }
     }
 
     /// Stdin EOF: dch answers the asks running, then exits 0; the next ask dials again (a failed dial is forgotten).
@@ -397,22 +406,24 @@ actor XrayLocalReader {
             }
             asks[id] = a
         } else if o.keys.contains("exit") {
-            finish(id, Self.status(exit: o["exit"] as? Int ?? -1, why: o["why"] as? String, over: a.over, out: a.out))
+            finish(id, Self.status(exit: o["exit"] as? Int ?? -1, why: o["why"] as? String, kept: o.keys.contains("kept_ms"),
+                                   over: a.over, out: a.out))
         }
     }
 
     /// The end line to today's statuses: over the cap (Prosper's or dch's `cap`) -> overCap; `cancel` and `timeout` ->
     /// -1; `refused` (dch's own refusal of the ask), `lost` and `busy` -> nil (cold, once); else the one-shot's exit.
-    static func status(exit e: Int, why: String?, over: Bool, out: Data) -> (status: Int32, out: Data)? {
-        if over || why == "cap" { return (XrayPanels.overCap, Data()) }
+    /// #2391 (dch #886, README v1.280.0): `kept`, the end line's "kept_ms" key (any value), goes up with the answer only.
+    static func status(exit e: Int, why: String?, kept: Bool = false, over: Bool, out: Data) -> Answer? {
+        if over || why == "cap" { return (XrayPanels.overCap, Data(), kept) }
         switch why {
         case "refused", "lost", "busy": return nil
-        case "cancel", "timeout": return (-1, Data())
-        default: return (Int32(clamping: e), out)
+        case "cancel", "timeout": return (-1, Data(), kept)
+        default: return (Int32(clamping: e), out, kept)
         }
     }
 
-    private func finish(_ id: Int32, _ r: (status: Int32, out: Data)?) {
+    private func finish(_ id: Int32, _ r: Answer?) {
         asks.removeValue(forKey: id)?.done.resume(returning: r)
     }
 

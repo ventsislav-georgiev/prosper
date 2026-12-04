@@ -243,6 +243,9 @@ final class XrayPanels: ObservableObject {
 
     /// #1410: the bytes `run` writes to the child's stdin, bound around one call (XrayTarget.viaStdin); nil: none.
     nonisolated static let stdin = TaskLocal<Data?>(wrappedValue: nil)
+    /// #2391: bound around one Tasks or Memory read (XrayPanelModel.readFresh): the local reader sets it when its answer
+    /// is fresh (no "kept_ms" on a dch at XrayRequests.keptDch or later); nil: nobody asks.
+    nonisolated static let fresh = TaskLocal<OSAllocatedUnfairLock<Bool>?>(wrappedValue: nil)
 
     /// The product's: the shared runCapturingBoth, bounded like a Remote Terminal call. Never under XCTest (rows put a
     /// fake here; no row runs a real dch).
@@ -345,6 +348,8 @@ struct XrayParsed: @unchecked Sendable {   // values only (the parsers' structs)
     var why: String?
     /// #2388: the local reader's snapshot asked beside a follow (readBoth): taken only by earlyFill's rule.
     var beforeFollow = false
+    /// #2391: .tasks and .memory: the local reader said this answer is fresh (not kept): no #2184 hold (land).
+    var fresh = false
 
     /// Rows count the work: every parse, and the ones run on the main thread (the reads must add none there).
     static let parses = OSAllocatedUnfairLock(initialState: (all: 0, main: 0))
@@ -663,8 +668,8 @@ final class XrayPanelModel: ObservableObject {
         // #2091: each answer is parsed off main (XrayPanelModel.parsed); this actor takes the parsed values only
         reading = Task { [weak self] in
             await withTaskGroup(of: XrayParsed?.self) { g in
-                g.addTask { await XrayPanelModel.parsed(.tasks, await run(dch, a, env)) }
-                g.addTask { await XrayPanelModel.parsed(.memory, await run(dch, b, env)) }
+                g.addTask { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p }   // #2391
+                g.addTask { await XrayPanelModel.readFresh(.memory, run, dch, b, env).p }
                 g.addTask {
                     guard let r = await chapters() else { return nil }
                     var p = await XrayPanelModel.parsed(refsOnly ? .refs : .chapters, r, refs: refsRead)
@@ -802,6 +807,16 @@ final class XrayPanelModel: ObservableObject {
     /// #2091: parse, off the main actor (a detached task, as XrayRichBlock.parse); the caller takes the value on main.
     nonisolated static func parsed(_ kind: XrayParsed.Kind, _ r: (status: Int32, out: Data), refs: Bool = false) async -> XrayParsed {
         await Task.detached(priority: .userInitiated) { XrayPanelModel.parse(kind, r, refs: refs) }.value
+    }
+
+    /// #2391: a Tasks or Memory read, parsed off main, `fresh` set when the local reader said so (XrayPanels.fresh).
+    nonisolated static func readFresh(_ kind: XrayParsed.Kind, _ run: XrayPanels.Run, _ dch: String, _ args: [String],
+                                      _ env: [String: String]) async -> (r: (status: Int32, out: Data), p: XrayParsed) {
+        let box = OSAllocatedUnfairLock(initialState: false)
+        let r = await XrayPanels.fresh.withValue(box) { await run(dch, args, env) }
+        var p = await parsed(kind, r)
+        p.fresh = box.withLock { $0 }
+        return (r, p)
     }
 
     /// The open's reads all answered.
@@ -954,7 +969,9 @@ final class XrayPanelModel: ObservableObject {
     /// under "Updating…", none says "Reading…": partial rows are never shown, alone or over a list); a failure with a
     /// list shown keeps it and drops "Updating…" (keepShown), with none it says unavailable as before. `ended`: the read
     /// is over (a one-shot answer, an ended follow): its partial rows show when no whole answer is on screen, cut.
-    func land(_ t: XrayTab, failed: Bool = false, final: Bool = true, ended: Bool = false, _ rows: () -> Void) {
+    /// #2391: `fresh` (the local reader's answer, not kept, XrayParsed.fresh): ready at once, still in awaitFollow (an
+    /// ended follow's older replay never lands over it, as over a held one; the follow's next block replaces it).
+    func land(_ t: XrayTab, failed: Bool = false, final: Bool = true, ended: Bool = false, fresh: Bool = false, _ rows: () -> Void) {
         if failed, has(t) { return keepShown(t) }
         if !failed, !final, !ended || whole(t) { return mark(t, false, final: false) }
         rows()
@@ -964,7 +981,7 @@ final class XrayPanelModel: ObservableObject {
         // swaps in but stays "Updating…" until the follow's own block lands, or the follow ends or fails
         let held = ended && final && !failed && followed(t)
         if held { awaitFollow.insert(t) } else if !ended { awaitFollow.remove(t) }
-        mark(t, failed, final: final && !held)
+        mark(t, failed, final: final && (!held || fresh))
     }
 
     /// #2184: a running follow carries `t`'s block (Tasks and Memory with --tasks, Schedules with --schedules).
