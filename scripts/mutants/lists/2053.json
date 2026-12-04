@@ -133,10 +133,10 @@
   {
    "name": "2053-eq-no-main",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "a.finished == b.finished && a.main == b.main }",
-   "new": "a.finished == b.finished }",
+   "old": "a.main == b.main && a.mainSlot == b.mainSlot }",
+   "new": "a.mainSlot == b.mainSlot }",
    "expect": "killed",
-   "note": "#2053: XrayBottomAgents == ignores main; the row that must fail: testClickabilityByStateAndSession (\"the Main row is part of the list's equality\")"
+   "note": "#2053: XrayBottomAgents == ignores main; the row that must fail: testClickabilityByStateAndSession (\"the Main row is part of the list's equality\") Re-anchored after #2396 (the == gained mainSlot)."
   }
  ]
 }

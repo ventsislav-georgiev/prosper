@@ -61,10 +61,10 @@
   {
    "name": "agents-eq-false",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main }",
+   "old": "nonisolated static func == (a: Self, b: Self) -> Bool { a.lines == b.lines && a.finished == b.finished && a.main == b.main && a.mainSlot == b.mainSlot }",
    "new": "nonisolated static func == (a: Self, b: Self) -> Bool { false }",
    "expect": "killed",
-   "note": "testListBodyRunsOnlyWhenItsLinesChange: an alias-only publish evaluates the body"
+   "note": "testListBodyRunsOnlyWhenItsLinesChange: an alias-only publish evaluates the body Re-anchored after #2396 (mainSlot)."
   }
  ]
 }

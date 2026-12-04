@@ -5,10 +5,10 @@
   {
    "name": "2207-footer-hidden",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if let footer, lines != nil {",
-   "new": "if let footer, lines == nil {",
+   "old": "Text(verbatim: lines == nil ? \" \" : footer ?? \" \")",
+   "new": "Text(verbatim: lines != nil ? \" \" : footer ?? \" \")",
    "expect": "killed",
-   "note": "#2207: `if let footer, lines == nil` (footer never drawn with rows); the row that must fail is XrayBottomFooterTests/testMergedCountIsAFooterPinnedToThePaneBottom (count read 0 times)"
+   "note": "#2207: `if let footer, lines == nil` (footer never drawn with rows); the row that must fail is XrayBottomFooterTests/testMergedCountIsAFooterPinnedToThePaneBottom (count read 0 times) Re-anchored after #2396: the footer row is always laid out; the mutant blanks its text whenever rows show."
   },
   {
    "name": "2207-footer-always",

@@ -1,0 +1,90 @@
+{
+ "entry": "2396",
+ "filter": "XrayDrawerFixedLayoutTests|XrayPanelPromptMemoTests",
+ "mutants": [
+  {
+   "name": "2396-strip-until-loaded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        let strip = folded ? [] : XrayTabStrip.items(panel)\n",
+   "new": "        let strip = folded || !panel.loaded ? [] : XrayTabStrip.items(panel)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2396-updating-above",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "    func rows(_ t: XrayTab) -> some View { list(t) }\n",
+   "new": "    func rows(_ t: XrayTab) -> some View {\n        VStack(alignment: .leading, spacing: 0) {\n            if panel.updating(t) { XrayLoadingLine(text: XrayPanelModel.updatingText).padding(.horizontal, sz(10)).padding(.top, sz(6)) }\n            list(t)\n        }\n    }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2396-footer-collapses",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)\n            .frame(maxWidth: .infinity, alignment: .leading)\n",
+   "new": "        XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)\n            .frame(maxWidth: .infinity, alignment: .leading).frame(height: updating || !lines.isEmpty ? nil : 0)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2396-variant-counts",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "slot: counts && XrayPillText.slotted(t))",
+   "new": "slot: counts && XrayPillText.slotted(t) && item.count != nil)",
+   "expect": "killed"
+  },
+  {
+   "name": "2396-slot-sized",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Text(verbatim: Self.template).monospacedDigit().lineLimit(1)",
+   "new": "Text(verbatim: count ?? \"\").monospacedDigit().lineLimit(1)",
+   "expect": "killed"
+  },
+  {
+   "name": "2396b-cap-999",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "c.filter(\\.isNumber).count > 2 ? template + mark",
+   "new": "c.filter(\\.isNumber).count > 3 ? template + mark",
+   "expect": "killed"
+  },
+  {
+   "name": "2396b-count-leading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".overlay(alignment: .center) {\n                        if let count {",
+   "new": ".overlay(alignment: .leading) {\n                        if let count {",
+   "expect": "killed"
+  },
+  {
+   "name": "2396b-bottom-no-slot",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "count: XrayPillText.count(title, name: t.rawValue), slot: true)",
+   "new": "count: XrayPillText.count(title, name: t.rawValue), slot: false)",
+   "expect": "killed"
+  },
+  {
+   "name": "2396b-spoken-capped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "n.map { \"\\(t.spoken), \\($0) \\(t == .prs",
+   "new": "n.map { \"\\(t.spoken), \\($0 > 99 ? \"99+\" : \"\\($0)\") \\(t == .prs",
+   "expect": "killed"
+  },
+  {
+   "name": "2396b-template-wide",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static let template = \"99+\"",
+   "new": "static let template = \"\\u{2265}9999\"",
+   "expect": "killed"
+  },
+  {
+   "name": "2396b-search-note-above",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            if panel.searchReading { XrayLoadingLine",
+   "new": "            if let n = panel.searchNote { faint(n) }\n            if panel.searchReading { XrayLoadingLine",
+   "expect": "killed"
+  },
+  {
+   "name": "2396b-main-no-slot",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "} else if leadSlot { Color.clear",
+   "new": "} else if false && leadSlot { Color.clear",
+   "expect": "killed"
+  }
+ ]
+}

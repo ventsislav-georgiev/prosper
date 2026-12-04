@@ -61,10 +61,10 @@
   {
    "name": "2183-updating-row-gone-view",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        VStack(alignment: .leading, spacing: 0) {\n            if panel.updating(t) {",
-   "new": "        VStack(alignment: .leading, spacing: 0) {\n            if false {",
+   "old": "XrayFooterLine(updating: panel.updating(t), lines: lines)",
+   "new": "XrayFooterLine(updating: false, lines: lines)",
    "expect": "survives",
-   "note": "#2183: expected survivor: no row renders the drawer body (needs a window host); the model side is pinned by 2183-updating-gone-model"
+   "note": "#2183: expected survivor: no row renders the drawer body (needs a window host); the model side is pinned by 2183-updating-gone-model Re-anchored after #2396: \"Updating…\" moved into the fixed footer (footerBar)."
   },
   {
    "name": "2183-count-while-partial",
