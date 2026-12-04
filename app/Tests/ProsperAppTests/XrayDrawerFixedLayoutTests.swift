@@ -223,15 +223,55 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
     func testTheFooterHeightIsTheSameInEveryState() {
         let saved = ThemeRuntime.scale
         defer { ThemeRuntime.scale = saved }
-        for scale: CGFloat in [0.7, 1.0] {
+        for scale: CGFloat in [0.7, 0.85, 1.0] {
             ThemeRuntime.scale = scale
             let states: [(Bool, [String])] = [(false, []), (false, ["partial"]), (false, ["host unreachable", "partial", "3 not shown"]),
                                               (true, []), (true, ["partial"])]
             let heights = states.map { fitting(XrayFooterLine(updating: $0.0, lines: $0.1).frame(width: 300)).height }
             XCTAssertGreaterThan(heights.first ?? 0, 0, "measured at \(scale)")
             XCTAssertEqual(Set(heights.map { ($0 * 2).rounded() }).count, 1, "one height at \(scale): \(heights)")
+            let line = fitting(XrayLoadingLine(text: XrayPanelModel.updatingText)).height
+            XCTAssertEqual(heights.first ?? 0, line, accuracy: 0.5, "the footer is as high as the Updating… line itself at \(scale)")
         }
         XCTAssertEqual(XrayFooterLine(updating: false, lines: ["a", "b"]).text, "a \u{00B7} b")
+    }
+
+    /// QA v1216 F1: a settled footer's height holder is never a hidden XrayLoadingLine (a hidden view keeps its
+    /// indeterminate ProgressView mounted). Offscreen a hidden spinner shows in neither the AX tree nor the NSView tree,
+    /// so the body's runtime type is the pin: XrayLoadingLine only once, in the overlay that draws Updating….
+    /// Red with the placeholder back to a hidden XrayLoadingLine (mutant 2396f-placeholder-spinner).
+    func testTheHeightHolderIsNoLoadingLine() {
+        for updating in [false, true] {
+            let t = String(reflecting: type(of: XrayFooterLine(updating: updating, lines: ["partial"]).body))
+            XCTAssertEqual(t.components(separatedBy: "XrayLoadingLine").count - 1, 1, "only the overlay's Updating… line: \(t)")
+        }
+    }
+
+    /// QA v1216 F1: the spinner exists only while updating. A non-updating footer (blank or with text) mounts no
+    /// ProgressView (no AX busy indicator, no NSProgressIndicator under the hosting view); an updating one mounts one.
+    /// Red with the placeholder back to a hidden XrayLoadingLine (mutant 2396f-placeholder-spinner).
+    func testOnlyAnUpdatingFooterMountsASpinner() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        func spinners(updating: Bool, lines: [String]) -> (ax: Int, ns: Int, said: Bool) {
+            let (win, host) = AXTreeSupport.hosted(XrayFooterLine(updating: updating, lines: lines), CGSize(width: 300, height: 40))
+            defer { win.contentView = nil; win.close() }
+            let want = updating ? XrayPanelModel.updatingText : lines.first
+            let tree = AXTreeSupport.poll(host) { nodes in want == nil || nodes.contains { $0.names.contains(want ?? "") } }
+            func ns(_ v: NSView) -> Int { (v is NSProgressIndicator ? 1 : 0) + v.subviews.map(ns).reduce(0, +) }
+            return (tree.filter { $0.role == "AXBusyIndicator" || $0.role == "AXProgressIndicator" }.count, ns(host),
+                    want == nil || tree.contains { $0.names.contains(want ?? "") })
+        }
+        for lines in [[], ["partial"]] as [[String]] {
+            let r = spinners(updating: false, lines: lines)
+            XCTAssertTrue(r.said, "control: the footer drew \(lines)")
+            XCTAssertEqual(r.ax, 0, "no busy indicator in a settled footer \(lines)")
+            XCTAssertEqual(r.ns, 0, "no NSProgressIndicator in a settled footer \(lines)")
+        }
+        let u = spinners(updating: true, lines: [])
+        XCTAssertTrue(u.said, "control: Updating… drawn")
+        XCTAssertTrue(u.ax + u.ns > 0, "the spinner is there while updating: \(u)")
     }
 
     /// Switching "Updating…" on and off over the shown Tasks list moves neither the filter nor the first row under it;
@@ -262,6 +302,8 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
         p.mark(.tasks, false, final: false)   // dch's partial answer: Updating… over the shown list (#2183)
         XCTAssertTrue(p.updating(.tasks), "control: updating")
         let updating = filterAndFirstRow(updating: true)
+        XCTAssertTrue(AXTreeSupport.poll(host) { $0.contains { $0.names.contains(XrayPanelModel.updatingText) } }
+            .contains { $0.names.contains(XrayPanelModel.updatingText) && $0.frame.height > 0 }, "Updating… actually shows in the footer")
         p.mark(.tasks, false)
         XCTAssertFalse(p.updating(.tasks))
         let again = filterAndFirstRow(updating: false)

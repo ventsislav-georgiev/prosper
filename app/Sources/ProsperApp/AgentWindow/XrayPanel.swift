@@ -4690,8 +4690,19 @@ struct XrayFooterLine: View {
     let lines: [String]
     var text: String { lines.joined(separator: " \u{00B7} ") }
 
+    /// QA v1216 F1: the height holder is static (a clear box the size of the mini spinner and the same hidden text), never
+    /// a hidden XrayLoadingLine: that kept an indeterminate ProgressView mounted, animating, in every shown tab.
+    static let spinnerSide: CGFloat = 10
+    static var placeholder: some View {
+        HStack(spacing: sz(6)) {
+            Color.clear.frame(width: spinnerSide, height: spinnerSide)
+            Text(verbatim: XrayPanelModel.updatingText).font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1)
+        }
+        .hidden().accessibilityHidden(true)
+    }
+
     var body: some View {
-        XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)
+        XrayFooterLine.placeholder
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .leading) {
                 if updating {
