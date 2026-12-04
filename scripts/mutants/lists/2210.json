@@ -5,10 +5,10 @@
   {
    "name": "2210-asked-needs-rows",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "let asked = below == .questions && XrayPanels.questionsTab()",
-   "new": "let asked = below == .questions && XrayPanels.questionsTab() && questions != nil",
+   "old": "let asked = (below == .questions || bottomFolded()) && XrayPanels.questionsTab()",
+   "new": "let asked = (below == .questions || bottomFolded()) && XrayPanels.questionsTab() && questions != nil",
    "expect": "killed",
-   "note": "#2210: XrayPoller tick: asked adds \"&& questions != nil\" (base's guard); the row that must fail is XrayQuestionsRetryTests/testTransientFailureThenSuccessShowsRows, testEmptyListKeepsPolling (no read after a failure or an empty list: [2, 7] and [30] come back [])"
+   "note": "#2210: XrayPoller tick: asked adds \"&& questions != nil\" (base's guard); the row that must fail is XrayQuestionsRetryTests/testTransientFailureThenSuccessShowsRows, testEmptyListKeepsPolling (no read after a failure or an empty list: [2, 7] and [30] come back []) #2392: re-anchored."
   },
   {
    "name": "2210-no-backoff",
@@ -32,7 +32,7 @@
    "old": "if questionsFails > Self.questionsBackoff.count, !has(.questions)",
    "new": "if questionsFails >= Self.questionsBackoff.count, !has(.questions)",
    "expect": "killed",
-   "note": "#2210: \">\" -> \">=\" on the retries-ran-out test; the row that must fail is XrayQuestionsRetryTests/testTransientFailureThenSuccessShowsRows (\"Questions unavailable\" after three failures, the row expects Reading\u2026)"
+   "note": "#2210: \">\" -> \">=\" on the retries-ran-out test; the row that must fail is XrayQuestionsRetryTests/testTransientFailureThenSuccessShowsRows (\"Questions unavailable\" after three failures, the row expects Reading…)"
   },
   {
    "name": "2210-refusal-is-failure",
@@ -40,7 +40,7 @@
    "old": "p.outcome = r.status == 2 ? .refused : .failed",
    "new": "p.outcome = r.status == 2 ? .failed : .failed",
    "expect": "killed",
-   "note": "#2210: parse: exit 2 -> .failed; the row that must fail is XrayQuestionsRetryTests/testRefusalSaysUnavailable, testOutcomes (also XrayTabsStayTests/testBottomQuestionsAndSchedulesSayEmptyOrUnavailable) (a refusal stays Reading\u2026 / No questions and retries at 2 s)"
+   "note": "#2210: parse: exit 2 -> .failed; the row that must fail is XrayQuestionsRetryTests/testRefusalSaysUnavailable, testOutcomes (also XrayTabsStayTests/testBottomQuestionsAndSchedulesSayEmptyOrUnavailable) (a refusal stays Reading… / No questions and retries at 2 s)"
   },
   {
    "name": "2210-refusal-fast-retry",

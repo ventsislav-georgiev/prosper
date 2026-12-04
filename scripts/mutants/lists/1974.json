@@ -62,10 +62,10 @@
   {
    "name": "q-poll-always",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "let asked = below == .questions && XrayPanels.questionsTab()",
+   "old": "let asked = (below == .questions || bottomFolded()) && XrayPanels.questionsTab()",
    "new": "let asked = XrayPanels.questionsTab()",
    "expect": "killed",
-   "note": "#2145: anchor moved (Questions polls on below, its own clock). #2210: re-anchored (asked no longer needs rows)."
+   "note": "#2145: anchor moved (Questions polls on below, its own clock). #2210: re-anchored (asked no longer needs rows). #2392: re-anchored."
   },
   {
    "name": "q-poll-never",

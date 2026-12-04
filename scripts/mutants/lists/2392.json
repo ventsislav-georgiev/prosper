@@ -1,0 +1,63 @@
+{
+ "entry": "2392",
+ "filter": "XrayDrawerFoldTests|XrayQuestionsTabTests",
+ "mutants": [
+  {
+   "name": "2392-top-counts",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayFoldedRow(top: panel)   // #2392",
+   "new": "XrayTabStrip(panel: panel, counts: true)   // #2392",
+   "expect": "killed"
+  },
+  {
+   "name": "2392-bottom-counts",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            if bottom.collapsed {   // #2392: the names alone, dimmed (no capsule, no count built)\n",
+   "new": "            if false {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2392-dot-at-zero",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let n = t == .questions ? open.flatMap { $0 > 0 ? $0 : nil } : nil",
+   "new": "let n = t == .questions ? open.flatMap { $0 >= 0 ? $0 : nil } : nil",
+   "expect": "killed"
+  },
+  {
+   "name": "2392-dot-unknown",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard XrayPanels.questionsTab(), heard.contains(.questions), !pending.contains(.questions), !unavailable.contains(.questions),\n              questionsFails == 0, questionsStaleSince == nil else { return nil }",
+   "new": "guard XrayPanels.questionsTab() else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "2392-wrong-tab",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayFoldedName(name: n) { pick(i) }",
+   "new": "XrayFoldedName(name: n) { pick(min(i + 1, names.count - 1)) }",
+   "expect": "survives",
+   "note": "the body's ForEach closure is reached only by a click (no test synthesises one, operator rule); the rows call pick(i) directly, so a shifted index in the view body is read, not run (gate 2026-12-04: EXIT 0)"
+  },
+  {
+   "name": "2392-row-noop-top",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "unfold: { panel.unfoldTop() })",
+   "new": "unfold: { })",
+   "expect": "killed"
+  },
+  {
+   "name": "2392-row-noop-bottom",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "unfold: { bottom.fold(top: false, false) })",
+   "new": "unfold: { })",
+   "expect": "killed"
+  },
+  {
+   "name": "2392-folded-no-poll",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "let asked = (below == .questions || bottomFolded()) && XrayPanels.questionsTab()",
+   "new": "let asked = below == .questions && XrayPanels.questionsTab()",
+   "expect": "killed"
+  }
+ ]
+}

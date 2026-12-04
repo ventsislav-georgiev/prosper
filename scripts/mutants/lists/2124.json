@@ -37,18 +37,18 @@
   {
    "name": "2124-strip-always",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                if !strip.isEmpty {\n                    ViewThatFits(in: .horizontal) {",
-   "new": "                if true {\n                    ViewThatFits(in: .horizontal) {",
+   "old": "                    if !strip.isEmpty {\n                        ViewThatFits(in: .horizontal) {",
+   "new": "                    if true {\n                        ViewThatFits(in: .horizontal) {",
    "expect": "killed",
-   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: no strip copy built while reading (0 strip bodies)"
+   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: no strip copy built while reading (0 strip bodies) #2392: re-anchored."
   },
   {
    "name": "2124-strip-never",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                if !strip.isEmpty {\n                    ViewThatFits(in: .horizontal) {",
-   "new": "                if strip.isEmpty {\n                    ViewThatFits(in: .horizontal) {",
+   "old": "                    if !strip.isEmpty {\n                        ViewThatFits(in: .horizontal) {",
+   "new": "                    if strip.isEmpty {\n                        ViewThatFits(in: .horizontal) {",
    "expect": "killed",
-   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: the tabs came: the strip is built"
+   "note": "XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsNoTabStrip: the tabs came: the strip is built #2392: re-anchored."
   },
   {
    "name": "2124-probe-off",
