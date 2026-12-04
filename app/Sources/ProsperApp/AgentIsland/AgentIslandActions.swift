@@ -595,18 +595,18 @@ extension AgentIsland {
 
     /// #2378: the restarts that move local masters older than `bundled` onto it, one by name per stale row. Remote rows
     /// ("@host" dirs) are never touched; a master at or above `bundled` is never restarted (no downgrade); a row with no
-    /// known version (#2379: "" when the list could not say) is never stale; a row in `tried` at this version is not tried again.
+    /// known version (#2379: "" when the list could not say) is never stale; each job carries its row's version as `from` (#2386, for the follow log); a row in `tried` at this version is not tried again.
     static func followJobs(_ sessions: [AgentSession], bundled: [Int], tried: [AgentSessionKey: [Int]])
-        -> [(dir: String, names: [String], args: [String])] {
+        -> [(dir: String, names: [String], args: [String], from: String)] {
         guard DchCommand.isAtLeast(bundled, restartMinimum) else { return [] }
         let local = sessions.filter { !$0.key.dir.hasPrefix("@") }
-        var jobs: [(dir: String, names: [String], args: [String])] = []
+        var jobs: [(dir: String, names: [String], args: [String], from: String)] = []
         for dir in Set(local.map(\.key.dir)).sorted() {
             for s in local where s.key.dir == dir {
                 let v = DchCommand.masterVersion(s.version)
                 guard !v.isEmpty, !DchCommand.isAtLeast(v, bundled), tried[s.key] != bundled,
                       let args = followArgs(s.key.name) else { continue }
-                jobs.append((dir, [s.key.name], args))
+                jobs.append((dir, [s.key.name], args, s.version))
             }
         }
         return jobs

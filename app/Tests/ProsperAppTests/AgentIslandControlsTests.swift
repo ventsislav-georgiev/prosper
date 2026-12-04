@@ -1846,6 +1846,14 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(jobs([session("api", version: "1.84.0")], bundled: [1, 24, 0]), [], "a bundled dch without --restart")
     }
 
+    /// #2386: each job carries the version its master runs now (the log line's "from"), per row, as dch listed it.
+    func testDchFollowJobsCarryTheMastersOldVersion() {
+        let jobs = AgentIsland.followJobs([session("api", version: "1.84.0"), session("api-qa", version: "1.85.2"), session("ok", version: "1.90.0")],
+                                          bundled: [1, 90, 0], tried: [:])
+        XCTAssertEqual(jobs.map(\.from), ["1.84.0", "1.85.2"])
+        XCTAssertEqual(jobs.map { $0.names.joined() }, ["api", "api-qa"])
+    }
+
     /// One tried at this version is not tried again; a newer bundled version tries it once more.
     func testDchFollowJobsTryEachSessionOncePerVersion() {
         let b = [1, 90, 0], api = AgentSessionKey(dir: "/d", name: "api")

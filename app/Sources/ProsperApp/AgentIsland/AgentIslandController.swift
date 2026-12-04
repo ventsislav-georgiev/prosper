@@ -2176,7 +2176,7 @@ final class AgentIslandController {
         let env = controlEnv, run = runFollow, v = DchCommand.versionString(bin.version), log = Self.log
         for job in AgentIsland.followJobs(sessions, bundled: bin.version, tried: followTried) {
             for n in job.names { followTried[AgentSessionKey(dir: job.dir, name: n)] = bin.version }
-            log.notice("dch follow: \(job.args.joined(separator: " "), privacy: .public) onto dch \(v, privacy: .public)")
+            log.notice("dch follow: \(job.args.joined(separator: " "), privacy: .public) from dch \(job.from, privacy: .public) onto dch \(v, privacy: .public)")
             followQueue.async {   // #2379: one at a time, in job order (each restart re-snapshots every live follow of that session)
                 let out = run(bin.path, job.args, env(job.dir)).map { String(decoding: $0, as: UTF8.self) }
                 guard let out else { return log.notice("dch follow: \(job.args.joined(separator: " "), privacy: .public) timed out") }
