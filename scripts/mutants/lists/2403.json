@@ -66,7 +66,8 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "    static let slot: CGFloat = 12, slotWidth: CGFloat = 18",
    "new": "    static let slot: CGFloat = 16, slotWidth: CGFloat = 18",
-   "expect": "killed"
+   "expect": "survives",
+   "note": "Survives since #2405 (CI run 47491346124 on ci/2405): the action is drawn in the footer's overlay, so a bigger slot no longer changes the footer height. #2407 adds a row that the button's frame fits inside the bar; flip back to killed there."
   }
  ]
 }
