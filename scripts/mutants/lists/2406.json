@@ -1,0 +1,20 @@
+{
+ "entry": 2406,
+ "filter": "XraySearchTabTests|XrayRefsTabTests|XrayDrawerFixedLayoutTests/testSearchAndRefsCapNoticesAreNeutralAndTheEarlyStopStaysAWarning",
+ "mutants": [
+  {
+   "name": "2406-search-cap-warns",
+   "file": "app/Sources/ProsperApp/AgentWindow/XraySearch.swift",
+   "old": "    var searchFooter: [String] { (search?.footer ?? []) + memoryFooter }\n    /// #2406: the neutral \"the 50 newest are shown\", drawn as an info item (footerBar's `info:`).\n    var searchInfo: [String] { search?.capNote ?? [] }\n",
+   "new": "    var searchFooter: [String] { (search?.capNote ?? []) + (search?.footer ?? []) + memoryFooter }\n    /// #2406: the neutral \"the 50 newest are shown\", drawn as an info item (footerBar's `info:`).\n    var searchInfo: [String] { [] }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2406-refs-cap-warns",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var refsFooter: [String] { staleLine(.refs) + goneFooter }",
+   "new": "var refsFooter: [String] { staleLine(.refs) + refsInfo + goneFooter }",
+   "expect": "killed"
+  }
+ ]
+}
