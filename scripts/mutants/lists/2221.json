@@ -5,16 +5,16 @@
   {
    "name": "2221-viewable-ignores-rib",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "a.state == \"running\" && !a.id.isEmpty && a.runInBackground != false }",
-   "new": "a.state == \"running\" && !a.id.isEmpty }",
+   "old": "!a.id.isEmpty && a.runInBackground != false && (a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
+   "new": "!a.id.isEmpty && (a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
    "expect": "killed",
    "note": "viewable drops `&& runInBackground != false`: testForegroundSubagentIsPlain (the foreground row gets \"Show Foreground\")"
   },
   {
    "name": "2221-viewable-needs-true",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "&& a.runInBackground != false }",
-   "new": "&& a.runInBackground == true }",
+   "old": "!a.id.isEmpty && a.runInBackground != false && (a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
+   "new": "!a.id.isEmpty && a.runInBackground == true && (a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
    "expect": "killed",
    "note": "`!= false` -> `== true`: testForegroundSubagentIsPlain (+ testClickabilityByStateAndSession) (the unknown (older dch) row turns plain)"
   },

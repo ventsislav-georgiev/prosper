@@ -19,22 +19,22 @@
   {
    "name": "store-flag-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false)",
-   "new": "remoteHistory: remoteHistory, hideEmptyGroups: false)",
+   "old": "remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,",
+   "new": "remoteHistory: remoteHistory, hideEmptyGroups: false,",
    "expect": "killed"
   },
   {
    "name": "header-rows-only",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "static func drawsHeader(_ section: Section, items: Int) -> Bool { items > 0 || groupSessions(section) != nil }",
-   "new": "static func drawsHeader(_ section: Section, items: Int) -> Bool { items > 0 }",
+   "old": "items > 0 || groupSessions(section) != nil || section.total != nil",
+   "new": "items > 0 || section.total != nil",
    "expect": "killed"
   },
   {
    "name": "header-always",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "static func drawsHeader(_ section: Section, items: Int) -> Bool { items > 0 || groupSessions(section) != nil }",
-   "new": "static func drawsHeader(_ section: Section, items: Int) -> Bool { true }",
+   "old": "items > 0 || groupSessions(section) != nil || section.total != nil",
+   "new": "true",
    "expect": "killed"
   },
   {

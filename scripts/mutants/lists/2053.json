@@ -109,16 +109,16 @@
   {
    "name": "2053-viewable-any-state",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "static func viewable(_ a: DchSubagent) -> Bool { a.state == \"running\" && !a.id.isEmpty && a.runInBackground != false }",
-   "new": "static func viewable(_ a: DchSubagent) -> Bool { !a.id.isEmpty && a.runInBackground != false }",
+   "old": "!a.id.isEmpty && a.runInBackground != false && (a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
+   "new": "!a.id.isEmpty && a.runInBackground != false && (true || (background && a.state == \"background\" && shells > 0))",
    "expect": "killed",
    "note": "#2053: a background row with an id becomes clickable; the row that must fail: testClickabilityByStateAndSession (axLabel map)"
   },
   {
    "name": "2053-viewable-no-id",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "static func viewable(_ a: DchSubagent) -> Bool { a.state == \"running\" && !a.id.isEmpty && a.runInBackground != false }",
-   "new": "static func viewable(_ a: DchSubagent) -> Bool { a.state == \"running\" && a.runInBackground != false }",
+   "old": "!a.id.isEmpty && a.runInBackground != false && (a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
+   "new": "a.runInBackground != false && (a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
    "expect": "killed",
    "note": "#2053: a running row without an id becomes clickable; the row that must fail: testClickabilityByStateAndSession (axLabel map)"
   },

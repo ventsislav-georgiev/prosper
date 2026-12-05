@@ -21,8 +21,8 @@
   {
    "name": "wiring-nil",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "history: Self.historyHeader(section, model: model))",
-   "new": "history: nil)",
+   "old": "history: Self.historyHeader(section, model: model),   // #2421",
+   "new": "history: nil,   // #2421",
    "expect": "killed",
    "note": "hosted sidebar row: the History \u22ef body never runs"
   },
@@ -45,8 +45,8 @@
   {
    "name": "run-dropped-callsite",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "history: Self.historyHeader(section, model: model))",
-   "new": "history: Self.historyHeader(section, model: model).map { (store: $0.store, run: { _ in }) })",
+   "old": "history: Self.historyHeader(section, model: model),   // #2421",
+   "new": "history: Self.historyHeader(section, model: model).map { (store: $0.store, run: { _ in }) },   // #2421",
    "expect": "killed",
    "note": "hosted row via historyRunProbe: the built run asks nothing"
   },

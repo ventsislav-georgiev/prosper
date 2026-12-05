@@ -26,8 +26,8 @@
   {
    "name": "reaged_drops_id",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "out.append(Section(title: section.title, rows: rows, id: section.id))",
-   "new": "out.append(Section(title: section.title, rows: rows))",
+   "old": "out.append(Section(title: section.title, rows: rows, id: section.id, total: section.total))",
+   "new": "out.append(Section(title: section.title, rows: rows, total: section.total))",
    "expect": "killed"
   },
   {

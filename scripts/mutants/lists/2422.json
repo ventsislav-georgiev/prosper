@@ -45,8 +45,8 @@
   {
    "name": "no-match-row-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "if !folded, section.total != nil, items.isEmpty {",
-   "new": "if !folded, section.total != nil, items.isEmpty, Bool(\"false\") == true {",
+   "old": "if !folded, !mini, section.total != nil, items.isEmpty {",
+   "new": "if !folded, !mini, section.total != nil, items.isEmpty, Bool(\"false\") == true {",
    "expect": "killed",
    "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
   },
@@ -61,8 +61,8 @@
   {
    "name": "field-never-shown",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "if history, !folded, list.historyFilterOpen {",
-   "new": "if history, !folded, list.historyFilterOpen, Bool(\"false\") == true {",
+   "old": "if history, !folded, !mini, list.historyFilterOpen {",
+   "new": "if history, !folded, !mini, list.historyFilterOpen, Bool(\"false\") == true {",
    "expect": "killed",
    "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
   },
