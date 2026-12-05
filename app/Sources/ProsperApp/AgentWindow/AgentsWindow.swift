@@ -2244,7 +2244,7 @@ struct AgentSectionHeader: View {
             ?? history.map { AgentWindowControls.historyMenu(store: $0.store) } ?? []
         let rows = group?.rows ?? [], ownHistory = isHistory ? history : nil
         let run = { (v: AgentSidebarVerb) in if let ownHistory { ownHistory.run(v) } else { runGroup(v, rows) } }
-        let _ = ownHistory.map { Self.historyRunProbe?($0.run) }   // tests only
+        let _ = isHistory ? Self.historyRunProbe?(run) : nil   // tests only: the header's own run, the menus' click path (QA r1254)
         Group {
             if let toggle {
                 Button(action: toggle) { content }

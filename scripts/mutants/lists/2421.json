@@ -49,6 +49,14 @@
    "new": "history: Self.historyHeader(section, model: model).map { (store: $0.store, run: { _ in }) })",
    "expect": "killed",
    "note": "hosted row via historyRunProbe: the built run asks nothing"
+  },
+  {
+   "name": "header-run-group",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if let ownHistory { ownHistory.run(v) } else { runGroup(v, rows) }",
+   "new": "runGroup(v, rows)",
+   "expect": "killed",
+   "note": "hosted row via historyRunProbe: Clear unpinned through the header's run asks nothing (QA r1254)"
   }
  ]
 }
