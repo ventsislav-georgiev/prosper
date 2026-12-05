@@ -1,0 +1,30 @@
+{
+ "entry": "2424",
+ "filter": "AgentSidebarHistoryFilterTests",
+ "mutants": [
+  {
+   "name": "mini-cancel-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if m == .mini, historyFilterOpen || !historyQuery.isEmpty { cancelHistoryFilter() }",
+   "new": "if false { cancelHistoryFilter() }",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests Mini rows (xb2424a/mutants.txt)"
+  },
+  {
+   "name": "field-mini-guard-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if history, !folded, !mini, list.historyFilterOpen {",
+   "new": "if history, !folded, list.historyFilterOpen {",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests Mini rows (xb2424a/mutants.txt)"
+  },
+  {
+   "name": "nomatch-mini-guard-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if !folded, !mini, section.total != nil, items.isEmpty {",
+   "new": "if !folded, section.total != nil, items.isEmpty {",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests Mini rows (xb2424a/mutants.txt)"
+  }
+ ]
+}
