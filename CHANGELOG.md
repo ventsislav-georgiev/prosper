@@ -37,8 +37,9 @@ tag from the now-released section and put it on the new top draft.
 - Agents window: History has an inline filter (the magnifier in its header). It matches title, name, folder
   and host across the whole history, the header counts the matches ("2 of 60"), and Escape clears it. (#2422)
 - X-ray: a subagent whose turn has ended but whose shells are still running ("background · 1 running shell")
-  can be opened from the Agents tab while the session is idle, as in Claude Code's own agent list, and Main shows
-  beside it to switch back. Needs dch 1.283.0, which this release bundles. (#2419)
+  can be opened from the Agents tab, as in Claude Code's own agent list, and Main shows beside it to switch back.
+  With dch 1.283.0 this works while the session is idle; from dch 1.284.0 also while the main agent is working.
+  (#2419, #2430)
 
 ## v2.187.0
 - X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,

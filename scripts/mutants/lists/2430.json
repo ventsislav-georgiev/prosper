@@ -1,0 +1,30 @@
+{
+ "entry": "2430",
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "busy-gate-ignores-version",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "&& (!busy || DchCommand.isAtLeast(master, XrayAgentRef.backgroundBusySwitchDch))",
+   "new": "&& !busy",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2430 rows (xb2430a/mutants.txt)"
+  },
+  {
+   "name": "threshold-1283",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static let backgroundBusySwitchDch = [1, 284, 0]",
+   "new": "static let backgroundBusySwitchDch = [1, 283, 0]",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2430 rows (xb2430a/mutants.txt)"
+  },
+  {
+   "name": "transcript-for-busy-background",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "transcript: a.state == \"running\" ? XrayAgentRef",
+   "new": "transcript: a.state == \"running\" || busy ? XrayAgentRef",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2430 rows (xb2430a/mutants.txt)"
+  }
+ ]
+}

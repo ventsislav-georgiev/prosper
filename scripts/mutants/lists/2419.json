@@ -13,8 +13,8 @@
   {
    "name": "version-gate-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "let background = !busy && DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.backgroundSwitchDch)",
-   "new": "let background = !busy",
+   "old": "let background = DchCommand.isAtLeast(master, XrayAgentRef.backgroundSwitchDch)",
+   "new": "let background = true",
    "expect": "killed",
    "note": "XrayAgentSwitchTests #2419 rows (xb2419a/mutants.txt)"
   },
@@ -29,8 +29,8 @@
   {
    "name": "busy-gate-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "let background = !busy && DchCommand",
-   "new": "let background = DchCommand",
+   "old": "&& (!busy || DchCommand.isAtLeast(master, XrayAgentRef.backgroundBusySwitchDch))",
+   "new": "&& (true || DchCommand.isAtLeast(master, XrayAgentRef.backgroundBusySwitchDch))",
    "expect": "killed",
    "note": "XrayAgentSwitchTests #2419 rows (xb2419a/mutants.txt)"
   },

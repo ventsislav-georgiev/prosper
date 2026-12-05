@@ -891,7 +891,7 @@ final class XrayAgentSwitchTests: XCTestCase {
         XCTAssertEqual(noShell.lines?.count, 1)
         // two shells: clickable too
         XCTAssertEqual(XrayBottomAgents(Self.background("1.283.0", shells: 2), now: 10_000).lines?.compactMap(\.agent).count, 1)
-        // (4) a busy main: plain (dch would answer "busy"); idle again: clickable
+        // (4) a busy main at 1.283.0: plain (dch would answer "busy"; #2430: 1.284.0 differs); idle again: clickable
         for st in [AgentState.working] {
             let busy = XrayBottomAgents(Self.background("1.283.0", state: st, viewing: "main"), now: 10_000)
             XCTAssertTrue(busy.lines?.compactMap(\.agent).isEmpty == true && busy.main == nil, "busy main")
@@ -919,6 +919,31 @@ final class XrayAgentSwitchTests: XCTestCase {
         var codex = Self.background("1.283.0")
         codex.agent = "codex"
         XCTAssertTrue(XrayBottomAgents(codex, now: 10_000).main == nil, "codex")
+    }
+
+    /// #2430: a background row on a busy main is clickable from dch 1.284.0 (no transcript, switches at once), not at
+    /// 1.283.0 (the #2419 idle-only rule); an idle main stays clickable at 1.284.0. The #2419 busy line at 1.283.0 is unchanged.
+    func testBackgroundSubagentIsClickableOnBusyMainFromDch1284() {
+        XCTAssertEqual(XrayAgentRef.backgroundBusySwitchDch, [1, 284, 0])
+        for v in ["1.284.0", "1.285.0", "2.0.0"] {
+            let a = XrayBottomAgents(Self.background(v, state: .working, viewing: "main"), now: 10_000)
+            let ref = a.lines?.compactMap(\.agent).last
+            XCTAssertEqual(ref?.target, "a2", v)
+            XCTAssertTrue(ref?.transcript == nil, "no read-only view for a background row: \(v)")
+            XCTAssertEqual(ref?.busy, true, v)
+            XCTAssertEqual(ref?.switchesBusy, true, "the click switches at once: \(v)")
+            XCTAssertTrue(a.main?.agent != nil, "Main shown on a busy main: \(v)")
+            XCTAssertEqual(a.main?.agent?.whenAway, false, v)
+        }
+        for v in ["1.283.0", "1.283.9"] {
+            let a = XrayBottomAgents(Self.background(v, state: .working, viewing: "main"), now: 10_000)
+            XCTAssertTrue(a.lines?.compactMap(\.agent).isEmpty == true, "the #2419 rule below 1.284.0: \(v)")
+            XCTAssertTrue(a.main == nil, "nothing else viewable: \(v)")
+        }
+        let idle = XrayBottomAgents(Self.background("1.284.0"), now: 10_000)
+        XCTAssertEqual(idle.lines?.compactMap(\.agent).last?.target, "a2")
+        XCTAssertEqual(idle.lines?.compactMap(\.agent).last?.busy, false)
+        XCTAssertTrue(idle.main?.agent != nil)
     }
 
     /// (6) a running subagent is unchanged on both sides of 1.283.0, idle or busy; the helper's old one-argument form

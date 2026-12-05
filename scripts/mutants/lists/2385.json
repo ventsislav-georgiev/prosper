@@ -21,8 +21,8 @@
   {
    "name": "2385-unknown-new",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "midTurn = DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.busySwitchDch)",
-   "new": "midTurn = s.version.isEmpty || DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.busySwitchDch)",
+   "old": "midTurn = DchCommand.isAtLeast(master, XrayAgentRef.busySwitchDch)",
+   "new": "midTurn = s.version.isEmpty || DchCommand.isAtLeast(master, XrayAgentRef.busySwitchDch)",
    "expect": "killed",
    "note": "#2385 an empty master version reads as new"
   },
