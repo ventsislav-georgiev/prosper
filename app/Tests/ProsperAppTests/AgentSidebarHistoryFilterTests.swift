@@ -185,8 +185,15 @@ final class AgentSidebarHistoryFilterTests: XCTestCase {
         let none = frame()
         m.cancelHistoryFilter()
         let closed = frame()
+        // A legacy (always-shown) scroller, as on the CI runner, hides once the filter fits the list, widening every
+        // row by exactly its width; overlay scrollers never take width.
+        let scroller = NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
         for (name, f) in [("open", open), ("some", some), ("none", none), ("closed", closed)] {
-            XCTAssertEqual(f, before, "\(name): the Sessions row did not move or resize")
+            guard let f, let before else { XCTFail("\(name): the Sessions row is drawn"); continue }
+            XCTAssertEqual(f.origin, before.origin, "\(name): the Sessions row did not move")
+            XCTAssertEqual(f.height, before.height, "\(name): the Sessions row kept its height")
+            XCTAssertTrue([0, scroller].contains(f.width - before.width), "\(name): the Sessions row kept its width (\(before.width) → \(f.width))")
         }
     }
 
