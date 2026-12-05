@@ -657,7 +657,7 @@ final class XrayFollowTests: XCTestCase {
         XCTAssertEqual(g.decodedOnMain, 3, "the counter counts: on main with the hop off")
     }
 
-    /// #1638: the end comes after the lines before it. A snapshot still waiting (inside the 100 ms wait) is taken and
+    /// #1638: the end comes after the lines before it. A snapshot still waiting in pending (sent as the second batch, inside the 100 ms wait after the first drain) is taken and
     /// landed before the end is read, so a follow that had its snapshot is not failed, keeps its state and stays in the
     /// LRU; a follow whose lines held no snapshot fails after them. Red with ended-skips-drain (the end is read before
     /// the snapshot lands: failed, onEnd) and with ended-no-hop (the end is read at once: not running before settled).
@@ -671,6 +671,12 @@ final class XrayFollowTests: XCTestCase {
             f.onEnd = { ends.append($0.target.name) }
             g.onEnd = { ends.append($0.target.name) }
             f.start("/fake/dch")
+            // #2409: the first batch drains at once (#2373), so a snapshot sent as the first batch is never pending at the
+            // end. A delta first, settled (its drain ran: the last drain is now), then the snapshot waits for the rest of
+            // the `wait` in pending, and the end comes with that line still there (a pause over `wait` between these
+            // calls only lets the drain run at once: the row stays green, the mutant may live that run).
+            fake.send(1, Self.chapter7)
+            await f.settled()
             fake.send(1, Self.snapshot())
             fake.end(1, 0)
             XCTAssertTrue(f.running, "the end waits for the lines before it")
