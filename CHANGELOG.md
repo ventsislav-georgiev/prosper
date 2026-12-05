@@ -40,6 +40,9 @@ tag from the now-released section and put it on the new top draft.
   can be opened from the Agents tab, as in Claude Code's own agent list, and Main shows beside it to switch back.
   With dch 1.283.0 this works while the session is idle; from dch 1.284.0 also while the main agent is working.
   (#2419, #2430)
+- Bundles dch 1.285.0: X-ray of a session whose transcript has not changed since the last read opens in tens of
+  milliseconds instead of over a second, and the session list reads about three times as fast. Live sessions move onto it
+  by themselves on the first start after the update.
 
 ## v2.187.0
 - X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,
