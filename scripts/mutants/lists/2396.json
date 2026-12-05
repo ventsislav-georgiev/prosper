@@ -19,9 +19,10 @@
   {
    "name": "2396-footer-collapses",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        XrayFooterLine.placeholder\n            .frame(maxWidth: .infinity, alignment: .leading)\n",
-   "new": "        XrayFooterLine.placeholder\n            .frame(maxWidth: .infinity, alignment: .leading).frame(height: updating || !lines.isEmpty ? nil : 0)\n",
-   "expect": "killed"
+   "old": "        let line = XrayFooterLine<EmptyView>.placeholder\n            .frame(maxWidth: .infinity, alignment: .leading)\n",
+   "new": "        let line = XrayFooterLine<EmptyView>.placeholder\n            .frame(maxWidth: .infinity, alignment: .leading).frame(height: items.isEmpty ? 0 : nil)\n",
+   "expect": "killed",
+   "note": "Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer."
   },
   {
    "name": "2396-variant-counts",
@@ -89,10 +90,10 @@
   {
    "name": "2396f-placeholder-spinner",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        XrayFooterLine.placeholder\n            .frame(",
-   "new": "        XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)\n            .frame(",
+   "old": "        let line = XrayFooterLine<EmptyView>.placeholder\n            .frame(",
+   "new": "        let line = XrayLoadingLine(text: XrayPanelModel.updatingText).hidden().accessibilityHidden(true)\n            .frame(",
    "expect": "killed",
-   "note": "QA v1216 F1: killed by testTheHeightHolderIsNoLoadingLine (the hidden spinner is invisible offscreen; the body type is the pin)"
+   "note": "QA v1216 F1: killed by testTheHeightHolderIsNoLoadingLine (the hidden spinner is invisible offscreen; the body type is the pin) Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer."
   },
   {
    "name": "2396f-placeholder-height",

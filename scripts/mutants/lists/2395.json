@@ -47,16 +47,18 @@
   {
    "name": "2395b-hidden-no-rows",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "            XrayPRStatusRow(status: status, refresh: refresh)   // #2395: always drawn, one height, above the rows\n",
-   "new": "            if lines?.isEmpty == false { XrayPRStatusRow(status: status, refresh: refresh) }\n",
-   "expect": "killed"
+   "old": "footer: note, status: XrayPRStatusRow(status: status, refresh: refresh, note: note))",
+   "new": "footer: note, status: lines?.isEmpty == false ? XrayPRStatusRow(status: status, refresh: refresh, note: note) : nil)",
+   "expect": "killed",
+   "note": "Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer."
   },
   {
    "name": "2395b-slot-collapses",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                else { Color.clear.accessibilityHidden(true) }\n",
-   "new": "                else { EmptyView() }\n",
-   "expect": "killed"
+   "old": "if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true) }",
+   "new": "if let action { action } else { EmptyView() }",
+   "expect": "killed",
+   "note": "Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer."
   },
   {
    "name": "2395b-dim-fresh",
@@ -106,10 +108,10 @@
   {
    "name": "2395f-failure-not-shown",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "var text: String? { refresh.flatMap { model.failure($0) } ?? status }",
-   "new": "var text: String? { status }",
+   "old": "XrayFooterLine(updating: false, lines: refresh.flatMap { model.failure($0) }.map { [$0] } ?? [],",
+   "new": "XrayFooterLine(updating: false, lines: [],",
    "expect": "killed",
-   "note": "QA v1216 F2 (#2395)"
+   "note": "QA v1216 F2 (#2395) Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer."
   }
  ]
 }

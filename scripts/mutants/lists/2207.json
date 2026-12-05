@@ -5,18 +5,18 @@
   {
    "name": "2207-footer-hidden",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "Text(verbatim: lines == nil ? \" \" : footer ?? \" \")",
-   "new": "Text(verbatim: lines != nil ? \" \" : footer ?? \" \")",
+   "old": "let note = lines != nil && merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil",
+   "new": "let note = lines == nil && merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil",
    "expect": "killed",
-   "note": "#2207: `if let footer, lines == nil` (footer never drawn with rows); the row that must fail is XrayBottomFooterTests/testMergedCountIsAFooterPinnedToThePaneBottom (count read 0 times) Re-anchored after #2396: the footer row is always laid out; the mutant blanks its text whenever rows show."
+   "note": "#2207: `if let footer, lines == nil` (footer never drawn with rows); the row that must fail is XrayBottomFooterTests/testMergedCountIsAFooterPinnedToThePaneBottom (count read 0 times) Re-anchored after #2396: the footer row is always laid out; the mutant blanks its text whenever rows show. Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer."
   },
   {
    "name": "2207-footer-always",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)",
-   "new": "footer: AgentSidebar.Count.merged.words(merged))",
+   "old": "let note = lines != nil && merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil",
+   "new": "let note = lines != nil ? AgentSidebar.Count.merged.words(merged) : nil",
    "expect": "killed",
-   "note": "#2207: PRs footer with merged 0 (\"0 merged pull requests\"); the row that must fail is XrayBottomFooterTests/testNoFooterWithNoMergedPR"
+   "note": "#2207: PRs footer with merged 0 (\"0 merged pull requests\"); the row that must fail is XrayBottomFooterTests/testNoFooterWithNoMergedPR Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer."
   }
  ]
 }

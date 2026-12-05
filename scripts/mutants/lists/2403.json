@@ -1,0 +1,69 @@
+{
+ "entry": 2403,
+ "filter": "XrayDrawerFixedLayoutTests|XrayPRStatusRowTests|XrayPRRefreshTests",
+ "mutants": [
+  {
+   "name": "2403-resting-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayFooterLine(updating: panel.updating(t), lines: lines, resting: XrayFooterItem.resting(panel.corpusLine, XrayFooterItem.corpus))",
+   "new": "XrayFooterLine(updating: panel.updating(t), lines: lines, resting: [])",
+   "expect": "killed"
+  },
+  {
+   "name": "2403-corpus-row-back",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            // #2403 (operator 2026-12-05): no reserved row under the strip;",
+   "new": "            if !folded { Text(verbatim: panel.corpusLine ?? \" \").font(Neon.font(10, weight: .medium)).padding(.horizontal, sz(10)).padding(.bottom, sz(6)) }\n            // #2403 (operator 2026-12-05): no reserved row under the strip;",
+   "expect": "killed"
+  },
+  {
+   "name": "2403-pr-row-above",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,\n                       footer: note, status: XrayPRStatusRow(status: status, refresh: refresh, note: note))",
+   "new": "        VStack(spacing: 0) { XrayPRStatusRow(status: status, refresh: refresh, note: note)\n        XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,\n                       footer: note) }",
+   "expect": "killed"
+  },
+  {
+   "name": "2403-bottom-own-height",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                if let status { status } else { XrayFooterLine(updating: false, lines: [], resting: footerItems) }\n            }\n                .padding(.horizontal, sz(10))",
+   "new": "                if let status { status } else { XrayFooterLine(updating: false, lines: [], resting: footerItems) }\n            }\n                .padding(.horizontal, sz(10)).padding(.vertical, sz(3))",
+   "expect": "killed"
+  },
+  {
+   "name": "2403-refresh-hidden-unread",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "model.shows(t) ? .refresh(model, t) : model.blocked(t) ? .needsAccess : nil",
+   "new": "model.shows(t) && status != nil ? .refresh(model, t) : model.blocked(t) ? .needsAccess : nil",
+   "expect": "killed"
+  },
+  {
+   "name": "2403-access-note-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "model.shows(t) ? .refresh(model, t) : model.blocked(t) ? .needsAccess : nil",
+   "new": "model.shows(t) ? .refresh(model, t) : nil",
+   "expect": "killed"
+  },
+  {
+   "name": "2403-footer-tall",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true) }\n        }\n",
+   "new": "            if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true) }\n        }\n            .frame(height: sz(XrayText.rowHeight))\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2403-updating-hides",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            + lines.map(XrayFooterItem.note) + resting",
+   "new": "            + (updating ? [] : lines.map(XrayFooterItem.note) + resting)",
+   "expect": "killed"
+  },
+  {
+   "name": "2403-button-grows",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "    static let slot: CGFloat = 12, slotWidth: CGFloat = 18",
+   "new": "    static let slot: CGFloat = 16, slotWidth: CGFloat = 18",
+   "expect": "killed"
+  }
+ ]
+}
