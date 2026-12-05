@@ -195,7 +195,12 @@ enum AgentSidebar {
         let rows: [Row]
         /// #1759: the fold and drawn-items key: the title, a group's `groupFold(id)` (a rename keeps it, two groups never share it).
         let id: String
-        init(title: String, rows: [Row], id: String? = nil) { self.title = title; self.rows = rows; self.id = id ?? title }
+        /// #2422: History while its filter has text: every record it could list (each name's newest, the live ones out,
+        /// uncapped, local and every host's), the header's "N of M"; nil for every other section and an empty filter.
+        let total: Int?
+        init(title: String, rows: [Row], id: String? = nil, total: Int? = nil) {
+            self.title = title; self.rows = rows; self.id = id ?? title; self.total = total
+        }
     }
 
     /// #1342: one drawn sidebar row. #1820: pairs are gone, so an item is always one row; `rows` keeps the drawn list's
@@ -262,7 +267,10 @@ enum AgentSidebar {
         return colors[String(section.id.dropFirst("group:".count))].flatMap { Color(hex: $0) }
     }
     /// #2106: the sidebar draws a section's header (Full mode) when it has rows, or for a group's (an empty one included).
-    static func drawsHeader(_ section: Section, items: Int) -> Bool { items > 0 || groupSessions(section) != nil }
+    /// #2422: History while filtering too, with no match (its "No match" line sits under the header).
+    static func drawsHeader(_ section: Section, items: Int) -> Bool {
+        items > 0 || groupSessions(section) != nil || section.total != nil
+    }
     /// #1759: what a header click folds: a fixed title above or any group's section.
     static func folds(_ id: String) -> Bool { collapsible.contains(id) || id.hasPrefix("group:") }
 
@@ -278,7 +286,8 @@ enum AgentSidebar {
     static func sections(sessions: [AgentSession], history: [DchHistoryRecord], sort: AgentIslandSort,
                          groups: [SessionGroup], details: AgentIslandRowDetails, now: TimeInterval,
                          actions: [AgentSessionKey: String] = [:], remote: [Remote] = [],
-                         remoteHistory: [RemoteRecord] = [], hideEmptyGroups: Bool = false) -> [Section] {
+                         remoteHistory: [RemoteRecord] = [], hideEmptyGroups: Bool = false,
+                         historyQuery: String = "") -> [Section] {
         let needs = sessions.filter(needsYou).sorted(by: before)
         let rest = AgentIsland.split(AgentIsland.sorted(sessions.filter { !needsYou($0) }, by: sort), groups: groups)
         var out: [Section] = []
@@ -296,10 +305,23 @@ enum AgentSidebar {
         let stale = Set(remoteHistory.filter(\.stale).map(\.record.id))
         // R1364-s1: a name live on a host hides that host's records only (the key carries "@" + host).
         let liveFar = Set(remote.map { AgentSessionKey(dir: "@" + $0.host, name: $0.name) })
+        // #2422: a filter's text keeps each name's newest record that matches, BEFORE the cap (an old record past it is
+        // found), then caps as before; `total` counts what the History could list with no filter and no cap.
+        let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let liveHere = Set(sessions.map(\.key))
+        var total = 0
+        func shown(_ records: [DchHistoryRecord], host: String?, live: Set<AgentSessionKey>) -> [DchHistoryRecord] {
+            guard !query.isEmpty else { return AgentIsland.cappedHistory(records, live: live) }
+            let newest = AgentIsland.newestPerName(records).filter { !live.contains($0.key) }
+            total += newest.count
+            let kept = newest.filter { AgentIsland.historyMatches($0, host: host, query: query) }
+            return AgentIsland.cappedHistory(kept, live: live)
+        }
         let far = Dictionary(grouping: remoteHistory, by: \.host).sorted { $0.key < $1.key }
-            .flatMap { AgentIsland.cappedHistory($0.value.map(\.record), live: liveFar) }
+            .flatMap { shown($0.value.map(\.record), host: $0.key, live: liveFar) }
             .map { row($0, now: now, stale: stale.contains($0.id), action: actions[$0.id]) }
-        add("History", AgentIsland.cappedHistory(history, live: Set(sessions.map(\.key))).map { row($0, now: now) } + far)
+        let rows = shown(history, host: nil, live: liveHere).map { row($0, now: now) } + far
+        if query.isEmpty { add("History", rows) } else if total > 0 { out.append(Section(title: "History", rows: rows, total: total)) }
         return out
     }
 
@@ -332,7 +354,7 @@ enum AgentSidebar {
                 }
                 rows.append(r)
             }
-            out.append(Section(title: section.title, rows: rows, id: section.id))
+            out.append(Section(title: section.title, rows: rows, id: section.id, total: section.total))
         }
         return out
     }
@@ -1479,6 +1501,53 @@ final class AgentWindowModel: ObservableObject {
         if let v = back as? NSView, let w = v.window { w.makeFirstResponder(v) } else if let w = back as? NSWindow { w.makeFirstResponder(nil) }
     }
 
+    /// #2422: the History filter's text ("": no filter) and its field under the History header; this window's only (no
+    /// preference, nothing kept across launches).
+    @Published private(set) var historyQuery = ""
+    @Published private(set) var historyFilterOpen = false
+    /// #2422: the magnifier's click asks the field to take the keys, once: a field built again (a fold, the lazy list
+    /// scrolling it back in) never takes them from the terminal.
+    var historyFilterTakesKeys = false
+    /// #2422: who had the keys before the field took them; Escape gives them back.
+    private(set) weak var historyFilterKeys: NSResponder?
+
+    /// #2422: the History header's magnifier: opens the field (it takes the keys), or closes an open one as Escape does.
+    func toggleHistoryFilter() {
+        if historyFilterOpen { return cancelHistoryFilter() }
+        historyFilterTakesKeys = true
+        historyFilterOpen = true
+    }
+
+    /// #2422: the field's text; the sidebar is built again from the store's values (no remote call).
+    func filterHistory(_ query: String) {
+        guard query != historyQuery else { return }
+        historyQuery = query
+        guard let s = store else { return }
+        refresh(sessions: s.sessions, history: s.history, sort: s.sort, groups: s.sessionGroups, details: s.details,
+                actions: s.actions)
+    }
+
+    func historyFilterTookKeys(_ prior: NSResponder?) {
+        historyFilterTakesKeys = false
+        if let t = prior as? NSTextView, t.isFieldEditor { historyFilterKeys = t.delegate as? NSView } else { historyFilterKeys = prior }
+    }
+
+    /// #2422: Escape: the filter cleared, the field closed, the keys back where they were.
+    func cancelHistoryFilter() {
+        let back = historyFilterKeys
+        historyFilterKeys = nil
+        historyFilterTakesKeys = false
+        historyFilterOpen = false
+        filterHistory("")
+        if let v = back as? NSView, let w = v.window { w.makeFirstResponder(v) }
+    }
+
+    /// #2422: the field lost the keys (a click elsewhere): an empty one closes; one with text stays, filtering.
+    func historyFilterLeft() {
+        historyFilterKeys = nil
+        if historyQuery.isEmpty { historyFilterOpen = false }
+    }
+
     /// R897-q1: the Always allow question is up in the sidebar (the store's question type cannot carry it: window state).
     @Published private(set) var askingAlwaysAllow = false
 
@@ -1767,6 +1836,7 @@ final class AgentWindowModel: ObservableObject {
         let history: [DchHistoryRecord], sort: AgentIslandSort, groups: [SessionGroup], details: AgentIslandRowDetails
         let actions: [AgentSessionKey: String], remote: [AgentSidebar.Remote], remoteHistory: [AgentSidebar.RemoteRecord]
         let hideEmptyGroups: Bool   // #2106: a Settings flip rebuilds
+        let historyQuery: String   // #2422: a filter's edit rebuilds
     }
     private var built: (sessions: [AgentSession], inputs: SidebarInputs)?
 
@@ -2469,7 +2539,8 @@ final class AgentWindowModel: ObservableObject {
         // #1324: a remote Resume's text by its record id ("@" + host: never a local key).
         let inputs = SidebarInputs(history: history, sort: sort, groups: groups, details: details,
                                    actions: actions.merging(remoteResumeText) { a, _ in a }, remote: remoteSessions,
-                                   remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false)
+                                   remoteHistory: remoteHistory, hideEmptyGroups: store?.hideEmptyGroups ?? false,
+                                   historyQuery: historyQuery)
         let t = now()
         let new: [AgentSidebar.Section]
         // #1634: the same sessions, titles and order, only activity or the clock moved: the ages are read again, no build;
@@ -2482,7 +2553,8 @@ final class AgentWindowModel: ObservableObject {
             sectionBuilds += 1
             new = AgentSidebar.sections(sessions: sessions, history: history, sort: sort, groups: groups,
                                         details: details, now: t, actions: inputs.actions, remote: remoteSessions,
-                                        remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups)
+                                        remoteHistory: remoteHistory, hideEmptyGroups: inputs.hideEmptyGroups,
+                                        historyQuery: historyQuery)
         }
         built = (sessions, inputs)
         publishing = (sessions, history)

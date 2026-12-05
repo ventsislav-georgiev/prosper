@@ -1608,10 +1608,13 @@ struct AgentSidebarList: View, Equatable {
         let groupEdit: AgentWindowModel.GroupEdit?   // #2166
         let store: ObjectIdentifier?
         let show: AgentIslandRowDetails
+        let historyQuery: String   // #2422: the History filter's field and its text
+        let historyFilterOpen: Bool
         @MainActor init(_ m: AgentWindowModel, show: AgentIslandRowDetails) {
             sections = m.sections; collapsed = m.collapsed; mini = m.sidebarMode == .mini; numbers = m.numbers
             layoutRows = mini ? nil : m.layoutRows; groupColors = m.groupColors; store = m.store.map(ObjectIdentifier.init)
             groupEdit = m.groupEdit
+            historyQuery = m.historyQuery; historyFilterOpen = m.historyFilterOpen
             self.show = show
         }
     }
@@ -1643,9 +1646,10 @@ struct AgentSidebarList: View, Equatable {
                     let items = drawn[section.id] ?? []
                     let target = mini ? nil : AgentWindowModel.groupDropTarget(section)   // #2149
                     let header = !mini && AgentSidebar.drawsHeader(section, items: items.count)   // #2106
+                    let history = section.id == "History"   // #2422: its filter's magnifier, field and "No match"
                     if header {
                         AgentSectionHeader(title: section.title, count: items.reduce(0) { $0 + $1.rows.count },
-                                           collapsed: folded,
+                                           total: section.total, collapsed: folded,
                                            toggle: AgentSidebar.folds(section.id)
                                                ? { model.toggleCollapsed(section.id) } : nil,
                                            group: AgentSidebar.groupSessions(section).flatMap { rows in
@@ -1655,9 +1659,17 @@ struct AgentSidebarList: View, Equatable {
                                            dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints,   // #2148
                                            edit: list.groupEdit.flatMap { AgentSidebar.groupFold($0.id) == section.id ? $0 : nil },
                                            answerEdit: { model.answerGroupEdit($0, $1) },   // #2166
-                                           history: Self.historyHeader(section, model: model))   // #2421
+                                           history: Self.historyHeader(section, model: model),   // #2421
+                                           filter: history && !folded ? { model.toggleHistoryFilter() } : nil)
                         .modifier(AgentGroupDropTarget(model: model, section: target,   // #2149
                                                        top: true, bottom: folded || items.isEmpty))   // #2295
+                    }
+                    if history, !folded, list.historyFilterOpen {
+                        AgentHistoryFilterField(model: model, text: list.historyQuery)
+                    }
+                    if !folded, section.total != nil, items.isEmpty {
+                        Text(verbatim: AgentHistoryFilterField.noMatch).font(Neon.font(11.5)).foregroundStyle(Neon.textSecondary)
+                            .padding(.horizontal, sz(8)).padding(.vertical, sz(4))
                     }
                     if !folded {
                         ForEach(items) { item in
@@ -2174,10 +2186,32 @@ extension AgentLayoutRowView {
     }
 }
 
+/// #2422: the History filter's one-line field under the History header. It takes the keys only when the magnifier asked
+/// (model.historyFilterTakesKeys); Escape clears and closes it, the keys going back; leaving it empty closes it.
+struct AgentHistoryFilterField: View {
+    let model: AgentWindowModel
+    let text: String
+    static let placeholder = "Filter History"
+    static let noMatch = "No match"
+
+    var body: some View {
+        ScaledTextField(placeholder: Self.placeholder, text: Binding(get: { text }, set: { model.filterHistory($0) }),
+                        fontSize: 12.5, plain: true, focusOnAppear: model.historyFilterTakesKeys,
+                        onCancel: { model.cancelHistoryFilter() }, onEndEditing: { model.historyFilterLeft() },
+                        onFocus: { model.historyFilterTookKeys($0) })
+            .accessibilityLabel(Self.placeholder)
+            .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
+            .background(RoundedRectangle(cornerRadius: sz(5)).fill(Neon.faded(Neon.textSecondary, 0.12)))
+            .padding(.horizontal, sz(6))
+    }
+}
+
 struct AgentSectionHeader: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     let title: String
     let count: Int
+    /// #2422: History while filtering: all it could list; the count reads "count of total". nil: the count alone.
+    var total: Int? = nil
     /// #828: folded (rows hidden; the count stays).
     var collapsed = false
     /// #828: nil for a section that never folds (Needs you): no chevron, no button.
@@ -2196,6 +2230,11 @@ struct AgentSectionHeader: View {
     /// #2421: the History section's store (its "\u{22EF}" and right-click menu hold AgentWindowControls.historyMenu) and its
     /// items' run (AgentSidebarList.historyHeader); nil, none.
     var history: (store: AgentIslandStore, run: (AgentSidebarVerb) -> Void)? = nil
+    /// #2422: the History header's magnifier (opens or closes its filter field), left of the "\u{22EF}" in a fixed slot;
+    /// nil (another section, History folded): none.
+    var filter: (() -> Void)? = nil
+    /// #2422: "3" or, filtering, "2 of 60".
+    var countText: String { total.map { "\(count) of \($0)" } ?? "\(count)" }
     /// Tests: handed the History header's run on each header build (nil in the product).
     static var historyRunProbe: ((@escaping (AgentSidebarVerb) -> Void) -> Void)?
     /// StableMenuProbe.bodies key.
@@ -2250,7 +2289,7 @@ struct AgentSectionHeader: View {
                 Button(action: toggle) { content }
                     .buttonStyle(.plain)
                     .help(collapsed ? "Show \(title)" : "Hide \(title)")
-                    .accessibilityLabel("\(title), \(count)")
+                    .accessibilityLabel("\(title), \(countText)")
                     .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
             } else {
                 content
@@ -2264,7 +2303,20 @@ struct AgentSectionHeader: View {
             }
         }
         // #2060: the sidebar title row's "\u{22EF}" look, always shown; a right-click opens the same items.
-        .padding(.trailing, entries.isEmpty ? 0 : sz(20))
+        .padding(.trailing, (entries.isEmpty && filter == nil ? 0 : sz(20)) + (filter == nil ? 0 : sz(20)))
+        .overlay(alignment: .trailing) {   // #2422: its own slot, where or not the "\u{22EF}" is drawn
+            if let filter {
+                Button(action: filter) {
+                    Image(systemName: "magnifyingglass").font(Neon.font(10.5, weight: .semibold)).foregroundStyle(Neon.textPrimary)
+                        .frame(width: sz(18), height: sz(18)).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(width: sz(18), height: sz(18))
+                .padding(.top, sz(8)).padding(.trailing, sz(20))
+                .help("Filter History")
+                .accessibilityLabel("Filter History")
+            }
+        }
         .overlay(alignment: .trailing) {
             if !entries.isEmpty {
                 StableMenu(isHistory ? Self.historyMenuID : Self.groupMenuID, entries: entries, run: run) { e, r in
@@ -2300,7 +2352,7 @@ struct AgentSectionHeader: View {
             Group {
                 NeonSectionLabel(title: title, size: 9.5,
                                  tint: title == AgentSidebar.needsYouTitle ? AgentState.blocked.color : nil, bar: color)
-                Text("\(count)").font(Neon.font(9.5, weight: .medium).monospacedDigit()).foregroundStyle(Neon.faded(Neon.textSecondary, 0.8))
+                Text(verbatim: countText).font(Neon.font(9.5, weight: .medium).monospacedDigit()).foregroundStyle(Neon.faded(Neon.textSecondary, 0.8))
             }
             .opacity(typing ? 0 : 1).modifier(AgentHeaderRenameHidden(renaming: typing))   // #2166: the field lies over them
             Spacer(minLength: 0)

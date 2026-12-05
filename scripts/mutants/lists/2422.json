@@ -1,0 +1,86 @@
+{
+ "entry": "2422",
+ "filter": "AgentSidebarHistoryFilterTests",
+ "mutants": [
+  {
+   "name": "filter-after-cap",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "            let kept = newest.filter { AgentIsland.historyMatches($0, host: host, query: query) }\n            return AgentIsland.cappedHistory(kept, live: live)\n",
+   "new": "            return AgentIsland.cappedHistory(newest, live: live).filter { AgentIsland.historyMatches($0, host: host, query: query) }\n",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "match-case-sensitive",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }",
+   "new": "func fold(_ s: String) -> String { s }",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "match-drops-cwd",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "[r.title, r.name, r.cwd, r.agent?.cwd ?? \"\", host ?? \"\"]",
+   "new": "[r.title, r.name, host ?? \"\"]",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "match-drops-host",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "[r.title, r.name, r.cwd, r.agent?.cwd ?? \"\", host ?? \"\"]",
+   "new": "[r.title, r.name, r.cwd, r.agent?.cwd ?? \"\"]",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "count-total-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "var countText: String { total.map { \"\\(count) of \\($0)\" } ?? \"\\(count)\" }",
+   "new": "var countText: String { total.map { \"\\($0)\" } ?? \"\\(count)\" }",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "no-match-row-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if !folded, section.total != nil, items.isEmpty {",
+   "new": "if !folded, section.total != nil, items.isEmpty, Bool(\"false\") == true {",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "magnifier-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "filter: history && !folded ? { model.toggleHistoryFilter() } : nil)",
+   "new": "filter: nil)",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "field-never-shown",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if history, !folded, list.historyFilterOpen {",
+   "new": "if history, !folded, list.historyFilterOpen, Bool(\"false\") == true {",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "cancel-keeps-query",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        filterHistory(\"\")\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "toggle-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "Button(action: filter)",
+   "new": "Button(action: {})",
+   "expect": "killed",
+   "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  }
+ ]
+}

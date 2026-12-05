@@ -221,6 +221,16 @@ extension AgentIsland {
         return pinned.sorted(by: historyBefore) + rest.sorted(by: historyBefore)
     }
 
+    /// #2422: the sidebar's History filter: `query` (folded) is in the record's shown title, its dch name, its folder (the
+    /// record's cwd or its agent's) or `host` (a remote record's; nil for a local one), case and diacritics ignored.
+    /// An empty query matches every record.
+    static func historyMatches(_ r: DchHistoryRecord, host: String?, query: String) -> Bool {
+        func fold(_ s: String) -> String { s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+        let q = fold(query)
+        guard !q.isEmpty else { return true }
+        return [r.title, r.name, r.cwd, r.agent?.cwd ?? "", host ?? ""].contains { fold($0).contains(q) }
+    }
+
     /// #743: a cold start under a name (`dch <name>` by hand, never --revive) moves the
     /// name's record aside and copies its pin, so one name can have several records:
     /// the row is the newest (`history` is newest first), the others fold into it.
