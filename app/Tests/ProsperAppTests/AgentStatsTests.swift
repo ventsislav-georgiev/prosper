@@ -198,6 +198,36 @@ final class AgentStatsTests: XCTestCase {
         XCTAssertEqual(AgentStatsTable.percent(0.0075), "1%")
     }
 
+    // MARK: exact capacity points (#2423)
+
+    private func docWithCapacity(_ cap: String) throws -> AgentStatsDoc {
+        let old = #""capacity": {"account_weeks": 2, "#
+        XCTAssertTrue(Self.fixture.contains(old))
+        return try AgentStatsDoc.decode(Data(Self.fixture.replacingOccurrences(of: old, with: #""capacity": {"# + cap + ", ").utf8))
+    }
+
+    func testCapacityPointsReplaceTheRoundedAccountWeeks() throws {
+        let d = try docWithCapacity(#""account_weeks": 3, "capacity_points": 277.0"#)
+        XCTAssertEqual(d.capacity.capacityPoints, 277)
+        XCTAssertEqual(AgentStatsTable.share(138.5, d.capacity), 0.5, "277, not 300")
+        let k = AgentStatsTable.kpis(d, .overview).first
+        XCTAssertEqual(k?.detail, "of 277 this reset week (3 account-weeks)")
+        XCTAssertEqual(k?.value, "120")
+    }
+
+    func testAnOlderKitWithoutCapacityPointsKeepsAccountWeeksTimes100() throws {
+        let d = try doc()
+        XCTAssertTrue(d.capacity.capacityPoints == nil)
+        XCTAssertEqual(d.capacity.points, 200)
+        XCTAssertEqual(AgentStatsTable.kpis(d, .overview).first?.detail, "of 200 this reset week (2 account-weeks)")
+    }
+
+    func testOneSmallSeatRoundingToZeroAccountWeeksStillHasAShare() throws {
+        let d = try docWithCapacity(#""account_weeks": 0, "capacity_points": 15.4"#)
+        XCTAssertEqual(AgentStatsTable.share(7.7, d.capacity), 0.5)
+        XCTAssertEqual(AgentStatsTable.kpis(d, .overview).first?.detail, "of 15.4 this reset week", "no (0 account-weeks)")
+    }
+
     // MARK: QA return and week points (#2323)
 
     /// The fixture as a kit with #2322 prints it: each group's qa_return() keys beside its totals. Alpha: 20 points in

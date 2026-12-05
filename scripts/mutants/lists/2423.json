@@ -1,0 +1,38 @@
+{
+ "entry": "2423",
+ "filter": "AgentStatsTests",
+ "mutants": [
+  {
+   "name": "helper-ignores-points",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+   "old": "var points: Double { capacityPoints ?? Double(accountWeeks) * 100 }",
+   "new": "var points: Double { Double(accountWeeks) * 100 }",
+   "expect": "killed",
+   "note": "testCapacityPointsReplaceTheRoundedAccountWeeks: share 138.5/300, not 0.5"
+  },
+  {
+   "name": "share-guard-weeks",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+   "old": "guard let points, c.points > 0 else { return nil }",
+   "new": "guard let points, c.accountWeeks > 0 else { return nil }",
+   "expect": "killed",
+   "note": "testOneSmallSeatRoundingToZeroAccountWeeksStillHasAShare: 0 account-weeks hides the share"
+  },
+  {
+   "name": "panel-cap-weeks",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+   "old": "        let cap = d.capacity.points\n",
+   "new": "        let cap = Double(d.capacity.accountWeeks) * 100\n",
+   "expect": "killed",
+   "note": "testCapacityPointsReplaceTheRoundedAccountWeeks: detail reads of 300"
+  },
+  {
+   "name": "detail-zero-weeks",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentStats.swift",
+   "old": "(d.capacity.accountWeeks > 0 ? \" (\\(d.capacity.accountWeeks) account-weeks)\" : \"\")",
+   "new": "(d.capacity.accountWeeks >= 0 ? \" (\\(d.capacity.accountWeeks) account-weeks)\" : \"\")",
+   "expect": "killed",
+   "note": "testOneSmallSeatRoundingToZeroAccountWeeksStillHasAShare: detail gains (0 account-weeks)"
+  }
+ ]
+}

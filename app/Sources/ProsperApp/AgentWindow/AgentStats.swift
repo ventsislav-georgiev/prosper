@@ -120,7 +120,11 @@ struct AgentStatsDoc: Decodable, Equatable, Sendable {
         let resets: [Reset]
         /// #2325: nil: an older kit.
         var projection: [Projection]? = nil
-        enum CodingKeys: String, CodingKey { case accountWeeks = "account_weeks", weekPointsUsed = "week_points_used", resets, projection }
+        /// #2423: the kit's exact seat-weighted capacity (sum of seat weights x 100); nil: an older kit (before 0.4.21).
+        var capacityPoints: Double? = nil
+        /// The one capacity in points: the kit's exact value when it reports it, else the rounded account_weeks x 100.
+        var points: Double { capacityPoints ?? Double(accountWeeks) * 100 }
+        enum CodingKeys: String, CodingKey { case accountWeeks = "account_weeks", weekPointsUsed = "week_points_used", resets, projection, capacityPoints = "capacity_points" }
     }
 
     let schema: Int
@@ -356,7 +360,7 @@ struct AgentStatsRow: Identifiable, Equatable {
     var closed: Int?
     var prs: Int?
     var perClosed: Double?
-    /// #2304: the row's points as a share of a week's capacity (account_weeks x 100); nil: no points or no capacity.
+    /// #2304: the row's points as a share of a week's capacity (the kit's capacity points, else account_weeks x 100); nil: no points or no capacity.
     var capacityShare: Double?
     /// #2305: the waste columns: compactions and the cache rewrites after idle gaps (USD), as read.
     var compactions: Int?
@@ -455,8 +459,8 @@ enum AgentStatsTable {
 
     /// #2304: points as a share of a week's capacity (each counted account-week is 100 points); nil without either.
     static func share(_ points: Double?, _ c: AgentStatsDoc.Capacity) -> Double? {
-        guard let points, c.accountWeeks > 0 else { return nil }
-        return points / (Double(c.accountWeeks) * 100)
+        guard let points, c.points > 0 else { return nil }
+        return points / c.points
     }
 
     /// INFO-2: a sidebar group's entry in the document, found by stats.py's stripped name.
@@ -745,13 +749,13 @@ enum AgentStatsTable {
     /// capacity), spend, entries closed, PRs merged, points per closed entry. A number the document lacks is left out.
     static func kpis(_ d: AgentStatsDoc, _ l: AgentStatsLevel) -> [KPI] {
         guard let t = totals(d, l) else { return [] }
-        let cap = Double(d.capacity.accountWeeks) * 100
+        let cap = d.capacity.points
         var out: [KPI] = []
         if showsCapacity(l), cap > 0, let used = d.capacity.weekPointsUsed {
             // n2: the capacity reading is account-wide; beside a group's own points it says so
             // #2348 G10: this one counts each account's current reset week only; Points below counts the whole window
             out.append(KPI(title: l == .overview ? "Week used" : "Week used (all accounts)", value: points(used),
-                           detail: "of \(points(cap)) this reset week (\(d.capacity.accountWeeks) account-weeks)"))
+                           detail: "of \(points(cap)) this reset week" + (d.capacity.accountWeeks > 0 ? " (\(d.capacity.accountWeeks) account-weeks)" : "")))
         }
         let g: AgentStatsDoc.Group? = if case .group(.named(let n)) = l { group(d, n) } else { nil }
         if let p = t.points.total {
