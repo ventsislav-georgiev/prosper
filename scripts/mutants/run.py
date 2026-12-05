@@ -368,7 +368,7 @@ def plan(pattern, shards, root=REPO, since=None, budget=0, weekday=None):
         rank = changed_lists(files, root, since)
         if weekday is not None:
             for f in files:
-                if f not in rank and int(os.path.basename(f).split(".")[0]) % 7 == weekday:
+                if f not in rank and int(re.match(r"\d*", os.path.basename(f)).group() or 0) % 7 == weekday:  # 2223-seam.json: leading digits
                     rank[f] = (2, 0)  # ahead of changed lists: an overflowed changed list still leaves the slice day
         files = sorted(rank, key=lambda f: (rank[f], f))
     sizes = {f: cost(f) for f in files}
