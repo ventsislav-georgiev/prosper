@@ -337,4 +337,48 @@ final class AgentSidebarHistoryFilterTests: XCTestCase {
             XCTAssertFalse(t.contains { $0.named(prefix: "History, 2 of") }, "no filtered count")
         }
     }
+
+    // MARK: #2424: Mini draws no History filter
+
+    /// Entering Mini cancels an open, typed filter (query cleared, field closed); leaving Mini needs nothing.
+    @MainActor
+    func testEnteringMiniCancelsTheHistoryFilter() {
+        AgentSidebarModeTests().withModeRow {
+            Preferences.agentSidebarMode = .full
+            let m = model(sixty())
+            defer { m.close() }
+            m.toggleHistoryFilter()
+            m.historyFilterTakesKeys = false
+            m.filterHistory("needle")
+            XCTAssertTrue(m.historyFilterOpen)
+            XCTAssertEqual(m.historyQuery, "needle")
+            m.setSidebarMode(.mini)
+            XCTAssertEqual(m.historyQuery, "", "Mini: the query is cleared")
+            XCTAssertFalse(m.historyFilterOpen, "Mini: the field is closed")
+            XCTAssertEqual(m.sections.first { $0.id == "History" }?.total, nil, "the sections are unfiltered")
+        }
+    }
+
+    /// The list's own guards: a model that starts in Mini (the saved mode) with the filter opened and a non-matching query
+    /// (the cancel on entering Mini does not run) draws no field and no "No match" line.
+    @MainActor
+    func testMiniListDrawsNoFilterFieldAndNoMatchLine() {
+        AgentSidebarModeTests().withModeRow {
+            Preferences.agentSidebarMode = .mini
+            let m = model(sixty())
+            defer { m.close() }
+            m.toggleHistoryFilter()
+            m.historyFilterTakesKeys = false
+            m.filterHistory("zzz")
+            XCTAssertTrue(m.historyFilterOpen)
+            XCTAssertEqual(m.sections.first { $0.id == "History" }?.total, 60, "precondition: filtering, nothing matches")
+            let t = AXTreeSupport.tree(AgentSidebarList(model: m, list: .init(m, show: AgentIslandRowDetails())),
+                                       CGSize(width: AgentWindowModel.miniSidebarWidth, height: 1600),
+                                       until: AXTreeSupport.absence(shown: { t in t.contains { !$0.ignored } },
+                                                                    wrong: { !self.fields($0).isEmpty || $0.contains { $0.reads(AgentHistoryFilterField.noMatch) } }))
+            XCTAssertTrue(t.contains { !$0.ignored }, "precondition: the rail drew")
+            XCTAssertEqual(fields(t).count, 0, "Mini: no filter field")
+            XCTAssertFalse(t.contains { $0.reads(AgentHistoryFilterField.noMatch) }, "Mini: no No match line")
+        }
+    }
 }

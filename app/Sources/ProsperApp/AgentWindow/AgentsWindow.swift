@@ -1664,10 +1664,10 @@ struct AgentSidebarList: View, Equatable {
                         .modifier(AgentGroupDropTarget(model: model, section: target,   // #2149
                                                        top: true, bottom: folded || items.isEmpty))   // #2295
                     }
-                    if history, !folded, list.historyFilterOpen {
+                    if history, !folded, !mini, list.historyFilterOpen {
                         AgentHistoryFilterField(model: model, text: list.historyQuery)
                     }
-                    if !folded, section.total != nil, items.isEmpty {
+                    if !folded, !mini, section.total != nil, items.isEmpty {
                         Text(verbatim: AgentHistoryFilterField.noMatch).font(Neon.font(11.5)).foregroundStyle(Neon.textSecondary)
                             .padding(.horizontal, sz(8)).padding(.vertical, sz(4))
                     }

@@ -752,6 +752,7 @@ final class AgentWindowModel: ObservableObject {
         sidebarMode = m
         (slideRevealed, slidePinned, slideInArea, slideInSidebar, slideAreaHeld) = (false, false, false, false, false)
         slideCancel()
+        if m == .mini, historyFilterOpen || !historyQuery.isEmpty { cancelHistoryFilter() }   // #2424: the rail draws no History header
         if !sidebarShown { keyFocus = .pane }
     }
 
