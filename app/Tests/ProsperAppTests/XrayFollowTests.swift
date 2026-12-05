@@ -613,8 +613,13 @@ final class XrayFollowTests: XCTestCase {
         let lines = [Self.snapshot(), Self.chapter7, #"{"schema":1,"ref":"# + Self.ref(7) + "}"]
         await withFollow { fake, _ in
             let f = XrayFollow(target: Self.target("api"))
-            let landed = expectation(description: "a state landed")
-            let sink = f.$state.dropFirst().sink { _ in landed.fulfill() }
+            // #2408: wait for the state that carries the last line (#7), not for the first state: since #2373 the first
+            // batch drains at once, so on a slow runner it lands before the second batch is sent.
+            let landed = expectation(description: "the state with the last line landed")
+            landed.assertForOverFulfill = false
+            let sink = f.$state.dropFirst().sink { s in
+                if s?.refs?.entries.contains(where: { $0.key == "issue:#7" }) == true { landed.fulfill() }
+            }
             defer { sink.cancel() }
             f.start("/fake/dch")
             fake.send(1, lines[0], lines[1])
@@ -624,9 +629,26 @@ final class XrayFollowTests: XCTestCase {
             XCTAssertEqual(f.decoded, 3)
             XCTAssertEqual(f.decodedOnMain, 0, "no line decoded on main")
             XCTAssertEqual(f.builtOnMain, 0)
-            XCTAssertEqual(f.applies, 1, "two batches in one wait: one take, one build")
+            // The race: the drain of batch one may run before batch two is added (then two takes), never more than one
+            // take per batch; the all-in-one-batch follow below pins exactly one take.
+            XCTAssertTrue((1...2).contains(f.applies), "two batches: one take, or two when the first drained before the second came (applies \(f.applies))")
             XCTAssertEqual(f.state?.chapters?.count, 7)
             XCTAssertEqual(f.state?.refs?.entries.contains { $0.key == "issue:#7" }, true)
+            f.stop()
+        }
+        // The lines of one batch are one take, one build (no race: one add, one drain).
+        await withFollow { fake, _ in
+            let f = XrayFollow(target: Self.target("api"))
+            let landed = expectation(description: "a state landed")
+            landed.assertForOverFulfill = false
+            let sink = f.$state.dropFirst().sink { _ in landed.fulfill() }
+            defer { sink.cancel() }
+            f.start("/fake/dch")
+            fake.send(1, lines[0], lines[1], lines[2])
+            await fulfillment(of: [landed], timeout: 10)
+            XCTAssertEqual(f.decoded, 3)
+            XCTAssertEqual(f.applies, 1, "one batch: one take, one build")
+            XCTAssertEqual(f.state?.chapters?.count, 7)
             f.stop()
         }
         XrayFollow.buildOffMain = { false }
