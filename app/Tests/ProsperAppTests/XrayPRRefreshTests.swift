@@ -82,6 +82,11 @@ final class XrayPRRefreshTests: XCTestCase {
         XCTAssertFalse(XrayPRRefresh.runs(ExtensionRecord(loaded: l, enabled: true, trusted: false, privileged: true)), "untrusted")
         XCTAssertFalse(XrayPRRefresh.runs(ExtensionRecord(loaded: l, enabled: false, trusted: true, privileged: true)), "off")
         XCTAssertFalse(XrayPRRefresh.runs(nil), "no extension has the command")
+        // #2403: the footer's "needs System Access" note: live and unprivileged only
+        XCTAssertTrue(XrayPRRefresh.lacksAccess(ExtensionRecord(loaded: l, enabled: true, trusted: true, privileged: false)))
+        XCTAssertFalse(XrayPRRefresh.lacksAccess(ExtensionRecord(loaded: l, enabled: true, trusted: true, privileged: true)))
+        XCTAssertFalse(XrayPRRefresh.lacksAccess(ExtensionRecord(loaded: l, enabled: false, trusted: true, privileged: false)), "off")
+        XCTAssertFalse(XrayPRRefresh.lacksAccess(nil))
     }
 
     /// QA v1216 F2: the kit's replies: "failed: <why>" and no reply are failures; its stdout line (empty too) is not.

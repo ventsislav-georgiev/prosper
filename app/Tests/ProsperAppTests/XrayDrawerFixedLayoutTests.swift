@@ -233,7 +233,9 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
             let line = fitting(XrayLoadingLine(text: XrayPanelModel.updatingText)).height
             XCTAssertEqual(heights.first ?? 0, line, accuracy: 0.5, "the footer is as high as the Updating… line itself at \(scale)")
         }
-        XCTAssertEqual(XrayFooterLine(updating: false, lines: ["a", "b"]).text, "a \u{00B7} b")
+        // #2403: one item per note, in order, on the left
+        XCTAssertEqual(XrayFooterLine(updating: false, lines: ["a", "b"]).items,
+                       [XrayFooterItem(side: .left, symbol: XrayFooterItem.warn, text: "a"), XrayFooterItem(side: .left, symbol: XrayFooterItem.warn, text: "b")])
     }
 
     /// QA v1216 F1: a settled footer's height holder is never a hidden XrayLoadingLine (a hidden view keeps its
@@ -314,6 +316,136 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
             XCTAssertEqual(s.2, u.2, accuracy: 0.5, "the first row stays while Updating…")
             XCTAssertEqual(s.0, a.0, accuracy: 0.5)
             XCTAssertEqual(s.2, a.2, accuracy: 0.5)
+        }
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    // MARK: #2403 (operator 2026-12-05): no reserved row under the strip or above a list; the statuses in one footer
+
+    /// The top header is the tab strip alone: no row under it, with dch's label known or not, loaded or not, so the
+    /// strip is followed by the content as in the bottom pane (whose strip has no row under it either). Red with the
+    /// corpus row back under the strip (mutant 2403-corpus-row-back).
+    func testNoRowUnderTheTopStrip() {
+        withRefsAndScale {
+            let before = unloaded(), after = loaded()
+            defer { before.stop(); after.stop() }
+            after.corpus = XrayChapters.Corpus(sessionID: nil, corpus: "codex", mentionsOnly: true)
+            XCTAssertEqual(after.corpusLine, "Codex \u{00B7} mentions only", "control: a label is known")
+            for scale: CGFloat in [0.7, 1.0] {
+                ThemeRuntime.scale = scale
+                for p in [before, after] {
+                    let strip = fitting(XrayTabStrip(panel: p, counts: false)).height
+                    let header = fitting(XrayPanelView(panel: p).header.frame(width: 900)).height
+                    XCTAssertGreaterThan(strip, 0, "measured at \(scale)")
+                    XCTAssertLessThanOrEqual(header, max(strip, fitting(XrayFoldButton(top: true)).height) + 2 * sz(6) + 1.5,
+                                             "the strip and its padding only at \(scale): \(header) \(strip)")
+                }
+            }
+        }
+    }
+
+    /// dch's corpus label is drawn in the tab's footer, under the list (AX y up: below the filter and the rows), never
+    /// above it; #2403 r2: a note in the footer no longer hides it (both items, the note left); the footer's item model
+    /// says so. Memory: a tab with no footer note in this fixture. Red with the label not given to the footer (mutant
+    /// 2403-resting-dropped).
+    func testTheCorpusLabelIsInTheFooter() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let p = loaded()
+        defer { p.stop() }
+        p.tab = .memory
+        p.corpus = XrayChapters.Corpus(sessionID: nil, corpus: "codex", mentionsOnly: true)
+        let label = "Codex \u{00B7} mentions only", item = XrayFooterItem.resting(label, XrayFooterItem.corpus)
+        XCTAssertEqual(item, [XrayFooterItem(side: .right, symbol: XrayFooterItem.corpus, text: label)])
+        XCTAssertEqual(XrayFooterLine(updating: false, lines: [], resting: item).items.map(\.text), [label])
+        // #2403 r2: a note no longer hides the label: both shown, the note left, the label right
+        XCTAssertEqual(XrayFooterLine(updating: false, lines: ["partial"], resting: item).items.map(\.text), ["partial", label])
+        XCTAssertEqual(XrayFooterLine(updating: false, lines: ["partial"], resting: item).items.map(\.side), [.left, .right])
+        XCTAssertTrue(XrayFooterLine(updating: false, lines: [], resting: XrayFooterItem.resting(nil, XrayFooterItem.corpus)).items.isEmpty,
+                      "nothing to say: blank (operator: a kept gap)")
+        let (win, host) = AXTreeSupport.hosted(XrayPanelView(panel: p), CGSize(width: 480, height: 600))
+        defer { win.contentView = nil; win.close() }
+        let tree = AXTreeSupport.poll(host) { n in n.contains { $0.names.contains(label) && $0.frame.height > 0 }
+            && n.contains { $0.label == "Filter memory" && $0.frame.height > 0 } }
+        let said = tree.first { $0.names.contains(label) && $0.frame.height > 0 }
+        let filter = tree.first { $0.label == "Filter memory" && $0.frame.height > 0 }
+        XCTAssertTrue(said != nil && filter != nil, "measured: \(tree.map(\.names))")
+        if let s = said, let f = filter { XCTAssertLessThan(s.frame.maxY, f.frame.minY, "the label is under the list, not above it") }
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
+
+    /// The footer is one height in both drawers, the top drawer's pre-#2403 one (the placeholder line's, about 14 pt at
+    /// 1.0; operator 2026-12-05 "cant you keep the 14pt height?"): the top's (every state, a resting label, everything
+    /// at once) and the bottom lists' (the plain one and the PRs one with nothing, its Refresh, the System Access note,
+    /// a status, a failure), at each scale. Red with the footer framed a bottom row high (mutant 2403-footer-tall), with
+    /// the Refresh slot back to 16 (2403-button-grows) and with the bottom footer drawn at its own height
+    /// (2403-bottom-own-height).
+    func testTheFooterIsOneHeightInBothDrawers() {
+        _ = ThemeStore.shared
+        let saved = ThemeRuntime.scale, model = XrayPRRefresh.shared, (avail, needs) = (model.available, model.needsAccess)
+        defer { ThemeRuntime.scale = saved; (model.available, model.needsAccess) = (avail, needs) }
+        let s = XrayBottomPaneTests.session()
+        let label = XrayFooterItem.resting("Codex \u{00B7} mentions only", XrayFooterItem.corpus)
+        for scale: CGFloat in [0.7, 1.0] {
+            ThemeRuntime.scale = scale
+            let want = fitting(XrayFooterLine<EmptyView>.placeholder).height
+            let states: [(Bool, [String], [XrayFooterItem])] = [(false, [], []), (true, [], []), (false, [], label),
+                                                                (false, ["host unreachable"], []), (true, ["partial", "3 not shown"], label)]
+            var h: [CGFloat] = states.map { fitting(XrayFooterLine(updating: $0.0, lines: $0.1, resting: $0.2).frame(width: 300)).height }
+            var drawn: [(Bool, Bool)] = []
+            for (shown, blocked) in [(false, false), (true, false), (false, true)] {
+                (model.available, model.needsAccess) = ({ shown }, { blocked })
+                let prs = XrayBottomPRs(s, now: XrayPRStatusRowTests.now)
+                drawn.append((model.shows(prs.refresh), model.blocked(prs.refresh)))
+                for status in [prs.status, "Status from 4m ago"] {
+                    h.append(fitting(XrayPRStatusRow(status: status, refresh: prs.refresh, note: "3 merged pull requests").frame(width: 300)).height)
+                }
+            }
+            XCTAssertTrue(drawn.map(\.0) == [false, true, false] && drawn.map(\.1) == [false, false, true], "control: none, button, note: \(drawn)")
+            // the bottom list's footer, under its hairline: the list's whole height less its rows' and the line's
+            for footer in [nil, "1 finished"] as [String?] {
+                let l = fitting(XrayBottomList(symbol: "cpu", lines: [], empty: "", unknown: "", footer: footer).frame(width: 300)).height
+                let e = fitting(XrayBottomEmpty(text: "").frame(width: 300)).height
+                h.append(l - e - 1)
+            }
+            XCTAssertGreaterThan(want, 0, "measured at \(scale)")
+            XCTAssertTrue(h.allSatisfy { abs($0 - want) <= 0.5 }, "one footer height, the placeholder's \(want), at \(scale): \(h)")
+        }
+    }
+
+    /// #2403 r2 (operator 2026-12-05: "merge statuses on single line", "inspire from how vscode do their status bar"):
+    /// Updating…, a note and dch's label are all shown at once on the one footer line, as items: Updating… then the
+    /// note on the left, the label on the right (AX x). The text model says the same. Red with Updating… drawn alone
+    /// (mutant 2403-updating-hides) and with the label not given to the footer (2403-resting-dropped).
+    func testUpdatingANoteAndTheLabelShowTogether() {
+        let label = "Codex \u{00B7} mentions only"
+        let all = XrayFooterLine(updating: true, lines: ["partial"], resting: XrayFooterItem.resting(label, XrayFooterItem.corpus)).items
+        XCTAssertEqual(all.map(\.text), [XrayPanelModel.updatingText, "partial", label])
+        XCTAssertEqual(all.map(\.side), [.left, .left, .right])
+        XCTAssertEqual(all.first?.symbol, XrayFooterItem.spin)
+
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let p = loaded()
+        defer { p.stop() }
+        p.corpus = XrayChapters.Corpus(sessionID: nil, corpus: "codex", mentionsOnly: true)
+        p.mark(.tasks, false, final: false)   // dch's partial answer: Updating… (#2183)
+        XCTAssertTrue(p.updating(.tasks), "control: updating")
+        let note = "tasks_command was slow"   // the fixture's Tasks footer note
+        let (win, host) = AXTreeSupport.hosted(XrayPanelView(panel: p), CGSize(width: 600, height: 600))
+        defer { win.contentView = nil; win.close() }
+        func node(_ tree: [AXTreeNode], _ t: String) -> AXTreeNode? {
+            tree.first { $0.names.contains { $0.contains(t) } && $0.frame.height > 0 }
+        }
+        let tree = AXTreeSupport.poll(host) { n in [XrayPanelModel.updatingText, note, label].allSatisfy { node(n, $0) != nil } }
+        let u = node(tree, XrayPanelModel.updatingText), n = node(tree, note), l = node(tree, label)
+        XCTAssertTrue(u != nil && n != nil && l != nil, "all three at once: \(tree.map(\.names))")
+        if let u, let n, let l {
+            XCTAssertLessThan(u.frame.minX, n.frame.minX, "Updating… first")
+            XCTAssertLessThan(n.frame.maxX, l.frame.minX, "the note left of the label")
+            XCTAssertEqual(u.frame.midY, l.frame.midY, accuracy: 2, "one line")
         }
         XCTAssertFalse(win.isVisible, "never shown")
     }

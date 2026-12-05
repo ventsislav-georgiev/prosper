@@ -85,6 +85,67 @@ final class XrayPRStatusRowTests: XCTestCase {
         }
     }
 
+    /// #2403 (operator 2026-12-05): no row above the PR list: the status age (and the merged count) is the footer, under
+    /// the rows, and Refresh is at the footer's right end wherever it can run, with no status read known too (the
+    /// operator's screenshot state); a remote or ended session has none. Red with the status row back above the list
+    /// (mutant 2403-pr-row-above) and with Refresh hidden while no read is known (2403-refresh-hidden-unread).
+    func testTheStatusAndRefreshAreTheFooter() throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        defer { restoreAX() }
+        let title = try XCTUnwrap(XrayBottomPRs(session(checked: nil), now: Self.now).lines?.first?.title)
+        for checked in [nil, Int(Self.now) - 240] as [Int?] {
+            withButton(true) {
+                let prs = XrayBottomPRs(session(checked: checked), now: Self.now)
+                let (win, host) = AXTreeSupport.hosted(prs, CGSize(width: 480, height: 300))
+                defer { win.contentView = nil; win.close() }
+                XCTAssertFalse(win.isVisible, "never shown")
+                let row = top(host, title), merged = top(host, "3 merged"), button = top(host, XrayPRRefresh.label)
+                XCTAssertTrue(row != nil && merged != nil && button != nil,
+                              "\(String(describing: checked)): drawn \(String(describing: row)) \(String(describing: merged)) \(String(describing: button))")
+                if let r = row, let m = merged { XCTAssertLessThan(m, r, "the footer is under the first PR row") }
+                // #2403 r2: separate items, merged then the age, Refresh at the far right (AX x)
+                if checked != nil {
+                    let m = x(host, "3 merged pull requests"), a = x(host, "Status from 4m ago"), b = x(host, XrayPRRefresh.label)
+                    XCTAssertTrue(m != nil && a != nil && b != nil, "drawn: \(String(describing: m)) \(String(describing: a)) \(String(describing: b))")
+                    if let m, let a, let b { XCTAssertTrue(m < a && a < b, "merged, then the age, then Refresh: \(m) \(a) \(b)") }
+                }
+            }
+        }
+        withButton(true) { XCTAssertFalse(XrayPRRefresh.shared.shows(XrayBottomPRs(nil, now: Self.now).refresh), "remote or ended: no button") }
+    }
+
+    /// #2403 (supervisor triage of "why is the refresh button still missing?"): a live kit without System Access: no
+    /// button, the footer's right end says why (help: where to grant it), at the footer's one height; no kit command
+    /// at all, or a remote or ended session: nothing there. Red with the note not drawn (mutant 2403-access-note-dropped).
+    func testAKitWithoutSystemAccessSaysWhyAtTheRightEnd() throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        let model = XrayPRRefresh.shared, (avail, needs) = (model.available, model.needsAccess)
+        defer { restoreAX(); (model.available, model.needsAccess) = (avail, needs) }
+        XCTAssertFalse(XrayPRRefresh.lacksAccess(nil), "no command registered: no note")
+        let prs = XrayBottomPRs(session(checked: nil), now: Self.now)
+        func drawn(available: Bool, needs: Bool, _ p: XrayBottomPRs) -> (note: Bool, button: Bool, height: CGFloat) {
+            (model.available, model.needsAccess) = ({ available }, { needs })
+            let h = NSHostingView(rootView: XrayPRStatusRow(status: p.status, refresh: p.refresh).frame(width: 300)).fittingSize.height
+            let (win, host) = AXTreeSupport.hosted(p, CGSize(width: 480, height: 300))
+            defer { win.contentView = nil; win.close() }
+            XCTAssertFalse(win.isVisible, "never shown")
+            let title = p.lines?.first?.title ?? XrayBottomPRs.unknown
+            let tree = AXTreeSupport.poll(host) { n in n.contains { $0.names.contains { $0.contains(title.prefix(20)) } } }
+            return (tree.contains { $0.names.contains(XrayPRRefresh.accessNote) }, tree.contains { $0.names.contains(XrayPRRefresh.label) }, h)
+        }
+        let blocked = drawn(available: false, needs: true, prs)
+        XCTAssertTrue(blocked.note && !blocked.button, "the note in the button's place: \(blocked)")
+        let works = drawn(available: true, needs: false, prs)
+        XCTAssertTrue(!works.note && works.button, "control: the button where it works: \(works)")
+        let none = drawn(available: false, needs: false, prs)
+        XCTAssertTrue(!none.note && !none.button, "no kit command: the slot stays empty: \(none)")
+        let remote = drawn(available: false, needs: true, XrayBottomPRs(nil, now: Self.now))
+        XCTAssertFalse(remote.note, "remote or ended: no note")
+        XCTAssertEqual(Set([blocked.height, works.height, none.height].map { ($0 * 2).rounded() }).count, 1, "one footer height")
+    }
+
     /// QA v1216 F2: a failed Refresh's text takes the status text's place in the same row, at the same height (a long
     /// reason truncated to one line), its full text read by VoiceOver; the next checked move brings the status back.
     /// Red with the failure not shown (mutant 2395f-failure-not-shown) and with a taller row (2395f-failure-wraps).
@@ -103,13 +164,15 @@ final class XrayPRStatusRowTests: XCTestCase {
         model.click(t)
         for _ in 0..<5 { await Task.yield() }
         let row = XrayPRStatusRow(status: prs.status, refresh: t, model: model)
-        XCTAssertEqual(row.text, XrayPRRefresh.failure(why))
-        XCTAssertTrue(row.text?.hasPrefix("Refresh failed: prs-tools is off") == true)
+        // #2403 r2: the failure is the left item; the status stays on the right with it
+        XCTAssertEqual(row.items.map(\.text), [XrayPRRefresh.failure(why), prs.status].compactMap { $0 })
+        XCTAssertEqual(row.items.first?.side, .left)
+        XCTAssertTrue(row.items.first?.text.hasPrefix("Refresh failed: prs-tools is off") == true)
         let after = NSHostingView(rootView: row.frame(width: 300)).fittingSize.height
         XCTAssertGreaterThan(before, 0)
         XCTAssertEqual((after * 2).rounded(), (before * 2).rounded(), "same height: \(before) \(after)")
         let moved = try XCTUnwrap(XrayBottomPRs(session(checked: Int(Self.now)), now: Self.now).refresh)
-        XCTAssertEqual(XrayPRStatusRow(status: "Status from just now", refresh: moved, model: model).text, "Status from just now")
+        XCTAssertEqual(XrayPRStatusRow(status: "Status from just now", refresh: moved, model: model).items.map(\.text), ["Status from just now"])
 
         let restoreAX = AXTreeSupport.axOn()
         defer { restoreAX() }
@@ -117,6 +180,12 @@ final class XrayPRStatusRowTests: XCTestCase {
         defer { win.contentView = nil; win.close() }
         XCTAssertFalse(win.isVisible, "never shown")
         XCTAssertTrue(top(host, "Refresh failed: prs-tools is off") != nil, "VoiceOver reads the failure")
+    }
+
+    /// The leftmost x of a node whose names hold `text`, polled until it is there.
+    func x(_ host: NSView, _ text: String) -> CGFloat? {
+        let tree = AXTreeSupport.poll(host) { nodes in nodes.contains { $0.names.contains { $0.contains(text) } && $0.frame.height > 0 } }
+        return tree.filter { $0.names.contains { $0.contains(text) } && $0.frame.height > 0 }.map(\.frame.minX).min()
     }
 
     /// The topmost node (AX frames: y up) whose names hold `text`, polled until it is there.
@@ -151,6 +220,7 @@ final class XrayPRStatusRowTests: XCTestCase {
         XCTAssertFalse(win.isVisible, "never shown")
         let said = top(host, "Status from just now"), empty = top(host, XrayBottomPRs.noneOpen)
         XCTAssertTrue(said != nil && empty != nil, "no rows: the line is still drawn: \(String(describing: said))")
-        if let s = said, let e = empty { XCTAssertGreaterThan(s, e, "above the empty line") }
+        // #2403: the status is the list's footer, under the empty line (AX y up), never a row above it
+        if let s = said, let e = empty { XCTAssertLessThan(s, e, "under the empty line") }
     }
 }

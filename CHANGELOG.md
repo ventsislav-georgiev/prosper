@@ -18,7 +18,13 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.187.0 *(unreleased)*
+## v2.188.0 *(unreleased)*
+- X-ray: the empty band under the drawer's tabs and the status row above the pull request list are gone. Both
+  drawers end in the same slim status bar: Updating, notes and warnings on the left; the session's X-ray label, or
+  the pull requests' merged count and status age, on the right; Refresh at the right end, or a note when the agent
+  kit needs System Access for it. (#2403)
+
+## v2.187.0
 - X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,
   shorter command from the session matches the first row, and a "$ " shell prompt no longer takes
   the indented output under it as part of the command. (#2401)

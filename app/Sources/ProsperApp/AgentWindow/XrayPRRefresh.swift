@@ -28,6 +28,8 @@ import SwiftUI
     /// Seams: whether a live extension with System Access has the command (the same `record.privileged` that picks the
     /// host tier in `invokeAsync`), and the run (the registry's off-main lane), whose reply comes back.
     var available: @MainActor () -> Bool = { XrayPRRefresh.runs(CommandRouter.registry?.command(id: XrayPRRefresh.commandID)?.record) }
+    /// #2403: the command is there from a live extension that lacks System Access (the footer says so in the button's place).
+    var needsAccess: @MainActor () -> Bool = { XrayPRRefresh.lacksAccess(CommandRouter.registry?.command(id: XrayPRRefresh.commandID)?.record) }
     var run: @MainActor (String) async -> String? = { query in
         await CommandRouter.registry?.invokeAsync(commandID: XrayPRRefresh.commandID, query: query)
     }
@@ -40,6 +42,15 @@ import SwiftUI
         guard let record else { return false }
         return record.isLive && record.privileged
     }
+
+    /// #2403: live (enabled and trusted) but not privileged: the one state where granting System Access makes Refresh
+    /// work. No record (no kit, or its prs-tools piece off) or a dead one: false (the slot stays empty).
+    static func lacksAccess(_ record: ExtensionRecord?) -> Bool {
+        guard let record else { return false }
+        return record.isLive && !record.privileged
+    }
+    static let accessNote = "Refresh needs System Access"
+    static let accessHelp = "Grant the agent kit System Access in Settings, Extensions to refresh pull requests from here"
 
     /// The row's text for a run's reply; nil for a success. A nil reply (the kit declined, its extension went away or
     /// timed out) and the kit's "failed: <why>" are failures; any other line (empty included) is its success.
@@ -58,6 +69,8 @@ import SwiftUI
 
     /// The button is drawn: a live session and a command its extension can run (`runs`). One dictionary lookup, no I/O.
     func shows(_ t: Target?) -> Bool { t != nil && available() }
+    /// #2403: no button, but a live session whose kit could run it with System Access: the footer's note instead.
+    func blocked(_ t: Target?) -> Bool { t != nil && !available() && needsAccess() }
 
     /// Spinning: clicked, and the meta's `checked` has not moved since (a timeout drops the click).
     func spinning(_ t: Target) -> Bool {
@@ -128,6 +141,8 @@ struct XrayPRRefreshTarget: Equatable {
 struct XrayPRRefreshButton: View {
     @ObservedObject var model = XrayPRRefresh.shared
     let target: XrayPRRefresh.Target
+    /// #2403: a clickable footer item lights under the pointer (VS Code's status bar).
+    @State var hovered = false
 
     var body: some View {
         let spinning = model.spinning(target)
@@ -140,6 +155,8 @@ struct XrayPRRefreshButton: View {
             }
         }
         .buttonStyle(.borderless)
+        .background(RoundedRectangle(cornerRadius: sz(3)).fill(hovered ? XrayInk.card : .clear))
+        .onHover { hovered = $0 }
         .help(XrayPRRefresh.label)
         .accessibilityLabel(XrayPRRefresh.label)
         .accessibilityValue(spinning ? "Refreshing" : "")

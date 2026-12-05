@@ -3269,6 +3269,8 @@ struct XrayBottomList: View {
     /// #2396 amend (audit): the lead's row is kept, blank, while there is none, so Main coming or going (dch's `viewing`
     /// moving) moves no row under it.
     var leadSlot = false
+    /// #2403: the PRs tab's footer (its status age and Refresh, XrayPRStatusRow); nil: the plain footer line.
+    var status: XrayPRStatusRow? = nil
     @Environment(\.xrayBottomOpen) var open
 
     var body: some View {
@@ -3290,15 +3292,19 @@ struct XrayBottomList: View {
                 }
                 XrayBottomEmpty(text: lines == nil ? unknown : empty)
             }
-            // #2396: the footer is always there at its height (blank while there is none, or under `unknown`), so the
-            // PRs merged line coming moves nothing
+            // #2396: the footer is always there at its height (blank while there is none), so the PRs merged line
+            // coming moves nothing. #2403: the top drawer's footer line (XrayFooterLine, same look and height); `status`
+            // (the PRs tab's) draws it with its Refresh at the right end
             Rectangle().fill(XrayInk.stroke).frame(height: 1)
-            Text(verbatim: lines == nil ? " " : footer ?? " ").font(Neon.font(XrayText.row)).foregroundStyle(XrayInk.textSecondary).lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: sz(XrayText.rowHeight), maxHeight: sz(XrayText.rowHeight), alignment: .leading)
+            Group {
+                if let status { status } else { XrayFooterLine(updating: false, lines: [], resting: footerItems) }
+            }
                 .padding(.horizontal, sz(10))
-                .accessibilityHidden(lines == nil || footer == nil)
         }
     }
+
+    /// The footer's resting item (Agents: "N finished"): `footer` while there are rows to count (none under `unknown`).
+    var footerItems: [XrayFooterItem] { lines == nil ? [] : XrayFooterItem.resting(footer, XrayFooterItem.finished) }
 
     @ViewBuilder func item(_ l: XrayBottomLine) -> some View {
         if let sh = l.shell { XrayShellRow(shell: sh, label: line(l)) }   // #2052
@@ -3866,47 +3872,65 @@ struct XrayBottomPRs: View, Equatable {
 
     var body: some View {
         let _ = XrayBottomLists.bodyProbe?("prs")
-        VStack(spacing: 0) {
-            XrayPRStatusRow(status: status, refresh: refresh)   // #2395: always drawn, one height, above the rows
-            XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,
-                           footer: merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil)
-        }
+        // #2403 (operator 2026-12-05): no row above the list: the merged count, the status age and Refresh are its footer
+        let note = lines != nil && merged > 0 ? AgentSidebar.Count.merged.words(merged) : nil
+        XrayBottomList(symbol: AgentSidebar.Count.open.symbol, lines: lines, empty: merged > 0 ? Self.noneOpen : Self.empty, unknown: unknownText,
+                       footer: note, status: XrayPRStatusRow(status: status, refresh: refresh, note: note))
             .task { await XrayAutoMerge.shared.probe() }   // #2223: gh looked up off main when the tab shows, until found
     }
 }
 
 /// #2395 (operator 2026-12-04, "it moves the state up and down … it will also serve as the row with the refresh button at
-/// the end on right"): the PRs tab's status row, drawn in every state at one height from the first frame: the status
+/// the end on right"): the PRs tab's status line (#2403: its footer), drawn in every state at one height from the first frame: the status
 /// age (blank while none is known), then the Refresh arrow in a slot of fixed size at the right end, empty while there
 /// is no button (a remote or ended session, no live `prs.refresh` command). So neither the text nor the button coming
 /// moves a row or reflows the text. QA v1216 F2: a failed Refresh says why in place of the status text (one line,
 /// truncated, its full text in the help), same font and height.
+/// #2403 (operator 2026-12-05): no longer a row above the list: the PRs list's footer (XrayBottomList.status), the same
+/// XrayFooterLine as every other tab's in both drawers: a failed Refresh's text, else the merged count and the age.
 struct XrayPRStatusRow: View {
     let status: String?
     let refresh: XrayPRRefresh.Target?
+    /// #2403: the list's own footer note (the merged count), before the age.
+    var note: String? = nil
     @ObservedObject var model = XrayPRRefresh.shared
-    /// The Refresh slot's side (scaled), the button's or its empty frame's.
-    static let slot: CGFloat = 16
+    /// The Refresh slot's side (scaled), the button's or its empty frame's. #2403: 12, within the footer's height (the
+    /// placeholder line's, about 14 at 1.0), so the button never makes the footer taller.
+    static let slot: CGFloat = 12, slotWidth: CGFloat = 18
 
-    /// The row's text: a failed Refresh's while it lasts, else the status age.
-    var text: String? { refresh.flatMap { model.failure($0) } ?? status }
+    /// The footer's items: a failed Refresh's text (left, while it lasts), then the merged count and the status age
+    /// (right); none: blank.
+    var items: [XrayFooterItem] { footerLine.items }
+
+    var footerLine: XrayFooterLine<EmptyView> {
+        XrayFooterLine(updating: false, lines: refresh.flatMap { model.failure($0) }.map { [$0] } ?? [],
+                       resting: XrayFooterItem.resting(note, AgentSidebar.Count.merged.symbol) + XrayFooterItem.resting(status, XrayFooterItem.age))
+    }
 
     var body: some View {
-        let shown = text
-        HStack(spacing: sz(4)) {
-            Text(verbatim: shown ?? " ").font(Neon.font(XrayText.small)).foregroundStyle(XrayInk.textSecondary)
-                .lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(shown ?? "")
-                .accessibilityHidden(shown == nil)
-            Group {
-                if let refresh, model.shows(refresh) { XrayPRRefreshButton(model: model, target: refresh) }
-                else { Color.clear.accessibilityHidden(true) }
-            }
-                .frame(width: sz(Self.slot), height: sz(Self.slot))
+        let action: XrayPRFooterAction? = refresh.flatMap { t in
+            model.shows(t) ? .refresh(model, t) : model.blocked(t) ? .needsAccess : nil
         }
-        .frame(height: sz(XrayText.rowHeight))
-        .padding(.horizontal, sz(10))
+        let l = footerLine
+        XrayFooterLine(updating: false, lines: l.lines, resting: l.resting, action: action)
+    }
+}
+
+/// #2403: the PRs footer's right end: the Refresh button in its slot, or (a live kit without System Access, the
+/// operator's 2026-12-05 case) a short note saying why there is none, the help naming where to grant it.
+enum XrayPRFooterAction: View {
+    case refresh(XrayPRRefresh, XrayPRRefresh.Target)
+    case needsAccess
+
+    var body: some View {
+        switch self {
+        case let .refresh(model, t):
+            // a little wider than the glyph for the pointer, never taller than the line
+            XrayPRRefreshButton(model: model, target: t).frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(XrayPRStatusRow.slot))
+        case .needsAccess:
+            Text(verbatim: XrayPRRefresh.accessNote).font(Neon.font(XrayText.small, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                .lineLimit(1).fixedSize().help(XrayPRRefresh.accessHelp)
+        }
     }
 }
 
@@ -4129,15 +4153,8 @@ struct XrayPanelView: View {
             }
             .padding(.horizontal, sz(10)).padding(.vertical, folded ? 0 : sz(6))
             .frame(height: folded ? XrayBottomPane.topStrip : nil)
-            if !folded {   // #1566: the corpus label (a shell's carries the clear note)
-                // #2396: one line from the first frame, blank until dch's label comes (it never pushes the list down);
-                // a longer label is cut, the whole of it the help
-                let l = panel.corpusLine
-                Text(verbatim: l ?? " ").font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                    .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-                    .help(l ?? "").accessibilityHidden(l == nil)
-                    .padding(.horizontal, sz(10)).padding(.bottom, sz(6))
-            }
+            // #2403 (operator 2026-12-05): no reserved row under the strip; #1566's corpus label is the footer's resting
+            // text (footerBar), so the strip is followed by the content as in the bottom pane
         }
     }
 
@@ -4179,9 +4196,10 @@ struct XrayPanelView: View {
     func rows(_ t: XrayTab) -> some View { list(t) }
 
     /// #2396: every tab's one footer line at one fixed height (XrayFooterLine): the spinner and "Updating…" while `t`
-    /// is updating (XrayPanelModel.updating, #2183/#2259 unchanged), else the tab's footer `lines`, else blank.
+    /// is updating (XrayPanelModel.updating, #2183/#2259 unchanged), the tab's footer `lines`, and (#2403) at the right
+    /// dch's corpus label (#1566, a shell's with its clear note), all at once; nothing: blank.
     func footerBar(_ t: XrayTab, _ lines: [String]) -> some View {
-        XrayFooterLine(updating: panel.updating(t), lines: lines)
+        XrayFooterLine(updating: panel.updating(t), lines: lines, resting: XrayFooterItem.resting(panel.corpusLine, XrayFooterItem.corpus))
     }
 
     @ViewBuilder func list(_ t: XrayTab) -> some View {
@@ -4697,17 +4715,51 @@ struct XrayPillText: View {
     }
 }
 
+/// #2403 (operator 2026-12-05, "inspire from how vscode do their status bar in the footer"): one item of a footer: a
+/// small glyph and a short text, its own help and VoiceOver label. Left: the process state (Updating…, then notes,
+/// warnings and failures); right: the tab's resting context (dch's corpus label; PRs: the merged count, the status age).
+struct XrayFooterItem: Equatable {
+    enum Side: Equatable { case left, right }
+    let side: Side
+    let symbol: String
+    let text: String
+
+    /// Updating… is drawn as #2396 drew it: the mini spinner (XrayLoadingLine), not this glyph.
+    static let spin = "arrow.triangle.2.circlepath", warn = "exclamationmark.triangle", corpus = "text.book.closed"
+    static let finished = "checkmark.circle", age = "clock"
+    static func note(_ t: String) -> Self { Self(side: .left, symbol: warn, text: t) }
+    static func resting(_ t: String?, _ symbol: String) -> [Self] { t.map { [Self(side: .right, symbol: symbol, text: $0)] } ?? [] }
+}
+
 /// #2396 (operator 2026-12-04, "the updating can be in the footer, instead of pushing the list down"): a tab's footer,
-/// one line at one height in every state (a hidden XrayLoadingLine holds it): the spinner and "Updating…" while
-/// `updating`, else `lines` joined by " · " (cut to one line, the whole as help), else blank.
-struct XrayFooterLine: View {
+/// one line at one height in every state (a hidden placeholder line holds it, the items drawn over it).
+/// #2403 (operator 2026-12-05: "cant you keep the 14pt height? merge statuses on single line", then "inspire from how
+/// vscode do their status bar in the footer"): the one footer of both drawers (XrayBottomList draws it too) at the top
+/// drawer's pre-#2403 height (the placeholder's), every status that applies shown at once as its own item: left
+/// Updating… (the spinner), then `lines` (notes, staleness, warnings, a failed Refresh); right `resting` (the tab's
+/// context), then `action` (the PRs Refresh or its access note) in a slot no taller than the line. When the items do
+/// not fit, the right group truncates first (the left items have the higher layout priority); never a second line.
+struct XrayFooterLine<Action: View>: View {
     let updating: Bool
     let lines: [String]
-    var text: String { lines.joined(separator: " \u{00B7} ") }
+    var resting: [XrayFooterItem] = []
+    let action: Action?
+    /// The action slot's side (scaled), the button's or nothing: within the placeholder's height.
+    static var slot: CGFloat { XrayPRStatusRow.slot }
+
+    init(updating: Bool, lines: [String], resting: [XrayFooterItem] = [], action: Action?) {
+        (self.updating, self.lines, self.resting, self.action) = (updating, lines, resting, action)
+    }
+
+    /// Every item shown, in order: Updating…, the notes, the resting context. Empty: the footer is blank (height kept).
+    var items: [XrayFooterItem] {
+        (updating ? [XrayFooterItem(side: .left, symbol: XrayFooterItem.spin, text: XrayPanelModel.updatingText)] : [])
+            + lines.map(XrayFooterItem.note) + resting
+    }
 
     /// QA v1216 F1: the height holder is static (a clear box the size of the mini spinner and the same hidden text), never
     /// a hidden XrayLoadingLine: that kept an indeterminate ProgressView mounted, animating, in every shown tab.
-    static let spinnerSide: CGFloat = 10
+    static var spinnerSide: CGFloat { 10 }
     static var placeholder: some View {
         HStack(spacing: sz(6)) {
             Color.clear.frame(width: spinnerSide, height: spinnerSide)
@@ -4717,16 +4769,46 @@ struct XrayFooterLine: View {
     }
 
     var body: some View {
-        XrayFooterLine.placeholder
+        let items = Array(items.enumerated())
+        let left = items.filter { $0.element.side == .left }, right = items.filter { $0.element.side == .right }
+        let line = XrayFooterLine<EmptyView>.placeholder
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .leading) {
-                if updating {
-                    XrayLoadingLine(text: XrayPanelModel.updatingText)
-                } else if !lines.isEmpty {
-                    Text(verbatim: text).font(Neon.font(XrayText.small, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                        .lineLimit(1).truncationMode(.tail).help(text)
+            .overlay {
+                // drawn over the placeholder, so no item makes the line taller
+                HStack(spacing: sz(10)) {
+                    ForEach(left, id: \.offset) { Self.item($0.element).layoutPriority(1) }
+                    Spacer(minLength: 0)
+                    ForEach(right, id: \.offset) { Self.plain($0.element) }
                 }
             }
+            .layoutPriority(-1)
+        HStack(spacing: sz(4)) {
+            line
+            // the slot is kept with or without an action, so the items never reflow; a note (PRs) is as wide as it needs
+            if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true) }
+        }
+    }
+
+    /// A left item: Updating… as the spinner line (the one XrayLoadingLine of the body), else a plain item.
+    @ViewBuilder static func item(_ i: XrayFooterItem) -> some View {
+        if i.symbol == XrayFooterItem.spin { XrayLoadingLine(text: i.text) } else { plain(i) }
+    }
+
+    /// The glyph and the text, one line, cut at the tail; its own help and VoiceOver label.
+    static func plain(_ i: XrayFooterItem) -> some View {
+        HStack(spacing: sz(4)) {
+            Image(systemName: i.symbol).font(Neon.font(XrayText.small - 1.5, weight: .medium))
+            Text(verbatim: i.text).font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1).truncationMode(.tail)
+        }
+        .foregroundStyle(XrayInk.textSecondary)
+        .help(i.text)
+        .accessibilityElement(children: .ignore).accessibilityLabel(i.text)
+    }
+}
+
+extension XrayFooterLine where Action == EmptyView {
+    init(updating: Bool, lines: [String], resting: [XrayFooterItem] = []) {
+        self.init(updating: updating, lines: lines, resting: resting, action: nil)
     }
 }
 
