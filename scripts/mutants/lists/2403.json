@@ -5,9 +5,10 @@
   {
    "name": "2403-resting-dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "XrayFooterLine(updating: panel.updating(t), lines: lines, resting: XrayFooterItem.resting(panel.corpusLine, XrayFooterItem.corpus))",
-   "new": "XrayFooterLine(updating: panel.updating(t), lines: lines, resting: [])",
-   "expect": "killed"
+   "old": "XrayFooterLine(updating: panel.updating(t), lines: lines, resting: XrayFooterItem.resting(panel.corpusLine, XrayFooterItem.corpus), info: info)",
+   "new": "XrayFooterLine(updating: panel.updating(t), lines: lines, resting: [], info: info)",
+   "expect": "killed",
+   "note": "Re-anchored after #2405 (info items; the action slot inside the one overlay row)."
   },
   {
    "name": "2403-corpus-row-back",
@@ -47,16 +48,18 @@
   {
    "name": "2403-footer-tall",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "            if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true) }\n        }\n",
-   "new": "            if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true) }\n        }\n            .frame(height: sz(XrayText.rowHeight))\n",
-   "expect": "killed"
+   "old": "        let line = XrayFooterLine<EmptyView>.placeholder\n            .frame(maxWidth: .infinity, alignment: .leading)\n",
+   "new": "        let line = XrayFooterLine<EmptyView>.placeholder.frame(height: sz(XrayText.rowHeight))\n            .frame(maxWidth: .infinity, alignment: .leading)\n",
+   "expect": "killed",
+   "note": "Re-anchored after #2405 (info items; the action slot inside the one overlay row)."
   },
   {
    "name": "2403-updating-hides",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "            + lines.map(XrayFooterItem.note) + resting",
-   "new": "            + (updating ? [] : lines.map(XrayFooterItem.note) + resting)",
-   "expect": "killed"
+   "old": "            + info + lines.map(XrayFooterItem.note) + resting",
+   "new": "            + (updating ? [] : info + lines.map(XrayFooterItem.note) + resting)",
+   "expect": "killed",
+   "note": "Re-anchored after #2405 (info items; the action slot inside the one overlay row)."
   },
   {
    "name": "2403-button-grows",

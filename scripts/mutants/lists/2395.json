@@ -55,10 +55,10 @@
   {
    "name": "2395b-slot-collapses",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true) }",
+   "old": "if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true).layoutPriority(4) }",
    "new": "if let action { action } else { EmptyView() }",
    "expect": "killed",
-   "note": "Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer."
+   "note": "Re-anchored after #2403: the footer is a status bar of items; the PRs status is XrayBottomList's footer. Re-anchored after #2405 (info items; the action slot inside the one overlay row)."
   },
   {
    "name": "2395b-dim-fresh",

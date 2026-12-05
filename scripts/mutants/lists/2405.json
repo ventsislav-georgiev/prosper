@@ -1,0 +1,27 @@
+{
+ "entry": 2405,
+ "filter": "XrayDrawerFixedLayoutTests/testNeutralNotesHaveTheirOwnGlyphAndWarningsKeepTheTriangle|XrayPRStatusRowTests/testTheAccessNoteAndAFailureBothFitTheNarrowestWidth",
+ "mutants": [
+  {
+   "name": "2405-triangle-for-all",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static func info(_ t: String, _ symbol: String = notice) -> Self { Self(side: .left, symbol: symbol, text: t) }",
+   "new": "static func info(_ t: String, _ symbol: String = notice) -> Self { Self(side: .left, symbol: warn, text: t) }",
+   "expect": "killed"
+  },
+  {
+   "name": "2405-note-fixed-size",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayFooterLine<EmptyView>.plain(.access).layoutPriority(2)",
+   "new": "XrayFooterLine<EmptyView>.plain(.access).fixedSize().layoutPriority(2)",
+   "expect": "killed"
+  },
+  {
+   "name": "2405-lock-dropped-when-cut",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            Image(systemName: i.symbol).font(Neon.font(XrayText.small - 1.5, weight: .medium))\n",
+   "new": "            if i.symbol != XrayFooterItem.lock { Image(systemName: i.symbol).font(Neon.font(XrayText.small - 1.5, weight: .medium)) }\n",
+   "expect": "killed"
+  }
+ ]
+}
