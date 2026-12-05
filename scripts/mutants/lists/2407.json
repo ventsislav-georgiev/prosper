@@ -1,0 +1,46 @@
+{
+ "entry": 2407,
+ "filter": "XrayDrawerFixedLayoutTests/testEachTabsNeutralNoticeIsDrawnInItsFooter",
+ "mutants": [
+  {
+   "name": "2407-search-info-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ",\n                      info: XrayFooterItem.notices(panel.searchInfo))   // #2396, #2406",
+   "new": ")   // #2396, #2406",
+   "expect": "killed",
+   "note": "Search's cap notice is no longer passed to the footer's info items."
+  },
+  {
+   "name": "2407-refs-info-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "panel.refsFooter, info: XrayFooterItem.notices(panel.refsInfo))",
+   "new": "panel.refsFooter)",
+   "expect": "killed",
+   "note": "Refs' notices are no longer passed to the footer."
+  },
+  {
+   "name": "2407-tasks-filter-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "info: XrayFooterItem.filters(panel.taskFilterNote(lines)) + XrayFooterItem.notices(panel.droppedNote))",
+   "new": "info: XrayFooterItem.notices(panel.droppedNote))",
+   "expect": "killed",
+   "note": "Tasks' filter note is dropped from the footer."
+  },
+  {
+   "name": "2407-tasks-dropped-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "info: XrayFooterItem.filters(panel.taskFilterNote(lines)) + XrayFooterItem.notices(panel.droppedNote))",
+   "new": "info: XrayFooterItem.filters(panel.taskFilterNote(lines)))",
+   "expect": "killed",
+   "note": "Tasks' \"N not shown\" note is dropped from the footer."
+  },
+  {
+   "name": "2407-memory-info-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "panel.staleLine(.memory) + panel.goneFooter, info: XrayFooterItem.filters(panel.memoryFilterNote(lines)))",
+   "new": "panel.staleLine(.memory) + panel.goneFooter)",
+   "expect": "killed",
+   "note": "Memory's filter note is dropped from the footer."
+  }
+ ]
+}
