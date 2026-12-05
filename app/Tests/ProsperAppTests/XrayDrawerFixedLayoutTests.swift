@@ -398,6 +398,50 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
         XCTAssertFalse(win.isVisible, "never shown")
     }
 
+    /// #2407 (QA r1242): the view wiring of footerBar's `info:` at every call site. Each tab, in the state that makes its
+    /// neutral notice (Search's cap, Refs' "not indexed", Tasks' filter count and "N not shown", Memory's filter count),
+    /// hosted never shown: the notice is drawn (a height) and lies in the footer, under the tab's filter field (AX y up).
+    /// Red with `info:` dropped at the Search, Refs, Tasks (the filter count, the "not shown") or Memory call site
+    /// (mutants 2407-search-info-dropped, 2407-refs-info-dropped, 2407-tasks-filter-dropped, 2407-tasks-dropped-dropped,
+    /// 2407-memory-info-dropped).
+    func testEachTabsNeutralNoticeIsDrawnInItsFooter() throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn(), gate = XrayPanels.refsTab
+        defer { restoreAX(); XrayPanels.refsTab = gate }
+        XrayPanels.refsTab = { true }   // the Refs tab is off under XCTest by default
+        let refs = try XCTUnwrap(XrayRefs.parse(XrayRefsParseTests.object(refs: XrayRefsTabTests.three, dropped: 5)))
+        let cases: [(tab: XrayTab, field: String, notices: [String], set: @MainActor (XrayPanelModel) -> Void)] = [
+            (.search, "Search", ["the 50 newest are shown"],
+             { $0.search = XraySearch(hits: [], more: true, partial: false, why: nil) }),
+            (.refs, "Filter refs", ["5 more refs not indexed"], { $0.refs = refs }),
+            (.tasks, "Filter tasks", ["2 not shown", "1 of 4"], { $0.filter = "login" }),
+            (.memory, "Filter memory", ["1 of 1"], { $0.filter = "Prefers" }),
+        ]
+        for c in cases {
+            let p = loaded()
+            defer { p.stop() }
+            p.tab = c.tab
+            c.set(p)
+            let field = c.tab == .search ? p.searchFieldLabel : c.field
+            XCTAssertEqual(c.tab == .search ? p.searchInfo : c.tab == .refs ? p.refsInfo
+                           : c.tab == .tasks ? p.droppedNote + p.taskFilterNote(p.taskLines)
+                           : p.memoryFilterNote(p.memoryLines), c.notices, "control: the model says \(c.tab)")
+            let (win, host) = AXTreeSupport.hosted(XrayPanelView(panel: p), CGSize(width: 480, height: 600))
+            defer { win.contentView = nil; win.close() }
+            XCTAssertFalse(win.isVisible, "never shown")
+            let tree = AXTreeSupport.poll(host) { n in
+                n.contains { $0.label == field && $0.frame.height > 0 } && c.notices.allSatisfy { t in n.contains { $0.names.contains(t) && $0.frame.height > 0 } }
+            }
+            let filter = tree.first { $0.label == field && $0.frame.height > 0 }
+            XCTAssertTrue(filter != nil, "\(c.tab): the field is drawn: \(tree.map(\.names))")
+            for t in c.notices {
+                let said = tree.first { $0.names.contains(t) && $0.frame.height > 0 }
+                XCTAssertTrue(said != nil, "\(c.tab): \"\(t)\" is drawn: \(tree.map(\.names))")
+                if let s = said, let f = filter { XCTAssertLessThan(s.frame.maxY, f.frame.minY, "\(c.tab): \"\(t)\" is in the footer, under the field") }
+            }
+        }
+    }
+
     /// The footer is one height in both drawers, the top drawer's pre-#2403 one (the placeholder line's, about 14 pt at
     /// 1.0; operator 2026-12-05 "cant you keep the 14pt height?"): the top's (every state, a resting label, everything
     /// at once) and the bottom lists' (the plain one and the PRs one with nothing, its Refresh, the System Access note,

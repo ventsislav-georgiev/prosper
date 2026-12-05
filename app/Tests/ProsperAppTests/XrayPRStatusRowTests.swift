@@ -232,6 +232,69 @@ final class XrayPRStatusRowTests: XCTestCase {
         XCTAssertTrue(top(host, "Refresh failed: prs-tools is off") != nil, "VoiceOver reads the failure")
     }
 
+    /// The first node whose names hold `text` with a height, polled until it is there.
+    func node(_ host: NSView, _ text: String) -> AXTreeNode? {
+        let tree = AXTreeSupport.poll(host) { nodes in nodes.contains { $0.names.contains { $0.contains(text) } && $0.frame.height > 0 } }
+        return tree.first { $0.names.contains { $0.contains(text) } && $0.frame.height > 0 }
+    }
+
+    /// #2407 (CI mutant 2403-button-grows survived): the Refresh button and the access note, as drawn in the PRs list's
+    /// footer, are no taller than the footer bar (the placeholder line's height, XrayFooterLine) at 0.7 and 1.0; the
+    /// action sits in the footer's overlay, so the footer's own height cannot show it growing. Red with the Refresh
+    /// slot at 16 (mutant 2403-button-grows).
+    func testTheRefreshButtonAndTheAccessNoteFitTheBar() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        let model = XrayPRRefresh.shared, saved = (model.available, model.needsAccess, ThemeRuntime.scale)
+        defer { restoreAX(); (model.available, model.needsAccess, ThemeRuntime.scale) = saved }
+        for scale: CGFloat in [0.7, 1.0] {
+            ThemeRuntime.scale = scale
+            let bar = NSHostingView(rootView: XrayFooterLine<EmptyView>.placeholder).fittingSize.height
+            XCTAssertGreaterThan(bar, 0, "measured at \(scale)")
+            for (available, needs, text) in [(true, false, XrayPRRefresh.label), (false, true, XrayPRRefresh.accessNote)] {
+                (model.available, model.needsAccess) = ({ available }, { needs })
+                let (win, host) = AXTreeSupport.hosted(XrayBottomPRs(session(checked: Int(Self.now) - 240), now: Self.now), CGSize(width: 480, height: 300))
+                defer { win.contentView = nil; win.close() }
+                XCTAssertFalse(win.isVisible, "never shown")
+                // the action as the footer draws it (the AX frame of the borderless button is its label's, so a taller slot
+                // frame around it does not show there): its own fitting height is the slot's
+                let target = XrayBottomPRs(session(checked: nil), now: Self.now).refresh
+                if let target {
+                    let action: XrayPRFooterAction = available ? .refresh(model, target) : .needsAccess
+                    let h = NSHostingView(rootView: action).fittingSize.height
+                    XCTAssertLessThanOrEqual(h, bar + 0.5, "\(text) as drawn is \(h) pt, the bar \(bar), at \(scale)")
+                } else { XCTFail("no refresh target") }
+                let n = node(host, text)
+                XCTAssertTrue(n != nil, "\(text) is drawn at \(scale)")
+                if let n { XCTAssertLessThanOrEqual(n.frame.height, bar + 0.5, "\(text) fits the \(bar) pt bar at \(scale): \(n.frame.height)") }
+            }
+        }
+    }
+
+    /// #2407 (CI mutant 2395b-slot-collapses survived, #2395 "nothing moves"): the age keeps its x (both edges) whether
+    /// Refresh is there or not, so the right items do not shift when the button comes or goes. Red with the empty slot
+    /// collapsed to nothing (mutant 2395b-slot-collapses).
+    func testTheAgeKeepsItsPlaceWhenRefreshComesOrGoes() {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        let model = XrayPRRefresh.shared, saved = (model.available, model.needsAccess)
+        defer { restoreAX(); (model.available, model.needsAccess) = saved }
+        var edges: [(CGFloat, CGFloat)] = []
+        for shown in [true, false] {
+            (model.available, model.needsAccess) = ({ shown }, { false })
+            let (win, host) = AXTreeSupport.hosted(XrayBottomPRs(session(checked: Int(Self.now) - 240), now: Self.now), CGSize(width: 480, height: 300))
+            defer { win.contentView = nil; win.close() }
+            XCTAssertFalse(win.isVisible, "never shown")
+            XCTAssertEqual(node(host, XrayPRRefresh.label) != nil, shown, "control: the button \(shown)")
+            if let age = node(host, "Status from 4m ago") { edges.append((age.frame.minX, age.frame.maxX)) }
+        }
+        XCTAssertEqual(edges.count, 2, "the age is drawn in both")
+        if let a = edges.first, let b = edges.last {
+            XCTAssertEqual(a.0, b.0, accuracy: 0.5, "the age's left edge: \(edges)")
+            XCTAssertEqual(a.1, b.1, accuracy: 0.5, "the age's right edge: \(edges)")
+        }
+    }
+
     /// The leftmost x of a node whose names hold `text`, polled until it is there.
     func x(_ host: NSView, _ text: String) -> CGFloat? {
         let tree = AXTreeSupport.poll(host) { nodes in nodes.contains { $0.names.contains { $0.contains(text) } && $0.frame.height > 0 } }
