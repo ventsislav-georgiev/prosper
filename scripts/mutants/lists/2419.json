@@ -1,0 +1,70 @@
+{
+ "entry": "2419",
+ "filter": "XrayAgentSwitchTests",
+ "mutants": [
+  {
+   "name": "background-refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
+   "new": "a.state == \"running\"",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2419 rows (xb2419a/mutants.txt)"
+  },
+  {
+   "name": "version-gate-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let background = !busy && DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.backgroundSwitchDch)",
+   "new": "let background = !busy",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2419 rows (xb2419a/mutants.txt)"
+  },
+  {
+   "name": "shells-gate-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(a.state == \"running\" || (background && a.state == \"background\" && shells > 0))",
+   "new": "(a.state == \"running\" || (background && a.state == \"background\"))",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2419 rows (xb2419a/mutants.txt)"
+  },
+  {
+   "name": "busy-gate-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let background = !busy && DchCommand",
+   "new": "let background = DchCommand",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2419 rows (xb2419a/mutants.txt)"
+  },
+  {
+   "name": "main-ignores-background",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let viewable = rows.contains { $0.agent != nil }, away",
+   "new": "let viewable = live.contains(where: { Self.viewable($0) }), away",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2419 rows (xb2419a/mutants.txt)"
+  },
+  {
+   "name": "threshold-1282",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static let backgroundSwitchDch = [1, 283, 0]",
+   "new": "static let backgroundSwitchDch = [1, 282, 0]",
+   "expect": "killed",
+   "note": "XrayAgentSwitchTests #2419 rows (xb2419a/mutants.txt)"
+  },
+  {
+   "name": "callsite-drops-args",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "agent: switching && Self.viewable(a, shells: shells, background: background)",
+   "new": "agent: switching && Self.viewable(a)",
+   "expect": "killed",
+   "note": "supervisor: the drawer's init call site, not only the helper"
+  },
+  {
+   "name": "transcript-for-background",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "transcript: a.state == \"running\" ? XrayAgentRef.transcript(s.transcriptPath, id: a.id) : nil)",
+   "new": "transcript: XrayAgentRef.transcript(s.transcriptPath, id: a.id))",
+   "expect": "killed",
+   "note": "supervisor: a background row never opens the read-only view"
+  }
+ ]
+}

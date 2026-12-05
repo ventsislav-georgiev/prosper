@@ -846,4 +846,123 @@ final class XrayAgentSwitchTests: XCTestCase {
         for _ in 0..<500 where missing.reads == 0 { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(missing.lines == .some(nil), "honest: unavailable, never an empty list")
     }
+
+    // MARK: #2419 a background subagent waiting on its shells (dch 1.283.0)
+
+    /// "api" with one background subagent "a2" and `shells` running shells it owns, on a master of `version`, in `state`.
+    static func background(_ version: String, shells: Int = 1, state: AgentState = .idle, rib: Bool? = nil,
+                           viewing: String? = nil) -> AgentSession {
+        var s = AgentSession(key: key, alias: "", activity: 0, state: state, agents: 1)
+        s.agent = "claude"
+        s.version = version
+        s.viewing = viewing
+        s.transcriptPath = "/Users/example/.claude/projects/p/s1.jsonl"
+        s.subagents = [DchSubagent(state: "background", id: "a2", type: "worker-sonnet", description: "Watch CI", started: 9_500,
+                                   runInBackground: rib)]
+        s.shells = (0..<shells).map { DchShell(id: "b\($0)", pid: 40 + $0, started: 9_800, command: "npm test", agent: .some("a2"), background: true) }
+        return s
+    }
+
+    /// Red at base (a background row never clickable). One line per condition, all through XrayBottomAgents.init as the
+    /// drawer builds it. Mutants 2419-background-refused, -version-gate-dropped, -shells-gate-dropped,
+    /// -busy-gate-dropped, -main-ignores-background and -threshold-1282 each fail a line here.
+    func testBackgroundSubagentWithShellsIsClickableOnDch1283AndIdleMain() {
+        XCTAssertEqual(XrayAgentRef.backgroundSwitchDch, [1, 283, 0])
+        // (1) 1.283.0 (and later), idle, one shell: clickable, its label kept, and Main follows it
+        for v in ["1.283.0", "1.283.1", "1.300.0", "2.0.0"] {
+            let a = XrayBottomAgents(Self.background(v), now: 10_000)
+            XCTAssertEqual(a.lines?.first?.label, "background · 1 running shell", v)
+            XCTAssertEqual(a.lines?.compactMap(\.agent).first?.target, "a2", v)
+            XCTAssertEqual(a.lines?.compactMap(\.agent).first?.axLabel, "Show Watch CI", v)
+            XCTAssertEqual(a.main?.agent?.whenAway, false, "Main follows a clickable background row: \(v)")
+            XCTAssertTrue(XrayBottomAgents(Self.background(v, viewing: "main"), now: 10_000).main != nil, "Main even on main: \(v)")
+        }
+        // (2) older masters: plain, and Main only as Prosper's own way back (none when dch says main)
+        for v in ["1.282.0", "1.282.99", "1.275.0", "", "dch"] {
+            let a = XrayBottomAgents(Self.background(v), now: 10_000)
+            XCTAssertTrue(a.lines?.compactMap(\.agent).isEmpty == true, "plain: \(v)")
+            XCTAssertEqual(a.lines?.first?.label, "background · 1 running shell", v)
+            XCTAssertEqual(a.main?.agent?.whenAway, true, "Main only after a switch away: \(v)")
+            XCTAssertTrue(XrayBottomAgents(Self.background(v, viewing: "main"), now: 10_000).main == nil, "no Main: \(v)")
+        }
+        // (3) no running shell: plain
+        let noShell = XrayBottomAgents(Self.background("1.283.0", shells: 0, viewing: "main"), now: 10_000)
+        XCTAssertTrue(noShell.lines?.compactMap(\.agent).isEmpty == true && noShell.main == nil, "no shell")
+        XCTAssertEqual(noShell.lines?.count, 1)
+        // two shells: clickable too
+        XCTAssertEqual(XrayBottomAgents(Self.background("1.283.0", shells: 2), now: 10_000).lines?.compactMap(\.agent).count, 1)
+        // (4) a busy main: plain (dch would answer "busy"); idle again: clickable
+        for st in [AgentState.working] {
+            let busy = XrayBottomAgents(Self.background("1.283.0", state: st, viewing: "main"), now: 10_000)
+            XCTAssertTrue(busy.lines?.compactMap(\.agent).isEmpty == true && busy.main == nil, "busy main")
+        }
+        for st in [AgentState.idle, .done, .blocked] {
+            XCTAssertEqual(XrayBottomAgents(Self.background("1.283.0", state: st), now: 10_000).lines?.compactMap(\.agent).count, 1, "\(st)")
+        }
+        // (5) run_in_background false: refused as before; true and unknown: clickable
+        let fg = XrayBottomAgents(Self.background("1.283.0", rib: false, viewing: "main"), now: 10_000)
+        XCTAssertTrue(fg.lines?.compactMap(\.agent).isEmpty == true && fg.main == nil, "foreground")
+        XCTAssertEqual(XrayBottomAgents(Self.background("1.283.0", rib: true), now: 10_000).lines?.compactMap(\.agent).count, 1)
+        // no id: plain
+        var noID = Self.background("1.283.0", viewing: "main")
+        noID.subagents = [DchSubagent(state: "background", id: "", type: "worker-sonnet", started: 9_500)]
+        XCTAssertTrue(XrayBottomAgents(noID, now: 10_000).main == nil, "no id")
+        // a shell owned by another agent does not count
+        var other = Self.background("1.283.0", shells: 0, viewing: "main")
+        other.shells = [DchShell(id: "b9", pid: 49, started: 9_800, command: "npm test", agent: .some("a9"), background: true)]
+        XCTAssertTrue(XrayBottomAgents(other, now: 10_000).main == nil, "another agent's shell")
+        // a done subagent with a shell stays out of the list's clickable rows
+        var done = Self.background("1.283.0", viewing: "main")
+        done.subagents = [DchSubagent(state: "done", id: "a2", type: "worker-sonnet", started: 9_500)]
+        XCTAssertTrue(XrayBottomAgents(done, now: 10_000).main == nil, "done")
+        // Codex: never
+        var codex = Self.background("1.283.0")
+        codex.agent = "codex"
+        XCTAssertTrue(XrayBottomAgents(codex, now: 10_000).main == nil, "codex")
+    }
+
+    /// (6) a running subagent is unchanged on both sides of 1.283.0, idle or busy; the helper's old one-argument form
+    /// keeps refusing a background row.
+    func testRunningSubagentUnchangedAcrossDch1283() {
+        for v in ["1.282.0", "1.283.0"] {
+            for st in [AgentState.idle, .working] {
+                var s = Self.background(v, state: st)
+                s.subagents = [DchSubagent(state: "running", id: "a1", type: "worker-opus", description: "Fix the parser", started: 9_000)]
+                let a = XrayBottomAgents(s, now: 10_000)
+                XCTAssertEqual(a.lines?.compactMap(\.agent).first?.target, "a1", "\(v) \(st)")
+                XCTAssertEqual(a.lines?.compactMap(\.agent).first?.transcript, "/Users/example/.claude/projects/p/s1/subagents/agent-a1.jsonl")
+                XCTAssertEqual(a.main?.agent?.whenAway, false, "\(v) \(st)")
+            }
+        }
+        XCTAssertFalse(XrayBottomAgents.viewable(DchSubagent(state: "background", id: "a2")))
+        XCTAssertFalse(XrayBottomAgents.viewable(DchSubagent(state: "background", id: "a2"), shells: 1))
+        XCTAssertTrue(XrayBottomAgents.viewable(DchSubagent(state: "background", id: "a2"), shells: 1, background: true))
+        XCTAssertFalse(XrayBottomAgents.viewable(DchSubagent(state: "done", id: "a2"), shells: 1, background: true))
+    }
+
+    /// The background row's click runs dch at once (never #2318's hold, no read-only view: no transcript), and dch's
+    /// refusals land as a running row's do: "busy" as the busy line, not_listed and ambiguous as "Couldn't switch".
+    func testBackgroundClickSwitchesAtOnceAndRefusalsSurface() async {
+        guard let ref = XrayBottomAgents(Self.background("1.283.0"), now: 10_000).lines?.compactMap(\.agent).first
+        else { return XCTFail("row") }
+        XCTAssertTrue(ref.transcript == nil && !ref.busy, "no read-only view, no hold")
+        func settle(_ sw: XrayAgentSwitchModel) async { for _ in 0..<200 where sw.state.pending != nil { await Task.yield() } }
+        let sw = XrayAgentSwitchModel()
+        var dch = 0
+        sw.click(ref) { dch += 1; return .shown("a2") }
+        XCTAssertEqual(sw.state.pending, "a2", "the switch runs now")
+        await settle(sw)
+        XCTAssertEqual(dch, 1)
+        XCTAssertEqual(sw.state.shown, "a2")
+        for (reason, line) in [("not_listed", "Couldn't switch: not_listed"), ("ambiguous", "Couldn't switch: ambiguous"),
+                               ("busy", XrayAgentSwitch.busy)] {
+            let json = #"{"name":"api","result":"refused","reason":"\#(reason)","detail":""}"#
+            let r = AgentWindowModel.viewAgentResult(Data(json.utf8), target: "a2")
+            let sw = XrayAgentSwitchModel()
+            sw.click(ref) { r }
+            await settle(sw)
+            XCTAssertEqual(sw.state.line, line, reason)
+            XCTAssertEqual(sw.state.last, "a2", reason)
+        }
+    }
 }

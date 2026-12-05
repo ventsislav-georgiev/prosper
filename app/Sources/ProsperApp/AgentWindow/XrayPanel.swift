@@ -3066,6 +3066,8 @@ struct XrayAgentRef: Equatable, Sendable {
     var switchesBusy = false
     /// #2385: dch 1.275.0 (#871): `--view-agent` drives a busy turn too.
     static let busySwitchDch = [1, 275, 0]
+    /// #2419: dch 1.283.0 (#889): `--view-agent` reaches a background subagent with running shells, on an idle main only.
+    static let backgroundSwitchDch = [1, 283, 0]
     /// #2318: the subagent's own transcript (`transcript(_:id:)`); nil for Main or a path that cannot be built safely.
     var transcript: String? = nil
     /// dch's word for the view: the id, or "main".
@@ -3370,14 +3372,19 @@ struct XrayBottomAgents: View, Equatable {
     static func switchable(_ s: AgentSession) -> Bool { s.subagents != nil && s.agent != "codex" }
     /// #2053: a row a click switches to: a running subagent with an id (dch's `--view-agent` refuses a background,
     /// done or failed one as not_listed). #2221: and not one dch 1.232.0 says ran in the foreground (`run_in_background`
-    /// false: never in /tasks, so always refused); unknown (nil, an older dch) stays clickable as before.
-    static func viewable(_ a: DchSubagent) -> Bool { a.state == "running" && !a.id.isEmpty && a.runInBackground != false }
+    /// false: never in /tasks, so always refused); unknown (nil, an older dch) stays clickable as before. #2419: and a
+    /// background one (its turn ended, waiting on its `shells` running shells) when `background`: the session's main is
+    /// idle and its dch master is at or above XrayAgentRef.backgroundSwitchDch (dch answers a busy main "busy").
+    static func viewable(_ a: DchSubagent, shells: Int = 0, background: Bool = false) -> Bool {
+        !a.id.isEmpty && a.runInBackground != false && (a.state == "running" || (background && a.state == "background" && shells > 0))
+    }
 
     init(_ s: AgentSession?, now: TimeInterval) {
         guard let s, let all = s.subagents else { (lines, finished, main, mainSlot) = (nil, 0, nil, false); return }
         let switching = Self.switchable(s)
         mainSlot = switching
         let busy = s.state == .working, midTurn = DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.busySwitchDch)
+        let background = !busy && DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.backgroundSwitchDch)   // #2419
         let live = all.filter(\.live)
         finished = all.count - live.count
         // #2418: oldest started first (Claude Code's HUD launch order); an unknown start last; ties keep dch's order
@@ -3386,18 +3393,22 @@ struct XrayBottomAgents: View, Equatable {
             guard let y = b.element.started else { return true }
             return x != y ? x < y : a.offset < b.offset
         }
-        lines = order.map { i, a in
+        let rows: [XrayBottomLine] = order.map { i, a in
             let shells = s.shells.filter { $0.agent == .some(.some(a.id)) }.count
             let label = a.state == "background" ? "background" + (a.id.isEmpty || shells == 0 ? "" : " · \(AgentSidebar.Count.shells.words(shells))") : nil
             let title = OutsideText.shown(a.type.isEmpty ? "agent" : a.type, max: 60), detail = OutsideText.shown(a.description, max: 160)
             return XrayBottomLine(id: "\(i) \(a.id)", title: title, detail: detail, label: label,
                                   age: XrayBottomLists.age(a.started, now: now),
-                                  agent: switching && Self.viewable(a)
+                                  agent: switching && Self.viewable(a, shells: shells, background: background)
+                                    // #2419: a background row is clickable only on an idle main: never #2318's hold or its read-only view
                                     ? XrayAgentRef(key: s.key, id: a.id, name: detail.isEmpty ? title : detail, viewing: s.viewing,
-                                                   busy: busy, switchesBusy: midTurn, transcript: XrayAgentRef.transcript(s.transcriptPath, id: a.id))
+                                                   busy: busy, switchesBusy: midTurn,
+                                                   transcript: a.state == "running" ? XrayAgentRef.transcript(s.transcriptPath, id: a.id) : nil)
                                     : nil)
         }
-        let viewable = live.contains(where: Self.viewable), away = s.viewing.map { $0 != "main" }
+        lines = rows
+        // #2419: Main follows any clickable row, by the rows' own rule (a background one included)
+        let viewable = rows.contains { $0.agent != nil }, away = s.viewing.map { $0 != "main" }
         main = switching && (viewable || away != false)
             ? XrayBottomLine(id: "main", title: "Main", detail: "the session's own view",
                              agent: XrayAgentRef(key: s.key, id: nil, name: "Main", viewing: s.viewing, whenAway: !viewable && away == nil,
