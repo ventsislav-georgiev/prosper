@@ -124,7 +124,8 @@ final class XraySearchTabTests: XCTestCase {
         XCTAssertEqual(s.hits.count, 50, "dch's cap")
         XCTAssertEqual(s.hits.first?.snippet.unicodeScalars.count, XraySearch.snippetCap)
         XCTAssertEqual(p.title(.search), "Search 50+")
-        XCTAssertEqual(p.searchFooter, ["the 50 newest are shown", "the search stopped early: too long"])
+        XCTAssertEqual(p.searchFooter, ["the search stopped early: too long"])
+        XCTAssertEqual(p.searchInfo, ["the 50 newest are shown"])
         let row = try XCTUnwrap(s.hits.first.map { XraySearchRow($0, now: Self.base) })
         XCTAssertEqual(row.who, "You")
         XCTAssertLessThanOrEqual(row.snippet.count, 240, "drawn through OutsideText")
@@ -132,10 +133,12 @@ final class XraySearchTabTests: XCTestCase {
         run.answer("more", Self.hits(51))
         await search(p, "more")
         XCTAssertEqual(p.search?.hits.count, 50)
-        XCTAssertEqual(p.searchFooter, ["the 50 newest are shown"], "a 51st hit is more even without the key")
+        XCTAssertEqual(p.searchFooter, [])
+        XCTAssertEqual(p.searchInfo, ["the 50 newest are shown"], "a 51st hit is more even without the key")
         run.answer("few", Self.hits(2))
         await search(p, "few")
         XCTAssertEqual(p.searchFooter, [])
+        XCTAssertEqual(p.searchInfo, [])
         XCTAssertEqual(p.search?.hits.last.map { XraySearchRow($0, now: Self.base).who }, "Reply")
     }
 

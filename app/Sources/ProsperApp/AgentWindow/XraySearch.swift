@@ -137,10 +137,12 @@ struct XraySearch: Equatable {
         return rows.first { $0.session?.key.name == g.session }?.id
     }
 
-    /// The faint lines under the hits (dch README: "the 50 newest are shown"; the early stop and why).
+    /// #2406: the neutral cap notice (dch README: "the 50 newest are shown"), an info item, not a warning.
+    var capNote: [String] { more ? ["the \(Self.maxHits) newest are shown"] : [] }
+
+    /// The warning lines under the hits (the early stop and why).
     var footer: [String] {
         var out: [String] = []
-        if more { out.append("the \(Self.maxHits) newest are shown") }
         if partial {
             let reason = ["bytes": ": too much to read", "time": ": too long", "range": ": the history changed",
                           "files": ": too many sessions"][why ?? ""] ?? ""   // #1611: dch #498's 64-file cap
@@ -238,4 +240,6 @@ extension XrayPanelModel {
 
     /// The Search tab's faint lines: dch's "more" and "partial", then "host unreachable".
     var searchFooter: [String] { (search?.footer ?? []) + memoryFooter }
+    /// #2406: the neutral "the 50 newest are shown", drawn as an info item (footerBar's `info:`).
+    var searchInfo: [String] { search?.capNote ?? [] }
 }

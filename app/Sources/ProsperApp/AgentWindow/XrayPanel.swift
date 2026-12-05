@@ -1742,10 +1742,9 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// "N more refs not indexed" (dch's dropped_keys), then "host unreachable" and why Search went.
-    var refsFooter: [String] {
-        let n = refs?.droppedKeys ?? 0
-        return staleLine(.refs) + (n > 0 ? ["\(n) more refs not indexed"] : []) + goneFooter   // #2259 (QA n1)
-    }
+    var refsFooter: [String] { staleLine(.refs) + goneFooter }   // #2259 (QA n1)
+    /// #2406: the neutral "N more refs not indexed", drawn as an info item (footerBar's `info:`).
+    var refsInfo: [String] { (refs?.droppedKeys ?? 0) > 0 ? ["\(refs?.droppedKeys ?? 0) more refs not indexed"] : [] }
 }
 
 /// #1354: one Prompts row as drawn and spoken (design 3.2, 3.7, 3.8): the number, dch's mark (xview.c:2404 xv_mark: a
@@ -4363,7 +4362,8 @@ struct XrayPanelView: View {
             }
             // #2396 amend (audit): searchNote ("The search failed", too large, a bad query) comes with the shown hits kept
             // (takeSearch, runSearch): in the fixed footer, never above them
-            footerBar(.search, (panel.searchNote.map { [$0] } ?? []) + panel.searchFooter)   // #2396
+            footerBar(.search, (panel.searchNote.map { [$0] } ?? []) + panel.searchFooter,
+                      info: XrayFooterItem.notices(panel.searchInfo))   // #2396, #2406
         }
         .padding(sz(10))
     }
@@ -4391,7 +4391,7 @@ struct XrayPanelView: View {
             .modifier(XrayAnchoredScroll(panel: panel, tab: .refs, shown: .init(gen: panel.listGen, ids: lines.map(\.id))))   // #1972, #1979
             if let n = panel.refsEmpty { faint(n) }
             filterBar(panel.refsChips)
-            footerBar(.refs, panel.refsFooter)   // #2396
+            footerBar(.refs, panel.refsFooter, info: XrayFooterItem.notices(panel.refsInfo))   // #2396, #2406
         }
         .padding(sz(10))
     }

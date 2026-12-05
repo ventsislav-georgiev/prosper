@@ -238,6 +238,17 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
                        [XrayFooterItem(side: .left, symbol: XrayFooterItem.warn, text: "a"), XrayFooterItem(side: .left, symbol: XrayFooterItem.warn, text: "b")])
     }
 
+    /// #2406: Search's cap notice and Refs' "not indexed" are neutral info items (XrayFooterItem.notice); the early stop
+    /// stays a warning. Red with either cap notice back in the warning lines (mutants 2406-search-cap-warns, 2406-refs-cap-warns).
+    func testSearchAndRefsCapNoticesAreNeutralAndTheEarlyStopStaysAWarning() {
+        let hits = XraySearch(hits: [], more: true, partial: true, why: "time")
+        let search = XrayFooterLine(updating: false, lines: hits.footer, info: XrayFooterItem.notices(hits.capNote))
+        XCTAssertEqual(search.items.map(\.text), ["the 50 newest are shown", "the search stopped early: too long"])
+        XCTAssertEqual(search.items.map(\.symbol), [XrayFooterItem.notice, XrayFooterItem.warn])
+        let refs = XrayFooterLine(updating: false, lines: [], info: XrayFooterItem.notices(["5 more refs not indexed"]))
+        XCTAssertEqual(refs.items.map(\.symbol), [XrayFooterItem.notice])
+    }
+
     /// #2405 (QA r1): a neutral note (a filter count, "N not shown") has its own glyph, never the warning triangle;
     /// staleness, a failure, "host unreachable" and "partial" keep it. Red with every note given the triangle (mutant
     /// 2405-triangle-for-all) and with a warning given the neutral glyph.

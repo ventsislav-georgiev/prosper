@@ -103,13 +103,14 @@ final class XrayRefsTabTests: XCTestCase {
         XCTAssertEqual(t.label, "Files, commits and links")
         XCTAssertEqual(t.count, 3)
         XCTAssertFalse(t.shown)
-        XCTAssertEqual(p.refsFooter, ["5 more refs not indexed"])
+        XCTAssertEqual(p.refsInfo, ["5 more refs not indexed"])
+        XCTAssertEqual(p.refsFooter, [])
         p.showAllRefs = true
         XCTAssertEqual(p.shownRefs.map(\.text),
                        ["acme/api#7", "API-12", "#831", "src/main.c:12", "abc1234", "https://example.org/acme/api"])
         XCTAssertEqual(p.refsChips.first?.shown, true)
         XCTAssertEqual(p.refsChips.first?.count, 3, "the count stays when shown")
-        XCTAssertEqual(applied().refsFooter, [], "no dropped keys: no line")
+        XCTAssertEqual(applied().refsInfo, [], "no dropped keys: no line")
     }
 
     func testFilterIsOverTextAndTitleCaseInsensitive() {
@@ -227,7 +228,7 @@ final class XrayRefsTabTests: XCTestCase {
             + ##"{"key":"ticket:X","shape":"ticket","text":"\##(long)","count":1},7]"##
         let p = applied(refs, dropped: 2)
         XCTAssertEqual(p.refs?.entries.count, 1)
-        XCTAssertEqual(p.refsFooter, ["5 more refs not indexed"], "dch's 2 and the 3 the parse dropped")
+        XCTAssertEqual(p.refsInfo, ["5 more refs not indexed"], "dch's 2 and the 3 the parse dropped")
     }
 
     /// R1415-i1 (b): a filter that matches nothing says so; no filter says nothing.
