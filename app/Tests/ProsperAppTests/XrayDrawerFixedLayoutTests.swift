@@ -38,9 +38,9 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
         body()
     }
 
-    /// The strip (and the corpus line under it) has one height before the open's reads and after them, at each scale,
+    /// The strip (and the footer's corpus item at the foot of the drawer) has one height before the open's reads and after them, at each scale,
     /// at a drawer wide enough for the counts and at a narrow one. Red with the strip hidden until loaded
-    /// (mutant 2396-strip-until-loaded) and with the corpus line drawn only once known.
+    /// (mutant 2396-strip-until-loaded) and with the corpus item drawn only once known.
     func testTheStripHeightIsTheSameBeforeAndAfterLoad() {
         withRefsAndScale {
             let before = unloaded(), after = loaded()
@@ -236,6 +236,18 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
         // #2403: one item per note, in order, on the left
         XCTAssertEqual(XrayFooterLine(updating: false, lines: ["a", "b"]).items,
                        [XrayFooterItem(side: .left, symbol: XrayFooterItem.warn, text: "a"), XrayFooterItem(side: .left, symbol: XrayFooterItem.warn, text: "b")])
+    }
+
+    /// #2405 (QA r1): a neutral note (a filter count, "N not shown") has its own glyph, never the warning triangle;
+    /// staleness, a failure, "host unreachable" and "partial" keep it. Red with every note given the triangle (mutant
+    /// 2405-triangle-for-all) and with a warning given the neutral glyph.
+    func testNeutralNotesHaveTheirOwnGlyphAndWarningsKeepTheTriangle() {
+        let filters = XrayFooterItem.filters(["1 of 4"]), dropped = XrayFooterItem.notices(["2 not shown"])
+        let line = XrayFooterLine(updating: false, lines: ["Updated 5m ago", "host unreachable"], info: filters + dropped)
+        XCTAssertEqual(line.items.map(\.text), ["1 of 4", "2 not shown", "Updated 5m ago", "host unreachable"], "the neutral notes first")
+        XCTAssertEqual(line.items.map(\.symbol), [XrayFooterItem.filter, XrayFooterItem.notice, XrayFooterItem.warn, XrayFooterItem.warn])
+        XCTAssertTrue(XrayFooterItem.warn != XrayFooterItem.filter && XrayFooterItem.warn != XrayFooterItem.notice)
+        XCTAssertTrue(line.items.allSatisfy { $0.side == .left })
     }
 
     /// QA v1216 F1: a settled footer's height holder is never a hidden XrayLoadingLine (a hidden view keeps its

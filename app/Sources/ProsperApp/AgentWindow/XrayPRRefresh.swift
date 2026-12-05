@@ -8,7 +8,7 @@ import SwiftUI
 /// Spins from the click until the meta's `checked` moves or `timeout` passes; a click while it spins does nothing.
 /// QA v1216 F2: the button needs the command's extension live AND granted System Access (the kit's handler runs
 /// host.process.run, which only the privileged tier has); a run that fails (no reply, or the kit's "failed: <why>")
-/// ends the spin at once and the status row says why until the next click, a moved `checked` or `failureShown`.
+/// ends the spin at once and the footer says why until the next click, a moved `checked` or `failureShown`.
 /// Publishes only on a click, its reply and its timers: no poll.
 @MainActor final class XrayPRRefresh: ObservableObject {
     static let shared = XrayPRRefresh()
@@ -137,7 +137,7 @@ struct XrayPRRefreshTarget: Equatable {
     }
 }
 
-/// #2395: the small borderless arrow at the right end of the PRs tab's status row (XrayPRStatusRow); a spinner while it runs.
+/// #2395: the small borderless arrow at the right end of the PRs tab's footer (XrayPRStatusRow); a spinner while it runs.
 struct XrayPRRefreshButton: View {
     @ObservedObject var model = XrayPRRefresh.shared
     let target: XrayPRRefresh.Target

@@ -1464,12 +1464,14 @@ final class XrayPanelModel: ObservableObject {
         return parts.isEmpty ? nil : OutsideText.shown(parts.joined(separator: XrayChapters.Corpus.dot), max: 240)
     }
 
-    /// The faint footer: the warnings, "partial", "N not shown".
+    /// #2405: "N not shown" (dch dropped rows): a neutral note, drawn with the info glyph (footerBar's `info`), not in `footer`.
+    var droppedNote: [String] { (tasks?.droppedCount ?? 0) > 0 ? ["\(tasks?.droppedCount ?? 0) not shown"] : [] }
+
+    /// The faint footer: the warnings, "partial".
     var footer: [String] {
         guard let tasks else { return [] }
         var out = staleLine(.tasks) + [tasks.headerWarn, tasks.doneWarn].compactMap { $0 }.filter { !$0.isEmpty }
         if tasks.partial { out.append("partial") }
-        if tasks.droppedCount > 0 { out.append("\(tasks.droppedCount) not shown") }
         if unreachable { out.append("host unreachable") }   // #1368, design 3.5: exit 4/7 kept the rows
         if let g = searchGone { out.append(g) }   // R1355-i1
         return out
@@ -3818,8 +3820,8 @@ struct XrayBottomPRs: View, Equatable {
     let merged: Int
     /// The line while `lines` is nil.
     let unknownText: String
-    /// #2395 (operator 2026-12-04, "it says always even when fresh"): the status row's text, whatever the age: "Status
-    /// from just now" under `justNow`, "Status from 7m ago" past it; nil (the row drawn blank) while no read is known.
+    /// #2395 (operator 2026-12-04, "it says always even when fresh"): the footer's age text, whatever the age: "Status
+    /// from just now" under `justNow`, "Status from 7m ago" past it; nil (the item left out) while no read is known.
     let status: String?
     /// #2395: the Refresh button's session; nil for a remote or ended one (its slot stays, empty).
     let refresh: XrayPRRefresh.Target?
@@ -3829,7 +3831,7 @@ struct XrayBottomPRs: View, Equatable {
     /// #2395: a status read younger than this is "just now".
     static let justNow: TimeInterval = 60
 
-    /// #2395: the status row's text for the kit's last status read (`checked`, epoch seconds) at `now`; nil when no read
+    /// #2395: the footer's age text for the kit's last status read (`checked`, epoch seconds) at `now`; nil when no read
     /// is known (an older kit, no good read yet). A `checked` ahead of `now` (clock skew) is "just now".
     static func statusLine(_ checked: Int?, now: TimeInterval) -> String? {
         guard let checked else { return nil }
@@ -3927,9 +3929,10 @@ enum XrayPRFooterAction: View {
         case let .refresh(model, t):
             // a little wider than the glyph for the pointer, never taller than the line
             XrayPRRefreshButton(model: model, target: t).frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(XrayPRStatusRow.slot))
+                .layoutPriority(4)   // #2405: never shrinks
         case .needsAccess:
-            Text(verbatim: XrayPRRefresh.accessNote).font(Neon.font(XrayText.small, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                .lineLimit(1).fixedSize().help(XrayPRRefresh.accessHelp)
+            // #2405 (QA r2): an item like the others (lock and text), not fixedSize: cut at the tail down to its lock
+            XrayFooterLine<EmptyView>.plain(.access).layoutPriority(2)
         }
     }
 }
@@ -4198,8 +4201,9 @@ struct XrayPanelView: View {
     /// #2396: every tab's one footer line at one fixed height (XrayFooterLine): the spinner and "Updating…" while `t`
     /// is updating (XrayPanelModel.updating, #2183/#2259 unchanged), the tab's footer `lines`, and (#2403) at the right
     /// dch's corpus label (#1566, a shell's with its clear note), all at once; nothing: blank.
-    func footerBar(_ t: XrayTab, _ lines: [String]) -> some View {
-        XrayFooterLine(updating: panel.updating(t), lines: lines, resting: XrayFooterItem.resting(panel.corpusLine, XrayFooterItem.corpus))
+    /// #2405: `info`: the neutral notes (filter counts, "N not shown"), drawn with the info glyph, never the warning triangle.
+    func footerBar(_ t: XrayTab, _ lines: [String], info: [XrayFooterItem] = []) -> some View {
+        XrayFooterLine(updating: panel.updating(t), lines: lines, resting: XrayFooterItem.resting(panel.corpusLine, XrayFooterItem.corpus), info: info)
     }
 
     @ViewBuilder func list(_ t: XrayTab) -> some View {
@@ -4217,19 +4221,20 @@ struct XrayPanelView: View {
     var questionsTab: some View {   // #2230: the shown count from the lines drawn, as tasksTab
         let lines = panel.questionLines
         return taskList(lines, cols: panel.questionCols, filterLabel: "Filter questions", title: nil,
-                        footer: panel.questionFilterNote(lines) + panel.questionsFooter, questions: true)
+                        footer: panel.questionsFooter, info: XrayFooterItem.filters(panel.questionFilterNote(lines)), questions: true)
     }
 
     var tasksTab: some View {   // #1945, #1948: memoised on the model; one filter pass
         let lines = panel.taskLines   // #2227: the shown count from the lines drawn, no second filter pass
         return taskList(lines, cols: panel.taskCols, filterLabel: "Filter tasks", title: panel.listTitle,
-                        footer: panel.taskFilterNote(lines) + panel.footer)
+                        footer: panel.footer,
+                        info: XrayFooterItem.filters(panel.taskFilterNote(lines)) + XrayFooterItem.notices(panel.droppedNote))
     }
 
     /// The Tasks list; #1974: the Questions tab's too (its own lines, widths and filter label).
     /// #2024: the Questions list adds the Answer slot on every row (the button on Open rows) and the editor under the rows.
     func taskList(_ lines: [XrayTaskLine], cols: XrayTaskCols, filterLabel: String, title: XrayListTitle?, footer: [String],
-                  questions: Bool = false) -> some View {
+                  info: [XrayFooterItem] = [], questions: Bool = false) -> some View {
         let answers = questions && panel.answerShown, tab: XrayTab = questions ? .questions : .tasks
         return VStack(alignment: .leading, spacing: sz(4)) {
             TextField("Filter", text: $panel[filter: XrayPane(tab)])   // #2231: the drawing pane's own filter
@@ -4273,7 +4278,7 @@ struct XrayPanelView: View {
             // #2024: an inset, so opening the editor or a new status line moves no row (the list's bottom edge only)
             .safeAreaInset(edge: .bottom, spacing: 0) { if questions { XrayAnswerEditor(panel: panel) } }
             .modifier(XrayAnchoredScroll(panel: panel, tab: tab, shown: .init(gen: panel.paneGen(tab), ids: lines.map(\.id))))   // #1972, #1979; #2231
-            footerBar(tab, footer)   // #2396
+            footerBar(tab, footer, info: info)   // #2396
         }
         .padding(sz(10))
     }
@@ -4420,7 +4425,7 @@ struct XrayPanelView: View {
             }
             .modifier(XrayAnchoredScroll(panel: panel, tab: .memory, shown: .init(gen: panel.listGen, ids: lines.map(\.id))))   // #1972, #1979
             // #2227: "<shown> of <total>" while a filter is typed (the tab and a lone group say no count)
-            footerBar(.memory, panel.memoryFilterNote(lines) + panel.staleLine(.memory) + panel.goneFooter)   // #2396
+            footerBar(.memory, panel.staleLine(.memory) + panel.goneFooter, info: XrayFooterItem.filters(panel.memoryFilterNote(lines)))   // #2396; #2405
         }
         .padding(sz(10))
     }
@@ -4723,11 +4728,21 @@ struct XrayFooterItem: Equatable {
     let side: Side
     let symbol: String
     let text: String
+    /// The item's help when it says more than `text` (#2405: the access note's where-to-grant line); nil: the text.
+    var help: String? = nil
 
     /// Updating… is drawn as #2396 drew it: the mini spinner (XrayLoadingLine), not this glyph.
     static let spin = "arrow.triangle.2.circlepath", warn = "exclamationmark.triangle", corpus = "text.book.closed"
     static let finished = "checkmark.circle", age = "clock"
+    /// #2405 (QA r1): `warn` is for warnings (staleness, failures, "host unreachable", "partial"); a neutral count has `info`
+    /// (filter counts: `filter`; "N not shown": `notice`).
+    static let notice = "info.circle", filter = "line.3.horizontal.decrease.circle", lock = "lock"
     static func note(_ t: String) -> Self { Self(side: .left, symbol: warn, text: t) }
+    static func info(_ t: String, _ symbol: String = notice) -> Self { Self(side: .left, symbol: symbol, text: t) }
+    static func filters(_ t: [String]) -> [Self] { t.map { info($0, filter) } }
+    static func notices(_ t: [String]) -> [Self] { t.map { info($0) } }
+    /// #2405: the PRs footer's access note: a lock and the short text, the full line in its help.
+    @MainActor static var access: Self { Self(side: .right, symbol: lock, text: XrayPRRefresh.accessNote, help: XrayPRRefresh.accessHelp) }
     static func resting(_ t: String?, _ symbol: String) -> [Self] { t.map { [Self(side: .right, symbol: symbol, text: $0)] } ?? [] }
 }
 
@@ -4743,18 +4758,20 @@ struct XrayFooterLine<Action: View>: View {
     let updating: Bool
     let lines: [String]
     var resting: [XrayFooterItem] = []
+    /// #2405: neutral left items (filter counts, "N not shown"), before `lines`: the info glyph, not the warning triangle.
+    var info: [XrayFooterItem] = []
     let action: Action?
     /// The action slot's side (scaled), the button's or nothing: within the placeholder's height.
     static var slot: CGFloat { XrayPRStatusRow.slot }
 
-    init(updating: Bool, lines: [String], resting: [XrayFooterItem] = [], action: Action?) {
-        (self.updating, self.lines, self.resting, self.action) = (updating, lines, resting, action)
+    init(updating: Bool, lines: [String], resting: [XrayFooterItem] = [], info: [XrayFooterItem] = [], action: Action?) {
+        (self.updating, self.lines, self.resting, self.info, self.action) = (updating, lines, resting, info, action)
     }
 
     /// Every item shown, in order: Updating…, the notes, the resting context. Empty: the footer is blank (height kept).
     var items: [XrayFooterItem] {
         (updating ? [XrayFooterItem(side: .left, symbol: XrayFooterItem.spin, text: XrayPanelModel.updatingText)] : [])
-            + lines.map(XrayFooterItem.note) + resting
+            + info + lines.map(XrayFooterItem.note) + resting
     }
 
     /// QA v1216 F1: the height holder is static (a clear box the size of the mini spinner and the same hidden text), never
@@ -4775,18 +4792,17 @@ struct XrayFooterLine<Action: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay {
                 // drawn over the placeholder, so no item makes the line taller
+                // #2405 (QA r2): one row, so the priority is the order space runs out in: the left items keep theirs
+                // first, then the access note (to its lock), then the resting items; the Refresh slot never shrinks
                 HStack(spacing: sz(10)) {
-                    ForEach(left, id: \.offset) { Self.item($0.element).layoutPriority(1) }
+                    ForEach(left, id: \.offset) { Self.item($0.element).layoutPriority(3) }
                     Spacer(minLength: 0)
-                    ForEach(right, id: \.offset) { Self.plain($0.element) }
+                    ForEach(right, id: \.offset) { Self.plain($0.element).layoutPriority(1) }
+                    // the slot is kept with or without an action, so the items never reflow
+                    if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true).layoutPriority(4) }
                 }
             }
-            .layoutPriority(-1)
-        HStack(spacing: sz(4)) {
-            line
-            // the slot is kept with or without an action, so the items never reflow; a note (PRs) is as wide as it needs
-            if let action { action } else { Color.clear.frame(width: sz(XrayPRStatusRow.slotWidth), height: sz(Self.slot)).accessibilityHidden(true) }
-        }
+        line
     }
 
     /// A left item: Updating… as the spinner line (the one XrayLoadingLine of the body), else a plain item.
@@ -4801,14 +4817,14 @@ struct XrayFooterLine<Action: View>: View {
             Text(verbatim: i.text).font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1).truncationMode(.tail)
         }
         .foregroundStyle(XrayInk.textSecondary)
-        .help(i.text)
-        .accessibilityElement(children: .ignore).accessibilityLabel(i.text)
+        .help(i.help ?? i.text)
+        .accessibilityElement(children: .ignore).accessibilityLabel(i.text).accessibilityHint(i.help ?? "")
     }
 }
 
 extension XrayFooterLine where Action == EmptyView {
-    init(updating: Bool, lines: [String], resting: [XrayFooterItem] = []) {
-        self.init(updating: updating, lines: lines, resting: resting, action: nil)
+    init(updating: Bool, lines: [String], resting: [XrayFooterItem] = [], info: [XrayFooterItem] = []) {
+        self.init(updating: updating, lines: lines, resting: resting, info: info, action: nil)
     }
 }
 

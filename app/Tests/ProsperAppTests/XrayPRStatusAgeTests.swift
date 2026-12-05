@@ -4,7 +4,7 @@ import XCTest
 @testable import ProsperApp
 
 /// #2229: the kit (prosper-agentkit 0.4.4) stamps `prs.checked`, when it last read every listed PR's status from gh. Past
-/// five minutes the PRs tab says "Status from <age> ago" above the rows and dims each row's CI and review badges; an
+/// five minutes the PRs tab says "Status from <age> ago" in its footer (#2403: under the rows) and dims each row's CI and review badges; an
 /// older kit (no stamp) changes nothing. The age moves on the drawer's own ticker (no timer of its own). Offscreen only:
 /// the one hosted view sits in a never-shown window; the defaults are the XCTest scratch store. No dch or gh runs.
 @MainActor
@@ -133,7 +133,7 @@ final class XrayPRStatusAgeTests: XCTestCase {
         XCTAssertEqual(pane.minutePublishes, n, "hidden: nothing")
     }
 
-    /// Red before #2229. Drawn in a never-shown window (no opener: the plain line): the line above the rows and each
+    /// Red before #2229. Drawn in a never-shown window (no opener: the plain line): the footer's age item and each
     /// row's AX value say the age.
     func testDrawnListSaysTheAge() {
         _ = ThemeStore.shared

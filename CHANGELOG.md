@@ -23,6 +23,9 @@ tag from the now-released section and put it on the new top draft.
   drawers end in the same slim status bar: Updating, notes and warnings on the left; the session's X-ray label, or
   the pull requests' merged count and status age, on the right; Refresh at the right end, or a note when the agent
   kit needs System Access for it. (#2403)
+- X-ray: footer filter counts and "N not shown" use a neutral icon instead of the warning triangle, and in a
+  narrow drawer the "Refresh needs System Access" note shrinks to its lock icon instead of squeezing out the other
+  footer items. (#2405)
 
 ## v2.187.0
 - X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,

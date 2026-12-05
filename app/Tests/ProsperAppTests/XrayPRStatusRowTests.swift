@@ -146,6 +146,56 @@ final class XrayPRStatusRowTests: XCTestCase {
         XCTAssertEqual(Set([blocked.height, works.height, none.height].map { ($0 * 2).rounded() }).count, 1, "one footer height")
     }
 
+    /// #2405 (QA r2): the PRs list at the narrowest a pane gets (PaneLayout.minimumPane.width, 300 pt, the same as the
+    /// narrowest drawer XrayDrawerWidth.minimum), with the access note and a failed Refresh: the note keeps its lock and
+    /// the failure is drawn, both with a width, the whole footer inside the drawer, the footer height unchanged. Red with
+    /// the note fixedSize again (mutant 2405-note-fixed-size): it keeps its ~150 pt and the failure item gets less than
+    /// that; red with the lock not drawn (2405-lock-dropped-when-cut): the cut note is narrower than the glyph and its gap.
+    func testTheAccessNoteAndAFailureBothFitTheNarrowestWidth() async throws {
+        _ = ThemeStore.shared
+        let restoreAX = AXTreeSupport.axOn()
+        let model = XrayPRRefresh.shared, saved = (model.available, model.needsAccess, model.run, model.timeout)
+        defer { restoreAX(); model.reset(); (model.available, model.needsAccess, model.run, model.timeout) = saved }
+        let why = "failed: prs-tools is off " + String(repeating: "and a long reason ", count: 6)
+        (model.available, model.run, model.timeout) = ({ true }, { _ in why }, .seconds(600))
+        let prs = XrayBottomPRs(session(checked: Int(Self.now) - 240), now: Self.now)
+        let t = try XCTUnwrap(prs.refresh)
+        model.click(t)
+        for _ in 0..<5 { await Task.yield() }
+        (model.available, model.needsAccess) = ({ false }, { true })
+        let failure = try XCTUnwrap(XrayPRRefresh.failure(why))
+        let width = PaneLayout.minimumPane.width
+        let (win, host) = AXTreeSupport.hosted(prs, CGSize(width: width, height: 300))
+        defer { win.contentView = nil; win.close() }
+        XCTAssertFalse(win.isVisible, "never shown")
+        let tree = AXTreeSupport.poll(host) { n in n.contains { $0.names.contains(XrayPRRefresh.accessNote) && $0.frame.height > 0 } }
+        func nodes(_ text: String) -> [AXTreeNode] { tree.filter { $0.names.contains(text) && $0.frame.height > 0 } }
+        let note = nodes(XrayPRRefresh.accessNote).first, fail = nodes(failure).first
+        XCTAssertTrue(note != nil && fail != nil, "both drawn: \(String(describing: note)) \(String(describing: fail))")
+        guard let note, let fail else { return }
+        // #2405 r2: the AX frame of a fixedSize note is its natural width give or take a pixel's rounding, so a bare
+        // `< natural` held with the note fixedSize (mutant 2405-note-fixed-size survived): compare with a real margin
+        let natural = NSHostingView(rootView: XrayFooterLine<EmptyView>.plain(.access)).fittingSize.width
+        let lock = NSHostingView(rootView: Image(systemName: XrayFooterItem.lock).font(Neon.font(XrayText.small - 1.5, weight: .medium))).fittingSize.width
+        XCTAssertGreaterThan(fail.frame.width, 0, "the failure is drawn")
+        // the lock never goes: the glyph and its gap at least (red with the note drawn as text only, 2405-lock-dropped-when-cut)
+        XCTAssertGreaterThanOrEqual(note.frame.width, lock + sz(4) - 0.5, "the note keeps its lock: \(note.frame.width), lock \(lock)")
+        // the left item keeps its space first: the note is cut toward its lock, not kept at its ~150 pt, and the
+        // failure keeps its space (a fixedSize note leaves it little: 280 - 150 - the rest)
+        XCTAssertLessThan(note.frame.width, natural / 2, "the note is cut to fit: \(note.frame.width) of \(natural)")
+        // the failure gets more than half the note's natural width (a fixedSize note leaves it about 25 pt at 300)
+        XCTAssertGreaterThan(fail.frame.width, natural / 2, "the failure keeps its space first: \(fail.frame.width), note natural \(natural)")
+        let edge = win.frame.maxX
+        XCTAssertLessThanOrEqual(note.frame.maxX, edge + 1, "the note is inside the drawer")
+        XCTAssertLessThanOrEqual(fail.frame.maxX, note.frame.minX + 1, "the failure is left of the note, not under it")
+        // one height
+        let h = { (p: XrayPRStatusRow) in NSHostingView(rootView: p.frame(width: width)).fittingSize.height }
+        let row = XrayPRStatusRow(status: prs.status, refresh: t, model: model)
+        model.reset()
+        let calm = XrayPRStatusRow(status: prs.status, refresh: t, model: model)
+        XCTAssertEqual((h(row) * 2).rounded(), (h(calm) * 2).rounded(), "the footer height is unchanged")
+    }
+
     /// QA v1216 F2: a failed Refresh's text takes the status text's place in the same row, at the same height (a long
     /// reason truncated to one line), its full text read by VoiceOver; the next checked move brings the status back.
     /// Red with the failure not shown (mutant 2395f-failure-not-shown) and with a taller row (2395f-failure-wraps).
