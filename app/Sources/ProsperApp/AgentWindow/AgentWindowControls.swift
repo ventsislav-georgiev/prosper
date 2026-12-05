@@ -598,17 +598,7 @@ extension AgentWindowControls {
             ask(AgentIsland.stopAllGlobalLabel, g.stop(global: true), .stopAll),
             .item(AgentIsland.killAllGlobalLabel, enabled: g.kill(global: true), checked: nil, verb: .killAll),
         ]
-        var history: [AgentSidebarMenuEntry] = []
-        if let label = store.resumeAllButton {
-            history.append(.item(label, enabled: true, checked: nil, verb: .resumeInterrupted(noMessage: false)))
-            if store.reviveNoMessageGate.isOK {   // #669: the island's "(no message)" shows only then
-                history.append(.item(AgentIsland.resumeAllNoMessageAccessibility(store.resumableCount), enabled: true,
-                                     checked: nil, verb: .resumeInterrupted(noMessage: true)))
-            }
-        }
-        if store.clearUnpinnedButton != nil {
-            history.append(.item(AgentIsland.clearUnpinnedLabel + "\u{2026}", enabled: true, checked: nil, verb: .clearUnpinned))
-        }
+        let history = historyMenu(store: store)
         if !history.isEmpty { out += [.divider] + history }
         out += [
             .divider,
@@ -734,6 +724,24 @@ extension AgentWindowControls {
     static func colourItems(shown: String?, automatic: Bool) -> [AgentSidebarMenuEntry] {
         SessionGroup.palette.map { .item($0.name, enabled: true, checked: shown == $0.hex, verb: .groupColor($0.hex)) }
             + [.divider, .item(automaticColourLabel, enabled: true, checked: automatic, verb: .groupColor(nil))]
+    }
+
+    /// #2421: the History items: the window's main "\u{22EF}" menu and the History header's own "\u{22EF}" and right-click
+    /// menu both build them here, so they never drift. Empty when there is nothing to resume or clear.
+    @MainActor
+    static func historyMenu(store: AgentIslandStore) -> [AgentSidebarMenuEntry] {
+        var history: [AgentSidebarMenuEntry] = []
+        if let label = store.resumeAllButton {
+            history.append(.item(label, enabled: true, checked: nil, verb: .resumeInterrupted(noMessage: false)))
+            if store.reviveNoMessageGate.isOK {   // #669: the island's "(no message)" shows only then
+                history.append(.item(AgentIsland.resumeAllNoMessageAccessibility(store.resumableCount), enabled: true,
+                                     checked: nil, verb: .resumeInterrupted(noMessage: true)))
+            }
+        }
+        if store.clearUnpinnedButton != nil {
+            history.append(.item(AgentIsland.clearUnpinnedLabel + "\u{2026}", enabled: true, checked: nil, verb: .clearUnpinned))
+        }
+        return history
     }
 
     /// #2060: a group menu item's run: the island's ask with the group's name and rows (its answer reaches no other row).

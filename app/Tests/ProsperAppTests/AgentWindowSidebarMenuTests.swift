@@ -236,6 +236,149 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
                        ["Resume interrupted (1)", "Resume interrupted (1) without the message", "Clear unpinned" + Self.ellipsis])
     }
 
+    // MARK: #2421: the History header's own menu
+
+    /// How many times the History header's "\u{22EF}" body ran after hosting `history` (nothing shown: a bare host).
+    @MainActor
+    func historyHeaderMenuBodies(_ st: AgentIslandStore?) -> (menu: Int, height: CGFloat) {
+        let before = StableMenuProbe.bodies[AgentSectionHeader.historyMenuID, default: 0]
+        let host = NSHostingView(rootView: AgentSectionHeader(title: "History", count: 2, toggle: {},
+                                                                 history: st.map { (store: $0, run: { _ in }) })
+            .frame(width: AgentWindowModel.fullSidebarWidth - sz(16)))
+        let end = Date().addingTimeInterval(1)
+        while Date() < end {
+            host.layoutSubtreeIfNeeded()
+            _ = host.fittingSize
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        return (StableMenuProbe.bodies[AgentSectionHeader.historyMenuID, default: 0] - before, host.fittingSize.height)
+    }
+
+    /// The History header shows a "\u{22EF}" with Resume interrupted and Clear unpinned\u{2026} when there is something to resume or clear,
+    /// none when there is not; its height is the same either way.
+    @MainActor
+    func testHistoryHeaderHasItsOwnMenuOnlyWhenItHasAnItem() throws {
+        let some = store([session("api")], history: [crashed("old")], dch: bin([1, 38, 0]))
+        let none = store([session("api")], dch: bin([1, 38, 0]))
+        XCTAssertEqual(titles(AgentWindowControls.historyMenu(store: some)),
+                       ["Resume interrupted (1)", "Resume interrupted (1) without the message", "Clear unpinned" + Self.ellipsis])
+        XCTAssertEqual(AgentWindowControls.historyMenu(store: none), [], "nothing to resume or clear: no items")
+        let shown = historyHeaderMenuBodies(some), hidden = historyHeaderMenuBodies(none), plain = historyHeaderMenuBodies(nil)
+        XCTAssertGreaterThan(shown.menu, 0, "the \u{22EF} is drawn with items")
+        XCTAssertEqual(hidden.menu, 0, "no item: no \u{22EF}")
+        XCTAssertEqual(plain.menu, 0, "no store: no \u{22EF}")
+        XCTAssertEqual(shown.height, hidden.height, accuracy: 0.01, "the header does not change height with the \u{22EF}")
+    }
+
+    /// The main menu lists the same History items as the header (one builder), between its dividers.
+    @MainActor
+    func testMainMenuListsTheSharedHistoryItems() throws {
+        let st = store([session("api")], history: [crashed("old")], dch: bin([1, 38, 0]))
+        let shared = AgentWindowControls.historyMenu(store: st)
+        XCTAssertFalse(shared.isEmpty)
+        let main = AgentWindowControls.sidebarMenu(store: st, autoAllow: false)
+        let at = shared.first.flatMap { main.firstIndex(of: $0) }
+        XCTAssertTrue(at != nil, "the first shared item is in the main menu")
+        XCTAssertEqual(Array(main.dropFirst(at ?? 0).prefix(shared.count)), shared, "all of them, in order")
+    }
+
+    /// A record that ended on purpose: never resumed; unpinned, Clear unpinned takes it.
+    func stopped(_ name: String, pinned: Bool) -> DchHistoryRecord {
+        var r = crashed(name)
+        r.end = "stopped"
+        r.pinned = pinned
+        return r
+    }
+
+    /// The model's sections built from its store: a refresh builds only while visible (the model's flag; no window shown),
+    /// and the remote listing is a fake that answers none.
+    @MainActor
+    func showSections(_ m: AgentWindowModel) {
+        m.remoteRun = { _, _ in Data("[]".utf8) }
+        m.setVisible(true)
+        m.refresh()
+    }
+
+    /// Clear only (an unpinned record, nothing to resume): the History header's menu is Clear unpinned\u{2026} alone.
+    @MainActor
+    func testHistoryHeaderMenuIsClearOnlyWithNothingToResume() throws {
+        let st = store([session("api")], history: [stopped("old", pinned: false)], dch: bin([1, 38, 0]))
+        XCTAssertEqual(titles(AgentWindowControls.historyMenu(store: st)), ["Clear unpinned" + Self.ellipsis])
+    }
+
+    /// How many times the History header's "\u{22EF}" body ran while the real sidebar list (AgentSidebarList, as the window
+    /// builds it) was hosted on `m`, in a borderless window that is never shown, and the History header's run as built.
+    @MainActor
+    func sidebarHistoryMenuBodies(_ m: AgentWindowModel) -> (menu: Int, run: ((AgentSidebarVerb) -> Void)?) {
+        var run: ((AgentSidebarVerb) -> Void)?
+        AgentSectionHeader.historyRunProbe = { run = $0 }
+        defer { AgentSectionHeader.historyRunProbe = nil }
+        let before = StableMenuProbe.bodies[AgentSectionHeader.historyMenuID, default: 0]
+        let (win, host) = AXTreeSupport.hosted(AgentSidebarList(model: m, list: .init(m, show: AgentIslandRowDetails())),
+                                               CGSize(width: AgentWindowModel.fullSidebarWidth, height: 600))
+        defer { win.contentView = nil; win.close() }
+        for _ in 0..<25 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertFalse(win.isVisible, "never shown")
+        return (StableMenuProbe.bodies[AgentSectionHeader.historyMenuID, default: 0] - before, run)
+    }
+
+    /// The sidebar hands the History header its store: with an unpinned record the header's "\u{22EF}" is drawn; with only
+    /// a pinned record that ended on purpose (a History section, nothing to resume or clear) it is not, nor for any other
+    /// section's header (Sessions is drawn in both). The History header's run, as the list built it, is the window's:
+    /// Clear unpinned asks first and runs nothing before the answer.
+    @MainActor
+    func testSidebarListDrawsTheHistoryHeadersMenuOnlyWithAHistoryItem() throws {
+        let some = store([session("api")], history: [crashed("old")], dch: bin([1, 38, 0]))
+        let rec = Launches(), m = model(some, controller(some, rec))
+        defer { m.close() }
+        showSections(m)
+        XCTAssertTrue(m.sections.contains { $0.id == "History" } && m.sections.contains { $0.id == "Sessions" },
+                      "both headers are in the list: \(m.sections.map(\.id))")
+        let shown = sidebarHistoryMenuBodies(m)
+        XCTAssertGreaterThan(shown.menu, 0, "the History header's \u{22EF} is drawn through the real list")
+        XCTAssertTrue(shown.run != nil, "the History header got a run")
+        shown.run?(.clearUnpinned)
+        XCTAssertTrue(some.confirmingClear, "the header's Clear unpinned reaches the window's runSidebar: it asks first")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(rec.args.count, 0, "asking runs nothing")
+        m.answerStoreQuestion(false)
+        XCTAssertFalse(some.confirmingClear)
+        let none = store([session("api")], history: [stopped("old", pinned: true)], dch: bin([1, 38, 0]))
+        let m2 = model(none, controller(none, rec))
+        defer { m2.close() }
+        showSections(m2)
+        XCTAssertTrue(m2.sections.contains { $0.id == "History" }, "a History section with nothing to resume or clear")
+        XCTAssertEqual(AgentWindowControls.historyMenu(store: none), [])
+        XCTAssertEqual(sidebarHistoryMenuBodies(m2).menu, 0, "no History item, and no other header uses the History menu")
+        XCTAssertEqual(rec.args.count, 0, "drawing runs nothing")
+    }
+
+    /// The History header's store and run as the sidebar builds them (AgentSidebarList.historyHeader): the store for
+    /// History alone, and the run is the window's (model.runSidebar): Clear unpinned asks first and runs nothing before
+    /// the answer; Cancel runs nothing.
+    @MainActor
+    func testSidebarHistoryHeaderRunsTheWindowsVerbAndAsksFirst() throws {
+        let st = store([session("api")], history: [crashed("old")], dch: bin([1, 38, 0]))
+        let rec = Launches(), c = controller(st, rec), m = model(st, c)
+        defer { m.close() }
+        showSections(m)
+        let history = m.sections.first { $0.id == "History" }, sessions = m.sections.first { $0.id == "Sessions" }
+        XCTAssertTrue(history != nil && sessions != nil, "both sections: \(m.sections.map(\.id))")
+        if let sessions { XCTAssertTrue(AgentSidebarList.historyHeader(sessions, model: m) == nil, "Sessions: no History menu") }
+        guard let history else { return }
+        let h = AgentSidebarList.historyHeader(history, model: m)
+        XCTAssertTrue(h?.store === st, "History: the window's store")
+        XCTAssertFalse(st.confirmingClear)
+        h?.run(.clearUnpinned)
+        XCTAssertTrue(st.confirmingClear, "Clear unpinned asks first")
+        XCTAssertEqual(AgentWindowControls.storeQuestion(st)?.text, AgentIsland.clearQuestion(1))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(rec.args.count, 0, "asking runs nothing")
+        m.answerStoreQuestion(false)
+        XCTAssertFalse(st.confirmingClear)
+        XCTAssertEqual(rec.args.count, 0, "Cancel runs nothing")
+    }
+
     // MARK: Asking: never acts before the answer
 
     /// Kill all asks the store's question and runs nothing; Cancel runs nothing; Kill runs dch -k per asked row.

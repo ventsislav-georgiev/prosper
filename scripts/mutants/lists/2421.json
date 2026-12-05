@@ -1,0 +1,54 @@
+{
+ "entry": "2421",
+ "filter": "AgentWindowSidebarMenuTests",
+ "mutants": [
+  {
+   "name": "header-items-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "history.map { AgentWindowControls.historyMenu(store: $0.store) } ?? []",
+   "new": "history.map { _ in [AgentSidebarMenuEntry]() } ?? []",
+   "expect": "killed",
+   "note": "testHistoryHeaderHasItsOwnMenuOnlyWhenItHasAnItem: no History \u22ef body"
+  },
+  {
+   "name": "main-menu-drops-history",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "let history = historyMenu(store: store)",
+   "new": "let history: [AgentSidebarMenuEntry] = []",
+   "expect": "killed",
+   "note": "testMainMenuListsTheSharedHistoryItems and the G9 order rows"
+  },
+  {
+   "name": "wiring-nil",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "history: Self.historyHeader(section, model: model))",
+   "new": "history: nil)",
+   "expect": "killed",
+   "note": "hosted sidebar row: the History \u22ef body never runs"
+  },
+  {
+   "name": "wiring-nil-seam",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "guard section.id == \"History\", let store = model.store else { return nil }",
+   "new": "guard section.id == \"\", let store = model.store else { return nil }",
+   "expect": "killed",
+   "note": "historyHeader returns nil for History: hosted row and seam row fail"
+  },
+  {
+   "name": "run-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return (store, { model.runSidebar($0) })",
+   "new": "return (store, { _ in })",
+   "expect": "killed",
+   "note": "seam row: Clear unpinned no longer asks"
+  },
+  {
+   "name": "run-dropped-callsite",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "history: Self.historyHeader(section, model: model))",
+   "new": "history: Self.historyHeader(section, model: model).map { (store: $0.store, run: { _ in }) })",
+   "expect": "killed",
+   "note": "hosted row via historyRunProbe: the built run asks nothing"
+  }
+ ]
+}

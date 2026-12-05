@@ -1618,6 +1618,15 @@ struct AgentSidebarList: View, Equatable {
 
     nonisolated static func == (l: Self, r: Self) -> Bool { l.list == r.list && l.model === r.model }
 
+    /// #2421: the History header's store and its items' run, the main menu's own (model.runSidebar), so Clear unpinned\u{2026}
+    /// asks first; nil for every other section, or with no store (no "\u{22EF}"). The body passes it to the header as is.
+    @MainActor
+    static func historyHeader(_ section: AgentSidebar.Section, model: AgentWindowModel)
+        -> (store: AgentIslandStore, run: (AgentSidebarVerb) -> Void)? {
+        guard section.id == "History", let store = model.store else { return nil }
+        return (store, { model.runSidebar($0) })
+    }
+
     var body: some View {
         let _ = Self.bodyProbe?()
         let drawn = model.drawnItems   // #1785: cached on the model
@@ -1645,7 +1654,8 @@ struct AgentSidebarList: View, Equatable {
                                            color: AgentSidebar.groupColor(section, list.groupColors),
                                            dropHints: AgentSidebar.groupSessions(section) == nil ? nil : model.dragHints,   // #2148
                                            edit: list.groupEdit.flatMap { AgentSidebar.groupFold($0.id) == section.id ? $0 : nil },
-                                           answerEdit: { model.answerGroupEdit($0, $1) })   // #2166
+                                           answerEdit: { model.answerGroupEdit($0, $1) },   // #2166
+                                           history: Self.historyHeader(section, model: model))   // #2421
                         .modifier(AgentGroupDropTarget(model: model, section: target,   // #2149
                                                        top: true, bottom: folded || items.isEmpty))   // #2295
                     }
@@ -2183,8 +2193,16 @@ struct AgentSectionHeader: View {
     var edit: AgentWindowModel.GroupEdit? = nil
     /// #2166: the edit's answer (AgentWindowModel.answerGroupEdit): the ask, nil to cancel, else the text.
     var answerEdit: (AgentWindowModel.GroupEdit, String?) -> Void = { _, _ in }
+    /// #2421: the History section's store (its "\u{22EF}" and right-click menu hold AgentWindowControls.historyMenu) and its
+    /// items' run (AgentSidebarList.historyHeader); nil, none.
+    var history: (store: AgentIslandStore, run: (AgentSidebarVerb) -> Void)? = nil
+    /// Tests: handed the History header's run on each header build (nil in the product).
+    static var historyRunProbe: ((@escaping (AgentSidebarVerb) -> Void) -> Void)?
     /// StableMenuProbe.bodies key.
     static let groupMenuID = "agent.sidebar.group"
+    /// #2421: the History header's "\u{22EF}" and right-click menu keys.
+    static let historyMenuID = "agent.sidebar.history"
+    static let historyContextMenuID = "agent.sidebar.history.context"
     /// The right-click menu's StableMenuProbe.bodies key.
     static let groupContextMenuID = "agent.sidebar.group.context"
 
@@ -2221,8 +2239,12 @@ struct AgentSectionHeader: View {
     }
 
     @ViewBuilder var header: some View {
-        let entries = group.map { AgentWindowControls.groupMenu(store: $0.store, rows: $0.rows, name: title) } ?? []
-        let rows = group?.rows ?? [], run = { (v: AgentSidebarVerb) in runGroup(v, rows) }
+        let isHistory = group == nil && history != nil   // #2421
+        let entries = group.map { AgentWindowControls.groupMenu(store: $0.store, rows: $0.rows, name: title) }
+            ?? history.map { AgentWindowControls.historyMenu(store: $0.store) } ?? []
+        let rows = group?.rows ?? [], ownHistory = isHistory ? history : nil
+        let run = { (v: AgentSidebarVerb) in if let ownHistory { ownHistory.run(v) } else { runGroup(v, rows) } }
+        let _ = ownHistory.map { Self.historyRunProbe?($0.run) }   // tests only
         Group {
             if let toggle {
                 Button(action: toggle) { content }
@@ -2245,7 +2267,7 @@ struct AgentSectionHeader: View {
         .padding(.trailing, entries.isEmpty ? 0 : sz(20))
         .overlay(alignment: .trailing) {
             if !entries.isEmpty {
-                StableMenu(Self.groupMenuID, entries: entries, run: run) { e, r in
+                StableMenu(isHistory ? Self.historyMenuID : Self.groupMenuID, entries: entries, run: run) { e, r in
                     AgentSidebarMenuEntries(entries: e, run: r)
                 } label: { _ in
                     Image(systemName: "ellipsis").font(Neon.font(11, weight: .semibold)).foregroundStyle(Neon.textPrimary)
@@ -2254,12 +2276,12 @@ struct AgentSectionHeader: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden)
                 .frame(width: sz(18), height: sz(18))
                 .padding(.top, sz(8))   // the title's line: the header's top padding is sz(8) more than its bottom
-                .help("Restart, stop or end the sessions in \(title)")
-                .accessibilityLabel("\(title) actions")
+                .help(isHistory ? "Resume or clear History" : "Restart, stop or end the sessions in \(title)")
+                .accessibilityLabel(isHistory ? "History actions" : "\(title) actions")
             }
         }
         // #2104: the right-click menu on the same snapshot rules as the "\u{22EF}".
-        .stableContextMenu(Self.groupContextMenuID, entries: entries, run: run) { e, r in
+        .stableContextMenu(isHistory ? Self.historyContextMenuID : Self.groupContextMenuID, entries: entries, run: run) { e, r in
             if !e.isEmpty { AgentSidebarMenuEntries(entries: e, run: r) }
         }
         .overlay { if let dropHints { AgentGroupDropHint(hints: dropHints, title: title) } }   // #2148

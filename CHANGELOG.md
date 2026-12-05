@@ -32,6 +32,8 @@ tag from the now-released section and put it on the new top draft.
   under Main. (#2418)
 - Agents stats: the weekly capacity uses the agent kit's exact seat-weighted capacity when the kit reports it
   (kit 0.4.21 and later), so a smaller seat counts its share instead of a rounded whole account-week. (#2423)
+- Agents window: the History header has its own ⋯ menu, and a right-click menu, with Resume interrupted and
+  Clear unpinned…, the same items as the window's main menu. (#2421)
 
 ## v2.187.0
 - X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,
