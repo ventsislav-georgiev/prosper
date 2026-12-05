@@ -24,7 +24,7 @@
    "old": "var live: Bool { state == \"running\" || state == \"background\" }",
    "new": "var live: Bool { state == \"running\" }",
    "expect": "killed",
-   "note": "testSubagentListLiveCountEqualsRunningSubagents: background counted by runningSubagents only; testAgentsListsLiveSubagentsNewestFirst"
+   "note": "testSubagentListLiveCountEqualsRunningSubagents: background counted by runningSubagents only; testAgentsListsLiveSubagentsOldestStartedFirst"
   },
   {
    "name": "parse-drop-subagents",
@@ -40,15 +40,23 @@
    "old": "let live = all.filter(\\.live)",
    "new": "let live = all",
    "expect": "killed",
-   "note": "testAgentsListsLiveSubagentsNewestFirst: the done one listed, 4 lines against the header's 3"
+   "note": "testAgentsListsLiveSubagentsOldestStartedFirst: the done one listed, 4 lines against the header's 3"
   },
   {
    "name": "agents-order",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "return x != y ? x > y : a.offset < b.offset",
-   "new": "return x != y ? x < y : a.offset < b.offset",
+   "old": "return x != y ? x < y : a.offset < b.offset",
+   "new": "return x != y ? x > y : a.offset < b.offset",
    "expect": "killed",
-   "note": "testAgentsListsLiveSubagentsNewestFirst: oldest first"
+   "note": "testAgentsListsLiveSubagentsOldestStartedFirst: newest first (#2418 flipped the order to oldest started first)"
+  },
+  {
+   "name": "agents-unknown-first",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard let y = b.element.started else { return true }",
+   "new": "guard let y = b.element.started else { return false }",
+   "expect": "killed",
+   "note": "testAgentsListsLiveSubagentsOldestStartedFirst: the unknown start is no longer last"
   },
   {
    "name": "prs-merged-dropped",

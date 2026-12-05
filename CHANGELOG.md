@@ -28,6 +28,8 @@ tag from the now-released section and put it on the new top draft.
   footer items. (#2405)
 - X-ray: Search's "the 50 newest are shown" and Refs' "N more refs not indexed" are neutral notices in the
   status bar, no longer shown with the warning triangle. (#2406)
+- X-ray: the Agents tab lists subagents in the order Claude Code's own list shows them: oldest started first,
+  under Main. (#2418)
 
 ## v2.187.0
 - X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,

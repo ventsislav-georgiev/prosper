@@ -3380,10 +3380,11 @@ struct XrayBottomAgents: View, Equatable {
         let busy = s.state == .working, midTurn = DchCommand.isAtLeast(DchCommand.masterVersion(s.version), XrayAgentRef.busySwitchDch)
         let live = all.filter(\.live)
         finished = all.count - live.count
-        // newest first; an unknown start last; ties keep dch's order
+        // #2418: oldest started first (Claude Code's HUD launch order); an unknown start last; ties keep dch's order
         let order = live.enumerated().sorted { a, b in
-            let (x, y) = (a.element.started ?? -1, b.element.started ?? -1)
-            return x != y ? x > y : a.offset < b.offset
+            guard let x = a.element.started else { return b.element.started == nil && a.offset < b.offset }
+            guard let y = b.element.started else { return true }
+            return x != y ? x < y : a.offset < b.offset
         }
         lines = order.map { i, a in
             let shells = s.shells.filter { $0.agent == .some(.some(a.id)) }.count

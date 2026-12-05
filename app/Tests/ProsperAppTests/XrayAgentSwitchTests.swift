@@ -153,7 +153,7 @@ final class XrayAgentSwitchTests: XCTestCase {
     /// "Show <description>"; Main is offered while there are rows; a Codex or unknown list has none.
     func testClickabilityByStateAndSession() {
         let a = XrayBottomAgents(Self.session(), now: 10_000)
-        XCTAssertEqual(a.lines?.map(\.title), ["worker-sonnet", "worker-opus-medium", "Explore"])
+        XCTAssertEqual(a.lines?.map(\.title), ["Explore", "worker-opus-medium", "worker-sonnet"])   // #2418: oldest started first
         XCTAssertEqual(a.lines?.map { $0.agent?.axLabel }, [nil, "Show Fix the parser", nil], "background and no-id rows: plain")
         XCTAssertEqual(a.lines?.compactMap(\.agent).first, XrayAgentRef(key: Self.key, id: "a1", name: "Fix the parser", busy: true))
         XCTAssertEqual(a.main?.agent?.axLabel, "Show Main")
@@ -212,8 +212,8 @@ final class XrayAgentSwitchTests: XCTestCase {
                        DchSubagent(state: "running", id: "b1", type: "Explore", description: "Backgrounded", started: 9_200, runInBackground: true),
                        DchSubagent(state: "running", id: "u1", type: "Explore", description: "Unknown", started: 9_100)]
         let a = XrayBottomAgents(s, now: 10_000)
-        XCTAssertEqual(a.lines?.map(\.detail), ["Foreground", "Backgrounded", "Unknown"])
-        XCTAssertEqual(a.lines?.map { $0.agent?.axLabel }, [nil, "Show Backgrounded", "Show Unknown"])
+        XCTAssertEqual(a.lines?.map(\.detail), ["Unknown", "Backgrounded", "Foreground"])   // #2418: oldest started first
+        XCTAssertEqual(a.lines?.map { $0.agent?.axLabel }, ["Show Unknown", "Show Backgrounded", nil])
         XCTAssertFalse(XrayBottomAgents.viewable(DchSubagent(state: "running", id: "f1", runInBackground: false)))
         XCTAssertTrue(XrayBottomAgents.viewable(DchSubagent(state: "running", id: "u1")))
         // only foreground rows and no `viewing`: Main only after Prosper switched away

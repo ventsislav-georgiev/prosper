@@ -177,15 +177,15 @@ final class XrayBottomPaneTests: XCTestCase {
     }
 
     /// Red at TIP (placeholders, no lines). Mutant agents-all-states (`live` filter dropped) and agents-order (the sort
-    /// flipped) fail here: the live ones newest first (an unknown start last), background labelled with its shells, the
+    /// flipped) fail here: the live ones oldest started first, as the Claude Code HUD (#2418; an unknown start last), background labelled with its shells, the
     /// finished as a count, and as many lines as the header's robot count reads (AgentSidebar.row's agents).
-    func testAgentsListsLiveSubagentsNewestFirst() {
+    func testAgentsListsLiveSubagentsOldestStartedFirst() {
         let s = Self.session()
         let a = XrayBottomAgents(s, now: Self.now)
-        XCTAssertEqual(a.lines?.map(\.title), ["worker-sonnet", "worker-opus-medium", "agent"])
-        XCTAssertEqual(a.lines?.map(\.label), ["background · 1 running shell", nil, nil])
-        XCTAssertEqual(a.lines?.map(\.age), ["8m", "16m", nil])
-        XCTAssertEqual(a.lines?.first?.detail, "Watch CI")
+        XCTAssertEqual(a.lines?.map(\.title), ["worker-opus-medium", "worker-sonnet", "agent"])
+        XCTAssertEqual(a.lines?.map(\.label), [nil, "background · 1 running shell", nil])
+        XCTAssertEqual(a.lines?.map(\.age), ["16m", "8m", nil])
+        XCTAssertEqual(a.lines?.first?.detail, "Fix the parser")
         XCTAssertEqual(a.finished, 1)
         let header = AgentSidebar.row(s, details: .all, now: Self.now).agents
         XCTAssertEqual(a.lines?.count, header, "the header's robot count")
@@ -196,6 +196,18 @@ final class XrayBottomPaneTests: XCTestCase {
         none.subagents = nil
         XCTAssertTrue(XrayBottomAgents(none, now: Self.now).lines == nil, "unknown")
         XCTAssertTrue(XrayBottomAgents(nil, now: Self.now).lines == nil, "no session: unknown")
+    }
+
+    /// #2418: ties keep dch's order, and several unknown starts keep it too, after every known start. Mutants agents-order
+    /// and agents-unknown-first fail here.
+    func testAgentsTieAndUnknownStartKeepDchOrder() {
+        var s = Self.session()
+        s.subagents = [DchSubagent(state: "running", id: "u1", type: "u1", started: nil),
+                       DchSubagent(state: "running", id: "t1", type: "t1", started: 500),
+                       DchSubagent(state: "running", id: "u2", type: "u2", started: nil),
+                       DchSubagent(state: "running", id: "t2", type: "t2", started: 500),
+                       DchSubagent(state: "running", id: "e", type: "e", started: 100)]
+        XCTAssertEqual(XrayBottomAgents(s, now: Self.now).lines?.map(\.title), ["e", "t1", "t2", "u1", "u2"])
     }
 
     /// Red at TIP. The shells in dch's order with their age and background label; none: []; no session: unknown.
