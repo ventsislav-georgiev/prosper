@@ -1,6 +1,6 @@
 {
  "entry": 1083,
- "filter": "AgentWindowD1Tests/testAgentWindowLiveWindowGuardFailsPastItsBoundOnce|AgentWindowD1Tests/testAgentWindowLiveWindowProbeCountsWindowsNeverShown|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "filter": "AgentWindowD1Tests/testAgentWindowLiveWindowGuardFailsPastItsBoundOnce|AgentWindowD1Tests/testAgentWindowRowClickMovesTheKeysIntoTheTerminal|AgentWindowD1Tests/testAgentWindowArrowsKeepTheSidebarAndReturnOrRightMoveIn|AgentWindowD1Tests/testAgentWindowRowClickNeverTakesTheKeysFromTheRenameField|AgentWindowD1Tests/testAgentWindowModelSelectionChangesNeverMoveTheKeys|AgentWindowD1Tests/testAgentWindowClickWhileAttachingLandsTheKeysOnceLiveAndNeverOnADeadTerminal|AgentWindowD1Tests/testAgentWindowFindOpenThenDownNeverMovesTheKeysIntoTheNextTerminal|AgentWindowD1Tests/testAgentWindowPendingFocusNeverOverridesARenameASidebarClickOrFind|AgentWindowD1Tests/testAgentWindowLiveWindowProbeCountsWindowsNeverShown|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
  "mutants": [
   {
    "name": "bound-off",
@@ -34,8 +34,9 @@
    "name": "leak-focus-window",
    "file": "app/Tests/ProsperAppTests/AgentWindowFocusTests.swift",
    "old": "        win.isReleasedWhenClosed = false\n        win.model = m\n        let host = NSHostingView(rootView: AgentWindowRootView(model: m, scrolls: false))\n",
-   "new": "        win.isReleasedWhenClosed = false\n        AgentWindowD1Tests.leaked1083.append(win)\n        win.model = m\n        let host = NSHostingView(rootView: AgentWindowRootView(model: m, scrolls: false))\n",
-   "expect": "killed"
+   "new": "        win.isReleasedWhenClosed = false\n        _ = Unmanaged.passRetained(win)\n        win.model = m\n        let host = NSHostingView(rootView: AgentWindowRootView(model: m, scrolls: false))\n",
+   "expect": "killed",
+   "note": "#2411: the 7 focusWindow cases (now in the filter) each keep a window alive: 7 > bound 4, the class's setUp/teardown guard fails. Was a non-compiling leaked1083 static."
   }
  ]
 }
