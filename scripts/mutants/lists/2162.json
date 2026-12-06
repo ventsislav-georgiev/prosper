@@ -15,8 +15,8 @@
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": " || meta.merged != nil || meta.openTotal != nil else",
    "new": " || meta.merged != nil else",
-   "expect": "killed",
-   "note": "testMetaWireOpenTotalAloneKeepsTheMeta"
+   "expect": "survives",
+   "note": "equivalent since #2209: openTotal is parsed only inside a prs object, which sets hasPRs, so openTotal != nil implies openPRs non-empty or knownEmpty and the guard passes either way; no Sources caller passes openTotal to the memberwise init"
   },
   {
    "name": "2162-no-floor",
