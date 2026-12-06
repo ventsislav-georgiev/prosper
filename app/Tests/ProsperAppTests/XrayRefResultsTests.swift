@@ -106,6 +106,20 @@ final class XrayRefResultsTests: XCTestCase {
         XCTAssertEqual(c.entries.count, 0)
     }
 
+    /// #2438 (#1567 M-fullhover): a light ask takes a kept full result first (doc: a full result serves a later light
+    /// ask), else a light one; `light` says which was served.
+    func testALightAskTakesAKeptFullResultFirst() {
+        let clock = Clock(), c = cache(clock)
+        c.put(key("#1"), Data("full".utf8))
+        let only = c.get(key("#1", light: true))
+        XCTAssertEqual(only.map { String(decoding: $0.out, as: UTF8.self) }, "full", "only a full one kept: a light ask gets it")
+        XCTAssertEqual(only?.light, false)
+        c.put(key("#1", light: true), Data("light".utf8))
+        let both = c.get(key("#1", light: true))
+        XCTAssertEqual(both.map { String(decoding: $0.out, as: UTF8.self) }, "full", "both kept: the full one wins")
+        XCTAssertEqual(both?.light, false)
+    }
+
     /// Red with M-lru (a hit not made the newest use): key 0, asked again, went at the 65th put instead of key 1.
     /// Red with M-keys (no key cap): 65 kept.
     func testTheLRUEvictsAt65Keys() {
