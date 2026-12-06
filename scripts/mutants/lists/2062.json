@@ -1,6 +1,6 @@
 {
  "entry": "2062",
- "filter": "AgentSessionGroupMoveTests|DchConfigWriterTests/testGroupValuesSkipWhatDchWouldSkipAndStopAtEight",
+ "filter": "AgentSessionGroupMoveTests|DchConfigWriterTests/testGroupValuesSkipWhatDchWouldSkipAndStopAtEight|DchConfigWriterTests/testABlankSidekicksGroupIsOffNotManual|DchConfigWriterTests/testTheControllerWritesGroupsOnlyForADchThatReadsThem|DchConfigWriterTests/testProspersPreviousLinesAreNeverAdoptedAfterTheFirstCheck",
  "mutants": [
   {
    "name": "manual-group-ignored",

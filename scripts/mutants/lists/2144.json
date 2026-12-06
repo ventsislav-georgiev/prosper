@@ -1,6 +1,6 @@
 {
  "entry": "2144",
- "filter": "XrayLookTests|AgentWindowD1Tests/testXrayDock",
+ "filter": "XrayLookTests|AgentWindowD1Tests/testXrayDock|XrayRememberedTests",
  "mutants": [
   {
    "name": "2144-default-off",
