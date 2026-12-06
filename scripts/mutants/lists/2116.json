@@ -15,7 +15,8 @@
    "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
    "old": "Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true)",
    "new": "Date.ISO8601FormatStyle(timeZoneSeparator: .colon)",
-   "expect": "killed"
+   "expect": "survives",
+   "note": "equivalent on this Foundation (Xcode 27): the plain ISO8601FormatStyle(timeZoneSeparator: .colon) parses fractional seconds itself (\"...00.500Z\" gives .5, \"...00.250+02:00\" gives .25; checked 12-06), so the fractional style is a cost choice only"
   }
  ]
 }
