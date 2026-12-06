@@ -220,6 +220,23 @@ final class XrayPollTests: XCTestCase {
         }
     }
 
+    /// #2182 (tabs never auto-switch), #2268: the panel opens on Tasks, its read fails (exit 1, retried) while Memory has
+    /// rows. Each retry lands (landed()) with the shown tab holding no rows; Tasks stays shown (Reading…, then
+    /// "Tasks unavailable"), never moved to Memory.
+    func testFailedTasksRetryStaysOnTasksBesideMemoryRows() async {
+        let clock = Clock(), run = PollRun(), p = panel(clock)
+        run.tasks = (1, Data("dch: no such session\n".utf8))
+        await open(p, run)
+        XCTAssertTrue(p.tasks == nil && p.has(.memory), "control: no Tasks rows, Memory rows")
+        XCTAssertEqual(p.tab, .tasks)
+        for s in [2.0, 7, 22] {
+            await tick(p, clock, at: s)
+            XCTAssertEqual(p.tab, .tasks, "#2182: the shown tab stays after the retry at \(s) s")
+        }
+        XCTAssertEqual(run.tasksReads, 4, "control: the retries at 2, 5, 15 s each landed")
+        XCTAssertEqual(p.emptyLines(.tasks), ["Tasks unavailable"])
+    }
+
     func testUnreachableKeepsTheRowsAndSaysSo() async {
         for code in [Int32(4), 7] {
             let clock = Clock(), run = PollRun(), p = panel(remote: true, clock)

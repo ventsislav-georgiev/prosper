@@ -1,6 +1,6 @@
 {
  "entry": "2182",
- "filter": "XrayTabsStayTests",
+ "filter": "XrayTabsStayTests|XrayPollTests/testFailedTasksRetryStaysOnTasksBesideMemoryRows",
  "mutants": [
   {
    "name": "2182-tabs-data-driven",
@@ -16,7 +16,7 @@
    "old": "        guard !loaded else { return }\n        if answered { finishOpen() } else if fallback == nil { loaded = true }   // the chip's list waits for its Tasks",
    "new": "        if loaded, s.tasks != nil || s.memory != nil || s.schedules != nil, !has(tab), let first = tabs.first(where: has) { tab = first }\n        guard !loaded else { return }\n        if answered { finishOpen() } else if fallback == nil { loaded = true }   // the chip's list waits for its Tasks",
    "expect": "killed",
-   "note": "#2182: the row that must fail is XrayTabsStayTests/testTasksAndMemoryEmptiedByAFollowBlockStayPicked (p.tab == .tasks after Tasks emptied; mutant: .memory)"
+   "note": "#2182: the row that must fail is XrayTabsStayTests/testTasksAndMemoryEmptiedByAFollowBlockStayPicked (p.tab == .tasks after Tasks emptied; mutant: another tab with rows)"
   },
   {
    "name": "2182-landed-autoswitch",
@@ -24,7 +24,7 @@
    "old": "    func landed() {\n        guard pendingMemory else { return }",
    "new": "    func landed() {\n        if !has(tab), let first = tabs.first(where: has) { tab = first }\n        guard pendingMemory else { return }",
    "expect": "killed",
-   "note": "#2182: the row that must fail is XrayTabsStayTests/testPromptsWithNoChaptersStaysAndSaysWhy (p.tab == .prompts after the refused poll), XrayPollTests/testExitSixOrDoesNotKnowRemovesTheTab (p.tab == .tasks)"
+   "note": "#2182, #2449: the row that must fail is XrayPollTests/testFailedTasksRetryStaysOnTasksBesideMemoryRows (p.tab == .tasks after the 2 s Tasks retry lands with no Tasks rows and Memory rows; mutant: another tab with rows). The rows named before kept has(tab) true at every landed(): #2259 keeps the shown rows after a failure"
   },
   {
    "name": "2182-empty-label-gone",
