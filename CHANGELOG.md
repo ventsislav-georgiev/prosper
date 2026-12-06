@@ -40,10 +40,11 @@ tag from the now-released section and put it on the new top draft.
   can be opened from the Agents tab, as in Claude Code's own agent list, and Main shows beside it to switch back.
   With dch 1.283.0 this works while the session is idle; from dch 1.284.0 also while the main agent is working.
   (#2419, #2430)
-- Bundles dch 1.288.0: X-ray of a session whose transcript has not changed since the last read opens in tens of
+- Bundles dch 1.289.0: X-ray of a session whose transcript has not changed since the last read opens in tens of
   milliseconds instead of over a second (ended sessions included), the session list reads several times as fast,
-  and `dch --perf-log` lists dch's slow operations. Live sessions move onto it by themselves on the first start after
-  the update.
+  `dch --perf-log` lists dch's slow operations, and with `questions_watch` set the open-questions check runs only when
+  the watched files change (at least every 10 minutes). Live sessions move onto it by themselves on the first start
+  after the update.
 
 ## v2.187.0
 - X-ray: Run and Copy on a wrapped "!" command no longer cut it at a split word when an older,
