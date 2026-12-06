@@ -73,6 +73,14 @@
    "new": "nonisolated static func == (a: Self, b: Self) -> Bool { false }",
    "expect": "killed",
    "note": "testListBodyRunsOnlyWhenItsLinesChange: an alias-only publish evaluates the body Re-anchored after #2396 (mainSlot)."
+  },
+  {
+   "name": "nil-pair-ignores-dch-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard let x = a.element.started else { return b.element.started == nil && a.offset < b.offset }",
+   "new": "guard let x = a.element.started else { return b.element.started == nil }",
+   "expect": "killed",
+   "note": "testAgentsTieAndUnknownStartKeepDchOrder (u1,u2): two unknown starts keep dch order (QA r1250, #2418)"
   }
  ]
 }

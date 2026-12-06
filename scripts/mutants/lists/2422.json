@@ -81,6 +81,14 @@
    "new": "Button(action: {})",
    "expect": "killed",
    "note": "AgentSidebarHistoryFilterTests (xb2422b/mutants.txt)"
+  },
+  {
+   "name": "inputs-drop-query",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "hideEmptyGroups: store?.hideEmptyGroups ?? false,\n                                   historyQuery: historyQuery)",
+   "new": "hideEmptyGroups: store?.hideEmptyGroups ?? false,\n                                   historyQuery: \"\")",
+   "expect": "killed",
+   "note": "testDrawnHeaderCountsMatchesOfTotal: a query edit must rebuild, not take the activity-only fast path (QA r1256, #2422)"
   }
  ]
 }
