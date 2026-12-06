@@ -1,6 +1,6 @@
 {
  "entry": 1681,
- "filter": "DchShellsTests",
+ "filter": "DchShellsTests|AgentRowSelectedTextTests/testCountInksOnTheFollowOffIslandCardClearThreeToOneOnEveryTheme",
  "mutants": [
   {
    "name": "edit-session-keeps-shells",
