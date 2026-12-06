@@ -86,7 +86,7 @@
    "name": "2204-open-without-panel",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "                if let open {\n",
-   "new": "                if let open = open ?? { _ in } {\n",
+   "new": "                if let open = open ?? .some(XrayBottomOpener(panel: nil)) {\n",
    "expect": "killed",
    "note": "#2204: the row that must fail is XrayBottomPaneTests/testPRRowWithoutAnOpenerIsPlainText (with no panel the row becomes a button \"Open repo#12 …\")"
   },
