@@ -116,6 +116,54 @@ final class AgentWindowLayoutEditTests: XCTestCase {
         }
     }
 
+    /// #1538 (#2437): a layout parked under the single-pane view that differs from the store's copy of it. The island goes
+    /// off (bind(nil) empties the focused pane in memory only), the focus moves to the second pane (saved with the emptied
+    /// pane's target put back, islandOffLayout) and a click on "docs" parks the layout as it stands: its first pane empty
+    /// in memory, full in the store. Returns the model, the layout and the first and second pane ids.
+    @MainActor
+    func parkedWithAnEmptyFirstPane() throws -> (m: AgentWindowModel, two: PaneLayout, first: UUID, second: UUID) {
+        let (m, _, two, _) = try locked()
+        let first = try XCTUnwrap(two.order.first), second = try XCTUnwrap(two.order.last)
+        XCTAssertEqual(two.focused, first)
+        m.bind(nil)
+        XCTAssertTrue(m.focusedTarget == nil, "the island off: the focused first pane empties in memory")
+        m.focusPane(second)
+        m.click(row("docs"))
+        XCTAssertTrue(m.parked != nil, "the single-pane view")
+        XCTAssertTrue(m.layouts?.activeLayout?.panes.first?.target == t("api"), "the store still holds the first pane's target")
+        return (m, two, first, second)
+    }
+
+    /// #1538 (#2437): back from the single-pane view the layout is the one parked, as it was left, never re-read from the
+    /// store: here the store's copy has the first pane's target and the parked one does not.
+    @MainActor
+    func testAgentWindowLayoutEditReturnWithNoPaneGivesBackTheParkedLayoutNotTheStoreCopy() throws {
+        try withGate(true) {
+            let (m, two, _, second) = try parkedWithAnEmptyFirstPane()
+            defer { m.close() }
+            XCTAssertTrue(m.switchLayout(two.id) == nil)
+            XCTAssertTrue(m.parked == nil)
+            XCTAssertEqual(m.layout.id, two.id)
+            XCTAssertEqual(m.layout.focused, second, "the focus it was left with")
+            XCTAssertTrue(m.layout.panes.first?.target == nil, "the parked layout, not the store's copy (its first pane still api)")
+            XCTAssertTrue(m.layouts?.activeLayout?.panes.first?.target == t("api"), "nothing written: the store copy is as it was")
+        }
+    }
+
+    /// The same parked layout with a pane given: that pane is focused (the parked layout's, not the store's).
+    @MainActor
+    func testAgentWindowLayoutEditReturnWithAPaneGivenFocusesItOnTheParkedLayout() throws {
+        try withGate(true) {
+            let (m, two, first, _) = try parkedWithAnEmptyFirstPane()
+            defer { m.close() }
+            XCTAssertTrue(m.switchLayout(two.id, focus: first) == nil)
+            XCTAssertTrue(m.parked == nil)
+            XCTAssertEqual(m.layout.id, two.id)
+            XCTAssertEqual(m.layout.focused, first, "the pane given")
+            XCTAssertTrue(m.layout.panes.first?.target == nil, "on the parked layout")
+        }
+    }
+
     /// #1895 rule 1: a click on a session the layout shows focuses its pane (never a retarget, never the single-pane view);
     /// from the single-pane view it returns to the layout with that pane focused. Command-J from the view does the same.
     /// The saved panes keep their sessions; the focus is saved (rule 5).
