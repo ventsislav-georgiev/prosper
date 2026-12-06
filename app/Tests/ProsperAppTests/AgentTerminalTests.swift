@@ -949,6 +949,24 @@ final class AgentTerminalTests: XCTestCase {
         rig.clock.advance(0)
         XCTAssertEqual(rig.children.count, 3, "parked: no client to replay, none started")
         XCTAssertTrue(rig.c.screen === kept)
+
+        // An ended pane: the client exited (the session is gone), key and screen stay, `child` is nil.
+        rig.c.attach(nil)
+        rig.c.attach(Self.key)
+        XCTAssertEqual(rig.children.count, 4)
+        rig.ios.last?.output(Array("last".utf8))
+        wait("the fourth attach fed") { rig.screen?.fed.isEmpty == false }
+        let ended = try XCTUnwrap(rig.c.screen)
+        rig.live = false
+        rig.socket = false
+        rig.ios.last?.exit(0)
+        wait("the exit shows") { rig.c.phase == .ended }
+        XCTAssertTrue(rig.c.screen === ended, "the ended pane keeps its last frame")
+        rig.c.remount(ended)
+        rig.clock.advance(0)
+        XCTAssertEqual(rig.children.count, 4, "ended: no client to replay, none started")
+        XCTAssertTrue(rig.c.screen === ended)
+        XCTAssertEqual(rig.c.phase, .ended)
     }
 
     /// #1615: a focus switch between two layout panes swaps each pane's SwiftUI branch (AgentPaneArea.pane), so BOTH
