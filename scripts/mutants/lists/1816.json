@@ -1,13 +1,14 @@
 {
  "entry": "1816",
- "filter": "XrayRefPopoverTests/testEveryRowInTheVisibleRectDrawsWithoutAScroll",
+ "filter": "XrayRefPopoverTests/testEveryRowInTheVisibleRectDrawsWithoutAScroll|XrayLazyRowIDTests/testKeyedIdsAreUniqueAcrossGroups",
  "mutants": [
   {
    "name": "lazy-row-offset-ids",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
    "old": "ForEach(Self.keyed(t.mentions, part: 0, block: i), id: \\.id) { mentionRow($0.e, c, q) }",
    "new": "ForEach(Array(t.mentions.enumerated()), id: \\.offset) { mentionRow($0.element, c, q) }",
-   "expect": "killed"
+   "expect": "survives",
+   "note": "equivalent on this SwiftUI (#2448): with offset ids every row still draws its own text at its own place (probe keys come from each row's text, an offscreen bitmap showed ink in every row); the cross-block collision it once caused is guarded by rowid-drops-block via XrayLazyRowIDTests/testKeyedIdsAreUniqueAcrossGroups"
   },
   {
    "name": "rowid-drops-block",

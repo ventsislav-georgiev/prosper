@@ -216,8 +216,9 @@ final class XrayRefPopoverTests: XCTestCase {
     }
 
     /// #1816: a card with more turn blocks than fit: after layout, every row of the blocks that fit is realized inside
-    /// the visible rect at once, no scroll; the last block is not built (the list stays lazy). Red with lazy-row-offset-ids
-    /// (the rows keyed by their offset in the block: each block's row 0 shared the first block's view and drew blank).
+    /// the visible rect at once, no scroll, each at its own place; the last block is not built (the list stays lazy).
+    /// #2448: on this SwiftUI offset ids inside a block no longer share a view (lazy-row-offset-ids survives, kept as
+    /// survives); RowID uniqueness across blocks is XrayLazyRowIDTests.testKeyedIdsAreUniqueAcrossGroups (pure).
     func testEveryRowInTheVisibleRectDrawsWithoutAScroll() throws {
         let run = XrayRefRunTests.Run(), cards = Cards(), panels = XrayPanels(), p = panel(run, cards, panels)
         let sizes = [2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2]   // turns 12...1, newest first
@@ -252,6 +253,8 @@ final class XrayRefPopoverTests: XCTestCase {
             XCTAssertGreaterThan(f.height, 0, "row \(row) is built without a scroll")
             XCTAssertTrue(f.height == 0 || scroll.contains(CGPoint(x: f.midX, y: f.minY)), "row \(row) lies in the visible rect")
         }
+        let tops = ["0-0", "0-1", "1-0", "2-0"].compactMap { box.d["xrayRefRow:Work on #12 row \($0)"]?.minY }
+        XCTAssertEqual(Set(tops).count, 4, "each row is its own view at its own place: \(tops)")
         XCTAssertTrue(box.d["xrayRefRow:Work on #12 row \(sizes.count - 1)-1"] == nil, "the last block is not built: still lazy")
     }
 
