@@ -442,8 +442,39 @@ final class AgentModelEffortTests: XCTestCase {
         // An answer after the switch wins over it (Claude Code kept another level).
         let after = data + assistant("claude-a-5-5", effort: "xhigh")
         XCTAssertTrue(readPath(write(after))?.effort == "xhigh")
-        // No answer in the tail at all: nothing, as before.
-        XCTAssertTrue(readPath(write(command("effort", "high") + said("Set effort level to high"))) == nil)
+        // #2466: no answer in the tail but a switch: the switch alone, model nil.
+        let alone = readPath(write(command("effort", "high") + said("Set effort level to high")))
+        XCTAssertTrue(alone?.effort == "high" && alone?.model == nil)
+    }
+
+    func testSwitchWithoutAnAnswerAndSuffixedIds() {
+        let ok = readPath(write(said("Set model to opus (claude-opus-5-5[1m])")))
+        XCTAssertTrue(ok?.model == "claude-opus-5-5" && ok?.effort == nil)
+        let both = readPath(write(said("Set model to x (claude-b-4-5)") + said("Set effort level to low")))
+        XCTAssertTrue(both?.model == "claude-b-4-5" && both?.effort == "low")
+        for bad in ["Set model to x (claude-opus-5-5[1m)", "Set model to x (claude-opus-5-5[\u{202E}])",
+                    "Set model to x (claude-opus-5-5[])", "Set model to x (claude-opus-5-5[1m][2m])"] {
+            XCTAssertTrue(readPath(write(said(bad))) == nil, bad)
+        }
+        XCTAssertTrue(readPath(write(line(["type": "user", "content": "hi"]))) == nil)
+        // An answer's own id keeps no suffix: it fails the allowlist as before.
+        XCTAssertTrue(readPath(write(assistant("claude-opus-5-5[1m]"))) == nil)
+    }
+
+    /// #2466: a file longer than the budget whose tail holds a switch and no answer reads the switch alone at the budget
+    /// floor. Served by the read closure (blank lines before the tail), so no 16 MiB file is written.
+    func testSwitchAloneAtTheBudgetFloor() {
+        let tail = said("Set effort level to high")
+        let size = AgentModelEffort.budget + 4096
+        let tailStart = size - UInt64(tail.count)
+        let got = AgentModelEffort.read(size: size) { offset, length in
+            var d = Data(repeating: 0x0A, count: length)
+            for i in 0..<length where offset + UInt64(i) >= tailStart {
+                d[i] = tail[Int(offset + UInt64(i) - tailStart)]
+            }
+            return d
+        }
+        XCTAssertTrue(got?.effort == "high" && got?.model == nil, "\(String(describing: got))")
     }
 
     func testUnknownOrRefusedOrSideEffortSwitchIsIgnored() {

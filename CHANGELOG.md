@@ -37,7 +37,8 @@ tag from the now-released section and put it on the new top draft.
   hide either set of tabs (Tasks, Memory, Prompts, Search, Refs, or PRs, Questions, Schedules, Agents, Shells) so the
   other takes the whole drawer; a tab command or Cmd-F brings hidden top tabs back. (#2457, #2465)
 - Agent Sessions: a session's model and effort badges change as soon as /effort or /model is run in it, instead
-  of keeping the old level until its next answer. (#2464)
+  of keeping the old level until its next answer, also before its first answer and for a model id with a [1m]
+  style suffix. (#2464, #2466)
 - Agent Sessions: a sidebar row lights up softly under the pointer, and the row you right-click keeps an
   outline while its menu is open, so the menu's session is clear. (#2462)
 

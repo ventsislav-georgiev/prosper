@@ -1,0 +1,34 @@
+{
+ "entry": "2466",
+ "filter": "AgentModelEffortTests",
+ "mutants": [
+  {
+   "name": "nostrip",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "if id.hasSuffix(\"]\"), let lb",
+   "new": "if false, let lb",
+   "expect": "killed"
+  },
+  {
+   "name": "noalone_end",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "        return switchesAlone()\n    }\n\n    static func parse",
+   "new": "        return nil\n    }\n\n    static func parse",
+   "expect": "killed"
+  },
+  {
+   "name": "noalone_start",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "take(Data(first)) ?? switchesAlone()",
+   "new": "take(Data(first))",
+   "expect": "killed"
+  },
+  {
+   "name": "strip_any",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "!inner.isEmpty, inner.unicodeScalars.allSatisfy",
+   "new": "inner.unicodeScalars.allSatisfy",
+   "expect": "killed"
+  }
+ ]
+}

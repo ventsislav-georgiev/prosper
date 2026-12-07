@@ -5,7 +5,8 @@ import Foundation
 /// every offset is derived from the stat'd size, and a line that is too long (stepped over, #1372),
 /// does not parse, holds a NUL or is not UTF-8 reads as nothing. No model id is spelled here.
 struct AgentModelEffort: Equatable, Sendable {
-    let model: String
+    /// nil only for a read that found switch answers but no assistant answer (#2466).
+    let model: String?
     /// One of `levels`, or nil.
     let effort: String?
 
@@ -80,6 +81,10 @@ struct AgentModelEffort: Equatable, Sendable {
             }
             return nil
         }
+        // #2466: no assistant answer reached, but a switch was seen: its values alone (the other nil).
+        func switchesAlone() -> AgentModelEffort? {
+            newerModel == nil && newerEffort == nil ? nil : AgentModelEffort(model: newerModel, effort: newerEffort)
+        }
         while end > floor {
             // end > floor here, so the difference is positive and at most `budget`.
             let start = end - floor > step ? end - step : floor
@@ -102,12 +107,12 @@ struct AgentModelEffort: Equatable, Sendable {
             }
             // The first piece is a whole line only when the read reached the file start; at the
             // bound it was cut (a line longer than the budget reads as nothing).
-            if start == 0 { return take(Data(first)) }
+            if start == 0 { return take(Data(first)) ?? switchesAlone() }
             carry = Data(first)
             if carry.count > maxLine { carry = Data(); skipping = true }
             end = start
         }
-        return nil
+        return switchesAlone()
     }
 
     static func parse(_ line: Data) -> AgentModelEffort? { object(line).flatMap(answer) }
@@ -159,7 +164,14 @@ struct AgentModelEffort: Equatable, Sendable {
         // The first "(claude-...)" group: a later "(saved as your default)" is not the id.
         guard text.hasPrefix(modelSaid), let open = text.range(of: "(claude-"),
               let close = text[open.upperBound...].firstIndex(of: ")") else { return nil }
-        let id = String(text[text.index(after: open.lowerBound)..<close])
+        var id = String(text[text.index(after: open.lowerBound)..<close])
+        // #2466: ONE trailing "[...]" (letters and digits only, e.g. "[1m") is not part of the id.
+        if id.hasSuffix("]"), let lb = id.lastIndex(of: "["), lb > id.startIndex {
+            let inner = id[id.index(after: lb)..<id.index(before: id.endIndex)]
+            if !inner.isEmpty, inner.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0)) }) {
+                id = String(id[..<lb])
+            }
+        }
         guard id.utf8.count <= maxModelLength,
               id.unicodeScalars.allSatisfy({ allowedModelScalars.contains($0.value) }) else { return nil }
         return (id, nil)
