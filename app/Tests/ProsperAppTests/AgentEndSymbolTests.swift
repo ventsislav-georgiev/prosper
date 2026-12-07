@@ -42,6 +42,7 @@ final class AgentEndSymbolTests: XCTestCase {
         switch e {
         case .item(let t, _, _), .pane(let t, _, _), .side(let t, _): title = t
         case .open: title = AgentWindowControls.openLabel
+        case .copyCwd: title = AgentWindowControls.copyCwdLabel
         case .xray: title = AgentWindowControls.xrayLabel
         case .divider, .note: return nil
         }
@@ -247,7 +248,7 @@ final class AgentEndSymbolTests: XCTestCase {
                      "rectangle.split.1x2", "arrow.up.left.and.arrow.down.right", "equal.square", "xmark.rectangle", "arrow.left.arrow.right", "plus",
                      "folder", "folder.badge.plus", "arrow.up.arrow.down", "clock", "textformat", "list.bullet.rectangle",
                      "checkmark.shield", "gearshape", "stethoscope", "cpu", "speedometer", "rectangle.righthalf.inset.filled",
-                     "rectangle.stack", "wand.and.stars", "paintpalette", "circle.fill", "text.magnifyingglass"]
+                     "rectangle.stack", "wand.and.stars", "paintpalette", "circle.fill", "text.magnifyingglass", "doc.on.doc"]
         XCTAssertEqual(Set(names), AgentMenuSymbol.all)
         for n in names { XCTAssertTrue(NSImage(systemSymbolName: n, accessibilityDescription: nil) != nil, "\(n) does not resolve") }
     }

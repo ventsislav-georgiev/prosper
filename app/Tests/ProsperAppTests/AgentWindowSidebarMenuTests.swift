@@ -996,4 +996,50 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         XCTAssertEqual(m.newSession?.group, "Docs")
         XCTAssertEqual(rec.args.count, 0, "nothing ran")
     }
+
+    // MARK: Copy Working Directory (a live row's menu)
+
+    /// The row menu's snapshot holds the item right after Open in terminal and Open to the Side (before Rename), on
+    /// with a cwd and off (not hidden) without one; running it writes exactly the cwd to the given pasteboard.
+    @MainActor
+    func testRowMenuCopyWorkingDirectoryItemAndAction() throws {
+        var s0 = session("api")
+        s0.cwd = "/Users/example/api"
+        let s1 = session("api-qa")
+        let st = store([s0, s1], dch: bin([1, 196, 0]))
+        let m = model(st, controller(st, Launches()))
+        defer { m.close() }
+        func entries(_ s: AgentSession) -> [AgentWindowMenuEntry] {
+            AgentRowMenu.snapshot(AgentSidebar.row(s, details: st.details, now: 0), store: st, model: m).entries
+        }
+        XCTAssertEqual(AgentWindowControls.copyCwdLabel, "Copy Working Directory")
+        for (list, enabled) in [(entries(s0), true), (entries(s1), false)] {
+            let at = try XCTUnwrap(list.firstIndex(of: .copyCwd(enabled: enabled)), "the item is there, enabled \(enabled)")
+            XCTAssertTrue(list.prefix(at).allSatisfy { if case .open = $0 { true } else if case .side = $0 { true } else { false } },
+                          "only Open in terminal and Open to the Side come before it")
+            let next = list.dropFirst(at + 1).first { if case .item = $0 { true } else { false } }
+            XCTAssertTrue(next == .item(AgentIsland.renameLabel, enabled: true, verb: .rename), "Rename follows the item")
+        }
+        let pb = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
+        defer { pb.releaseGlobally() }
+        pb.declareTypes([.string, .rtf], owner: nil)
+        pb.setString("old", forType: .string)
+        pb.setData(Data("{\\rtf1 old}".utf8), forType: .rtf)
+        XCTAssertFalse(AgentWindowControls.copyCwd("", to: pb), "an unknown cwd writes nothing")
+        XCTAssertEqual(pb.string(forType: .string), "old")
+        XCTAssertTrue(AgentWindowControls.copyCwd(s0.cwd, to: pb))
+        XCTAssertEqual(pb.string(forType: .string), "/Users/example/api", "the plain path, no newline")
+        XCTAssertNil(pb.data(forType: .rtf), "cleared first: the old rich text is gone")
+        XCTAssertEqual(pb.pasteboardItems?.count, 1, "cleared first: one item")
+    }
+
+    /// The pure placement: after a leading Open and Side, else right after Open.
+    func testWithCopyCwdPlacement() {
+        let side = AgentWindowMenuEntry.side("Open to the Side", enabled: true)
+        let rest: [AgentWindowMenuEntry] = [.divider, .item("Rename\u{2026}", enabled: true, verb: .rename)]
+        XCTAssertEqual(AgentWindowControls.withCopyCwd([.open(enabled: true), side] + rest, cwd: "/Users/example/x"),
+                       [.open(enabled: true), side, .copyCwd(enabled: true)] + rest)
+        XCTAssertEqual(AgentWindowControls.withCopyCwd([.open(enabled: true)] + rest, cwd: ""),
+                       [.open(enabled: true), .copyCwd(enabled: false)] + rest)
+    }
 }

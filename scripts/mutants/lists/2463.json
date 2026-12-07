@@ -1,0 +1,41 @@
+{
+ "entry": "2463",
+ "filter": "AgentWindowSidebarMenuTests",
+ "mutants": [
+  {
+   "name": "enabled-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "out.insert(.copyCwd(enabled: !cwd.isEmpty), at: at)",
+   "new": "out.insert(.copyCwd(enabled: true), at: at)",
+   "expect": "killed"
+  },
+  {
+   "name": "no-clear",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "        pb.clearContents()\n        return pb.setString(cwd",
+   "new": "        return pb.setString(cwd",
+   "expect": "killed"
+  },
+  {
+   "name": "newline",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "pb.setString(cwd, forType: .string)",
+   "new": "pb.setString(cwd + \"\\n\", forType: .string)",
+   "expect": "killed"
+  },
+  {
+   "name": "empty-writes",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "guard !cwd.isEmpty else { return false }\n        pb.clearContents()",
+   "new": "pb.clearContents()",
+   "expect": "killed"
+  },
+  {
+   "name": "placed-first",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "out.insert(.copyCwd(enabled: !cwd.isEmpty), at: at)",
+   "new": "out.insert(.copyCwd(enabled: !cwd.isEmpty), at: 0)",
+   "expect": "killed"
+  }
+ ]
+}

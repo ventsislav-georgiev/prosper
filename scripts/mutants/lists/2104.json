@@ -82,8 +82,8 @@
   {
    "name": "row-menu-open-not-selecting",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "open: { m.select(.live(s.key)); m.openSelected() }, side: { m.openToTheSide(row.id) })",
-   "new": "open: { m.openSelected() }, side: { m.openToTheSide(row.id) })",
+   "old": "open: { m.select(.live(s.key)); m.openSelected() }, side: { m.openToTheSide(row.id) },",
+   "new": "open: { m.openSelected() }, side: { m.openToTheSide(row.id) },",
    "expect": "killed"
   }
  ]

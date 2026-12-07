@@ -43,6 +43,8 @@ enum AgentWindowMenuEntry: Equatable {
     case side(String, enabled: Bool)
     /// #1351: "X-Ray... Shift-Command-X" for `pane`'s header; only at or above XrayTabs.gate.
     case xray(pane: UUID)
+    /// A live row's "Copy Working Directory": runs at once, asks nothing; off (not hidden) while the cwd is unknown.
+    case copyCwd(enabled: Bool)
 }
 
 /// #900 B2 step 6a: what a pane item runs: the key's own PaneAction through `perform`, or Equalize (no key, no
@@ -70,6 +72,7 @@ struct AgentLayoutMenuEntry: Equatable, Identifiable {
 /// item's own words (Label's title is its VoiceOver label).
 enum AgentMenuSymbol {
     static let stats = "chart.bar.xaxis"   // #2303
+    static let copy = "doc.on.doc"
     static let open = "terminal", rename = "pencil", restart = "arrow.clockwise", stop = "stop.circle"
     /// The door with an arrow: prosper-ios's exit button (TerminalScreen.swift).
     static let exit = "rectangle.portrait.and.arrow.right"
@@ -96,7 +99,7 @@ enum AgentMenuSymbol {
     static let all: Set<String> = [open, rename, restart, stop, exit, resume, resumeNoMessage, pin, unpin, remove, duplicate, side,
                                    chapters, splitRight, splitDown, zoom, equalize, closePane, swap, newSession, folder, chooseFolder,
                                    sort, sortActivity, sortName, rowDetails, rowDetail, autoAllow, settings, diagnostics, model, effort, xray,
-                                   group, autoGroup, colour, swatch, pattern]
+                                   group, autoGroup, colour, swatch, pattern, copy]
 }
 
 extension AgentWindowVerb {
@@ -138,6 +141,7 @@ extension AgentWindowMenuEntry {
             }
         case .side: AgentMenuSymbol.side
         case .xray: AgentMenuSymbol.xray
+        case .copyCwd: AgentMenuSymbol.copy
         }
     }
 }
@@ -292,6 +296,30 @@ enum AgentWindowControls {
         let suffix = side()?.menuSuffix
         return Array(out.prefix(1)) + [.side(suffix.map { "\(sideLabel) \($0)" } ?? sideLabel, enabled: suffix == nil)]
             + out.dropFirst()
+    }
+
+    static let copyCwdLabel = "Copy Working Directory"
+
+    /// A live row's Copy Working Directory, right after Open in terminal and Open to the Side (before Rename…); off
+    /// while the session's cwd is unknown ("").
+    static func withCopyCwd(_ entries: [AgentWindowMenuEntry], cwd: String) -> [AgentWindowMenuEntry] {
+        var at = 0
+        while at < entries.count, at < 2 {
+            switch entries[at] { case .open, .side: at += 1; continue; default: break }
+            break
+        }
+        var out = entries
+        out.insert(.copyCwd(enabled: !cwd.isEmpty), at: at)
+        return out
+    }
+
+    /// Puts `cwd` (as it is, no newline) on `pb` as its only string. Empty: nothing is written (the item is off).
+    @MainActor
+    @discardableResult
+    static func copyCwd(_ cwd: String, to pb: NSPasteboard = Pasteboard.general) -> Bool {
+        guard !cwd.isEmpty else { return false }
+        pb.clearContents()
+        return pb.setString(cwd, forType: .string)
     }
 
     /// The row menu for `s`'s row in `m`: the gate and the layout's own answer for that row.
@@ -845,7 +873,7 @@ struct AgentRowMenu: View {
     @MainActor
     static func snapshot(_ row: AgentSidebar.Row, store: AgentIslandStore, model: AgentWindowModel) -> Snapshot {
         if let s = row.session {
-            return Snapshot(entries: AgentWindowControls.rowMenu(s, store: store, in: model),
+            return Snapshot(entries: AgentWindowControls.withCopyCwd(AgentWindowControls.rowMenu(s, store: store, in: model), cwd: s.cwd),
                             switches: AgentIsland.passable(s.name)
                                 ? AgentModelSwitch.menus(s, requested: model.interaction.requested[s.key]?.level) : [],
                             move: AgentWindowControls.moveToGroupMenu(s, store: store))
@@ -862,7 +890,8 @@ struct AgentRowMenu: View {
             let snap = Self.snapshot(row, store: store, model: model), m = model
             if let s = row.session {
                 AgentMenuEntries(entries: snap.entries, act: { m.ask($0, s) },
-                                 open: { m.select(.live(s.key)); m.openSelected() }, side: { m.openToTheSide(row.id) })
+                                 open: { m.select(.live(s.key)); m.openSelected() }, side: { m.openToTheSide(row.id) },
+                                 copy: { AgentWindowControls.copyCwd(s.cwd) })
                 if !snap.switches.isEmpty {
                     Divider()
                     AgentSwitchMenus(menus: snap.switches, act: { m.ask($0, s) })
@@ -909,6 +938,7 @@ struct AgentMenuEntries: View {
     var open: () -> Void = {}
     var pane: (AgentPaneVerb) -> Void = { _ in }
     var side: () -> Void = {}
+    var copy: () -> Void = {}
     /// #1916: the focused pane's menu: the layout's pane count (keyHint); nil: no pane key hints.
     var keyPanes: Int? = nil
 
@@ -928,6 +958,8 @@ struct AgentMenuEntries: View {
                     .keyboardShortcut(AgentWindowControls.keyHint(e, keyPanes: keyPanes)?.shortcut).disabled(!enabled)
             case .side(let title, let enabled):
                 Button(action: side) { Label(title, systemImage: e.symbol ?? "") }.disabled(!enabled)
+            case .copyCwd(let enabled):
+                Button(action: copy) { Label(AgentWindowControls.copyCwdLabel, systemImage: e.symbol ?? "") }.disabled(!enabled)
             case .xray(let pane):
                 Button { AgentsNSWindow.xrayChosen(pane: pane) } label: {
                     Label(AgentWindowControls.xrayLabel, systemImage: e.symbol ?? "")
