@@ -1006,7 +1006,7 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         defer { pb.releaseGlobally() }
         pb.declareTypes([.string], owner: nil)
         pb.setString("old", forType: .string)
-        for bad in ["/a\nb", "/a\u{1b}[31m", "/a\u{202e}b", "/a\tb", "/a\u{200E}b", "/a\u{2066}b", "/a\u{2069}b"] {
+        for bad in ["/a\nb", "/a\u{1b}[31m", "/a\u{202e}b", "/a\tb", "/a\u{200E}b", "/a\u{2066}b", "/a\u{2069}b", "/a\u{061C}b", "/a\u{200F}b", "/a\u{202A}b"] {
             XCTAssertEqual(AgentWindowControls.withCopyCwd([], cwd: bad), [.copyCwd(enabled: false)], "off for \(bad.debugDescription)")
             XCTAssertFalse(AgentWindowControls.copyCwd(bad, to: pb))
             XCTAssertEqual(pb.string(forType: .string), "old", "nothing written for \(bad.debugDescription)")

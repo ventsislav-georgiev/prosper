@@ -1,0 +1,20 @@
+{
+ "entry": "2471",
+ "filter": "AgentWindowSidebarMenuTests",
+ "mutants": [
+  {
+   "name": "drop-bidi",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": " || $0.properties.isBidiControl",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "drop-control",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "$0.properties.generalCategory == .control || ",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}
