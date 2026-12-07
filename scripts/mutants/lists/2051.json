@@ -87,8 +87,8 @@
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
    "old": "if let n = Int(p[3]) { o[\"num\"] = n }",
    "new": "if let n = Int(p[3]) { o[\"num\"] = n }; if let c = pr.ci { o[\"ci\"] = c.rawValue }",
-   "expect": "killed",
-   "note": "#2051: metaWire adds o[\"ci\"]; must fail: testRelayWireIgnoresTheStatusKeys (wire differs from the plain one)"
+   "expect": "survives",
+   "note": "obsolete since fc30c5ad (12-02): the phone relay now sends each PR's ci on purpose (DchConnection.swift metaWire: if let v = pr.ci { o[\"ci\"] = v.rawValue }), so this insert writes the same key twice; testRelayWireIgnoresTheStatusKeys became testRelayWireCarriesTheStatusKeys"
   },
   {
    "name": "2051-ci-pass-neutral",
