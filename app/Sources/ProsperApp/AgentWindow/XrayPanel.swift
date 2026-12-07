@@ -2130,9 +2130,12 @@ struct XrayBottomView: View {
                 // #2399: a drawer narrower than the capsule (its minimum width, at every scale) scrolls the tabs, as the
                 // top's strip does: the capsule yields, the chevron keeps its slot inside the strip. Picked by width alone
                 // (the slots are fixed), so no count flips it.
+                // #2460: a ladder, as the top's: names with counts, then names alone (the count in the pill's help and
+                // VoiceOver label), then the scroll
                 ViewThatFits(in: .horizontal) {
                     tabs
-                    ScrollView(.horizontal, showsIndicators: false) { tabs }
+                    tabStrip(counts: false)
+                    ScrollView(.horizontal, showsIndicators: false) { tabStrip(counts: false) }
                 }
                 Spacer(minLength: 0)
             }
@@ -2142,17 +2145,20 @@ struct XrayBottomView: View {
     }
 
     /// The bottom tabs' capsule.
-    var tabs: some View {
+    var tabs: some View { tabStrip(counts: true) }
+
+    /// #2460: `counts` false is the plain capsule: no count slot, so its width is as fixed as the counted one's.
+    func tabStrip(counts: Bool) -> some View {
         capsule { t in
             // #2145: Questions and Schedules carry the panel's count, redrawn by its own observer
             if let panel, t.xray != nil {
-                XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1) }
+                XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1, counts: counts) }
             } else if let store, t.xray == nil {
                 // #2241: PRs, Agents and Shells carry the count of the rows they list, redrawn by the island store's own
                 // observer (the one their lists use), not the strip's owner
-                XrayBottomSessionTitle(store: store, target: target, tab: t) { button(t, title: $0, spoken: $1) }
+                XrayBottomSessionTitle(store: store, target: target, tab: t) { button(t, title: $0, spoken: $1, counts: counts) }
             } else {
-                button(t, title: t.rawValue, spoken: t.spoken)
+                button(t, title: t.rawValue, spoken: t.spoken, counts: counts)
             }
         }
     }
@@ -2169,10 +2175,10 @@ struct XrayBottomView: View {
         .accessibilityLabel("X-Ray bottom tabs")
     }
 
-    func button(_ t: XrayBottomTab, title: String, spoken: String) -> some View {
+    func button(_ t: XrayBottomTab, title: String, spoken: String, counts: Bool = true) -> some View {
         Button { bottom.show(t) } label: {
             // #2397: the count in a fixed "99+" slot (XrayPillText), so the capsule never moves as counts arrive
-            XrayPillText(name: t.rawValue, count: XrayPillText.count(title, name: t.rawValue), slot: true)
+            XrayPillText(name: t.rawValue, count: XrayPillText.count(title, name: t.rawValue), slot: counts)
                 .font(Neon.font(10.5, weight: .medium))
                 .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
                 .xrayTabLabel(selected: t == bottom.tab)
@@ -2181,6 +2187,7 @@ struct XrayBottomView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken)
+        .help(counts ? "" : spoken)   // #2460: the plain pill keeps its count in the help
         .accessibilityAddTraits(t == bottom.tab ? .isSelected : [])
     }
 

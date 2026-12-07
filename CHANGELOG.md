@@ -28,6 +28,8 @@ tag from the now-released section and put it on the new top draft.
   step that took the time in the performance report. (#2451)
 - Text viewer: code blocks, quotes and rules in the Read tab span the column again instead of drawing one
   character per line. (#2456)
+- X-ray: in a narrow drawer the bottom tabs (PRs, Questions, Schedules, Agents, Shells) drop their counts
+  instead of being cut off; each count stays in its tab's tooltip and VoiceOver label. (#2460)
 
 ## v2.188.0
 - X-ray: the empty band under the drawer's tabs and the status row above the pull request list are gone. Both

@@ -194,6 +194,26 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
         }
     }
 
+    /// #2460: the bottom strip's ladder: the plain capsule (no count slot) is narrower than the counted one, its width is
+    /// the same with no count and with 99+, and its pill keeps the count in the VoiceOver label (spoken). Red with the
+    /// plain capsule still drawn with its slots (mutant 2460-plain-keeps-slot).
+    func testTheBottomPlainCapsuleIsNarrowerAndKeepsTheCountSpoken() {
+        let saved = ThemeRuntime.scale
+        defer { ThemeRuntime.scale = saved }
+        for scale: CGFloat in [0.7, 1.0] {
+            ThemeRuntime.scale = scale
+            let v = XrayBottomView(panel: nil, total: 400)
+            func plain(_ n: Int?) -> CGFloat {
+                fitting(v.capsule { t in v.button(t, title: XrayBottomTitles.title(t, count: n), spoken: "", counts: false) }).width
+            }
+            let counted = fitting(v.tabs).width, bare = fitting(v.tabStrip(counts: false)).width
+            XCTAssertGreaterThan(bare, 0)
+            XCTAssertLessThan(bare, counted - 10, "the plain capsule is narrower at \(scale)")
+            XCTAssertEqual(Set([nil, 0, 99, 5000].map { (plain($0) * 2).rounded() }).count, 1, "one plain width for every count at \(scale)")
+        }
+        XCTAssertEqual(XrayBottomTitles.spoken(.prs, count: 3), "Pull requests, 3 open", "the count is in the label the plain pill speaks")
+    }
+
     /// ViewThatFits picks the first of counts, names, scroll whose ideal width fits; each variant's ideal width is the
     /// same before the reads (blank slots) and after (counts), and with four-digit counts, so the pick depends on the
     /// drawer's width alone. Red with the slot kept only for a known count (mutant 2396-variant-counts).
