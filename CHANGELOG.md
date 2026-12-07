@@ -20,6 +20,9 @@ tag from the now-released section and put it on the new top draft.
 
 ## v2.189.0 *(unreleased)*
 
+- Performance diagnostics: each step of an Agent Island update is timed on its own, so a slow update names the
+  step that took the time in the performance report. (#2451)
+
 ## v2.188.0
 - X-ray: the empty band under the drawer's tabs and the status row above the pull request list are gone. Both
   drawers end in the same slim status bar: Updating, notes and warnings on the left; the session's X-ray label, or
