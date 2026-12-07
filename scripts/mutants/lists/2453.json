@@ -5,8 +5,8 @@
   {
    "name": "fence-off",
    "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
-   "old": "if let f = fence, f.at > 0 { return f.at }",
-   "new": "if false, let f = fence, f.at > 0 { return f.at }",
+   "old": "if let f = fence, f.at > 0 {",
+   "new": "if false, let f = fence, f.at > 0 {",
    "expect": "killed"
   },
   {
