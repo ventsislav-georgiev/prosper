@@ -149,11 +149,12 @@ struct XrayTasks: Equatable {
     // Built once and shared: parse runs per poll and a row has two dates. A Sendable value, not an
     // ISO8601DateFormatter (not documented thread-safe; Tasks and Questions now parse at once, off main). "+02:00" needs .colon.
     private static let plainISO = Date.ISO8601FormatStyle(timeZoneSeparator: .colon)
-    private static let fractionalISO = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true)
+    static let fractionalISO = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: true)
 
     static func date(_ s: String?) -> Date? {   // a non-ISO value reads as null
         guard let s else { return nil }
-        // #1787: one formatter per date: only a fractional form has a '.', and each formatter reads only its own form
+        // #1787: both styles stay: a '.' routes to the fractional style, the one that formats and accepts the fraction on
+        // every Foundation. The plain style also parses one on the current Foundation; macOS 15 is unverified.
         return try? (s.contains(".") ? fractionalISO : plainISO).parse(s)
     }
 

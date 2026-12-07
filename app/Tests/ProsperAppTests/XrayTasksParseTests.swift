@@ -59,6 +59,12 @@ final class XrayTasksParseTests: XCTestCase {
         XCTAssertTrue(XrayTasks.date("yesterday") == nil && XrayTasks.date("") == nil && XrayTasks.date(nil) == nil)
     }
 
+    /// Kills 2116 date-fractional-as-plain: the plain style formats without the fraction.
+    func testFractionalStyleFormatsTheFraction() {
+        let out = XrayTasks.fractionalISO.format(Date(timeIntervalSince1970: 1_793_520_000.5))
+        XCTAssertTrue(out.contains(".500"), out)
+    }
+
     /// #2116: Tasks and Questions parse at once off main: many concurrent date() calls all give the expected Date.
     func testDateIsSafeUnderConcurrency() async {
         let t = Date(timeIntervalSince1970: 1_793_520_000)
