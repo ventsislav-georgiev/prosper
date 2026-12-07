@@ -525,6 +525,19 @@ final class AgentModelEffortTests: XCTestCase {
         XCTAssertTrue(next.model == "claude-a-5-5" && next.effort == "high")
     }
 
+    /// #2468: a tail holding only an effort switch keeps the same session's known model; another session id does not.
+    func testEffortOnlyTailKeepsTheKnownModelOfTheSameSession() {
+        func row(_ sid: String) -> AgentSession { var r = session(.idle, path: path); r.claudeSessionID = sid; return r }
+        let c = Counting(files: [path: assistant("claude-a-5-5", effort: "xhigh")])
+        let s = AgentModelEffort.resolve(row("sid-1"), previous: nil, io: c.io)
+        XCTAssertTrue(s.model == "claude-a-5-5")
+        c.set(path, command("effort", "low") + said("Set effort level to low"))
+        let same = AgentModelEffort.resolve(row("sid-1"), previous: s, io: c.io)
+        XCTAssertTrue(same.model == "claude-a-5-5" && same.effort == "low")
+        let other = AgentModelEffort.resolve(row("sid-2"), previous: s, io: c.io)
+        XCTAssertTrue(other.model == nil && other.effort == "low")
+    }
+
     func testListFillsFieldsAndKeepsThemThroughTheNextList() {
         let sid = "0b7c2f3e-aaaa-bbbb-cccc-0123456789ab"
         let json = Data((#"[{"name":"api","alias":"","activity_epoch":1,"state":"working","version":"1.60.0","agents":0,"#

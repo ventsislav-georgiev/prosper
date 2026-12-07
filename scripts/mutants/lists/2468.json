@@ -1,0 +1,20 @@
+{
+ "entry": "2468",
+ "filter": "AgentModelEffortTests",
+ "mutants": [
+  {
+   "name": "dropKeep",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "if found?.model == nil, let p = previous, p.model != nil,",
+   "new": "if false, let p = previous, p.model != nil,",
+   "expect": "killed"
+  },
+  {
+   "name": "dropSid",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "let sid = row.claudeSessionID, p.claudeSessionID == sid {\n            s.model = p.model; s.effort = found",
+   "new": "let sid = row.claudeSessionID, sid == sid {\n            s.model = p.model; s.effort = found",
+   "expect": "killed"
+  }
+ ]
+}

@@ -263,8 +263,9 @@ struct AgentModelEffort: Equatable, Sendable {
         }
         let found = read(size: size) { io.read(path, $0, $1) }
         s.model = found?.model; s.effort = found?.effort; s.modelReadSize = size
-        if found == nil, let p = previous, p.model != nil, let sid = row.claudeSessionID, p.claudeSessionID == sid {
-            s.model = p.model; s.effort = p.effort
+        // #2468: a switch-only read (model nil, effort set) keeps the known model too, with the switch's effort.
+        if found?.model == nil, let p = previous, p.model != nil, let sid = row.claudeSessionID, p.claudeSessionID == sid {
+            s.model = p.model; s.effort = found?.effort ?? p.effort
         }
         return s
     }
