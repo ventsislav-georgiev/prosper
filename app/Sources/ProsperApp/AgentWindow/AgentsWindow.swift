@@ -887,6 +887,12 @@ final class AgentsNSWindow: NSWindow {
         if listOpen || !toggleXray(on: .tasks, fallback: list) { list() }
     }
 
+    /// #2459: a plain Esc while the drawer's header is dragged cancels that drag (taken); otherwise the key goes on.
+    static func cancelsXrayDrag(_ event: NSEvent, _ drag: XrayDockDrag?) -> Bool {
+        event.type == .keyDown && event.keyCode == 53 && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+            && drag?.cancel() == true
+    }
+
     static let dvorakQwertyCommandID = "com.apple.keylayout.DVORAK-QWERTYCMD"
     /// #948 F1 seam: the current keyboard input source's id, read only (never selected). Under XCTest "" unless a test
     /// sets it, so no test reads the machine's layout.
@@ -903,6 +909,7 @@ final class AgentsNSWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if let model, takesConfirmKey(event, model) { return }   // #1930: before the dividers, the routes and the responder
+        if Self.cancelsXrayDrag(event, model?.xrayDrag) { return }   // #2459: Esc drops a drawer header drag (nothing placed)
         // #2303: Stats covers everything: its keys, and no divider, first-click, drag or sidebar rule under it. A plain key
         // it does not use is dropped, so nothing types into a hidden terminal. #2326: Tab, Shift-Tab and Space (focus and
         // press) reach a Stats control, never a hidden pane's responder; a Tab that lands focus in a hidden pane is undone.
@@ -1142,6 +1149,9 @@ struct AgentWindowRootView: View {
             // #1923: Full at the person's dragged width (AgentSidebarColumn).
             if model.sidebarShown && model.sidebarMode != .slide {
                 AgentSidebarColumn(model: model, width: model.sidebarWidth)
+                    // #2459: the sidebar zone's frame (XrayDockDrag.sidebar reads it only while Full shows)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.xrayDrag.sidebarFrame = $0 }
+                    .onDisappear { model.xrayDrag.sidebarFrame = nil }
             }
             // #831 9.1: the band over the pane area, one whatever the number of panes, only while the split gate is on
             // (AgentWindowBand.shown; AgentWindowModel.paneAreaFrame mirrors this column for the 7.2 click rule).
@@ -1156,6 +1166,8 @@ struct AgentWindowRootView: View {
                                                                    height: max(0, proxy.size.height - AgentWindowBand.height)))
                     }
                     AgentPaneArea(model: model, scrolls: scrolls)
+                        // #2459: the main area's zones' site (the pane area, its drawer's room included)
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.xrayDrag.site = $0 }
                 }
             }
                 // #2457: the drawer's sidebar placement draws only while the Full sidebar shows (XrayPlacement.drawn)
@@ -1164,6 +1176,8 @@ struct AgentWindowRootView: View {
                 .background(SettingsBackground())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.xrayDockDrag, model.xrayDrag)   // #2459: the drawer's headers drag to dock it
+        .overlay { XrayDockHintLayer(drag: model.xrayDrag) }   // #2459: its drop zones while a header drag is on
         .background { if let probe = Self.enabledProbe { EnabledProbe(report: probe) } }   // tests only (nil in the product: nothing)
         // #1923: the content's width for the sidebar's 40% line (written on a change only)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { model.sidebarWidth.content = $0 }
@@ -4410,6 +4424,35 @@ struct AgentDropHintLayer: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .animation(fade, value: hints.active)
         .animation(fade, value: lit)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// #2459: the drop zones of a header drag, over the whole window (no hits, no layout, hidden from accessibility), in the
+/// pane drop's look (AgentDropHintLayer): every zone offered a dashed outline and a faint tint, the one under the drag
+/// filled. The zones are in window coordinates; the layer shifts by its own origin there.
+struct XrayDockHintLayer: View {
+    @ObservedObject var drag: XrayDockDrag
+    /// Tests: (the zones drawn, the lit one) on every body evaluation with a drag on (nil in the product).
+    static var probe: (([XrayPlacement], XrayPlacement?) -> Void)?
+
+    var body: some View {
+        GeometryReader { g in
+            let o = g.frame(in: .global).origin
+            if drag.point != nil {
+                let zones = XrayDockDrag.zones(site: drag.site, sidebar: drag.sidebar)
+                let lit = drag.hover
+                let _ = Self.probe?(zones, lit)
+                ForEach(zones, id: \.self) { z in
+                    if let r = XrayDockDrag.rect(z, site: drag.site, sidebar: drag.sidebar) {
+                        Rectangle().fill(Neon.blue.opacity(z == lit ? 0.25 : 0.05))
+                            .overlay(Rectangle().stroke(Neon.blue.opacity(0.45), style: StrokeStyle(lineWidth: sz(1), dash: [sz(4), sz(3)])))
+                            .frame(width: r.width, height: r.height)
+                            .offset(x: r.minX - o.x, y: r.minY - o.y)
+                    }
+                }
+            }
+        }
         .allowsHitTesting(false).accessibilityHidden(true)
     }
 }

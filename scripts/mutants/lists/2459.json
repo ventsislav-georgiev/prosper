@@ -1,0 +1,97 @@
+{
+ "entry": "2459",
+ "filter": "XrayDockDragTests",
+ "mutants": [
+  {
+   "name": "zone-right",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "[(.right, (site.maxX - p.x) / dx),",
+   "new": "[(.right, 2),",
+   "expect": "killed"
+  },
+  {
+   "name": "zone-left",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(.left, (p.x - site.minX) / dx),",
+   "new": "(.left, 2),",
+   "expect": "killed"
+  },
+  {
+   "name": "zone-bottom",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "(.bottom, (site.maxY - p.y) / dy)]",
+   "new": "(.bottom, 2)]",
+   "expect": "killed"
+  },
+  {
+   "name": "zone-sidebar",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "r.contains(p) { return .sidebar }",
+   "new": "r.contains(p) { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "zone-depth",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "for (z, d) in edges where d < 1 &&",
+   "new": "for (z, d) in edges where d < 3 &&",
+   "expect": "killed"
+  },
+  {
+   "name": "zone-tie",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "d < (best?.share ?? .infinity) {",
+   "new": "d <= (best?.share ?? .infinity) {",
+   "expect": "killed"
+  },
+  {
+   "name": "bottom-fits",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return siteOK && XraySplit.fits(site.height) ?",
+   "new": "return siteOK ?",
+   "expect": "killed"
+  },
+  {
+   "name": "sidebar-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var sidebar: CGRect? { sidebarFull() ? sidebarFrame : nil }",
+   "new": "var sidebar: CGRect? { sidebarFrame }",
+   "expect": "killed"
+  },
+  {
+   "name": "apply-direct",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayDrawerMenuItem.run(.place(z), panels: panels)",
+   "new": "panels.placement = z",
+   "expect": "killed"
+  },
+  {
+   "name": "apply-none",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayDrawerMenuItem.run(.place(z), panels: panels)",
+   "new": "_ = (z, panels)",
+   "expect": "killed"
+  },
+  {
+   "name": "cancel-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard !cancelled, p.x.isFinite, p.y.isFinite, let z",
+   "new": "guard p.x.isFinite, p.y.isFinite, let z",
+   "expect": "killed"
+  },
+  {
+   "name": "esc-any-key",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "event.type == .keyDown && event.keyCode == 53 &&",
+   "new": "event.type == .keyDown &&",
+   "expect": "killed"
+  },
+  {
+   "name": "hints-all",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let zones = XrayDockDrag.zones(site: drag.site, sidebar: drag.sidebar)",
+   "new": "let zones = XrayPlacement.allCases",
+   "expect": "killed"
+  }
+ ]
+}

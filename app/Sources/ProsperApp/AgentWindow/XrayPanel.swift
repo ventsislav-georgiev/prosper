@@ -175,8 +175,12 @@ struct XrayDrawerMenuItem: Equatable, Identifiable {
             }
     }
 
+    /// #2459 tests: every verb `run` takes, before it acts (nil in the product).
+    @MainActor static var runProbe: ((Verb) -> Void)?
+
     /// The item's action: a placement is set; a band flips shown or hidden (XrayBottomPane.setHidden refuses the last).
     @MainActor static func run(_ v: Verb, panels: XrayPanels = .shared, bottom: XrayBottomPane = .shared) {
+        runProbe?(v)
         switch v {
         case let .place(p): panels.placement = p
         case let .toggle(b): bottom.setHidden(b, bottom.hiddenBand != b)
@@ -191,6 +195,8 @@ struct XrayDrawerMenu: View {
     @ObservedObject var bottom = XrayBottomPane.shared
     /// true: the ⌄ button; false: a clear layer (behind the header's content) that takes the right-click.
     let button: Bool
+    /// #2459: the window's header drag (nil outside an Agents window: no drag).
+    @Environment(\.xrayDockDrag) private var dockDrag
     static let menuID = "xrayDrawer"
 
     var entries: [XrayDrawerMenuItem] { XrayDrawerMenuItem.items(placement: panels.placement, hidden: bottom.hiddenBand) }
@@ -210,6 +216,7 @@ struct XrayDrawerMenu: View {
                 .stableContextMenu(Self.menuID, entries: entries, run: { XrayDrawerMenuItem.run($0) }) { es, run in
                     Self.items(es, run)
                 }
+                .modifier(XrayDockDragGesture(drag: dockDrag))   // #2459: a drag of the empty space docks the drawer
         }
     }
 
@@ -218,6 +225,111 @@ struct XrayDrawerMenu: View {
             Toggle(e.title, isOn: Binding(get: { e.checked }, set: { _ in run(e.verb) })).disabled(!e.enabled)
             if e.verb == .place(XrayPlacement.allCases.last ?? .right) { Divider() }
         }
+    }
+}
+
+/// #2459 (drawer docking, phase C): a drag of the drawer's header (its empty space: XrayDrawerMenu's clear layer, under
+/// the tabs and buttons) docks it. One per window (AgentWindowModel.xrayDrag): the window's split records the pane area's
+/// and the sidebar's frames (window coordinates, top-left origin); the header's DragGesture moves `point`; the window's
+/// XrayDockHintLayer draws the zones from it. A drop on a zone places the drawer as the header's menu does
+/// (XrayDrawerMenuItem.run); a drop elsewhere or Esc (cancel) changes nothing.
+@MainActor
+final class XrayDockDrag: ObservableObject {
+    /// The drag's point while it is on; nil between drags and after Esc (the rest of that drag is ignored).
+    @Published private(set) var point: CGPoint?
+    /// The pane area (the main area's placements' site).
+    var site: CGRect = .zero
+    /// The sidebar column's frame as last laid out (nil: none drawn).
+    var sidebarFrame: CGRect?
+    /// The window shows its Full sidebar (XrayPlacement.drawn's rule): the sidebar zone exists only then.
+    let sidebarFull: @MainActor () -> Bool
+    /// Esc during this drag: its later changes and its end do nothing.
+    private var cancelled = false
+
+    init(sidebarFull: @escaping @MainActor () -> Bool = { false }) { self.sidebarFull = sidebarFull }
+
+    /// The sidebar the zones use: its frame while the Full sidebar shows, else none.
+    var sidebar: CGRect? { sidebarFull() ? sidebarFrame : nil }
+
+    /// What part of a site's width (left, right) or height (bottom) an edge zone reaches in.
+    static let depth: CGFloat = 0.25
+    /// What part of the sidebar's height its zone takes, from the bottom (the dock's 1/3).
+    static let sidebarShare: CGFloat = 1.0 / 3
+
+    /// The zones a drop can choose in this window: right and left always (with a site), bottom where XraySplit.fits the
+    /// site's height, sidebar with a Full sidebar; in XrayPlacement.allCases' order.
+    static func zones(site: CGRect, sidebar: CGRect?) -> [XrayPlacement] {
+        XrayPlacement.allCases.filter { rect($0, site: site, sidebar: sidebar) != nil }
+    }
+
+    /// A zone's rectangle (the indicator's), nil where the zone is not offered: an empty site has no edge zones, a site too
+    /// short for the bottom dock no bottom zone (XraySplit.fits), no Full sidebar (nil) or an empty one no sidebar zone.
+    static func rect(_ z: XrayPlacement, site: CGRect, sidebar: CGRect?) -> CGRect? {
+        let siteOK = site.width > 0 && site.height > 0
+        let dx = site.width * depth, dy = site.height * depth
+        switch z {
+        case .right: return siteOK ? CGRect(x: site.maxX - dx, y: site.minY, width: dx, height: site.height) : nil
+        case .left: return siteOK ? CGRect(x: site.minX, y: site.minY, width: dx, height: site.height) : nil
+        case .bottom:
+            return siteOK && XraySplit.fits(site.height) ? CGRect(x: site.minX, y: site.maxY - dy, width: site.width, height: dy) : nil
+        case .sidebar:
+            guard let s = sidebar, s.width > 0, s.height > 0 else { return nil }
+            let h = s.height * sidebarShare
+            return CGRect(x: s.minX, y: s.maxY - h, width: s.width, height: h)
+        }
+    }
+
+    /// The zone under `p`: the sidebar's lower part; in the site, the nearest edge zone by depth (each edge's distance as a
+    /// share of its zone's depth, the least under 1 wins). Corner tie rule: on the diagonal where two edges are equally
+    /// deep, the side edge (right, left) wins over the bottom. Anywhere else (the site's middle and top, the sidebar's
+    /// upper part, outside both): nil.
+    static func zone(at p: CGPoint, in site: CGRect, sidebar: CGRect?) -> XrayPlacement? {
+        if let r = rect(.sidebar, site: site, sidebar: sidebar), r.contains(p) { return .sidebar }
+        guard site.contains(p), site.width > 0, site.height > 0 else { return nil }
+        let dx = site.width * depth, dy = site.height * depth
+        var best: (zone: XrayPlacement, share: CGFloat)?
+        let edges: [(XrayPlacement, CGFloat)] = [(.right, (site.maxX - p.x) / dx), (.left, (p.x - site.minX) / dx),
+                                                 (.bottom, (site.maxY - p.y) / dy)]
+        for (z, d) in edges where d < 1 && rect(z, site: site, sidebar: sidebar) != nil && d < (best?.share ?? .infinity) {
+            best = (z, d)
+        }
+        return best?.zone
+    }
+
+    /// The zone under the live point (nil: no drag, or not over a zone): the indicator's lit one.
+    var hover: XrayPlacement? { point.flatMap { Self.zone(at: $0, in: site, sidebar: sidebar) } }
+
+    /// The gesture's change: the point moves (a new drag begins after an Esc'd one's end).
+    func changed(_ p: CGPoint) {
+        guard !cancelled, p.x.isFinite, p.y.isFinite else { return }
+        if point != p { point = p }
+    }
+
+    /// The gesture's end: a drop on a zone places the drawer through the header menu's own path; elsewhere, nothing.
+    func ended(_ p: CGPoint, panels: XrayPanels = .shared) {
+        defer { cancelled = false; if point != nil { point = nil } }
+        guard !cancelled, p.x.isFinite, p.y.isFinite, let z = Self.zone(at: p, in: site, sidebar: sidebar) else { return }
+        XrayDrawerMenuItem.run(.place(z), panels: panels)
+    }
+
+    /// Esc while dragging: the drag is dropped (no placement at its end). False when no drag is on (the key goes on).
+    @discardableResult func cancel() -> Bool {
+        guard point != nil else { return false }
+        cancelled = true
+        point = nil
+        return true
+    }
+}
+
+/// #2459: the header's drag, in window coordinates, to the window's XrayDockDrag; none without one.
+struct XrayDockDragGesture: ViewModifier {
+    let drag: XrayDockDrag?
+    @ViewBuilder func body(content: Content) -> some View {
+        if let drag {
+            content.gesture(DragGesture(minimumDistance: sz(4), coordinateSpace: .global)
+                .onChanged { drag.changed($0.location) }
+                .onEnded { drag.ended($0.location) })
+        } else { content }
     }
 }
 
@@ -4512,8 +4624,15 @@ enum XrayPaneProbe {
 private struct XrayDockRoomKey: EnvironmentKey { static let defaultValue = XrayRoom() }
 private struct XrayDrawnKey: EnvironmentKey { static let defaultValue: XrayPlacement? = nil }
 private struct XraySidebarFullKey: EnvironmentKey { static let defaultValue = false }
+private struct XrayDockDragKey: EnvironmentKey { static let defaultValue: XrayDockDrag? = nil }
 
 extension EnvironmentValues {
+    /// #2459: the window's drawer-header drag (set by the window's split).
+    var xrayDockDrag: XrayDockDrag? {
+        get { self[XrayDockDragKey.self] }
+        set { self[XrayDockDragKey.self] = newValue }
+    }
+
     /// #2457: the window shows its Full sidebar, where XrayPlacement.sidebar draws the drawer (set by the window's split).
     var xraySidebarFull: Bool {
         get { self[XraySidebarFullKey.self] }
