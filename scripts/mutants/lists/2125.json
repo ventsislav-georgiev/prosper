@@ -1,6 +1,6 @@
 {
  "entry": "2125",
- "filter": "AgentWindowD1Tests/testSessionSwitchEvaluatesNoCutSidebarBody|AgentWindowD1Tests/testEveryDrawnValueStillRedrawsItsCutView|AgentWindowD1Tests/testEveryCutViewInputBreaksEquality|AgentWindowHeaderCount|AgentWindowD1Tests/testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes|AgentWindowD1Tests/testEveryDrawnPaneValueStillRedrawsItsPane|AgentWindowD1Tests/testEveryPaneViewInputBreaksEquality",
+ "filter": "AgentWindowD1Tests/testSessionSwitchEvaluatesNoCutSidebarBody|AgentWindowD1Tests/testEveryDrawnValueStillRedrawsItsCutView|AgentWindowD1Tests/testEveryCutViewInputBreaksEquality|AgentWindowD1Tests/testAgentWindowHeaderCount|AgentWindowD1Tests/testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes|AgentWindowD1Tests/testEveryDrawnPaneValueStillRedrawsItsPane|AgentWindowD1Tests/testEveryPaneViewInputBreaksEquality",
  "mutants": [
   {
    "name": "content-eq-false",

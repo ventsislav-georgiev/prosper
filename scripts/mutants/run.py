@@ -128,17 +128,47 @@ def swift(args, app, log, timeout):
 _TEST_FILES = {}
 
 
+_SKIP = re.compile(r'#*"""(?:\\.|[^\\])*?"""#*|#+"[^\n]*?"#+|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S)
+_TOK = re.compile(r"\b(class|extension|struct|enum|actor|protocol)\s+(\w+)|\bfunc\s+(\w+)|([{}])")
+_NOT_TYPE = {"func", "var", "let", "init", "subscript", "override", "final", "static", "private", "public", "internal", "open"}
+
+
+def scan_swift(t):
+    """Per-class view of one Swift source: ({class declared}, {class: {funcs that are direct members of
+    its class or extension bodies}}). A func inside a func body or inside a nested struct/enum is not a member.
+    shortcut: strings and comments are blanked by regex (nested block comments and a quote inside a string
+    interpolation are not handled), good enough for app/Tests; upgrade if a test file trips it."""
+    t = _SKIP.sub(" ", t)
+    own, members, stack, pending = set(), {}, [], None
+    for m in _TOK.finditer(t):
+        kind, name, fn, br = m.groups()
+        if kind:
+            if name in _NOT_TYPE:  # `class func`, `static class var`
+                continue
+            pending = (kind, name)
+            if kind == "class":
+                own.add(name)
+        elif fn:
+            top = stack[-1] if stack else None
+            if top and top[0] in ("class", "extension"):
+                members.setdefault(top[1], set()).add(fn)
+        elif br == "{":
+            stack.append(pending or (None, None))
+            pending = None
+        elif stack:
+            stack.pop()
+    return own, members
+
+
 def test_files(root):
-    """Per app/Tests file: (classes declared, classes declared or extended, funcs); read once per root."""
+    """Per app/Tests file: (classes declared, {class or extended class: direct member funcs}); read once per root."""
     if root not in _TEST_FILES:
         out = []
         for d, _, fs in os.walk(os.path.join(root, "app", "Tests")):
             for f in fs:
                 if f.endswith(".swift"):
                     with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
-                        t = fh.read()
-                    own = set(re.findall(r"\bclass\s+(\w+)", t))  # also matches `final class`
-                    out.append((own, own | set(re.findall(r"\bextension\s+(\w+)", t)), re.findall(r"\bfunc\s+(\w+)", t)))
+                        out.append(scan_swift(fh.read()))
         _TEST_FILES[root] = out
     return _TEST_FILES[root]
 
@@ -146,7 +176,8 @@ def test_files(root):
 def filter_problems(flt, root):
     """--dry-run: every plain Class or Class/test in the filter must select a test in app/Tests.
     A Class must be declared as a class (an extension adds rows, its file name is not a class);
-    a Class/test needs `func test` in a file that declares or extends the class."""
+    a Class/test needs a func that is a direct member of that class or of an extension of it
+    (#2436: another class in the same file declaring that func does not count)."""
     files = test_files(root)
     errs = []
     try:
@@ -161,10 +192,10 @@ def filter_problems(flt, root):
         cls, _, fn = alt.partition("/")
         if not re.fullmatch(r"\w+", cls) or (fn and not re.fullmatch(r"\w+", fn)):
             continue  # a regex: shortcut, not checked
-        # shortcut: names match as prefixes (the filter is a regex), like the xctest filter.
-        if not any(n.startswith(cls) for own, _, _ in files for n in own):
+        # shortcut: names match as prefixes (the filter is a regex over Class/test), like the xctest filter.
+        if not any(n.startswith(cls) for own, _ in files for n in own):
             errs.append(f"filter class {cls} not found")
-        elif fn and not any(f.startswith(fn) for _, ext, fs in files if any(n.startswith(cls) for n in ext) for f in fs):
+        elif fn and not any(f.startswith(fn) for _, mem in files for n, fs in mem.items() if n.startswith(cls) for f in fs):
             errs.append(f"filter test {alt} not found")
     return errs
 

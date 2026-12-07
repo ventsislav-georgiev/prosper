@@ -1,6 +1,6 @@
 {
  "entry": "2124",
- "filter": "AgentWindowD1Tests/testInViewResizeKeepingTheShownPanesFollowsNothing|AgentWindowD1Tests/testInViewRowsAreTheOtherShownPanesSessions|AgentWindowPaneAreaTests|XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsTheNamesStrip",
+ "filter": "AgentWindowD1Tests/testInViewResizeKeepingTheShownPanesFollowsNothing|AgentWindowD1Tests/testInViewRowsAreTheOtherShownPanesSessions|AgentWindowD1Tests/testAgentWindowPaneArea|AgentWindowD1Tests/testAgentWindowPickAnotherFocusesThePaneAndClosePaneKeepsTheLast|XrayPanelPromptMemoTests/testOpenBeforeTheReadBuildsTheNamesStrip",
  "mutants": [
   {
    "name": "follow-every-resize",

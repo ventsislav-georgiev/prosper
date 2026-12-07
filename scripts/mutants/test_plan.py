@@ -188,6 +188,25 @@ class FilterRegex(unittest.TestCase):
             self.assertEqual(run.filter_problems("AgentFocusTests", d), ["filter class AgentFocusTests not found"])  # file name
             self.assertEqual(run.filter_problems("FooTests/testGone", d), ["filter test FooTests/testGone not found"])  # removed row
 
+    def test_func_must_sit_in_the_named_class_or_its_extension(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "app", "Tests"))
+            with open(os.path.join(d, "app", "Tests", "A.swift"), "w") as fh:
+                fh.write('final class FooTests {\n    func testOwn() {\n        func testLocal() {}\n    }\n'
+                         '    // func testCommented() {}\n    let s = "}{ func testString() {}"\n}\n'
+                         '@MainActor final class BarTests {\n    func testBar() {}\n    struct Nested { func testNested() {} }\n}\n')
+            with open(os.path.join(d, "app", "Tests", "B.swift"), "w") as fh:
+                fh.write("extension FooTests {\n    func testExt() {}\n}\n")
+            nf = lambda alt: [f"filter test {alt} not found"]
+            self.assertEqual(run.filter_problems("BarTests/testOwn", d), nf("BarTests/testOwn"))  # same file, other class
+            self.assertEqual(run.filter_problems("FooTests/testBar", d), nf("FooTests/testBar"))
+            self.assertEqual(run.filter_problems("FooTests/testExt", d), [])  # extension in another file
+            self.assertEqual(run.filter_problems("BarTests/testBar", d), [])
+            self.assertEqual(run.filter_problems("FooTests/testOw", d), [])  # test-name prefix
+            self.assertEqual(run.filter_problems("FooTests/(testOwn|testExt)", d), [])
+            for gone in ("FooTests/testLocal", "FooTests/testCommented", "FooTests/testString", "BarTests/testNested"):
+                self.assertEqual(run.filter_problems(gone, d), nf(gone))  # not direct members
+
     def test_valid_filter_has_no_problem(self):
         self.assertEqual(self.problems("FooTests|(FooTests)"), [])
 
