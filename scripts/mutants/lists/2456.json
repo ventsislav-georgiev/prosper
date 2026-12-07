@@ -1,0 +1,41 @@
+{
+ "entry": "2456",
+ "filter": "TextViewerBlockWidthTests",
+ "mutants": [
+  {
+   "name": "no-content-width",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "        b.setContentWidth(100, type: .percentageValueType)\n        return b\n",
+   "new": "        return b\n",
+   "expect": "killed"
+  },
+  {
+   "name": "code-plain-block",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "        if let b = codeBlocks[id] { return b }\n        let b = fullWidthBlock()",
+   "new": "        if let b = codeBlocks[id] { return b }\n        let b = NSTextBlock()",
+   "expect": "killed"
+  },
+  {
+   "name": "quote-plain-block",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "        if let b = quoteBlocks[id] { return b }\n        let b = fullWidthBlock()",
+   "new": "        if let b = quoteBlocks[id] { return b }\n        let b = NSTextBlock()",
+   "expect": "killed"
+  },
+  {
+   "name": "rule-plain-block",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "    private func ruleBlock() -> NSTextBlock {\n        let b = fullWidthBlock()",
+   "new": "    private func ruleBlock() -> NSTextBlock {\n        let b = NSTextBlock()",
+   "expect": "killed"
+  },
+  {
+   "name": "overhang-112",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "b.setContentWidth(100, type: .percentageValueType)",
+   "new": "b.setContentWidth(112, type: .percentageValueType)",
+   "expect": "killed"
+  }
+ ]
+}

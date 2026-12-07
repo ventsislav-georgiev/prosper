@@ -26,6 +26,8 @@ tag from the now-released section and put it on the new top draft.
   16 MiB opens with its first 16 MiB shown, read-only, instead of being refused. (#2453)
 - Performance diagnostics: each step of an Agent Island update is timed on its own, so a slow update names the
   step that took the time in the performance report. (#2451)
+- Text viewer: code blocks, quotes and rules in the Read tab span the column again instead of drawing one
+  character per line. (#2456)
 
 ## v2.188.0
 - X-ray: the empty band under the drawer's tabs and the status row above the pull request list are gone. Both

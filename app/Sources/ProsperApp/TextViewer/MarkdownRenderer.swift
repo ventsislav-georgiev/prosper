@@ -770,9 +770,17 @@ private final class Converter {
         if anchors[slug] == nil { anchors[slug] = h.start }
     }
 
+    /// #2456: every quote, code and rule block spans the width it sits in. A block with no content width set collapsed to
+    /// a sliver on macOS 27 (a code block or quote drew one character per line); table cells size by their table instead.
+    private func fullWidthBlock() -> NSTextBlock {
+        let b = NSTextBlock()
+        b.setContentWidth(100, type: .percentageValueType)
+        return b
+    }
+
     private func quoteBlock(_ id: Int) -> NSTextBlock {
         if let b = quoteBlocks[id] { return b }
-        let b = NSTextBlock()
+        let b = fullWidthBlock()
         b.setWidth(3 * scale, type: .absoluteValueType, for: .border, edge: .minX)
         b.setBorderColor(style.accent.color.withAlphaComponent(0.5), for: .minX)
         b.setWidth(10 * scale, type: .absoluteValueType, for: .padding, edge: .minX)
@@ -782,7 +790,7 @@ private final class Converter {
 
     private func codeBlock(_ id: Int) -> NSTextBlock {
         if let b = codeBlocks[id] { return b }
-        let b = NSTextBlock()
+        let b = fullWidthBlock()
         b.backgroundColor = style.card.color
         b.setWidth(8 * scale, type: .absoluteValueType, for: .padding)
         b.setWidth(6 * scale, type: .absoluteValueType, for: .margin, edge: .maxY)
@@ -809,7 +817,7 @@ private final class Converter {
     }
 
     private func ruleBlock() -> NSTextBlock {
-        let b = NSTextBlock()
+        let b = fullWidthBlock()
         b.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
         b.setBorderColor(style.stroke.color, for: .maxY)
         b.setWidth(6 * scale, type: .absoluteValueType, for: .margin, edge: .minY)
