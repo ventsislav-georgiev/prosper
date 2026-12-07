@@ -1,0 +1,27 @@
+{
+ "entry": "2455",
+ "filter": "MarkdownRendererTests/testHeadCutRows",
+ "mutants": [
+  {
+   "name": "no-threshold",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "return f.at >= limit / 2 ? f.at : lastLineEnd",
+   "new": "return f.at",
+   "expect": "killed"
+  },
+  {
+   "name": "never-before-opener",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "return f.at >= limit / 2 ? f.at : lastLineEnd",
+   "new": "return lastLineEnd",
+   "expect": "killed"
+  },
+  {
+   "name": "strict-half",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "return f.at >= limit / 2 ? f.at : lastLineEnd",
+   "new": "return f.at > limit / 2 ? f.at : lastLineEnd",
+   "expect": "killed"
+  }
+ ]
+}

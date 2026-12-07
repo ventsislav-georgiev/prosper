@@ -238,7 +238,9 @@ enum MarkdownRenderer {
     /// bytes that ends at a block boundary, or nil when the source fits or has no line end within `limit`. A boundary is the
     /// start of a blank line outside a fenced code block, or, inside a table (a header row with a "|", then a delimiter row),
     /// the end of a whole row from the delimiter row on, so the header is kept. When the limit falls inside a fence the head
-    /// ends before the fence's opener line; with no boundary at all, at the last line end. Every cut follows a "\n", so it
+    /// ends before the fence's opener line if that part is at least half the limit; else (an early opener, a big log in one
+    /// fence) at the last line end inside the fence, which the renderer draws as code (an unclosed fence runs to the end,
+    /// CommonMark). With no boundary at all, at the last line end. Every cut follows a "\n", so it
     /// never splits a UTF-8 sequence. Reads at most limit + 1 bytes. shortcut: fences and tables are read at the line's start
     /// only (not inside a quote or a list item, and a pipe-less row ends a table); a cut then still lands on a line end.
     nonisolated static func headCut(_ source: String, limit: Int = maxSourceBytes) -> Int? {
@@ -289,7 +291,9 @@ enum MarkdownRenderer {
             lastLineEnd = next
             start = next
         }
-        if let f = fence, f.at > 0 { return f.at }   // the limit falls inside a fence: before its opener
+        if let f = fence, f.at > 0 {   // the limit falls inside a fence: before its opener if that keeps half the limit, else inside it
+            return f.at >= limit / 2 ? f.at : lastLineEnd
+        }
         if best > 0 { return best }
         return lastLineEnd > 0 ? lastLineEnd : nil
     }

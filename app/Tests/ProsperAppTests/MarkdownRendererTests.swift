@@ -1658,9 +1658,22 @@ extension MarkdownRendererTests {
         XCTAssertTrue(R.headCut(String(repeating: "a", count: 50), limit: 20) == nil)
         // A blank line: the head ends at the last blank line's start within the limit.
         XCTAssertEqual(head("# T\n\nab\ncd\n\nefghij\n", 15), "# T\n\nab\ncd\n")
-        // The limit inside a fence: the head ends before the opener, not at the blank line inside it.
-        XCTAssertEqual(head("a\n\nb\n```\nx\n\ny\n```\n", 12), "a\n\nb\n")
-        XCTAssertEqual(head("a\n\nb\n~~~~\nx\n\ny\n~~~~\n", 13), "a\n\nb\n")
+        // #2455: the limit inside a fence whose opener is late (at least half the limit, here exactly half: the boundary):
+        // the head ends before the opener, not at the blank line inside it.
+        XCTAssertEqual(head("a\n\nb\n```\nx\n\ny\n```\n", 10), "a\n\nb\n")
+        XCTAssertEqual(head("a\n\nb\n~~~~\nx\n\ny\n~~~~\n", 10), "a\n\nb\n")
+        // One byte more limit makes the opener (at 5) less than half: the head is cut inside the fence.
+        XCTAssertEqual(head("a\n\nb\n```\nx\n\ny\n```\n", 12), "a\n\nb\n```\nx\n\n")
+        // An early opener (before half the limit): the last line end inside the fence, drawn as code.
+        let early = head("a\n```\nx1\nx2\nx3\nx4\n```\n", 14)
+        XCTAssertEqual(early, "a\n```\nx1\nx2\n")
+        let earlyOut = R.render(early ?? "", document: Self.document, style: Self.style, loader: { _, _, _ in nil })
+        XCTAssertTrue(font(earlyOut, "x1")?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true, "the fence's lines are code")
+        // An unclosed fence from line 2: its first lines render as code.
+        let open = head("t\n```\nlog one\nlog two\nlog three\n", 20)
+        XCTAssertEqual(open, "t\n```\nlog one\n")
+        let openOut = R.render(open ?? "", document: Self.document, style: Self.style, loader: { _, _, _ in nil })
+        XCTAssertTrue(font(openOut, "log one")?.fontDescriptor.symbolicTraits.contains(.monoSpace) == true, "an unclosed fence is code")
         // A closed fence is a block like any other: the blank line after it is a boundary.
         XCTAssertEqual(head("```\nx\n\ny\n```\n\nlast line here\n", 24), "```\nx\n\ny\n```\n")
         // Inside a table: after a whole row, with the header and delimiter rows kept.
