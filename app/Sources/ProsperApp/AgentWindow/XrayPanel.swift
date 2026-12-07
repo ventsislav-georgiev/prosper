@@ -2168,7 +2168,10 @@ final class XrayBottomPane: ObservableObject {
     }
 
     /// #2332: a top tab chosen (XrayPanelModel.select): the top unfolds on it.
-    func showTop() { if topCollapsed { fold(top: true, false) } }
+    func showTop() {
+        if hiddenBand == .top { setHidden(.top, false) }   // #2465: a tab command or Cmd-F brings a hidden top back, as show(t) does the bottom
+        if topCollapsed { fold(top: true, false) }
+    }
 
     /// The divider moved `dy` points since the drag began (down is positive: shorter). Near the strip: folded.
     func dragged(by dy: CGFloat, in total: CGFloat) {

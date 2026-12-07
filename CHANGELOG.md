@@ -35,7 +35,7 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: right-click the drawer's header, or use its new layout menu, to dock the drawer on the right or at the
   bottom of the sidebar under the session list (a third of its height by default; drag the divider to resize), and to
   hide either set of tabs (Tasks, Memory, Prompts, Search, Refs, or PRs, Questions, Schedules, Agents, Shells) so the
-  other takes the whole drawer. (#2457)
+  other takes the whole drawer; a tab command or Cmd-F brings hidden top tabs back. (#2457, #2465)
 - Agent Sessions: a session's model and effort badges change as soon as /effort or /model is run in it, instead
   of keeping the old level until its next answer. (#2464)
 - Agent Sessions: a sidebar row lights up softly under the pointer, and the row you right-click keeps an

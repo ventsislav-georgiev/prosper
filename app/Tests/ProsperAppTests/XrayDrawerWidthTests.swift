@@ -53,9 +53,11 @@ final class XrayDrawerWidthTests: XCTestCase {
             let close = fitting(Image(systemName: "xmark").font(Neon.font(10, weight: .medium)))
             let fold = fitting(XrayFoldButton(top: true))   // #2337 (QA v1113 n1): the top's chevron (#2332) and its gap
             // the gaps either side of the Spacer and the one between the chevron and the close button
-            let header = names + 3 * sz(6) + fold + close + 2 * sz(10)
+            let menu = fitting(XrayDrawerMenu(button: true))   // #2465 (QA q1326 n1): the layout menu button (#2457) and its gap
+            let header = names + 4 * sz(6) + menu + fold + close + 2 * sz(10)
             let drawn = XrayDrawerWidth.width(stored: XrayDrawerWidth.standard, offered: 10_000)
-            print("XRAYWIDTH scale \(scale) names \(names) counts \(counts) fold \(fold) close \(close) header \(header) drawn \(drawn)")
+            print("XRAYWIDTH scale \(scale) names \(names) counts \(counts) fold \(fold) close \(close) menu \(menu) header \(header) drawn \(drawn)")
+            XCTAssertGreaterThan(menu, 0, "the menu button measured at \(scale)")
             XCTAssertGreaterThan(fold, 0, "the chevron measured at \(scale)")
             XCTAssertGreaterThan(names, 0, "measured at \(scale)")
             XCTAssertLessThanOrEqual(header, drawn, "every name fits at \(scale)")

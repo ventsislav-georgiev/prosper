@@ -1,0 +1,13 @@
+{
+ "entry": "2465",
+ "filter": "XrayPlacementTests",
+ "mutants": [
+  {
+   "name": "showtop-unhide",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if hiddenBand == .top { setHidden(.top, false) }   // #2465",
+   "new": "        // if hiddenBand == .top { setHidden(.top, false) }   // #2465",
+   "expect": "killed"
+  }
+ ]
+}

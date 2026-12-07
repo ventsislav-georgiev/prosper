@@ -134,6 +134,25 @@ final class XrayPlacementTests: XCTestCase {
         XCTAssertTrue(b.hiddenBand == nil, "a click on a bottom tab's count brings the band back")
     }
 
+    /// #2465 (QA q1326 f1): showTop (a top tab's select, Cmd-F's unfoldTop) brings a hidden top band back; a hidden bottom is
+    /// left alone. Mutant 2465-showtop-unhide (the un-hide removed) fails the first assertion.
+    func testXrayPlacementShowTopUnhidesAHiddenTop() {
+        let restore = Self.saved()
+        defer { restore() }
+        for k in Self.keys { Preferences.defaults.removeObject(forKey: k) }
+        let b = XrayBottomPane()
+        b.setHidden(.top, true)
+        XCTAssertEqual(b.hiddenBand, .top, "control: the top is hidden")
+        XCTAssertFalse(b.topShown, "control: not shown")
+        b.showTop()
+        XCTAssertTrue(b.hiddenBand == nil, "the top is back")
+        XCTAssertTrue(b.topShown)
+        b.setHidden(.bottom, true)
+        b.showTop()
+        XCTAssertEqual(b.hiddenBand, .bottom, "a hidden bottom is not touched")
+        XCTAssertTrue(b.topShown)
+    }
+
     /// The menu's dock choice sets the placement, stored; the sidebar placement is drawn only with the Full sidebar.
     /// Mutant 2457-placement-switch (drawn ignores sidebarFull) fails the "hidden sidebar" line.
     func testXrayPlacementMenuSetsThePlacementAndTheSidebarNeedsFull() {
