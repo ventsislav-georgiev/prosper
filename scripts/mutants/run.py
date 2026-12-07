@@ -128,7 +128,9 @@ def swift(args, app, log, timeout):
 _TEST_FILES = {}
 
 
-_SKIP = re.compile(r'#*"""(?:\\.|[^\\])*?"""#*|#+"[^\n]*?"#+|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S)
+# #2436 QA r1308: a raw string closes only on its own hash count, and a """ opener needs a newline after it
+# (`#""""#` is a one-line raw string holding "").
+_SKIP = re.compile(r'(#*)"""[ \t]*\n.*?"""\1(?!#)|(#+)"[^\n]*?"\2(?!#)|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S)
 _TOK = re.compile(r"\b(class|extension|struct|enum|actor|protocol)\s+(\w+)|\bfunc\s+(\w+)|([{}])")
 _NOT_TYPE = {"func", "var", "let", "init", "subscript", "override", "final", "static", "private", "public", "internal", "open"}
 

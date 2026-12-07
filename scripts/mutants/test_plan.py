@@ -206,6 +206,14 @@ class FilterRegex(unittest.TestCase):
             self.assertEqual(run.filter_problems("FooTests/(testOwn|testExt)", d), [])
             for gone in ("FooTests/testLocal", "FooTests/testCommented", "FooTests/testString", "BarTests/testNested"):
                 self.assertEqual(run.filter_problems(gone, d), nf(gone))  # not direct members
+            with open(os.path.join(d, "app", "Tests", "C.swift"), "w") as fh:  # QA r1308: raw strings in the tree
+                fh.write('final class RawTests {\n    let a = ##"a"#b"##\n    func testAfterHashes() {}\n'
+                         '    let e = #""""#\n    func testAfterEmptyRaw() {}\n'
+                         '    let m = """\n    } func testInMulti() {}\n    """\n    func testAfterMulti() {}\n}\n')
+            run._TEST_FILES.clear()  # test_files() caches per root; C.swift came after the first read
+            for ok in ("RawTests/testAfterHashes", "RawTests/testAfterEmptyRaw", "RawTests/testAfterMulti"):
+                self.assertEqual(run.filter_problems(ok, d), [], ok)
+            self.assertEqual(run.filter_problems("RawTests/testInMulti", d), nf("RawTests/testInMulti"))
 
     def test_valid_filter_has_no_problem(self):
         self.assertEqual(self.problems("FooTests|(FooTests)"), [])
