@@ -54,8 +54,8 @@
   {
    "name": "dock-inset-sidebar",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "&& panels.open[pane]?.target == target && at != .sidebar",
-   "new": "&& panels.open[pane]?.target == target",
+   "old": "        case .sidebar: XrayRoom()\n",
+   "new": "        case .sidebar: XrayRoom(edge: .trailing, length: inset(open: true, docked: docked, settled: settledWidth, offered: size.width))\n",
    "expect": "killed"
   },
   {
