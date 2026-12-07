@@ -719,7 +719,8 @@ final class AgentWindowModel: ObservableObject {
     /// #1923: Full's (and Slide's overlay's) dragged width; fullSidebarWidth stays its minimum.
     let sidebarWidth = AgentSidebarWidth()
     /// #2459: the X-ray drawer's header drag (its drop zones); the sidebar zone only while the Full sidebar shows.
-    lazy var xrayDrag = XrayDockDrag { [unowned self] in sidebarShown && sidebarMode == .full }
+    // #2472 (QA q1340): weak, a hint-layer pass or a gesture's end during the window's close reads false, never traps
+    lazy var xrayDrag = XrayDockDrag { [weak self] in self.map { $0.sidebarShown && $0.sidebarMode == .full } ?? false }
     /// R1923 i1: the live drag's gesture start (nil between drags and for the keyboard's steps).
     private var sidebarDragOrigin: CGFloat?
     /// #1923: a drag on the Full sidebar's line moved `dx` since it began: the terminals re-grid at its end only (as 7.5's

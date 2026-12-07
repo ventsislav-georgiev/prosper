@@ -1,0 +1,69 @@
+{
+ "entry": "2472",
+ "filter": "XrayCardPresenterTests|XrayDrawerFoldTests|XrayDockDragTests",
+ "mutants": [
+  {
+   "name": "bottom-side",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayCardPresenter.swift",
+   "old": "if let d = drawer, edge == .bottom {",
+   "new": "if let d = drawer, edge == .bottom, false {",
+   "expect": "killed"
+  },
+  {
+   "name": "bottom-flush",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayCardPresenter.swift",
+   "old": "y: d.maxY + m, width: w, height: h))",
+   "new": "y: d.maxY, width: w, height: h))",
+   "expect": "killed"
+  },
+  {
+   "name": "edge-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayCardPresenter.swift",
+   "old": "let awayLeft = edge.map { $0 == .trailing } ?? (d.midX >= (window ?? screen).midX)",
+   "new": "let awayLeft = d.midX >= (window ?? screen).midX",
+   "expect": "killed"
+  },
+  {
+   "name": "edge-not-updated",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayCardPresenter.swift",
+   "old": "func updateNSView(_ v: NSView, context: Context) { (v as? Marker)?.edge = edge }",
+   "new": "func updateNSView(_ v: NSView, context: Context) {}",
+   "expect": "killed"
+  },
+  {
+   "name": "fold-top-half",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if topFolded { return w - narrow }",
+   "new": "if topFolded { return half }",
+   "expect": "killed"
+  },
+  {
+   "name": "fold-bottom-half",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return bottomFolded ? narrow : half",
+   "new": "return half",
+   "expect": "killed"
+  },
+  {
+   "name": "fold-narrow-uncapped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "narrow = min(half, foldedColumn)",
+   "new": "narrow = foldedColumn",
+   "expect": "killed"
+  },
+  {
+   "name": "reset-noop",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "    func reset() {\n        cancelled = false\n        if point != nil { point = nil }\n    }",
+   "new": "    func reset() {\n    }",
+   "expect": "killed"
+  },
+  {
+   "name": "reset-keeps-cancel",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "    func reset() {\n        cancelled = false\n",
+   "new": "    func reset() {\n",
+   "expect": "killed"
+  }
+ ]
+}

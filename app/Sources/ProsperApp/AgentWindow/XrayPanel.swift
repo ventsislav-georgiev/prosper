@@ -312,6 +312,13 @@ final class XrayDockDrag: ObservableObject {
         XrayDrawerMenuItem.run(.place(z), panels: panels)
     }
 
+    /// #2472 (QA q1340): the header left the tree mid-drag (the drawer closed, its target changed), so its DragGesture
+    /// never ends: the drag goes without placing anything, and an Esc'd one's flag with it (the next drag is honoured).
+    func reset() {
+        cancelled = false
+        if point != nil { point = nil }
+    }
+
     /// Esc while dragging: the drag is dropped (no placement at its end). False when no drag is on (the key goes on).
     @discardableResult func cancel() -> Bool {
         guard point != nil else { return false }
@@ -329,6 +336,7 @@ struct XrayDockDragGesture: ViewModifier {
             content.gesture(DragGesture(minimumDistance: sz(4), coordinateSpace: .global)
                 .onChanged { drag.changed($0.location) }
                 .onEnded { drag.ended($0.location) })
+                .onDisappear { drag.reset() }   // #2472: no onEnded comes for a header gone mid-drag
         } else { content }
     }
 }
@@ -4300,8 +4308,10 @@ struct XrayDrawer: View {
             GeometryReader { g in
                 let height = row ? XraySplit.height(split.fraction, in: g.size.height) : g.size.height
                 let w = sidebar || row ? g.size.width : XrayDrawerWidth.width(stored: width.points, offered: g.size.width)
-                // #2458: side by side, the bottom band's share of the width (a hidden band: the other takes it all)
-                let bottomWidth = !row ? w : bottom.hiddenBand == .bottom ? 0 : hideTop ? w : (w / 2).rounded()
+                // #2458: side by side, the bottom band's share of the width (a hidden band: the other takes it all).
+                // #2472: a folded band keeps a narrow column, the other takes the rest
+                let bottomWidth = !row ? w : Self.bottomColumn(w, hidden: bottom.hiddenBand, topFolded: bottom.topCollapsed,
+                                                                  bottomFolded: bottom.collapsed)
                 XrayPanelView(panel: p, folded: bottom.topCollapsed)   // #2332: folded, its strip alone
                     // #2457: hidden, kept mounted (its tab, scroll and filter survive) but not drawn, hit or read
                     .opacity(hideTop ? 0 : 1).allowsHitTesting(!hideTop).accessibilityHidden(hideTop).disabled(hideTop)
@@ -4320,7 +4330,8 @@ struct XrayDrawer: View {
                     .frame(width: w, height: height)
                     .modifier(AgentPaneProbe(kind: "xray"))   // tests only (nil probe: nothing)
                     .background(XrayInk.surface)   // #2041: on, lifted off the terminal; #2144: off, the island black, the hairline sets it apart
-                    .background(XrayDrawerFrame())   // #1760: a card goes beside the drawer, never over it
+                    // #1760: a card goes beside the drawer, never over it; #2472: on the side its edge leaves free
+                    .background(XrayDrawerFrame(edge: sidebar ? nil : edge))
                     // #2041: the outline on the terminal side, and a soft shadow cast onto the terminal (a gradient strip, no blur pass)
                     // #2458: the terminal side is the placement's edge's opposite (left: trailing; bottom: top)
                     .overlay(alignment: XrayDock.alignment(edge.opposite)) {
@@ -4341,6 +4352,18 @@ struct XrayDrawer: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: XrayDock.alignment(edge))
             }
         }
+    }
+
+    /// #2472: a folded band's column side by side (its strip, the tab names and the chevron, on one line).
+    static var foldedColumn: CGFloat { sz(160) }
+
+    /// #2458: the bottom band's width when the bands sit side by side in a drawer `w` wide: half; a hidden band gives the
+    /// other all of it. #2472: a folded band keeps foldedColumn (never over half) and the other takes the rest.
+    static func bottomColumn(_ w: CGFloat, hidden: XrayBand?, topFolded: Bool, bottomFolded: Bool) -> CGFloat {
+        let w = max(0, w), half = (w / 2).rounded(), narrow = min(half, foldedColumn)
+        if let hidden { return hidden == .bottom ? 0 : w }
+        if topFolded { return w - narrow }
+        return bottomFolded ? narrow : half
     }
 
     /// #2041: the soft shadow the drawer casts onto the terminal on its leading side.

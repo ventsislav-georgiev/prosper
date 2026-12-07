@@ -36,6 +36,9 @@ tag from the now-released section and put it on the new top draft.
   Left from the drawer header's menu. (#2458)
 - X-ray: drag the drawer by its header to dock it: drop zones light up at the right, bottom and left of the
   session area and at the bottom of the Full sidebar; drop on one to move the drawer there, or press Esc to cancel. (#2459)
+- X-ray: with the drawer docked at the bottom a card opens above it, and docked left it opens on the drawer's right;
+  side by side at the bottom, a folded band shrinks to a narrow column so the other gets the room; a header drag no
+  longer sticks when the drawer closes mid-drag. (#2472)
 - Sidebar: hovering a session row redraws only its highlight, not the whole row. (#2467)
 - Agent Sessions: a session's model and effort badges change as soon as /effort or /model is run in it, instead
   of keeping the old level until its next answer, also before its first answer and for a model id with a [1m]

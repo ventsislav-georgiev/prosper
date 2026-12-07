@@ -179,4 +179,42 @@ final class XrayDockDragTests: XCTestCase {
         d.ended(CGPoint(x: 700, y: 10))   // the middle: placed nowhere (no shared state touched)
         XCTAssertFalse(win.isVisible, "never shown")
     }
+
+    /// #2472 (QA q1340): the header left the tree mid-drag (no onEnded comes): reset() ends the drag without placing, the
+    /// zones go out, an Esc'd drag's flag goes too, and the next drag places normally. Mutant 2472-reset-noop fails here.
+    func testXrayDockDragResetEndsADragWhoseHeaderLeft() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore(); XrayDrawerMenuItem.runProbe = nil }
+        final class Ran { var verbs: [XrayDrawerMenuItem.Verb] = [] }
+        let ran = Ran()
+        XrayDrawerMenuItem.runProbe = { ran.verbs.append($0) }
+        XrayPanels.shared.placement = .right
+        let d = XrayDockDrag { true }
+        (d.site, d.sidebarFrame) = (site, sidebar)
+        d.changed(CGPoint(x: 700, y: 590))
+        XCTAssertEqual(d.hover, .bottom, "control: a drag is on")
+        d.reset()
+        XCTAssertTrue(d.point == nil, "the zones go out")
+        XCTAssertTrue(ran.verbs.isEmpty, "nothing placed")
+        d.changed(CGPoint(x: 700, y: 590))
+        XCTAssertTrue(d.cancel(), "Esc mid-drag")
+        d.reset()   // the header goes before the Esc'd drag's end
+        d.changed(CGPoint(x: 310, y: 300))   // the next drag is honoured
+        XCTAssertEqual(d.hover, .left, "the next drag shows its zones")
+        d.ended(CGPoint(x: 310, y: 300))
+        XCTAssertEqual(ran.verbs, [.place(.left)], "and places")
+        XCTAssertEqual(XrayPanels.shared.placement, .left)
+    }
+
+    /// #2472 (QA q1340): the window's drag reads its model weakly: after the model is gone (a hint pass or a gesture end
+    /// during the window's close) the sidebar rule reads false, never traps. The unowned mutant traps: DESCRIBED ONLY.
+    func testXrayDockDragOutlivesItsModel() {
+        var m: AgentWindowModel? = AgentWindowModel(lastLive: AgentLastLiveHome(), layouts: nil)
+        let drag = m?.xrayDrag
+        weak var gone = m
+        m = nil
+        guard gone == nil else { return XCTFail("control: the model is freed") }
+        XCTAssertFalse(drag?.sidebarFull() ?? true, "no model: no sidebar zone")
+        XCTAssertTrue(drag?.sidebar == nil)
+    }
 }

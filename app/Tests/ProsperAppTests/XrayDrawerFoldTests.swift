@@ -160,6 +160,26 @@ final class XrayDrawerFoldTests: XCTestCase {
         }
     }
 
+    /// #2472: docked at the bottom the bands sit side by side; a folded band keeps a narrow column (its strip on one line)
+    /// and the other takes the rest; half each unfolded; a hidden band gives all of it. Mutants 2472-fold-top-half and
+    /// 2472-fold-bottom-half (a folded band back to half) fail their line; 2472-fold-narrow-uncapped (no min with half)
+    /// fails "a narrow drawer".
+    func testASideBySideFoldedBandGivesItsWidthToTheOther() {
+        let w: CGFloat = 1000, narrow = XrayDrawer.foldedColumn
+        XCTAssertLessThan(narrow, w / 2, "control: the narrow column is under half")
+        func col(_ hidden: XrayBand?, top: Bool = false, bottom: Bool = false, _ width: CGFloat = w) -> CGFloat {
+            XrayDrawer.bottomColumn(width, hidden: hidden, topFolded: top, bottomFolded: bottom)
+        }
+        XCTAssertEqual(col(nil), 500, "unfolded: half each")
+        XCTAssertEqual(col(nil, top: true), w - narrow, "the top folded: the bottom takes all but its narrow column")
+        XCTAssertEqual(col(nil, bottom: true), narrow, "the bottom folded: its narrow column")
+        XCTAssertEqual(col(.top), w, "the top hidden: the bottom takes it all")
+        XCTAssertEqual(col(.bottom), 0, "the bottom hidden: none")
+        XCTAssertEqual(col(nil, bottom: true, 200), 100, "a narrow drawer: never over half")
+        XCTAssertEqual(col(nil, top: true, 200), 100, "a narrow drawer: the folded top keeps half at most")
+        XCTAssertEqual(col(nil, -5), 0, "no width: none")
+    }
+
     /// #2337 (QA v1113 INFO-2): find (Command-F, or "/" outside the fields) focuses the top's filter, which a folded top does
     /// not draw: it unfolds the top first (XrayPanelModel.filterFocused, through the model's seam). Red when the focus
     /// leaves the top folded.

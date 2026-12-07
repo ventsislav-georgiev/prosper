@@ -386,6 +386,7 @@ extension AgentWindowD1Tests {
     /// are in agentPaneAreaSpace, which moves with the site's offset, so the left placement is also read in the window:
     /// each probe's hidden anchor view (AgentProbeReport) sits at its content's frame in the host, and a click in the room
     /// lands in the drawer. Mutant 2458-left-offset (the site not offset by the leading room) fails "left, window: ...".
+    /// #2472 (QA q1338 n1): and right, the trailing room: a click in the drawer is in no pane.
     @MainActor
     func testXrayDockSplitLayoutLeftAndBottomPlacements() throws {
         let restore = XrayRemoteChipTests.dockSaved(), placed = XrayPlacementTests.saved()
@@ -447,6 +448,20 @@ extension AgentWindowD1Tests {
             m.xrayRoom = XrayRoom(edge: .bottom, length: h)
             XCTAssertEqual(with.height, without.height - h, accuracy: 0.5, "a click in the drawer is in no pane")
             XCTAssertEqual(with.width, without.width, accuracy: 0.5)
+            // #2472 (QA q1338 n1): docked right, the room is on the trailing edge: a click in the drawer is in no pane
+            XrayPanels.shared.placement = .right
+            XrayRemoteChipTests.layOut(host, until: { m.xrayRoom.edge == .trailing && abs((seen.drawer?.minX ?? 0) - trail()) < 1 })
+            XCTAssertEqual(m.xrayRoom, XrayRoom(edge: .trailing, length: room), "right: the model's room")
+            let rightWith = try XCTUnwrap(m.paneAreaFrame(in: size))
+            m.xrayRoom = XrayRoom()
+            let rightWithout = try XCTUnwrap(m.paneAreaFrame(in: size))
+            m.xrayRoom = XrayRoom(edge: .trailing, length: room)
+            XCTAssertEqual(rightWith.minX, rightWithout.minX, accuracy: 0.5, "right: the panes keep their leading edge")
+            XCTAssertEqual(rightWith.width, rightWithout.width - room, accuracy: 0.5, "right: less the drawer's width")
+            XCTAssertEqual(rightWith.height, rightWithout.height, accuracy: 0.5)
+            let inDrawer = CGPoint(x: rightWithout.maxX - room / 2, y: rightWithout.midY)
+            XCTAssertTrue(rightWithout.contains(inDrawer) && !rightWith.contains(inDrawer), "right: a click in the drawer is in no pane")
+            XCTAssertFalse(m.mouseDown(at: inDrawer, in: size), "right: the click rule leaves it to the drawer")
         } }
     }
 

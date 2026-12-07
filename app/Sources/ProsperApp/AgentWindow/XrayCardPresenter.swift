@@ -137,7 +137,7 @@ final class XrayCardPanelPresenter: XrayCardPresenter {
         let screen = (win?.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let at = win.map { $0.convertToScreen(anchor.convert(anchor.bounds, to: nil)) } ?? .zero
         let drawer = XrayDrawerFrame.frame(in: win, near: at)
-        let f = Self.frame(size: size, anchor: at, drawer: drawer, window: win?.frame, screen: screen)
+        let f = Self.frame(size: size, anchor: at, drawer: drawer?.frame, edge: drawer?.edge, window: win?.frame, screen: screen)
         let p = XrayCardPanel(contentRect: f, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         p.isReleasedWhenClosed = false
         p.isOpaque = false
@@ -198,8 +198,12 @@ final class XrayCardPanelPresenter: XrayCardPresenter {
     /// No drawer: centred below the anchor (the popover's place), beside it when below has no room, clamped to the
     /// screen. A drawer: beside the drawer on the side away from it in its window (the other side when the first has
     /// no room), top aligned to the anchor; neither side has room: the roomier side, clamped, which may overlap the
-    /// drawer's near edge, never more than the overflow.
-    static func frame(size: CGSize, anchor: CGRect, drawer: CGRect?, window: CGRect?, screen: CGRect) -> CGRect {
+    /// drawer's near edge, never more than the overflow. #2472: `edge`, the pane area's edge the drawer is docked on:
+    /// leading (left), the card goes to its trailing side first; trailing (right), its leading side first; bottom, above
+    /// it, centred on the anchor (no room above: clamped, over the drawer's top by the overflow only); nil (the sidebar's
+    /// dock, unknown): the side away from it in its window.
+    static func frame(size: CGSize, anchor: CGRect, drawer: CGRect?, edge: Edge? = nil, window: CGRect?,
+                      screen: CGRect) -> CGRect {
         let m = gap
         let w = min(size.width, max(1, screen.width - 2 * m)), h = min(size.height, max(1, screen.height - 2 * m))
         func clamp(_ r: CGRect) -> CGRect {
@@ -207,11 +211,14 @@ final class XrayCardPanelPresenter: XrayCardPresenter {
                    y: min(max(r.minY, screen.minY + m), screen.maxY - m - h), width: w, height: h)
         }
         let top = anchor.maxY
+        if let d = drawer, edge == .bottom {
+            return clamp(CGRect(x: anchor.midX - w / 2, y: d.maxY + m, width: w, height: h))
+        }
         if let d = drawer {
             let left = CGRect(x: d.minX - m - w, y: top - h, width: w, height: h)
             let right = CGRect(x: d.maxX + m, y: top - h, width: w, height: h)
             let leftRoom = left.minX >= screen.minX + m, rightRoom = right.maxX <= screen.maxX - m
-            let awayLeft = d.midX >= (window ?? screen).midX
+            let awayLeft = edge.map { $0 == .trailing } ?? (d.midX >= (window ?? screen).midX)
             let pick = awayLeft ? (leftRoom || !rightRoom ? left : right) : (rightRoom || !leftRoom ? right : left)
             if leftRoom || rightRoom { return clamp(pick) }
             return clamp(d.minX - screen.minX >= screen.maxX - d.maxX ? left : right)
@@ -226,22 +233,30 @@ final class XrayCardPanelPresenter: XrayCardPresenter {
 /// #1760: the X-ray drawer's view, registered so a card opened while the drawer is open goes beside it, never over it.
 struct XrayDrawerFrame: NSViewRepresentable {
     @MainActor static var views: [XrayCardAnchor.WeakAnchor] = []
+    /// #2472: the pane area's edge the drawer is docked on (nil: the sidebar's dock), for the card's side.
+    var edge: Edge? = nil
+
+    /// #2472: the drawer's view, holding its edge as last updated.
+    final class Marker: NSView { var edge: Edge? }
 
     func makeNSView(context: Context) -> NSView {
-        let v = NSView()
+        let v = Marker()
+        v.edge = edge
         Self.views = Self.views.filter { $0.view != nil } + [XrayCardAnchor.WeakAnchor(v)]
         return v
     }
 
-    func updateNSView(_ v: NSView, context: Context) {}
+    func updateNSView(_ v: NSView, context: Context) { (v as? Marker)?.edge = edge }
 
-    /// The screen frame of the shown drawer in `window` nearest `anchor` (the one holding its midX first); nil: none.
-    @MainActor static func frame(in window: NSWindow?, near anchor: CGRect) -> CGRect? {
+    /// The screen frame of the shown drawer in `window` nearest `anchor` (the one holding its midX first), and its edge;
+    /// nil: none.
+    @MainActor static func frame(in window: NSWindow?, near anchor: CGRect) -> (frame: CGRect, edge: Edge?)? {
         guard let window else { return nil }
         let frames = views.compactMap(\.view).filter { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
-            .map { window.convertToScreen($0.convert($0.bounds, to: nil)) }.filter { $0.width > 0 }
-        return frames.first { $0.minX <= anchor.midX && anchor.midX <= $0.maxX }
-            ?? frames.min { abs($0.midX - anchor.midX) < abs($1.midX - anchor.midX) }
+            .map { (frame: window.convertToScreen($0.convert($0.bounds, to: nil)), edge: ($0 as? Marker)?.edge) }
+            .filter { $0.frame.width > 0 }
+        return frames.first { $0.frame.minX <= anchor.midX && anchor.midX <= $0.frame.maxX }
+            ?? frames.min { abs($0.frame.midX - anchor.midX) < abs($1.frame.midX - anchor.midX) }
     }
 }
 

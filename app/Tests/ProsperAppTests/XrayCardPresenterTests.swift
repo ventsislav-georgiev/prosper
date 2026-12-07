@@ -376,4 +376,67 @@ final class XrayCardPresenterTests: XCTestCase {
         XCTAssertEqual(XrayCardPanelPresenter.frame(size: size, anchor: anchor, drawer: nil, window: nil, screen: screen),
                        CGRect(x: 510 - 230, y: 600 - 6 - 520, width: 460, height: 520))
     }
+
+    /// #2472: a drawer docked at the bottom (the pane area's full width): the card goes above it, centred on the anchor,
+    /// never beside it (off the window) or over it. Red at base: the card went to a side, clamped over the drawer.
+    /// Mutant 2472-bottom-side (the bottom branch gone) fails "above"; 2472-bottom-flush (no gap) fails the gap line.
+    func testABottomDrawerPutsTheCardAboveIt() {
+        let window = CGRect(x: 100, y: 0, width: 1200, height: 900)
+        let bottom = CGRect(x: 100, y: 0, width: 1200, height: 300)
+        let anchor = CGRect(x: 600, y: 260, width: 20, height: 20)
+        let r = XrayCardPanelPresenter.frame(size: size, anchor: anchor, drawer: bottom, edge: .bottom, window: window, screen: screen)
+        XCTAssertFalse(r.intersects(bottom), "above the drawer, never over it: \(r)")
+        XCTAssertEqual(r.minY, bottom.maxY + XrayCardPanelPresenter.gap, accuracy: 0.5, "above, by the gap")
+        XCTAssertEqual(r.midX, anchor.midX, accuracy: 0.5, "centred on the anchor")
+        XCTAssertEqual(r.size, size)
+        // no room above (a tall drawer): clamped to the screen, over the drawer by the overflow only
+        let tall = CGRect(x: 100, y: 0, width: 1200, height: 600)
+        let t = XrayCardPanelPresenter.frame(size: size, anchor: anchor, drawer: tall, edge: .bottom, window: window, screen: screen)
+        XCTAssertTrue(screen.contains(t), "on the screen")
+        XCTAssertEqual(t.maxY, screen.maxY - XrayCardPanelPresenter.gap, accuracy: 0.5, "pushed down from the top only")
+    }
+
+    /// #2472: the docked edge picks the side: a left drawer's card to its trailing side, a right drawer's to its leading
+    /// side, even where the drawer's middle is on the other half of its window (a split pane's drawer); no edge (the
+    /// sidebar's dock): the side away from it, as before. Mutant 2472-edge-ignored (the midX rule alone) fails both.
+    func testTheDockedEdgePicksTheCardsSide() {
+        let window = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let leftInRightPane = CGRect(x: 730, y: 0, width: 200, height: 900)   // its middle right of the window's
+        let l = XrayCardPanelPresenter.frame(size: size, anchor: CGRect(x: 800, y: 860, width: 20, height: 20),
+                                             drawer: leftInRightPane, edge: .leading, window: window, screen: screen)
+        XCTAssertGreaterThanOrEqual(l.minX, leftInRightPane.maxX, "left: its trailing side")
+        XCTAssertFalse(l.intersects(leftInRightPane))
+        let rightInLeftPane = CGRect(x: 500, y: 0, width: 200, height: 900)   // its middle left of the window's
+        let r = XrayCardPanelPresenter.frame(size: size, anchor: CGRect(x: 600, y: 860, width: 20, height: 20),
+                                             drawer: rightInLeftPane, edge: .trailing, window: window, screen: screen)
+        XCTAssertLessThanOrEqual(r.maxX, rightInLeftPane.minX, "right: its leading side")
+        let n = XrayCardPanelPresenter.frame(size: size, anchor: CGRect(x: 600, y: 860, width: 20, height: 20),
+                                             drawer: rightInLeftPane, window: window, screen: screen)
+        XCTAssertGreaterThanOrEqual(n.minX, rightInLeftPane.maxX, "no edge: away from it in its window")
+    }
+
+    /// #2472: the drawer's registered view carries its edge, kept current on an update (a placement change keeps the
+    /// view). Hosted in a window never shown. Mutant 2472-edge-not-updated (updateNSView empty) fails "after the move".
+    func testTheDrawerFrameReportsItsEdge() throws {
+        let win = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless],
+                           backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false
+        defer { win.contentView = nil }
+        func root(_ e: Edge?) -> AnyView { AnyView(Color.clear.frame(width: 400, height: 300).background(XrayDrawerFrame(edge: e))) }
+        let host = NSHostingView(rootView: root(.bottom))
+        host.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        win.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let near = win.convertToScreen(CGRect(x: 200, y: 150, width: 1, height: 1))
+        let first = try XCTUnwrap(XrayDrawerFrame.frame(in: win, near: near), "the drawer's view is found")
+        XCTAssertEqual(first.edge, .bottom)
+        XCTAssertEqual(first.frame.width, 400, accuracy: 0.5)
+        host.rootView = root(.leading)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(XrayDrawerFrame.frame(in: win, near: near)?.edge, .leading, "after the move")
+        host.rootView = root(nil)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertTrue(XrayDrawerFrame.frame(in: win, near: near).map { $0.edge == nil } == true, "the sidebar's: none")
+        XCTAssertFalse(win.isVisible, "never shown")
+    }
 }
