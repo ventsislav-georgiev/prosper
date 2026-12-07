@@ -1,6 +1,6 @@
 {
  "entry": "2061",
- "filter": "SessionGroupColorTests|AgentWindowSidebarMenuTests|DchConfigWriterTests/testTheControllerWritesGroupsOnlyForADchThatReadsThem",
+ "filter": "SessionGroupColorTests|AgentWindowSidebarMenuTests|DchConfigWriterTests/testTheControllerWritesGroupsOnlyForADchThatReadsThem|DchConfigWriterTests/testTheAdoptKeepsTheFilesGroupColours|ControlSessionGroupsTests|GroupsSyncTests",
  "mutants": [
   {
    "name": "auto-reuses-taken",
@@ -89,8 +89,8 @@
   {
    "name": "colours-without-owned-groups",
    "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
-   "old": "+ (groups == nil ? [] : colors).map",
-   "new": "+ colors.map",
+   "old": "if groups != nil, setsKey(line, \"group_color\") { continue }",
+   "new": "if setsKey(line, \"group_color\") { continue }",
    "expect": "killed"
   },
   {
