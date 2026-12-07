@@ -1,0 +1,13 @@
+{
+ "entry": "2461",
+ "filter": "XrayDrawerFixedLayoutTests",
+ "mutants": [
+  {
+   "name": "no-extra",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".padding(.vertical, extra / 2)\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}

@@ -4809,8 +4809,12 @@ struct XrayFooterLine<Action: View>: View {
             Color.clear.frame(width: spinnerSide, height: spinnerSide)
             Text(verbatim: XrayPanelModel.updatingText).font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1)
         }
+        // #2461 (operator: "needs just one more pt in height"): the line is one scaled point taller than its text, the
+        // items centred in it (half above, half below), the same in every state
+        .padding(.vertical, extra / 2)
         .hidden().accessibilityHidden(true)
     }
+    static var extra: CGFloat { sz(1) }
 
     var body: some View {
         let items = Array(items.enumerated())

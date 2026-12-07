@@ -30,6 +30,8 @@ tag from the now-released section and put it on the new top draft.
   character per line. (#2456)
 - X-ray: in a narrow drawer the bottom tabs (PRs, Questions, Schedules, Agents, Shells) drop their counts
   instead of being cut off; each count stays in its tab's tooltip and VoiceOver label. (#2460)
+- X-ray: the status line at the foot of both drawers ("1 merged pull request" and Refresh, for example) is one
+  point taller, so its text no longer touches the bottom edge. (#2461)
 
 ## v2.188.0
 - X-ray: the empty band under the drawer's tabs and the status row above the pull request list are gone. Both

@@ -250,7 +250,7 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
             let heights = states.map { fitting(XrayFooterLine(updating: $0.0, lines: $0.1).frame(width: 300)).height }
             XCTAssertGreaterThan(heights.first ?? 0, 0, "measured at \(scale)")
             XCTAssertEqual(Set(heights.map { ($0 * 2).rounded() }).count, 1, "one height at \(scale): \(heights)")
-            let line = fitting(XrayLoadingLine(text: XrayPanelModel.updatingText)).height
+            let line = fitting(XrayLoadingLine(text: XrayPanelModel.updatingText)).height + sz(1)  // #2461: one point taller
             XCTAssertEqual(heights.first ?? 0, line, accuracy: 0.5, "the footer is as high as the Updating… line itself at \(scale)")
         }
         // #2403: one item per note, in order, on the left
@@ -476,7 +476,10 @@ final class XrayDrawerFixedLayoutTests: XCTestCase {
         let label = XrayFooterItem.resting("Codex \u{00B7} mentions only", XrayFooterItem.corpus)
         for scale: CGFloat in [0.7, 1.0] {
             ThemeRuntime.scale = scale
-            let want = fitting(XrayFooterLine<EmptyView>.placeholder).height
+            // #2461: the old height (the text's or the spinner box's) plus one scaled point
+            let text = fitting(Text(verbatim: XrayPanelModel.updatingText).font(Neon.font(XrayText.small, weight: .medium)).lineLimit(1)).height
+            let want = max(XrayFooterLine<EmptyView>.spinnerSide, text) + sz(1)
+            XCTAssertEqual(fitting(XrayFooterLine<EmptyView>.placeholder).height, want, accuracy: 0.5, "the placeholder is the old height + 1 pt at \(scale)")
             let states: [(Bool, [String], [XrayFooterItem])] = [(false, [], []), (true, [], []), (false, [], label),
                                                                 (false, ["host unreachable"], []), (true, ["partial", "3 not shown"], label)]
             var h: [CGFloat] = states.map { fitting(XrayFooterLine(updating: $0.0, lines: $0.1, resting: $0.2).frame(width: 300)).height }
