@@ -301,8 +301,8 @@ extension AgentWindowD1Tests {
     /// api and web (A | B) is hosted tall enough to build every row, then in one more body pass (a publish that changes
     /// nothing). No menu is opened: SwiftUI builds what it builds and the counter says how many ran.
     @MainActor
-    func paneCostDryRuns(extra: Int, gate on: Bool) -> (rows: Int, hosting: Int, pass: Int) {
-        var out = (rows: 0, hosting: -1, pass: -1)
+    func paneCostDryRuns(extra: Int, gate on: Bool) -> (rows: Int, hosting: Int, pass: Int, snapshots: Int) {
+        var out = (rows: 0, hosting: -1, pass: -1, snapshots: -1)
         let names = ["api", "web"] + (0..<max(0, extra)).map { "s\($0)" }
         let restoreModes = transcriptMode(["api", "web"])
         defer { restoreModes() }
@@ -314,7 +314,7 @@ extension AgentWindowD1Tests {
             m.paneArea = zoomViewArea(size)
             m.setVisible(true)
             out.rows = m.sections.flatMap(\.rows).count
-            let start = m.dryRuns
+            let start = m.dryRuns, snaps = AgentRowMenu.snapshotCalls
             paneCostHosted(m, size) { host in
                 settle(host)
                 out.hosting = m.dryRuns - start
@@ -322,6 +322,7 @@ extension AgentWindowD1Tests {
                 m.objectWillChange.send()   // one more body pass of the sidebar and the headers; nothing changed
                 settle(host)
                 out.pass = m.dryRuns - mid
+                out.snapshots = AgentRowMenu.snapshotCalls - snaps   // hosting and the extra pass: no row builds its menu
             }
         }
         return out
@@ -344,6 +345,8 @@ extension AgentWindowD1Tests {
         XCTAssertEqual(off.hosting, 0, "gate off: no dry run while the window is built")
         XCTAssertEqual(off.pass, 0, "gate off: no dry run per body pass")
         XCTAssertGreaterThanOrEqual(on50.pass, 0)
+        XCTAssertEqual(on50.snapshots, 0, "a body pass of the sidebar builds no row menu snapshot (#2473)")
+        XCTAssertEqual(on10.snapshots, 0)
         XCTAssertEqual(on50.pass, on10.pass, "gate on: a body pass costs the same with 50 rows as with 10")
     }
 

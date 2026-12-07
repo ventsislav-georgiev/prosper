@@ -879,8 +879,16 @@ struct AgentRowMenu: View {
         var move: [AgentSidebarMenuEntry] = []
     }
 
+    #if DEBUG
+    /// Tests (#2473): calls of `snapshot`, read around a hosted body pass: a pass of the sidebar must make none.
+    @MainActor static var snapshotCalls = 0
+    #endif
+
     @MainActor
     static func snapshot(_ row: AgentSidebar.Row, store: AgentIslandStore, model: AgentWindowModel) -> Snapshot {
+        #if DEBUG
+        snapshotCalls += 1
+        #endif
         if let s = row.session {
             return Snapshot(entries: AgentWindowControls.withCopyCwd(AgentWindowControls.rowMenu(s, store: store, in: model), cwd: s.cwd),
                             switches: AgentIsland.passable(s.name)

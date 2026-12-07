@@ -1,6 +1,6 @@
 {
  "entry": "2104",
- "filter": "AgentWindowSidebarMenuTests|AgentWindowD1Tests/testPaneCostMenuDryRunsDoNotGrowWithTheRowsAndAreNoneWithTheGateOff|StableMenuGuardTests|IslandHistoryRowTests",
+ "filter": "AgentWindowSidebarMenuTests|AgentWindowD1Tests/testPaneCostMenuDryRunsDoNotGrowWithTheRowsAndAreNoneWithTheGateOff|AgentSessionGroupMoveTests/testMoveToGroupMenuItemsAndChecksForAManualAndAnAutomaticSession|StableMenuGuardTests|IslandHistoryRowTests",
  "mutants": [
   {
    "name": "row-items-observe-store",
