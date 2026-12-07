@@ -55,7 +55,7 @@
   {
    "name": "2396b-bottom-no-slot",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "count: XrayPillText.count(title, name: t.rawValue), slot: true)",
+   "old": "count: XrayPillText.count(title, name: t.rawValue), slot: counts)",
    "new": "count: XrayPillText.count(title, name: t.rawValue), slot: false)",
    "expect": "killed"
   },

@@ -12,7 +12,7 @@
   {
    "name": "2399-capsule-pushes-chevron",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "                ViewThatFits(in: .horizontal) {\n                    tabs\n                    ScrollView(.horizontal, showsIndicators: false) { tabs }\n                }\n",
+   "old": "                ViewThatFits(in: .horizontal) {\n                    tabs\n                    tabStrip(counts: false)\n                    ScrollView(.horizontal, showsIndicators: false) { tabStrip(counts: false) }\n                }\n",
    "new": "                tabs\n",
    "expect": "killed"
   }
