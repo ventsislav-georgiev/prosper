@@ -60,13 +60,26 @@ struct AgentModelEffort: Equatable, Sendable {
 
     /// The newest main-thread assistant line with a string model in the last `budget` bytes of a
     /// file of `size` bytes; `read(offset, length)` returns those bytes. Held at once: one step plus at most
-    /// `maxLine` bytes of a line not yet whole.
+    /// `maxLine` bytes of a line not yet whole. #2464: a `/model` or `/effort` answer newer than that line
+    /// (`switched`) wins over its model or effort; the newest such answer wins over an older one.
     static func read(size: UInt64, read: (_ offset: UInt64, _ length: Int) -> Data?) -> AgentModelEffort? {
         guard size > 0 else { return nil }
         let floor = size > budget ? size - budget : 0
         var end = size
         var carry = Data()   // the bytes after the first newline of what is read so far, at most maxLine
         var skipping = false   // #1372: inside a line longer than maxLine, whose bytes are dropped up to its newline
+        var newerModel: String?, newerEffort: String?   // #2464: from switch answers seen before (newer than) any answer
+        func take(_ line: Data) -> AgentModelEffort? {
+            guard let o = object(line) else { return nil }
+            if let found = answer(o) {
+                return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort)
+            }
+            if let set = switched(o) {
+                if newerModel == nil { newerModel = set.model }
+                if newerEffort == nil { newerEffort = set.effort }
+            }
+            return nil
+        }
         while end > floor {
             // end > floor here, so the difference is positive and at most `budget`.
             let start = end - floor > step ? end - step : floor
@@ -85,11 +98,11 @@ struct AgentModelEffort: Equatable, Sendable {
             guard let first = lines.first else { return nil }
             lines.removeFirst()
             for line in lines.reversed() {
-                if let found = parse(Data(line)) { return found }
+                if let found = take(Data(line)) { return found }
             }
             // The first piece is a whole line only when the read reached the file start; at the
             // bound it was cut (a line longer than the budget reads as nothing).
-            if start == 0 { return parse(Data(first)) }
+            if start == 0 { return take(Data(first)) }
             carry = Data(first)
             if carry.count > maxLine { carry = Data(); skipping = true }
             end = start
@@ -97,13 +110,23 @@ struct AgentModelEffort: Equatable, Sendable {
         return nil
     }
 
-    static func parse(_ line: Data) -> AgentModelEffort? {
-        guard !line.isEmpty, !line.contains(0), String(data: line, encoding: .utf8) != nil,
-              let o = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-              TranscriptKeys.str(o, "type") == "assistant" else { return nil }
-        if let side = TranscriptKeys.get(o, "isSidechain") {
-            guard let n = side as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID(), !n.boolValue else { return nil }
-        }
+    static func parse(_ line: Data) -> AgentModelEffort? { object(line).flatMap(answer) }
+
+    /// One transcript line as a JSON object; empty, NUL-holding, non-UTF-8 or non-object lines are nil.
+    static func object(_ line: Data) -> [String: Any]? {
+        guard !line.isEmpty, !line.contains(0), String(data: line, encoding: .utf8) != nil else { return nil }
+        return (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+    }
+
+    /// A line is main-thread when `isSidechain` is absent or a Bool false.
+    static func mainThread(_ o: [String: Any]) -> Bool {
+        guard let side = TranscriptKeys.get(o, "isSidechain") else { return true }
+        guard let n = side as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
+        return !n.boolValue
+    }
+
+    static func answer(_ o: [String: Any]) -> AgentModelEffort? {
+        guard TranscriptKeys.str(o, "type") == "assistant", mainThread(o) else { return nil }
         // The id reaches row text, so only ASCII letters, digits and . _ : @ / - are kept (checked per
         // scalar); any other id reads as no model, never as a cleaned or cut one (#1216).
         guard let model = TranscriptKeys.str(TranscriptKeys.obj(o, "message"), "model"),
@@ -111,6 +134,35 @@ struct AgentModelEffort: Equatable, Sendable {
               model.unicodeScalars.allSatisfy({ allowedModelScalars.contains($0.value) }) else { return nil }
         let effort = TranscriptKeys.str(o, "effort").flatMap { levels.contains($0) ? $0 : nil }
         return AgentModelEffort(model: model, effort: effort)
+    }
+
+    // MARK: - Switch answers in the tail (#2464)
+
+    static let effortSaid = "Set effort level to ", modelSaid = "Set model to "
+
+    /// #2464: Claude Code's answer to a `/effort` or `/model` typed in the session (by the person or by Prosper's menu):
+    /// a main-thread `system` / `local_command` line whose content starts with `<local-command-stdout>`, cleaned, then
+    /// "Set effort level to <level>..." (a known level) or "Set model to ... (claude-<id>)" (the first such group, passing
+    /// the id allowlist). An answer with a refusal word, an unknown level, no id or any other wording is nil.
+    /// shortcut: the wording is Claude Code's undocumented stdout (operator screenshot: "Set effort level to high (saved as
+    /// your default)"; "Set model to" from #1469's rows); re-check on a live capture at a ClaudeCodeCompat bump.
+    static func switched(_ o: [String: Any]) -> (model: String?, effort: String?)? {
+        guard TranscriptKeys.str(o, "type") == "system", TranscriptKeys.str(o, "subtype") == "local_command", mainThread(o),
+              let content = TranscriptKeys.str(o, "content"), content.hasPrefix("<local-command-stdout>"),
+              let text = clean(content) else { return nil }
+        let flat = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").filter { !$0.isWhitespace }
+        guard !AgentModelSwitch.refusalMarkers.contains(where: { flat.contains($0) }) else { return nil }
+        if text.hasPrefix(effortSaid) {
+            let level = String(text.dropFirst(effortSaid.count).prefix { $0.isLetter })
+            return levels.contains(level) ? (nil, level) : nil
+        }
+        // The first "(claude-...)" group: a later "(saved as your default)" is not the id.
+        guard text.hasPrefix(modelSaid), let open = text.range(of: "(claude-"),
+              let close = text[open.upperBound...].firstIndex(of: ")") else { return nil }
+        let id = String(text[text.index(after: open.lowerBound)..<close])
+        guard id.utf8.count <= maxModelLength,
+              id.unicodeScalars.allSatisfy({ allowedModelScalars.contains($0.value) }) else { return nil }
+        return (id, nil)
     }
 
     // MARK: - Local command answers (#1469)

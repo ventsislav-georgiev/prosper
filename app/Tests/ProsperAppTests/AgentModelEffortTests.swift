@@ -416,6 +416,84 @@ final class AgentModelEffortTests: XCTestCase {
         XCTAssertEqual(c.reads, 0)
     }
 
+    // MARK: - #2464: a /effort or /model typed after the last answer
+
+    /// Claude Code's local-command answer line (shape: Tests/Fixtures/claude-code/2.1.326/a-tools-and-noise.jsonl:48).
+    private func said(_ text: String, side: Any? = nil, tag: String = "local-command-stdout") -> Data {
+        var o: [String: Any] = ["type": "system", "subtype": "local_command", "level": "info", "isMeta": false,
+                                "content": "<\(tag)>\(text)</\(tag)>"]
+        if let side { o["isSidechain"] = side }
+        return line(o)
+    }
+
+    private func command(_ name: String, _ args: String) -> Data {
+        line(["type": "system", "subtype": "local_command",
+              "content": "<command-name>/\(name)</command-name>\n<command-message>\(name)</command-message>\n<command-args>\(args)</command-args>"])
+    }
+
+    func testEffortSetAfterTheLastAnswerWins() {
+        let data = assistant("claude-a-5-5", effort: "xhigh") + command("effort", "high")
+            + said("Set effort level to high (saved as your default)")
+        let got = readPath(write(data))
+        XCTAssertTrue(got?.model == "claude-a-5-5" && got?.effort == "high")
+        // The newest of two switches wins.
+        let twice = data + command("effort", "low") + said("Set effort level to low (saved as your default)")
+        XCTAssertTrue(readPath(write(twice))?.effort == "low")
+        // An answer after the switch wins over it (Claude Code kept another level).
+        let after = data + assistant("claude-a-5-5", effort: "xhigh")
+        XCTAssertTrue(readPath(write(after))?.effort == "xhigh")
+        // No answer in the tail at all: nothing, as before.
+        XCTAssertTrue(readPath(write(command("effort", "high") + said("Set effort level to high"))) == nil)
+    }
+
+    func testUnknownOrRefusedOrSideEffortSwitchIsIgnored() {
+        let base = assistant("claude-a-5-5", effort: "xhigh")
+        let ignored: [Data] = [
+            said("Set effort level to turbo"), said("Set effort level to x-high"), said("Set effort level to HIGH"),
+            said("Set effort level to high", side: true), said("Set effort level to high", side: "false"),
+            said("Set effort level to high", tag: "local-command-stderr"),
+            said("Set effort level to high failed: not supported by this model"),
+            said("Effort level is high"), command("effort", "high"),
+            line(["type": "user", "content": "<local-command-stdout>Set effort level to high</local-command-stdout>"]),
+            Data("{\"type\":\"system\",\"subtype\":\"local_command\",\"content\":\"<local-command-stdout>Set effort level to high".utf8)
+                + Data("\n".utf8),
+        ]
+        for extra in ignored {
+            let got = readPath(write(base + extra))
+            XCTAssertTrue(got?.model == "claude-a-5-5" && got?.effort == "xhigh", String(decoding: extra, as: UTF8.self))
+        }
+    }
+
+    func testModelSetAfterTheLastAnswerWins() {
+        let base = assistant("claude-a-5-5", effort: "high")
+        let data = base + command("model", "sonnet")
+            + said("Set model to \u{1B}[1msonnet (claude-b-4-5)\u{1B}[22m (saved as your default)")
+        let got = readPath(write(data))
+        XCTAssertTrue(got?.model == "claude-b-4-5" && got?.effort == "high")
+        // Both switches after the answer: each sets its own field.
+        let both = data + said("Set effort level to low")
+        let b = readPath(write(both))
+        XCTAssertTrue(b?.model == "claude-b-4-5" && b?.effort == "low")
+        // An answer after the switch wins.
+        XCTAssertTrue(readPath(write(data + assistant("claude-c-1-0")))?.model == "claude-c-1-0")
+        // No id, a bad id or a refusal: the answer's model stands.
+        for text in ["Set model to sonnet", "Set model to Sonnet (recommended)", "Set model to x (claude-b\u{202E}-1)",
+                     "Set model to x (claude-" + String(repeating: "m", count: 130) + ")", "Set model to x (claude-b-4-5",
+                     "Model not available: (claude-b-4-5)", "Set model to x (claude-b-4-5): invalid"] {
+            XCTAssertTrue(readPath(write(base + said(text)))?.model == "claude-a-5-5", text)
+        }
+    }
+
+    func testIdleRowShowsTheSwitchOnTheNextList() {
+        let before = assistant("claude-a-5-5", effort: "xhigh")
+        let c = Counting(files: [path: before])
+        let s = AgentModelEffort.resolve(session(.idle, path: path), previous: nil, io: c.io)
+        XCTAssertTrue(s.effort == "xhigh")
+        c.set(path, before + command("effort", "high") + said("Set effort level to high (saved as your default)"))
+        let next = AgentModelEffort.resolve(session(.idle, path: path), previous: s, io: c.io)
+        XCTAssertTrue(next.model == "claude-a-5-5" && next.effort == "high")
+    }
+
     func testListFillsFieldsAndKeepsThemThroughTheNextList() {
         let sid = "0b7c2f3e-aaaa-bbbb-cccc-0123456789ab"
         let json = Data((#"[{"name":"api","alias":"","activity_epoch":1,"state":"working","version":"1.60.0","agents":0,"#

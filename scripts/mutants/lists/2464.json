@@ -1,0 +1,62 @@
+{
+ "entry": "2464",
+ "filter": "AgentModelEffortTests",
+ "mutants": [
+  {
+   "name": "M1-answer-ignores-newer",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "return AgentModelEffort(model: newerModel ?? found.model, effort: newerEffort ?? found.effort)",
+   "new": "return found",
+   "expect": "killed"
+  },
+  {
+   "name": "M2-oldest-switch-wins",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "if newerEffort == nil { newerEffort = set.effort }",
+   "new": "if set.effort != nil { newerEffort = set.effort }",
+   "expect": "killed"
+  },
+  {
+   "name": "M3-no-level-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "return levels.contains(level) ? (nil, level) : nil",
+   "new": "return (nil, level)",
+   "expect": "killed"
+  },
+  {
+   "name": "M4-no-sidechain-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "TranscriptKeys.str(o, \"subtype\") == \"local_command\", mainThread(o),",
+   "new": "TranscriptKeys.str(o, \"subtype\") == \"local_command\",",
+   "expect": "killed"
+  },
+  {
+   "name": "M5-no-refusal-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "guard !AgentModelSwitch.refusalMarkers.contains(where: { flat.contains($0) }) else { return nil }",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "M6-no-model-allowlist",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "id.unicodeScalars.allSatisfy({ allowedModelScalars.contains($0.value) }) else { return nil }\n        return (id, nil)",
+   "new": "true else { return nil }\n        return (id, nil)",
+   "expect": "killed"
+  },
+  {
+   "name": "M7-stderr-counts",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "content.hasPrefix(\"<local-command-stdout>\"),",
+   "new": "content.contains(\"<local-command-\"),",
+   "expect": "killed"
+  },
+  {
+   "name": "M8-model-switch-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "if newerModel == nil { newerModel = set.model }",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}

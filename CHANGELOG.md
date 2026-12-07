@@ -36,6 +36,8 @@ tag from the now-released section and put it on the new top draft.
   bottom of the sidebar under the session list (a third of its height by default; drag the divider to resize), and to
   hide either set of tabs (Tasks, Memory, Prompts, Search, Refs, or PRs, Questions, Schedules, Agents, Shells) so the
   other takes the whole drawer. (#2457)
+- Agent Sessions: a session's model and effort badges change as soon as /effort or /model is run in it, instead
+  of keeping the old level until its next answer. (#2464)
 
 ## v2.188.0
 - X-ray: the empty band under the drawer's tabs and the status row above the pull request list are gone. Both
