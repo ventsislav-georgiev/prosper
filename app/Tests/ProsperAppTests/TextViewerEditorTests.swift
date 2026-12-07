@@ -333,6 +333,55 @@ final class TextViewerEditorTests: XCTestCase {
         XCTAssertFalse(TextViewerHeader.showsScreenshot(.terminal))
     }
 
+    /// #2453: a file over 16 MiB is shown as its head, read-only. Opened so: Edit stays off with its reason, and the note names
+    /// the part shown and the real size. A clean editor whose file grows past the limit never takes the head as its buffer;
+    /// a save then is refused before the writer, and the file keeps every byte (writing the buffer would cut it).
+    func testAHeadIsNeverEditedOrSaved() async throws {
+        let rig = TextViewerEditorRig()
+        defer { rig.closeAll() }
+        let max = Int64(TextViewerDocument.maxBytes)
+        func grow(_ url: URL, _ text: String) {   // sparse: ftruncate, no real bytes past the text
+            let bytes = Array(text.utf8)
+            let fd = open(url.path, O_WRONLY)
+            XCTAssertGreaterThanOrEqual(fd, 0)
+            XCTAssertEqual(pwrite(fd, bytes, bytes.count, 0), bytes.count)
+            XCTAssertEqual(ftruncate(fd, off_t(max) + 1), 0)
+            _ = close(fd)
+        }
+        let big = try viewerFile("tve-head", "", name: "report.md")
+        grow(big, "# big\n")
+        rig.windows.open(big)
+        let shown = try XCTUnwrap(rig.windows.entries.last?.model)
+        await TextViewerEditorRig.waitUntilAsync("loaded", { shown.output != nil })
+        XCTAssertTrue(shown.document?.truncatedFrom == max + 1)
+        XCTAssertEqual(shown.editOff, TextViewerDocument.headReadOnly)
+        func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+        XCTAssertEqual(shown.output?.note, "Over 16 MiB: the first \(size(6)) of \(size(max + 1)) is shown, read-only")
+        shown.edit()
+        XCTAssertEqual(shown.mode, .read)
+        XCTAssertTrue(shown.editorView == nil)
+
+        let url = try viewerFile("tve-head-grow", "mine\n")
+        let model = try await rig.editAsync(url)
+        grow(url, "theirs\n")
+        XCTAssertTrue(rig.windows.changed(model))
+        await TextViewerEditorRig.waitUntilAsync("the head landed", { model.document?.truncatedFrom != nil })
+        XCTAssertEqual(model.buffer, "mine\n", "never the head")
+        XCTAssertEqual(model.editorView?.string, "mine\n")
+        try rig.type(model, "x")
+        XCTAssertTrue(model.isDirty)
+        var saved: [Bool] = []
+        model.save { saved.append($0) }
+        await model.saving?.value
+        XCTAssertEqual(saved, [false])
+        XCTAssertEqual(model.saveError, TextViewerDocument.headReadOnly)
+        XCTAssertEqual((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value, max + 1,
+                       "not cut")
+        let fh = try FileHandle(forReadingFrom: url)
+        defer { try? fh.close() }
+        XCTAssertEqual(try fh.read(upToCount: 7), Data("theirs\n".utf8))
+    }
+
     /// A lossy file never enters Edit (D1).
     func testLossyFileNeverEntersEdit() throws {
         let rig = TextViewerEditorRig()

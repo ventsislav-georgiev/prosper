@@ -22,6 +22,8 @@ tag from the now-released section and put it on the new top draft.
 
 - Agent Sessions: a running session's menu has Pin in History (Unpin from History once pinned), so the session
   lands pinned in History when you stop it and is never pruned. (#2452)
+- Text viewer: a Markdown file over 1 MiB renders its first part instead of only its source, and a file over
+  16 MiB opens with its first 16 MiB shown, read-only, instead of being refused. (#2453)
 - Performance diagnostics: each step of an Agent Island update is timed on its own, so a slow update names the
   step that took the time in the performance report. (#2451)
 

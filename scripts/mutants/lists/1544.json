@@ -83,8 +83,8 @@
   {
    "name": "lossy-editable",
    "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
-   "old": "doc.readOnly ? \"Not UTF-8: shown read-only\" : nil",
-   "new": "nil",
+   "old": "return doc.readOnlyReason",
+   "new": "return nil",
    "expect": "killed"
   },
   {

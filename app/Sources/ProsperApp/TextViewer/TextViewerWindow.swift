@@ -136,8 +136,11 @@ final class TextViewerModel: ObservableObject {
             if Task.isCancelled { return }
             let output = (try? next.get()).map { doc in
                 let text = source ?? doc.text
-                return markdown ? MarkdownRenderer.render(text, document: path, style: style, loader: loader)
-                                : MarkdownRenderer.plain(text, style: style, maxParagraphUnits: cap)
+                let out = markdown ? MarkdownRenderer.render(text, document: path, style: style, loader: loader)
+                                   : MarkdownRenderer.plain(text, style: style, maxParagraphUnits: cap)
+                // #2453: the head of a file over 16 MiB says so (a preview renders the buffer, not the head).
+                guard source == nil, let size = doc.truncatedFrom else { return out }
+                return out.head(of: size, read: text.utf8.count)
             }
             await self?.apply(next, output, generation: gen, preview: source != nil)
         }
@@ -164,7 +167,8 @@ final class TextViewerModel: ObservableObject {
         if buffer != nil, !isDirty {
             diskChange = nil
             keptHash = nil
-            if let doc = try? next.get(), doc.text != base || doc.encoding != encoding {
+            // #2453: a head (the file grew past 16 MiB) never becomes the buffer: the save below refuses while it is shown.
+            if let doc = try? next.get(), doc.truncatedFrom == nil, doc.text != base || doc.encoding != encoding {
                 adopt(doc)
                 editorView?.replaceText(doc.text)
             }
@@ -256,7 +260,7 @@ final class TextViewerModel: ObservableObject {
     var editOff: String? {
         if isDirty { return nil }
         guard let doc = document else { return "Only a text file can be edited" }
-        return doc.readOnly ? "Not UTF-8: shown read-only" : nil
+        return doc.readOnlyReason
     }
     var canEdit: Bool { editOff == nil }
 
@@ -394,7 +398,7 @@ final class TextViewerModel: ObservableObject {
 
     /// Reload: the disk's text replaces the buffer, the edits are dropped, the window reports clean.
     func reloadFromDisk() {
-        guard diskChange == .changed, let doc = document else { return }
+        guard diskChange == .changed, let doc = document, doc.truncatedFrom == nil else { return }   // #2453: never a head
         adopt(doc)
         editorView?.replaceText(doc.text)
         diskChange = nil
@@ -422,6 +426,9 @@ final class TextViewerModel: ObservableObject {
     /// After Keep Mine (D12) it asks "Overwrite the newer file on disk?" first.
     func save(then done: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard saving == nil, isDirty, buffer != nil else { return done(false) }
+        // #2453: the latest load read only the head of a file over 16 MiB: writing the buffer would cut that file.
+        // TextFileWriter's compare refuses a file over the limit too (changedOnDisk); this says why first.
+        if document?.truncatedFrom != nil { saveError = TextViewerDocument.headReadOnly; return done(false) }
         guard let kept = keptHash else { return write(expected: baseHash, then: done) }
         askToOverwrite(editorView?.window ?? textView?.window, shownName) { [weak self] yes in
             guard yes, let self, self.keptHash == kept else { return done(false) }
@@ -793,7 +800,7 @@ struct TextViewerRootView: View {
             case nil:
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)   // the first load is on its way
             case .success(let doc)?:
-                if doc.readOnly { banner("Not UTF-8: shown read-only") }
+                if doc.encoding == .lossy { banner("Not UTF-8: shown read-only") }   // #2453: a head's note says read-only
                 if let note = model.output?.note { banner(note) }
                 if let output = model.output {
                     TextViewerTextRepresentable(output: output, model: model)

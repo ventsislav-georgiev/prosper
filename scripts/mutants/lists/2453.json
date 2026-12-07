@@ -1,0 +1,97 @@
+{
+ "entry": "2453",
+ "filter": "MarkdownRendererTests/testHeadCutRows|MarkdownRendererTests/testMarkdownOverTheSourceCapRendersItsHeadWithTheNote|MarkdownRendererTests/testHeadDocumentNote|TextViewerDocumentTests/testOverTheLimitReadsOnlyItsHead|TextViewerDocumentTests/testRefusals|TextViewerDocumentTests/testHeadLength|TextViewerEditorTests/testAHeadIsNeverEditedOrSaved",
+ "mutants": [
+  {
+   "name": "fence-off",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "if let f = fence, f.at > 0 { return f.at }",
+   "new": "if false, let f = fence, f.at > 0 { return f.at }",
+   "expect": "killed"
+  },
+  {
+   "name": "header-not-kept",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "} else if inTable, line.contains(0x7C) {",
+   "new": "} else if line.contains(0x7C) {",
+   "expect": "killed"
+  },
+  {
+   "name": "note-off",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "note: [out.note, headNote].compactMap",
+   "new": "note: [out.note, tooLargeNote].compactMap",
+   "expect": "killed"
+  },
+  {
+   "name": "limit-off-by-one",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "let nl = b[start...].firstIndex(of: 0x0A), nl < limit {",
+   "new": "let nl = b[start...].firstIndex(of: 0x0A), nl <= limit {",
+   "expect": "killed"
+  },
+  {
+   "name": "head-reads-whole",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerDocument.swift",
+   "old": "readAll(fd, size: over ? maxBytes : Int(st.st_size))",
+   "new": "readAll(fd, size: Int(st.st_size))",
+   "expect": "killed"
+  },
+  {
+   "name": "no-cut",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerDocument.swift",
+   "old": "            data = data.prefix(cut)\n",
+   "new": "            _ = cut\n",
+   "expect": "killed"
+  },
+  {
+   "name": "no-line-end-opens",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerDocument.swift",
+   "old": "guard let cut = headLength(data) else { return .failure(.tooLarge) }",
+   "new": "let cut = headLength(data) ?? data.count",
+   "expect": "killed"
+  },
+  {
+   "name": "utf16-newline-swapped",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerDocument.swift",
+   "old": "bytes[0] == 0xFF ? (0x0A, 0) : (0, 0x0A)",
+   "new": "bytes[0] == 0xFF ? (0, 0x0A) : (0x0A, 0)",
+   "expect": "killed"
+  },
+  {
+   "name": "head-not-readonly",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerDocument.swift",
+   "old": "if truncatedFrom != nil { return Self.headReadOnly }",
+   "new": "if false, truncatedFrom != nil { return Self.headReadOnly }",
+   "expect": "killed"
+  },
+  {
+   "name": "save-allowed-on-head",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
+   "old": "if document?.truncatedFrom != nil { saveError = TextViewerDocument.headReadOnly; return done(false) }",
+   "new": "if false, document?.truncatedFrom != nil { saveError = TextViewerDocument.headReadOnly; return done(false) }",
+   "expect": "killed"
+  },
+  {
+   "name": "head-adopted",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
+   "old": "if let doc = try? next.get(), doc.truncatedFrom == nil, doc.text != base",
+   "new": "if let doc = try? next.get(), doc.text != base",
+   "expect": "killed"
+  },
+  {
+   "name": "note-keeps-whole-file-claim",
+   "file": "app/Sources/ProsperApp/TextViewer/MarkdownRenderer.swift",
+   "old": "let kept = notes.filter { $0 != MarkdownRenderer.headNote } + [",
+   "new": "let kept = notes + [",
+   "expect": "killed"
+  },
+  {
+   "name": "head-note-off",
+   "file": "app/Sources/ProsperApp/TextViewer/TextViewerWindow.swift",
+   "old": "guard source == nil, let size = doc.truncatedFrom else { return out }",
+   "new": "guard false, let size = doc.truncatedFrom else { return out }",
+   "expect": "killed"
+  }
+ ]
+}

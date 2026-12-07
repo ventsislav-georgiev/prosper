@@ -37,6 +37,19 @@ enum MarkdownRenderer {
         /// plain text, and why.
         let note: String?
         let style: Style
+
+        /// #2453: the output of a head document (TextViewerDocument.truncatedFrom: a file of `size` bytes of which the
+        /// first `read` were read): one note names the part shown and the real size. It replaces headNote, whose whole
+        /// file is then only that head.
+        func head(of size: Int64, read: Int) -> Output {
+            let notes = note.map { $0.components(separatedBy: " \u{00B7} ") } ?? []
+            let rendered = notes.contains(MarkdownRenderer.headNote)
+            let total = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+            let part = rendered ? "the first 1 MiB of \(total) is rendered"
+                                : "the first \(ByteCountFormatter.string(fromByteCount: Int64(read), countStyle: .file)) of \(total) is shown"
+            let kept = notes.filter { $0 != MarkdownRenderer.headNote } + ["Over 16 MiB: \(part), read-only"]
+            return Output(text: text, anchors: anchors, note: kept.joined(separator: " \u{00B7} "), style: style)
+        }
     }
 
     /// D1: a larger Markdown file is shown as source (parsing runs about 0.85 s per MiB).
@@ -68,7 +81,10 @@ enum MarkdownRenderer {
     /// file is shown as source; just under it a render takes about 2.5 s on that Mac. Not lower: 50,000
     /// styled runs (maxStyledRuns) take 100,000 delimiters.
     static let maxMarkup = 150_000
+    /// Over 1 MiB with no line end in its first MiB (one long line): no block to cut at, shown as source.
     static let tooLargeNote = "Over 1 MiB: shown as source"
+    /// #2453: over 1 MiB, the head up to headCut is rendered (Edit and Copy Markdown Source keep the whole file).
+    static let headNote = "Over 1 MiB: only the first 1 MiB is rendered"
     static let tooDeepNote = "Nested too deeply: shown as source"
     static let tooMuchMarkupNote = "Too much markup: shown as source"
     static let unparsedNote = "Not readable as Markdown: shown as source"
@@ -169,7 +185,14 @@ enum MarkdownRenderer {
     /// Parses and converts `source`, the Markdown document at `document`. Off the main thread; stops
     /// early when its task is cancelled (a newer load supersedes it).
     nonisolated static func render(_ source: String, document: URL, style: Style, loader: @escaping TextViewerImageLoader) -> Output {
-        guard source.utf8.count <= maxSourceBytes else { return plain(source, style: style, note: tooLargeNote) }
+        if source.utf8.count > maxSourceBytes {
+            // #2453: the head goes through this same render and its caps (at most maxSourceBytes, so one level deep); a
+            // note a cap gives comes first, as plain() joins its cut note. No line end within the limit: source, as before.
+            guard let cut = headCut(source) else { return plain(source, style: style, note: tooLargeNote) }
+            let out = render(String(decoding: source.utf8.prefix(cut), as: UTF8.self), document: document, style: style, loader: loader)
+            return Output(text: out.text, anchors: out.anchors, note: [out.note, headNote].compactMap { $0 }.joined(separator: " \u{00B7} "),
+                          style: out.style)
+        }
         guard nestingBound(source) <= maxNesting else { return plain(source, style: style, note: tooDeepNote) }
         guard markupCount(source) <= maxMarkup else { return plain(source, style: style, note: tooMuchMarkupNote) }
         let options = parsingOptions(for: source)
@@ -209,6 +232,66 @@ enum MarkdownRenderer {
                   inline: run.inlinePresentationIntent ?? [], link: run.link, image: image, badge: badge)
         }
         return c.finish()
+    }
+
+    /// #2453: the UTF-8 byte count of the head rendered from a source over `limit` bytes: the longest prefix of at most `limit`
+    /// bytes that ends at a block boundary, or nil when the source fits or has no line end within `limit`. A boundary is the
+    /// start of a blank line outside a fenced code block, or, inside a table (a header row with a "|", then a delimiter row),
+    /// the end of a whole row from the delimiter row on, so the header is kept. When the limit falls inside a fence the head
+    /// ends before the fence's opener line; with no boundary at all, at the last line end. Every cut follows a "\n", so it
+    /// never splits a UTF-8 sequence. Reads at most limit + 1 bytes. shortcut: fences and tables are read at the line's start
+    /// only (not inside a quote or a list item, and a pipe-less row ends a table); a cut then still lands on a line end.
+    nonisolated static func headCut(_ source: String, limit: Int = maxSourceBytes) -> Int? {
+        guard limit > 0, source.utf8.count > limit else { return nil }
+        let b = Array(source.utf8.prefix(limit + 1))
+        let space: Set<UInt8> = [0x20, 0x09]
+        // A fence opener's or closer's marker: up to 3 spaces, then 3 or more "`" or "~".
+        func marker(_ line: ArraySlice<UInt8>) -> (char: UInt8, count: Int, rest: ArraySlice<UInt8>)? {
+            let indent = line.prefix(while: { $0 == 0x20 }).count
+            guard indent <= 3, let c = line.dropFirst(indent).first, c == 0x60 || c == 0x7E else { return nil }
+            let n = line.dropFirst(indent).prefix(while: { $0 == c }).count
+            return n >= 3 ? (c, n, line.dropFirst(indent + n)) : nil
+        }
+        func isDelimiterRow(_ line: ArraySlice<UInt8>) -> Bool {
+            var cells = line.split(separator: 0x7C, omittingEmptySubsequences: false).map { $0.filter { !space.contains($0) } }
+            if cells.first?.isEmpty == true { cells.removeFirst() }
+            if cells.last?.isEmpty == true { cells.removeLast() }
+            return !cells.isEmpty && cells.allSatisfy { cell in
+                let core = cell.drop(while: { $0 == 0x3A }).reversed().drop(while: { $0 == 0x3A })
+                return !core.isEmpty && core.allSatisfy { $0 == 0x2D } && cell.count - core.count <= 2
+            }
+        }
+        var start = 0, best = 0, lastLineEnd = 0
+        var fence: (char: UInt8, count: Int, at: Int)?
+        var inTable = false, prevHasPipe = false
+        while start < b.count, let nl = b[start...].firstIndex(of: 0x0A), nl < limit {
+            let next = nl + 1
+            var line = b[start..<nl]
+            if line.last == 0x0D { line = line.dropLast() }
+            let blank = line.allSatisfy { space.contains($0) }
+            if let f = fence {
+                if let m = marker(line), m.char == f.char, m.count >= f.count, m.rest.allSatisfy({ space.contains($0) }) { fence = nil }
+            } else if let m = marker(line), m.char == 0x7E || !m.rest.contains(0x60) {
+                fence = (m.char, m.count, start)
+                inTable = false
+            } else if blank {
+                if start > 0 { best = start }   // the line end before it is followed by this blank line
+                inTable = false
+            } else if inTable, line.contains(0x7C) {
+                best = next
+            } else if !inTable, prevHasPipe, isDelimiterRow(line) {
+                inTable = true
+                best = next
+            } else {
+                inTable = false
+            }
+            prevHasPipe = fence == nil && !blank && line.contains(0x7C)
+            lastLineEnd = next
+            start = next
+        }
+        if let f = fence, f.at > 0 { return f.at }   // the limit falls inside a fence: before its opener
+        if best > 0 { return best }
+        return lastLineEnd > 0 ? lastLineEnd : nil
     }
 
     /// The parse options for `source`: the system parser, full syntax. #1213: source positions (about 20% more parse

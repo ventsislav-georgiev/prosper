@@ -3,7 +3,8 @@ import Foundation
 
 // #1106 (design #1105 D1): load, decode and detect one text file. A document is untrusted input:
 // the limits are checked on the opened descriptor before the bytes are read whole, a FIFO or a
-// directory is refused without a blocking open, and nothing is written.
+// directory is refused without a blocking open, and nothing is written. #2453: a file over maxBytes is read up to
+// maxBytes only and shown as its head, read-only.
 
 struct TextViewerDocument: Equatable {
     enum Encoding: Equatable { case utf8, utf8BOM, utf16LE, utf16BE, lossy }
@@ -35,9 +36,20 @@ struct TextViewerDocument: Equatable {
     var identity: Identity? = nil
     /// What is shown, not where it came from (R1108-r5-a): the same bytes from a new inode are the same document, so a reload
     /// keeps the shown text; the window keeps the latest identity apart (TextViewerModel.identity).
-    static func == (a: Self, b: Self) -> Bool { a.text == b.text && a.encoding == b.encoding && a.lineEnding == b.lineEnding }
-    /// Invalid UTF-8, shown through a lossy decode: read-only (D1).
-    var readOnly: Bool { encoding == .lossy }
+    static func == (a: Self, b: Self) -> Bool {
+        a.text == b.text && a.encoding == b.encoding && a.lineEnding == b.lineEnding && a.truncatedFrom == b.truncatedFrom
+    }
+    /// #2453: the file's real size when it is over maxBytes and only its head was read (up to its last line end within
+    /// maxBytes); nil when the whole file was read.
+    var truncatedFrom: Int64? = nil
+    /// Why the document cannot be edited or saved, or nil: invalid UTF-8 shown through a lossy decode (D1), or a head
+    /// (#2453): a save would write the head over the whole file and cut it.
+    var readOnlyReason: String? {
+        if truncatedFrom != nil { return Self.headReadOnly }
+        return encoding == .lossy ? "Not UTF-8: shown read-only" : nil
+    }
+    var readOnly: Bool { readOnlyReason != nil }
+    static let headReadOnly = "Over 16 MiB: only its start is read, read-only"
 
     /// Reads `url` (following a symlink to its target). Never blocks on a FIFO: O_NONBLOCK on the
     /// open, then the type and size from fstat on that same descriptor, before any read.
@@ -67,13 +79,37 @@ struct TextViewerDocument: Equatable {
         var st = stat()
         guard fstat(fd, &st) == 0 else { return .failure(.unreadable) }
         guard st.st_mode & S_IFMT == S_IFREG else { return .failure(.notRegular) }
-        guard st.st_size >= 0, st.st_size <= Int64(maxBytes) else { return .failure(.tooLarge) }
-        guard let data = readAll(fd, size: Int(st.st_size)) else { return .failure(.unreadable) }
+        guard st.st_size >= 0 else { return .failure(.tooLarge) }
+        // #2453: over the limit, at most maxBytes are read (never the whole file), cut back to the last line end in them.
+        let over = st.st_size > Int64(maxBytes)
+        guard var data = readAll(fd, size: over ? maxBytes : Int(st.st_size)) else { return .failure(.unreadable) }
+        // Shrank under the limit since the fstat (fewer bytes than asked): what was read is the whole file.
+        let head = over && data.count == maxBytes
+        if head {
+            guard let cut = headLength(data) else { return .failure(.tooLarge) }   // no line end: refused as before
+            data = data.prefix(cut)
+        }
         let opened = path.map { Identity(path: $0, device: st.st_dev, inode: st.st_ino) }
-        return decode(data).map { var d = $0; d.identity = opened; return d }
+        return decode(data).map { var d = $0; d.identity = opened; d.truncatedFrom = head ? st.st_size : nil; return d }
     }
 
-    /// At most `size` bytes (the fstat size, already checked to be in 0...maxBytes): a file that grows
+    /// #2453: how many leading bytes of a file's head to keep: up to and with its last line end, so no line and no
+    /// character is split (0x0A is never inside a UTF-8 sequence; with a UTF-16 mark, the last whole U+000A unit). Nil
+    /// when there is none.
+    static func headLength(_ bytes: Data) -> Int? {   // from index 0, as readAll gives it
+        guard bytes.starts(with: [0xFF, 0xFE]) || bytes.starts(with: [0xFE, 0xFF]) else {
+            return bytes.lastIndex(of: 0x0A).map { $0 + 1 }
+        }
+        let newline: (UInt8, UInt8) = bytes[0] == 0xFF ? (0x0A, 0) : (0, 0x0A)
+        var i = bytes.count - 2 - bytes.count % 2   // the last whole unit after the mark
+        while i >= 2 {
+            if (bytes[i], bytes[i + 1]) == newline { return i + 2 }
+            i -= 2
+        }
+        return nil
+    }
+
+    /// At most `size` bytes (the fstat size, already checked to be in 0...maxBytes, or maxBytes for a head): a file that grows
     /// while it is read (a log) is cut at the size it had, never read past the limit.
     static func readAll(_ fd: Int32, size: Int) -> Data? {
         var buf = [UInt8](repeating: 0, count: size)

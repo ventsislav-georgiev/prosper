@@ -1630,16 +1630,95 @@ extension MarkdownRendererTests {
         }
     }
 
-    /// QA 983, the missing row: a Markdown source over the source cap made of short lines (80 units, none near the
-    /// paragraph cap) is shown whole as source, with the too-large note alone.
-    func testMarkdownOverTheSourceCapOfShortLinesIsShownWhole() {
+    /// QA 983, the missing row; #2453: a Markdown source over the source cap made of short lines (80 units, no blank line)
+    /// renders its head, cut at the last line end within the cap, with the head note alone (no cut note).
+    func testMarkdownOverTheSourceCapOfShortLinesRendersItsHead() {
         let line = String(repeating: "a", count: 79) + "\n"
         let source = String(repeating: line, count: R.maxSourceBytes / 80 + 1)
         XCTAssertGreaterThan(source.utf8.count, R.maxSourceBytes)
+        XCTAssertEqual(R.headCut(source), R.maxSourceBytes / 80 * 80, "the last line end within the cap")
         let out = R.render(source, document: Self.document, style: Self.style, loader: { _, _, _ in nil })
-        XCTAssertEqual(out.note, R.tooLargeNote, "no cut note")
-        XCTAssertEqual(out.text.length, source.utf16.count, "the full length")
-        XCTAssertTrue(out.text.string == source, "the source as is")
+        XCTAssertEqual(out.note, R.headNote, "no cut note")
+        XCTAssertTrue(out.text.string.hasPrefix("aaaa"))
+        XCTAssertLessThan(out.text.length, source.utf16.count, "the head, not the whole file")
+        XCTAssertTrue(font(out, "aaaa")?.fontDescriptor.symbolicTraits.contains(.monoSpace) == false, "body text, not source")
+    }
+
+    /// #2453: the head's cut rule, on small limits. Every cut follows a line end and is within the limit.
+    func testHeadCutRows() {
+        func head(_ s: String, _ limit: Int) -> String? {
+            guard let cut = R.headCut(s, limit: limit) else { return nil }
+            XCTAssertLessThanOrEqual(cut, limit, s.debugDescription)
+            let h = String(decoding: s.utf8.prefix(cut), as: UTF8.self)
+            XCTAssertEqual(h.utf8.count, cut, "\(s.debugDescription): a whole UTF-8 sequence")
+            return h
+        }
+        // Fits, or no line end within the limit: nothing to cut (the caller shows the source).
+        XCTAssertTrue(R.headCut("ab\n", limit: 20) == nil)
+        XCTAssertTrue(R.headCut(String(repeating: "a", count: 50), limit: 20) == nil)
+        // A blank line: the head ends at the last blank line's start within the limit.
+        XCTAssertEqual(head("# T\n\nab\ncd\n\nefghij\n", 15), "# T\n\nab\ncd\n")
+        // The limit inside a fence: the head ends before the opener, not at the blank line inside it.
+        XCTAssertEqual(head("a\n\nb\n```\nx\n\ny\n```\n", 12), "a\n\nb\n")
+        XCTAssertEqual(head("a\n\nb\n~~~~\nx\n\ny\n~~~~\n", 13), "a\n\nb\n")
+        // A closed fence is a block like any other: the blank line after it is a boundary.
+        XCTAssertEqual(head("```\nx\n\ny\n```\n\nlast line here\n", 24), "```\nx\n\ny\n```\n")
+        // Inside a table: after a whole row, with the header and delimiter rows kept.
+        let table = "# T\n\n| h | i |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n| 5 | 6 |\n"
+        XCTAssertEqual(head(table, 50), "# T\n\n| h | i |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n")
+        XCTAssertEqual(head(table, 22), "# T\n", "the limit in the delimiter row: the header goes too")
+        XCTAssertEqual(head(table.replacingOccurrences(of: "|---|---|", with: "| :-- | --: |"), 46),
+                       "# T\n\n| h | i |\n| :-- | --: |\n| 1 | 2 |\n", "aligned delimiter cells")
+        // No blank line and no table: the last line end within the limit.
+        XCTAssertEqual(head("line one\nline two\nline three\n", 20), "line one\nline two\n")
+        XCTAssertEqual(head("line one\nline two\nline three\n", 17), "line one\n", "a line end at the limit is past it")
+        // UTF-8: two- and three-byte characters around the limit never split.
+        XCTAssertEqual(head("\u{E9}\u{E9}\n\u{E9}\u{E9}\u{E9}\n\n\u{20AC}\u{20AC}\u{20AC}\u{20AC}\n", 20), "\u{E9}\u{E9}\n\u{E9}\u{E9}\u{E9}\n")
+        XCTAssertEqual(head("\u{E9}\u{E9}\u{E9}\u{E9}\n" + String(repeating: "\u{20AC}", count: 6), 10), "\u{E9}\u{E9}\u{E9}\u{E9}\n")
+    }
+
+    /// #2453 round 2: a head document's note (a file over 16 MiB of which the head was read). It names the part shown and
+    /// the real size, says read-only, and replaces the head note's whole-file render; any other note is kept, in order.
+    func testHeadDocumentNote() {
+        func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+        let file: Int64 = 412_000_000, read = 16 << 20
+        let empty = NSAttributedString()
+        func out(_ note: String?) -> R.Output { R.Output(text: empty, anchors: [:], note: note, style: Self.style) }
+        XCTAssertEqual(out(nil).head(of: file, read: read).note,
+                       "Over 16 MiB: the first \(size(Int64(read))) of \(size(file)) is shown, read-only", "plain text, or a short Markdown head")
+        XCTAssertEqual(out(R.headNote).head(of: file, read: read).note,
+                       "Over 16 MiB: the first 1 MiB of \(size(file)) is rendered, read-only", "the Md render of the head's head")
+        let cut = R.cutNote(R.maxParagraphUnits)
+        XCTAssertEqual(out([cut, R.headNote].joined(separator: " \u{00B7} ")).head(of: file, read: read).note,
+                       cut + " \u{00B7} Over 16 MiB: the first 1 MiB of \(size(file)) is rendered, read-only", "a cap's note is kept first")
+        XCTAssertEqual(out(R.tooLargeNote).head(of: file, read: read).note,
+                       R.tooLargeNote + " \u{00B7} Over 16 MiB: the first \(size(Int64(read))) of \(size(file)) is shown, read-only",
+                       "no line end in the head's first MiB: its source is shown")
+        XCTAssertFalse(out(R.headNote).head(of: file, read: read).note?.contains(R.headNote) ?? true)
+    }
+
+    /// #2453, the field case: a title, a few bullets, then a table of thousands of rows, over 1 MiB. The Md render is the
+    /// head (at most the source cap, cut after a whole row), drawn as Markdown with the head note, starting at the title.
+    func testMarkdownOverTheSourceCapRendersItsHeadWithTheNote() {
+        XCTAssertEqual(R.headNote, "Over 1 MiB: only the first 1 MiB is rendered")
+        var source = "# Load baseline\n\n- first point\n- second point\n\n| Bill | Vendor |\n|---|---|\n"
+        let row = "| " + String(repeating: "b", count: 40) + " | " + String(repeating: "v", count: 40) + " |\n"
+        source += String(repeating: row, count: R.maxSourceBytes / row.utf8.count + 100)
+        XCTAssertGreaterThan(source.utf8.count, R.maxSourceBytes)
+        let cut = try? XCTUnwrap(R.headCut(source))
+        XCTAssertLessThanOrEqual(cut ?? .max, R.maxSourceBytes, "the head is within the source cap")
+        XCTAssertGreaterThan(cut ?? 0, R.maxSourceBytes - row.utf8.count, "the longest head: cut after the last whole row")
+        let out = R.render(source, document: Self.document, style: Self.style, loader: { _, _, _ in nil })
+        XCTAssertEqual(out.note, R.headNote, "rendered under every cap, so the head note alone")
+        XCTAssertTrue(out.text.string.hasPrefix("Load baseline"), "starts with the first heading, drawn: \(out.text.string.prefix(40))")
+        XCTAssertLessThanOrEqual(out.text.length, R.maxSourceBytes)
+        let rows = out.text.string.components(separatedBy: String(repeating: "b", count: 40)).count - 1
+        XCTAssertGreaterThan(rows, 10_000, "the table's rows are drawn")
+        XCTAssertTrue(inTable(out, at: (out.text.string as NSString).range(of: "Vendor").location), "as a table")
+        // A fact for the report: the markup count of a head of denser rows (five short cells), against maxMarkup.
+        let dense = "| 2026-01-01 | VB-12345 | Example Vendor | 1,234.56 | posted |\n"
+        let denseHead = String(repeating: dense, count: R.maxSourceBytes / dense.utf8.count)
+        Self.fact("2453 markup of 1 MiB of five-cell rows: \(R.markupCount(denseHead)) (maxMarkup \(R.maxMarkup)), cells \(5 * (R.maxSourceBytes / dense.utf8.count)) (maxTableCells \(R.maxTableCells))")
     }
 
     /// The longest paragraph of `s` in UTF-16 units, paragraphs ended as paragraphCut ends them.

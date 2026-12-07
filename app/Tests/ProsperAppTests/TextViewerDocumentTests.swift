@@ -11,6 +11,78 @@ final class TextViewerDocumentTests: XCTestCase {
         return url
     }
 
+    /// #2453: a sparse file of `size` bytes (ftruncate: no real bytes on disk) with `parts` written at their offsets.
+    private func sparse(_ name: String, size: Int64, _ parts: [(Int64, [UInt8])], in dir: URL) throws -> URL {
+        let url = try file(name, [], in: dir)
+        let fd = open(url.path, O_WRONLY)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { _ = close(fd) }
+        XCTAssertEqual(ftruncate(fd, off_t(size)), 0)
+        for (at, bytes) in parts { XCTAssertEqual(pwrite(fd, bytes, bytes.count, off_t(at)), bytes.count) }
+        return url
+    }
+
+    /// #2453: a file over maxBytes (the field case: a Markdown report of hundreds of MB) opens with its head: at most maxBytes
+    /// read, cut back to the last line end in them, marked with the real size, read-only. A line end past maxBytes is never
+    /// seen (a whole read would keep it). 64 MiB sparse here; the read is the same for any size.
+    func testOverTheLimitReadsOnlyItsHead() throws {
+        let dir = tempDir("tv-doc-head")
+        let max = TextViewerDocument.maxBytes, size: Int64 = 64 << 20
+        let head = "# Report\n\n- first\n- second\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+        let url = try sparse("report.md", size: size, [(0, Array(head.utf8)), (40 << 20, Array("tail\n".utf8))], in: dir)
+        let started = Date()
+        let d = try doc(url)
+        let took = Date().timeIntervalSince(started)
+        XCTAssertEqual(d.text, head, "cut back to the last line end within maxBytes, nothing past it")
+        XCTAssertTrue(d.truncatedFrom == size, "the real size: \(String(describing: d.truncatedFrom))")
+        XCTAssertEqual(d.encoding, .utf8)
+        XCTAssertTrue(d.readOnly)
+        XCTAssertEqual(d.readOnlyReason, TextViewerDocument.headReadOnly)
+        XCTAssertTrue(d.identity != nil, "the identity is still recorded")
+        fputs("tv2453 fact: a 64 MiB sparse head load took \(took) s\n", stderr)
+        XCTAssertLessThan(took, 10, "one bounded read, not the whole file")
+
+        // The limit is exact: a line end on the last byte within it keeps all maxBytes; one on the first byte past it does not.
+        // (The lead is longer than the sniffed 8 KiB, so the sparse zeros after it are text, not a binary sign.)
+        let lead = String(repeating: "a", count: TextViewerDocument.sniffBytes + 100) + "\n"
+        let edge = try sparse("edge.md", size: Int64(max) + 10,
+                              [(0, Array(lead.utf8)), (Int64(max) - 1, [0x0A]), (Int64(max), Array("b\n".utf8))], in: dir)
+        let e = try doc(edge)
+        XCTAssertEqual(e.text.utf8.count, max, "a line end on the last byte read")
+        XCTAssertTrue(e.truncatedFrom == Int64(max) + 10)
+        let past = try sparse("past.md", size: Int64(max) + 10, [(0, Array(lead.utf8)), (Int64(max), Array("\n".utf8))], in: dir)
+        XCTAssertEqual(try doc(past).text, lead, "a line end just past the limit is not read")
+
+        // A character across the limit is never split: the cut is at the line end before it, and the head is valid UTF-8.
+        let wide = try sparse("wide.md", size: Int64(max) + 10,
+                              [(0, Array("x\n".utf8)), (Int64(max) - 1, Array("\u{E9}\n".utf8))], in: dir)
+        let w = try doc(wide)
+        XCTAssertEqual(w.text, "x\n")
+        XCTAssertEqual(w.encoding, .utf8, "not lossy")
+
+        // The other refusals apply to the head: a NUL in its first 8 KiB is binary.
+        let binary = try sparse("bin.md", size: size, [(0, Array("a\u{0}b\n".utf8))], in: dir)
+        XCTAssertEqual(TextViewerDocument.load(binary), .failure(.binary))
+
+        // At the limit the whole file is read, as before: no head.
+        let whole = try file("whole.md", [UInt8](repeating: 0x61, count: max - 1) + [0x0A], in: dir)
+        XCTAssertTrue(try doc(whole).truncatedFrom == nil)
+        XCTAssertFalse(try doc(whole).readOnly)
+    }
+
+    /// #2453: the head's length on bytes: the last line end; a UTF-16 head keeps whole units up to its last U+000A.
+    func testHeadLength() {
+        func n(_ b: [UInt8]) -> Int? { TextViewerDocument.headLength(Data(b)) }
+        XCTAssertTrue(n(Array("abc".utf8)) == nil, "no line end")
+        XCTAssertEqual(n(Array("a\nb\nc".utf8)), 4)
+        XCTAssertEqual(n(Array("a\n".utf8)), 2)
+        XCTAssertEqual(n([0xFF, 0xFE, 0x61, 0, 0x0A, 0, 0x62, 0, 0x0A]), 6, "LE: the odd last byte is not a unit")
+        XCTAssertEqual(n([0xFE, 0xFF, 0, 0x61, 0, 0x0A, 0, 0x62]), 6, "BE")
+        XCTAssertTrue(n([0xFF, 0xFE, 0x0A, 0x0A, 0x61, 0]) == nil, "U+0A0A is not a line end")
+        XCTAssertTrue(n([0xFE, 0xFF, 0x0A, 0x00, 0x00, 0x61]) == nil, "BE: a 0x0A low byte of LE order is not one")
+        XCTAssertTrue(n([0xFF, 0xFE]) == nil)
+    }
+
     private func doc(_ url: URL, file: StaticString = #filePath, line: UInt = #line) throws -> TextViewerDocument {
         switch TextViewerDocument.load(url) {
         case .success(let d): return d
@@ -105,7 +177,7 @@ final class TextViewerDocumentTests: XCTestCase {
         let h = try FileHandle(forWritingTo: big)
         try h.truncate(atOffset: UInt64(TextViewerDocument.maxBytes + 1))
         try h.close()
-        XCTAssertEqual(TextViewerDocument.load(big), .failure(.tooLarge))
+        XCTAssertEqual(TextViewerDocument.load(big), .failure(.tooLarge), "#2453: over the limit with no line end in its head")
         let edge = try file("edge.txt", [UInt8](repeating: 0x61, count: TextViewerDocument.maxBytes), in: dir)
         XCTAssertEqual(try doc(edge).text.utf8.count, TextViewerDocument.maxBytes, "16 MiB exactly is shown")
 
