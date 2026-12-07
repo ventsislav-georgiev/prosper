@@ -1,0 +1,69 @@
+{
+ "entry": "2457",
+ "filter": "XrayPlacementTests|XrayRemoteChipTests/testXrayPlacement",
+ "mutants": [
+  {
+   "name": "placement-default",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "XrayPlacement(rawValue: defaults.string(forKey: Keys.xrayPlacement) ?? \"\") ?? .right",
+   "new": "XrayPlacement(rawValue: defaults.string(forKey: Keys.xrayPlacement) ?? \"\") ?? .sidebar",
+   "expect": "killed"
+  },
+  {
+   "name": "placement-switch",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "stored == .sidebar && sidebarFull ? .sidebar : .right",
+   "new": "stored == .sidebar ? .sidebar : .right",
+   "expect": "killed"
+  },
+  {
+   "name": "hide-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            guard hiddenBand != band.other else { return }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "menu-last-band-enabled",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "enabled: hidden != $0.other, verb: .toggle($0)",
+   "new": "enabled: true, verb: .toggle($0)",
+   "expect": "killed"
+  },
+  {
+   "name": "drawn-hidden",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if let hiddenBand { return hiddenBand == .top ? max(0, total) : 0 }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "sidebar-default",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static let standard: CGFloat = 1.0 / 3",
+   "new": "static let standard: CGFloat = 0.5",
+   "expect": "killed"
+  },
+  {
+   "name": "sidebar-clamp",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return min(max(total * f, minimum), total - minimum)",
+   "new": "return total * f",
+   "expect": "killed"
+  },
+  {
+   "name": "dock-inset-sidebar",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            && XrayPlacement.drawn(panels.placement, sidebarFull: sidebarFull) == .right\n        let inset",
+   "new": "        let inset",
+   "expect": "killed"
+  },
+  {
+   "name": "sidebar-drag-store",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        Preferences.xraySidebarFraction = Double(fraction)\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}

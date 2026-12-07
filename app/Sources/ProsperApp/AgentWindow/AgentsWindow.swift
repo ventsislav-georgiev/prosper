@@ -1158,6 +1158,8 @@ struct AgentWindowRootView: View {
                     AgentPaneArea(model: model, scrolls: scrolls)
                 }
             }
+                // #2457: the drawer's sidebar placement draws only while the Full sidebar shows (XrayPlacement.drawn)
+                .environment(\.xraySidebarFull, model.sidebarShown && model.sidebarMode == .full)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(SettingsBackground())
         }
@@ -1210,13 +1212,20 @@ struct AgentSidebarColumn: View {
         /// Every model value the body reads. A new read in the body must be added here (else a stale column).
         let mode: AgentSidebarMode
         let band: Bool
+        /// #2457: the sidebar's height (the X-ray dock's share is a fraction of it); written on a change only.
+        @State private var height: CGFloat = 0
 
         nonisolated static func == (l: Self, r: Self) -> Bool { l.mode == r.mode && l.band == r.band && l.model === r.model }
 
         var body: some View {
             let _ = AgentSidebarContent.bodyProbe?("column")
             HStack(spacing: 0) {
-                AgentSidebarView(model: model)
+                // #2457: the list keeps its place (first in the stack) whether the X-ray dock under it shows or not
+                VStack(spacing: 0) {
+                    AgentSidebarView(model: model).frame(maxHeight: .infinity)
+                    if mode == .full { AgentSidebarXrayDock(model: model, total: height) }
+                }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { if height != $0 { height = $0 } }
                     .padding(.top, band ? AgentWindowBand.height : 0)
                     .frame(width: mode == .mini ? AgentWindowModel.miniSidebarWidth : width.drawn)
                     .background(NeonSidebarSurface())
@@ -1246,6 +1255,18 @@ struct AgentSidebarColumn: View {
                     model.sidebarDragEnded()
                 }
         }
+    }
+}
+
+/// #2457: the focused pane's X-ray drawer at the sidebar's bottom (XraySidebarDock), for the session shown (the pane
+/// area's drawer target, AgentPaneArea.shownTarget's rule). Observes the model (focus and selection) on its own, so the
+/// equatable column around it skips a session switch.
+struct AgentSidebarXrayDock: View {
+    @ObservedObject var model: AgentWindowModel
+    let total: CGFloat
+
+    var body: some View {
+        XraySidebarDock(pane: model.layout.focused, target: model.newSession == nil ? XrayTarget.of(model.selectedRow) : nil, total: total)
     }
 }
 

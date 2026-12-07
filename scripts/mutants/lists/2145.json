@@ -77,8 +77,8 @@
   {
    "name": "2145-below-ignores-fold",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "var shown: XrayBottomTab? { collapsed ? nil : tab }",
-   "new": "var shown: XrayBottomTab? { tab }",
+   "old": "var shown: XrayBottomTab? { collapsed || hiddenBand == .bottom ? nil : tab }",
+   "new": "var shown: XrayBottomTab? { hiddenBand == .bottom ? nil : tab }",
    "expect": "killed",
    "note": "XrayTabPriorityTests/testBelowFollowsTheBottomPane (folded still reads Questions); filter: XrayTabPriorityTests"
   },
