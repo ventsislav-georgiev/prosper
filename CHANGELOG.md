@@ -38,6 +38,8 @@ tag from the now-released section and put it on the new top draft.
   other takes the whole drawer. (#2457)
 - Agent Sessions: a session's model and effort badges change as soon as /effort or /model is run in it, instead
   of keeping the old level until its next answer. (#2464)
+- Agent Sessions: a sidebar row lights up softly under the pointer, and the row you right-click keeps an
+  outline while its menu is open, so the menu's session is clear. (#2462)
 
 ## v2.188.0
 - X-ray: the empty band under the drawer's tabs and the status row above the pull request list are gone. Both

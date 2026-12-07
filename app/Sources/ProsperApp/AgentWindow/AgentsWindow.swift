@@ -1748,6 +1748,8 @@ struct AgentSidebarRowSlot: View, Equatable {
     let mini: Bool
     let show: AgentIslandRowDetails
     let model: AgentWindowModel
+    /// #2462: this row's hover and menu-open mark, local to the row (never the store), so a hover redraws this slot alone.
+    @StateObject private var pointer = AgentRowPointer()
     /// Tests: called with the row's title on every body evaluation (nil in the product).
     static var bodyProbe: ((String) -> Void)?
 
@@ -1766,11 +1768,118 @@ struct AgentSidebarRowSlot: View, Equatable {
                                 model: model, mini: mini, show: show,   // #1455
                                 tip: mini ? model.miniTip : nil)   // #1457
             .equatable()   // #1786: redrawn only when one of its inputs changed (a switch: the two rows whose selection did)
+            .background(AgentRowPointerFill(pointer: pointer, selected: flag.selected))   // #2462: behind the selected fill
         }
         .buttonStyle(.plain)
+        .onHover { pointer.hover($0) }   // #2462
         .modifier(AgentRowDrag(token: AgentWindowModel.dragToken(row.id)))   // #1492: onto a pane
         // #829, #1103, #2062: a live row's or a History row's right-click menu; #2104: built on the right-click only.
         .contextMenu { AgentRowMenu(id: row.id, model: model) }
+    }
+}
+
+/// #2462: a sidebar row's pointer state: `hovered` (the pointer is over the row) and `menuOpen` (the row's right-click
+/// menu is up, AgentRowMenuMarks). One per drawn row, held by its slot, so neither touches the store or another row.
+@MainActor
+final class AgentRowPointer: ObservableObject {
+    @Published fileprivate(set) var hovered = false
+    @Published fileprivate(set) var menuOpen = false
+    let marks: AgentRowMenuMarks
+    init(marks: AgentRowMenuMarks? = nil) { self.marks = marks ?? .shared }
+
+    func hover(_ inside: Bool) {
+        if hovered != inside { hovered = inside }
+        marks.hover(self, inside)
+    }
+}
+
+/// #2462 (operator 2026-12-07: the menu was beside one row while only the selected row was lit): which row a right-click
+/// menu is for. SwiftUI's menu reports no open or close, so the row under the pointer when a root menu begins tracking
+/// is marked, and the mark goes when that menu, or any root menu, ends tracking (Escape, an item chosen and a click away
+/// all end it). A submenu's begin and end leave the mark alone. One observer pair per center, set up on the first hover.
+@MainActor
+final class AgentRowMenuMarks {
+    static let shared = AgentRowMenuMarks(center: .default)
+    private let center: NotificationCenter
+    private var observers: [NSObjectProtocol] = []
+    private weak var hovered: AgentRowPointer?
+    private weak var marked: AgentRowPointer?
+    private var menu: ObjectIdentifier?
+
+    init(center: NotificationCenter) { self.center = center }
+
+    func hover(_ row: AgentRowPointer, _ inside: Bool) {
+        if inside {
+            hovered = row
+            if observers.isEmpty { observe() }
+        } else if hovered === row {
+            hovered = nil
+        }
+    }
+
+    /// Menu tracking is posted on the main thread; the block runs on the posting thread (queue nil), so the mark is set
+    /// before the menu draws. A root menu: not an NSMenu (tests) or one with no supermenu.
+    nonisolated private static func parts(_ n: Notification) -> (ObjectIdentifier?, Bool) {
+        (n.object.map { ObjectIdentifier($0 as AnyObject) }, (n.object as? NSMenu)?.supermenu == nil)
+    }
+
+    private func observe() {
+        observers = [
+            center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] n in
+                let (id, root) = Self.parts(n)
+                MainActor.assumeIsolated { self?.began(menu: id, root: root) }
+            },
+            center.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { [weak self] n in
+                let (id, root) = Self.parts(n)
+                MainActor.assumeIsolated { self?.ended(menu: id, root: root) }
+            },
+        ]
+    }
+
+    /// A root menu begins: the row under the pointer (none: no mark) is marked; an earlier mark is dropped first.
+    func began(menu id: ObjectIdentifier?, root: Bool) {
+        guard root else { return }
+        clear()
+        guard let row = hovered else { return }
+        marked = row
+        menu = id
+        row.menuOpen = true
+    }
+
+    /// The marked menu ends, or any root menu does: the mark goes.
+    func ended(menu id: ObjectIdentifier?, root: Bool) {
+        guard root || id == menu else { return }
+        clear()
+    }
+
+    private func clear() {
+        if let row = marked, row.menuOpen { row.menuOpen = false }
+        marked = nil
+        menu = nil
+    }
+}
+
+/// #2462: a row's hover fill and menu-open outline, drawn behind the row's own NeonSelectedRowFill, whose shape it shares;
+/// the selected row draws none of it (its own fill and edge win).
+struct AgentRowPointerFill: View {
+    @ObservedObject var pointer: AgentRowPointer
+    let selected: Bool
+    @ObservedObject private var theme = ThemeStore.shared
+
+    /// The accent's alphas for the fill and the 1 pt edge: hover, a quiet fill (under the selected 0.14); the menu's
+    /// row, that fill and the accent edge; selected, nothing.
+    static func look(selected: Bool, hovered: Bool, menuOpen: Bool) -> (fill: Double, edge: Double) {
+        if selected { return (0, 0) }
+        if menuOpen { return (0.07, 0.6) }
+        return hovered ? (0.07, 0) : (0, 0)
+    }
+
+    var body: some View {
+        let l = Self.look(selected: selected, hovered: pointer.hovered, menuOpen: pointer.menuOpen)
+        RoundedRectangle(cornerRadius: sz(9), style: .continuous)
+            .fill(Neon.blue.opacity(l.fill))
+            .overlay(RoundedRectangle(cornerRadius: sz(9), style: .continuous)
+                .strokeBorder(Neon.faded(Neon.blue, l.edge), lineWidth: 1))
     }
 }
 

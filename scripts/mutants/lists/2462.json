@@ -1,0 +1,90 @@
+{
+ "entry": "2462",
+ "filter": "AgentRowPointerTests",
+ "mutants": [
+  {
+   "name": "selected_no_win",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if selected { return (0, 0) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "menu_no_edge",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if menuOpen { return (0.07, 0.6) }\n",
+   "new": "        if menuOpen { return (0.07, 0) }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "hover_no_fill",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        return hovered ? (0.07, 0) : (0, 0)\n",
+   "new": "        return (0, 0)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "begin_no_mark",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        row.menuOpen = true\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "end_no_clear",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard root || id == menu else { return }\n        clear()\n",
+   "new": "        guard root || id == menu else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "end_ignores_root",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard root || id == menu else { return }\n",
+   "new": "        guard true else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "begin_ignores_root",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard root else { return }\n        clear()\n",
+   "new": "        clear()\n",
+   "expect": "killed"
+  },
+  {
+   "name": "exit_clears_any",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        } else if hovered === row {\n",
+   "new": "        } else if true {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "hover_always_publishes",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        if hovered != inside { hovered = inside }\n",
+   "new": "        hovered = inside\n",
+   "expect": "killed"
+  },
+  {
+   "name": "slot_no_hover",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        .onHover { pointer.hover($0) }   // #2462\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "slot_no_fill",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            .background(AgentRowPointerFill(pointer: pointer, selected: flag.selected))   // #2462: behind the selected fill\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "no_observe",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            if observers.isEmpty { observe() }\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}
