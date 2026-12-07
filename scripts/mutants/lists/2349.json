@@ -133,16 +133,16 @@
     {
       "name": "2349-note-linked-reason-always",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
-      "old": "let unlinked = hidden.contains(.closed)",
-      "new": "let unlinked = true",
+      "old": "hidden.contains(.closed)",
+      "new": "true",
       "expect": "killed",
       "note": "worker sr2349b note_linked_reason_always"
     },
     {
       "name": "2349-note-no-entry-reason-dropped",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
-      "old": "let noEntry = unlinked ? [] : hidden.filter { $0 == .perClosed }",
-      "new": "let noEntry: [AgentStatsColumn] = []",
+      "old": "? [] : hidden.filter { $0 == .perClosed }",
+      "new": "? [] : hidden.filter { _ in false }",
       "expect": "killed",
       "note": "worker sr2349b note_no_entry_reason_dropped"
     },
@@ -165,8 +165,8 @@
     {
       "name": "2349-note-linked-ignores-closed-hidden",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentStatsView.swift",
-      "old": "let linked = unlinked ? hidden.filter(AgentStatsColumn.ledgerColumns.contains) : []",
-      "new": "let linked = hidden.filter(AgentStatsColumn.ledgerColumns.contains)",
+      "old": "? hidden.filter(AgentStatsColumn.ledgerColumns.contains) : []",
+      "new": "? hidden.filter(AgentStatsColumn.ledgerColumns.contains) : hidden.filter(AgentStatsColumn.ledgerColumns.contains)",
       "expect": "killed",
       "note": "worker sr2349b note_linked_ignores_closed_hidden"
     },
