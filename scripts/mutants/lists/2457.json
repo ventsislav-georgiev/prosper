@@ -5,8 +5,8 @@
   {
    "name": "placement-default",
    "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "XrayPlacement(rawValue: defaults.string(forKey: Keys.xrayPlacement) ?? \"\") ?? .right",
-   "new": "XrayPlacement(rawValue: defaults.string(forKey: Keys.xrayPlacement) ?? \"\") ?? .sidebar",
+   "old": "Keys.xrayPlacement) ?? \"\") ?? .right",
+   "new": "Keys.xrayPlacement) ?? \"\") ?? .sidebar",
    "expect": "killed"
   },
   {
