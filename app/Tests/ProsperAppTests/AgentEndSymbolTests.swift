@@ -173,9 +173,10 @@ final class AgentEndSymbolTests: XCTestCase {
         XCTAssertEqual(entries.compactMap(pair), [
             "Open in terminal|terminal", "Open to the Side|sidebar.right", "Rename\u{2026}|pencil",
             "Restart agent\u{2026}|arrow.clockwise", "Stop\u{2026}|stop.circle", "End\u{2026}|\(Self.door)",
+            "Pin in History|pin",   // #2452
         ])
-        XCTAssertEqual(entries.filter { pair($0) == nil }.count, entries.count - 6, "only dividers and notes have none")
-        XCTAssertEqual(entries.filter { if case .divider = $0 { true } else { false } }.count, entries.count - 6)
+        XCTAssertEqual(entries.filter { pair($0) == nil }.count, entries.count - 7, "only dividers and notes have none")
+        XCTAssertEqual(entries.filter { if case .divider = $0 { true } else { false } }.count, entries.count - 7)
         let header = AgentWindowControls.sessionMenu(a, store: st, ended: false)
         XCTAssertEqual(header.compactMap(pair).first, "Open in terminal|terminal")
         XCTAssertEqual(AgentWindowControls.sessionMenu(a, store: nil, ended: true).compactMap(pair), ["Open in terminal|terminal"])

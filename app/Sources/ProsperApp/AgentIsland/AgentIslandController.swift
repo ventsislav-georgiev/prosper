@@ -681,6 +681,23 @@ final class AgentIslandController {
         edit(r, args: AgentIsland.pinArgs(editTargets(r, forget: false), pin: !r.pinned), r.pinned ? .unpin : .pin)
     }
 
+    /// #2452: a live row's Pin in History or Unpin from History: `--pin|--unpin <name> --json` on the session's key, in its
+    /// dir's control env (Stop's routing), on History's edit gate. A busy row or a name dch would read as a flag runs
+    /// nothing. A failure goes on the dir's status line as a History pin's does; a success is kept for the key
+    /// (store.livePins), then History is re-read.
+    func pin(live s: AgentSession) {
+        guard let store, case .ok(let dch) = store.historyEditGate else { return }
+        let key = s.key, pin = !store.livePinned(key)
+        run(key, dch: dch, args: AgentIsland.pinArgs([s.name], pin: pin), running: nil) { [weak self] res in
+            if let failed = AgentIsland.editFailure(res, name: key.name, pin ? .pin : .unpin) {
+                self?.store?.actions[AgentSessionKey(dir: key.dir, name: "")] = failed
+            } else {
+                self?.store?.livePins[key] = pin
+            }
+            self?.refreshHistory()
+        }
+    }
+
     /// A History row's X: `--forget <name>` at once, no -f; a pinned row has none.
     func remove(_ r: DchHistoryRecord) {
         guard !r.pinned else { return }
@@ -1669,6 +1686,7 @@ final class AgentIslandController {
             onConfirmKill: { [weak self] in self?.confirmKill($0) },
             onConfirmKillAll: { [weak self] in self?.confirmKillAll($0) },
             onPin: { [weak self] in self?.pin($0) },
+            onPinLive: { [weak self] in self?.pin(live: $0) },
             onRemove: { [weak self] in self?.remove($0) },
             onClearUnpinned: { [weak self] in self?.askClearUnpinned() },
             onConfirmClear: { [weak self] in self?.confirmClearUnpinned($0) },

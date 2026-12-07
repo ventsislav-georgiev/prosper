@@ -992,6 +992,17 @@ extension AgentIsland {
 
     static let pinLabel = "Pin"
     static let unpinLabel = "Unpin"
+    /// #2452: a live row's pin. dch pins every record of the name, the running session's own included (the pin follows
+    /// the name), so the session lands pinned in History when it stops.
+    static let pinLiveLabel = "Pin in History", unpinLiveLabel = "Unpin from History"
+
+    /// #2452: whether live `key` reads pinned. History's records of that key when it holds any (dch pins or unpins them
+    /// all, and any pinned one keeps the name); none (`dch --history` lists ended sessions only): what the last live pin or
+    /// unpin of the key left this run (`livePins`), else false.
+    static func livePinned(_ key: AgentSessionKey, history: [DchHistoryRecord], livePins: [AgentSessionKey: Bool]) -> Bool {
+        let own = history.filter { $0.key == key }
+        return own.isEmpty ? livePins[key] ?? false : own.contains(where: \.pinned)
+    }
     static let removeLabel = "Remove from History"
     static let clearUnpinnedLabel = "Clear unpinned"
     static let clearingText = "Clearing…"

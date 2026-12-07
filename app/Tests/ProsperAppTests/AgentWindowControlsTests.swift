@@ -76,6 +76,44 @@ extension AgentWindowD1Tests {
         XCTAssertEqual(width(a, st), width(a, nil))
     }
 
+    /// #2452: a live row's Pin in History, after End in its own section; Unpin from History once History holds a pinned
+    /// record of the name or the last live pin of the key worked; none below dch 1.25.0 or for a name dch reads as a flag.
+    /// Chosen, it runs the island's live pin at once for that session (no question), as a History row's Pin does.
+    @MainActor
+    func testLiveRowMenuPinsInHistoryAtOnce() throws {
+        let a = session("a", .idle), b = session("b", .idle), dash = session("-x", .idle)
+        let st = store([a, b, dash], history: [record("b")])
+        st.controlDch = bin([1, 38, 0])
+        func pin(_ s: AgentSession) -> [AgentWindowMenuEntry] { Array(AgentWindowControls.menu(s, store: st).suffix(2)) }
+        XCTAssertEqual(pin(a), [.divider, .item("Pin in History", enabled: true, verb: .pin)])
+        XCTAssertEqual(pin(b), [.divider, .item("Pin in History", enabled: true, verb: .pin)], "an unpinned record of the name")
+        var r = record("b")
+        r.pinned = true
+        st.history = [record("b"), r]
+        XCTAssertEqual(pin(b), [.divider, .item("Unpin from History", enabled: true, verb: .pin)], "any pinned record of the name")
+        st.livePins[a.key] = true
+        XCTAssertEqual(pin(a), [.divider, .item("Unpin from History", enabled: true, verb: .pin)], "no record: the live result")
+        st.livePins[b.key] = false
+        XCTAssertEqual(pin(b).last, .item("Unpin from History", enabled: true, verb: .pin), "a record decides over it")
+        XCTAssertFalse(AgentWindowControls.menu(dash, store: st).contains { if case .item(_, _, .pin) = $0 { true } else { false } })
+        st.controlDch = Self.v1241
+        XCTAssertFalse(AgentWindowControls.menu(a, store: st).contains { if case .item(_, _, .pin) = $0 { true } else { false } },
+                       "1.24.1: History's edit gate refuses, no item")
+        st.controlDch = bin([1, 38, 0])
+        let m = windowModel(st)
+        let calls = Calls()
+        calls.wire(m)
+        var pinned: [AgentSessionKey] = []
+        m.pinLive = { pinned.append($0.key) }
+        m.setVisible(true)
+        defer { m.close() }
+        m.ask(.pin, a)
+        XCTAssertEqual(pinned, [a.key])
+        XCTAssertEqual(m.selection, .live(a.key))
+        XCTAssertTrue(m.confirming == nil, "Pin in History asks nothing")
+        XCTAssertTrue(calls.all.isEmpty && calls.records.isEmpty, "no Restart, Stop, End or History pin")
+    }
+
     // MARK: Ask, then act on the asked session only
 
     @MainActor

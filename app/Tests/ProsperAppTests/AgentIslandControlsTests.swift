@@ -4654,6 +4654,64 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(f.args.count, 3)
     }
 
+    /// #2452: a live row's Pin in History and Unpin from History: exactly `--pin|--unpin <name> --json`, the session's
+    /// dir's control env, History re-read after each; the title flips on the kept result while History holds no record of
+    /// the name, and History's records decide once it holds one. A failure goes on the dir's line and flips nothing.
+    @MainActor
+    func testLivePinRunsPinThenUnpinInTheSessionsDirAndFlipsTheTitle() throws {
+        let f = FakeProc(), reads = Reads()
+        let c = controller(f, reads, dch: Self.v125, dirs: ["/e"])
+        c.controlEnv = { ["PATH": "/login/bin", "DCH_SOCKET_DIR": $0] }
+        let api = session("api", dir: "/e")
+        c.store?.sessions = [api]
+        let store = try XCTUnwrap(c.store)
+        store.controlDch = Self.v125
+        var pins: [String] = []
+        func row() -> AgentIslandView.Drawn? {
+            AgentIslandView(store: store, onPinLive: { pins.append($0.name); c.pin(live: $0) }).drawn.first
+        }
+        XCTAssertEqual(AgentIslandView.rowMenu(try XCTUnwrap(row())).last?.title, AgentIsland.pinLiveLabel)
+        func step(_ args: [String], then title: String, line: UInt = #line) {
+            let before = reads.count, launches = f.args.count
+            row()?.pin()
+            XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success, line: line)
+            XCTAssertEqual(f.args.count, launches + 1, "one launch", line: line)
+            XCTAssertEqual(f.args.last, args, line: line)
+            XCTAssertEqual(f.lock.withLock { f.envs.last }, ["PATH": "/login/bin", "DCH_SOCKET_DIR": "/e"], line: line)
+            f.release.signal()
+            settle(c) { reads.count == before + 1 }
+            XCTAssertEqual(reads.count, before + 1, "History re-read", line: line)
+            settle(c)   // the read's publish on main
+            XCTAssertEqual(row()?.pinTitle, title, line: line)
+            XCTAssertEqual(AgentWindowControls.menu(api, store: store).last, .item(title, enabled: true, verb: .pin), line: line)
+        }
+        step(["--pin", "api", "--json"], then: AgentIsland.unpinLiveLabel)
+        step(["--unpin", "api", "--json"], then: AgentIsland.pinLiveLabel)
+        XCTAssertEqual(pins, ["api", "api"])
+        XCTAssertEqual(store.actions, [:], "ok: nothing on the status line")
+        // History holds an unpinned record of the name: it decides, whatever the last live result was.
+        reads.records = [record("api", dir: "/e")]
+        step(["--pin", "api", "--json"], then: AgentIsland.pinLiveLabel)
+        reads.records = [pinned("api", dir: "/e")]
+        step(["--pin", "api", "--json"], then: AgentIsland.unpinLiveLabel)
+        // A failure: the dir's line says so, the title stays.
+        reads.records = []
+        store.history = []
+        store.livePins = [:]
+        f.status = 1
+        step(["--pin", "api", "--json"], then: AgentIsland.pinLiveLabel)
+        XCTAssertEqual(store.actions[AgentSessionKey(dir: "/e", name: "")], "Pin api failed (exit 1)")
+        // The edit gate refuses (1.24.1): no item, and a direct call runs nothing.
+        c.controlDch = { Self.v1241 }
+        store.controlDch = Self.v1241
+        XCTAssertTrue(row()?.pinTitle == nil)
+        XCTAssertFalse(AgentWindowControls.menu(api, store: store).contains(.item(AgentIsland.pinLiveLabel, enabled: true, verb: .pin)))
+        let launches = f.args.count
+        c.pin(live: api)
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 0.3), .timedOut, "1.24.1: no --pin")
+        XCTAssertEqual(f.args.count, launches)
+    }
+
     func testEditFailureTextPerReason() {
         func res(_ status: Int32, _ out: String, stopped: Bool = false) -> DchActionResult {
             AgentIsland.actionResult(status: status, output: Data(out.utf8), stopped: stopped)

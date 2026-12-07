@@ -318,6 +318,11 @@ final class AgentIslandStore: ObservableObject {
     /// #580: a History row's Resume status, apart from `actions`: a record and a
     /// live session can share a key (Resume as <name>-2), and each row says its own.
     @Published var historyActions: [AgentSessionKey: String] = [:]
+    /// #2452: a live row's last pin (true) or unpin (false) that worked this run, by key: read only while History holds no
+    /// record of the key (AgentIsland.livePinned). Not published: the History re-read after it publishes.
+    var livePins: [AgentSessionKey: Bool] = [:]
+    /// #2452: a live row's Pin in History or Unpin from History.
+    func livePinned(_ key: AgentSessionKey) -> Bool { AgentIsland.livePinned(key, history: history, livePins: livePins) }
     /// #579: the inline "Restart stale agents?" line is up (never a modal).
     @Published var confirmingRestartAll = false
     /// #700: the question up is the forced one ("Restart every agent…").
@@ -652,6 +657,8 @@ struct AgentIslandView: View {
     var onConfirmKillAll: (Bool) -> Void = { _ in }
     /// #605: a History row's pin toggle and X, Clear unpinned and its inline answer.
     var onPin: (DchHistoryRecord) -> Void = { _ in }
+    /// #2452: a live row's Pin in History or Unpin from History.
+    var onPinLive: (AgentSession) -> Void = { _ in }
     var onRemove: (DchHistoryRecord) -> Void = { _ in }
     var onClearUnpinned: () -> Void = {}
     var onConfirmClear: (Bool) -> Void = { _ in }
@@ -748,7 +755,7 @@ struct AgentIslandView: View {
                                    show: store.details, focused: store.focusKey == r.session.key, action: r.open)
                     .id(r.session.key)
                     .stableContextMenu(Self.rowMenuID, entries: Self.rowMenu(r), run: { (i: Int) in
-                        let actions = [r.message, r.restart, r.stop, r.kill]   // rowMenu's order
+                        let actions = [r.message, r.restart, r.stop, r.kill, r.pin]   // rowMenu's order
                         if actions.indices.contains(i) { actions[i]() }
                     }, items: { Self.menuLines($0, $1) })
                     if let card = r.card {
@@ -778,6 +785,9 @@ struct AgentIslandView: View {
         var kill: () -> Void = {}
         /// #584: its Message… (opens the composer); the base gate and a passable name, any master.
         var message: () -> Void = {}
+        /// #2452: its Pin in History or Unpin from History; nil title: no item (History's edit gate closed).
+        var pin: () -> Void = {}
+        var pinTitle: String? = nil
         var id: AgentSessionKey { session.key }
         var restartTitle: String { AgentIsland.label(AgentIsland.restartLabel, needs: needs) }
         /// One hint, never both: the dch one wins over "restart this session first".
@@ -797,7 +807,8 @@ struct AgentIslandView: View {
         return store.visible.map { s in
             Drawn(session: s, card: store.card(for: s), open: { onRow(s) }, answer: { onAnswer(s, $0, $1) },
                   restart: { onRestart(s) }, refused: refused, stop: { onStop(s) }, canStop: AgentIsland.canStop(s),
-                  needs: needs, kill: { onKill(s) }, message: { onMessage(s) })
+                  needs: needs, kill: { onKill(s) }, message: { onMessage(s) }, pin: { onPinLive(s) },
+                  pinTitle: AgentWindowControls.pinLiveTitle(s, store: store))
         }
     }
 
@@ -817,6 +828,7 @@ struct AgentIslandView: View {
     /// Under a 1.24.0 control dch both read "(needs dch 1.24.1)", and that hint
     /// wins over Stop's "restart this session first".
     /// #2104: Message, Restart, Stop, End (in that order: the row's run indexes them), then the gate's note.
+    /// #2452: Pin in History or Unpin from History after End (index 4), only with the other four (a passable name).
     static func rowMenu(_ r: Drawn) -> [MenuLine] {
         var out: [MenuLine] = []
         if r.controls {
@@ -824,6 +836,7 @@ struct AgentIslandView: View {
                    MenuLine(title: r.restartTitle, enabled: r.restartEnabled),
                    MenuLine(title: r.stopTitle, enabled: r.stopEnabled),
                    MenuLine(title: AgentIsland.killLabel, enabled: r.killEnabled)]   // #744
+            if let t = r.pinTitle { out.append(MenuLine(title: t)) }
         }
         if let why = r.refused { out.append(MenuLine(title: "Controls \(why)", enabled: false, note: true)) }
         return out

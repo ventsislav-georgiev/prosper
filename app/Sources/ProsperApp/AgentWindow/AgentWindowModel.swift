@@ -1257,6 +1257,8 @@ final class AgentWindowModel: ObservableObject {
         resumeStarted = island().resume(r, noMessage: true, failed: { [weak self] in self?.resumeFailed(r) })
     }
     lazy var pinRecord: (DchHistoryRecord) -> Void = { [weak self] in self?.island().pin($0) }
+    /// #2452: a live row's Pin in History or Unpin from History: the island's.
+    lazy var pinLive: (AgentSession) -> Void = { [weak self] in self?.island().pin(live: $0) }
     lazy var removeRecord: (DchHistoryRecord) -> Void = { [weak self] in self?.island().remove($0) }
     /// #897 (G9): "Agent Island Settings...": Settings on Agent Island's pane, through the extension host's one opener.
     var openIslandSettings: () -> Void = {
@@ -3848,6 +3850,8 @@ final class AgentWindowModel: ObservableObject {
         refusal = nil
         renameEdit = nil
         if case .switchTo(let c) = verb { return switchSession(c, s) }
+        // #2452: Pin in History acts at once, as a History row's Pin does.
+        if verb == .pin { confirming = nil; return pinLive(s) }
         // G4: Rename edits the title in place and asks nothing; only a session still listed live.
         if verb == .rename {
             confirming = nil

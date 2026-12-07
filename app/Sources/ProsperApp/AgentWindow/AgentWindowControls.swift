@@ -248,8 +248,21 @@ enum AgentWindowControls {
             out.append(.divider)
             out.append(.item(AgentIsland.killLabel, enabled: d.killEnabled, verb: .kill))
         }
+        // #2452: absent as a History row's Pin is (History's edit gate closed, a name dch would read as a flag).
+        if let pin = pinLiveTitle(s, store: store) {
+            out.append(.divider)
+            out.append(.item(pin, enabled: true, verb: .pin))
+        }
         if let why = d.refused { out.append(.note("Controls \(why)")) }
         return out
+    }
+
+    /// #2452: a live row's pin item title: Unpin from History once the name reads pinned (store.livePinned), else Pin in
+    /// History; nil (no item) while History's edit gate refuses or for a name dch would read as a flag.
+    @MainActor
+    static func pinLiveTitle(_ s: AgentSession, store: AgentIslandStore) -> String? {
+        guard store.historyEditGate.isOK, AgentIsland.passable(s.name) else { return nil }
+        return store.livePinned(s.key) ? AgentIsland.unpinLiveLabel : AgentIsland.pinLiveLabel
     }
 
     /// #1103: Open in terminal's title, the words of the button it replaced (and of every text that names it).

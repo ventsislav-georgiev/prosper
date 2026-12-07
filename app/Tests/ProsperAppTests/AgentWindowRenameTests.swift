@@ -664,7 +664,7 @@ extension AgentWindowD1Tests {
         }
         XCTAssertEqual(verbs(dash), [.rename])
         XCTAssertEqual(AgentSessionMenuButton.help(dash), "Open in terminal or rename this session")
-        XCTAssertEqual(verbs(a), [.rename, .restart, .stop, .kill])
+        XCTAssertEqual(verbs(a), [.rename, .restart, .stop, .kill, .pin])   // #2452: Pin in History
         XCTAssertEqual(AgentSessionMenuButton.help(a), "Open in terminal, rename, restart, stop or end this session")
     }
 

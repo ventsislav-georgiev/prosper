@@ -1,0 +1,27 @@
+{
+ "entry": "2452",
+ "filter": "AgentIslandControlsTests/testLivePinRunsPinThenUnpinInTheSessionsDirAndFlipsTheTitle|AgentWindowD1Tests/testLiveRowMenuPinsInHistoryAtOnce",
+ "mutants": [
+  {
+   "name": "live-pin-always-pin",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "pin = !store.livePinned(key)",
+   "new": "pin = true",
+   "expect": "killed"
+  },
+  {
+   "name": "live-result-over-history",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "own.isEmpty ? livePins[key] ?? false : own.contains(where: \\.pinned)",
+   "new": "livePins[key] ?? own.contains(where: \\.pinned)",
+   "expect": "killed"
+  },
+  {
+   "name": "pin-asks-first",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if verb == .pin { confirming = nil; return pinLive(s) }\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}
