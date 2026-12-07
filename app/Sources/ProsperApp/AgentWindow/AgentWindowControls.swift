@@ -309,15 +309,21 @@ enum AgentWindowControls {
             break
         }
         var out = entries
-        out.insert(.copyCwd(enabled: !cwd.isEmpty), at: at)
+        out.insert(.copyCwd(enabled: copyable(cwd)), at: at)
         return out
     }
 
-    /// Puts `cwd` (as it is, no newline) on `pb` as its only string. Empty: nothing is written (the item is off).
+    /// #2469: a cwd may be copied when it is known and holds no control or format scalar (Cc/Cf: newline, tab, ESC,
+    /// the bidi overrides), which would paste as a command or a disguised path into a shell.
+    static func copyable(_ cwd: String) -> Bool {
+        !cwd.isEmpty && !cwd.unicodeScalars.contains { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format }
+    }
+
+    /// Puts `cwd` (as it is, no newline) on `pb` as its only string. Empty or not copyable: nothing is written (the item is off).
     @MainActor
     @discardableResult
     static func copyCwd(_ cwd: String, to pb: NSPasteboard = Pasteboard.general) -> Bool {
-        guard !cwd.isEmpty else { return false }
+        guard copyable(cwd) else { return false }
         pb.clearContents()
         return pb.setString(cwd, forType: .string)
     }

@@ -21,7 +21,8 @@ tag from the now-released section and put it on the new top draft.
 ## v2.190.0 *(unreleased)*
 
 - Menu: right-clicking a session in the Agents window sidebar now offers Copy Working Directory, which puts the
-  session's folder path on the clipboard (greyed out while the folder is unknown). (#2463)
+  session's folder path on the clipboard (greyed out while the folder is unknown, or when its path holds a newline,
+  tab or other hidden control character that would paste as a command into a shell). (#2463, #2469)
 - X-ray: in a narrow drawer the bottom tabs (PRs, Questions, Schedules, Agents, Shells) drop their counts
   instead of being cut off; each count stays in its tab's tooltip and VoiceOver label. (#2460)
 - X-ray: the status line at the foot of both drawers ("1 merged pull request" and Refresh, for example) is one

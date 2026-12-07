@@ -999,6 +999,24 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
 
     // MARK: Copy Working Directory (a live row's menu)
 
+    /// #2469: a cwd with a control or format character gets a disabled item and writes nothing; a plain one still copies.
+    @MainActor
+    func testCopyCwdIsOffForControlCharacters() {
+        let pb = NSPasteboard(name: NSPasteboard.Name(UUID().uuidString))
+        defer { pb.releaseGlobally() }
+        pb.declareTypes([.string], owner: nil)
+        pb.setString("old", forType: .string)
+        for bad in ["/a\nb", "/a\u{1b}[31m", "/a\u{202e}b", "/a\tb"] {
+            XCTAssertEqual(AgentWindowControls.withCopyCwd([], cwd: bad), [.copyCwd(enabled: false)], "off for \(bad.debugDescription)")
+            XCTAssertFalse(AgentWindowControls.copyCwd(bad, to: pb))
+            XCTAssertEqual(pb.string(forType: .string), "old", "nothing written for \(bad.debugDescription)")
+        }
+        let ok = "/Users/x/\u{41F}\u{440}\u{43E}\u{435}\u{43A}\u{442}\u{438}/my app"
+        XCTAssertEqual(AgentWindowControls.withCopyCwd([], cwd: ok), [.copyCwd(enabled: true)])
+        XCTAssertTrue(AgentWindowControls.copyCwd(ok, to: pb))
+        XCTAssertEqual(pb.string(forType: .string), ok)
+    }
+
     /// The row menu's snapshot holds the item right after Open in terminal and Open to the Side (before Rename), on
     /// with a cwd and off (not hidden) without one; running it writes exactly the cwd to the given pasteboard.
     @MainActor

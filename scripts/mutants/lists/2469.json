@@ -1,0 +1,27 @@
+{
+ "entry": "2469",
+ "filter": "AgentWindowSidebarMenuTests",
+ "mutants": [
+  {
+   "name": "copy-skips",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "guard copyable(cwd) else",
+   "new": "guard !cwd.isEmpty else",
+   "expect": "killed"
+  },
+  {
+   "name": "with-skips",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "enabled: copyable(cwd)",
+   "new": "enabled: !cwd.isEmpty",
+   "expect": "killed"
+  },
+  {
+   "name": "allows-cf",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": " || $0.properties.generalCategory == .format",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}
