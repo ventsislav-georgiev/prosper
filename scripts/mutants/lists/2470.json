@@ -1,0 +1,27 @@
+{
+ "entry": "2470",
+ "filter": "AgentWindowSidebarMenuTests",
+ "mutants": [
+  {
+   "name": "allow-bidi",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "                || $0.value == 0x200E || $0.value == 0x200F\n                || (0x202A...0x202E).contains($0.value) || (0x2066...0x2069).contains($0.value)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "block-all-cf",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "$0.properties.generalCategory == .control\n",
+   "new": "$0.properties.generalCategory == .control || $0.properties.generalCategory == .format\n",
+   "expect": "killed"
+  },
+  {
+   "name": "edge-2069",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "(0x2066...0x2069)",
+   "new": "(0x2066...0x2068)",
+   "expect": "killed"
+  }
+ ]
+}

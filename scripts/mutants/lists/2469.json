@@ -15,13 +15,6 @@
    "old": "enabled: copyable(cwd)",
    "new": "enabled: !cwd.isEmpty",
    "expect": "killed"
-  },
-  {
-   "name": "allows-cf",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": " || $0.properties.generalCategory == .format",
-   "new": "",
-   "expect": "killed"
   }
  ]
 }

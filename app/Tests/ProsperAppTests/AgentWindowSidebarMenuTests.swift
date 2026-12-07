@@ -1006,7 +1006,7 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         defer { pb.releaseGlobally() }
         pb.declareTypes([.string], owner: nil)
         pb.setString("old", forType: .string)
-        for bad in ["/a\nb", "/a\u{1b}[31m", "/a\u{202e}b", "/a\tb"] {
+        for bad in ["/a\nb", "/a\u{1b}[31m", "/a\u{202e}b", "/a\tb", "/a\u{200E}b", "/a\u{2066}b", "/a\u{2069}b"] {
             XCTAssertEqual(AgentWindowControls.withCopyCwd([], cwd: bad), [.copyCwd(enabled: false)], "off for \(bad.debugDescription)")
             XCTAssertFalse(AgentWindowControls.copyCwd(bad, to: pb))
             XCTAssertEqual(pb.string(forType: .string), "old", "nothing written for \(bad.debugDescription)")
@@ -1015,6 +1015,12 @@ final class AgentWindowSidebarMenuTests: XCTestCase {
         XCTAssertEqual(AgentWindowControls.withCopyCwd([], cwd: ok), [.copyCwd(enabled: true)])
         XCTAssertTrue(AgentWindowControls.copyCwd(ok, to: pb))
         XCTAssertEqual(pb.string(forType: .string), ok)
+        // #2470: ZWJ (emoji sequence), ZWNJ and soft hyphen are not bidi controls: still copyable.
+        for fine in ["/a\u{200D}b", "/\u{1F468}\u{200D}\u{1F4BB}", "/a\u{200C}b", "/a\u{00AD}b"] {
+            XCTAssertEqual(AgentWindowControls.withCopyCwd([], cwd: fine), [.copyCwd(enabled: true)], "on for \(fine.debugDescription)")
+            XCTAssertTrue(AgentWindowControls.copyCwd(fine, to: pb))
+            XCTAssertEqual(pb.string(forType: .string), fine)
+        }
     }
 
     /// The row menu's snapshot holds the item right after Open in terminal and Open to the Side (before Rename), on

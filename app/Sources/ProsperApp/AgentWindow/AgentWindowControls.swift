@@ -313,10 +313,15 @@ enum AgentWindowControls {
         return out
     }
 
-    /// #2469: a cwd may be copied when it is known and holds no control or format scalar (Cc/Cf: newline, tab, ESC,
-    /// the bidi overrides), which would paste as a command or a disguised path into a shell.
+    /// #2469/#2470: a cwd may be copied when it is known and holds no control scalar (Cc: newline, tab, ESC) and no bidi
+    /// control (U+200E/F, U+202A-E, U+2066-9), which would paste as a command or a disguised path into a shell. Other
+    /// format scalars (ZWJ, ZWNJ, soft hyphen) stay allowed: real folder names hold them.
     static func copyable(_ cwd: String) -> Bool {
-        !cwd.isEmpty && !cwd.unicodeScalars.contains { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format }
+        !cwd.isEmpty && !cwd.unicodeScalars.contains {
+            $0.properties.generalCategory == .control
+                || $0.value == 0x200E || $0.value == 0x200F
+                || (0x202A...0x202E).contains($0.value) || (0x2066...0x2069).contains($0.value)
+        }
     }
 
     /// Puts `cwd` (as it is, no newline) on `pb` as its only string. Empty or not copyable: nothing is written (the item is off).
