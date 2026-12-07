@@ -1,0 +1,20 @@
+{
+ "entry": "2451",
+ "filter": "AgentIslandApplyStepTests|PerfRecorderTests/testFlooredOpsWriteOnlySlowCallsButStillNameTheStall",
+ "mutants": [
+  {
+   "name": "apply-step-follow-dropped",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        step(\"island.apply.follow\")\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "apply-step-filters-not-floored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "\"island.apply.filters\", \"island.apply.history\"",
+   "new": "\"island.apply.history\"",
+   "expect": "killed"
+  }
+ ]
+}

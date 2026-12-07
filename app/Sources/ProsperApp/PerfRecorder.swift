@@ -307,13 +307,19 @@ final class PerfRecorder {
     /// these per-poll, per-keystroke and per-output ops (the 1 s island poll alone is 86,400 calls a day), which would
     /// fill the 5 MB day file (`PerfStore.dayMaxBytes`) and so drop the day's stall records. Attribution is never floored.
     nonisolated static let opFloorNs: UInt64 = 2_000_000
+    /// Test seam for the rows that read every step's op line (nil in the app): the floor those rows use instead.
+    nonisolated(unsafe) static var floorForTests: UInt64?
     nonisolated static let flooredOps: Set<String> = [
         "island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret", "term.drain", "transcript.publish",
         "clip.capture", "extmenu.set", "stats.render",
+        // #2451: the steps of island.apply (the layout step is island.layout).
+        "island.apply.overlay", "island.apply.deferred", "island.apply.planUsage", "island.apply.storeSessions",
+        "island.apply.reprobe", "island.apply.follow", "island.apply.autoAllow", "island.apply.publish",
+        "island.apply.filters", "island.apply.history", "island.apply.cards",
     ]
 
     /// #2359: a floored op also writes at most this many op lines per clock hour; past it, its lines are dropped until
-    /// the next hour. Bound: 10 ops x 100 x 24 x ~75 B = ~1.8 MB/day, under the 5 MB day share whatever the load.
+    /// the next hour. Bound: 21 ops x 100 x 24 x ~75 B = ~3.8 MB/day, under the 5 MB day share whatever the load.
     nonisolated static let flooredOpsPerHour = 100
     /// Floored names only: name -> (clock hour, lines written in it). recordOp also runs off main, hence the lock.
     private nonisolated static let flooredLines = OSAllocatedUnfairLock(initialState: [String: (hour: Double, count: Int)]())
@@ -334,7 +340,7 @@ final class PerfRecorder {
     /// `now` is a seam for the hourly cap's rows; callers use the default.
     nonisolated static func recordOp(_ name: String, ns: UInt64, now: TimeInterval = Date().timeIntervalSince1970) {
         guard let sink else { return }
-        if !flooredOps.contains(name) || ns >= opFloorNs && takeFlooredLine(name, at: now) {
+        if !flooredOps.contains(name) || ns >= (floorForTests ?? opFloorNs) && takeFlooredLine(name, at: now) {
             sink.append(PerfRecord(t: now, type: "op", ms: PerfRecord.ms(ns), op: name))
         }
         // #2359: the stall record names the slowest op of its iteration, floored or not; only main ops run inside a main iteration.

@@ -53,15 +53,15 @@
   {
    "name": "2359-floorIgnored",
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
-   "old": "if !flooredOps.contains(name) || ns >= opFloorNs && takeFlooredLine(name, at: now) {",
+   "old": "if !flooredOps.contains(name) || ns >= (floorForTests ?? opFloorNs) && takeFlooredLine(name, at: now) {",
    "new": "if true {",
    "expect": "killed",
-   "note": "ns >= opFloorNs && takeFlooredLine(name, at: now) {` -> `if true {`"
+   "note": "ns >= (floorForTests ?? opFloorNs) && takeFlooredLine(name, at: now) {` -> `if true {`"
   },
   {
    "name": "2359-floorExcludesEqual",
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
-   "old": "ns >= opFloorNs && takeFlooredLine",
+   "old": "ns >= (floorForTests ?? opFloorNs) && takeFlooredLine",
    "new": "ns > opFloorNs && takeFlooredLine",
    "expect": "killed",
    "note": "part 2: island.apply at exactly 2 ms writes no line; op lines [xray.apply, agents.switch]"
@@ -69,8 +69,8 @@
   {
    "name": "2359-floorAllOps",
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
-   "old": "if !flooredOps.contains(name) || ns >= opFloorNs && ",
-   "new": "if ns >= opFloorNs && ",
+   "old": "if !flooredOps.contains(name) || ns >= (floorForTests ?? opFloorNs) && ",
+   "new": "if ns >= (floorForTests ?? opFloorNs) && ",
    "expect": "killed",
    "note": "ns >= opFloorNs && ` -> `if ns >= opFloorNs && `"
   },

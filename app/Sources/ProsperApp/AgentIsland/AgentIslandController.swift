@@ -451,25 +451,42 @@ final class AgentIslandController {
         guard timer != nil, let store else { return }   // a tick that raced teardown
         let perfOp = Perf.begin("island.apply")   // #2359: measurement only
         defer { Perf.end("island.apply", perfOp) }
+        // #2451: each step is its own floored op, island.apply.<step>, so a slow apply names its step in the field.
+        // The layout step is island.layout.
+        var cur: (name: StaticString, op: PerfOp)?
+        func step(_ name: StaticString?) {
+            if let c = cur { Perf.end(c.name, c.op) }
+            cur = name.map { ($0, Perf.begin($0)) }
+        }
+        defer { step(nil) }
+        step("island.apply.overlay")
         listedDirs = dirs
         let sessions = withMoved(withSent(sessions))
         // #768: only ages moved and nobody sees them (collapsed, or the display
         // asleep or locked): Live status and the watch stream still get the list,
         // the store, cards and panel do not.
         if !(store.expanded || windowWatching) || screen.hidden, AgentIsland.onlyActivityMoved(sessions, store.sessions) {
+            step("island.apply.deferred")
             deferred = sessions
             recheckHuman()   // #791: a print on a row left to the human is all that moved
             onSessions?(published(sessions))
             return
         }
         deferred = nil
+        step("island.apply.planUsage")
         readPlanUsage()
+        step("island.apply.storeSessions")
         let was = Set(store.sessions.map(\.key))
         store.sessions = sessions
+        step("island.apply.reprobe")
         reprobeIfStale()
+        step("island.apply.follow")
         followBundledDch(sessions)   // #2378
+        step("island.apply.autoAllow")
         checkAutoAllow()   // #751: decided before the list is published
+        step("island.apply.publish")
         publish()
+        step("island.apply.filters")
         let live = Set(sessions.map(\.key))
         store.notices = store.notices.filter { live.contains($0.key) }
         // #580: a session that ended (a Stop) takes its row's text with it, so a
@@ -478,6 +495,7 @@ final class AgentIslandController {
             store.actions = store.actions.filter { $0.key.name.isEmpty || live.contains($0.key) || runner.isBusy($0.key) }
         }
         killedRows = killedRows.filter { live.contains($0.key) || runner.isBusy($0.key) }
+        step("island.apply.history")
         // #581: the last session gone: one history read, so its record can keep the
         // island. On that edge only, never per tick.
         // ponytail: with no history yet the collapsed ear hides for the ~100 ms the
@@ -486,7 +504,9 @@ final class AgentIslandController {
         // terminal killed it) is that edge too, so its record reaches the window's History.
         // #1320 (QA #535 INFO c): the island's own History tab open is that edge too (its Resume interrupted count).
         if !was.isEmpty, sessions.isEmpty || (windowWatching || store.historyTab) && !was.isSubset(of: live) { refreshHistory() }
+        step("island.apply.cards")
         refreshCards()
+        step(nil)
         let layoutOp = Perf.begin("island.layout")
         layout()
         Perf.end("island.layout", layoutOp)

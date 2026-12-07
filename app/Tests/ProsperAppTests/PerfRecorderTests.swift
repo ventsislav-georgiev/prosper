@@ -167,9 +167,9 @@ final class PerfRecorderTests: XCTestCase {
     /// op outside the floored set (xray.*, agents.*) still writes every call.
     func testFlooredOpsWriteOnlySlowCallsButStillNameTheStall() throws {
         XCTAssertEqual(PerfRecorder.opFloorNs, 2_000_000)
-        XCTAssertEqual(PerfRecorder.flooredOps, ["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret",
+        XCTAssertEqual(PerfRecorder.flooredOps, Set(["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret",
                                                  "term.drain", "transcript.publish", "clip.capture", "extmenu.set",
-                                                 "stats.render"])
+                                                 "stats.render"]).union(AgentIslandApplyStepTests.steps))
         let store = PerfStore(dir: try tempDir())
         let r = PerfRecorder(store: store)
         r.windowCensus = { PerfRecorder.WindowCensus(visible: 1, all: 1, top: [:]) }
