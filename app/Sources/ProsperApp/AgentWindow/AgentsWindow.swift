@@ -1749,9 +1749,16 @@ struct AgentSidebarRowSlot: View, Equatable {
     let show: AgentIslandRowDetails
     let model: AgentWindowModel
     /// #2462: this row's hover and menu-open mark, local to the row (never the store), so a hover redraws this slot alone.
-    @StateObject private var pointer = AgentRowPointer()
+    /// #2467: @State, not @StateObject: the slot keeps the instance without observing it, so a hover publish does not re-run
+    /// this body; only AgentRowPointerFill (@ObservedObject) redraws. The body must not read a @Published field of it.
+    @State private var pointer = AgentRowPointer()
     /// Tests: called with the row's title on every body evaluation (nil in the product).
     static var bodyProbe: ((String) -> Void)?
+    #if DEBUG
+    /// Tests (#2467): body evaluations of any slot, and the pointer the slot holds (so a test can drive its hover).
+    @MainActor static var bodyCalls = 0
+    @MainActor static var pointerProbe: ((AgentRowPointer) -> Void)?
+    #endif
 
     /// #2094 round 4: every stored input the body draws, so a list walk that changes the row, its number or Row details
     /// re-runs this body (the flag's own changes reach it through @ObservedObject; one flag per row id, so an equal row
@@ -1762,6 +1769,9 @@ struct AgentSidebarRowSlot: View, Equatable {
 
     var body: some View {
         let _ = Self.bodyProbe?(row.title)
+        #if DEBUG
+        let _ = { Self.bodyCalls += 1; Self.pointerProbe?(pointer) }()
+        #endif
         Button { model.click(row.id, flags: AgentWindowModel.clickFlags(NSApp.currentEvent)) } label: {   // #900 B2 step 6b1: read with the gate on only
             AgentSidebarRowView(row: row, selected: flag.selected,
                                 number: number, inView: flag.inView,

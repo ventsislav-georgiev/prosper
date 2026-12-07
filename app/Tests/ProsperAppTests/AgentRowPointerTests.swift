@@ -153,8 +153,32 @@ final class AgentRowPointerTests: XCTestCase {
         let start = try XCTUnwrap(src.range(of: "struct AgentSidebarRowSlot: View, Equatable {"))
         let stop = try XCTUnwrap(src.range(of: "final class AgentRowPointer: ObservableObject {", range: start.upperBound..<src.endIndex))
         let slot = String(src[start.upperBound..<stop.lowerBound])
-        XCTAssertTrue(slot.contains("@StateObject private var pointer = AgentRowPointer()"))
+        XCTAssertTrue(slot.contains("@State private var pointer = AgentRowPointer()"))
         XCTAssertTrue(slot.contains(".background(AgentRowPointerFill(pointer: pointer, selected: flag.selected))"))
         XCTAssertTrue(slot.contains(".onHover { pointer.hover($0) }"))
+    }
+
+    /// #2467: a hover enter/exit on the slot's own pointer does not re-run the slot body (the fill alone redraws).
+    func testAHoverDoesNotReRunTheSlotBody() {
+        let d1 = AgentWindowD1Tests()
+        let m = d1.windowModel(d1.store([d1.session("api", .idle, ago: 60, agents: 0)]))
+        m.setVisible(true)
+        defer { m.close() }
+        guard let row = m.sections.first?.rows.first else { return XCTFail("no row") }
+        var held: AgentRowPointer?
+        AgentSidebarRowSlot.pointerProbe = { held = $0 }
+        defer { AgentSidebarRowSlot.pointerProbe = nil }
+        let host = NSHostingView(rootView: AgentSidebarRowSlot(flag: m.rowFlags.flag(row.id), row: row, number: nil,
+                                                               mini: false, show: .all, model: m).frame(width: 240, height: 60))
+        host.frame = NSRect(x: 0, y: 0, width: 240, height: 60)
+        func settle() { for _ in 0..<3 { RunLoop.current.run(until: Date().addingTimeInterval(0.02)); host.layoutSubtreeIfNeeded() } }
+        settle()
+        XCTAssertGreaterThan(AgentSidebarRowSlot.bodyCalls, 0)
+        guard let p = held else { return XCTFail("no pointer") }
+        let before = AgentSidebarRowSlot.bodyCalls
+        p.hover(true); settle()
+        XCTAssertTrue(p.hovered)
+        p.hover(false); settle()
+        XCTAssertEqual(AgentSidebarRowSlot.bodyCalls, before, "a hover re-ran the slot body")
     }
 }

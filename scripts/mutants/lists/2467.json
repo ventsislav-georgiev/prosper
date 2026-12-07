@@ -1,0 +1,13 @@
+{
+ "entry": "2467",
+ "filter": "AgentRowPointerTests",
+ "mutants": [
+  {
+   "name": "slot-observes-pointer",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "@State private var pointer = AgentRowPointer()",
+   "new": "@StateObject private var pointer = AgentRowPointer()",
+   "expect": "killed"
+  }
+ ]
+}

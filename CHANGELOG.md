@@ -34,6 +34,7 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: the drawer can also dock at the bottom of the session area (its two halves side by side, a third of the
   height by default; drag its top edge to resize) or on the left, next to the sidebar: pick Dock at Bottom or Dock
   Left from the drawer header's menu. (#2458)
+- Sidebar: hovering a session row redraws only its highlight, not the whole row. (#2467)
 - Agent Sessions: a session's model and effort badges change as soon as /effort or /model is run in it, instead
   of keeping the old level until its next answer, also before its first answer and for a model id with a [1m]
   style suffix; an /effort switch alone keeps the model badge. (#2464, #2466, #2468)
