@@ -281,7 +281,9 @@ final class XrayLookTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/AgentWindow")
         let panel = try String(contentsOf: dir.appendingPathComponent("XrayPanel.swift"), encoding: .utf8)
         let card = try String(contentsOf: dir.appendingPathComponent("XrayCardPresenter.swift"), encoding: .utf8)
-        for s in [".background(XrayInk.surface)", "Rectangle().fill(XrayInk.edge).frame(width: 1)", "XrayDrawer.shade.frame("] {
+        // #2458: the outline and the shade on whichever side the terminal is (a bottom drawer's line is horizontal; left's shade mirrors)
+        for s in [".background(XrayInk.surface)", "Rectangle().fill(XrayInk.edge).frame(width: row ? nil : 1, height: row ? 1 : nil)",
+                  "(at == .left ? XrayDrawer.leftShade : XrayDrawer.shade).frame("] {
             XCTAssertTrue(panel.contains(s), "the drawer: \(s)")
         }
         for s in ["shape.fill(XrayInk.surface)", "shape.strokeBorder(XrayInk.edge, lineWidth: 1)", "p.hasShadow = true"] {

@@ -4055,10 +4055,10 @@ struct AgentPaneArea: View {
 
     var body: some View {
         let _ = Self.areaProbe?()
-        XrayDockGeometry { proxy, dockInset in   // #2055: a GeometryReader that also reads the room the drawer took
+        XrayDockGeometry { proxy, room in   // #2055: a GeometryReader that also reads the room the drawer took
             let area = CGRect(origin: .zero, size: proxy.size)
             let frames = Self.drawn(model, in: area)
-            let compact = Self.compact(model, CGSize(width: proxy.size.width + dockInset, height: proxy.size.height))
+            let compact = Self.compact(model, CGSize(width: proxy.size.width + room.width, height: proxy.size.height + room.height))
             let twoLines = Set(frames.values.map { ($0.minY * 1000).rounded() }).count > 1
             let ids = model.layout.order.filter { frames[$0] != nil }
             let kept = keptSizes.hidden(model, drawn: frames, in: area)
@@ -4124,23 +4124,29 @@ struct AgentPaneArea: View {
                         .position(x: d.hitArea.midX, y: d.hitArea.midY)
                 }
             }
-            // #2055: the whole site (the docked drawer's room included); 0: the area's own frame, as before
-            .frame(width: proxy.size.width + dockInset, height: proxy.size.height, alignment: .topLeading)
+            // #2055: the whole site (the docked drawer's room included); 0: the area's own frame, as before. #2458: a room
+            // on the leading edge: the panes stay at the trailing end and the site starts the room's width to the left
+            .frame(width: proxy.size.width + room.width, height: proxy.size.height + room.height,
+                   alignment: room.leading > 0 ? .topTrailing : .topLeading)
             // #1476 (operator: "One for the window"): several panes: one X-ray drawer at the area's trailing edge for the
             // focused pane, under the top row's headers (#2055 docked: full height, in the room the panes made); one pane:
-            // the pane draws it as before (AgentDetailView).
-            .overlay(alignment: .trailing) {
+            // the pane draws it as before (AgentDetailView). #2458: at the placement's edge (left, bottom: XrayDrawer's own
+            // alignment; the overlay is the whole site)
+            .overlay {
                 if compact {
                     XrayDrawer(pane: model.layout.focused, target: shownTarget)
-                        .padding(.top, dockInset > 0 ? 0 : AgentCompactHeader.height + 1)
+                        // a bottom drawer sits under the panes, a docked side one takes the full height
+                        .padding(.top, room.length > 0 || room.edge == .bottom ? 0 : AgentCompactHeader.height + 1)
                         .environment(\.agentPaneID, model.layout.focused)   // its links and probe: the focused pane's, as in the pane
                 }
             }
-            .overlay(alignment: .topLeading) { confirmCard(frames, in: area) }   // #1930: over everything in the area
+            .overlay(alignment: .topLeading) { confirmCard(frames, in: area).offset(x: room.leading) }   // #1930: over everything in the area
+            .offset(x: -room.leading)   // #2458: the site from the room's leading edge (layout and the named space: the panes')
             // #2092: the drawer follows a focus or session change from the model (AgentsNSWindow.followXray), not here
             .coordinateSpace(.named(agentPaneAreaSpace))
-            .onAppear { feed(area) }
+            .onAppear { feed(area); model.xrayRoom = room }
             .onChange(of: proxy.size) { _, size in feed(CGRect(origin: .zero, size: size)) }
+            .onChange(of: room) { _, r in model.xrayRoom = r }   // #2458: the window's click and divider rules skip the drawer
         }
         // #2055: the room for the window's docked drawer (drawn above, in it)
         .modifier(XrayDock(pane: model.layout.focused, target: shownTarget, drawer: false) {

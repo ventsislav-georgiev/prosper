@@ -380,6 +380,76 @@ extension AgentWindowD1Tests {
         } }
     }
 
+    /// #2458: two columns, the window's one drawer docked left, then at the bottom. Left: the drawer at the area's leading
+    /// edge, the room's width, the panes start where it ends; the bottom: the area's full width under the panes, 1/3 of its
+    /// height, the panes end where it starts. The model's room follows (paneAreaFrame takes it off). r2: the probe's rects
+    /// are in agentPaneAreaSpace, which moves with the site's offset, so the left placement is also read in the window:
+    /// each probe's hidden anchor view (AgentProbeReport) sits at its content's frame in the host, and a click in the room
+    /// lands in the drawer. Mutant 2458-left-offset (the site not offset by the leading room) fails "left, window: ...".
+    @MainActor
+    func testXrayDockSplitLayoutLeftAndBottomPlacements() throws {
+        let restore = XrayRemoteChipTests.dockSaved(), placed = XrayPlacementTests.saved()
+        defer { placed(); restore(); AgentPaneArea.probe = nil }
+        XrayPanels.shared.docked = true
+        XrayDrawerWidth.shared.reset()
+        XraySplit.bottom.reset()
+        try xrayButtonSeams([1, 78, 0]) { _ in try xrayButtonSplit { m, win, api, _ in
+            final class Seen { var panes: [UUID: CGRect] = [:]; var drawer: CGRect? }
+            let seen = Seen(), size = CGSize(width: 1400, height: 600)
+            AgentPaneArea.probe = { k, p, r in if k == "pane" { seen.panes[p] = r } else if k == "xray" { seen.drawer = r } }
+            defer { AgentPaneArea.probe = nil; win.contentView = nil }
+            XCTAssertTrue(AgentPaneArea.compact(m, size), "control: two columns fit")
+            if XrayPanels.shared.open[api] == nil { XCTAssertTrue(win.toggleXray(), "the drawer opens on api") }
+            XrayPanels.shared.placement = .left
+            let room = XrayDock.inset(open: true, docked: true, settled: XrayDrawerWidth.shared.settled, offered: size.width)
+            let host = xrayDockArea(m, win, size)
+            let lead = { seen.panes.values.map(\.minX).min() ?? -1 }, trail = { seen.panes.values.map(\.maxX).max() ?? -1 }
+            XrayRemoteChipTests.layOut(host, until: { abs((seen.drawer?.maxX ?? -9) - lead()) < 1 && seen.panes.count == 2 })
+            let l = try XCTUnwrap(seen.drawer, "left: the drawer is drawn")
+            XCTAssertEqual(l.width, room, accuracy: 1, "left: the drawer's width")
+            XCTAssertEqual(l.height, size.height, accuracy: 1, "left, docked: the full height")
+            XCTAssertEqual(l.maxX, lead(), accuracy: 1, "left: the panes start where the drawer ends")
+            XCTAssertEqual(trail() - l.minX, size.width, accuracy: 1, "left: drawer and panes fill the area")
+            XCTAssertEqual(m.xrayRoom, XrayRoom(edge: .leading, length: room), "the model's room")
+            // r2: where the drawer and the panes land in the window (the host is the area, at the window's origin)
+            var anchors: [CGRect] = []
+            func walk(_ v: NSView) {
+                if v is AgentProbeOwner.Anchor { anchors.append(v.convert(v.bounds, to: host)) }
+                v.subviews.forEach(walk)
+            }
+            walk(host)
+            let at = { (r: CGRect) in anchors.filter { abs($0.width - r.width) < 0.5 && abs($0.height - r.height) < 0.5 } }
+            let wd = try XCTUnwrap(at(l).first, "left, window: the drawer's anchor (\(anchors))")
+            let wp = anchors.filter { a in seen.panes.values.contains { at($0).contains(a) } }
+            print("#2458 r2 left, window: drawer \(wd), panes \(wp), room \(room)")
+            XCTAssertEqual(wd.minX, 0, accuracy: 1, "left, window: the drawer at the area's leading edge")
+            XCTAssertEqual(wd.width, room, accuracy: 1, "left, window: the drawer's width")
+            XCTAssertEqual(Set(wp.map(\.minX)).count, 2, "left, window: both panes' columns")   // a pane holds two anchors of its size
+            XCTAssertEqual(wp.map(\.minX).min() ?? -1, wd.maxX, accuracy: 1, "left, window: the panes start at the drawer's end")
+            XCTAssertLessThanOrEqual(wp.map(\.maxX).max() ?? .infinity, size.width + 1, "left, window: nothing beyond the area's trailing edge")
+            XCTAssertEqual(wp.map(\.maxX).max() ?? -1, size.width, accuracy: 1, "left, window: the panes reach the trailing edge")
+            let p = CGPoint(x: room / 2, y: 300), v = host.hitTest(host.superview.map { host.convert(p, to: $0) } ?? p)
+            XCTAssertTrue(v != nil && !(v is AgentWindowDragView), "left, window: a click in the room is the drawer's: \(String(describing: v))")
+            XrayPanels.shared.placement = .bottom
+            let h = XraySplit.height(XraySplit.bottom.settled, in: size.height)
+            let low = { seen.panes.values.map(\.maxY).max() ?? -1 }
+            XrayRemoteChipTests.layOut(host, until: { (seen.drawer?.width ?? 0) > size.width - 1 && abs((seen.drawer?.minY ?? 0) - low()) < 1 })
+            let b = try XCTUnwrap(seen.drawer, "bottom: the drawer is drawn")
+            XCTAssertEqual(b.width, size.width, accuracy: 1, "bottom: the area's full width")
+            XCTAssertEqual(b.height, h, accuracy: 1, "bottom: 1/3 of the area")
+            XCTAssertEqual(b.minY, low(), accuracy: 1, "bottom: the panes end where the drawer starts")
+            XCTAssertEqual(b.maxY - (seen.panes.values.map(\.minY).min() ?? 0), size.height, accuracy: 1, "bottom: the full height")
+            XCTAssertEqual(trail() - lead(), size.width, accuracy: 1, "bottom: the panes take the full width")
+            XCTAssertEqual(m.xrayRoom, XrayRoom(edge: .bottom, length: h), "the model's room")
+            let with = try XCTUnwrap(m.paneAreaFrame(in: size))
+            m.xrayRoom = XrayRoom()
+            let without = try XCTUnwrap(m.paneAreaFrame(in: size))
+            m.xrayRoom = XrayRoom(edge: .bottom, length: h)
+            XCTAssertEqual(with.height, without.height - h, accuracy: 0.5, "a click in the drawer is in no pane")
+            XCTAssertEqual(with.width, without.width, accuracy: 0.5)
+        } }
+    }
+
     /// #2068 n2 (QA R2055a): the session changed THROUGH THE MODEL (the sidebar's pick), never a direct xrayShown call: the
     /// window's followXray (#2092: told by the model, wired here as makeWindow wires it) applies the window's state (#2263).
     /// Red with followXray's `else { xrayShown() }` gone (mutant dock-onchange-unwired): api's panel stays open over web.

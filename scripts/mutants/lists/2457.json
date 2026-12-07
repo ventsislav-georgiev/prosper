@@ -12,8 +12,8 @@
   {
    "name": "placement-switch",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "stored == .sidebar && sidebarFull ? .sidebar : .right",
-   "new": "stored == .sidebar ? .sidebar : .right",
+   "old": "case .sidebar: sidebarFull ? .sidebar : .right",
+   "new": "case .sidebar: .sidebar",
    "expect": "killed"
   },
   {
@@ -54,14 +54,14 @@
   {
    "name": "dock-inset-sidebar",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "            && XrayPlacement.drawn(panels.placement, sidebarFull: sidebarFull) == .right\n        let inset",
-   "new": "        let inset",
+   "old": "&& panels.open[pane]?.target == target && at != .sidebar",
+   "new": "&& panels.open[pane]?.target == target",
    "expect": "killed"
   },
   {
    "name": "sidebar-drag-store",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        Preferences.xraySidebarFraction = Double(fraction)\n",
+   "old": "        store(Double(fraction))\n",
    "new": "",
    "expect": "killed"
   }

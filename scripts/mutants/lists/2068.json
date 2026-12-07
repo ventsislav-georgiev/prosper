@@ -13,8 +13,8 @@
   {
    "name": "dock-compact-no-room",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "Self.compact(model, CGSize(width: proxy.size.width + dockInset, height:",
-   "new": "Self.compact(model, CGSize(width: proxy.size.width, height:",
+   "old": "Self.compact(model, CGSize(width: proxy.size.width + room.width, height: proxy.size.height + room.height))",
+   "new": "Self.compact(model, CGSize(width: proxy.size.width, height: proxy.size.height))",
    "expect": "killed"
   },
   {

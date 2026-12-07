@@ -8,7 +8,8 @@ import XCTest
 /// seams and never-shown windows; every setting in the XCTest scratch defaults, put back after; no menu is opened.
 @MainActor
 final class XrayPlacementTests: XCTestCase {
-    static let keys = ["xrayPlacement", "xrayHiddenBand", "xraySidebarFraction", "xrayBottomFraction", "xrayTopCollapsed"]
+    static let keys = ["xrayPlacement", "xrayHiddenBand", "xraySidebarFraction", "xrayBottomFraction", "xrayTopCollapsed",
+                       "xrayDockBottomFraction"]
 
     /// The keys as they are now; the closure puts them back (and the shared models' state with them).
     static func saved() -> @MainActor () -> Void {
@@ -77,9 +78,108 @@ final class XrayPlacementTests: XCTestCase {
         XCTAssertTrue(b.shown != nil, "its tab is shown")
         XCTAssertFalse(b.topShown)
         Preferences.xraySidebarFraction = 0.5
-        XCTAssertEqual(XraySidebarSplit().fraction, 0.5)
+        XCTAssertEqual(XraySplit(.sidebar).fraction, 0.5)
         Preferences.xraySidebarFraction = nil
-        XCTAssertEqual(XraySidebarSplit().fraction, XraySidebarSplit.standard)
+        XCTAssertEqual(XraySplit(.sidebar).fraction, XraySplit.standard)
+    }
+
+    /// #2458: the new placements and the bottom dock's height round-trip; the bottom split reads its own key, never the
+    /// sidebar's. Mutant 2458-bottom-key (the bottom split reads the sidebar's key) fails "its own key".
+    func testXrayPlacementBottomAndLeftRoundTripAndTheBottomFraction() {
+        let restore = Self.saved()
+        defer { restore() }
+        let d = Preferences.defaults
+        for k in Self.keys { d.removeObject(forKey: k) }
+        for p in [XrayPlacement.bottom, .left] {
+            Preferences.xrayPlacement = p
+            XCTAssertEqual(Preferences.xrayPlacement, p)
+            XCTAssertEqual(d.string(forKey: "xrayPlacement"), p.rawValue)
+            XrayDrawerMenuItem.run(.place(p))
+            XCTAssertEqual(XrayPanels.shared.placement, p, "the menu sets it")
+        }
+        XCTAssertEqual(XrayPlacement.bottom.rawValue, "bottom")
+        XCTAssertEqual(XrayPlacement.left.rawValue, "left")
+        XCTAssertTrue(Preferences.xrayDockBottomFraction == nil, "unset")
+        XCTAssertEqual(XraySplit(.bottom).fraction, XraySplit.standard, "unset: 1/3")
+        Preferences.xrayDockBottomFraction = 0.45
+        Preferences.xraySidebarFraction = 0.2
+        XCTAssertEqual(XraySplit(.bottom).fraction, 0.45, accuracy: 1e-9, "its own key")
+        XCTAssertEqual(XraySplit(.sidebar).fraction, 0.2, accuracy: 1e-9)
+        d.set(true, forKey: "xrayDockBottomFraction")
+        XCTAssertTrue(Preferences.xrayDockBottomFraction == nil, "a Bool is not a fraction")
+        d.set("0.4", forKey: "xrayDockBottomFraction")
+        XCTAssertTrue(Preferences.xrayDockBottomFraction == nil, "a string is not a fraction")
+        Preferences.xrayDockBottomFraction = nil
+        XCTAssertTrue(d.object(forKey: "xrayDockBottomFraction") == nil, "nil removes the key")
+    }
+
+    /// #2458: the bottom drag is stored once at its end in its own key, and the panes' room follows the settled fraction
+    /// (the one from the drag's start) until then. Mutant 2458-bottom-settled (settled reads the live fraction) fails
+    /// "the room waits".
+    func testXrayPlacementBottomDragSettlesAtItsEnd() {
+        let restore = Self.saved()
+        defer { restore() }
+        Preferences.xrayDockBottomFraction = nil
+        Preferences.xraySidebarFraction = nil
+        let s = XraySplit(.bottom), total: CGFloat = 900
+        XCTAssertEqual(s.settled, XraySplit.standard, accuracy: 1e-9)
+        s.dragged(by: -sz(100), in: total)
+        XCTAssertGreaterThan(s.fraction, XraySplit.standard, "up: taller, live")
+        XCTAssertEqual(s.settled, XraySplit.standard, accuracy: 1e-9, "the room waits for the drag's end")
+        XCTAssertTrue(Preferences.xrayDockBottomFraction == nil, "not stored during the drag")
+        s.ended()
+        XCTAssertEqual(s.settled, s.fraction, "settled at the end")
+        XCTAssertEqual(Preferences.xrayDockBottomFraction ?? 0, Double(s.fraction), accuracy: 1e-9, "stored at the end")
+        XCTAssertTrue(Preferences.xraySidebarFraction == nil, "the sidebar's key untouched")
+        s.reset()
+        XCTAssertTrue(Preferences.xrayDockBottomFraction == nil, "reset removes the key")
+    }
+
+    /// #2458: drawn() for the new placements: left always (as right), bottom only in a site tall enough for the drawer's
+    /// and the panes' minimum, else right (the stored choice kept); unknown height fits. Mutant 2458-bottom-fallback (fits
+    /// always true) fails "too short".
+    func testXrayPlacementDrawnFallbacks() {
+        let m = XraySplit.minimum
+        XCTAssertEqual(XrayPlacement.drawn(.left, sidebarFull: false, height: 10), .left)
+        XCTAssertEqual(XrayPlacement.drawn(.left, sidebarFull: true), .left)
+        XCTAssertEqual(XrayPlacement.drawn(.bottom, sidebarFull: false), .bottom, "unknown height: it fits")
+        XCTAssertEqual(XrayPlacement.drawn(.bottom, sidebarFull: false, height: 2 * m), .bottom)
+        XCTAssertEqual(XrayPlacement.drawn(.bottom, sidebarFull: true, height: 2 * m - 1), .right, "too short: right")
+        XCTAssertEqual(XrayPlacement.drawn(.sidebar, sidebarFull: false, height: 900), .right)
+        XCTAssertTrue(XraySplit.fits(.infinity))
+        XCTAssertTrue(XraySplit.fits(.nan), "not finite: unknown")
+        XCTAssertFalse(XraySplit.fits(239, minimum: 120))
+        XCTAssertTrue(XraySplit.fits(240, minimum: 120))
+        XCTAssertEqual(XrayPlacement.left.edge, .leading)
+        XCTAssertEqual(XrayPlacement.right.edge, .trailing)
+        XCTAssertEqual(XrayPlacement.bottom.edge, .bottom)
+    }
+
+    /// #2458: the room each placement takes: right and left the drawer's width on their edge (docked only), the bottom
+    /// 1/3 of the site's height (always docked, clamped), the sidebar none; XrayRoom.inset takes it off a rect. Mutants
+    /// 2458-bottom-docked (the bottom reads XrayPanels.docked) and 2458-room-leading (inset ignores a leading room).
+    func testXrayPlacementRoomPerPlacement() {
+        let size = CGSize(width: 1200, height: 900)
+        let room = { (p: XrayPlacement, docked: Bool) in
+            XrayDock.room(p, open: true, docked: docked, width: 480, split: XraySplit.standard, size: size)
+        }
+        XCTAssertEqual(room(.right, true).edge, .trailing)
+        XCTAssertEqual(room(.left, true).edge, .leading)
+        XCTAssertEqual(room(.left, true).length, room(.right, true).length, "left: right's width")
+        XCTAssertEqual(room(.left, false).length, 0, "left over the panes: no room")
+        XCTAssertEqual(room(.bottom, true).edge, .bottom)
+        XCTAssertEqual(room(.bottom, true).length, XraySplit.height(XraySplit.standard, in: 900), accuracy: 0.01, "1/3")
+        XCTAssertEqual(room(.bottom, false).length, room(.bottom, true).length, "the bottom is always docked")
+        XCTAssertEqual(room(.sidebar, true).length, 0)
+        XCTAssertEqual(XrayDock.room(.bottom, open: false, docked: true, width: 480, split: 0.5, size: size).length, 0, "closed")
+        XCTAssertEqual(XrayDock.bottomInset(open: true, settled: 0.99, offered: 900), 900 - XraySplit.minimum, accuracy: 0.01,
+                       "the panes keep the minimum")
+        let r = CGRect(x: 300, y: 30, width: 1000, height: 800)
+        XCTAssertEqual(XrayRoom(edge: .leading, length: 200).inset(r), CGRect(x: 500, y: 30, width: 800, height: 800))
+        XCTAssertEqual(XrayRoom(edge: .trailing, length: 200).inset(r), CGRect(x: 300, y: 30, width: 800, height: 800))
+        XCTAssertEqual(XrayRoom(edge: .bottom, length: 200).inset(r), CGRect(x: 300, y: 30, width: 1000, height: 600))
+        XCTAssertEqual(XrayRoom().inset(r), r, "no room")
+        XCTAssertEqual(XrayRoom(edge: .leading, length: 5000).inset(r).width, 0, "never negative")
     }
 
     /// The menu: the two dock choices (the stored one checked), a divider's worth of order, then the two band boxes,
@@ -89,16 +189,18 @@ final class XrayPlacementTests: XCTestCase {
         let bottom = "Show PRs \u{00B7} Questions \u{00B7} Schedules \u{00B7} Agents \u{00B7} Shells"
         for p in XrayPlacement.allCases {
             let items = XrayDrawerMenuItem.items(placement: p, hidden: nil)
-            XCTAssertEqual(items.map(\.title), ["Dock Right", "Dock in Sidebar", top, bottom])
-            XCTAssertEqual(items.map(\.checked), [p == .right, p == .sidebar, true, true], "\(p)")
-            XCTAssertEqual(items.map(\.enabled), [true, true, true, true], "\(p): both shown: either may hide")
+            // #2458: four placements, in the menu's order (the divider follows the last, Sidebar)
+            XCTAssertEqual(items.map(\.title), ["Dock Right", "Dock at Bottom", "Dock Left", "Dock in Sidebar", top, bottom])
+            XCTAssertEqual(items.map(\.checked), [p == .right, p == .bottom, p == .left, p == .sidebar, true, true], "\(p)")
+            XCTAssertEqual(items.map(\.enabled), [true, true, true, true, true, true], "\(p): both shown: either may hide")
         }
+        XCTAssertEqual(XrayPlacement.allCases.last, .sidebar, "the divider after Sidebar")
         let topHidden = XrayDrawerMenuItem.items(placement: .sidebar, hidden: .top)
-        XCTAssertEqual(topHidden.map(\.checked), [false, true, false, true])
-        XCTAssertEqual(topHidden.map(\.enabled), [true, true, true, false], "the bottom is the last shown: disabled")
+        XCTAssertEqual(topHidden.map(\.checked), [false, false, false, true, false, true])
+        XCTAssertEqual(topHidden.map(\.enabled), [true, true, true, true, true, false], "the bottom is the last shown: disabled")
         let bottomHidden = XrayDrawerMenuItem.items(placement: .right, hidden: .bottom)
-        XCTAssertEqual(bottomHidden.map(\.checked), [true, false, true, false])
-        XCTAssertEqual(bottomHidden.map(\.enabled), [true, true, false, true], "the top is the last shown: disabled")
+        XCTAssertEqual(bottomHidden.map(\.checked), [true, false, false, false, true, false])
+        XCTAssertEqual(bottomHidden.map(\.enabled), [true, true, true, true, false, true], "the top is the last shown: disabled")
     }
 
     /// The band toggle: a hide is stored at once, the other band takes the whole height, never both hidden (the model
@@ -174,9 +276,9 @@ final class XrayPlacementTests: XCTestCase {
     /// The sidebar dock's height: 1/3 of the sidebar unless stored, clamped so the list and the dock each keep the minimum;
     /// too short for both: halves; outside numbers never trap. Mutants 2457-sidebar-default and 2457-sidebar-clamp.
     func testXrayPlacementSidebarHeightDefaultStoredAndClamped() {
-        let h = { (f: CGFloat, t: CGFloat) in XraySidebarSplit.height(f, in: t, minimum: 120) }
-        XCTAssertEqual(XraySidebarSplit.standard, 1.0 / 3, accuracy: 1e-9)
-        XCTAssertEqual(h(XraySidebarSplit.standard, 900), 300, accuracy: 0.01, "1/3 by default")
+        let h = { (f: CGFloat, t: CGFloat) in XraySplit.height(f, in: t, minimum: 120) }
+        XCTAssertEqual(XraySplit.standard, 1.0 / 3, accuracy: 1e-9)
+        XCTAssertEqual(h(XraySplit.standard, 900), 300, accuracy: 0.01, "1/3 by default")
         XCTAssertEqual(h(0.5, 900), 450, accuracy: 0.01, "the stored fraction")
         XCTAssertEqual(h(0.01, 900), 120, "the dock keeps its minimum")
         XCTAssertEqual(h(0.99, 900), 780, "the list keeps its minimum")
@@ -192,17 +294,17 @@ final class XrayPlacementTests: XCTestCase {
         let restore = Self.saved()
         defer { restore() }
         Preferences.xraySidebarFraction = nil
-        let s = XraySidebarSplit(), total: CGFloat = sz(900)
-        let from = XraySidebarSplit.height(s.fraction, in: total)
+        let s = XraySplit(.sidebar), total: CGFloat = sz(900)
+        let from = XraySplit.height(s.fraction, in: total)
         s.dragged(by: -sz(150), in: total)
-        XCTAssertEqual(XraySidebarSplit.height(s.fraction, in: total), from + sz(150), accuracy: 0.5, "up: taller")
+        XCTAssertEqual(XraySplit.height(s.fraction, in: total), from + sz(150), accuracy: 0.5, "up: taller")
         XCTAssertTrue(Preferences.xraySidebarFraction == nil, "not stored during the drag")
         s.dragged(by: sz(5000), in: total)
-        XCTAssertEqual(XraySidebarSplit.height(s.fraction, in: total), XraySidebarSplit.minimum, accuracy: 0.5, "clamped")
+        XCTAssertEqual(XraySplit.height(s.fraction, in: total), XraySplit.minimum, accuracy: 0.5, "clamped")
         s.ended()
         XCTAssertEqual(Preferences.xraySidebarFraction ?? 0, Double(s.fraction), accuracy: 1e-9, "stored at the end")
         s.reset()
-        XCTAssertEqual(s.fraction, XraySidebarSplit.standard)
+        XCTAssertEqual(s.fraction, XraySplit.standard)
         XCTAssertTrue(Preferences.xraySidebarFraction == nil, "reset removes the key")
     }
 }
@@ -251,6 +353,21 @@ extension XrayRemoteChipTests {
                     Self.layOut(host, until: { (seen.term?.width ?? 800) < 799 })
                     XCTAssertLessThan(seen.term?.width ?? 800, 799, "right again: the room again")
                     XCTAssertTrue(Self.terminalViews(m).0 === view && Self.terminalViews(m).1 === box, "right again: the same terminal view")
+                    // #2458: the bottom (the full width, shorter) and the left (the room on the leading side): the same view
+                    let tall = seen.term?.height ?? 0
+                    XrayPanels.shared.placement = .bottom
+                    Self.layOut(host, until: { (seen.term?.width ?? 0) > 799 && (seen.term?.height ?? 500) < tall - 50 })
+                    XCTAssertEqual(seen.term?.width ?? 0, 800, accuracy: 1, "bottom: the terminal takes the full width")
+                    XCTAssertLessThan(seen.term?.height ?? 500, tall - 50, "bottom: the terminal makes room under it")
+                    XCTAssertEqual(seen.drawer?.width ?? 0, 800, accuracy: 1, "bottom: the drawer's full width")
+                    XCTAssertEqual(seen.drawer?.minY ?? 0, seen.term?.maxY ?? -9, accuracy: 1, "bottom: under the terminal")
+                    XCTAssertTrue(Self.terminalViews(m).0 === view && Self.terminalViews(m).1 === box, "bottom: the same terminal view")
+                    XrayPanels.shared.placement = .left
+                    Self.layOut(host, until: { (seen.term?.width ?? 800) < 799 && (seen.term?.minX ?? 0) > 1 })
+                    XCTAssertGreaterThan(seen.term?.minX ?? 0, 1, "left: the room on the leading side")
+                    XCTAssertEqual(seen.term?.height ?? 0, tall, accuracy: 1, "left: the full height again")
+                    XCTAssertEqual(seen.drawer?.maxX ?? -9, seen.term?.minX ?? 0, accuracy: 1, "left: beside the terminal")
+                    XCTAssertTrue(Self.terminalViews(m).0 === view && Self.terminalViews(m).1 === box, "left: the same terminal view")
                     XCTAssertTrue(view?.window === win, "still in the window")
                 }
             }
@@ -263,7 +380,7 @@ extension XrayRemoteChipTests {
         let restore = XrayPlacementTests.saved()
         defer { restore(); AgentPaneArea.probe = nil }
         Preferences.xraySidebarFraction = nil
-        XraySidebarSplit.shared.reset()
+        XraySplit.sidebar.reset()
         try await withSeams([1, 78, 0], FakeRun()) {
             try await window { win, m in
                 final class Seen { var drawer: CGRect? }

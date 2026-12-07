@@ -19,8 +19,8 @@
   {
    "name": "outline_removed_drawer",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "Rectangle().fill(XrayInk.edge).frame(width: 1)",
-   "new": "Rectangle().fill(Color.clear).frame(width: 1)",
+   "old": "Rectangle().fill(XrayInk.edge).frame(width: row ? nil : 1, height: row ? 1 : nil)",
+   "new": "Rectangle().fill(Color.clear).frame(width: row ? nil : 1, height: row ? 1 : nil)",
    "expect": "killed"
   },
   {

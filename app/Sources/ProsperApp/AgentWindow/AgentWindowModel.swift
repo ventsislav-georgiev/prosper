@@ -1018,9 +1018,14 @@ final class AgentWindowModel: ObservableObject {
         let band = AgentWindowBand.shows(self) ? AgentWindowBand.height : 0   // #1538: the view's own rule
         // #900 B2 step 4: hidden, the pane area starts at x = 0; #1379: so does it under Slide's overlay (never shrunk)
         let lead = sidebarShown && sidebarMode != .slide ? sidebarColumnWidth + 1 : 0
-        return hasStore ? CGRect(x: lead, y: band, width: max(0, size.width - lead),
-                                 height: max(0, size.height - band)) : nil
+        // #2458: less the docked drawer's room in several panes (AgentPaneArea's own frame), so a click in it is in no pane
+        return hasStore ? xrayRoom.inset(CGRect(x: lead, y: band, width: max(0, size.width - lead),
+                                                height: max(0, size.height - band))) : nil
     }
+
+    /// #2458: the room the window's one X-ray drawer takes in the pane area (several panes, docked; AgentPaneArea writes it
+    /// on a change). Not published: only the click and divider rules read it.
+    var xrayRoom = XrayRoom()
 
     /// 7.2 / 7.6: a left mouse-down at `p` in the content of `size` (top-left origin). Outside data: a point or size that
     /// is not finite changes nothing. In the sidebar: the sidebar takes the keys. In a pane frame: the panes do, and an

@@ -1,0 +1,97 @@
+{
+ "entry": "2458",
+ "filter": "AgentWindowD1Tests/testXrayDockSplitLayoutLeftAndBottomPlacements|XrayRemoteChipTests|XrayPlacementTests",
+ "mutants": [
+  {
+   "name": "bottom-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .bottom: XraySplit.fits(height) ? .bottom : .right",
+   "new": "case .bottom: .bottom",
+   "expect": "killed"
+  },
+  {
+   "name": "left-drawn-right",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .right, .left: stored",
+   "new": "case .right, .left: .right",
+   "expect": "killed"
+  },
+  {
+   "name": "bottom-default",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "fraction = Self.stored(key).map { CGFloat($0) } ?? XraySplit.standard",
+   "new": "fraction = Self.stored(key).map { CGFloat($0) } ?? (key == .bottom ? 0.5 : XraySplit.standard)",
+   "expect": "killed"
+  },
+  {
+   "name": "bottom-key",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "key == .sidebar ? Preferences.xraySidebarFraction : Preferences.xrayDockBottomFraction",
+   "new": "Preferences.xraySidebarFraction",
+   "expect": "killed"
+  },
+  {
+   "name": "bottom-clamp",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "open ? XraySplit.height(settled, in: offered) : 0",
+   "new": "open ? offered * settled : 0",
+   "expect": "killed"
+  },
+  {
+   "name": "bottom-docked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "length: bottomInset(open: open, settled: settledSplit",
+   "new": "length: bottomInset(open: open && docked, settled: settledSplit",
+   "expect": "killed"
+  },
+  {
+   "name": "bottom-settled",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "what the panes make room for.\n    var settled: CGFloat { start?.fraction ?? fraction }",
+   "new": "what the panes make room for.\n    var settled: CGFloat { fraction }",
+   "expect": "killed"
+  },
+  {
+   "name": "room-leading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "CGRect(x: r.minX + leading, y: r.minY",
+   "new": "CGRect(x: r.minX, y: r.minY",
+   "expect": "killed"
+  },
+  {
+   "name": "bottom-row-height",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let height = row ? XraySplit.height(split.fraction, in: g.size.height) : g.size.height",
+   "new": "let height = g.size.height",
+   "expect": "killed"
+  },
+  {
+   "name": "dock-edge",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".padding(Edge.Set(room.edge), room.length)",
+   "new": ".padding(.trailing, room.length)",
+   "expect": "killed"
+  },
+  {
+   "name": "left-offset",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            .offset(x: -room.leading)   // #2458",
+   "new": "            // #2458",
+   "expect": "killed"
+  },
+  {
+   "name": "model-room",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "return hasStore ? xrayRoom.inset(CGRect(",
+   "new": "return hasStore ? (CGRect(",
+   "expect": "killed"
+  },
+  {
+   "name": "menu-title",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .bottom: \"Dock at Bottom\"",
+   "new": "case .bottom: \"Dock Bottom\"",
+   "expect": "killed"
+  }
+ ]
+}

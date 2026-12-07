@@ -505,11 +505,13 @@ enum Preferences {
         static let xrayTopCollapsed = "xrayTopCollapsed"
         // #2055: whether the X-ray drawer docks beside the terminal (the terminal makes room); on unless set off; per Mac, not in SyncedKeys.
         static let xrayDocked = "xrayDocked"
-        // #2457: where the X-ray drawer sits (XrayPlacement raw value: right, sidebar), the band hidden (XrayBand raw value:
+        // #2457: where the X-ray drawer sits (XrayPlacement raw value: right, bottom, left, sidebar), the band hidden (XrayBand raw value:
         // top, bottom; unset: both shown) and the sidebar dock's height as a fraction of the sidebar; per Mac, not in SyncedKeys.
         static let xrayPlacement = "xrayPlacement"
         static let xrayHiddenBand = "xrayHiddenBand"
         static let xraySidebarFraction = "xraySidebarFraction"
+        // #2458: the pane area's bottom dock's height as a fraction of the pane area; per Mac, not in SyncedKeys.
+        static let xrayDockBottomFraction = "xrayDockBottomFraction"
         // #2263: whether the Agent Sessions window's X-ray drawer is open, one value for every session; per Mac, not in SyncedKeys.
         static let xrayDrawerOpen = "xrayDrawerOpen"
         // #2263: gone (#2055's "open with new sessions" setting, #2239's per-session choices); read once by xrayDrawerOpen's seed, then removed.
@@ -1649,15 +1651,26 @@ enum Preferences {
     /// #2457: the sidebar dock's height as a fraction of the sidebar, nil when unset (the default 1/3). Outside data:
     /// anything but a finite number reads as unset; the dock clamps the rest (XraySidebarDock.height). nil removes the key.
     static var xraySidebarFraction: Double? {
-        get {
-            guard let n = defaults.object(forKey: Keys.xraySidebarFraction) as? NSNumber,
-                  CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
-            return n.doubleValue
-        }
-        set {
-            if let newValue { defaults.set(newValue, forKey: Keys.xraySidebarFraction) }
-            else { defaults.removeObject(forKey: Keys.xraySidebarFraction) }
-        }
+        get { splitFraction(Keys.xraySidebarFraction) }
+        set { setSplitFraction(newValue, Keys.xraySidebarFraction) }
+    }
+
+    /// #2458: the pane area's bottom dock's height as a fraction of the pane area, nil when unset (the default 1/3); read
+    /// and clamped as xraySidebarFraction (XraySplit.height). nil removes the key.
+    static var xrayDockBottomFraction: Double? {
+        get { splitFraction(Keys.xrayDockBottomFraction) }
+        set { setSplitFraction(newValue, Keys.xrayDockBottomFraction) }
+    }
+
+    /// #2458: an XraySplit's stored fraction: anything but a finite number (a Bool, a string) reads as unset.
+    private static func splitFraction(_ key: String) -> Double? {
+        guard let n = defaults.object(forKey: key) as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
+        return n.doubleValue
+    }
+
+    private static func setSplitFraction(_ v: Double?, _ key: String) {
+        if let v { defaults.set(v, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 
     /// #2263: the X-ray drawer is open or closed for the whole Agent Sessions window, whichever session it shows. Unset (the
