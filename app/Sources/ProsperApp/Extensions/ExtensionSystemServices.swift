@@ -688,6 +688,19 @@ struct LinkHandoff {
         activateThen(pid) { open(url, appURL, configuration) }
     }
 
+    /// The live wait, its effects as parameters (the test seam). A refused activation (`activate`
+    /// returns false: Prosper is not active, e.g. a GURL from another app) opens at once, no timer.
+    static func wait(_ pid: pid_t, _ then: @escaping @MainActor () -> Void,
+                     activate: (pid_t) -> Bool,
+                     observe: (pid_t, @escaping @MainActor () -> Void) -> () -> Void,
+                     after: (TimeInterval, @escaping @MainActor () -> Void) -> Void) {
+        let once = OnceAction(then)
+        // Observe before activating, so an activation that lands at once is not missed.
+        once.cleanup = observe(pid) { once.fire() }
+        if !activate(pid) { once.fire(); return }
+        after(activationTimeout) { once.fire() }
+    }
+
     static let live = LinkHandoff(
         frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         runningPID: { appURL in
@@ -696,21 +709,21 @@ struct LinkHandoff {
                 .first { !$0.isTerminated }?.processIdentifier
         },
         activateThen: { pid, then in
-            guard let app = NSRunningApplication(processIdentifier: pid) else { then(); return }
-            let once = OnceAction(then)
-            let center = NSWorkspace.shared.notificationCenter
-            // Observe before activating, so an activation that lands at once is not missed.
-            let token = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
-                                           object: nil, queue: .main) { note in
-                let activated = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard activated?.processIdentifier == pid else { return }
-                MainActor.assumeIsolated { once.fire() }
-            }
-            once.cleanup = { center.removeObserver(token) }
-            _ = app.activate()
-            DispatchQueue.main.asyncAfter(deadline: .now() + activationTimeout) {
-                MainActor.assumeIsolated { once.fire() }
-            }
+            LinkHandoff.wait(pid, then,
+                 activate: { NSRunningApplication(processIdentifier: $0)?.activate() ?? false },
+                 observe: { pid, onActive in
+                     let center = NSWorkspace.shared.notificationCenter
+                     let token = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                    object: nil, queue: .main) { note in
+                         let activated = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                         guard activated?.processIdentifier == pid else { return }
+                         MainActor.assumeIsolated { onActive() }
+                     }
+                     return { center.removeObserver(token) }
+                 },
+                 after: { delay, body in
+                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { body() } }
+                 })
         },
         open: { url, appURL, configuration in
             NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration)

@@ -64,6 +64,49 @@ final class LinkHandoffTests: XCTestCase {
         XCTAssertEqual(cleanups, 1)
     }
 
+    // The live wait on fakes: nothing is activated, observed or timed for real.
+    private var waitEvents: [String] = []
+    private var onActive: (@MainActor () -> Void)?
+    private var timers: [(delay: TimeInterval, body: @MainActor () -> Void)] = []
+
+    private func runWait(activateResult: Bool) {
+        LinkHandoff.wait(42, { [unowned self] in waitEvents.append("open") },
+                         activate: { [unowned self] pid in waitEvents.append("activate \(pid)"); return activateResult },
+                         observe: { [unowned self] _, cb in
+                             waitEvents.append("observe"); onActive = cb
+                             return { [unowned self] in waitEvents.append("remove") }
+                         },
+                         after: { [unowned self] delay, body in timers.append((delay, body)) })
+    }
+
+    func testRefusedActivationOpensAtOnceWithoutATimer() {
+        runWait(activateResult: false)
+        XCTAssertEqual(waitEvents, ["observe", "activate 42", "remove", "open"])
+        XCTAssertTrue(timers.isEmpty, "no 0.3 s wait after a refusal")
+        onActive?()
+        XCTAssertEqual(waitEvents.filter { $0 == "open" }.count, 1)
+    }
+
+    func testNoActivationNoteOpensOnlyWhenTheTimeoutFires() {
+        runWait(activateResult: true)
+        XCTAssertEqual(waitEvents, ["observe", "activate 42"])
+        XCTAssertEqual(timers.count, 1)
+        XCTAssertEqual(timers.last?.delay, LinkHandoff.activationTimeout)
+        timers.last?.body()
+        XCTAssertEqual(waitEvents, ["observe", "activate 42", "remove", "open"])
+        timers.last?.body()
+        XCTAssertEqual(waitEvents.filter { $0 == "open" }.count, 1)
+    }
+
+    func testActivationThenTimeoutOpensOnceAndRemovesTheObserverOnce() {
+        runWait(activateResult: true)
+        onActive?()
+        XCTAssertEqual(waitEvents, ["observe", "activate 42", "remove", "open"], "the note alone opens it, before the timer")
+        timers.last?.body()
+        onActive?()
+        XCTAssertEqual(waitEvents, ["observe", "activate 42", "remove", "open"])
+    }
+
     /// Every URLServices.open with a resolved browser goes through the hand-off (QuickLinks, the
     /// dispatcher and the router's own fallback all reach it), never straight to NSWorkspace.
     func testURLServicesOpenRoutesThroughTheHandoff() throws {

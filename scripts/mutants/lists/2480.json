@@ -1,0 +1,41 @@
+{
+ "entry": 2480,
+ "filter": "LinkHandoffTests",
+ "mutants": [
+  {
+   "name": "2480-refused-not-handled",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "        if !activate(pid) { once.fire(); return }\n",
+   "new": "        _ = activate(pid)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2480-refused-still-waits",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "if !activate(pid) { once.fire(); return }",
+   "new": "if !activate(pid) { once.fire() }",
+   "expect": "killed"
+  },
+  {
+   "name": "2480-timeout-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "        after(activationTimeout) { once.fire() }\n",
+   "new": "        _ = after\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2480-observer-not-removed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "        once.cleanup = observe(pid) { once.fire() }\n",
+   "new": "        _ = observe(pid) { once.fire() }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2480-observer-unwired",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "        once.cleanup = observe(pid) { once.fire() }\n",
+   "new": "        once.cleanup = observe(pid) { }\n",
+   "expect": "killed"
+  }
+ ]
+}
