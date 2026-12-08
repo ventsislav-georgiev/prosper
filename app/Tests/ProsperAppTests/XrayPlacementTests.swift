@@ -194,12 +194,13 @@ final class XrayPlacementTests: XCTestCase {
     func testXrayPlacementMenuItemsCheckmarksAndTheLastBandCloses() {
         for p in XrayPlacement.allCases {
             let items = XrayDrawerMenuItem.items(top: p, bottom: p, hidden: nil)
-            XCTAssertEqual(items.filter(\.checked).map(\.verb), [.placeBand(.top, p), .toggle(.top), .placeBand(.bottom, p), .toggle(.bottom)], "\(p)")
-            XCTAssertTrue(items.allSatisfy(\.enabled), "\(p): both shown: either may hide")
+            // #2488: per band Show first, then the docks
+            XCTAssertEqual(items.filter(\.checked).map(\.verb), [.toggle(.top), .placeBand(.top, p), .toggle(.bottom), .placeBand(.bottom, p)], "\(p)")
+            XCTAssertTrue(items.filter { $0.verb != nil }.allSatisfy(\.enabled), "\(p): both shown: either may hide")
         }
         let topHidden = XrayDrawerMenuItem.items(top: .sidebar, bottom: .sidebar, hidden: .top)
         XCTAssertEqual(topHidden.filter { if case .toggle = $0.verb { return true } else { return false } }.map(\.checked), [false, true])
-        XCTAssertTrue(topHidden.allSatisfy(\.enabled), "the bottom is the last shown: enabled, its hide closes the drawer")
+        XCTAssertTrue(topHidden.filter { $0.verb != nil }.allSatisfy(\.enabled), "the bottom is the last shown: enabled, its hide closes the drawer")
         let restore = Self.saved()
         defer { restore() }
         for k in Self.keys { Preferences.defaults.removeObject(forKey: k) }

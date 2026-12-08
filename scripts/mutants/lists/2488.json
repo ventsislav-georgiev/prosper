@@ -1,0 +1,78 @@
+{
+ "entry": 2488,
+ "filter": "XrayBandPlacementTests/test(XrayBandPlacementMenuItemsPerBand|XrayBandKeyStep|XrayCloseButtonHelp)|XrayPanelTasksTests/test(ShiftCommandZ|BandKeys|ATabLink)|AgentWindowD1Tests/testShellPaneOpenPathsDoNothingAndTheKeyPassesThrough",
+ "mutants": [
+  {
+   "name": "2488-menu-show-checked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "title: \"Show\", checked: hidden != b,",
+   "new": "title: \"Show\", checked: hidden == b,",
+   "expect": "killed",
+   "note": "row: XrayBandPlacementTests/testXrayBandPlacementMenuItemsPerBand (the checks row)"
+  },
+  {
+   "name": "2488-key-last-hides",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return hidden == band.other ? .close : .hide",
+   "new": "return .hide",
+   "expect": "killed",
+   "note": "row: XrayBandPlacementTests/testXrayBandKeyStep (\"the last band shown: closes\")"
+  },
+  {
+   "name": "2488-x-help-band",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "+ \" (\\(band.shortcut))\"",
+   "new": "+ \" (\\(XrayBand.top.shortcut))\"",
+   "expect": "killed",
+   "note": "row: XrayBandPlacementTests/testXrayCloseButtonHelpNamesTheBandAndItsKey (\"Activity's key\")"
+  },
+  {
+   "name": "2488-z-text",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "key == \"z\" { return responder == .text ? .pass : .xray(.bottom) }",
+   "new": "key == \"z\" { return .xray(.bottom) }",
+   "expect": "killed",
+   "note": "row: XrayPanelTasksTests/testShiftCommandZRoutesTheActivityBandOutsideText (\"a text field keeps Redo\") and testShiftCommandZInATextViewIsNotHandled"
+  },
+  {
+   "name": "2488-open-both",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            bottom.setHidden(band.other, true)\n",
+   "new": "            bottom.setHidden(band.other, false)\n",
+   "expect": "killed",
+   "note": "row: XrayPanelTasksTests/testBandKeysToggleOneBandEachTheLastClosesTheDrawer (\"with Context alone\")"
+  },
+  {
+   "name": "2488-key-whole-drawer",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        case .hide: bottom.setHidden(band, true)\n",
+   "new": "        case .hide: return toggleXray()\n",
+   "expect": "killed",
+   "note": "row: XrayPanelTasksTests/testBandKeysToggleOneBandEachTheLastClosesTheDrawer (\"Context hidden, Activity left\")"
+  },
+  {
+   "name": "2488-link-band",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        else if tab != nil, !follow { XrayBottomPane.shared.setHidden(.top, false) }   // #2488: the tab's band shows\n",
+   "new": "",
+   "expect": "killed",
+   "note": "row: XrayPanelTasksTests/testATabLinkShowsItsBandAFollowKeepsTheBands (\"a tab link shows its band\")"
+  },
+  {
+   "name": "2488-follow-shows",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "else if tab != nil, !follow {",
+   "new": "else if tab != nil {",
+   "expect": "killed",
+   "note": "row: XrayPanelTasksTests/testATabLinkShowsItsBandAFollowKeepsTheBands (\"a follow keeps the bands\")"
+  },
+  {
+   "name": "2488-band-shell-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard let model, XrayPanels.dch() != nil else { return false }\n        if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }\n",
+   "new": "        guard let model, XrayPanels.dch() != nil else { return false }\n",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testShellPaneOpenPathsDoNothingAndTheKeyPassesThrough (\"Shift-Command-X passes through\")"
+  }
+ ]
+}

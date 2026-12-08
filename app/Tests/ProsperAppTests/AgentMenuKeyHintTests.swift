@@ -43,12 +43,12 @@ final class AgentMenuKeyHintTests: XCTestCase {
         XCTAssertEqual(hint("Split Right", one, keyPanes: 1)?.key, "d")
     }
 
-    /// Another pane's menu: its items run on that pane, the keys on the focused one: no pane hint. X-Ray's item (only in
-    /// the focused pane's menu) keeps ⇧⌘X.
+    /// Another pane's menu: its items run on that pane, the keys on the focused one: no pane hint. #2488: X-Ray's item
+    /// (the whole drawer) shows no key: each X-ray key toggles one band.
     func testUnfocusedPaneShowsNoPaneHint() {
         for e in two { XCTAssertTrue(AgentWindowControls.keyHint(e, keyPanes: nil) == nil, "\(e)") }
-        XCTAssertEqual(chord(AgentWindowControls.keyHint(.xray(pane: UUID()), keyPanes: nil)),
-                       "x|\(NSEvent.ModifierFlags([.command, .shift]).rawValue)")
+        XCTAssertTrue(AgentWindowControls.keyHint(.xray(pane: UUID()), keyPanes: nil) == nil)
+        XCTAssertTrue(AgentWindowControls.keyHint(.xray(pane: UUID()), keyPanes: 2) == nil)
     }
 
     /// The tie: every hint is the Go menu's own entry for the same action (one table, so a key change moves both), and
@@ -58,7 +58,6 @@ final class AgentMenuKeyHintTests: XCTestCase {
         for e in two + [.xray(pane: UUID())] {
             let want: AgentGoMenu.Action?
             switch e {
-            case .xray: want = .key(.xray)
             case .pane(_, _, .action(let a)): want = .pane(a)
             default: want = nil
             }
@@ -75,10 +74,9 @@ final class AgentMenuKeyHintTests: XCTestCase {
         }
     }
 
-    /// X-Ray's title loses the typed "⇧⌘X": it is the Go menu's title; the chord is the hint.
+    /// X-Ray's title loses the typed "⇧⌘X" (#2488: and the hint: the keys are the Go menu's band items).
     func testXrayTitleHasNoTypedKeys() {
         XCTAssertEqual(AgentWindowControls.xrayLabel, "X-Ray\u{2026}")
-        XCTAssertEqual(AgentWindowControls.xrayLabel, AgentWindowControls.keyHint(.xray(pane: UUID()), keyPanes: 2)?.title)
         XCTAssertFalse(AgentWindowControls.xrayLabel.contains("\u{2318}"))
     }
 

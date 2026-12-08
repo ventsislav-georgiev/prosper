@@ -37,10 +37,10 @@
   {
    "name": "2196-key-swallowed",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }",
-   "new": "",
+   "old": "        // #2196: a shell pane has no X-ray: the key passes through as below the gate, every other path does nothing\n        if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }",
+   "new": "        // #2196: a shell pane has no X-ray: the key passes through as below the gate, every other path does nothing",
    "expect": "killed",
-   "note": "#2196: the row that must fail is testShellPaneOpenPathsDoNothingAndTheKeyPassesThrough (\"Shift-Command-X passes through\")"
+   "note": "#2196: the row that must fail is testShellPaneOpenPathsDoNothingAndTheKeyPassesThrough (#2488: \"the recap's Refs\"; the keys keep their own guard in toggleXray(_ band:), mutant 2488-band-shell-guard)"
   },
   {
    "name": "2196-follow-retargets",

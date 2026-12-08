@@ -38,6 +38,10 @@ tag from the now-released section and put it on the new top draft.
   shown band closes the drawer. (#2483)
 - X-ray: the drawer header's layout button opens a small panel that stays open while you switch each band on or off and
   pick its side; each band's X hides only that band, and two drawers on different sides keep their own widths. (#2486)
+- X-ray: the two drawer bands are named Context (Tasks, Memory, Prompts, Search, Refs) and Activity (PRs, Questions,
+  Schedules, Agents, Shells); the header menu lists each band once with Show, Right, Bottom, Left and Sidebar under it.
+  ⌘⇧X shows or hides only the Context band and ⌘⇧Z only the Activity band; hiding the last one closes the drawer, and
+  ⌘⇧Z stays Redo while you type in a text field. (#2488)
 
 ## v2.190.0
 

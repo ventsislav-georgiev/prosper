@@ -19,8 +19,8 @@
     {
       "name": "tie_xray_action",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-      "old": "case .xray: action = .key(.xray)",
-      "new": "case .xray: action = .key(.find)",
+      "old": "        case .pane(_, _, .action(let a)) where keyPanes != nil: action = .pane(a)",
+      "new": "        case .xray: action = .key(.find)\n        case .pane(_, _, .action(let a)) where keyPanes != nil: action = .pane(a)",
       "expect": "killed"
     },
     {
@@ -54,8 +54,8 @@
     {
       "name": "hint_key_no_xray",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-      "old": "terminalMode: true) == .xray",
-      "new": "terminalMode: true) == .find",
+      "old": "if case .xray = route(event, responder: .other, sidebarFocused: false, terminalMode: true) { return true }",
+      "new": "if case .find = route(event, responder: .other, sidebarFocused: false, terminalMode: true) { return true }",
       "expect": "killed"
     }
   ]

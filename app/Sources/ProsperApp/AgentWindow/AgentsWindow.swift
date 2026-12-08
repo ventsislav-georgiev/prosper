@@ -481,7 +481,8 @@ final class AgentsNSWindow: NSWindow {
         /// Up, down, left, right, Return for the sidebar (sendEvent).
         case sidebar
         /// #1351 (#1346 3.1): Shift-Command-X (key code 7, any layout), the focused pane's X-ray panel (opens or closes it).
-        case xray
+        /// #2488: one band each (toggleXray(_ band:)): Shift-Command-X the Context band, Shift-Command-Z the Activity band.
+        case xray(XrayBand)
         /// The window's, doing nothing here (a chord under the New session form, a held Command-N).
         case swallow
         case pass
@@ -553,7 +554,10 @@ final class AgentsNSWindow: NSWindow {
                 return responder == .text ? .pass : .session(event.keyCode == 126 ? -1 : 1)
             }
         }
-        if mods == [.command, .shift], event.keyCode == 7 { return .xray }   // #1351: both modes; the gate is perform's
+        if mods == [.command, .shift], event.keyCode == 7 { return .xray(.top) }   // #1351: both modes; the gate is perform's
+        // #2488: Shift-Command-Z, the Activity band; by its letter, as Edit > Redo matches it, which a text field or view
+        // keeps (the terminal is not one: the band's there, as Shift-Command-X)
+        if mods == [.command, .shift], key == "z" { return responder == .text ? .pass : .xray(.bottom) }
         if mods == [.command, .shift], key == "g" { return terminalMode ? .findNext(false) : .pass }
         if mods == [.command, .shift], key == "+" || key == "=" { return terminalMode ? .font(1) : .pass }   // #895: Shift-Command-=
         if mods.isEmpty, sidebarFocused, responder == .other, [126, 125, 123, 124, 36, 76].contains(event.keyCode) {
@@ -613,7 +617,9 @@ final class AgentsNSWindow: NSWindow {
         let c = PaneKeys.Context(responder: .other, keyFocus: .pane, panes: 2, splitsEnabled: true)
         switch PaneKeys.action(for: event, context: c) {
         case .split?, .zoom?, .closePane?: return true
-        default: return route(event, responder: .other, sidebarFocused: false, terminalMode: true) == .xray
+        default:
+            if case .xray = route(event, responder: .other, sidebarFocused: false, terminalMode: true) { return true }
+            return false
         }
     }
 
@@ -672,7 +678,7 @@ final class AgentsNSWindow: NSWindow {
         case .newShell: model.startShell()
         case .stopOrRemove: model.askStopOrRemove()
         case .card(let v): return model.runShownRecordPill(v)   // not a History card: false, the key goes on
-        case .xray: return toggleXray()   // below the gate: false, so the key goes on (passes through)
+        case .xray(let band): return toggleXray(band)   // below the gate: false, so the key goes on (passes through)
         case .swallow: break
         case .sidebar, .pass: return false
         }
@@ -696,7 +702,7 @@ final class AgentsNSWindow: NSWindow {
         ("f", .command, 3, .find), ("g", .command, 5, .findNext(true)), ("g", [.command, .shift], 5, .findNext(false)),
         ("=", .command, 24, .font(1)), ("-", .command, 27, .font(-1)), ("0", .command, 29, .font(0)),
         ("\u{F700}", .command, 126, .session(-1)), ("\u{F701}", .command, 125, .session(1)),
-        ("x", [.command, .shift], 7, .xray),
+        ("x", [.command, .shift], 7, .xray(.top)), ("z", [.command, .shift], 6, .xray(.bottom)),
     ]
 
     /// #1359: a built key-down for a table chord (handed to `route`, never posted).
@@ -736,7 +742,9 @@ final class AgentsNSWindow: NSWindow {
     /// Shift-Command-X, the "..." item and the Todos chip: closes the focused pane's open panel; else opens one on `tab`
     /// for the pane's live or remote session and reads it once. #1463: `tab` nil opens on the last tab the person chose (Prompts the first time; one the session lacks falls to the first tab it has, Prompts when there). Below XrayTabs.gate (XrayPanels.dch nil): false (the key
     /// passes through) and no process. `fallback` (the chip's list): run when the read finds no Tasks tab.
-    @discardableResult func toggleXray(on tab: XrayTab? = nil, fallback: (() -> Void)? = nil) -> Bool {
+    /// #2488: `follow` (a focus move or a session change carrying the drawer's tab): the bands stay as they are; else a
+    /// `tab` asked for (a tab link: the Todos chip, a recap's Refs) shows its band.
+    @discardableResult func toggleXray(on tab: XrayTab? = nil, follow: Bool = false, fallback: (() -> Void)? = nil) -> Bool {
         guard let model, let dch = XrayPanels.dch() else { return false }
         // #2196: a shell pane has no X-ray: the key passes through as below the gate, every other path does nothing
         if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }
@@ -756,6 +764,7 @@ final class AgentsNSWindow: NSWindow {
         // #2145: Questions or Schedules asked for by name: the top on Tasks, the bottom pane at that tab
         let route = (tab ?? Preferences.xrayLastTab).route
         if let b = route.bottom { XrayBottomPane.shared.show(b) }
+        else if tab != nil, !follow { XrayBottomPane.shared.setHidden(.top, false) }   // #2488: the tab's band shows
         let p = XrayPanelModel(target: target, tab: route.top)
         if !p.tabs.contains(p.tab) { p.tab = .tasks }   // #2182: a stored tab whose gate is off: decided here at open, never by a read
         p.close = { panels.drawerOpen = false; panels.close(pane) }   // #2055: the panel's own close is the person's too
@@ -776,7 +785,27 @@ final class AgentsNSWindow: NSWindow {
         return true
     }
 
-    /// The "..." item "X-Ray... Shift-Command-X": only at or above the gate and for a live or remote session.
+    /// #2488 (operator 2026-12-08): Shift-Command-X or Z, one band (XrayBandKeyStep): the drawer closed opens with `band`
+    /// alone; open, the band shown hides (the last one shown: the drawer closes, through toggleXray as the old key did, so
+    /// xray.close stays its perf op), hidden shows. The open is toggleXray's, so the gate and the shell pane (#2196) pass
+    /// the key through as before; an open that found nothing to show (no session, the form) leaves the bands alone.
+    @discardableResult func toggleXray(_ band: XrayBand, bottom: XrayBottomPane = .shared) -> Bool {
+        guard let model, XrayPanels.dch() != nil else { return false }
+        if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }
+        let pane = model.layout.focused, panels = XrayPanels.shared
+        switch XrayBandKeyStep.of(band, drawerOpen: panels.open[pane] != nil, hidden: bottom.hiddenBand) {
+        case .openAlone:
+            guard toggleXray(), panels.open[pane] != nil else { return true }
+            bottom.setHidden(band, false)
+            bottom.setHidden(band.other, true)
+        case .close: return toggleXray()
+        case .hide: bottom.setHidden(band, true)
+        case .show: bottom.setHidden(band, false)
+        }
+        return true
+    }
+
+    /// The "..." item "X-Ray...": only at or above the gate and for a live or remote session.
     @MainActor static func xrayItem(_ m: AgentWindowModel) -> AgentWindowMenuEntry? {
         XrayPanels.dch() != nil && XrayTarget.of(m.selectedRow) != nil ? .xray(pane: m.layout.focused) : nil
     }
@@ -826,7 +855,7 @@ final class AgentsNSWindow: NSWindow {
         } else { return }
         xrayHidden = nil
         if model.newSession == nil, XrayTarget.shell(model.selectedRow) { xrayHidden = tab; return }
-        toggleXray(on: tab)
+        toggleXray(on: tab, follow: true)
     }
     /// #2196: the drawer's tab while a shell pane has the focus (it was open on the pane focused before); nil: none hidden.
     private(set) var xrayHidden: XrayTab?
@@ -870,7 +899,7 @@ final class AgentsNSWindow: NSWindow {
         let pane = model.layout.focused, panels = XrayPanels.shared, open = panels.open[pane]
         let target = model.newSession == nil ? XrayTarget.of(model.selectedRow) : nil
         if let target, panels.drawerOpen {
-            if open?.target != target { toggleXray(on: open?.tab) }   // closes the other session's panel, opens this one's
+            if open?.target != target { toggleXray(on: open?.tab, follow: true) }   // closes the other session's panel, opens this one's
         } else if open != nil {
             panels.close(pane)
         }

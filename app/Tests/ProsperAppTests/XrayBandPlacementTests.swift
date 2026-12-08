@@ -123,20 +123,61 @@ final class XrayBandPlacementTests: XCTestCase {
         XCTAssertEqual(closed.n, 1, "no close while one band shows")
     }
 
-    /// The menu: per band (top first) its four dock choices, its stored one checked, then its box; every item enabled.
-    /// Mutant 2483-menu-band-checked (a band's checkmark on the other band's placement) fails the checks.
+    /// #2488 (operator 2026-12-08: "simplify these names and remove the repetion"): per band (top first) a disabled header
+    /// (its name, its tabs as help), Show (ticked while shown), then Right, Bottom, Left, Sidebar (the stored one checked);
+    /// no band's text repeated on its items. Mutant 2483-menu-band-checked (a band's checkmark on the other band's
+    /// placement) fails the checks; mutant 2488-menu-show-checked (Show ticked while hidden) fails them too.
     func testXrayBandPlacementMenuItemsPerBand() {
-        let top = "Show Tasks \u{00B7} Memory \u{00B7} Prompts \u{00B7} Search \u{00B7} Refs"
-        let bottom = "Show PRs \u{00B7} Questions \u{00B7} Schedules \u{00B7} Agents \u{00B7} Shells"
         let items = XrayDrawerMenuItem.items(top: .left, bottom: .sidebar, hidden: .top)
-        XCTAssertEqual(items.map(\.title), ["Tasks band: Dock Right", "Tasks band: Dock at Bottom", "Tasks band: Dock Left",
-                                            "Tasks band: Dock in Sidebar", top, "PRs band: Dock Right", "PRs band: Dock at Bottom",
-                                            "PRs band: Dock Left", "PRs band: Dock in Sidebar", bottom])
-        XCTAssertEqual(items.map(\.checked), [false, false, true, false, false, false, false, false, true, true])
-        XCTAssertTrue(items.allSatisfy(\.enabled), "every item enabled: the last band's hide closes the drawer")
-        XCTAssertEqual(items.first?.verb, .placeBand(.top, .right))
-        XCTAssertEqual(items.last?.verb, .toggle(.bottom))
+        XCTAssertEqual(items.map(\.title), ["Context", "Show", "Right", "Bottom", "Left", "Sidebar",
+                                            "Activity", "Show", "Right", "Bottom", "Left", "Sidebar"])
+        XCTAssertEqual(items.map(\.checked), [false, false, false, false, true, false, false, true, false, false, false, true])
+        XCTAssertEqual(items.map(\.enabled), [false, true, true, true, true, true, false, true, true, true, true, true],
+                       "every item enabled but the headers: the last band's hide closes the drawer")
+        XCTAssertEqual(items.filter { $0.verb == nil }.map(\.band), [.top, .bottom], "one header per band")
+        XCTAssertEqual(items.compactMap(\.help), ["Tasks \u{00B7} Memory \u{00B7} Prompts \u{00B7} Search \u{00B7} Refs",
+                                                  "PRs \u{00B7} Questions \u{00B7} Schedules \u{00B7} Agents \u{00B7} Shells"],
+                       "the tabs on the headers alone")
+        XCTAssertEqual(items.first { $0.title == "Right" }?.verb, .placeBand(.top, .right))
+        XCTAssertEqual(items.first { $0.band == .bottom && $0.title == "Show" }?.verb, .toggle(.bottom))
+        XCTAssertEqual(items.last?.verb, .placeBand(.bottom, .sidebar))
         XCTAssertEqual(Set(items.map(\.id)).count, items.count, "ids unique")
+        XCTAssertFalse(items.contains { $0.verb != nil && ($0.title.contains("Context") || $0.title.contains("Activity")
+                                                          || $0.title.contains("band") || $0.title.contains("Dock")) },
+                       "no band name or dock word repeated on the items")
+        XCTAssertEqual(XrayDrawerMenuItem.items(top: .right, bottom: .right, hidden: nil).filter { $0.title == "Show" }.map(\.checked),
+                       [true, true])
+    }
+
+    /// #2488: the bands are named Context and Activity (the tabs keep theirs); each band's key in its help.
+    func testXrayBandNamesAndKeys() {
+        XCTAssertEqual(XrayBand.allCases.map(\.name), ["Context", "Activity"])
+        XCTAssertEqual(XrayBand.allCases.map(\.shortcut), ["Shift-Command-X", "Shift-Command-Z"])
+        XCTAssertEqual(XrayLayoutRow.rows(top: .right, bottom: .right, hidden: nil).map(\.band.name), ["Context", "Activity"])
+    }
+
+    /// #2488: a band's key from the drawer and the hidden band: closed opens with the band alone; shown with the other
+    /// hides; the last shown closes; hidden shows. Mutant 2488-key-last-hides (the last band's key hides instead of
+    /// closing) fails "the last band shown: closes".
+    func testXrayBandKeyStep() {
+        for b in XrayBand.allCases {
+            for h in [nil, XrayBand.top, .bottom] {
+                XCTAssertEqual(XrayBandKeyStep.of(b, drawerOpen: false, hidden: h), .openAlone, "closed: \(b) \(String(describing: h))")
+            }
+            XCTAssertEqual(XrayBandKeyStep.of(b, drawerOpen: true, hidden: nil), .hide, "both shown: \(b) hides")
+            XCTAssertEqual(XrayBandKeyStep.of(b, drawerOpen: true, hidden: b.other), .close, "the last band shown: closes")
+            XCTAssertEqual(XrayBandKeyStep.of(b, drawerOpen: true, hidden: b), .show, "hidden: \(b) shows")
+        }
+    }
+
+    /// #2488: the X's help names its band and that band's key; the drawer's X (both bands) no key. Mutant
+    /// 2488-x-help-band (the help names the top's key for both) fails "Activity's key".
+    func testXrayCloseButtonHelpNamesTheBandAndItsKey() {
+        XCTAssertEqual(XrayCloseButton.help(.top, hidden: nil), "Hide Context (Shift-Command-X)")
+        XCTAssertEqual(XrayCloseButton.help(.bottom, hidden: nil), "Hide Activity (Shift-Command-Z)", "Activity's key")
+        XCTAssertEqual(XrayCloseButton.help(.bottom, hidden: .top), "Close X-Ray (Shift-Command-Z)", "the last band shown")
+        XCTAssertEqual(XrayCloseButton.help(.top, hidden: .bottom), "Close X-Ray (Shift-Command-X)")
+        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-Ray")
     }
 
     /// Apart, neither band folds (each fills its own drawer): the stored folds draw unfolded and their tabs count as shown

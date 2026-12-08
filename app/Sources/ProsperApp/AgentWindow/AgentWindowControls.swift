@@ -41,7 +41,7 @@ enum AgentWindowMenuEntry: Equatable {
     case pane(String, enabled: Bool, verb: AgentPaneVerb)
     /// #900 B2 step 6b1 (7.1): a live row's "Open to the Side" (only with the split gate on): runs at once, asks nothing.
     case side(String, enabled: Bool)
-    /// #1351: "X-Ray... Shift-Command-X" for `pane`'s header; only at or above XrayTabs.gate.
+    /// #1351: "X-Ray..." for `pane`'s header (the whole drawer; #2488: no key hint); only at or above XrayTabs.gate.
     case xray(pane: UUID)
     /// A live row's "Copy Working Directory": runs at once, asks nothing; off (not hidden) while the cwd is unknown.
     case copyCwd(enabled: Bool)
@@ -350,13 +350,12 @@ enum AgentWindowControls {
 
     /// #1916: the key an item shows, read from the Go menu's table (one source: a key change moves both menus). Pane
     /// items only in the focused pane's menu (`keyPanes`: the active layout's pane count; nil: another pane's menu, whose
-    /// items no key acts on), Close Pane only with more than one pane (the table's own rule). X-Ray's item is drawn in the
-    /// focused pane's menu only and its key toggles that pane's panel. nil: no key does exactly this item.
+    /// items no key acts on), Close Pane only with more than one pane (the table's own rule). nil: no key does exactly
+    /// this item. #2488: X-Ray's item (the whole drawer) has none: each X-ray key toggles one band.
     @MainActor
     static func keyHint(_ e: AgentWindowMenuEntry, keyPanes: Int?) -> AgentGoMenu.Entry? {
         let action: AgentGoMenu.Action
         switch e {
-        case .xray: action = .key(.xray)
         case .pane(_, _, .action(let a)) where keyPanes != nil: action = .pane(a)
         default: return nil
         }

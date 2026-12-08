@@ -159,8 +159,37 @@ enum XrayBand: String, CaseIterable {
 
     var other: XrayBand { self == .top ? .bottom : .top }
 
-    /// #2483: the band's name in the header menu's dock items.
-    var name: String { self == .top ? "Tasks" : "PRs" }
+    /// #2483: the band's name to the user. #2488 (operator 2026-12-08): Context (Tasks, Memory, ...) and Activity (PRs,
+    /// Questions, ...), the tabs' own names unchanged.
+    var name: String { self == .top ? "Context" : "Activity" }
+
+    /// #2488: the band's tabs, the help on its name (the header menu's section, the layout popover's row).
+    var tabs: String {
+        self == .top ? "Tasks \u{00B7} Memory \u{00B7} Prompts \u{00B7} Search \u{00B7} Refs"
+                     : "PRs \u{00B7} Questions \u{00B7} Schedules \u{00B7} Agents \u{00B7} Shells"
+    }
+
+    /// #2488: the band's key (AgentsNSWindow.KeyRoute.xray): Shift-Command-X the Context band, Shift-Command-Z Activity.
+    var shortcut: String { self == .top ? "Shift-Command-X" : "Shift-Command-Z" }
+}
+
+/// #2488 (operator 2026-12-08: "each toggles only its band; the last one off closes the drawer"): what a band's key does
+/// in a window, from the drawer (open on the focused pane or not) and the hidden band alone.
+enum XrayBandKeyStep: Equatable {
+    /// The drawer closed: it opens with this band alone (the other hidden).
+    case openAlone
+    /// The band shown, the other too: hidden.
+    case hide
+    /// The band shown, the other hidden: the drawer closes (the band stays shown for the next open, as the menu's Show).
+    case close
+    /// The band hidden: shown.
+    case show
+
+    static func of(_ band: XrayBand, drawerOpen: Bool, hidden: XrayBand?) -> XrayBandKeyStep {
+        guard drawerOpen else { return .openAlone }
+        if hidden == band { return .show }
+        return hidden == band.other ? .close : .hide
+    }
 }
 
 /// #2483: where each band is drawn in a window (nil: hidden), each band's stored placement through XrayPlacement.drawn
@@ -197,34 +226,33 @@ struct XrayBandSites: Equatable {
     func widthBand(at p: XrayPlacement) -> XrayBand { p == apart || topHiddenApart ? .bottom : .top }
 }
 
-/// #2457: one item of the drawer header's menu (its right-click and its ⌄): the two dock choices, then the two band
-/// checkboxes. Built from the two values alone (`items`), so the menu is a pure function the rows read.
+/// #2457: one item of the drawer header's menu (its right-click): built from the two placements and the hidden band
+/// alone (`items`), so the menu is a pure function the rows read.
 struct XrayDrawerMenuItem: Equatable, Identifiable {
     /// `place`: both bands (the header drag's drop, XrayDockDrag); #2483 `placeBand`: one band.
     enum Verb: Equatable { case place(XrayPlacement), placeBand(XrayBand, XrayPlacement), toggle(XrayBand) }
+    /// #2488: the band the item is under.
+    let band: XrayBand
     let title: String
     let checked: Bool
     let enabled: Bool
-    let verb: Verb
-    var id: String { title }
+    /// #2488: nil: the band's section header (its name, disabled, its tabs as help).
+    let verb: Verb?
+    var id: String { "\(band.rawValue).\(title)" }
+    /// #2488: the header's help: the band's tabs (nil on every other item).
+    var help: String? { verb == nil ? band.tabs : nil }
 
-    /// The band checkboxes, worded as the bands are drawn.
-    static func bandTitle(_ b: XrayBand) -> String {
-        b == .top ? "Show Tasks \u{00B7} Memory \u{00B7} Prompts \u{00B7} Search \u{00B7} Refs"
-                  : "Show PRs \u{00B7} Questions \u{00B7} Schedules \u{00B7} Agents \u{00B7} Shells"
-    }
-
-    /// #2483: a band's dock item ("Tasks band: Dock Right").
-    static func placeTitle(_ b: XrayBand, _ p: XrayPlacement) -> String { "\(b.name) band: \(p.title)" }
-
-    /// #2483: per band (top first): its four dock choices, the checkmark on its stored placement, then its box, ticked
-    /// while it shows. Every item is enabled: hiding the last band shown closes the drawer (run).
+    /// #2483, #2488 (operator 2026-12-08: "remove the repetion"): per band (top first) its header (the band's name), Show
+    /// (ticked while it shows), then its four docks (Right, Bottom, Left, Sidebar; the stored one checked). Every item
+    /// but the header is enabled: hiding the last band shown closes the drawer (run).
     static func items(top: XrayPlacement, bottom: XrayPlacement, hidden: XrayBand?) -> [XrayDrawerMenuItem] {
         XrayBand.allCases.flatMap { (b: XrayBand) -> [XrayDrawerMenuItem] in
             let at = b == .top ? top : bottom
-            return XrayPlacement.allCases.map {
-                XrayDrawerMenuItem(title: placeTitle(b, $0), checked: $0 == at, enabled: true, verb: .placeBand(b, $0))
-            } + [XrayDrawerMenuItem(title: bandTitle(b), checked: hidden != b, enabled: true, verb: .toggle(b))]
+            return [XrayDrawerMenuItem(band: b, title: b.name, checked: false, enabled: false, verb: nil),
+                    XrayDrawerMenuItem(band: b, title: "Show", checked: hidden != b, enabled: true, verb: .toggle(b))]
+                + XrayPlacement.allCases.map {
+                    XrayDrawerMenuItem(band: b, title: $0.short, checked: $0 == at, enabled: true, verb: .placeBand(b, $0))
+                }
         }
     }
 
@@ -306,7 +334,7 @@ struct XrayLayoutPopover: View {
         VStack(alignment: .leading, spacing: sz(5)) {
             HStack(spacing: sz(8)) {
                 Text(r.band.name).font(Neon.font(11.5, weight: .semibold)).foregroundStyle(XrayInk.textPrimary)
-                    .help(XrayDrawerMenuItem.bandTitle(r.band))
+                    .help(r.band.tabs)
                 Spacer(minLength: sz(8))
                 Toggle("", isOn: Binding(get: { r.shown }, set: { _ in pick(.toggle(r.band)) }))
                     .toggleStyle(.switch).controlSize(.mini).labelsHidden()
@@ -369,8 +397,13 @@ struct XrayDrawerMenu: View {
 
     @ViewBuilder static func items(_ es: [XrayDrawerMenuItem], _ run: @escaping (XrayDrawerMenuItem.Verb) -> Void) -> some View {
         ForEach(es) { e in
-            Toggle(e.title, isOn: Binding(get: { e.checked }, set: { _ in run(e.verb) })).disabled(!e.enabled)
-            if e.verb == .toggle(.top) { Divider() }   // #2483: the Tasks band's items, then the PRs band's
+            if let verb = e.verb {
+                Toggle(e.title, isOn: Binding(get: { e.checked }, set: { _ in run(verb) })).disabled(!e.enabled)
+            } else {
+                // #2488: a band's header: a separator before every band but the first, its name disabled, its tabs as help
+                if e.band != XrayBand.allCases.first { Divider() }
+                Button(e.title) {}.disabled(true).help(e.help ?? "")
+            }
         }
     }
 }
@@ -2795,8 +2828,15 @@ struct XrayCloseButton: View {
             Image(systemName: "xmark").font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
         }
         .buttonStyle(.plain).fixedSize()
-        .help(closes ? "Close X-Ray (Shift-Command-X)" : "Hide \(band?.name ?? "")")
+        .help(Self.help(band, hidden: XrayBottomPane.shared.hiddenBand))
         .accessibilityLabel(closes ? "Close X-Ray" : "Hide \(band?.name ?? "")")
+    }
+
+    /// #2488: the X's help, with the band's key (which does what this X does: hides it, or closes the drawer as the last
+    /// band shown). The drawer's X (both bands in it): no key closes both.
+    static func help(_ band: XrayBand?, hidden: XrayBand?) -> String {
+        guard let band else { return "Close X-Ray" }
+        return (closes(band, hidden: hidden) ? "Close X-Ray" : "Hide \(band.name)") + " (\(band.shortcut))"
     }
 }
 
@@ -2806,7 +2846,7 @@ struct XrayFoldButton: View {
     @ObservedObject var bottom = XrayBottomPane.shared
     let top: Bool
 
-    static func label(top: Bool, folded: Bool) -> String { (folded ? "Expand " : "Collapse ") + (top ? "X-ray tabs" : "bottom tabs") }
+    static func label(top: Bool, folded: Bool) -> String { (folded ? "Expand " : "Collapse ") + (top ? XrayBand.top : .bottom).name }
 
     @ViewBuilder var body: some View {
         // #2457: the other band hidden: this one fills the drawer and never folds (a strip alone would be left)

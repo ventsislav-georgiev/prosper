@@ -380,14 +380,14 @@ final class XrayPanelTasksTests: XCTestCase {
         let x = try XCTUnwrap(AgentsNSWindow.keyEvent("x", [.command, .shift], 7))
         let cyrillic = try XCTUnwrap(AgentsNSWindow.keyEvent("\u{0447}", [.command, .shift], 7))
         for r in [AgentsNSWindow.ResponderKind.text, .terminal, .other] {
-            XCTAssertEqual(route(x, r), .xray, "Transcript, \(r)")
-            XCTAssertEqual(route(x, r, terminal: true), .xray, "Terminal, \(r)")
+            XCTAssertEqual(route(x, r), .xray(.top), "Transcript, \(r)")
+            XCTAssertEqual(route(x, r, terminal: true), .xray(.top), "Terminal, \(r)")
         }
-        XCTAssertEqual(route(cyrillic, .text), .xray, "by key code on any layout")
+        XCTAssertEqual(route(cyrillic, .text), .xray(.top), "by key code on any layout")
         XCTAssertEqual(route(x, .text, renaming: true), .pass, "the rename field keeps it")
         XCTAssertEqual(route(x, .text, form: true), .swallow, "under the New session form")
         XCTAssertEqual(route(try XCTUnwrap(AgentsNSWindow.keyEvent("x", .command, 7)), .text), .pass, "Command-X stays Cut")
-        XCTAssertTrue(AgentsNSWindow.keyTable.contains { $0.keyCode == 7 && $0.mods == [.command, .shift] && $0.route == .xray },
+        XCTAssertTrue(AgentsNSWindow.keyTable.contains { $0.keyCode == 7 && $0.mods == [.command, .shift] && $0.route == .xray(.top) },
                       "in the Go menu's table")
     }
 
@@ -396,7 +396,7 @@ final class XrayPanelTasksTests: XCTestCase {
         try await withSeams([1, 77, 9], fake) {
             try await window { win, m, _ in
                 XCTAssertTrue(AgentsNSWindow.xrayItem(m) == nil, "no \"...\" item")
-                XCTAssertFalse(win.perform(.xray), "the key passes through")
+                XCTAssertFalse(win.perform(.xray(.top)), "the key passes through")
                 let e = try XCTUnwrap(AgentsNSWindow.keyEvent("x", [.command, .shift], 7))
                 XCTAssertFalse(win.performKeyEquivalent(with: e), "and on to super, which has nothing for it")
                 XCTAssertTrue(XrayPanels.shared.open.isEmpty, "no panel")
@@ -406,12 +406,14 @@ final class XrayPanelTasksTests: XCTestCase {
     }
 
     func testAtTheGateTheKeyOpensReadsOnceAndClosesAndARowOpensTheCard() async throws {
+        let restore = XrayPlacementTests.saved()   // #2488: the key's open hides the other band
+        defer { restore() }
         let fake = FakeRun()
         try await withSeams([1, 78, 0], fake) {
             try await window { win, m, cards in
                 let pane = m.layout.focused
                 XCTAssertEqual(AgentsNSWindow.xrayItem(m), .xray(pane: pane), "the \"...\" item")
-                XCTAssertTrue(win.perform(.xray))
+                XCTAssertTrue(win.perform(.xray(.top)))
                 let p = try XCTUnwrap(XrayPanels.shared.open[pane])
                 await p.reading?.value
                 XCTAssertEqual(Set(fake.calls), [["/fake/dch", "--xray", "api", "--tasks", "--json"],
@@ -424,9 +426,129 @@ final class XrayPanelTasksTests: XCTestCase {
                 XCTAssertEqual(cards.presents, 1, "the card through the presenter seam")
                 XCTAssertEqual(cards.size, XrayTaskCard.size)
                 XCTAssertEqual(p.card, task)
-                XCTAssertTrue(win.perform(.xray), "again: closes")
+                XCTAssertTrue(win.perform(.xray(.top)), "again: closes")
                 XCTAssertTrue(XrayPanels.shared.open[pane] == nil)
                 XCTAssertEqual(fake.calls.count, 2, "no read on close")
+            }
+        }
+    }
+
+    // MARK: #2488: Shift-Command-X the Context band, Shift-Command-Z the Activity band
+
+    /// Shift-Command-Z is the Activity band's from the terminal and the window, never from a text field or view (Edit >
+    /// Redo keeps it there). Mutant 2488-z-text (the text check dropped) fails "a text field keeps Redo".
+    func testShiftCommandZRoutesTheActivityBandOutsideText() throws {
+        func route(_ e: NSEvent, _ r: AgentsNSWindow.ResponderKind, terminal: Bool = false, renaming: Bool = false,
+                   form: Bool = false) -> AgentsNSWindow.KeyRoute {
+            AgentsNSWindow.route(e, responder: r, sidebarFocused: false, terminalMode: terminal, renaming: renaming, form: form)
+        }
+        let z = try XCTUnwrap(AgentsNSWindow.keyEvent("z", [.command, .shift], 6))
+        for r in [AgentsNSWindow.ResponderKind.terminal, .other] {
+            XCTAssertEqual(route(z, r), .xray(.bottom), "Transcript, \(r)")
+            XCTAssertEqual(route(z, r, terminal: true), .xray(.bottom), "Terminal, \(r)")
+        }
+        XCTAssertEqual(route(z, .text), .pass, "a text field keeps Redo")
+        XCTAssertEqual(route(z, .text, terminal: true), .pass, "a text field keeps Redo (a terminal pane)")
+        XCTAssertEqual(route(z, .text, form: true), .pass, "the form's fields keep Redo")
+        XCTAssertEqual(route(z, .other, form: true), .swallow, "under the New session form")
+        XCTAssertEqual(route(z, .other, renaming: true), .pass, "the rename field keeps it")
+        XCTAssertEqual(route(try XCTUnwrap(AgentsNSWindow.keyEvent("z", .command, 6)), .other), .pass, "Command-Z stays Undo")
+        XCTAssertTrue(AgentsNSWindow.keyTable.contains { $0.key == "z" && $0.mods == [.command, .shift] && $0.route == .xray(.bottom) },
+                      "in the Go menu's table")
+        XCTAssertTrue(AgentsNSWindow.menuHintKey(z), "a band key skips the view tree")
+    }
+
+    /// The window: with a text view first responder, Shift-Command-Z is not the window's (it goes on to Edit > Redo) and
+    /// opens nothing. Offscreen: the window is never shown nor made key.
+    func testShiftCommandZInATextViewIsNotHandled() async throws {
+        let fake = FakeRun()
+        try await withSeams([1, 78, 0], fake) {
+            try await window { win, _, _ in
+                let host = win.contentView ?? NSView()
+                if win.contentView == nil { win.contentView = host }
+                let text = NSTextView(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+                host.addSubview(text)
+                defer { text.removeFromSuperview() }
+                XCTAssertTrue(win.makeFirstResponder(text), "control: the text view has the keys")
+                XCTAssertEqual(win.responderKind, .text)
+                let z = try XCTUnwrap(AgentsNSWindow.keyEvent("z", [.command, .shift], 6))
+                XCTAssertFalse(win.performKeyEquivalent(with: z), "not the window's: Redo")
+                XCTAssertTrue(XrayPanels.shared.open.isEmpty, "no drawer")
+                XCTAssertEqual(fake.calls.count, 0, "no read")
+            }
+        }
+    }
+
+    /// Each key toggles its band alone: closed opens with that band only; shown hides it; hidden shows it; the last band
+    /// shown closes the drawer. One read per open, none on a band's hide or show. Mutant 2488-open-both (the open leaves
+    /// the other band shown) fails "with Context alone"; mutant 2488-key-whole-drawer (a hide closes the drawer as
+    /// the old key did) fails "Context hidden, Activity left".
+    func testBandKeysToggleOneBandEachTheLastClosesTheDrawer() async throws {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        let b = XrayBottomPane.shared
+        for band in XrayBand.allCases { b.setHidden(band, false) }
+        let fake = FakeRun()
+        try await withSeams([1, 78, 0], fake) {
+            try await window { win, m, _ in
+                let pane = m.layout.focused, panels = XrayPanels.shared
+                XCTAssertTrue(win.perform(.xray(.top)), "closed: opens")
+                XCTAssertTrue(panels.open[pane] != nil, "open")
+                XCTAssertEqual(b.hiddenBand, .bottom, "with Context alone")
+                await panels.open[pane]?.reading?.value
+                XCTAssertTrue(win.perform(.xray(.bottom)))
+                XCTAssertTrue(b.hiddenBand == nil, "Activity shown")
+                XCTAssertTrue(panels.open[pane] != nil, "the drawer stays")
+                XCTAssertTrue(win.perform(.xray(.top)))
+                XCTAssertEqual(b.hiddenBand, .top, "Context hidden, Activity left")
+                XCTAssertTrue(panels.open[pane] != nil, "the drawer stays")
+                XCTAssertTrue(win.perform(.xray(.bottom)))
+                XCTAssertTrue(panels.open[pane] == nil, "the last band shown: closes")
+                XCTAssertFalse(panels.drawerOpen, "closed by the person")
+                XCTAssertEqual(b.hiddenBand, .top, "the bands as they were")
+                XCTAssertTrue(win.perform(.xray(.bottom)), "closed: opens")
+                XCTAssertEqual(b.hiddenBand, .top, "with Activity alone")
+                await panels.open[pane]?.reading?.value
+                XCTAssertTrue(win.perform(.xray(.bottom)))
+                XCTAssertTrue(panels.open[pane] == nil, "Activity alone: closes")
+                XCTAssertTrue(win.perform(.xray(.top)))
+                XCTAssertEqual(b.hiddenBand, .bottom, "Context alone again")
+                await panels.open[pane]?.reading?.value
+                XCTAssertEqual(fake.calls.count, 6, "one read per open (two forms), none on a band's hide or show")
+                XCTAssertTrue(win.perform(.xray(.top)))
+                XCTAssertTrue(panels.open[pane] == nil, "closed at the end")
+            }
+        }
+    }
+
+    /// A tab link (the Todos chip, a recap's Refs, a bottom tab by name) shows its tab's band; a follow (a focus move, a
+    /// session change) keeps the bands. Mutant 2488-link-band (the link leaves the band hidden) fails "a tab link shows
+    /// its band"; mutant 2488-follow-shows (a follow shows it too) fails "a follow keeps the bands".
+    func testATabLinkShowsItsBandAFollowKeepsTheBands() async throws {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        let b = XrayBottomPane.shared, tab = b.tab
+        defer { b.tab = tab }
+        for band in XrayBand.allCases { b.setHidden(band, false) }
+        b.setHidden(.top, true)
+        try await withSeams([1, 78, 0], FakeRun()) {
+            try await window { win, m, _ in
+                let pane = m.layout.focused, panels = XrayPanels.shared
+                XCTAssertTrue(win.toggleXray(on: .memory, follow: true))
+                XCTAssertTrue(panels.open[pane] != nil, "open")
+                XCTAssertEqual(b.hiddenBand, .top, "a follow keeps the bands")
+                await panels.open[pane]?.reading?.value
+                XCTAssertTrue(win.toggleXray(), "closes")
+                XCTAssertTrue(win.toggleXray(on: .memory))
+                XCTAssertTrue(b.hiddenBand == nil, "a tab link shows its band")
+                await panels.open[pane]?.reading?.value
+                XCTAssertTrue(win.toggleXray(), "closes")
+                b.setHidden(.bottom, true)
+                XCTAssertTrue(win.toggleXray(on: .questions))
+                XCTAssertTrue(b.hiddenBand == nil, "a bottom tab shows the Activity band")
+                await panels.open[pane]?.reading?.value
+                XCTAssertTrue(win.toggleXray(), "closes")
+                XCTAssertTrue(panels.open[pane] == nil)
             }
         }
     }
@@ -460,7 +582,8 @@ final class XrayPanelTasksTests: XCTestCase {
         for (version, on) in [([1, 77, 9], false), ([1, 78, 0], true)] {
             try await withSeams(version, FakeRun()) {
                 try await window { win, _, _ in
-                    XCTAssertEqual(win.enabled(.key(.xray)), on, "\(version)")
+                    XCTAssertEqual(win.enabled(.key(.xray(.top))), on, "\(version)")
+                    XCTAssertEqual(win.enabled(.key(.xray(.bottom))), on, "#2488: Show Activity, \(version)")
                 }
             }
         }

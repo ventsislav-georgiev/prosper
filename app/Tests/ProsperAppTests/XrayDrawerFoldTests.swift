@@ -54,10 +54,10 @@ final class XrayDrawerFoldTests: XCTestCase {
             b.fold(top: false, false)
             XCTAssertFalse(b.collapsed, "the bottom's chevron unfolds it")
             XCTAssertEqual(b.fraction, 0.5, accuracy: 0.0001)
-            XCTAssertEqual(XrayFoldButton.label(top: true, folded: false), "Collapse X-ray tabs")
-            XCTAssertEqual(XrayFoldButton.label(top: true, folded: true), "Expand X-ray tabs")
-            XCTAssertEqual(XrayFoldButton.label(top: false, folded: false), "Collapse bottom tabs")
-            XCTAssertEqual(XrayFoldButton.label(top: false, folded: true), "Expand bottom tabs")
+            XCTAssertEqual(XrayFoldButton.label(top: true, folded: false), "Collapse Context")
+            XCTAssertEqual(XrayFoldButton.label(top: true, folded: true), "Expand Context")
+            XCTAssertEqual(XrayFoldButton.label(top: false, folded: false), "Collapse Activity")
+            XCTAssertEqual(XrayFoldButton.label(top: false, folded: true), "Expand Activity")
         }
     }
 

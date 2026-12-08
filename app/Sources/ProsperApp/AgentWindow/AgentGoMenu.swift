@@ -91,7 +91,9 @@ final class AgentGoMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         e += (1...9).map { Entry("Jump to Session \($0 + 9)", "\($0)", oc, .key(.jump($0 + 9))) }   // #1470
         e += [
             nil,
-            Entry("X-Ray\u{2026}", "x", sc, .key(.xray)),
+            // #2488: one item per band (each key toggles its band alone); the pane's "..." X-Ray item opens the drawer
+            Entry("Show Context", "x", sc, .key(.xray(.top))),
+            Entry("Show Activity", "z", sc, .key(.xray(.bottom))),
             nil,
             Entry("Find\u{2026}", "f", c, .key(.find)),
             Entry("Find Next", "g", c, .key(.findNext(true))),
