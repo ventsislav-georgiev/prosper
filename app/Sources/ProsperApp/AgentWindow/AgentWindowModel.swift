@@ -2539,6 +2539,14 @@ final class AgentWindowModel: ObservableObject {
         guard visible, !closed else { return }
         let perfOp = Perf.begin("sidebar.refresh")   // #2359: measurement only
         defer { Perf.end("sidebar.refresh", perfOp) }
+        // #2451: the steps are their own floored ops, sidebar.refresh.<step>, so a slow refresh names its step in the field.
+        var cur: (name: StaticString, op: PerfOp)?
+        func step(_ name: StaticString?) {
+            if let c = cur { Perf.end(c.name, c.op) }
+            cur = name.map { ($0, Perf.begin($0)) }
+        }
+        defer { step(nil) }
+        step("sidebar.refresh.build")
         refreshes += 1
         // #1469: an effort switch's next answer; one that kept another level says so on its row.
         for (key, text) in interaction.effortLanded(sessions) { refusal = AgentWindowRefusal(id: .live(key), text: text) }
@@ -2582,8 +2590,11 @@ final class AgentWindowModel: ObservableObject {
             }
             removingPanes = []
         }
+        step("sidebar.refresh.settle")
         settle()
+        step("sidebar.refresh.follow")
         follow()
+        step("sidebar.refresh.land")
         if confirming != nil, confirmingSession == nil, confirmingRecord == nil { confirming = nil }
         if let k = renaming, !sessions.contains(where: { $0.key == k }) { renameEdit = nil }   // it ended: no field
         // #853 F1 (QA #699): a busy Return's refusal goes with the running text it was refused under,

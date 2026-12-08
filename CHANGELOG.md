@@ -18,7 +18,14 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.190.0 *(unreleased)*
+## v2.191.0 *(unreleased)*
+
+- Agent Sessions: the sidebar rebuilds faster: its rows no longer measure PR chip text or look up count symbols on
+  every refresh. (#2451)
+- Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.
+  (#2480)
+
+## v2.190.0
 
 - Menu: right-clicking a session in the Agents window sidebar now offers Copy Working Directory, which puts the
   session's folder path on the clipboard (greyed out while the folder is unknown, or when its path holds a newline,

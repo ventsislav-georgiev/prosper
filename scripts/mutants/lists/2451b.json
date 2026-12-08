@@ -1,0 +1,41 @@
+{
+ "entry": "2451",
+ "filter": "AgentSidebarRefreshCostTests|PerfRecorderTests/testFlooredOpsWriteOnlySlowCallsButStillNameTheStall",
+ "mutants": [
+  {
+   "name": "unbounded-chips-measured",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        if budget == .infinity {\n",
+   "new": "        if budget == -.infinity {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "unbounded-chips-uncapped",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "            let k = min(all.count, maxPRChips)\n            return (Array(all.prefix(k)), all.count - k)\n",
+   "new": "            let k = all.count\n            return (Array(all.prefix(k)), all.count - k)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol-width-not-kept",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        symbolWidths.withLock { $0[c] = w }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "refresh-step-follow-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        step(\"sidebar.refresh.follow\")\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "refresh-step-land-not-floored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "\"sidebar.refresh.follow\", \"sidebar.refresh.land\",",
+   "new": "\"sidebar.refresh.follow\",",
+   "expect": "killed"
+  }
+ ]
+}

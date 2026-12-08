@@ -316,10 +316,12 @@ final class PerfRecorder {
         "island.apply.overlay", "island.apply.deferred", "island.apply.planUsage", "island.apply.storeSessions",
         "island.apply.reprobe", "island.apply.follow", "island.apply.autoAllow", "island.apply.publish",
         "island.apply.filters", "island.apply.history", "island.apply.cards",
+        // #2451: the steps of sidebar.refresh (the Agents window's rebuild inside island.apply.storeSessions).
+        "sidebar.refresh.build", "sidebar.refresh.settle", "sidebar.refresh.follow", "sidebar.refresh.land",
     ]
 
     /// #2359: a floored op also writes at most this many op lines per clock hour; past it, its lines are dropped until
-    /// the next hour. Bound: 21 ops x 100 x 24 x ~75 B = ~3.8 MB/day, under the 5 MB day share whatever the load.
+    /// the next hour. Bound: 25 ops x 100 x 24 x ~75 B = ~4.5 MB/day, under the 5 MB day share whatever the load.
     nonisolated static let flooredOpsPerHour = 100
     /// Floored names only: name -> (clock hour, lines written in it). recordOp also runs off main, hence the lock.
     private nonisolated static let flooredLines = OSAllocatedUnfairLock(initialState: [String: (hour: Double, count: Int)]())

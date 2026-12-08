@@ -699,12 +699,23 @@ enum AgentIsland {
     /// #1137: a count's symbol slot: the symbol's width at the chip font's size and weight, rounded up. AgentIslandCount
     /// lays the symbol out in exactly this width, so the budget and the drawn line agree. Main only (view bodies, the
     /// window's rows).
+    /// #2451: read once per kind (the font and the symbols are fixed for the process): an SF Symbol image lookup and size
+    /// per call ran on every row of every sidebar build and every count view body.
     static func symbolWidth(_ c: AgentSidebar.Count) -> CGFloat {
+        if let w = symbolWidths.withLock({ $0[c] }) { return w }
+        measures.withLock { $0 += 1 }
         let size = CTFontGetSize(AgentIslandGeometry.chipFont)
         // chipFont is monospacedSystemFont(ofSize: 10, weight: .medium); a missing symbol draws nothing, the size covers it.
-        return (NSImage(systemSymbolName: c.symbol, accessibilityDescription: nil)?
+        let w = (NSImage(systemSymbolName: c.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .medium))?.size.width ?? size).rounded(.up)
+        symbolWidths.withLock { $0[c] = w }
+        return w
     }
+
+    /// #2451: symbolWidth's per-kind values (filled on first use).
+    private static let symbolWidths = OSAllocatedUnfairLock(initialState: [AgentSidebar.Count: CGFloat]())
+    /// #2451: a probe for the rows: symbol lookups (cache misses) and chip text measures made so far.
+    static let measures = OSAllocatedUnfairLock(initialState: 0)
 
     /// #1137: a count as AgentIslandCount draws it: the symbol slot, the gap and the capped number (rounded up, as
     /// SwiftUI rounds a text's width).
@@ -749,7 +760,21 @@ enum AgentIsland {
     /// Rounded up to whole points: SwiftUI rounds each text's width up, and the
     /// line holds up to five of them.
     static func chipWidth(_ s: String) -> CGFloat {
-        AgentIslandGeometry.width(s, AgentIslandGeometry.chipFont).rounded(.up) + 2 * chipInset
+        measures.withLock { $0 += 1 }
+        return AgentIslandGeometry.width(s, AgentIslandGeometry.chipFont).rounded(.up) + 2 * chipInset
+    }
+
+    /// One open PR's chip with its full label and with its repo cut to `maxRepoChars`; nil for a PR with no label.
+    static func prChip(_ pr: DchSessionMeta.PR) -> (full: PRChip, cut: PRChip)? {
+        guard let label = pr.label, let hash = label.lastIndex(of: "#") else { return nil }
+        let repo = label[..<hash], num = label[hash...]
+        let owner = pr.pullURL.map { String($0.path.split(separator: "/")[0]) }
+            ?? pr.repo.split(separator: "/").dropLast().joined(separator: "/")
+        let fullName = owner.isEmpty ? label : "\(owner)/\(label)"
+        let title = String(pr.title.prefix(maxTitleChars))
+        let short = repo.count > maxRepoChars ? String(repo.prefix(maxRepoChars - 1)) + "…" : String(repo)
+        return (PRChip(label: label, title: title, url: pr.pullURL, fullName: fullName),
+                PRChip(label: short + num, title: title, url: pr.pullURL, fullName: fullName))
     }
 
     /// The overflow chip: "+2 pending PRs", "+1 pending PR"; never read as "+N agents".
@@ -764,18 +789,15 @@ enum AgentIsland {
     static func prChips(_ m: DchSessionMeta?, show d: AgentIslandRowDetails = .all,
                         budget: CGFloat = prChipBudget) -> (chips: [PRChip], more: Int) {
         guard d.openPRs else { return ([], 0) }
-        let budget = budget - (mergedCount(m, show: d).map { countWidth(.merged, $0) + mergedGap } ?? 0)
-        let all = (m?.openPRs ?? []).compactMap { pr -> (full: PRChip, cut: PRChip)? in
-            guard let label = pr.label, let hash = label.lastIndex(of: "#") else { return nil }
-            let repo = label[..<hash], num = label[hash...]
-            let owner = pr.pullURL.map { String($0.path.split(separator: "/")[0]) }
-                ?? pr.repo.split(separator: "/").dropLast().joined(separator: "/")
-            let fullName = owner.isEmpty ? label : "\(owner)/\(label)"
-            let title = String(pr.title.prefix(maxTitleChars))
-            let short = repo.count > maxRepoChars ? String(repo.prefix(maxRepoChars - 1)) + "…" : String(repo)
-            return (PRChip(label: label, title: title, url: pr.pullURL, fullName: fullName),
-                    PRChip(label: short + num, title: title, url: pr.pullURL, fullName: fullName))
+        // #2451: an unbounded budget (the Agents window's rows, the VoiceOver label) fits the first `maxPRChips` full labels
+        // whatever they measure, so nothing is measured: the measuring loop below returns the same for it.
+        if budget == .infinity {
+            let all = (m?.openPRs ?? []).compactMap { prChip($0)?.full }
+            let k = min(all.count, maxPRChips)
+            return (Array(all.prefix(k)), all.count - k)
         }
+        let budget = budget - (mergedCount(m, show: d).map { countWidth(.merged, $0) + mergedGap } ?? 0)
+        let all = (m?.openPRs ?? []).compactMap(prChip)
         var k = min(all.count, maxPRChips)
         while k > 0 {
             let more = all.count - k
