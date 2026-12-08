@@ -12,15 +12,15 @@
   {
    "name": "check_on_main_again",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "let file = AgentTerminalFileLink.resolve(link, cwd: key.flatMap(cwd), home: homeDirectory()) else { return }",
-   "new": "let file = AgentTerminalFileLink.resolve(link, cwd: key.flatMap(cwd), home: homeDirectory()),\n              AgentTerminalFileLink.isViewable(file) else { return }",
+   "old": "        fileCheck { [weak self] in\n            let file = files.first(where: AgentTerminalFileLink.isViewable)\n",
+   "new": "        let file = files.first(where: AgentTerminalFileLink.isViewable)\n        fileCheck { [weak self] in\n",
    "expect": "killed"
   },
   {
    "name": "no_viewable_check",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "            guard AgentTerminalFileLink.isViewable(file) else { return }\n            // #1730",
-   "new": "            guard true else { return }\n            // #1730",
+   "old": "            let file = files.first(where: AgentTerminalFileLink.isViewable)\n            // #1730",
+   "new": "            let file = files.first\n            // #1730",
    "expect": "killed"
   }
  ]

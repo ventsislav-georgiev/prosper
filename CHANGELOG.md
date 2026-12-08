@@ -30,6 +30,9 @@ tag from the now-released section and put it on the new top draft.
   bottom pane's Questions no longer wait for the drawer's other, slower reads. (#2481)
 - Agent Sessions terminal: a pane already showing no longer redraws its chrome on every chunk of output, and the
   performance log names each step of a terminal output update (parser feed, X-ray marks, first reveal). (#2482)
+- Agent Sessions terminal: ⌘⇧-click on a relative file path opens it in the text reader when it is found under the
+  session folder, among the files the session touched, or under the transcript's folder; otherwise a "Not found"
+  notice shows instead of nothing happening. (#2484)
 
 ## v2.190.0
 

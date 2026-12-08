@@ -366,6 +366,10 @@ final class AgentTerminalController: ObservableObject {
     /// #1480: a file link opens in the Text Viewer (the intake), relative to the session's folder.
     var cwd: (AgentSessionKey) -> String? = { _ in nil }
     var homeDirectory: () -> String = { NSHomeDirectory() }
+    /// #2484: a relative link the session folder misses: the session's X-ray refs (its own follow's only) and its
+    /// transcript's latest cwd. Rows answer.
+    var xrayRefs: @MainActor (AgentTerminalController) -> XrayRefs? = { $0.ownRefs() }
+    var transcriptCwd: (AgentSessionKey) -> String? = { _ in nil }
     var showFile: @MainActor (URL) -> Void = { TextViewerIntake.shared.receive($0) }
     /// #1719: where a file link's disk check runs: off main, so a stat that blocks (a first look into a TCC-guarded
     /// folder waits for the consent answer, an iCloud folder for its download) holds a utility thread, never the UI.
@@ -1058,19 +1062,30 @@ final class AgentTerminalController: ObservableObject {
             return
         }
         // A remote row's paths are another machine's: never open one here, not even an absolute one (same-named local file).
-        guard remoteHost == nil,
-              let file = AgentTerminalFileLink.resolve(link, cwd: key.flatMap(cwd), home: homeDirectory()) else { return }
+        guard remoteHost == nil else { return }
+        // #2484: the session folder first, then the session's own file refs and its transcript's latest cwd; the first
+        // viewable one opens. None: a visible "Not found" in the pane's notice, never a silent no-op.
+        let files = AgentTerminalFileLink.candidates(link, cwd: key.flatMap(cwd), home: homeDirectory(),
+                                                     refs: AgentTerminalFileLink.filePaths(xrayRefs(self)),
+                                                     transcriptCwd: key.flatMap(transcriptCwd))
+        let missing = "Not found: " + OutsideText.shown(AgentTerminalFileLink.cleaned(link) ?? link, max: 80)
         fileLinkGeneration &+= 1
         let gen = fileLinkGeneration
         fileCheck { [weak self] in
-            guard AgentTerminalFileLink.isViewable(file) else { return }
-            // #1730: checks finish in any order; only the newest click's file shows (read on main, in the hop).
+            let file = files.first(where: AgentTerminalFileLink.isViewable)
+            // #1730: checks finish in any order; only the newest click's file (or notice) shows (read on main, in the hop).
             let show: @Sendable () -> Void = { MainActor.assumeIsolated {
                 guard let self, self.fileLinkGeneration == gen else { return }
-                self.showFile(file)
+                if let file { self.showFile(file) } else { self.show(missing) }
             } }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }   // inline: rows
         }
+    }
+
+    /// #2484: this session's X-ray refs: the view's follow (the focused pane's) when it is this session's, else none.
+    func ownRefs() -> XrayRefs? {
+        guard let key, let f = view?.marks.follow, f.target == XrayRefLink.target(key) else { return nil }
+        return f.state?.refs
     }
 
     func openFind() {

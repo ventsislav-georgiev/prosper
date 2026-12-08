@@ -1941,6 +1941,10 @@ final class AgentWindowModel: ObservableObject {
         terminal.isSelected = { [weak self] key in self?.focusedLive?.key == key }
         // #1480: a relative file link resolves against the live session's folder (a remote key is in no store row).
         terminal.cwd = { [weak self] key in self?.store?.sessions.first { $0.key == key }?.cwd }
+        // #2484: and, when that misses, against the latest cwd of a pane transcript showing the same session.
+        terminal.transcriptCwd = { [weak self] key in
+            self?.runtimes.values.first { $0.transcript.source?.key == key && $0.transcript.cwd != nil }?.transcript.cwd
+        }
         // #1953: the command pill's Run goes the composer's way, on the pane's own session (its live row, any pane)
         terminal.runOff = { [weak self] key in
             guard let self else { return AgentWindowText.notRunning }

@@ -1,0 +1,69 @@
+{
+ "entry": 2484,
+ "filter": "AgentTerminalFileLinkTests",
+ "mutants": [
+  {
+   "name": "2484-no-ref-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "Array(comps.suffix(rel.count)) == rel { out.append(u) }",
+   "new": "Array(comps.suffix(rel.count)) == rel { _ = u }",
+   "expect": "killed"
+  },
+  {
+   "name": "2484-substring-ref-match",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "if comps.count > rel.count, Array(comps.suffix(rel.count)) == rel {",
+   "new": "if u.path.hasSuffix(rel.joined(separator: \"/\")) {",
+   "expect": "killed"
+  },
+  {
+   "name": "2484-no-transcript-cwd",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "let u = join(text, cwd: t, home: home) { out.append(u) }",
+   "new": "let u = join(text, cwd: t, home: home) { _ = u }",
+   "expect": "killed"
+  },
+  {
+   "name": "2484-no-dedup",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "return out.filter { seen.insert($0.path).inserted }",
+   "new": "return out",
+   "expect": "killed"
+  },
+  {
+   "name": "2484-folder-not-first",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "        if let u = join(text, cwd: cwd, home: home) { out.append(u) }\n",
+   "new": "        let folder = join(text, cwd: cwd, home: home)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2484-refs-unordered",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminalFileLink.swift",
+   "old": "(refs?.ordered ?? [])",
+   "new": "(refs?.entries ?? [])",
+   "expect": "killed"
+  },
+  {
+   "name": "2484-no-notice",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "if let file { self.showFile(file) } else { self.show(missing) }",
+   "new": "if let file { self.showFile(file) }",
+   "expect": "killed"
+  },
+  {
+   "name": "2484-stale-check-shows",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "                guard let self, self.fileLinkGeneration == gen else { return }\n                if let file",
+   "new": "                guard let self else { return }\n                if let file",
+   "expect": "killed"
+  },
+  {
+   "name": "2484-line-suffix-kept-in-notice",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "OutsideText.shown(AgentTerminalFileLink.cleaned(link) ?? link, max: 80)",
+   "new": "OutsideText.shown(link, max: 80)",
+   "expect": "killed"
+  }
+ ]
+}

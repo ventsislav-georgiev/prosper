@@ -244,6 +244,129 @@ final class AgentTerminalFileLinkTests: XCTestCase {
         XCTAssertEqual(shown(f).last, f.dir.path + "/docs/draft.txt")
     }
 
+    // MARK: #2484: a relative link the session folder misses: the session's file refs, then its transcript's cwd
+
+    private static let ex = "/Users/example"
+
+    private static func refs(_ paths: [String]) -> XrayRefs? {
+        // dch's order is its own; last_offset makes the first path the newest mention.
+        XrayRefs.parse(["schema": 1, "refs": paths.enumerated().map { i, p in
+            ["key": "file:" + p, "shape": "file", "text": (p as NSString).lastPathComponent, "count": 1, "last_offset": 100 - i] as [String: Any]
+        }])
+    }
+
+    func testCandidatesAreTheFolderThenTheRefsNewestFirstThenTheTranscriptCwd() {
+        let ex = Self.ex
+        let got = AgentTerminalFileLink.candidates("findings/r.txt:12:3", cwd: ex + "/solution", home: ex,
+                                                   refs: [ex + "/old/findings/r.txt", ex + "/perf/findings/r.txt"],
+                                                   transcriptCwd: ex + "/tc")
+        XCTAssertEqual(got.map(\.path), [ex + "/solution/findings/r.txt", ex + "/old/findings/r.txt",
+                                          ex + "/perf/findings/r.txt", ex + "/tc/findings/r.txt"])
+        // No session folder: the refs and the transcript's cwd still answer.
+        XCTAssertEqual(AgentTerminalFileLink.candidates("findings/r.txt", cwd: nil, home: ex, refs: [ex + "/perf/findings/r.txt"],
+                                                        transcriptCwd: ex + "/tc").map(\.path),
+                       [ex + "/perf/findings/r.txt", ex + "/tc/findings/r.txt"])
+    }
+
+    func testARefMatchesOnWholeTrailingComponentsOnly() {
+        let ex = Self.ex
+        let refs = [ex + "/xa/b.txt", ex + "/p/a/b.txt.bak", ex + "/q/xa/b.txt", ex + "/p/a/b.txt", "relative/a/b.txt", ex + "/r/./a/b.txt"]
+        for t in ["a/b.txt", "./a/b.txt", "a/b.txt."] {
+            XCTAssertEqual(AgentTerminalFileLink.candidates(t, cwd: nil, home: ex, refs: refs, transcriptCwd: nil).map(\.path),
+                           [ex + "/p/a/b.txt", ex + "/r/a/b.txt"], t)
+        }
+        // "..": the folder's join only, never a ref.
+        XCTAssertEqual(AgentTerminalFileLink.candidates("../a/b.txt", cwd: ex + "/s/t", home: ex, refs: refs, transcriptCwd: nil).map(\.path),
+                       [ex + "/s/a/b.txt"])
+        // The whole ref is never the match: the text's components are a proper suffix.
+        XCTAssertTrue(AgentTerminalFileLink.candidates("b.txt", cwd: nil, home: ex, refs: ["/b.txt"], transcriptCwd: nil).map(\.path) == ["/b.txt"])
+    }
+
+    func testAbsoluteAndTildeLinksAreThemselvesAlone() {
+        let ex = Self.ex, refs = [ex + "/p/a.txt", ex + "/q/n.md"]
+        XCTAssertEqual(AgentTerminalFileLink.candidates(ex + "/a.txt", cwd: ex + "/s", home: ex, refs: refs, transcriptCwd: ex + "/t").map(\.path),
+                       [ex + "/a.txt"])
+        XCTAssertEqual(AgentTerminalFileLink.candidates("~/n.md:4", cwd: ex + "/s", home: ex, refs: refs, transcriptCwd: ex + "/t").map(\.path),
+                       [ex + "/n.md"])
+        for t in ["", ":12", ". ", "a\u{0}.txt"] {
+            XCTAssertTrue(AgentTerminalFileLink.candidates(t, cwd: ex, home: ex, refs: refs, transcriptCwd: ex).isEmpty, t)
+        }
+    }
+
+    func testTheTranscriptCwdIsSkippedWhenItIsTheSessionFolder() {
+        let ex = Self.ex
+        for tc in [ex + "/s", ex + "/s/", ex + "/s/sub/..", "relative"] {
+            XCTAssertEqual(AgentTerminalFileLink.candidates("a.txt", cwd: ex + "/s", home: ex, refs: [], transcriptCwd: tc).map(\.path),
+                           [ex + "/s/a.txt"], tc)
+        }
+        // A ref and the transcript's join on one file: once, at the ref's place.
+        XCTAssertEqual(AgentTerminalFileLink.candidates("a.txt", cwd: ex + "/s", home: ex, refs: [ex + "/t/a.txt"], transcriptCwd: ex + "/t").map(\.path),
+                       [ex + "/s/a.txt", ex + "/t/a.txt"])
+    }
+
+    func testFilePathsAreTheFileRefsNewestFirst() {
+        let ex = Self.ex
+        let r = XrayRefs.parse(["schema": 1, "refs": [
+            ["key": "file:" + ex + "/old.txt", "shape": "file", "text": "old.txt", "count": 1, "last_offset": 1],
+            ["key": "#12", "shape": "issue", "text": "#12", "count": 1, "last_offset": 9],
+            ["key": "file:" + ex + "/new.txt", "shape": "file", "text": "new.txt", "count": 1, "last_offset": 5],
+            ["key": "new.txt", "shape": "file", "text": "new.txt", "count": 1, "last_offset": 7],
+        ] as [[String: Any]]])
+        XCTAssertEqual(AgentTerminalFileLink.filePaths(r), [ex + "/new.txt", ex + "/old.txt"])
+        XCTAssertTrue(AgentTerminalFileLink.filePaths(nil).isEmpty)
+    }
+
+    /// The operator's case (2026-12-08): the session folder is one project, the printed path is under another the
+    /// agent worked in; the session's file ref opens it. The folder still wins when it has the file.
+    func testAFolderMissWithAMatchingRefOpensTheRefsFile() throws {
+        let f = try fixture()
+        let fm = FileManager.default
+        try fm.createDirectory(at: f.dir.appendingPathComponent("perf/findings"), withIntermediateDirectories: true)
+        try "fake\n".write(to: f.dir.appendingPathComponent("perf/findings/r.txt"), atomically: true, encoding: .utf8)
+        f.rig.c.cwd = { _ in f.dir.path + "/solution" }
+        f.rig.c.xrayRefs = { _ in Self.refs([f.dir.path + "/gone/findings/r.txt", f.dir.path + "/perf/findings/r.txt"]) }
+        f.rig.c.open("findings/r.txt.")
+        XCTAssertEqual(shown(f), [f.dir.path + "/perf/findings/r.txt"], "the newest ref is gone: the next one opens")
+        try fm.createDirectory(at: f.dir.appendingPathComponent("perf/docs"), withIntermediateDirectories: true)
+        try "fake\n".write(to: f.dir.appendingPathComponent("perf/docs/draft.txt"), atomically: true, encoding: .utf8)
+        f.rig.c.cwd = { _ in f.dir.path }
+        f.rig.c.xrayRefs = { _ in Self.refs([f.dir.path + "/perf/docs/draft.txt"]) }
+        f.rig.c.open("docs/draft.txt")
+        XCTAssertEqual(shown(f).last, f.dir.path + "/docs/draft.txt", "the session folder first")
+        XCTAssertTrue(f.rig.c.notice == nil)
+    }
+
+    func testAFolderAndRefMissOpensUnderTheTranscriptCwd() throws {
+        let f = try fixture()
+        f.rig.c.cwd = { _ in f.dir.path + "/solution" }
+        var asked: [AgentSessionKey] = []
+        f.rig.c.transcriptCwd = { asked.append($0); return f.dir.path + "/home" }
+        f.rig.c.open("todo.md")
+        XCTAssertEqual(shown(f), [f.dir.path + "/home/todo.md"])
+        XCTAssertEqual(asked.map(\.name), ["api"], "its own session's transcript")
+    }
+
+    func testAFullMissShowsNotFoundInThePaneNotice() throws {
+        let f = try fixture()
+        f.rig.c.cwd = { _ in f.dir.path + "/solution" }
+        f.rig.c.xrayRefs = { _ in Self.refs([f.dir.path + "/perf/findings/x.txt"]) }
+        f.rig.c.transcriptCwd = { _ in f.dir.path + "/home" }
+        f.rig.c.open("findings/x.txt:3")
+        XCTAssertTrue(shown(f).isEmpty)
+        XCTAssertEqual(f.rig.c.notice, "Not found: findings/x.txt")
+        // An older click's miss that finishes after a newer click shows nothing (#1730).
+        var held: [@Sendable () -> Void] = []
+        f.rig.c.fileCheck = { held.append($0) }
+        f.rig.c.cwd = { _ in f.dir.path }
+        f.rig.c.open("nothing.txt")
+        f.rig.c.open("docs/draft.txt")
+        held.last?()
+        held.first?()
+        XCTAssertEqual(held.count, 2)
+        XCTAssertEqual(f.rig.c.notice, "Not found: findings/x.txt", "the stale miss did not replace the notice")
+        XCTAssertEqual(shown(f), [f.dir.path + "/docs/draft.txt"])
+    }
+
     // MARK: #1724 (operator 2026-11-20): Cmd alone opens and underlines a link while the program reports the mouse
 
     /// The operator's screenshot shapes (a Claude Code session): bare relative paths, a path in prose, an absolute one.

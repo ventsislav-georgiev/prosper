@@ -7,16 +7,11 @@ enum AgentTerminalFileLink {
     private static let trailing = CharacterSet(charactersIn: ".,;:)]'\"\u{2019}\u{201D}")
 
     static func resolve(_ link: String, cwd: String?, home: String) -> URL? {
-        var text = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.lowercased().hasPrefix("file:") {
-            // URL.path decodes the percent-encoding once.
-            guard let u = URL(string: text), u.isFileURL else { return nil }
-            text = u.path
-        }
-        text = strip(text)
-        if let r = text.range(of: #"(:\d+){1,2}$"#, options: .regularExpression) { text.removeSubrange(r) }
-        text = strip(text)
-        guard !text.isEmpty, !text.unicodeScalars.contains("\0") else { return nil }
+        cleaned(link).flatMap { join($0, cwd: cwd, home: home) }
+    }
+
+    /// A cleaned text as a standardized file URL: ~ under home, absolute as is, relative under `cwd`.
+    private static func join(_ text: String, cwd: String?, home: String) -> URL? {
         let path: String
         if text == "~" || text.hasPrefix("~/") {
             guard home.hasPrefix("/") else { return nil }
@@ -28,6 +23,52 @@ enum AgentTerminalFileLink {
             path = cwd + "/" + text
         }
         return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    /// The link's path text: a file URL decoded once, trailing punctuation and a ":line[:col]" off. Nil: nothing left.
+    static func cleaned(_ link: String) -> String? {
+        var text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.lowercased().hasPrefix("file:") {
+            // URL.path decodes the percent-encoding once.
+            guard let u = URL(string: text), u.isFileURL else { return nil }
+            text = u.path
+        }
+        text = strip(text)
+        if let r = text.range(of: #"(:\d+){1,2}$"#, options: .regularExpression) { text.removeSubrange(r) }
+        text = strip(text)
+        guard !text.isEmpty, !text.unicodeScalars.contains("\0") else { return nil }
+        return text
+    }
+
+    /// #2484: where a link may point, in the order open() checks them (pure; isViewable is the one disk step). An
+    /// absolute or ~ path: itself alone. A relative one: the session folder's join; then each of the session's X-ray
+    /// file refs (`refs`, absolute, newest first) whose path ends with the text's components (whole components:
+    /// "a/b.txt" never matches ".../xa/b.txt"; a text with ".." matches no ref); then the transcript's latest cwd's join
+    /// when it differs from the session folder. Duplicates once, first place kept.
+    static func candidates(_ link: String, cwd: String?, home: String, refs: [String], transcriptCwd: String?) -> [URL] {
+        guard let text = cleaned(link) else { return [] }
+        if text == "~" || text.hasPrefix("~/") || text.hasPrefix("/") { return join(text, cwd: nil, home: home).map { [$0] } ?? [] }
+        var out: [URL] = []
+        if let u = join(text, cwd: cwd, home: home) { out.append(u) }
+        let rel = text.split(separator: "/").map(String.init).filter { $0 != "." }
+        if !rel.isEmpty, !rel.contains("..") {
+            for r in refs where r.hasPrefix("/") {
+                let u = URL(fileURLWithPath: r).standardizedFileURL, comps = u.pathComponents
+                if comps.count > rel.count, Array(comps.suffix(rel.count)) == rel { out.append(u) }
+            }
+        }
+        if let t = transcriptCwd, t.hasPrefix("/"),
+           cwd.map({ URL(fileURLWithPath: $0).standardizedFileURL.path }) != URL(fileURLWithPath: t).standardizedFileURL.path,
+           let u = join(text, cwd: t, home: home) { out.append(u) }
+        var seen = Set<String>()
+        return out.filter { seen.insert($0.path).inserted }
+    }
+
+    /// #2484: the absolute paths of `refs`' file refs (dch keys a file `file:/<absolute>`), newest mention first.
+    static func filePaths(_ refs: XrayRefs?) -> [String] {
+        (refs?.ordered ?? []).compactMap { e in
+            e.shape == .file && e.key.hasPrefix("file:/") ? String(e.key.dropFirst(5)) : nil
+        }
     }
 
     private static func strip(_ s: String) -> String {
