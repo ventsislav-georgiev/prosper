@@ -43,7 +43,7 @@ tag from the now-released section and put it on the new top draft.
   ⌘⇧X shows or hides only the Context band and ⌘⇧Z only the Activity band; hiding the last one closes the drawer, and
   ⌘⇧Z stays Redo while you type in a text field. (#2488)
 - X-ray: drag the Context header or the Activity tab strip to dock just that band; while you drag, the highlighted
-  drop zone names the band, or shows both bands at the split they will have once stacked. (#2485, #2490)
+  drop zone names the band, or shows both bands at the split they will have once stacked. (#2485, #2490, #2491)
 
 ## v2.190.0
 

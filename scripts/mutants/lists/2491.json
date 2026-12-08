@@ -1,0 +1,20 @@
+{
+ "entry": "2491",
+ "filter": "XrayDockDragTests",
+ "mutants": [
+  {
+   "name": "apart-stored-placements",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let apart = XrayBandSites.of(top: after.top, bottom: after.bottom, hidden: nil, sidebarFull: sidebarFull()).apart != nil",
+   "new": "let apart = z != (band.other == .top ? panels.topPlacement : panels.bottomPlacement)",
+   "expect": "killed"
+  },
+  {
+   "name": "apart-sidebar-full-true",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "hidden: nil, sidebarFull: sidebarFull()).apart != nil",
+   "new": "hidden: nil, sidebarFull: true).apart != nil",
+   "expect": "killed"
+  }
+ ]
+}

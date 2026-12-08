@@ -33,8 +33,8 @@
   {
    "name": "live-apart-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "let apart = z != (band.other == .top ? panels.topPlacement : panels.bottomPlacement)",
-   "new": "let apart = false && z != (band.other == .top ? panels.topPlacement : panels.bottomPlacement)",
+   "old": "let apart = XrayBandSites.of(top: after.top, bottom: after.bottom, hidden: nil, sidebarFull: sidebarFull()).apart != nil",
+   "new": "let apart = false && XrayBandSites.of(top: after.top, bottom: after.bottom, hidden: nil, sidebarFull: sidebarFull()).apart != nil",
    "expect": "killed"
   }
  ]

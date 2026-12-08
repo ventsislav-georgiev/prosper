@@ -344,8 +344,8 @@ final class XrayDockDragTests: XCTestCase {
 
     /// #2490 (QA q1379 n1): the live preview reads XrayBottomPane's stored fraction and folds, as the drawer the drop
     /// stacks draws them: the bands then share a stored placement. The other's site a fallback (stored in the sidebar,
-    /// drawn right), the bands stay apart after the drop: no fold, and a folded bottom draws at the standard split.
-    /// Mutants 2490-live-fraction-ignored and 2490-live-apart-ignored fail here.
+    /// drawn right) the drop stacks them: folds in force (#2491); in the Full sidebar it is alone; a short site's bottom
+    /// fallback is the one apart left. Mutants 2490-live-fraction-ignored, 2490-live-apart-ignored, 2491-* fail here.
     func testXrayDockLivePreviewSplitsAtTheStoredFraction() {
         let restore = XrayPlacementTests.saved()
         defer { restore() }
@@ -374,11 +374,30 @@ final class XrayDockDragTests: XCTestCase {
         d.reset()
 
         p.place(.sidebar, band: .bottom)
-        full.on = false   // no Full sidebar: Activity's sidebar is drawn right, so a drop right stacks yet stays apart
+        full.on = false   // #2491: no Full sidebar: Activity's sidebar is drawn right, so a drop right stacks (folds in force)
         d.changed(CGPoint(x: 1090, y: 300), band: .top)
-        XCTAssertEqual(d.preview(bottom: foldedBottom)?.last?.rect.height, XrayBottomPane.height(XrayBottomPane.standard, in: 600),
+        XCTAssertEqual(d.preview(bottom: stored)?.last?.rect.height, h, "stacked: the stored fraction")
+        XCTAssertEqual(d.preview(bottom: foldedBottom)?.last?.rect.height, XrayBottomPane.strip, "stacked: a folded bottom keeps its strip")
+        XCTAssertEqual(d.preview(bottom: foldedTop)?.first?.rect.height, XrayBottomPane.topStrip, "stacked: the top's fold is in force")
+        d.reset()
+
+        full.on = true   // the sidebar drawn as the sidebar: a drop right leaves Activity elsewhere, Context alone
+        d.changed(CGPoint(x: 1090, y: 300), band: .top)
+        XCTAssertEqual(d.preview(bottom: stored)?.count, 1, "Activity in the Full sidebar: alone")
+        d.reset()
+
+        // The only apart that can still reach a stack: the other's bottom dock falls back right on a short site (the drawn
+        // rule with the site's height) while syncApart reads no height, so after the drop the bottom pane is apart.
+        p.place(.bottom, band: .bottom)
+        let short = CGRect(x: 300, y: 0, width: 800, height: 2 * XraySplit.minimum - 1)
+        d.site = short
+        d.changed(CGPoint(x: short.maxX - 10, y: short.midY), band: .top)
+        let apartParts = d.preview(bottom: foldedBottom)
+        XCTAssertEqual(apartParts?.count, 2, "control: Activity's bottom dock drawn right on a short site: stacks")
+        XCTAssertEqual(apartParts?.last?.rect.height, XrayBottomPane.height(XrayBottomPane.standard, in: short.height),
                        "apart: a folded bottom draws at the standard split")
-        XCTAssertEqual(d.preview(bottom: foldedTop)?.last?.rect.height, h, "apart: the top's fold is not in force")
+        XCTAssertEqual(d.preview(bottom: foldedTop)?.last?.rect.height ?? -1, XrayBottomPane.height(0.3, in: short.height),
+                       accuracy: 1e-6, "apart: the top's fold is not in force")
         d.reset()
     }
 

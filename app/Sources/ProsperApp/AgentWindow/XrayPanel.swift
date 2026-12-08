@@ -536,13 +536,16 @@ final class XrayDockDrag: ObservableObject {
     }
 
     /// #2485: the lit zone's preview for the live drag (nil: no drag, or not over a zone). #2490 (QA q1379 n1): a stack
-    /// is split as the drawer will draw it after the drop: XrayBottomPane's fraction and top fold, in force once the bands
-    /// share a stored placement; still apart (the other's site a fallback onto the zone) neither folds and a folded
-    /// bottom draws at the standard split (XrayBottomPane.topCollapsed, collapsed and drawn's rules).
+    /// is split as the drawer will draw it after the drop: XrayBottomPane's fraction and top fold, in force once the
+    /// bands share a stored placement; still drawn apart (#2491: XrayBandSites.of on the placements after the drop, as
+    /// syncApart) neither folds and a folded bottom draws at the standard split (XrayBottomPane.topCollapsed, collapsed
+    /// and drawn's rules).
     func preview(panels: XrayPanels = .shared, bottom: XrayBottomPane = .shared) -> [XrayDockPreview]? {
         guard let z = hover, let r = Self.rect(z, site: site, sidebar: sidebar) else { return nil }
         let sites = drawn(panels: panels)
-        let apart = z != (band.other == .top ? panels.topPlacement : panels.bottomPlacement)
+        // #2491 (QA q1380 n1): as XrayPanels.syncApart sees the bands after the drop (the dragged one stored at `z`).
+        let after = band == .top ? (top: z, bottom: panels.bottomPlacement) : (top: panels.topPlacement, bottom: z)
+        let apart = XrayBandSites.of(top: after.top, bottom: after.bottom, hidden: nil, sidebarFull: sidebarFull()).apart != nil
         return XrayDockPreview.parts(band: band, zone: z, rect: r, other: band.other == .top ? sites.top : sites.bottom,
                                      fraction: apart && bottom.fraction == 0 ? XrayBottomPane.standard : bottom.fraction,
                                      topFold: bottom.topFold && !apart)
