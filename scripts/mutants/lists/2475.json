@@ -1,0 +1,41 @@
+{
+ "entry": "2475",
+ "filter": "XrayRemoteChipTests/testXrayPlacementHidden",
+ "mutants": [
+  {
+   "name": "hidden-top-padded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".padding(.bottom, row || hideTop ? 0 : bottom.drawn(bottom.settled, in: height))",
+   "new": ".padding(.bottom, row ? 0 : bottom.drawn(bottom.settled, in: height))",
+   "expect": "killed"
+  },
+  {
+   "name": "hidden-top-row-padded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".padding(.trailing, row && !hideTop ? bottomWidth : 0)",
+   "new": ".padding(.trailing, row ? bottomWidth : 0)",
+   "expect": "killed"
+  },
+  {
+   "name": "hidden-top-band-short",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let hiddenBand { return hiddenBand == .top ? max(0, total) : 0 }",
+   "new": "if let hiddenBand { return hiddenBand == .top ? max(0, total - 40) : 0 }",
+   "expect": "killed"
+  },
+  {
+   "name": "hidden-bottom-padded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let hiddenBand { return hiddenBand == .top ? max(0, total) : 0 }",
+   "new": "if let hiddenBand { return hiddenBand == .top ? max(0, total) : 40 }",
+   "expect": "killed"
+  },
+  {
+   "name": "hidden-bottom-drawn",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if bottom.hiddenBand != .bottom {   // #2457",
+   "new": "if true {   // #2457",
+   "expect": "killed"
+  }
+ ]
+}

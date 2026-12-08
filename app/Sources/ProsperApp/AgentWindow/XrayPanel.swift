@@ -4313,16 +4313,20 @@ struct XrayDrawer: View {
                 let bottomWidth = !row ? w : Self.bottomColumn(w, hidden: bottom.hiddenBand, topFolded: bottom.topCollapsed,
                                                                   bottomFolded: bottom.collapsed)
                 XrayPanelView(panel: p, folded: bottom.topCollapsed)   // #2332: folded, its strip alone
+                    .modifier(AgentPaneProbe(kind: "xray-top"))   // #2475: tests only, the top band's frame (nil probe: nothing)
                     // #2457: hidden, kept mounted (its tab, scroll and filter survive) but not drawn, hit or read
                     .opacity(hideTop ? 0 : 1).allowsHitTesting(!hideTop).accessibilityHidden(hideTop).disabled(hideTop)
                     // #2066: the content makes room for the settled pane; a drag's preview draws over it. #2458: side by
-                    // side, for the bottom band's column instead
-                    .padding(.bottom, row ? 0 : bottom.drawn(bottom.settled, in: height))
-                    .padding(.trailing, row ? bottomWidth : 0)
+                    // side, for the bottom band's column instead. #2475: hidden, no room is made: padded to nothing, the
+                    // top's own minimum size overflowed the drawer, which centred it and pushed the band over it off
+                    // (down in a column, right side by side)
+                    .padding(.bottom, row || hideTop ? 0 : bottom.drawn(bottom.settled, in: height))
+                    .padding(.trailing, row && !hideTop ? bottomWidth : 0)
                     .overlay(alignment: row ? .trailing : .bottom) {
                         if bottom.hiddenBand != .bottom {   // #2457
                             XrayBottomView(panel: p, target: target, store: AgentIslandController.shared.store, total: height, column: row)
                                 .frame(width: row ? bottomWidth : nil)
+                                .modifier(AgentPaneProbe(kind: "xray-bottom"))   // #2475: tests only (nil probe: nothing)
                                 .overlay(alignment: .leading) { if row && !hideTop { Rectangle().fill(XrayInk.stroke).frame(width: 1) } }
                         }
                     }

@@ -408,4 +408,94 @@ extension XrayRemoteChipTests {
             }
         }
     }
+
+    /// #2475: the drawer in `placement` with `hidden` hidden, hosted offscreen (the sidebar's dock for the sidebar, the
+    /// main area's drawer for the others), laid out until the drawer and the shown band's frames are read: (drawer, top
+    /// band, bottom band), each nil when not drawn.
+    func hiddenBandFrames(_ placement: XrayPlacement, _ hidden: XrayBand, _ win: AgentsNSWindow, _ m: AgentWindowModel)
+        -> (CGRect?, CGRect?, CGRect?) {
+        final class Seen { var drawer: CGRect?; var top: CGRect?; var bottom: CGRect? }
+        let seen = Seen(), pane = m.layout.focused, target = XrayTarget.of(m.selectedRow)
+        AgentPaneArea.probe = { k, _, r in
+            switch k {
+            case "xray": seen.drawer = r
+            case "xray-top": seen.top = r
+            case "xray-bottom": seen.bottom = r
+            default: break
+            }
+        }
+        XrayPanels.shared.placement = placement
+        XrayBottomPane.shared.setHidden(hidden, true)
+        let site = placement == .sidebar
+            ? AnyView(XraySidebarDock(pane: pane, target: target, total: 600))
+            : AnyView(XrayDrawer(pane: pane, target: target))
+        let host = NSHostingView(rootView: site.environment(\.agentPaneID, pane)
+            .coordinateSpace(.named(agentPaneAreaSpace)).frame(width: 290, height: 600))
+        host.frame = CGRect(x: 0, y: 0, width: 290, height: 600)
+        win.contentView = host
+        defer { AgentPaneArea.probe = nil; win.contentView = nil }
+        let shown = { hidden == .top ? seen.bottom : seen.top }
+        Self.layOut(host, until: { seen.drawer != nil && shown() != nil && abs((shown()?.minY ?? -9) - (seen.drawer?.minY ?? 0)) < 0.5 })
+        Self.pump(host)
+        return (seen.drawer, seen.top, seen.bottom)
+    }
+
+    /// #2475 (operator 2026-12-08, sidebar dock): with the top band hidden, the bottom band takes the whole drawer in every
+    /// placement: its top at the drawer's top (no empty band above it), its height the drawer's. Red at 36d25bd3 in the
+    /// sidebar, right and left (the hidden top was padded to nothing, its minimum height overflowed the drawer, which
+    /// centred it and pushed the bottom band down); the bottom placement (bands side by side) was right already.
+    func testXrayPlacementHiddenTopBottomBandFillsTheDrawer() async throws {
+        let restore = XrayPlacementTests.saved()
+        defer { restore(); AgentPaneArea.probe = nil }
+        XraySplit.sidebar.reset()
+        XraySplit.bottom.reset()
+        try await withDocked(true) {
+            try await withSeams([1, 78, 0], FakeRun()) {
+                try await window { win, m in
+                    XCTAssertTrue(win.toggleXray(), "the drawer opens")
+                    for placement in [XrayPlacement.sidebar, .right, .left, .bottom] {
+                        let (drawer, _, band) = hiddenBandFrames(placement, .top, win, m)
+                        let d = try XCTUnwrap(drawer, "\(placement): the drawer is drawn")
+                        let b = try XCTUnwrap(band, "\(placement): the bottom band is drawn")
+                        XCTAssertGreaterThan(d.height, 100, "\(placement): control, a drawer of some height")
+                        XCTAssertEqual(b.minY, d.minY, accuracy: 0.5, "\(placement): the bottom band starts at the drawer's top")
+                        XCTAssertEqual(b.height, d.height, accuracy: 0.5, "\(placement): and is the drawer's height")
+                        // #2476: past the drawer's bottom, the band's list thinks it fits and cannot scroll to its last rows
+                        XCTAssertEqual(b.maxY, d.maxY, accuracy: 0.5, "\(placement): the bottom band ends at the drawer's bottom")
+                        XCTAssertEqual(b.minX, d.minX, accuracy: 0.5, "\(placement): from the drawer's leading edge")
+                        XCTAssertEqual(b.width, d.width, accuracy: 0.5, "\(placement): the drawer's width")
+                        XrayBottomPane.shared.setHidden(.top, false)
+                    }
+                }
+            }
+        }
+    }
+
+    /// #2475: with the bottom band hidden, the top band takes the whole drawer in every placement, and no bottom band is
+    /// drawn. Green at 36d25bd3 too (the bottom's drawn height is 0 there, so the top is not padded): kept as the pair of
+    /// the hidden-top row so a fix of one band cannot break the other.
+    func testXrayPlacementHiddenBottomTopBandFillsTheDrawer() async throws {
+        let restore = XrayPlacementTests.saved()
+        defer { restore(); AgentPaneArea.probe = nil }
+        XraySplit.sidebar.reset()
+        XraySplit.bottom.reset()
+        try await withDocked(true) {
+            try await withSeams([1, 78, 0], FakeRun()) {
+                try await window { win, m in
+                    XCTAssertTrue(win.toggleXray(), "the drawer opens")
+                    for placement in [XrayPlacement.sidebar, .right, .left, .bottom] {
+                        let (drawer, top, band) = hiddenBandFrames(placement, .bottom, win, m)
+                        let d = try XCTUnwrap(drawer, "\(placement): the drawer is drawn")
+                        let t = try XCTUnwrap(top, "\(placement): the top band is drawn")
+                        XCTAssertGreaterThan(d.height, 100, "\(placement): control, a drawer of some height")
+                        XCTAssertTrue(band == nil, "\(placement): no bottom band")
+                        XCTAssertEqual(t.minY, d.minY, accuracy: 0.5, "\(placement): the top band starts at the drawer's top")
+                        XCTAssertEqual(t.height, d.height, accuracy: 0.5, "\(placement): and is the drawer's height")
+                        XCTAssertEqual(t.width, d.width, accuracy: 0.5, "\(placement): the drawer's width")
+                        XrayBottomPane.shared.setHidden(.bottom, false)
+                    }
+                }
+            }
+        }
+    }
 }

@@ -48,6 +48,9 @@ tag from the now-released section and put it on the new top draft.
 - Links: with Prosper as the default browser, a link opened while the browser is behind another app (from
   QuickLinks or URL Dispatcher, for example) brings the browser to the front first, so it opens as a new tab in the
   window you were using instead of sometimes in a new browser window. (#2477)
+- X-ray: with the top tabs hidden, the bottom tabs (PRs, Questions, Schedules, Agents, Shells) fill the whole
+  drawer in the sidebar, right and left docks, with no empty space above them, and their list scrolls to its last
+  row instead of running past the bottom of the window. (#2475, #2476)
 
 ## v2.189.0
 
