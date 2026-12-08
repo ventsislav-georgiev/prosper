@@ -1,0 +1,41 @@
+{
+ "entry": "2490",
+ "filter": "XrayDockDragTests",
+ "mutants": [
+  {
+   "name": "preview-fraction-half",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "r.height - XrayBottomPane.height(fraction, in: r.height)",
+   "new": "r.height / 2",
+   "expect": "killed"
+  },
+  {
+   "name": "preview-topfold-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "topFold ? min(r.height, XrayBottomPane.topStrip) :",
+   "new": "false ? min(r.height, XrayBottomPane.topStrip) :",
+   "expect": "killed"
+  },
+  {
+   "name": "preview-column-half",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayDrawer.bottomColumn(r.width, hidden: nil, topFolded: topFold, bottomFolded: fraction == 0)",
+   "new": "(r.width / 2).rounded()",
+   "expect": "killed"
+  },
+  {
+   "name": "live-fraction-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "fraction: apart && bottom.fraction == 0 ? XrayBottomPane.standard : bottom.fraction,",
+   "new": "fraction: XrayBottomPane.standard,",
+   "expect": "killed"
+  },
+  {
+   "name": "live-apart-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let apart = z != (band.other == .top ? panels.topPlacement : panels.bottomPlacement)",
+   "new": "let apart = false && z != (band.other == .top ? panels.topPlacement : panels.bottomPlacement)",
+   "expect": "killed"
+  }
+ ]
+}

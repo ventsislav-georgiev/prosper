@@ -99,8 +99,8 @@ final class XrayPlacementTests: XCTestCase {
             Preferences.xrayPlacement = p
             XCTAssertEqual(Preferences.xrayPlacement, p)
             XCTAssertEqual(d.string(forKey: "xrayPlacement"), p.rawValue)
-            XrayDrawerMenuItem.run(.place(p))
-            XCTAssertEqual(XrayPanels.shared.placement, p, "the menu sets it")
+            XrayPanels.shared.placement = p   // #2490: the both-bands setter (the menu's Verb.place went)
+            XCTAssertEqual(XrayPanels.shared.placement, p, "the setter sets it")
         }
         XCTAssertEqual(XrayPlacement.bottom.rawValue, "bottom")
         XCTAssertEqual(XrayPlacement.left.rawValue, "left")
@@ -264,15 +264,16 @@ final class XrayPlacementTests: XCTestCase {
         XCTAssertTrue(b.topShown)
     }
 
-    /// The menu's dock choice sets the placement, stored; the sidebar placement is drawn only with the Full sidebar.
+    /// The placement setter (both bands; #2490: the menu's both-bands verb went) stores it; the sidebar placement is drawn
+    /// only with the Full sidebar.
     /// Mutant 2457-placement-switch (drawn ignores sidebarFull) fails the "hidden sidebar" line.
     func testXrayPlacementMenuSetsThePlacementAndTheSidebarNeedsFull() {
         let restore = Self.saved()
         defer { restore() }
-        XrayDrawerMenuItem.run(.place(.sidebar))
+        XrayPanels.shared.placement = .sidebar
         XCTAssertEqual(XrayPanels.shared.placement, .sidebar)
         XCTAssertEqual(Preferences.xrayPlacement, .sidebar, "stored")
-        XrayDrawerMenuItem.run(.place(.right))
+        XrayPanels.shared.placement = .right
         XCTAssertEqual(Preferences.xrayPlacement, .right)
         XCTAssertEqual(XrayPlacement.drawn(.sidebar, sidebarFull: true), .sidebar)
         XCTAssertEqual(XrayPlacement.drawn(.sidebar, sidebarFull: false), .right, "a hidden, Mini or sliding sidebar: right")

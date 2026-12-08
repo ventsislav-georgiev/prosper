@@ -229,8 +229,9 @@ struct XrayBandSites: Equatable {
 /// #2457: one item of the drawer header's menu (its right-click): built from the two placements and the hidden band
 /// alone (`items`), so the menu is a pure function the rows read.
 struct XrayDrawerMenuItem: Equatable, Identifiable {
-    /// `place`: both bands; #2483 `placeBand`: one band (#2485: the header drag's drop, XrayDockDrag).
-    enum Verb: Equatable { case place(XrayPlacement), placeBand(XrayBand, XrayPlacement), toggle(XrayBand) }
+    /// #2483 `placeBand`: one band (#2485: the header drag's drop, XrayDockDrag). #2490: the both-bands `place` went
+    /// (no producer since #2485); XrayPanels.placement still sets both.
+    enum Verb: Equatable { case placeBand(XrayBand, XrayPlacement), toggle(XrayBand) }
     /// #2488: the band the item is under.
     let band: XrayBand
     let title: String
@@ -259,13 +260,12 @@ struct XrayDrawerMenuItem: Equatable, Identifiable {
     /// #2459 tests: every verb `run` takes, before it acts (nil in the product).
     @MainActor static var runProbe: ((Verb) -> Void)?
 
-    /// The item's action: a placement is set (both bands, or #2483 one); a band flips shown or hidden. #2483: hiding the
+    /// The item's action: #2483 one band's placement is set; a band flips shown or hidden. #2483: hiding the
     /// last band shown (the other already hidden) is closing the drawer (`close`: the panel's own, as its X; the band stays
     /// shown for the next open), as XrayBottomPane.setHidden still refuses to hide both.
     @MainActor static func run(_ v: Verb, panels: XrayPanels = .shared, bottom: XrayBottomPane = .shared, close: (() -> Void)? = nil) {
         runProbe?(v)
         switch v {
-        case let .place(p): panels.placement = p
         case let .placeBand(b, p): panels.place(p, band: b)
         case let .toggle(b):
             if bottom.hiddenBand == b.other { close?() } else { bottom.setHidden(b, bottom.hiddenBand != b) }
@@ -535,11 +535,17 @@ final class XrayDockDrag: ObservableObject {
                          sidebarFull: sidebarFull(), height: site.height > 0 ? site.height : .infinity)
     }
 
-    /// #2485: the lit zone's preview for the live drag (nil: no drag, or not over a zone).
-    func preview(panels: XrayPanels = .shared) -> [XrayDockPreview]? {
+    /// #2485: the lit zone's preview for the live drag (nil: no drag, or not over a zone). #2490 (QA q1379 n1): a stack
+    /// is split as the drawer will draw it after the drop: XrayBottomPane's fraction and top fold, in force once the bands
+    /// share a stored placement; still apart (the other's site a fallback onto the zone) neither folds and a folded
+    /// bottom draws at the standard split (XrayBottomPane.topCollapsed, collapsed and drawn's rules).
+    func preview(panels: XrayPanels = .shared, bottom: XrayBottomPane = .shared) -> [XrayDockPreview]? {
         guard let z = hover, let r = Self.rect(z, site: site, sidebar: sidebar) else { return nil }
         let sites = drawn(panels: panels)
-        return XrayDockPreview.parts(band: band, zone: z, rect: r, other: band.other == .top ? sites.top : sites.bottom)
+        let apart = z != (band.other == .top ? panels.topPlacement : panels.bottomPlacement)
+        return XrayDockPreview.parts(band: band, zone: z, rect: r, other: band.other == .top ? sites.top : sites.bottom,
+                                     fraction: apart && bottom.fraction == 0 ? XrayBottomPane.standard : bottom.fraction,
+                                     topFold: bottom.topFold && !apart)
     }
 
     /// #2472 (QA q1340): the header left the tree mid-drag (the drawer closed, its target changed), so its DragGesture
@@ -561,16 +567,23 @@ final class XrayDockDrag: ObservableObject {
 /// #2485 (operator 2026-12-08): one part of the lit zone's indicator. The dragged band alone where the other band is
 /// not drawn at the zone: the whole zone, its name. Where the other is drawn there (the drop stacks them in one drawer):
 /// the zone split in two in the drawer's own order (Context first: above, or left in the bottom dock where the bands sit
-/// side by side), each half named, the dragged band's half lit.
+/// side by side), each half named, the dragged band's half lit. #2490 (QA q1379 n1): the halves at the drawer's own split
+/// (it was 50/50): stacked, the bottom band XrayBottomPane.height of `fraction` (a fold: its strip), the top folded to
+/// its strip (`topFold`); in the bottom dock, XrayDrawer.bottomColumn's widths.
 struct XrayDockPreview: Equatable {
     let band: XrayBand
     let rect: CGRect
     let lit: Bool
 
-    static func parts(band: XrayBand, zone: XrayPlacement, rect r: CGRect, other: XrayPlacement?) -> [XrayDockPreview] {
+    /// `fraction`, `topFold`: the drawer's after the drop (XrayDockDrag.preview reads them from XrayBottomPane).
+    @MainActor static func parts(band: XrayBand, zone: XrayPlacement, rect r: CGRect, other: XrayPlacement?,
+                                 fraction: CGFloat, topFold: Bool) -> [XrayDockPreview] {
         guard other == zone else { return [XrayDockPreview(band: band, rect: r, lit: true)] }
-        let halves = zone == .bottom ? r.divided(atDistance: r.width / 2, from: .minXEdge)
-                                     : r.divided(atDistance: r.height / 2, from: .minYEdge)
+        let halves = zone == .bottom
+            ? r.divided(atDistance: r.width - XrayDrawer.bottomColumn(r.width, hidden: nil, topFolded: topFold, bottomFolded: fraction == 0),
+                        from: .minXEdge)
+            : r.divided(atDistance: topFold ? min(r.height, XrayBottomPane.topStrip) : r.height - XrayBottomPane.height(fraction, in: r.height),
+                        from: .minYEdge)
         return [XrayDockPreview(band: .top, rect: halves.slice, lit: band == .top),
                 XrayDockPreview(band: .bottom, rect: halves.remainder, lit: band == .bottom)]
     }

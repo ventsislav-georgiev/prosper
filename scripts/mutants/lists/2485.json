@@ -13,7 +13,7 @@
    "name": "drop-both",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
    "old": "XrayDrawerMenuItem.run(.placeBand(b, z), panels: panels)",
-   "new": "XrayDrawerMenuItem.run(.place(z), panels: panels)",
+   "new": "panels.placement = z",
    "expect": "killed"
   },
   {
@@ -47,8 +47,8 @@
   {
    "name": "preview-bottom-vertical",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "let halves = zone == .bottom ?",
-   "new": "let halves = zone == .left ?",
+   "old": "let halves = zone == .bottom\n",
+   "new": "let halves = zone == .left\n",
    "expect": "killed"
   },
   {

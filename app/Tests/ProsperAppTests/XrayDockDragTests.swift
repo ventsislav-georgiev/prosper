@@ -298,30 +298,88 @@ final class XrayDockDragTests: XCTestCase {
         XCTAssertEqual(p.bottomPlacement, .left)
     }
 
-    /// The preview is a pure function of (dragged band, zone, the other band's drawn site): alone, the whole zone with the
-    /// dragged band's name lit; the other drawn there, the zone split in the drawer's order (Context above Activity; in the
-    /// bottom dock, where the bands sit side by side, Context left), both named, the dragged half lit. Mutants
-    /// 2485-preview-never-stacks, 2485-preview-lit-top and 2485-preview-bottom-vertical fail here.
+    /// The preview is a pure function of (dragged band, zone, the other band's drawn site, the drawer's split): alone, the
+    /// whole zone with the dragged band's name lit; the other drawn there, the zone split in the drawer's order (Context
+    /// above Activity; in the bottom dock, where the bands sit side by side, Context left), both named, the dragged half
+    /// lit. #2490 (QA q1379 n1): stacked at XrayBottomPane.height of the stored fraction (0.3 here, never 50/50), a fold
+    /// at its strip; in the bottom dock XrayDrawer.bottomColumn's widths (half, a folded band's narrow column). Mutants
+    /// 2485-preview-never-stacks, 2485-preview-lit-top, 2485-preview-bottom-vertical and 2490-preview-* fail here.
     func testXrayDockPreviewStacksOrStandsAlone() {
         let r = CGRect(x: 900, y: 0, width: 200, height: 600)
-        XCTAssertEqual(XrayDockPreview.parts(band: .bottom, zone: .right, rect: r, other: .left),
-                       [XrayDockPreview(band: .bottom, rect: r, lit: true)], "the other elsewhere: alone")
-        XCTAssertEqual(XrayDockPreview.parts(band: .top, zone: .right, rect: r, other: nil),
-                       [XrayDockPreview(band: .top, rect: r, lit: true)], "the other hidden: alone")
-        let upper = CGRect(x: 900, y: 0, width: 200, height: 300), lower = CGRect(x: 900, y: 300, width: 200, height: 300)
-        XCTAssertEqual(XrayDockPreview.parts(band: .bottom, zone: .right, rect: r, other: .right),
+        func parts(_ band: XrayBand, _ zone: XrayPlacement, _ rect: CGRect, other: XrayPlacement?, fraction: CGFloat = 0.3,
+                   topFold: Bool = false) -> [XrayDockPreview] {
+            XrayDockPreview.parts(band: band, zone: zone, rect: rect, other: other, fraction: fraction, topFold: topFold)
+        }
+        XCTAssertEqual(parts(.bottom, .right, r, other: .left), [XrayDockPreview(band: .bottom, rect: r, lit: true)],
+                       "the other elsewhere: alone")
+        XCTAssertEqual(parts(.top, .right, r, other: nil), [XrayDockPreview(band: .top, rect: r, lit: true)],
+                       "the other hidden: alone")
+        let h = XrayBottomPane.height(0.3, in: 600)
+        XCTAssertEqual(h, 180, accuracy: 1e-9, "control: 0.3 of 600, inside the strip and the floor")
+        let upper = CGRect(x: 900, y: 0, width: 200, height: 420), lower = CGRect(x: 900, y: 420, width: 200, height: 180)
+        XCTAssertEqual(parts(.bottom, .right, r, other: .right),
                        [XrayDockPreview(band: .top, rect: upper, lit: false), XrayDockPreview(band: .bottom, rect: lower, lit: true)],
-                       "Activity onto Context: Activity's lower half lit")
-        XCTAssertEqual(XrayDockPreview.parts(band: .top, zone: .right, rect: r, other: .right),
+                       "Activity onto Context: Activity's lower part, at the stored fraction, lit")
+        XCTAssertEqual(parts(.top, .right, r, other: .right),
                        [XrayDockPreview(band: .top, rect: upper, lit: true), XrayDockPreview(band: .bottom, rect: lower, lit: false)],
-                       "Context onto Activity: Context's upper half lit")
+                       "Context onto Activity: Context's upper part lit")
+        XCTAssertEqual(parts(.top, .right, r, other: .right, fraction: 0.5).last?.rect.height, 300, "the standard split: halves")
+        XCTAssertEqual(parts(.top, .right, r, other: .right, fraction: 0).last?.rect.height, XrayBottomPane.strip,
+                       "Activity folded: its strip")
+        XCTAssertEqual(parts(.bottom, .right, r, other: .right, topFold: true).first?.rect.height, XrayBottomPane.topStrip,
+                       "Context folded: its strip, Activity the rest")
         let strip = CGRect(x: 300, y: 450, width: 800, height: 150)
-        XCTAssertEqual(XrayDockPreview.parts(band: .bottom, zone: .bottom, rect: strip, other: .bottom),
+        XCTAssertEqual(parts(.bottom, .bottom, strip, other: .bottom),
                        [XrayDockPreview(band: .top, rect: CGRect(x: 300, y: 450, width: 400, height: 150), lit: false),
                         XrayDockPreview(band: .bottom, rect: CGRect(x: 700, y: 450, width: 400, height: 150), lit: true)],
-                       "the bottom dock: side by side, Context left")
-        XCTAssertEqual(XrayDockPreview.parts(band: .top, zone: .right, rect: r, other: .right).map(\.band.name),
-                       ["Context", "Activity"], "both names")
+                       "the bottom dock: side by side, Context left, at its half (the fraction is the stacked drawer's)")
+        let narrow = XrayDrawer.foldedColumn
+        XCTAssertLessThan(narrow, 400, "control: the folded column is under half")
+        XCTAssertEqual(parts(.top, .bottom, strip, other: .bottom, topFold: true).first?.rect.width, narrow,
+                       "the bottom dock, Context folded: its narrow column")
+        XCTAssertEqual(parts(.top, .bottom, strip, other: .bottom, fraction: 0).last?.rect.width, narrow,
+                       "the bottom dock, Activity folded: its narrow column")
+        XCTAssertEqual(parts(.top, .right, r, other: .right).map(\.band.name), ["Context", "Activity"], "both names")
+    }
+
+    /// #2490 (QA q1379 n1): the live preview reads XrayBottomPane's stored fraction and folds, as the drawer the drop
+    /// stacks draws them: the bands then share a stored placement. The other's site a fallback (stored in the sidebar,
+    /// drawn right), the bands stay apart after the drop: no fold, and a folded bottom draws at the standard split.
+    /// Mutants 2490-live-fraction-ignored and 2490-live-apart-ignored fail here.
+    func testXrayDockLivePreviewSplitsAtTheStoredFraction() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        let p = XrayPanels.shared
+        for b in XrayBand.allCases { XrayBottomPane.shared.setHidden(b, false) }
+        p.place(.left, band: .top)
+        p.place(.right, band: .bottom)
+        func pane(fraction: Double, topFold: Bool) -> XrayBottomPane {
+            Preferences.xrayBottomFraction = fraction
+            Preferences.xrayTopCollapsed = topFold
+            return XrayBottomPane()
+        }
+        let stored = pane(fraction: 0.3, topFold: false), foldedBottom = pane(fraction: 0, topFold: false)
+        let foldedTop = pane(fraction: 0.3, topFold: true)
+        XCTAssertEqual(stored.fraction, 0.3, accuracy: 1e-9, "control: the stored fraction")
+        XCTAssertTrue(foldedTop.topFold, "control: the top's stored fold")
+        let full = Box()
+        let d = XrayDockDrag { full.on }
+        (d.site, d.sidebarFrame) = (site, sidebar)
+        d.changed(CGPoint(x: 1090, y: 300), band: .top)   // Context over the right zone (900, 0, 200 x 600), Activity there
+        let h = XrayBottomPane.height(0.3, in: 600)
+        XCTAssertEqual(d.preview(bottom: stored)?.last?.rect, CGRect(x: 900, y: 600 - h, width: 200, height: h),
+                       "Activity's part at the stored fraction")
+        XCTAssertEqual(d.preview(bottom: foldedBottom)?.last?.rect.height, XrayBottomPane.strip, "a folded Activity: its strip")
+        XCTAssertEqual(d.preview(bottom: foldedTop)?.first?.rect.height, XrayBottomPane.topStrip, "a folded Context: its strip")
+        d.reset()
+
+        p.place(.sidebar, band: .bottom)
+        full.on = false   // no Full sidebar: Activity's sidebar is drawn right, so a drop right stacks yet stays apart
+        d.changed(CGPoint(x: 1090, y: 300), band: .top)
+        XCTAssertEqual(d.preview(bottom: foldedBottom)?.last?.rect.height, XrayBottomPane.height(XrayBottomPane.standard, in: 600),
+                       "apart: a folded bottom draws at the standard split")
+        XCTAssertEqual(d.preview(bottom: foldedTop)?.last?.rect.height, h, "apart: the top's fold is not in force")
+        d.reset()
     }
 
     /// The live drag's preview reads the other band's drawn site (XrayBandSites.of, the drawers' rule): stored in the
