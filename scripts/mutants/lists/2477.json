@@ -1,0 +1,55 @@
+{
+ "entry": 2477,
+ "filter": "LinkHandoffTests",
+ "mutants": [
+  {
+   "name": "2477-open-direct",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "Task { @MainActor in LinkHandoff.live.deliver(url, to: appURL) }",
+   "new": "ws.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())",
+   "expect": "killed"
+  },
+  {
+   "name": "2477-open-before-activation",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "activateThen(pid) { open(url, appURL, configuration) }",
+   "new": "open(url, appURL, configuration); activateThen(pid) {}",
+   "expect": "killed"
+  },
+  {
+   "name": "2477-no-activation",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "guard let pid = runningPID(appURL), pid != frontmostPID() else {",
+   "new": "guard let pid = runningPID(appURL), false, pid != frontmostPID() else {",
+   "expect": "killed"
+  },
+  {
+   "name": "2477-front-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "guard let pid = runningPID(appURL), pid != frontmostPID() else {",
+   "new": "guard let pid = runningPID(appURL) else {",
+   "expect": "killed"
+  },
+  {
+   "name": "2477-once-unguarded",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "        guard let run = action else { return }\n        action = nil\n",
+   "new": "        guard let run = action else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2477-no-cleanup",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "        cleanup?()\n        cleanup = nil\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2477-no-activate-config",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "let configuration = NSWorkspace.OpenConfiguration() //",
+   "new": "let configuration = { let c = NSWorkspace.OpenConfiguration(); c.activates = false; return c }() //",
+   "expect": "killed"
+  }
+ ]
+}

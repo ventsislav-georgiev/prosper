@@ -45,6 +45,9 @@ tag from the now-released section and put it on the new top draft.
   style suffix; an /effort switch alone keeps the model badge. (#2464, #2466, #2468)
 - Agent Sessions: a sidebar row lights up softly under the pointer, and the row you right-click keeps an
   outline while its menu is open, so the menu's session is clear. (#2462)
+- Links: with Prosper as the default browser, a link opened while the browser is behind another app (from
+  QuickLinks or URL Dispatcher, for example) brings the browser to the front first, so it opens as a new tab in the
+  window you were using instead of sometimes in a new browser window. (#2477)
 
 ## v2.189.0
 

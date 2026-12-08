@@ -596,7 +596,8 @@ enum URLServices {
         guard let url = URL(string: normalizeScheme(urlString)) else { return false }
         let ws = NSWorkspace.shared
         if let appURL = openTarget(for: url, bundleID: bundleID) {
-            ws.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+            // #2477: called from the Lua lane too; the hand-off observes workspace activation on main.
+            Task { @MainActor in LinkHandoff.live.deliver(url, to: appURL) }
             return true
         }
         return ws.open(url)
@@ -654,6 +655,80 @@ enum URLServices {
         let http = LSSetDefaultHandlerForURLScheme("http" as CFString, bundleID as CFString)
         let https = LSSetDefaultHandlerForURLScheme("https" as CFString, bundleID as CFString)
         return http == noErr && https == noErr
+    }
+}
+
+/// #2477: hands a link to a browser that is already running only once that browser is the active
+/// app. When a link reaches Prosper (the runner palette activated it, and LaunchServices activates
+/// the default browser for the GURL hop) Prosper is frontmost; NSWorkspace.open(withApplicationAt:)
+/// activates the browser and delivers the URL asynchronously, in no fixed order. A browser that
+/// handles the URL before its activation lands has no main window and opens a NEW window instead
+/// of a tab in the window the user was in. So: activate first, open after the activation (or a
+/// short timeout, so a refused activation never drops the link). Closures are the test seam.
+@MainActor
+struct LinkHandoff {
+    /// The pid of the frontmost app, nil when none.
+    var frontmostPID: () -> pid_t?
+    /// The pid of a running app at this bundle URL, nil when it is not running (then the open launches it).
+    var runningPID: (_ appURL: URL) -> pid_t?
+    /// Activates `pid` and runs `then` once it is active or the wait timed out; exactly once.
+    var activateThen: (_ pid: pid_t, _ then: @escaping @MainActor () -> Void) -> Void
+    var open: (_ url: URL, _ appURL: URL, _ configuration: NSWorkspace.OpenConfiguration) -> Void
+
+    /// Upper bound on the wait for the browser's activation.
+    static let activationTimeout: TimeInterval = 0.3
+
+    func deliver(_ url: URL, to appURL: URL) {
+        let open = self.open
+        let configuration = NSWorkspace.OpenConfiguration() // activates = true: the browser ends up in front
+        guard let pid = runningPID(appURL), pid != frontmostPID() else {
+            open(url, appURL, configuration) // not running (a launch) or already active: no race
+            return
+        }
+        activateThen(pid) { open(url, appURL, configuration) }
+    }
+
+    static let live = LinkHandoff(
+        frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        runningPID: { appURL in
+            guard let id = Bundle(url: appURL)?.bundleIdentifier else { return nil }
+            return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                .first { !$0.isTerminated }?.processIdentifier
+        },
+        activateThen: { pid, then in
+            guard let app = NSRunningApplication(processIdentifier: pid) else { then(); return }
+            let once = OnceAction(then)
+            let center = NSWorkspace.shared.notificationCenter
+            // Observe before activating, so an activation that lands at once is not missed.
+            let token = center.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                           object: nil, queue: .main) { note in
+                let activated = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard activated?.processIdentifier == pid else { return }
+                MainActor.assumeIsolated { once.fire() }
+            }
+            once.cleanup = { center.removeObserver(token) }
+            _ = app.activate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + activationTimeout) {
+                MainActor.assumeIsolated { once.fire() }
+            }
+        },
+        open: { url, appURL, configuration in
+            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration)
+        })
+}
+
+/// Runs its action on the first `fire()` only (activation and timeout both fire; the link opens once).
+@MainActor
+final class OnceAction {
+    private var action: (@MainActor () -> Void)?
+    var cleanup: (() -> Void)?
+    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+    func fire() {
+        guard let run = action else { return }
+        action = nil
+        cleanup?()
+        cleanup = nil
+        run()
     }
 }
 
