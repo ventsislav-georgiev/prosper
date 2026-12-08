@@ -13,8 +13,8 @@
   {
    "name": "drawer-keyed-by-pane",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "                    XrayDrawer(pane: model.layout.focused, target: shownTarget)\n",
-   "new": "                    XrayDrawer(pane: model.layout.focused, target: shownTarget).id(model.layout.focused)\n",
+   "old": "                                header: AgentCompactHeader.height + 1)\n",
+   "new": "                                header: AgentCompactHeader.height + 1).id(model.layout.focused)\n",
    "expect": "killed"
   },
   {

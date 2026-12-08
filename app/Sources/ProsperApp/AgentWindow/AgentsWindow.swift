@@ -4150,17 +4150,17 @@ struct AgentPaneArea: View {
             }
             // #2055: the whole site (the docked drawer's room included); 0: the area's own frame, as before. #2458: a room
             // on the leading edge: the panes stay at the trailing end and the site starts the room's width to the left
-            .frame(width: proxy.size.width + room.width, height: proxy.size.height + room.height,
-                   alignment: room.leading > 0 ? .topTrailing : .topLeading)
+            // #2483: rooms on several edges at once: the panes at the leading room's width in
+            .padding(.leading, room.leading).padding(.trailing, room.trailing).padding(.bottom, room.bottom)
             // #1476 (operator: "One for the window"): several panes: one X-ray drawer at the area's trailing edge for the
             // focused pane, under the top row's headers (#2055 docked: full height, in the room the panes made); one pane:
             // the pane draws it as before (AgentDetailView). #2458: at the placement's edge (left, bottom: XrayDrawer's own
             // alignment; the overlay is the whole site)
             .overlay {
                 if compact {
-                    XrayDrawer(pane: model.layout.focused, target: shownTarget)
-                        // a bottom drawer sits under the panes, a docked side one takes the full height
-                        .padding(.top, room.length > 0 || room.edge == .bottom ? 0 : AgentCompactHeader.height + 1)
+                    // a bottom drawer sits under the panes, a docked side one takes the full height (#2483: each drawer's own)
+                    XrayDrawers(pane: model.layout.focused, target: shownTarget, room: room, width: proxy.size.width + room.width,
+                                header: AgentCompactHeader.height + 1)
                         .environment(\.agentPaneID, model.layout.focused)   // its links and probe: the focused pane's, as in the pane
                 }
             }

@@ -40,8 +40,8 @@
   {
    "name": "handle-outside-clip",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": ".overlay(alignment: .top) { if bottom.hiddenBand == nil && !column { handle } }",
-   "new": ".overlay(alignment: .top) { if bottom.hiddenBand == nil && !column { handle.offset(y: -sz(2)) } }",
+   "old": ".overlay(alignment: .top) { if bottom.hiddenBand == nil && !column && !alone { handle } }",
+   "new": ".overlay(alignment: .top) { if bottom.hiddenBand == nil && !column && !alone { handle.offset(y: -sz(2)) } }",
    "expect": "killed"
   }
  ]

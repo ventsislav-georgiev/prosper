@@ -33,6 +33,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions terminal: ⌘⇧-click on a relative file path opens it in the text reader when it is found under the
   session folder, among the files the session touched, or under the transcript's folder; otherwise a "Not found"
   notice shows instead of nothing happening. (#2484)
+- X-ray: the drawer's two bands can be docked apart: the Tasks band and the PRs band each take their own place (right,
+  left, bottom or the sidebar) from the header's layout menu, and each band shows or hides on its own; hiding the last
+  shown band closes the drawer. (#2483)
 
 ## v2.190.0
 

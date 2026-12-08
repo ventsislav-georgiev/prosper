@@ -26,8 +26,8 @@
   {
    "name": "menu-last-band-enabled",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "enabled: hidden != $0.other, verb: .toggle($0)",
-   "new": "enabled: true, verb: .toggle($0)",
+   "old": "if bottom.hiddenBand == b.other { close?() } else {",
+   "new": "if bottom.hiddenBand == b.other { } else {",
    "expect": "killed"
   },
   {

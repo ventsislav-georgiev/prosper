@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class XrayPlacementTests: XCTestCase {
     static let keys = ["xrayPlacement", "xrayHiddenBand", "xraySidebarFraction", "xrayBottomFraction", "xrayTopCollapsed",
-                       "xrayDockBottomFraction"]
+                       "xrayDockBottomFraction", "xrayPlacementTop", "xrayPlacementBottom"]   // #2483: the bands' own
 
     /// The keys as they are now; the closure puts them back (and the shared models' state with them).
     static func saved() -> @MainActor () -> Void {
@@ -182,25 +182,28 @@ final class XrayPlacementTests: XCTestCase {
         XCTAssertEqual(XrayRoom(edge: .leading, length: 5000).inset(r).width, 0, "never negative")
     }
 
-    /// The menu: the two dock choices (the stored one checked), a divider's worth of order, then the two band boxes,
-    /// worded as the bands are drawn; the last band shown is disabled. Mutant 2457-menu-last-band-enabled fails "disabled".
-    func testXrayPlacementMenuItemsCheckmarksAndTheLastBandDisabled() {
-        let top = "Show Tasks \u{00B7} Memory \u{00B7} Prompts \u{00B7} Search \u{00B7} Refs"
-        let bottom = "Show PRs \u{00B7} Questions \u{00B7} Schedules \u{00B7} Agents \u{00B7} Shells"
+    /// The menu (#2483: per band, XrayBandPlacementTests pins the items): with the bands together, each band's dock choice
+    /// on the shared placement is checked; a band's box ticked while it shows; the last band shown stays enabled (its hide
+    /// closes the drawer, the model keeps it shown). Mutant 2457-menu-last-band-enabled (re-anchored by #2483: the last
+    /// band's toggle does nothing instead of closing) fails "closes".
+    func testXrayPlacementMenuItemsCheckmarksAndTheLastBandCloses() {
         for p in XrayPlacement.allCases {
-            let items = XrayDrawerMenuItem.items(placement: p, hidden: nil)
-            // #2458: four placements, in the menu's order (the divider follows the last, Sidebar)
-            XCTAssertEqual(items.map(\.title), ["Dock Right", "Dock at Bottom", "Dock Left", "Dock in Sidebar", top, bottom])
-            XCTAssertEqual(items.map(\.checked), [p == .right, p == .bottom, p == .left, p == .sidebar, true, true], "\(p)")
-            XCTAssertEqual(items.map(\.enabled), [true, true, true, true, true, true], "\(p): both shown: either may hide")
+            let items = XrayDrawerMenuItem.items(top: p, bottom: p, hidden: nil)
+            XCTAssertEqual(items.filter(\.checked).map(\.verb), [.placeBand(.top, p), .toggle(.top), .placeBand(.bottom, p), .toggle(.bottom)], "\(p)")
+            XCTAssertTrue(items.allSatisfy(\.enabled), "\(p): both shown: either may hide")
         }
-        XCTAssertEqual(XrayPlacement.allCases.last, .sidebar, "the divider after Sidebar")
-        let topHidden = XrayDrawerMenuItem.items(placement: .sidebar, hidden: .top)
-        XCTAssertEqual(topHidden.map(\.checked), [false, false, false, true, false, true])
-        XCTAssertEqual(topHidden.map(\.enabled), [true, true, true, true, true, false], "the bottom is the last shown: disabled")
-        let bottomHidden = XrayDrawerMenuItem.items(placement: .right, hidden: .bottom)
-        XCTAssertEqual(bottomHidden.map(\.checked), [true, false, false, false, true, false])
-        XCTAssertEqual(bottomHidden.map(\.enabled), [true, true, true, true, false, true], "the top is the last shown: disabled")
+        let topHidden = XrayDrawerMenuItem.items(top: .sidebar, bottom: .sidebar, hidden: .top)
+        XCTAssertEqual(topHidden.filter { if case .toggle = $0.verb { return true } else { return false } }.map(\.checked), [false, true])
+        XCTAssertTrue(topHidden.allSatisfy(\.enabled), "the bottom is the last shown: enabled, its hide closes the drawer")
+        let restore = Self.saved()
+        defer { restore() }
+        for k in Self.keys { Preferences.defaults.removeObject(forKey: k) }
+        final class Closed { var n = 0 }
+        let b = XrayBottomPane(), closed = Closed()
+        b.setHidden(.top, true)
+        XrayDrawerMenuItem.run(.toggle(.bottom), bottom: b, close: { closed.n += 1 })
+        XCTAssertEqual(closed.n, 1, "the last band's hide closes the drawer")
+        XCTAssertEqual(b.hiddenBand, .top, "the bottom stays shown for the next open")
     }
 
     /// The band toggle: a hide is stored at once, the other band takes the whole height, never both hidden (the model

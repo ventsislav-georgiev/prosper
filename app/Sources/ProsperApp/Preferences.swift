@@ -509,6 +509,9 @@ enum Preferences {
         // top, bottom; unset: both shown) and the sidebar dock's height as a fraction of the sidebar; per Mac, not in SyncedKeys.
         static let xrayPlacement = "xrayPlacement"
         static let xrayHiddenBand = "xrayHiddenBand"
+        // #2483: each band's own placement; unset: xrayPlacement (both bands). Per Mac, not in SyncedKeys.
+        static let xrayPlacementTop = "xrayPlacementTop"
+        static let xrayPlacementBottom = "xrayPlacementBottom"
         static let xraySidebarFraction = "xraySidebarFraction"
         // #2458: the pane area's bottom dock's height as a fraction of the pane area; per Mac, not in SyncedKeys.
         static let xrayDockBottomFraction = "xrayDockBottomFraction"
@@ -1636,6 +1639,18 @@ enum Preferences {
             if newValue == .right { defaults.removeObject(forKey: Keys.xrayPlacement) }
             else { defaults.set(newValue.rawValue, forKey: Keys.xrayPlacement) }
         }
+    }
+
+    /// #2483: where one band sits: its own key while set, else xrayPlacement (both bands' value: a Mac from before #2483
+    /// keeps its drawer where it was, both bands together). An unknown value reads as unset. nil removes the band's key.
+    static func xrayBandPlacement(_ band: XrayBand) -> XrayPlacement {
+        defaults.string(forKey: band == .top ? Keys.xrayPlacementTop : Keys.xrayPlacementBottom).flatMap(XrayPlacement.init(rawValue:))
+            ?? xrayPlacement
+    }
+
+    static func setXrayBandPlacement(_ band: XrayBand, _ p: XrayPlacement?) {
+        let key = band == .top ? Keys.xrayPlacementTop : Keys.xrayPlacementBottom
+        if let p { defaults.set(p.rawValue, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 
     /// #2457: the drawer band hidden from the header's menu; nil (both shown) unless set to a case. At most one: the type

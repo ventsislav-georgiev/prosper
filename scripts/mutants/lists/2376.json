@@ -13,7 +13,7 @@
     {
       "name": "2376-top-fold",
       "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-      "old": "        didSet { if topCollapsed != oldValue { shownMoved() } }   // #2376: the top folded or unfolded: its tab left or joined the shown\n",
+      "old": "        didSet { if topFold != oldValue { shownMoved() } }   // #2376: the top folded or unfolded: its tab left or joined the shown\n",
       "new": "        didSet { _ = oldValue }\n",
       "expect": "killed",
       "note": "#2376 a top-half fold or unfold no longer ticks the open panels"

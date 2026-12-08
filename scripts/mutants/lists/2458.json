@@ -68,8 +68,8 @@
   {
    "name": "dock-edge",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": ".padding(Edge.Set(room.edge), room.length)",
-   "new": ".padding(.trailing, room.length)",
+   "old": ".padding(.leading, room.leading).padding(.trailing, room.trailing).padding(.bottom, room.bottom)",
+   "new": ".padding(.trailing, room.leading).padding(.trailing, room.trailing).padding(.trailing, room.bottom)",
    "expect": "killed"
   },
   {

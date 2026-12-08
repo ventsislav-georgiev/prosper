@@ -5,8 +5,8 @@
   {
    "name": "hidden-top-padded",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": ".padding(.bottom, row || hideTop ? 0 : bottom.drawn(bottom.settled, in: height))",
-   "new": ".padding(.bottom, row ? 0 : bottom.drawn(bottom.settled, in: height))",
+   "old": ".padding(.bottom, row || hideTop || alone == .bottom ? 0 : bottom.drawn(bottom.settled, in: height))",
+   "new": ".padding(.bottom, row || alone == .bottom ? 0 : bottom.drawn(bottom.settled, in: height))",
    "expect": "killed"
   },
   {
@@ -33,7 +33,7 @@
   {
    "name": "hidden-bottom-drawn",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if bottom.hiddenBand != .bottom {   // #2457",
+   "old": "if alone != .bottom {   // #2457",
    "new": "if true {   // #2457",
    "expect": "killed"
   }

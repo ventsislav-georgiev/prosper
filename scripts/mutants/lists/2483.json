@@ -1,0 +1,90 @@
+{
+ "entry": 2483,
+ "filter": "XrayBandPlacementTests|XrayRemoteChipTests/testXrayBandPlacement",
+ "mutants": [
+  {
+   "name": "2483-migration",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "            ?? xrayPlacement\n    }",
+   "new": "            ?? .right\n    }",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-place-both-keys",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            for b in XrayBand.allCases { Preferences.setXrayBandPlacement(b, nil) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-hidden-mirror",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if self === Self.shared { XrayPanels.shared.hiddenBand = hiddenBand }",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-sites-apart",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var apart: XrayPlacement? { top != nil && bottom != top ? bottom : nil }",
+   "new": "var apart: XrayPlacement? { top != nil ? bottom : nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-last-hide-close",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if bottom.hiddenBand == b.other { close?() } else {",
+   "new": "if false { close?() } else {",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-menu-band-checked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let at = b == .top ? top : bottom",
+   "new": "let at = b == .top ? bottom : top",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-apart-fold",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var topCollapsed: Bool { topFold && !apart }",
+   "new": "var topCollapsed: Bool { topFold }",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-room-second-site",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        for at in main {\n",
+   "new": "        for at in main.prefix(1) {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-alone",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "sites.draws(.bottom, at: at) ? hidden : .bottom",
+   "new": "hidden",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-dock-one-drawer",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let at = sites.apart, at != .sidebar { drawer(at, sites, apart: true) }",
+   "new": "if let at = sites.apart, at != .sidebar, at == .sidebar { drawer(at, sites, apart: true) }",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-sidebar-slot",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayDrawer(pane: pane, target: target, sidebar: true, apart: apart ?? false)",
+   "new": "XrayDrawer(pane: pane, target: target, sidebar: true, apart: false)",
+   "expect": "killed"
+  },
+  {
+   "name": "2483-drawer-alone-padding",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "row || hideTop || alone == .bottom ? 0 : bottom.drawn(bottom.settled, in: height)",
+   "new": "row || hideTop ? 0 : bottom.drawn(bottom.settled, in: height)",
+   "expect": "killed"
+  }
+ ]
+}
