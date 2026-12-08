@@ -121,6 +121,16 @@ enum XrayPlacement: String, CaseIterable {
         }
     }
 
+    /// #2486: the layout popover's dock button.
+    var short: String {
+        switch self {
+        case .right: "Right"
+        case .bottom: "Bottom"
+        case .left: "Left"
+        case .sidebar: "Sidebar"
+        }
+    }
+
     /// #2458: the pane area's edge the drawer sits on (the sidebar's dock: its bottom).
     var edge: Edge {
         switch self {
@@ -175,6 +185,9 @@ struct XrayBandSites: Equatable {
     var main: [XrayPlacement] { [primary, apart].compactMap { $0 }.filter { $0 != .sidebar } }
     /// The drawer at `p` (a site) draws `b`.
     func draws(_ b: XrayBand, at p: XrayPlacement) -> Bool { (b == .top ? top : bottom) == p }
+    /// #2486: whose width (XrayDrawerWidth.of) the drawer at `p` takes: the apart one's, the bottom band's; the primary's,
+    /// the top band's, or the bottom's while the top is hidden (the drawer is then the bottom band's own).
+    func widthBand(at p: XrayPlacement) -> XrayBand { p == apart || top == nil ? .bottom : .top }
 }
 
 /// #2457: one item of the drawer header's menu (its right-click and its ⌄): the two dock choices, then the two band
@@ -225,8 +238,96 @@ struct XrayDrawerMenuItem: Equatable, Identifiable {
     }
 }
 
+/// #2486 (operator 2026-12-08: "show two options as a dropdown/popup and allow toggle on them (without closing the popup)"):
+/// one row of the header ⌄ button's popover: a band, shown or hidden, and its dock choices (the stored one checked). Built
+/// from the two placements and the hidden band alone (`rows`), so the popover is a pure function its view reads.
+struct XrayLayoutRow: Equatable, Identifiable {
+    struct Dock: Equatable { let placement: XrayPlacement; let checked: Bool }
+    let band: XrayBand
+    let shown: Bool
+    let docks: [Dock]
+    var id: XrayBand { band }
+
+    /// The dock buttons' order (operator: "Right / Left / Bottom / Sidebar").
+    static let order: [XrayPlacement] = [.right, .left, .bottom, .sidebar]
+
+    /// Per band (top first): shown unless hidden, its four docks, the stored one checked.
+    static func rows(top: XrayPlacement, bottom: XrayPlacement, hidden: XrayBand?) -> [XrayLayoutRow] {
+        XrayBand.allCases.map { b in
+            let stored = b == .top ? top : bottom
+            return XrayLayoutRow(band: b, shown: hidden != b, docks: order.map { Dock(placement: $0, checked: $0 == stored) })
+        }
+    }
+
+    /// A pick in the popover: the header menu's own path (XrayDrawerMenuItem.run), at once. True: the popover stays open
+    /// (a dock or a band's show or hide); false only when the pick closed the drawer (the last band shown hidden).
+    @MainActor static func apply(_ v: XrayDrawerMenuItem.Verb, panels: XrayPanels = .shared, bottom: XrayBottomPane = .shared,
+                                 close: (() -> Void)?) -> Bool {
+        var closed = false
+        XrayDrawerMenuItem.run(v, panels: panels, bottom: bottom, close: { closed = true; close?() })
+        return !closed
+    }
+}
+
+/// #2486: the ⌄ button's popover: a row per band (its name, a show switch, its dock buttons). Built only while open (the
+/// popover's content); observes the two models so a pick redraws it in place. Esc and an outside click close it.
+struct XrayLayoutPopover: View {
+    @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place
+    @ObservedObject var panels = XrayPanels.shared
+    @ObservedObject var bottom = XrayBottomPane.shared
+    /// The drawer's panel close (the last band's hide); nil: that hide does nothing.
+    let close: (() -> Void)?
+    /// Closes the popover (only after a pick that closed the drawer).
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sz(10)) {
+            ForEach(XrayLayoutRow.rows(top: panels.topPlacement, bottom: panels.bottomPlacement, hidden: bottom.hiddenBand)) { r in
+                row(r)
+            }
+        }
+        .padding(sz(10))
+        .fixedSize()
+        .background(XrayInk.surface)
+        .modifier(XrayIslandScheme())
+    }
+
+    func row(_ r: XrayLayoutRow) -> some View {
+        VStack(alignment: .leading, spacing: sz(5)) {
+            HStack(spacing: sz(8)) {
+                Text(r.band.name).font(Neon.font(11.5, weight: .semibold)).foregroundStyle(XrayInk.textPrimary)
+                    .help(XrayDrawerMenuItem.bandTitle(r.band))
+                Spacer(minLength: sz(8))
+                Toggle("", isOn: Binding(get: { r.shown }, set: { _ in pick(.toggle(r.band)) }))
+                    .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                    .accessibilityLabel("Show \(r.band.name)")
+            }
+            HStack(spacing: sz(4)) {
+                ForEach(r.docks, id: \.placement) { d in
+                    Button { pick(.placeBand(r.band, d.placement)) } label: {
+                        Text(d.placement.short).font(Neon.font(10.5, weight: .medium))
+                            .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
+                            .xrayTabLabel(selected: d.checked)
+                            .contentShape(Capsule())
+                            .fixedSize()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(r.band.name): \(d.placement.title)")
+                    .accessibilityAddTraits(d.checked ? .isSelected : [])
+                }
+            }
+            .opacity(r.shown ? 1 : 0.5)   // a hidden band's dock is still chosen (it shows there when it comes back)
+        }
+    }
+
+    func pick(_ v: XrayDrawerMenuItem.Verb) {
+        if !XrayLayoutRow.apply(v, close: close) { dismiss() }
+    }
+}
+
 /// #2457: the header's menu, on a right-click of the header's empty space and in its ⌄ button. Its own view observing the
 /// two models, so a change redraws the menu, not the strip's owner; StableMenu keeps an open menu across poll ticks.
+/// #2486: the ⌄ button opens XrayLayoutPopover instead (it stays open while toggling); the right-click keeps the menu.
 struct XrayDrawerMenu: View {
     @ObservedObject var panels = XrayPanels.shared
     @ObservedObject var bottom = XrayBottomPane.shared
@@ -244,14 +345,7 @@ struct XrayDrawerMenu: View {
 
     var body: some View {
         if button {
-            StableMenu(Self.menuID, entries: entries, run: { XrayDrawerMenuItem.run($0, close: panel?.close) }) { es, run in
-                Self.items(es, run)
-            } label: { _ in
-                Image(systemName: "rectangle.split.1x2").font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
-            .help("X-Ray layout")
-            .accessibilityLabel("X-Ray layout")
+            XrayLayoutButton(close: panel?.close)
         } else {
             Color.clear.contentShape(Rectangle())
                 .stableContextMenu(Self.menuID, entries: entries, run: { XrayDrawerMenuItem.run($0, close: panel?.close) }) { es, run in
@@ -265,6 +359,34 @@ struct XrayDrawerMenu: View {
         ForEach(es) { e in
             Toggle(e.title, isOn: Binding(get: { e.checked }, set: { _ in run(e.verb) })).disabled(!e.enabled)
             if e.verb == .toggle(.top) { Divider() }   // #2483: the Tasks band's items, then the PRs band's
+        }
+    }
+}
+
+/// #2486: the header's ⌄ button: opens XrayLayoutPopover, which stays open while the user picks; a click on the button
+/// again, outside it or Esc closes it.
+struct XrayLayoutButton: View {
+    let close: (() -> Void)?
+    @State private var open = false
+    /// When the popover last closed (system uptime): the mouse-down on this button that closed it (an outside click) is
+    /// followed by the button's action, which must not open it again.
+    @State private var closedAt: TimeInterval = 0
+
+    var body: some View {
+        Button { if ProcessInfo.processInfo.systemUptime - closedAt > 0.3 { open.toggle() } } label: {
+            HStack(spacing: sz(2)) {
+                Image(systemName: "rectangle.split.1x2")
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+            .font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).fixedSize()
+        .help("X-Ray layout")
+        .accessibilityLabel("X-Ray layout")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            XrayLayoutPopover(close: close, dismiss: { open = false })
+                .onDisappear { closedAt = ProcessInfo.processInfo.systemUptime }
         }
     }
 }
@@ -441,7 +563,10 @@ final class XrayPanels: ObservableObject {
     }
 
     /// #2483: `band`'s placement (nil: both), stored at once; the bottom pane learns whether the bands are apart.
+    /// #2486 (n3): a placement already in force and stored changes nothing (no publish, no write).
     func place(_ p: XrayPlacement, band: XrayBand?, bottom: XrayBottomPane = .shared) {
+        let bands = band.map { [$0] } ?? XrayBand.allCases
+        guard bands.contains(where: { bandPlacement($0) != p || Preferences.xrayBandPlacement($0) != p }) else { return }
         if let band {
             Preferences.setXrayBandPlacement(band, p)
             if band == .top { topPlacement = p } else { bottomPlacement = p }
@@ -451,7 +576,21 @@ final class XrayPanels: ObservableObject {
             if topPlacement != p { topPlacement = p }
             if bottomPlacement != p { bottomPlacement = p }
         }
-        bottom.setApart(topPlacement != bottomPlacement)
+        syncApart(bottom)
+    }
+
+    /// #2486 (n1): the window shows its Full sidebar (AgentsWindow sets it; true until it does). Without it a band placed
+    /// in the sidebar is drawn right (XrayPlacement.drawn), stacked with a band placed right: together, as plain stacked.
+    private(set) var sidebarFull = true
+    func setSidebarFull(_ on: Bool, bottom: XrayBottomPane = .shared) {
+        sidebarFull = on
+        syncApart(bottom)
+    }
+
+    /// #2483: the bottom pane learns whether the bands are apart; #2486 (n1): drawn apart (the sidebar's fallback applied;
+    /// the bottom dock's height fallback is per site and not known here), not merely stored apart.
+    private func syncApart(_ bottom: XrayBottomPane) {
+        bottom.setApart(XrayBandSites.of(top: topPlacement, bottom: bottomPlacement, hidden: nil, sidebarFull: sidebarFull).apart != nil)
     }
 
     /// #2263: the drawer is open or closed for the whole window (Shift-Command-X, the pane's button, the panel's close);
@@ -2193,13 +2332,25 @@ struct XrayTaskRow: Equatable {
 
 /// #1473: the drawer's width, one for every pane and window, remembered per Mac (Preferences.xrayDrawerWidth) in points at
 /// UI scale 1.0 and drawn times the scale. Dragging the drawer's leading edge resizes it; a double-click there resets it.
+/// #2486: one per band (`band`): two drawers on different sides each keep their own (XrayBandSites.widthBand picks the
+/// one a drawer takes); the top band's is the stored width from before, the bottom's reads it until set
+/// (Preferences.xrayBandWidth).
 @MainActor
 final class XrayDrawerWidth: ObservableObject {
     static let shared = XrayDrawerWidth()
+    /// #2486: the bottom band's (the PRs drawer's, while the bands are apart).
+    static let bottomBand = XrayDrawerWidth(.bottom)
+    static func of(_ band: XrayBand) -> XrayDrawerWidth { band == .top ? shared : bottomBand }
+    let band: XrayBand
     /// The default fits every tab's name at UI scale 0.7 to 1.0 (XrayDrawerWidthTests measures the strip); the narrowest
     /// usable width; the largest share of the space offered.
     static let standard: CGFloat = 480, minimum: CGFloat = 300, share: CGFloat = 0.6
-    @Published private(set) var points: CGFloat = Preferences.xrayDrawerWidth.map { CGFloat($0) } ?? XrayDrawerWidth.standard
+    @Published private(set) var points: CGFloat
+
+    init(_ band: XrayBand = .top) {
+        self.band = band
+        points = Preferences.xrayBandWidth(band).map { CGFloat($0) } ?? Self.standard
+    }
     /// The drawn width when the drag began; nil between drags.
     @Published private var start: CGFloat?   // published: ended() clears it, and a docked terminal reads `settled` (#2055)
     var dragging: Bool { start != nil }
@@ -2223,13 +2374,23 @@ final class XrayDrawerWidth: ObservableObject {
     /// The drag is over: the width is written once (while dragging only the in-memory value moves).
     func ended() {
         start = nil
-        Preferences.xrayDrawerWidth = Double(points)
+        store(Double(points))
     }
 
     func reset() {
         start = nil
         points = Self.standard
-        Preferences.xrayDrawerWidth = nil
+        store(nil)
+    }
+
+    /// #2486: this band's width written (nil: the top's key removed; the bottom's set to the standard, so it never falls
+    /// back to the top's). A top write while the bands are apart first pins a bottom never set to the width it was read at
+    /// (the shared key's, about to change), so the other drawer keeps its width on the next launch too.
+    private func store(_ v: Double?) {
+        if band == .top, XrayBottomPane.shared.apart, !Preferences.xrayBandWidthSet(.bottom) {
+            Preferences.setXrayBandWidth(.bottom, Preferences.xrayDrawerWidth ?? Double(Self.standard))
+        }
+        Preferences.setXrayBandWidth(band, v ?? (band == .top ? nil : Double(Self.standard)))
     }
 }
 
@@ -2517,7 +2678,8 @@ struct XrayBottomView: View {
             XrayDrawerMenu(button: true, panel: panel)   // #2457
             XrayFoldButton(bottom: bottom, top: false)   // #2332
             // #2457: the top's X, while it is hidden; #2483: or drawn in another drawer
-            if bottom.hiddenBand == .top || alone, let panel { XrayCloseButton(panel: panel) }
+            // #2486: its own X: hides this band alone (closes the drawer while the top is hidden)
+            if bottom.hiddenBand == .top || alone, let panel { XrayCloseButton(panel: panel, band: .bottom) }
         }
         .background { XrayDrawerMenu(button: false, panel: panel) }   // #2457: a right-click on the strip's empty space
         .padding(.horizontal, sz(10))
@@ -2595,16 +2757,29 @@ struct XrayBottomView: View {
 }
 
 /// The drawer's X (the top header's; #2457: the bottom strip's while the top is hidden).
+/// #2486: a band's own X (`band`: its header drawn without the other band) hides that band only; the last band shown
+/// closes the drawer, as the layout popover's switch does. nil: the drawer's X (both bands in it): closes it.
 struct XrayCloseButton: View {
     let panel: XrayPanelModel
+    var band: XrayBand? = nil
+
+    /// The X closes the drawer (its own, or a band's while the other is hidden); else it hides `band`.
+    static func closes(_ band: XrayBand?, hidden: XrayBand?) -> Bool { band.map { hidden == $0.other } ?? true }
+
+    /// The X's action: a band's hide through the menu's path (XrayDrawerMenuItem.run), or the drawer's close.
+    @MainActor static func press(_ band: XrayBand?, bottom: XrayBottomPane = .shared, close: @escaping () -> Void) {
+        if let band { XrayDrawerMenuItem.run(.toggle(band), bottom: bottom, close: close) } else { close() }
+    }
 
     var body: some View {
-        Button { panel.close() } label: {
+        // the hidden band read at the draw, unobserved: a hide redraws the header that holds this X (its band left alone)
+        let closes = Self.closes(band, hidden: XrayBottomPane.shared.hiddenBand)
+        Button { Self.press(band, close: panel.close) } label: {
             Image(systemName: "xmark").font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
         }
         .buttonStyle(.plain).fixedSize()
-        .help("Close X-Ray (Shift-Command-X)")
-        .accessibilityLabel("Close X-Ray")
+        .help(closes ? "Close X-Ray (Shift-Command-X)" : "Hide \(band?.name ?? "")")
+        .accessibilityLabel(closes ? "Close X-Ray" : "Hide \(band?.name ?? "")")
     }
 }
 
@@ -4366,7 +4541,7 @@ enum XrayPRFooterAction: View {
 struct XrayDrawer: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     @ObservedObject var panels = XrayPanels.shared   // #2093: docked and the gate; the pane's open state comes by `slot`
-    @ObservedObject var width = XrayDrawerWidth.shared
+    @ObservedObject var width: XrayDrawerWidth   // #2486: its band's (XrayBandSites.widthBand)
     @ObservedObject var bottom = XrayBottomPane.shared   // #2066
     @ObservedObject var split = XraySplit.bottom   // #2458: the bottom dock's height
     @ObservedObject private var slot: XrayPanels.Slot
@@ -4380,9 +4555,11 @@ struct XrayDrawer: View {
     /// #2483: the apart slot (XrayBandSites.apart): the bottom band alone, on its own site; false: the primary slot.
     let apart: Bool
 
-    init(pane: UUID, target: XrayTarget?, sidebar: Bool = false, apart: Bool = false) {
+    /// #2486: `widthBand`: whose width it takes and its handle writes (XrayBandSites.widthBand).
+    init(pane: UUID, target: XrayTarget?, sidebar: Bool = false, apart: Bool = false, widthBand: XrayBand = .top) {
         (self.pane, self.target, self.sidebar, self.apart) = (pane, target, sidebar, apart)
         _slot = ObservedObject(wrappedValue: XrayPanels.shared.slot(pane))
+        _width = ObservedObject(wrappedValue: XrayDrawerWidth.of(widthBand))
     }
 
     /// #2483: the band the primary drawer at `at` does not draw (hidden, or drawn on another site); nil: both here.
@@ -4419,6 +4596,7 @@ struct XrayDrawer: View {
                             .modifier(AgentPaneProbe(kind: "xray-bottom"))   // tests only (nil probe: nothing)
                     } else {
                         XrayPanelView(panel: p, folded: bottom.topCollapsed)   // #2332: folded, its strip alone
+                            .environment(\.xrayAlone, alone)   // #2486: its X hides the top alone when the bottom is not here
                             .modifier(AgentPaneProbe(kind: "xray-top"))   // #2475: tests only, the top band's frame (nil probe: nothing)
                             // #2457: hidden, kept mounted (its tab, scroll and filter survive) but not drawn, hit or read
                             .opacity(hideTop ? 0 : 1).allowsHitTesting(!hideTop).accessibilityHidden(hideTop).disabled(hideTop)
@@ -4517,6 +4695,7 @@ struct XrayDrawer: View {
 struct XrayDock: ViewModifier {
     @ObservedObject var panels = XrayPanels.shared   // #2093: docked and the gate; the pane's open state comes by `slot`
     @ObservedObject var width = XrayDrawerWidth.shared
+    @ObservedObject var bottomWidth = XrayDrawerWidth.bottomBand   // #2486: the bottom band's own drawer
     @ObservedObject var split = XraySplit.bottom   // #2458
     @ObservedObject private var slot: XrayPanels.Slot
     @Environment(\.xraySidebarFull) private var sidebarFull
@@ -4556,14 +4735,16 @@ struct XrayDock: ViewModifier {
     }
 
     /// #2483: the rooms for every pane-area site in `sites` (the sidebar's takes none here): each as `room(at)` would; with
-    /// a drawer on both sides, each side's in half the width (the terminal keeps its share of each half).
-    static func room(_ sites: XrayBandSites, open: Bool, docked: Bool, width settledWidth: CGFloat, split settledSplit: CGFloat,
-                     size: CGSize) -> XrayRoom {
+    /// a drawer on both sides, each side's in half the width (the terminal keeps its share of each half). #2486: each side
+    /// drawer's own band's width (XrayBandSites.widthBand: `bottomWidth` for the bottom band's; nil: `settledWidth`).
+    static func room(_ sites: XrayBandSites, open: Bool, docked: Bool, width settledWidth: CGFloat, bottomWidth: CGFloat? = nil,
+                     split settledSplit: CGFloat, size: CGSize) -> XrayRoom {
         let main = sites.main
         let half = main.contains(.left) && main.contains(.right)
         var r = XrayRoom()
         for at in main {
-            let one = room(at, open: open, docked: docked, width: settledWidth, split: settledSplit,
+            let w = sites.widthBand(at: at) == .bottom ? bottomWidth ?? settledWidth : settledWidth
+            let one = room(at, open: open, docked: docked, width: w, split: settledSplit,
                            size: half ? CGSize(width: size.width / 2, height: size.height) : size)
             switch at {
             case .left: r.leading = one.length
@@ -4607,7 +4788,8 @@ struct XrayDock: ViewModifier {
         let sites = XrayBandSites.of(top: panels.topPlacement, bottom: panels.bottomPlacement, hidden: panels.hiddenBand,
                                      sidebarFull: sidebarFull, height: size.height > 0 ? size.height : .infinity)
         let open = shown && target != nil && panels.open[pane]?.target == target
-        let room = Self.room(sites, open: open, docked: panels.docked, width: width.settled, split: split.settled, size: size)
+        let room = Self.room(sites, open: open, docked: panels.docked, width: width.settled, bottomWidth: bottomWidth.settled,
+                             split: split.settled, size: size)
         content
             // #2458: fixed paddings whose lengths move: the content's identity kept
             .padding(.leading, room.leading).padding(.trailing, room.trailing).padding(.bottom, room.bottom)
@@ -4643,7 +4825,7 @@ struct XrayDrawers: View {
 
     func drawer(_ at: XrayPlacement?, _ sites: XrayBandSites, apart: Bool) -> some View {
         let at = at ?? .right
-        return XrayDrawer(pane: pane, target: target, apart: apart)
+        return XrayDrawer(pane: pane, target: target, apart: apart, widthBand: sites.widthBand(at: at))
             .padding(XrayDock.drawerInsets(at, sites: sites, room: room, width: width))
             .padding(.top, at == .bottom || room.length(at: at) > 0 ? 0 : header)
     }
@@ -4857,6 +5039,7 @@ enum XrayPaneProbe {
 
 private struct XrayDockRoomKey: EnvironmentKey { static let defaultValue = XrayRoom() }
 private struct XrayDrawnKey: EnvironmentKey { static let defaultValue: XrayBandSites? = nil }
+private struct XrayAloneKey: EnvironmentKey { static let defaultValue: XrayBand? = nil }
 private struct XraySidebarFullKey: EnvironmentKey { static let defaultValue = false }
 private struct XrayDockDragKey: EnvironmentKey { static let defaultValue: XrayDockDrag? = nil }
 
@@ -4865,6 +5048,12 @@ extension EnvironmentValues {
     var xrayDockDrag: XrayDockDrag? {
         get { self[XrayDockDragKey.self] }
         set { self[XrayDockDragKey.self] = newValue }
+    }
+
+    /// #2486: the band the drawer around leaves out (XrayDrawer.alone; nil: both bands there, or no drawer above).
+    var xrayAlone: XrayBand? {
+        get { self[XrayAloneKey.self] }
+        set { self[XrayAloneKey.self] = newValue }
     }
 
     /// #2457: the window shows its Full sidebar, where XrayPlacement.sidebar draws the drawer (set by the window's split).
@@ -4904,6 +5093,8 @@ struct XrayPanelView: View {
     var folded = false
     @FocusState private var filterFocus: XrayTab?   // #2090: the shown tab's field (kept tabs each have one)
     @FocusState private var drawerFocus: Bool   // #2156: the drawer itself took focus (findPane: the top)
+    /// #2486: the band its drawer leaves out (XrayDrawer.alone; nil: both bands there): the header's X hides the top alone.
+    @Environment(\.xrayAlone) private var drawerAlone
 
     /// #2145: a bottom tab's line while the panel has none of its rows (or no panel).
     static func none(_ t: XrayBottomTab) -> String { t == .schedules ? "No schedules in this session." : "No questions in this session." }
@@ -4971,7 +5162,8 @@ struct XrayPanelView: View {
                 }
                 XrayDrawerMenu(button: true, panel: panel)   // #2457
                 XrayFoldButton(top: true)   // #2332
-                XrayCloseButton(panel: panel)
+                // #2486: the bottom band not in this drawer (hidden, or apart): the top's own X, which hides the top alone
+                XrayCloseButton(panel: panel, band: drawerAlone == nil ? nil : .top)
             }
             .background { XrayDrawerMenu(button: false, panel: panel) }   // #2457: a right-click on the header's empty space
             .padding(.horizontal, sz(10)).padding(.vertical, folded ? 0 : sz(6))

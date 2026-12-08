@@ -9,15 +9,20 @@ import XCTest
 @MainActor
 final class XrayPlacementTests: XCTestCase {
     static let keys = ["xrayPlacement", "xrayHiddenBand", "xraySidebarFraction", "xrayBottomFraction", "xrayTopCollapsed",
-                       "xrayDockBottomFraction", "xrayPlacementTop", "xrayPlacementBottom"]   // #2483: the bands' own
+                       "xrayDockBottomFraction", "xrayPlacementTop", "xrayPlacementBottom",   // #2483: the bands' own
+                       "xrayDrawerWidthBottom"]   // #2486: the bottom band's width
 
-    /// The keys as they are now; the closure puts them back (and the shared models' state with them).
+    /// The keys as they are now; the closure puts them back (and the shared models' state with them). #2486 (n2): each
+    /// band's own placement (a run begun apart ends apart) and the window's Full sidebar flag.
     static func saved() -> @MainActor () -> Void {
         let d = Preferences.defaults
         let values = keys.map { d.object(forKey: $0) }
-        let (placement, hidden) = (XrayPanels.shared.placement, XrayBottomPane.shared.hiddenBand)
+        let p = XrayPanels.shared
+        let (top, bottom, full, hidden) = (p.topPlacement, p.bottomPlacement, p.sidebarFull, XrayBottomPane.shared.hiddenBand)
         return {
-            XrayPanels.shared.placement = placement
+            p.setSidebarFull(full)
+            p.place(top, band: .top)
+            p.place(bottom, band: .bottom)
             for b in XrayBand.allCases { XrayBottomPane.shared.setHidden(b, false) }
             if let h = hidden { XrayBottomPane.shared.setHidden(h, true) }
             for (k, v) in zip(keys, values) { if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } }

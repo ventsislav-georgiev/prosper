@@ -498,6 +498,8 @@ enum Preferences {
         static let xrayLastTab = "xrayLastTab"
         // #1473: the X-ray drawer's width in points at UI scale 1.0, shared by every pane; per Mac, not in SyncedKeys.
         static let xrayDrawerWidth = "xrayDrawerWidth"
+        // #2486: the bottom band's own drawer width (the top's is xrayDrawerWidth); unset: xrayDrawerWidth. Per Mac, not in SyncedKeys.
+        static let xrayDrawerWidthBottom = "xrayDrawerWidthBottom"
         // #2066: the X-ray drawer's bottom pane height as a fraction of the drawer (0: folded to its strip), and its tab; per Mac, not in SyncedKeys.
         static let xrayBottomFraction = "xrayBottomFraction"
         static let xrayBottomTab = "xrayBottomTab"
@@ -1706,15 +1708,35 @@ enum Preferences {
     /// #1473: the X-ray drawer's width in points at UI scale 1.0, nil when unset (the default). Outside data (another build
     /// or a hand edit): anything but a finite positive number reads as unset; the drawer clamps the rest. nil removes the key.
     static var xrayDrawerWidth: Double? {
-        get {
-            guard let n = defaults.object(forKey: Keys.xrayDrawerWidth) as? NSNumber,
-                  CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return nil }
-            return n.doubleValue
-        }
+        get { drawerWidth(Keys.xrayDrawerWidth) }
         set {
             if let newValue { defaults.set(newValue, forKey: Keys.xrayDrawerWidth) }
             else { defaults.removeObject(forKey: Keys.xrayDrawerWidth) }
         }
+    }
+
+    /// #2486: one band's drawer width: the top's is xrayDrawerWidth; the bottom's its own key while set, else the top's
+    /// (a Mac from before #2486 keeps one width). Read as xrayDrawerWidth (outside data checked); nil when unset.
+    static func xrayBandWidth(_ band: XrayBand) -> Double? {
+        band == .top ? xrayDrawerWidth : drawerWidth(Keys.xrayDrawerWidthBottom) ?? xrayDrawerWidth
+    }
+
+    /// #2486: the band's own width is stored (the top's: xrayDrawerWidth; the bottom's: its own key, a valid value).
+    static func xrayBandWidthSet(_ band: XrayBand) -> Bool {
+        drawerWidth(band == .top ? Keys.xrayDrawerWidth : Keys.xrayDrawerWidthBottom) != nil
+    }
+
+    /// #2486: one band's width written; nil removes that band's key.
+    static func setXrayBandWidth(_ band: XrayBand, _ v: Double?) {
+        let key = band == .top ? Keys.xrayDrawerWidth : Keys.xrayDrawerWidthBottom
+        if let v { defaults.set(v, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+
+    /// #1473: a stored drawer width: anything but a finite positive number (a Bool, a string) reads as unset.
+    private static func drawerWidth(_ key: String) -> Double? {
+        guard let n = defaults.object(forKey: key) as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return nil }
+        return n.doubleValue
     }
 
     /// #2066: the drawer's bottom pane height as a fraction of the drawer, nil when unset (the default 0.4). Outside data:

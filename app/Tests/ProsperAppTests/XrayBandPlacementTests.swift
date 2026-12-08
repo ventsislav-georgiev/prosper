@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
@@ -191,6 +192,191 @@ final class XrayBandPlacementTests: XCTestCase {
         let rightPad = XrayDock.drawerInsets(.right, sites: XrayBandSites(top: .left, bottom: .right), room: sides, width: 1200)
         XCTAssertEqual(rightPad.leading, 600, "both sides: the right drawer in its half")
         XCTAssertEqual(XrayDock.drawerInsets(.right, sites: XrayBandSites(top: .right, bottom: .bottom), room: corner, width: 1200).leading, 0)
+    }
+
+    // MARK: - #2486 (phase 2)
+
+    /// The ⌄ button's popover: a row per band (top first), shown unless hidden, its four docks in the operator's order
+    /// (Right, Left, Bottom, Sidebar), its own stored one checked. Mutant 2486-popover-checked (a row checks the other
+    /// band's placement) fails "PRs: Sidebar checked".
+    func testXrayLayoutPopoverRowsPerBand() {
+        let rows = XrayLayoutRow.rows(top: .left, bottom: .sidebar, hidden: .top)
+        XCTAssertEqual(rows.map(\.band), [.top, .bottom])
+        XCTAssertEqual(rows.map(\.shown), [false, true], "the hidden band's switch is off")
+        XCTAssertEqual(rows.first?.docks.map(\.placement), [.right, .left, .bottom, .sidebar])
+        XCTAssertEqual(rows.first?.docks.map(\.checked), [false, true, false, false], "Tasks: Left checked")
+        XCTAssertEqual(rows.last?.docks.map(\.checked), [false, false, false, true], "PRs: Sidebar checked")
+        XCTAssertEqual(XrayLayoutRow.rows(top: .right, bottom: .right, hidden: nil).map(\.shown), [true, true])
+        XCTAssertEqual(XrayPlacement.allCases.map(\.short), ["Right", "Bottom", "Left", "Sidebar"])
+    }
+
+    /// A pick in the popover applies at once through the menu's path and keeps it open (a dock, a band's hide or show);
+    /// only hiding the last band shown closes the drawer, and that pick alone reports the popover closed. Mutant
+    /// 2486-popover-dismiss (apply reports closed for every toggle) fails "a hide keeps it open".
+    func testXrayLayoutPopoverPickKeepsItOpen() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        for k in XrayPlacementTests.keys { Preferences.defaults.removeObject(forKey: k) }
+        final class Closed { var n = 0 }
+        let p = XrayPanels.shared, b = XrayBottomPane(), closed = Closed()
+        p.placement = .right
+        XCTAssertTrue(XrayLayoutRow.apply(.placeBand(.bottom, .left), bottom: b, close: { closed.n += 1 }), "a dock keeps it open")
+        XCTAssertEqual(p.bottomPlacement, .left, "applied at once")
+        XCTAssertEqual(p.topPlacement, .right)
+        XCTAssertTrue(XrayLayoutRow.apply(.toggle(.bottom), bottom: b, close: { closed.n += 1 }), "a hide keeps it open")
+        XCTAssertEqual(b.hiddenBand, .bottom)
+        XCTAssertTrue(XrayLayoutRow.apply(.toggle(.bottom), bottom: b, close: { closed.n += 1 }), "a show keeps it open")
+        XCTAssertTrue(b.hiddenBand == nil)
+        XCTAssertTrue(XrayLayoutRow.apply(.toggle(.top), bottom: b, close: { closed.n += 1 }))
+        XCTAssertEqual(closed.n, 0, "no close while one band shows")
+        XCTAssertFalse(XrayLayoutRow.apply(.toggle(.bottom), bottom: b, close: { closed.n += 1 }), "the last band: closed")
+        XCTAssertEqual(closed.n, 1, "the drawer closed")
+        XCTAssertEqual(b.hiddenBand, .top, "the bottom stays shown for the next open")
+    }
+
+    /// A band's own X hides that band alone; the last band shown closes the drawer; the drawer's X (both bands in it)
+    /// closes it. Mutant 2486-x-closes (press closes for every band) fails "the PRs X hides the PRs band".
+    func testXrayCloseButtonHidesItsBandOnly() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        for k in XrayPlacementTests.keys { Preferences.defaults.removeObject(forKey: k) }
+        final class Closed { var n = 0 }
+        let b = XrayBottomPane(), closed = Closed()
+        XCTAssertFalse(XrayCloseButton.closes(.bottom, hidden: nil))
+        XCTAssertTrue(XrayCloseButton.closes(.bottom, hidden: .top), "the last band shown")
+        XCTAssertTrue(XrayCloseButton.closes(nil, hidden: nil), "the drawer's X")
+        XrayCloseButton.press(.bottom, bottom: b, close: { closed.n += 1 })
+        XCTAssertEqual(b.hiddenBand, .bottom, "the PRs X hides the PRs band")
+        XCTAssertEqual(closed.n, 0, "the drawer stays")
+        XrayCloseButton.press(.top, bottom: b, close: { closed.n += 1 })
+        XCTAssertEqual(closed.n, 1, "the last band's X closes the drawer")
+        XCTAssertEqual(b.hiddenBand, .bottom)
+        b.setHidden(.bottom, false)
+        XrayCloseButton.press(.top, bottom: b, close: { closed.n += 1 })
+        XCTAssertEqual(b.hiddenBand, .top, "the Tasks X hides the Tasks band")
+        XrayCloseButton.press(nil, bottom: b, close: { closed.n += 1 })
+        XCTAssertEqual(closed.n, 2, "the drawer's X closes")
+    }
+
+    /// One width per band: a Mac with only the shared width reads it for both; each band's drag writes its own key;
+    /// a top write while apart pins a bottom never set; the bottom's reset stores the standard; outside data on the
+    /// bottom's key reads as unset. Mutant 2486-width-shared-key (the bottom writes the shared key) fails "the bottom's own
+    /// key"; mutant 2486-width-pin (no pin) fails "pinned".
+    func testXrayDrawerWidthPerBand() {
+        let restore = XrayPlacementTests.saved()
+        let d = Preferences.defaults, legacy = d.object(forKey: "xrayDrawerWidth")
+        defer {
+            restore()
+            if let legacy { d.set(legacy, forKey: "xrayDrawerWidth") } else { d.removeObject(forKey: "xrayDrawerWidth") }
+        }
+        for k in XrayPlacementTests.keys + ["xrayDrawerWidth"] { d.removeObject(forKey: k) }
+        d.set(560.0, forKey: "xrayDrawerWidth")
+        XCTAssertEqual(XrayDrawerWidth(.bottom).points, 560, accuracy: 0.001, "unset: the shared width, nothing moves")
+        XCTAssertEqual(XrayDrawerWidth(.top).points, 560, accuracy: 0.001)
+        let bw = XrayDrawerWidth(.bottom)
+        bw.dragged(by: 100, offered: 2000, scale: 1)
+        bw.ended()
+        XCTAssertEqual(d.double(forKey: "xrayDrawerWidthBottom"), 460, accuracy: 0.001, "the bottom's own key")
+        XCTAssertEqual(d.double(forKey: "xrayDrawerWidth"), 560, accuracy: 0.001, "the top's untouched")
+        let tw = XrayDrawerWidth(.top)
+        tw.dragged(by: -40, offered: 2000, scale: 1)
+        tw.ended()
+        XCTAssertEqual(d.double(forKey: "xrayDrawerWidth"), 600, accuracy: 0.001, "the top's own key")
+        XCTAssertEqual(XrayDrawerWidth(.bottom).points, 460, accuracy: 0.001, "the bottom keeps its own")
+
+        d.removeObject(forKey: "xrayDrawerWidthBottom")
+        XrayPanels.shared.placement = .right
+        XrayPanels.shared.place(.left, band: .top)
+        XCTAssertTrue(XrayBottomPane.shared.apart, "control: apart")
+        tw.dragged(by: 100, offered: 2000, scale: 1)
+        tw.ended()
+        XCTAssertEqual(d.double(forKey: "xrayDrawerWidthBottom"), 600, accuracy: 0.001, "pinned: the width it read before")
+        XCTAssertEqual(XrayDrawerWidth(.bottom).points, 600, accuracy: 0.001)
+        bw.reset()
+        XCTAssertEqual(d.double(forKey: "xrayDrawerWidthBottom"), Double(XrayDrawerWidth.standard), accuracy: 0.001,
+                       "the bottom's reset: the standard, not the top's")
+        for bad: Any in ["wide", true, -5.0, Double.nan] {
+            d.set(bad, forKey: "xrayDrawerWidthBottom")
+            XCTAssertEqual(Preferences.xrayBandWidth(.bottom) ?? 0, 500, accuracy: 0.001, "\(bad) reads as unset: the shared width")
+        }
+    }
+
+    /// Each side drawer takes its own band's width (the apart one the bottom's, the primary the top's, or the bottom's
+    /// while the top is hidden) and the dock makes each side's room from it. Mutant 2486-room-one-width (room ignores
+    /// bottomWidth) fails "the right room from the PRs width".
+    func testXrayDrawerWidthRoomPerSide() {
+        let sides = XrayBandSites(top: .left, bottom: .right)
+        XCTAssertEqual(sides.widthBand(at: .left), .top)
+        XCTAssertEqual(sides.widthBand(at: .right), .bottom, "the apart drawer: the PRs width")
+        XCTAssertEqual(XrayBandSites(top: nil, bottom: .right).widthBand(at: .right), .bottom, "the top hidden: the PRs drawer")
+        XCTAssertEqual(XrayBandSites(top: .right, bottom: .right).widthBand(at: .right), .top, "stacked: the Tasks width")
+        let size = CGSize(width: 2000, height: 900)
+        let r = XrayDock.room(sides, open: true, docked: true, width: 480, bottomWidth: 340, split: XraySplit.standard, size: size)
+        let left = XrayDock.inset(open: true, docked: true, settled: 480, offered: 1000)
+        let right = XrayDock.inset(open: true, docked: true, settled: 340, offered: 1000)
+        XCTAssertNotEqual(left, right, accuracy: 1, "control: the two widths differ as drawn")
+        XCTAssertEqual(r.leading, left, accuracy: 0.5, "the left room from the Tasks width")
+        XCTAssertEqual(r.trailing, right, accuracy: 0.5, "the right room from the PRs width")
+        XCTAssertEqual(XrayDrawerWidth.of(.bottom) === XrayDrawerWidth.bottomBand && XrayDrawerWidth.of(.top) === XrayDrawerWidth.shared, true)
+    }
+
+    /// n1: a band placed in the sidebar while the window shows no Full sidebar is drawn right, stacked with the other:
+    /// together, as plain stacked (the fold buttons there, folds honoured, a drag to the strip folds); the Full sidebar
+    /// back, apart again. Mutant 2486-apart-stored (apart from the stored placements again) fails "fallback: together".
+    func testXrayBandPlacementFallbackStackedFoldsAsStacked() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        for k in XrayPlacementTests.keys { Preferences.defaults.removeObject(forKey: k) }
+        let p = XrayPanels.shared, b = XrayBottomPane()
+        p.place(.right, band: nil, bottom: b)
+        p.setSidebarFull(false, bottom: b)
+        p.place(.sidebar, band: .top, bottom: b)
+        XCTAssertEqual(p.topPlacement, .sidebar, "control: stored apart")
+        XCTAssertFalse(b.apart, "fallback: together")
+        b.fold(top: false, true)
+        XCTAssertTrue(b.collapsed, "the bottom folds as stacked")
+        b.reset()
+        b.dragged(by: 10_000, in: 600)
+        b.ended()
+        XCTAssertTrue(b.collapsed, "a drag to the strip folds (no snap back)")
+        XCTAssertEqual(b.drawn(b.fraction, in: 600), XrayBottomPane.strip, accuracy: 0.5, "the strip alone")
+        p.setSidebarFull(true, bottom: b)
+        XCTAssertTrue(b.apart, "the Full sidebar: apart")
+        XCTAssertFalse(b.collapsed, "apart: unfolded")
+    }
+
+    /// n2: saved() puts each band back on its own placement (a run begun apart ends apart). Mutant 2486-saved-one (the
+    /// restore sets both to the top's) fails "the bottom back on its own".
+    func testXrayPlacementSavedRestoresEachBand() {
+        let outer = XrayPlacementTests.saved()
+        defer { outer() }
+        let p = XrayPanels.shared
+        p.place(.left, band: .top)
+        p.place(.right, band: .bottom)
+        let restore = XrayPlacementTests.saved()
+        p.placement = .bottom
+        restore()
+        XCTAssertEqual(p.topPlacement, .left)
+        XCTAssertEqual(p.bottomPlacement, .right, "the bottom back on its own")
+    }
+
+    /// n3: placing a band where it already is (and stored) publishes nothing. Mutant 2486-place-republish (no early
+    /// return) fails "no publish".
+    func testXrayPlaceUnchangedPublishesNothing() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        let p = XrayPanels.shared
+        p.placement = .left   // both left, stored as the one value
+        final class Count { var n = 0 }
+        let c = Count()
+        let sub = p.objectWillChange.sink { _ in c.n += 1 }
+        defer { sub.cancel() }
+        p.place(.left, band: .top)
+        p.place(.left, band: .bottom)
+        p.placement = .left
+        XCTAssertEqual(c.n, 0, "no publish for an unchanged placement")
+        p.place(.right, band: .bottom)
+        XCTAssertGreaterThan(c.n, 0, "control: a change publishes")
     }
 }
 

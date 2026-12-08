@@ -36,6 +36,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: the drawer's two bands can be docked apart: the Tasks band and the PRs band each take their own place (right,
   left, bottom or the sidebar) from the header's layout menu, and each band shows or hides on its own; hiding the last
   shown band closes the drawer. (#2483)
+- X-ray: the drawer header's layout button opens a small panel that stays open while you switch each band on or off and
+  pick its side; each band's X hides only that band, and two drawers on different sides keep their own widths. (#2486)
 
 ## v2.190.0
 

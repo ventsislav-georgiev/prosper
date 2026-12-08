@@ -1172,6 +1172,10 @@ struct AgentWindowRootView: View {
             }
                 // #2457: the drawer's sidebar placement draws only while the Full sidebar shows (XrayPlacement.drawn)
                 .environment(\.xraySidebarFull, model.sidebarShown && model.sidebarMode == .full)
+                // #2486 (n1): and the bands' apart state (a band in a sidebar not shown stacks with one drawn right)
+                .onChange(of: model.sidebarShown && model.sidebarMode == .full, initial: true) { _, on in
+                    XrayPanels.shared.setSidebarFull(on)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(SettingsBackground())
         }

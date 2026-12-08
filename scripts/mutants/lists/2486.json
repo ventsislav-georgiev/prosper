@@ -1,0 +1,83 @@
+{
+ "entry": 2486,
+ "filter": "XrayBandPlacementTests",
+ "mutants": [
+  {
+   "name": "2486-popover-checked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Dock(placement: $0, checked: $0 == stored)",
+   "new": "Dock(placement: $0, checked: $0 == (b == .top ? bottom : top))",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-popover-dismiss",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        return !closed\n",
+   "new": "        if case .toggle = v { return false }\n        return !closed\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-x-closes",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let band { XrayDrawerMenuItem.run(.toggle(band), bottom: bottom, close: close) } else { close() }",
+   "new": "close()",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-width-shared-key",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "let key = band == .top ? Keys.xrayDrawerWidth : Keys.xrayDrawerWidthBottom",
+   "new": "let key = Keys.xrayDrawerWidth",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-width-migration",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "drawerWidth(Keys.xrayDrawerWidthBottom) ?? xrayDrawerWidth\n",
+   "new": "drawerWidth(Keys.xrayDrawerWidthBottom)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-width-pin",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if band == .top, XrayBottomPane.shared.apart, !Preferences.xrayBandWidthSet(.bottom) {",
+   "new": "if band == .bottom, XrayBottomPane.shared.apart, !Preferences.xrayBandWidthSet(.bottom) {",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-width-band",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p == apart || top == nil ? .bottom : .top",
+   "new": "top == nil ? .bottom : .top",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-room-one-width",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let w = sites.widthBand(at: at) == .bottom ? bottomWidth ?? settledWidth : settledWidth",
+   "new": "let w = settledWidth",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-apart-stored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "bottom.setApart(XrayBandSites.of(top: topPlacement, bottom: bottomPlacement, hidden: nil, sidebarFull: sidebarFull).apart != nil)",
+   "new": "bottom.setApart(topPlacement != bottomPlacement)",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-place-republish",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard bands.contains(where: { bandPlacement($0) != p || Preferences.xrayBandPlacement($0) != p }) else { return }",
+   "new": "_ = bands",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-saved-one",
+   "file": "app/Tests/ProsperAppTests/XrayPlacementTests.swift",
+   "old": "            p.place(bottom, band: .bottom)\n",
+   "new": "            p.place(top, band: .bottom)\n",
+   "expect": "killed"
+  }
+ ]
+}
