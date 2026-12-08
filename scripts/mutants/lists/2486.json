@@ -12,8 +12,8 @@
   {
    "name": "2486-popover-dismiss",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        return !closed\n",
-   "new": "        if case .toggle = v { return false }\n        return !closed\n",
+   "old": "        return !closed && (anchor == nil || bottom.hiddenBand != anchor)\n",
+   "new": "        if case .toggle = v { return false }\n        return !closed && (anchor == nil || bottom.hiddenBand != anchor)\n",
    "expect": "killed"
   },
   {
@@ -40,15 +40,15 @@
   {
    "name": "2486-width-pin",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if band == .top, XrayBottomPane.shared.apart, !Preferences.xrayBandWidthSet(.bottom) {",
-   "new": "if band == .bottom, XrayBottomPane.shared.apart, !Preferences.xrayBandWidthSet(.bottom) {",
+   "old": "if XrayBottomPane.shared.apart { Preferences.setXrayBandWidth(.bottom, Double(bottom.points)) }",
+   "new": "if XrayBottomPane.shared.apart { _ = bottom }",
    "expect": "killed"
   },
   {
    "name": "2486-width-band",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "p == apart || top == nil ? .bottom : .top",
-   "new": "top == nil ? .bottom : .top",
+   "old": "p == apart || topHiddenApart ? .bottom : .top",
+   "new": "topHiddenApart ? .bottom : .top",
    "expect": "killed"
   },
   {
@@ -77,6 +77,62 @@
    "file": "app/Tests/ProsperAppTests/XrayPlacementTests.swift",
    "old": "            p.place(bottom, band: .bottom)\n",
    "new": "            p.place(top, band: .bottom)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-follow-off",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "else { bottom.points = points }",
+   "new": "else { _ = bottom }",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-pin-stale",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "Preferences.setXrayBandWidth(.bottom, Double(bottom.points))",
+   "new": "Preferences.setXrayBandWidth(.bottom, Preferences.xrayDrawerWidth ?? Double(Self.standard))",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-pin-apart-flip",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if XrayBottomPane.shared.apart { Preferences",
+   "new": "if !XrayBottomPane.shared.apart { Preferences",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-follow-gate",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let bottom, !Preferences.xrayBandWidthSet(.bottom) {",
+   "new": "if let bottom {",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-hidden-stacked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p == apart || topHiddenApart ? .bottom",
+   "new": "p == apart || top == nil ? .bottom",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-hidden-apart",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p == apart || topHiddenApart ? .bottom : .top",
+   "new": "p == apart ? .bottom : .top",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-hidden-apart-sites",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "s.topHiddenApart = hidden == .top && t != b",
+   "new": "s.topHiddenApart = hidden == .top",
+   "expect": "killed"
+  },
+  {
+   "name": "2486-popover-anchor",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return !closed && (anchor == nil || bottom.hiddenBand != anchor)",
+   "new": "return !closed",
    "expect": "killed"
   }
  ]

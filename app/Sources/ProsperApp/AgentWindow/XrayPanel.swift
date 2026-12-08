@@ -170,11 +170,17 @@ enum XrayBand: String, CaseIterable {
 struct XrayBandSites: Equatable {
     var top: XrayPlacement?
     var bottom: XrayPlacement?
+    /// #2486 (QA F1): the top band hidden while the two bands are drawn on different sites: the one drawer is the bottom
+    /// band's own (its width the bottom's, as when the top shows); false while they share a site (one stacked drawer).
+    var topHiddenApart = false
 
     @MainActor static func of(top: XrayPlacement, bottom: XrayPlacement, hidden: XrayBand?, sidebarFull: Bool,
                               height: CGFloat = .infinity) -> XrayBandSites {
-        XrayBandSites(top: hidden == .top ? nil : XrayPlacement.drawn(top, sidebarFull: sidebarFull, height: height),
-                      bottom: hidden == .bottom ? nil : XrayPlacement.drawn(bottom, sidebarFull: sidebarFull, height: height))
+        let t = XrayPlacement.drawn(top, sidebarFull: sidebarFull, height: height)
+        let b = XrayPlacement.drawn(bottom, sidebarFull: sidebarFull, height: height)
+        var s = XrayBandSites(top: hidden == .top ? nil : t, bottom: hidden == .bottom ? nil : b)
+        s.topHiddenApart = hidden == .top && t != b
+        return s
     }
 
     /// The primary drawer's site (it mounts the top band, hidden or not, and the bottom band when it is drawn there).
@@ -185,9 +191,10 @@ struct XrayBandSites: Equatable {
     var main: [XrayPlacement] { [primary, apart].compactMap { $0 }.filter { $0 != .sidebar } }
     /// The drawer at `p` (a site) draws `b`.
     func draws(_ b: XrayBand, at p: XrayPlacement) -> Bool { (b == .top ? top : bottom) == p }
-    /// #2486: whose width (XrayDrawerWidth.of) the drawer at `p` takes: the apart one's, the bottom band's; the primary's,
-    /// the top band's, or the bottom's while the top is hidden (the drawer is then the bottom band's own).
-    func widthBand(at p: XrayPlacement) -> XrayBand { p == apart || top == nil ? .bottom : .top }
+    /// #2486: whose width (XrayDrawerWidth.of) the drawer at `p` takes: the bottom band's only for its own drawer, the
+    /// bands drawn apart (the apart one, or the one left while the top is hidden); else the top's. QA F1: one stacked
+    /// drawer (both bands on one site, either hidden) always the top's, so hiding a band never changes its width.
+    func widthBand(at p: XrayPlacement) -> XrayBand { p == apart || topHiddenApart ? .bottom : .top }
 }
 
 /// #2457: one item of the drawer header's menu (its right-click and its ⌄): the two dock choices, then the two band
@@ -260,12 +267,13 @@ struct XrayLayoutRow: Equatable, Identifiable {
     }
 
     /// A pick in the popover: the header menu's own path (XrayDrawerMenuItem.run), at once. True: the popover stays open
-    /// (a dock or a band's show or hide); false only when the pick closed the drawer (the last band shown hidden).
+    /// (a dock or a band's show or hide); false when the pick closed the drawer (the last band shown hidden) or hid
+    /// `anchor`, the band whose header holds the button (QA n1: the popover would float on a hidden header).
     @MainActor static func apply(_ v: XrayDrawerMenuItem.Verb, panels: XrayPanels = .shared, bottom: XrayBottomPane = .shared,
-                                 close: (() -> Void)?) -> Bool {
+                                 anchor: XrayBand? = nil, close: (() -> Void)?) -> Bool {
         var closed = false
         XrayDrawerMenuItem.run(v, panels: panels, bottom: bottom, close: { closed = true; close?() })
-        return !closed
+        return !closed && (anchor == nil || bottom.hiddenBand != anchor)
     }
 }
 
@@ -277,7 +285,9 @@ struct XrayLayoutPopover: View {
     @ObservedObject var bottom = XrayBottomPane.shared
     /// The drawer's panel close (the last band's hide); nil: that hide does nothing.
     let close: (() -> Void)?
-    /// Closes the popover (only after a pick that closed the drawer).
+    /// The band whose header holds the button (XrayLayoutRow.apply's `anchor`).
+    let anchor: XrayBand?
+    /// Closes the popover (only after a pick that closed the drawer or hid `anchor`).
     let dismiss: () -> Void
 
     var body: some View {
@@ -321,7 +331,7 @@ struct XrayLayoutPopover: View {
     }
 
     func pick(_ v: XrayDrawerMenuItem.Verb) {
-        if !XrayLayoutRow.apply(v, close: close) { dismiss() }
+        if !XrayLayoutRow.apply(v, anchor: anchor, close: close) { dismiss() }
     }
 }
 
@@ -335,6 +345,8 @@ struct XrayDrawerMenu: View {
     let button: Bool
     /// #2483: the drawer's panel, whose close the last band's hide runs (nil: that hide does nothing).
     var panel: XrayPanelModel? = nil
+    /// #2486: the band whose header holds the ⌄ button (XrayLayoutRow.apply's `anchor`).
+    var anchor: XrayBand? = nil
     /// #2459: the window's header drag (nil outside an Agents window: no drag).
     @Environment(\.xrayDockDrag) private var dockDrag
     static let menuID = "xrayDrawer"
@@ -345,7 +357,7 @@ struct XrayDrawerMenu: View {
 
     var body: some View {
         if button {
-            XrayLayoutButton(close: panel?.close)
+            XrayLayoutButton(close: panel?.close, anchor: anchor)
         } else {
             Color.clear.contentShape(Rectangle())
                 .stableContextMenu(Self.menuID, entries: entries, run: { XrayDrawerMenuItem.run($0, close: panel?.close) }) { es, run in
@@ -367,6 +379,7 @@ struct XrayDrawerMenu: View {
 /// again, outside it or Esc closes it.
 struct XrayLayoutButton: View {
     let close: (() -> Void)?
+    let anchor: XrayBand?
     @State private var open = false
     /// When the popover last closed (system uptime): the mouse-down on this button that closed it (an outside click) is
     /// followed by the button's action, which must not open it again.
@@ -385,7 +398,7 @@ struct XrayLayoutButton: View {
         .help("X-Ray layout")
         .accessibilityLabel("X-Ray layout")
         .popover(isPresented: $open, arrowEdge: .bottom) {
-            XrayLayoutPopover(close: close, dismiss: { open = false })
+            XrayLayoutPopover(close: close, anchor: anchor, dismiss: { open = false })
                 .onDisappear { closedAt = ProcessInfo.processInfo.systemUptime }
         }
     }
@@ -2337,18 +2350,20 @@ struct XrayTaskRow: Equatable {
 /// (Preferences.xrayBandWidth).
 @MainActor
 final class XrayDrawerWidth: ObservableObject {
-    static let shared = XrayDrawerWidth()
+    static let shared = XrayDrawerWidth(bottom: bottomBand)
     /// #2486: the bottom band's (the PRs drawer's, while the bands are apart).
     static let bottomBand = XrayDrawerWidth(.bottom)
     static func of(_ band: XrayBand) -> XrayDrawerWidth { band == .top ? shared : bottomBand }
     let band: XrayBand
+    /// #2486 (QA F1): a top band's bottom (shared: bottomBand; nil: none), which follows this width while its key is unset.
+    private let bottom: XrayDrawerWidth?
     /// The default fits every tab's name at UI scale 0.7 to 1.0 (XrayDrawerWidthTests measures the strip); the narrowest
     /// usable width; the largest share of the space offered.
     static let standard: CGFloat = 480, minimum: CGFloat = 300, share: CGFloat = 0.6
     @Published private(set) var points: CGFloat
 
-    init(_ band: XrayBand = .top) {
-        self.band = band
+    init(_ band: XrayBand = .top, bottom: XrayDrawerWidth? = nil) {
+        (self.band, self.bottom) = (band, bottom)
         points = Preferences.xrayBandWidth(band).map { CGFloat($0) } ?? Self.standard
     }
     /// The drawn width when the drag began; nil between drags.
@@ -2384,11 +2399,13 @@ final class XrayDrawerWidth: ObservableObject {
     }
 
     /// #2486: this band's width written (nil: the top's key removed; the bottom's set to the standard, so it never falls
-    /// back to the top's). A top write while the bands are apart first pins a bottom never set to the width it was read at
-    /// (the shared key's, about to change), so the other drawer keeps its width on the next launch too.
+    /// back to the top's). QA F1: a top write while its bottom's key is unset moves the bottom too: together (one drawer,
+    /// the top's width), its points follow (it reads the top's key on the next launch); apart, the bottom is pinned to
+    /// the width it shows (its points), so the PRs drawer keeps it now and on the next launch.
     private func store(_ v: Double?) {
-        if band == .top, XrayBottomPane.shared.apart, !Preferences.xrayBandWidthSet(.bottom) {
-            Preferences.setXrayBandWidth(.bottom, Preferences.xrayDrawerWidth ?? Double(Self.standard))
+        if let bottom, !Preferences.xrayBandWidthSet(.bottom) {
+            if XrayBottomPane.shared.apart { Preferences.setXrayBandWidth(.bottom, Double(bottom.points)) }
+            else { bottom.points = points }
         }
         Preferences.setXrayBandWidth(band, v ?? (band == .top ? nil : Double(Self.standard)))
     }
@@ -2675,7 +2692,7 @@ struct XrayBottomView: View {
                 }
                 Spacer(minLength: 0)
             }
-            XrayDrawerMenu(button: true, panel: panel)   // #2457
+            XrayDrawerMenu(button: true, panel: panel, anchor: .bottom)   // #2457
             XrayFoldButton(bottom: bottom, top: false)   // #2332
             // #2457: the top's X, while it is hidden; #2483: or drawn in another drawer
             // #2486: its own X: hides this band alone (closes the drawer while the top is hidden)
@@ -5160,7 +5177,7 @@ struct XrayPanelView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                XrayDrawerMenu(button: true, panel: panel)   // #2457
+                XrayDrawerMenu(button: true, panel: panel, anchor: .top)   // #2457
                 XrayFoldButton(top: true)   // #2332
                 // #2486: the bottom band not in this drawer (hidden, or apart): the top's own X, which hides the top alone
                 XrayCloseButton(panel: panel, band: drawerAlone == nil ? nil : .top)
