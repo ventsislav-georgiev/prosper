@@ -229,4 +229,45 @@ final class OpenedLinkRouterTests: XCTestCase {
                                          defaultAppID: { _ in "eu.illegible.prosper" })
         XCTAssertEqual(app, installed["org.mozilla.firefox"])
     }
+
+    // MARK: #2479 a listener that opened the link but answered after its budget
+
+    /// A listener that opens `url` itself (as url-dispatcher's host.url.open does) and then answers nil.
+    private func openingThenLate(_ url: String) -> OpenedLinkRouter.Listener {
+        listener("late") { URLServices.noteOpened(url); return nil }
+    }
+
+    func testListenerThatOpenedThenAnsweredNilGetsNoFallbackOpen() async {
+        let url = "https://example.com/2479-a"
+        await router([openingThenLate(url)]).receive(url)?.value
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertTrue(opens.isEmpty, "the listener already opened it: a second open is a second tab")
+    }
+
+    func testListenerThatAnsweredNilWithoutOpeningFallsBackOnce() async {
+        let url = "https://example.com/2479-b"
+        URLServices.noteOpened(url) // an earlier, unrelated open of the same link must not count
+        await router([listener("quiet") { nil }], fallback: "org.mozilla.firefox").receive(url)?.value
+        XCTAssertEqual(opens.map(\.url), [url])
+        XCTAssertEqual(opens.map(\.bundleID), ["org.mozilla.firefox"])
+    }
+
+    func testSameURLDeliveredTwiceIsOpenedOncePerDeliveryWithoutFallback() async {
+        let url = "https://example.com/2479-c"
+        let r = router([openingThenLate(url)])
+        await r.receive(url)?.value
+        await r.receive(url)?.value
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertTrue(opens.isEmpty, "each delivery was opened by its listener, never by the router")
+        // A third delivery whose listener never opens still falls back: the note was consumed.
+        let quiet = router([listener("quiet") { nil }])
+        await quiet.receive(url)?.value
+        XCTAssertEqual(opens.map(\.url), [url])
+    }
+
+    func testOpenNoteIsKeyedByTheNormalizedLink() async {
+        await router([listener("late") { URLServices.noteOpened("example.com/2479-d"); return nil }])
+            .receive("https://example.com/2479-d")?.value
+        XCTAssertTrue(opens.isEmpty)
+    }
 }

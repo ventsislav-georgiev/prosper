@@ -596,11 +596,33 @@ enum URLServices {
         guard let url = URL(string: normalizeScheme(urlString)) else { return false }
         let ws = NSWorkspace.shared
         if let appURL = openTarget(for: url, bundleID: bundleID) {
+            noteOpened(urlString)
             // #2477: called from the Lua lane too; the hand-off observes workspace activation on main.
             Task { @MainActor in LinkHandoff.live.deliver(url, to: appURL) }
             return true
         }
-        return ws.open(url)
+        let opened = ws.open(url)
+        if opened { noteOpened(urlString) }
+        return opened
+    }
+
+    /// #2479: links handed to a browser, keyed by normalized string, so OpenedLinkRouter can tell a
+    /// listener that opened the link but answered late from one that never opened it. Reached from the
+    /// Lua lane and main, so under a lock. shortcut: capped by clearing, links the router never
+    /// consumes (palette opens) only ever fill it slowly.
+    private static let openedLinks = OSAllocatedUnfairLock(initialState: Set<String>())
+    static func noteOpened(_ urlString: String) {
+        let key = normalizeScheme(urlString)
+        openedLinks.withLock { if $0.count >= 256 { $0.removeAll() }; $0.insert(key) }
+    }
+    static func forgetOpened(_ urlString: String) {
+        let key = normalizeScheme(urlString)
+        _ = openedLinks.withLock { $0.remove(key) }
+    }
+    /// True once if `urlString` was opened since the last forget/take.
+    static func takeOpened(_ urlString: String) -> Bool {
+        let key = normalizeScheme(urlString)
+        return openedLinks.withLock { $0.remove(key) != nil }
     }
 
     /// The app to open `url` with; nil = let macOS pick its default. The requested
@@ -795,6 +817,7 @@ final class OpenedLinkRouter {
             openFallback(urlString)
             return nil
         }
+        URLServices.forgetOpened(urlString)
         return Task { @MainActor in
             var handled = false
             // In order, each one asked even after an earlier one erred or handled (the event stays a broadcast).
@@ -805,7 +828,9 @@ final class OpenedLinkRouter {
                     continue // an error is not handled: the fallback below still opens
                 }
             }
-            if !handled { openFallback(urlString) }
+            // #2479: a listener that opened the link but answered after its budget came back nil.
+            let openedMeanwhile = URLServices.takeOpened(urlString)
+            if !handled && !openedMeanwhile { openFallback(urlString) }
         }
     }
 

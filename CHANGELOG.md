@@ -24,6 +24,8 @@ tag from the now-released section and put it on the new top draft.
   every refresh. (#2451)
 - Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.
   (#2480)
+- Links: a link that an extension already opened is no longer opened a second time in a new tab when the extension
+  answers late. (#2479)
 
 ## v2.190.0
 

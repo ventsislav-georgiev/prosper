@@ -1,0 +1,27 @@
+{
+ "entry": 2479,
+ "filter": "OpenedLinkRouterTests",
+ "mutants": [
+  {
+   "name": "2479-no-check",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "if !handled && !openedMeanwhile { openFallback(urlString) }",
+   "new": "if !handled { openFallback(urlString) }",
+   "expect": "killed"
+  },
+  {
+   "name": "2479-no-forget",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "        URLServices.forgetOpened(urlString)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2479-raw-key",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSystemServices.swift",
+   "old": "    static func noteOpened(_ urlString: String) {\n        let key = normalizeScheme(urlString)",
+   "new": "    static func noteOpened(_ urlString: String) {\n        let key = urlString",
+   "expect": "killed"
+  }
+ ]
+}
