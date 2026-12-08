@@ -1,0 +1,69 @@
+{
+ "entry": "2485",
+ "filter": "XrayDockDragTests",
+ "mutants": [
+  {
+   "name": "strip-drags-context",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayDrawerMenu(button: false, panel: panel, band: .bottom)",
+   "new": "XrayDrawerMenu(button: false, panel: panel, band: .top)",
+   "expect": "killed"
+  },
+  {
+   "name": "drop-both",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayDrawerMenuItem.run(.placeBand(b, z), panels: panels)",
+   "new": "XrayDrawerMenuItem.run(.place(z), panels: panels)",
+   "expect": "killed"
+  },
+  {
+   "name": "drop-top",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayDrawerMenuItem.run(.placeBand(b, z), panels: panels)",
+   "new": "XrayDrawerMenuItem.run(.placeBand(.top, z), panels: panels)",
+   "expect": "killed"
+  },
+  {
+   "name": "changed-band-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if band != b { band = b }",
+   "new": "_ = b",
+   "expect": "killed"
+  },
+  {
+   "name": "preview-never-stacks",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard other == zone else {",
+   "new": "guard other == nil && other != nil else {",
+   "expect": "killed"
+  },
+  {
+   "name": "preview-lit-top",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "lit: band == .bottom)]",
+   "new": "lit: false)]",
+   "expect": "killed"
+  },
+  {
+   "name": "preview-bottom-vertical",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "let halves = zone == .bottom ?",
+   "new": "let halves = zone == .left ?",
+   "expect": "killed"
+  },
+  {
+   "name": "preview-own-site",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "other: band.other == .top ? sites.top : sites.bottom",
+   "new": "other: band == .top ? sites.top : sites.bottom",
+   "expect": "killed"
+  },
+  {
+   "name": "hints-no-preview",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let parts = drag.preview() ?? []",
+   "new": "let parts: [XrayDockPreview] = []",
+   "expect": "killed"
+  }
+ ]
+}

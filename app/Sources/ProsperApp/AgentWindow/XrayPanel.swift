@@ -229,7 +229,7 @@ struct XrayBandSites: Equatable {
 /// #2457: one item of the drawer header's menu (its right-click): built from the two placements and the hidden band
 /// alone (`items`), so the menu is a pure function the rows read.
 struct XrayDrawerMenuItem: Equatable, Identifiable {
-    /// `place`: both bands (the header drag's drop, XrayDockDrag); #2483 `placeBand`: one band.
+    /// `place`: both bands; #2483 `placeBand`: one band (#2485: the header drag's drop, XrayDockDrag).
     enum Verb: Equatable { case place(XrayPlacement), placeBand(XrayBand, XrayPlacement), toggle(XrayBand) }
     /// #2488: the band the item is under.
     let band: XrayBand
@@ -375,6 +375,8 @@ struct XrayDrawerMenu: View {
     var panel: XrayPanelModel? = nil
     /// #2486: the band whose header holds the ⌄ button (XrayLayoutRow.apply's `anchor`).
     var anchor: XrayBand? = nil
+    /// #2485: the band whose header holds the clear layer: its drag moves this band alone (the button ignores it).
+    var band: XrayBand = .top
     /// #2459: the window's header drag (nil outside an Agents window: no drag).
     @Environment(\.xrayDockDrag) private var dockDrag
     static let menuID = "xrayDrawer"
@@ -391,7 +393,7 @@ struct XrayDrawerMenu: View {
                 .stableContextMenu(Self.menuID, entries: entries, run: { XrayDrawerMenuItem.run($0, close: panel?.close) }) { es, run in
                     Self.items(es, run)
                 }
-                .modifier(XrayDockDragGesture(drag: dockDrag))   // #2459: a drag of the empty space docks the drawer
+                .modifier(XrayDockDragGesture(drag: dockDrag, band: band))   // #2459, #2485: a drag of the empty space docks its band
         }
     }
 
@@ -441,11 +443,14 @@ struct XrayLayoutButton: View {
 /// the tabs and buttons) docks it. One per window (AgentWindowModel.xrayDrag): the window's split records the pane area's
 /// and the sidebar's frames (window coordinates, top-left origin); the header's DragGesture moves `point`; the window's
 /// XrayDockHintLayer draws the zones from it. A drop on a zone places the drawer as the header's menu does
-/// (XrayDrawerMenuItem.run); a drop elsewhere or Esc (cancel) changes nothing.
+/// (XrayDrawerMenuItem.run); a drop elsewhere or Esc (cancel) changes nothing. #2485 (operator 2026-12-08, phase 3): the
+/// drag carries the band whose header it started on (the Context header, the Activity strip) and places that band alone.
 @MainActor
 final class XrayDockDrag: ObservableObject {
     /// The drag's point while it is on; nil between drags and after Esc (the rest of that drag is ignored).
     @Published private(set) var point: CGPoint?
+    /// #2485: the band the live drag moves (its header's); read only while `point` is set.
+    @Published private(set) var band: XrayBand = .top
     /// The pane area (the main area's placements' site).
     var site: CGRect = .zero
     /// The sidebar column's frame as last laid out (nil: none drawn).
@@ -508,17 +513,33 @@ final class XrayDockDrag: ObservableObject {
     /// The zone under the live point (nil: no drag, or not over a zone): the indicator's lit one.
     var hover: XrayPlacement? { point.flatMap { Self.zone(at: $0, in: site, sidebar: sidebar) } }
 
-    /// The gesture's change: the point moves (a new drag begins after an Esc'd one's end).
-    func changed(_ p: CGPoint) {
+    /// The gesture's change: the point moves (a new drag begins after an Esc'd one's end). #2485: `band`, its header's.
+    func changed(_ p: CGPoint, band b: XrayBand) {
         guard !cancelled, p.x.isFinite, p.y.isFinite else { return }
+        if band != b { band = b }
         if point != p { point = p }
     }
 
     /// The gesture's end: a drop on a zone places the drawer through the header menu's own path; elsewhere, nothing.
-    func ended(_ p: CGPoint, panels: XrayPanels = .shared) {
+    /// #2485: `band` alone (the menu's per-band verb); the other band keeps its placement.
+    func ended(_ p: CGPoint, band b: XrayBand, panels: XrayPanels = .shared) {
         defer { cancelled = false; if point != nil { point = nil } }
         guard !cancelled, p.x.isFinite, p.y.isFinite, let z = Self.zone(at: p, in: site, sidebar: sidebar) else { return }
-        XrayDrawerMenuItem.run(.place(z), panels: panels)
+        XrayDrawerMenuItem.run(.placeBand(b, z), panels: panels)
+    }
+
+    /// #2485: where each band is drawn now (the drawers' own rule, XrayBandSites.of, on the pane area's height): the
+    /// indicator's preview reads the other band's site from it.
+    func drawn(panels: XrayPanels = .shared) -> XrayBandSites {
+        XrayBandSites.of(top: panels.topPlacement, bottom: panels.bottomPlacement, hidden: panels.hiddenBand,
+                         sidebarFull: sidebarFull(), height: site.height > 0 ? site.height : .infinity)
+    }
+
+    /// #2485: the lit zone's preview for the live drag (nil: no drag, or not over a zone).
+    func preview(panels: XrayPanels = .shared) -> [XrayDockPreview]? {
+        guard let z = hover, let r = Self.rect(z, site: site, sidebar: sidebar) else { return nil }
+        let sites = drawn(panels: panels)
+        return XrayDockPreview.parts(band: band, zone: z, rect: r, other: band.other == .top ? sites.top : sites.bottom)
     }
 
     /// #2472 (QA q1340): the header left the tree mid-drag (the drawer closed, its target changed), so its DragGesture
@@ -537,14 +558,34 @@ final class XrayDockDrag: ObservableObject {
     }
 }
 
-/// #2459: the header's drag, in window coordinates, to the window's XrayDockDrag; none without one.
+/// #2485 (operator 2026-12-08): one part of the lit zone's indicator. The dragged band alone where the other band is
+/// not drawn at the zone: the whole zone, its name. Where the other is drawn there (the drop stacks them in one drawer):
+/// the zone split in two in the drawer's own order (Context first: above, or left in the bottom dock where the bands sit
+/// side by side), each half named, the dragged band's half lit.
+struct XrayDockPreview: Equatable {
+    let band: XrayBand
+    let rect: CGRect
+    let lit: Bool
+
+    static func parts(band: XrayBand, zone: XrayPlacement, rect r: CGRect, other: XrayPlacement?) -> [XrayDockPreview] {
+        guard other == zone else { return [XrayDockPreview(band: band, rect: r, lit: true)] }
+        let halves = zone == .bottom ? r.divided(atDistance: r.width / 2, from: .minXEdge)
+                                     : r.divided(atDistance: r.height / 2, from: .minYEdge)
+        return [XrayDockPreview(band: .top, rect: halves.slice, lit: band == .top),
+                XrayDockPreview(band: .bottom, rect: halves.remainder, lit: band == .bottom)]
+    }
+}
+
+/// #2459: the header's drag, in window coordinates, to the window's XrayDockDrag; none without one. #2485: `band`, the
+/// header's band, rides with it.
 struct XrayDockDragGesture: ViewModifier {
     let drag: XrayDockDrag?
+    let band: XrayBand
     @ViewBuilder func body(content: Content) -> some View {
         if let drag {
             content.gesture(DragGesture(minimumDistance: sz(4), coordinateSpace: .global)
-                .onChanged { drag.changed($0.location) }
-                .onEnded { drag.ended($0.location) })
+                .onChanged { drag.changed($0.location, band: band) }
+                .onEnded { drag.ended($0.location, band: band) })
                 .onDisappear { drag.reset() }   // #2472: no onEnded comes for a header gone mid-drag
         } else { content }
     }
@@ -2731,7 +2772,7 @@ struct XrayBottomView: View {
             // #2486: its own X: hides this band alone (closes the drawer while the top is hidden)
             if bottom.hiddenBand == .top || alone, let panel { XrayCloseButton(panel: panel, band: .bottom) }
         }
-        .background { XrayDrawerMenu(button: false, panel: panel) }   // #2457: a right-click on the strip's empty space
+        .background { XrayDrawerMenu(button: false, panel: panel, band: .bottom) }   // #2457: a right-click on the strip's empty space; #2485: its drag moves Activity
         .padding(.horizontal, sz(10))
     }
 
@@ -2763,7 +2804,7 @@ struct XrayBottomView: View {
         .overlay(Capsule().stroke(XrayInk.stroke, lineWidth: 1))
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("X-Ray bottom tabs")
+        .accessibilityLabel("\(XrayBand.bottom.name) tabs")   // #2485 (QA q1377 n3): the band's name
     }
 
     func button(_ t: XrayBottomTab, title: String, spoken: String, counts: Bool = true) -> some View {
@@ -5222,7 +5263,7 @@ struct XrayPanelView: View {
                 // #2486: the bottom band not in this drawer (hidden, or apart): the top's own X, which hides the top alone
                 XrayCloseButton(panel: panel, band: drawerAlone == nil ? nil : .top)
             }
-            .background { XrayDrawerMenu(button: false, panel: panel) }   // #2457: a right-click on the header's empty space
+            .background { XrayDrawerMenu(button: false, panel: panel, band: .top) }   // #2457: a right-click on the header's empty space; #2485: its drag moves Context
             .padding(.horizontal, sz(10)).padding(.vertical, folded ? 0 : sz(6))
             .frame(height: folded ? XrayBottomPane.topStrip : nil)
             // #2403 (operator 2026-12-05): no reserved row under the strip; #1566's corpus label is the footer's resting

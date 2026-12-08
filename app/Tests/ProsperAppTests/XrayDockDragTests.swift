@@ -84,35 +84,35 @@ final class XrayDockDragTests: XCTestCase {
         let d = XrayDockDrag { true }
         (d.site, d.sidebarFrame) = (site, sidebar)
 
-        d.changed(CGPoint(x: 1000, y: 300))   // the header lifts in the right zone
+        d.changed(CGPoint(x: 1000, y: 300), band: .top)   // the header lifts in the right zone
         XCTAssertEqual(d.hover, .right)
-        d.changed(CGPoint(x: 700, y: 590))
+        d.changed(CGPoint(x: 700, y: 590), band: .top)
         XCTAssertEqual(d.hover, .bottom, "the lit zone follows the point")
-        d.ended(CGPoint(x: 700, y: 590))
-        XCTAssertEqual(ran.verbs, [.place(.bottom)], "through the menu's run")
+        d.ended(CGPoint(x: 700, y: 590), band: .top)
+        XCTAssertEqual(ran.verbs, [.placeBand(.top, .bottom)], "through the menu's run, the Context band alone")
         XCTAssertEqual(XrayPanels.shared.placement, .bottom)
-        XCTAssertEqual(Preferences.xrayPlacement, .bottom, "stored as the menu stores it")
+        XCTAssertEqual(Preferences.xrayBandPlacement(.top), .bottom, "stored as the menu stores it")
         XCTAssertTrue(d.point == nil, "the drag is over")
 
-        d.changed(CGPoint(x: 700, y: 300))
-        d.ended(CGPoint(x: 700, y: 300))   // the middle: nothing
+        d.changed(CGPoint(x: 700, y: 300), band: .top)
+        d.ended(CGPoint(x: 700, y: 300), band: .top)   // the middle: nothing
         XCTAssertEqual(ran.verbs.count, 1, "a drop on no zone runs nothing")
         XCTAssertEqual(XrayPanels.shared.placement, .bottom)
 
         XCTAssertFalse(d.cancel(), "no drag: Esc is not taken")
-        d.changed(CGPoint(x: 100, y: 550))
+        d.changed(CGPoint(x: 100, y: 550), band: .top)
         XCTAssertEqual(d.hover, .sidebar)
         XCTAssertTrue(d.cancel(), "Esc mid-drag is taken")
         XCTAssertTrue(d.point == nil, "the zones go away")
-        d.changed(CGPoint(x: 100, y: 560))   // the same drag goes on after the Esc
+        d.changed(CGPoint(x: 100, y: 560), band: .top)   // the same drag goes on after the Esc
         XCTAssertTrue(d.point == nil, "an Esc'd drag shows no zones")
-        d.ended(CGPoint(x: 100, y: 560))
+        d.ended(CGPoint(x: 100, y: 560), band: .top)
         XCTAssertEqual(ran.verbs.count, 1, "an Esc'd drag places nothing")
         XCTAssertEqual(XrayPanels.shared.placement, .bottom)
 
-        d.changed(CGPoint(x: 310, y: 300))   // the next drag works
-        d.ended(CGPoint(x: 310, y: 300))
-        XCTAssertEqual(ran.verbs.last, .place(.left))
+        d.changed(CGPoint(x: 310, y: 300), band: .top)   // the next drag works
+        d.ended(CGPoint(x: 310, y: 300), band: .top)
+        XCTAssertEqual(ran.verbs.last, .placeBand(.top, .left))
         XCTAssertEqual(XrayPanels.shared.placement, .left)
     }
 
@@ -127,7 +127,7 @@ final class XrayDockDragTests: XCTestCase {
         let d = XrayDockDrag()
         XCTAssertFalse(AgentsNSWindow.cancelsXrayDrag(try key(53), d), "no drag")
         XCTAssertFalse(AgentsNSWindow.cancelsXrayDrag(try key(53), nil), "no window drag")
-        d.changed(CGPoint(x: 1, y: 1))
+        d.changed(CGPoint(x: 1, y: 1), band: .top)
         XCTAssertFalse(AgentsNSWindow.cancelsXrayDrag(try key(12), d), "another key")
         XCTAssertFalse(AgentsNSWindow.cancelsXrayDrag(try key(53, .command), d), "a modified Esc")
         XCTAssertTrue(d.point != nil, "control: still dragging")
@@ -162,21 +162,21 @@ final class XrayDockDragTests: XCTestCase {
         layOut(0.3) { false }
         XCTAssertTrue(seen.calls.isEmpty, "no drag: no zones")
 
-        d.changed(CGPoint(x: 1090, y: 300))
+        d.changed(CGPoint(x: 1090, y: 300), band: .top)
         layOut { !seen.calls.isEmpty }
         XCTAssertEqual(seen.calls.last?.0, [.right, .bottom, .left, .sidebar], "all four offered")
         XCTAssertEqual(seen.calls.last?.1, .right, "the right one lit")
         d.cancel()   // Esc: the zones go; its gesture still ends at the mouse-up (nothing placed)
-        d.ended(CGPoint(x: 1090, y: 300))
+        d.ended(CGPoint(x: 1090, y: 300), band: .top)
 
         full.on = false
         d.site = CGRect(x: 300, y: 0, width: 800, height: 2 * XraySplit.minimum - 1)
         seen.calls.removeAll()
-        d.changed(CGPoint(x: 310, y: 10))
+        d.changed(CGPoint(x: 310, y: 10), band: .top)
         layOut { !seen.calls.isEmpty }
         XCTAssertEqual(seen.calls.last?.0, [.right, .left], "hidden sidebar, short site: the sides alone")
         XCTAssertEqual(seen.calls.last?.1, .left)
-        d.ended(CGPoint(x: 700, y: 10))   // the middle: placed nowhere (no shared state touched)
+        d.ended(CGPoint(x: 700, y: 10), band: .top)   // the middle: placed nowhere (no shared state touched)
         XCTAssertFalse(win.isVisible, "never shown")
     }
 
@@ -191,18 +191,18 @@ final class XrayDockDragTests: XCTestCase {
         XrayPanels.shared.placement = .right
         let d = XrayDockDrag { true }
         (d.site, d.sidebarFrame) = (site, sidebar)
-        d.changed(CGPoint(x: 700, y: 590))
+        d.changed(CGPoint(x: 700, y: 590), band: .top)
         XCTAssertEqual(d.hover, .bottom, "control: a drag is on")
         d.reset()
         XCTAssertTrue(d.point == nil, "the zones go out")
         XCTAssertTrue(ran.verbs.isEmpty, "nothing placed")
-        d.changed(CGPoint(x: 700, y: 590))
+        d.changed(CGPoint(x: 700, y: 590), band: .top)
         XCTAssertTrue(d.cancel(), "Esc mid-drag")
         d.reset()   // the header goes before the Esc'd drag's end
-        d.changed(CGPoint(x: 310, y: 300))   // the next drag is honoured
+        d.changed(CGPoint(x: 310, y: 300), band: .top)   // the next drag is honoured
         XCTAssertEqual(d.hover, .left, "the next drag shows its zones")
-        d.ended(CGPoint(x: 310, y: 300))
-        XCTAssertEqual(ran.verbs, [.place(.left)], "and places")
+        d.ended(CGPoint(x: 310, y: 300), band: .top)
+        XCTAssertEqual(ran.verbs, [.placeBand(.top, .left)], "and places")
         XCTAssertEqual(XrayPanels.shared.placement, .left)
     }
 
@@ -216,5 +216,174 @@ final class XrayDockDragTests: XCTestCase {
         guard gone == nil else { return XCTFail("control: the model is freed") }
         XCTAssertFalse(drag?.sidebarFull() ?? true, "no model: no sidebar zone")
         XCTAssertTrue(drag?.sidebar == nil)
+    }
+
+    // MARK: #2485 (operator 2026-12-08, phase 3): each band drags by its own header
+
+    /// Which header drags which band: the Context header's clear layer (XrayPanelView.header) carries Context, the Activity
+    /// strip's (XrayBottomView.strip) Activity; every clear layer names its band. Read from the source (no gesture can be
+    /// driven without posted events). Mutant 2485-strip-drags-context (the strip's layer says .top) fails "Activity strip".
+    func testXrayDockEachHeaderCarriesItsOwnBand() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/ProsperApp/AgentWindow/XrayPanel.swift")
+        let src = try String(contentsOf: url, encoding: .utf8)
+        func body(_ start: String, _ end: String) throws -> String {
+            let a = try XCTUnwrap(src.range(of: start), start)
+            let b = try XCTUnwrap(src.range(of: end, range: a.upperBound..<src.endIndex), end)
+            return String(src[a.upperBound..<b.lowerBound])
+        }
+        let header = try body("@ViewBuilder var header: some View {", "@ViewBuilder var content: some View {")
+        let strip = try body("    var strip: some View {", "    var tabs: some View {")
+        XCTAssertTrue(header.contains("XrayDrawerMenu(button: false, panel: panel, band: .top)"), "Context header")
+        XCTAssertTrue(strip.contains("XrayDrawerMenu(button: false, panel: panel, band: .bottom)"), "Activity strip")
+        XCTAssertEqual(src.components(separatedBy: "XrayDrawerMenu(button: false").count - 1, 2, "two clear layers, no more")
+        XCTAssertTrue(src.contains(".modifier(XrayDockDragGesture(drag: dockDrag, band: band))"), "the layer's band rides the drag")
+    }
+
+    /// A drag places only the band it carries (.placeBand through the menu's run): the other band's stored placement stays.
+    /// Activity dropped bottom leaves Context right; then Context dropped left leaves Activity bottom. Mutants
+    /// 2485-drop-both (the drop places both bands) and 2485-drop-top (always the top band) fail here.
+    func testXrayDockDropPlacesOnlyTheDraggedBand() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore(); XrayDrawerMenuItem.runProbe = nil }
+        final class Ran { var verbs: [XrayDrawerMenuItem.Verb] = [] }
+        let ran = Ran()
+        XrayDrawerMenuItem.runProbe = { ran.verbs.append($0) }
+        let p = XrayPanels.shared
+        p.place(.right, band: .top)
+        p.place(.right, band: .bottom)
+        let d = XrayDockDrag { true }
+        (d.site, d.sidebarFrame) = (site, sidebar)
+
+        d.changed(CGPoint(x: 700, y: 590), band: .bottom)
+        XCTAssertEqual(d.band, .bottom, "the drag carries the Activity strip's band")
+        d.ended(CGPoint(x: 700, y: 590), band: .bottom)
+        XCTAssertEqual(ran.verbs, [.placeBand(.bottom, .bottom)])
+        XCTAssertEqual(p.bottomPlacement, .bottom)
+        XCTAssertEqual(Preferences.xrayBandPlacement(.bottom), .bottom, "stored per band")
+        XCTAssertEqual(p.topPlacement, .right, "Context stays")
+        XCTAssertEqual(Preferences.xrayBandPlacement(.top), .right, "Context's stored placement untouched")
+
+        d.changed(CGPoint(x: 310, y: 300), band: .top)
+        XCTAssertEqual(d.band, .top)
+        d.ended(CGPoint(x: 310, y: 300), band: .top)
+        XCTAssertEqual(ran.verbs.last, .placeBand(.top, .left))
+        XCTAssertEqual(p.topPlacement, .left)
+        XCTAssertEqual(p.bottomPlacement, .bottom, "Activity stays")
+        XCTAssertEqual(Preferences.xrayBandPlacement(.bottom), .bottom)
+    }
+
+    /// Per band, a drop elsewhere and an Esc'd drag place nothing: neither band moves. Mutant 2459-cancel-ignored fails
+    /// "Esc" here too.
+    func testXrayDockElsewhereAndEscChangeNothingPerBand() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore(); XrayDrawerMenuItem.runProbe = nil }
+        final class Ran { var verbs: [XrayDrawerMenuItem.Verb] = [] }
+        let ran = Ran()
+        XrayDrawerMenuItem.runProbe = { ran.verbs.append($0) }
+        let p = XrayPanels.shared
+        p.place(.right, band: .top)
+        p.place(.left, band: .bottom)
+        let d = XrayDockDrag { true }
+        (d.site, d.sidebarFrame) = (site, sidebar)
+        for b in XrayBand.allCases {
+            d.changed(CGPoint(x: 700, y: 300), band: b)
+            d.ended(CGPoint(x: 700, y: 300), band: b)   // the middle
+            d.changed(CGPoint(x: 700, y: 590), band: b)
+            XCTAssertTrue(d.cancel(), "Esc \(b)")
+            d.ended(CGPoint(x: 700, y: 590), band: b)
+        }
+        XCTAssertTrue(ran.verbs.isEmpty, "nothing run: \(ran.verbs)")
+        XCTAssertEqual(p.topPlacement, .right)
+        XCTAssertEqual(p.bottomPlacement, .left)
+    }
+
+    /// The preview is a pure function of (dragged band, zone, the other band's drawn site): alone, the whole zone with the
+    /// dragged band's name lit; the other drawn there, the zone split in the drawer's order (Context above Activity; in the
+    /// bottom dock, where the bands sit side by side, Context left), both named, the dragged half lit. Mutants
+    /// 2485-preview-never-stacks, 2485-preview-lit-top and 2485-preview-bottom-vertical fail here.
+    func testXrayDockPreviewStacksOrStandsAlone() {
+        let r = CGRect(x: 900, y: 0, width: 200, height: 600)
+        XCTAssertEqual(XrayDockPreview.parts(band: .bottom, zone: .right, rect: r, other: .left),
+                       [XrayDockPreview(band: .bottom, rect: r, lit: true)], "the other elsewhere: alone")
+        XCTAssertEqual(XrayDockPreview.parts(band: .top, zone: .right, rect: r, other: nil),
+                       [XrayDockPreview(band: .top, rect: r, lit: true)], "the other hidden: alone")
+        let upper = CGRect(x: 900, y: 0, width: 200, height: 300), lower = CGRect(x: 900, y: 300, width: 200, height: 300)
+        XCTAssertEqual(XrayDockPreview.parts(band: .bottom, zone: .right, rect: r, other: .right),
+                       [XrayDockPreview(band: .top, rect: upper, lit: false), XrayDockPreview(band: .bottom, rect: lower, lit: true)],
+                       "Activity onto Context: Activity's lower half lit")
+        XCTAssertEqual(XrayDockPreview.parts(band: .top, zone: .right, rect: r, other: .right),
+                       [XrayDockPreview(band: .top, rect: upper, lit: true), XrayDockPreview(band: .bottom, rect: lower, lit: false)],
+                       "Context onto Activity: Context's upper half lit")
+        let strip = CGRect(x: 300, y: 450, width: 800, height: 150)
+        XCTAssertEqual(XrayDockPreview.parts(band: .bottom, zone: .bottom, rect: strip, other: .bottom),
+                       [XrayDockPreview(band: .top, rect: CGRect(x: 300, y: 450, width: 400, height: 150), lit: false),
+                        XrayDockPreview(band: .bottom, rect: CGRect(x: 700, y: 450, width: 400, height: 150), lit: true)],
+                       "the bottom dock: side by side, Context left")
+        XCTAssertEqual(XrayDockPreview.parts(band: .top, zone: .right, rect: r, other: .right).map(\.band.name),
+                       ["Context", "Activity"], "both names")
+    }
+
+    /// The live drag's preview reads the other band's drawn site (XrayBandSites.of, the drawers' rule): stored in the
+    /// sidebar without the Full sidebar it is drawn right, so a drop right stacks; hidden, it never stacks. Mutant
+    /// 2485-preview-own-site (the dragged band's own site read as the other's) fails "elsewhere".
+    func testXrayDockLivePreviewReadsTheOtherBandsDrawnSite() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        let p = XrayPanels.shared
+        for b in XrayBand.allCases { XrayBottomPane.shared.setHidden(b, false) }
+        p.place(.left, band: .top)
+        p.place(.right, band: .bottom)
+        let full = Box()
+        let d = XrayDockDrag { full.on }
+        (d.site, d.sidebarFrame) = (site, sidebar)
+        XCTAssertTrue(d.preview() == nil, "no drag: no preview")
+        d.changed(CGPoint(x: 1090, y: 300), band: .top)   // Context over the right zone, Activity drawn right
+        XCTAssertEqual(d.preview()?.map(\.band), [.top, .bottom], "stacks with Activity")
+        XCTAssertEqual(d.preview()?.first?.lit, true, "Context's half lit")
+        d.changed(CGPoint(x: 310, y: 300), band: .bottom)   // Activity over the left zone, Context drawn left
+        XCTAssertEqual(d.preview()?.map(\.lit), [false, true], "Activity's half lit")
+        d.changed(CGPoint(x: 1090, y: 300), band: .bottom)   // Activity over its own zone, Context elsewhere
+        XCTAssertEqual(d.preview()?.count, 1, "elsewhere: alone")
+        d.reset()
+
+        p.place(.sidebar, band: .bottom)
+        full.on = false   // no Full sidebar: Activity's sidebar is drawn right
+        d.changed(CGPoint(x: 1090, y: 300), band: .top)
+        XCTAssertEqual(d.preview()?.count, 2, "drawn right (the sidebar's fallback): stacks")
+        XrayBottomPane.shared.setHidden(.bottom, true)
+        XCTAssertEqual(d.preview()?.count, 1, "Activity hidden: alone")
+        d.reset()
+    }
+
+    /// The indicator layer draws the lit zone through the preview (offscreen host, never shown): the parts it reads are
+    /// the drag's own. Mutant 2485-hints-no-preview (the layer reads no preview) fails here.
+    func testXrayDockHintLayerDrawsThePreview() {
+        let restore = XrayPlacementTests.saved()
+        defer { restore(); XrayDockHintLayer.previewProbe = nil }
+        final class Seen { var parts: [[XrayDockPreview]] = [] }
+        let seen = Seen()
+        XrayDockHintLayer.previewProbe = { seen.parts.append($0) }
+        for b in XrayBand.allCases { XrayBottomPane.shared.setHidden(b, false) }
+        XrayPanels.shared.place(.right, band: .top)
+        XrayPanels.shared.place(.right, band: .bottom)
+        let d = XrayDockDrag { true }
+        (d.site, d.sidebarFrame) = (site, sidebar)
+        let host = NSHostingView(rootView: XrayDockHintLayer(drag: d).frame(width: 1100, height: 600))
+        host.frame = CGRect(x: 0, y: 0, width: 1100, height: 600)
+        let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        win.isReleasedWhenClosed = false
+        win.contentView = host
+        defer { win.contentView = nil; win.close() }
+        d.changed(CGPoint(x: 1090, y: 300), band: .bottom)
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        } while seen.parts.last?.isEmpty != false && Date() < deadline
+        XCTAssertEqual(seen.parts.last?.map(\.band), [.top, .bottom], "the stack's two halves")
+        XCTAssertEqual(seen.parts.last?.map(\.lit), [false, true], "Activity's half lit")
+        d.reset()
+        XCTAssertFalse(win.isVisible, "never shown")
     }
 }

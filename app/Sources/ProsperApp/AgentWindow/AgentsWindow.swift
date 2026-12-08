@@ -4463,11 +4463,14 @@ struct AgentDropHintLayer: View {
 
 /// #2459: the drop zones of a header drag, over the whole window (no hits, no layout, hidden from accessibility), in the
 /// pane drop's look (AgentDropHintLayer): every zone offered a dashed outline and a faint tint, the one under the drag
-/// filled. The zones are in window coordinates; the layer shifts by its own origin there.
+/// filled. The zones are in window coordinates; the layer shifts by its own origin there. #2485: the lit zone draws the
+/// drop's preview (XrayDockPreview: the dragged band's name, or both halves of a stack with its half filled).
 struct XrayDockHintLayer: View {
     @ObservedObject var drag: XrayDockDrag
     /// Tests: (the zones drawn, the lit one) on every body evaluation with a drag on (nil in the product).
     static var probe: (([XrayPlacement], XrayPlacement?) -> Void)?
+    /// #2485 tests: the lit zone's preview parts on every body evaluation with a drag on (nil in the product).
+    static var previewProbe: (([XrayDockPreview]) -> Void)?
 
     var body: some View {
         GeometryReader { g in
@@ -4476,13 +4479,26 @@ struct XrayDockHintLayer: View {
                 let zones = XrayDockDrag.zones(site: drag.site, sidebar: drag.sidebar)
                 let lit = drag.hover
                 let _ = Self.probe?(zones, lit)
+                let parts = drag.preview() ?? []
+                let _ = Self.previewProbe?(parts)
                 ForEach(zones, id: \.self) { z in
-                    if let r = XrayDockDrag.rect(z, site: drag.site, sidebar: drag.sidebar) {
-                        Rectangle().fill(Neon.blue.opacity(z == lit ? 0.25 : 0.05))
+                    if z != lit, let r = XrayDockDrag.rect(z, site: drag.site, sidebar: drag.sidebar) {
+                        Rectangle().fill(Neon.blue.opacity(0.05))
                             .overlay(Rectangle().stroke(Neon.blue.opacity(0.45), style: StrokeStyle(lineWidth: sz(1), dash: [sz(4), sz(3)])))
                             .frame(width: r.width, height: r.height)
                             .offset(x: r.minX - o.x, y: r.minY - o.y)
                     }
+                }
+                ForEach(parts, id: \.band) { part in   // #2485: the lit zone, as the drop will draw it
+                    let r = part.rect
+                    Rectangle().fill(Neon.blue.opacity(part.lit ? 0.25 : 0.05))
+                        .overlay(Rectangle().stroke(Neon.blue.opacity(0.45), style: StrokeStyle(lineWidth: sz(1), dash: [sz(4), sz(3)])))
+                        .overlay {
+                            Text(part.band.name).font(Neon.font(11, weight: .semibold))
+                                .foregroundStyle(Neon.blue.opacity(part.lit ? 1 : 0.6)).lineLimit(1).minimumScaleFactor(0.5)
+                        }
+                        .frame(width: r.width, height: r.height)
+                        .offset(x: r.minX - o.x, y: r.minY - o.y)
                 }
             }
         }
