@@ -400,4 +400,136 @@ final class XrayReadyTests: XCTestCase {
         XCTAssertEqual(lines.delay(now: t0 + 100_000_000), 0, "a quiet wait past the drain: at once")
         XCTAssertEqual(lines.delay(now: t0 - 1), XrayPendingLines.wait, "a clock that went back: the full wait")
     }
+
+    // MARK: #2481: a shown tab whose source said complete draws at its own answer, not at the open's slowest read
+
+    /// The fake dch for the open's reads: each form answers as given, parked until `release(form)` when held. A form
+    /// never released is released by `releaseAll` (every row ends with it, so no read is left parked).
+    final class FormGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var parked: [String: [CheckedContinuation<Void, Never>]] = [:]
+        private let hold: Set<String>
+        var tasks: (status: Int32, out: Data) = (0, XrayPanelTasksTests.ndjson([XrayPanelTasksTests.header, #"{"done":true,"count":0,"dropped":0}"#]))
+        var questions: (status: Int32, out: Data) = (0, XrayQuestionsTabTests.out)
+        init(hold: Set<String>) { self.hold = hold }
+        func parkedCount(_ f: String) -> Int { lock.withLock { parked[f]?.count ?? 0 } }
+        var run: XrayPanels.Run {
+            { [self] _, a, _ in
+                let f = XrayOpenFastTests.Gate.form(a)
+                if hold.contains(f) {
+                    await withCheckedContinuation { c in lock.withLock { parked[f, default: []].append(c) } }
+                }
+                return f == "tasks" ? tasks : f == "memory" ? XrayChaptersTests.mem : f == "questions" ? questions : XrayChaptersTests.chapters
+            }
+        }
+        func release(_ f: String) { lock.withLock { () -> [CheckedContinuation<Void, Never>] in parked.removeValue(forKey: f) ?? [] }.forEach { $0.resume() } }
+        func releaseAll() { lock.withLock { () -> [CheckedContinuation<Void, Never>] in defer { parked = [:] }; return parked.values.flatMap { $0 } }.forEach { $0.resume() } }
+    }
+
+    /// A dch-chapters panel (Tasks, Memory, the chapters and, gate on, Questions read at the open) on its own XrayPanels,
+    /// shown above (and `below`), its open's reads on `gate`, parked until each form is in flight. Kept rows off.
+    func gateRig(below: XrayTab? = nil, gate: FormGate,
+                 _ body: @MainActor (XrayPanelModel, XrayOpenFastTests.Clock) async throws -> Void) async rethrows {
+        let seams = (XrayPanels.questionsTab, XrayPanels.keepRows)
+        defer { (XrayPanels.questionsTab, XrayPanels.keepRows) = seams }
+        XrayPanels.questionsTab = { true }
+        XrayPanels.keepRows = { false }
+        let clock = XrayOpenFastTests.Clock(), p = XrayOpenFastTests().panel(XrayPanels(), clock)
+        shownAbove(p, below: below)
+        p.read(dch: "/fake/dch", run: gate.run)
+        defer { gate.releaseAll(); p.stop() }
+        try await body(p, clock)
+    }
+
+    /// Tasks answers "no tasks" at 0.3 s while Memory, the chapters and Questions are still out (3 s): the drawer draws
+    /// "No tasks for this session" then, ready, and the op is 300 ms. Before the answer it says Reading…. Red at base
+    /// (mutant 2481-openstep-rows-only): the drawer waited for every open read, loaded false and the op 3000 ms.
+    func testATasksTabWithNoRowsIsReadyAtItsOwnAnswer() async throws {
+        let ops = try await withSink {
+            let gate = FormGate(hold: ["tasks", "memory", "chapters", "questions"])
+            try await gateRig(gate: gate) { p, clock in
+                await XrayOpenFastTests().until { gate.parkedCount("tasks") == 1 && gate.parkedCount("questions") == 1 }
+                XCTAssertTrue(!p.loaded && p.loading(.tasks) && !p.ready(.tasks), "control: Reading… before the Tasks answer")
+                clock.t = XrayChaptersTests.base + 0.3
+                gate.release("tasks")
+                await XrayOpenFastTests().until { p.heard.contains(.tasks) }
+                XCTAssertTrue(p.loaded, "the shown tab's final answer draws the drawer")
+                XCTAssertTrue(p.ready(.tasks))
+                XCTAssertEqual(p.emptyLines(.tasks), ["No tasks for this session"])
+                XCTAssertFalse(p.answered, "control: the other reads are still out")
+                XCTAssertEqual(gate.parkedCount("chapters") + gate.parkedCount("memory") + gate.parkedCount("questions"), 3)
+                clock.t = XrayChaptersTests.base + 3
+                gate.releaseAll()
+                await p.reading?.value
+                XCTAssertTrue(p.answered)
+            }
+        }
+        XCTAssertEqual(ops["xray.ready.tasks"], [300], "from the show to Tasks' own answer, not to the slowest read")
+    }
+
+    /// A Tasks refusal (exit 2, "Tasks unavailable") is final too: drawn and ready at its answer.
+    func testATasksRefusalIsReadyAtItsOwnAnswer() async throws {
+        let ops = try await withSink {
+            let gate = FormGate(hold: ["tasks", "memory", "chapters", "questions"])
+            gate.tasks = (2, Data())
+            try await gateRig(gate: gate) { p, clock in
+                await XrayOpenFastTests().until { gate.parkedCount("tasks") == 1 && gate.parkedCount("questions") == 1 }
+                clock.t = XrayChaptersTests.base + 0.4
+                gate.release("tasks")
+                await XrayOpenFastTests().until { p.heard.contains(.tasks) }
+                XCTAssertTrue(p.loaded && p.ready(.tasks))
+                XCTAssertEqual(p.emptyLines(.tasks).first, "Tasks unavailable")
+            }
+        }
+        XCTAssertEqual(ops["xray.ready.tasks"], [400])
+    }
+
+    /// The operator's rule (2026-11-29) holds: a partial Tasks answer with no rows is no final answer, so the drawer
+    /// stays Reading… while the other reads are out, and the tab still says Reading… after them (no op). Red with
+    /// drawable(_:) counting a pending tab (mutant 2481-drawable-pending).
+    func testAPartialTasksAnswerStillSaysReading() async throws {
+        let ops = try await withSink {
+            let gate = FormGate(hold: ["memory", "chapters", "questions"])
+            gate.tasks = (0, XrayPanelTasksTests.ndjson(XrayHonestLoadingTests.tasks(partial: true, [])))
+            try await gateRig(gate: gate) { p, clock in
+                await XrayOpenFastTests().until { gate.parkedCount("questions") == 1 && p.pending.contains(.tasks) }
+                XCTAssertTrue(p.pending.contains(.tasks), "control: the partial answer was taken")
+                XCTAssertFalse(p.loaded, "a partial answer draws nothing as final")
+                XCTAssertTrue(p.loading(.tasks) && !p.ready(.tasks))
+                clock.t = XrayChaptersTests.base + 3
+                gate.releaseAll()
+                await p.reading?.value
+                XCTAssertTrue(p.loaded, "control: the open's reads answered")
+                XCTAssertEqual(p.emptyLines(.tasks), [XrayPanelModel.reading], "still Reading…, never \"No tasks\"")
+                XCTAssertFalse(p.ready(.tasks))
+            }
+        }
+        XCTAssertTrue(ops["xray.ready.tasks"] == nil, "\(ops)")
+    }
+
+    /// The bottom pane's Questions answers at 0.9 s while the top Tasks read is out (3 s): Questions is drawn and ready
+    /// then (op 900 ms), the top tab still says Reading… until its own answer (op 3000 ms). Red at base (mutant
+    /// 2481-openstep-top-only): Questions waited for the top tab's answer, op 3000 ms.
+    func testBottomQuestionsIsReadyAtItsOwnAnswerWhileTheTopReads() async throws {
+        let ops = try await withSink {
+            let gate = FormGate(hold: ["tasks", "memory", "chapters", "questions"])
+            gate.tasks = (0, XrayPanelTasksTests.tasksOut)
+            try await gateRig(below: .questions, gate: gate) { p, clock in
+                await XrayOpenFastTests().until { gate.parkedCount("tasks") == 1 && gate.parkedCount("questions") == 1 }
+                clock.t = XrayChaptersTests.base + 0.9
+                gate.release("questions")
+                await XrayOpenFastTests().until { p.has(.questions) }
+                XCTAssertTrue(p.has(.questions), "control: the Questions answer was taken")
+                XCTAssertTrue(p.loaded && p.ready(.questions))
+                XCTAssertTrue(p.loading(.tasks) && !p.ready(.tasks), "the top tab still reads")
+                XCTAssertEqual(p.emptyLines(.tasks), [XrayPanelModel.reading])
+                clock.t = XrayChaptersTests.base + 3
+                gate.releaseAll()
+                await p.reading?.value
+                XCTAssertTrue(p.ready(.tasks))
+            }
+        }
+        XCTAssertEqual(ops["xray.ready.questions"], [900])
+        XCTAssertEqual(ops["xray.ready.tasks"], [3000])
+    }
 }

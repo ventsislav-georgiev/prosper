@@ -1,0 +1,34 @@
+{
+ "entry": 2481,
+ "filter": "XrayReadyTests|XrayOpenFastTests",
+ "mutants": [
+  {
+   "name": "2481-openstep-rows-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "} else if drawable(tab) || below().map(drawable) == true { loaded = true }",
+   "new": "} else if has(tab) { loaded = true }",
+   "expect": "killed"
+  },
+  {
+   "name": "2481-openstep-top-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "} else if drawable(tab) || below().map(drawable) == true { loaded = true }",
+   "new": "} else if drawable(tab) { loaded = true }",
+   "expect": "killed"
+  },
+  {
+   "name": "2481-drawable-pending",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "func drawable(_ t: XrayTab) -> Bool { has(t) || heard.contains(t) }",
+   "new": "func drawable(_ t: XrayTab) -> Bool { has(t) || heard.contains(t) || pending.contains(t) }",
+   "expect": "killed"
+  },
+  {
+   "name": "2481-drawable-heard-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "func drawable(_ t: XrayTab) -> Bool { has(t) || heard.contains(t) }",
+   "new": "func drawable(_ t: XrayTab) -> Bool { heard.contains(t) }",
+   "expect": "killed"
+  }
+ ]
+}

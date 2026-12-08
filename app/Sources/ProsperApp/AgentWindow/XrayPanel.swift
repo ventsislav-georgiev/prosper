@@ -1080,10 +1080,15 @@ final class XrayPanelModel: ObservableObject {
 
     /// #1976: one open read answered (or the kept rows were drawn): the shown tab draws once its rows are in, before
     /// the other reads; the Todos chip's list decides at the Tasks answer (never on kept rows or another read).
+    /// #2481: also once a shown tab's source gave its final answer with no rows ("No tasks", "… unavailable"), or the
+    /// bottom pane's tab is in: before, those waited for the slowest other read of the open (Questions, the chapters).
     func openStep(tasksIn: Bool) {
         guard !loaded else { return }
-        if fallback != nil { if tasksIn { finishOpen() } } else if has(tab) { loaded = true }
+        if fallback != nil { if tasksIn { finishOpen() } } else if drawable(tab) || below().map(drawable) == true { loaded = true }
     }
+
+    /// #2481: `t` has rows, or its source's final answer (heard: rows or none, or unavailable) is in.
+    func drawable(_ t: XrayTab) -> Bool { has(t) || heard.contains(t) }
 
     /// The open is done: the strip draws; the Todos chip's fallback when there is no Tasks tab.
     func finishOpen() {

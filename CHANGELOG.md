@@ -26,6 +26,8 @@ tag from the now-released section and put it on the new top draft.
   (#2480)
 - Links: a link that an extension already opened is no longer opened a second time in a new tab when the extension
   answers late. (#2479)
+- X-ray: a tab whose answer is complete shows at once: a Tasks tab with no tasks (or "Tasks unavailable") and the
+  bottom pane's Questions no longer wait for the drawer's other, slower reads. (#2481)
 
 ## v2.190.0
 
