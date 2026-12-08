@@ -28,6 +28,8 @@ tag from the now-released section and put it on the new top draft.
   answers late. (#2479)
 - X-ray: a tab whose answer is complete shows at once: a Tasks tab with no tasks (or "Tasks unavailable") and the
   bottom pane's Questions no longer wait for the drawer's other, slower reads. (#2481)
+- Agent Sessions terminal: a pane already showing no longer redraws its chrome on every chunk of output, and the
+  performance log names each step of a terminal output update (parser feed, X-ray marks, first reveal). (#2482)
 
 ## v2.190.0
 

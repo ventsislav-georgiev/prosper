@@ -1,0 +1,54 @@
+{
+ "entry": "2482",
+ "filter": "AgentTerminalTests/testADrainRecordsItsStepsAndPublishesOnlyTheReveal|PerfRecorderTests",
+ "mutants": [
+  {
+   "name": "2482-reveal-every-drain",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        guard !revealed else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testADrainRecordsItsStepsAndPublishesOnlyTheReveal: a revealed pane's drain publishes again (sends > revealedSends) and records term.drain.reveal on every drain"
+  },
+  {
+   "name": "2482-never-reveal-on-drain",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        guard !revealed else { return }\n",
+   "new": "        guard revealed else { return }\n",
+   "expect": "killed",
+   "note": "testADrainRecordsItsStepsAndPublishesOnlyTheReveal: the first drain no longer reveals (XCTAssertTrue(c.revealed)) and no reveal line"
+  },
+  {
+   "name": "2482-no-feed-op",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        Perf.end(\"term.drain.feed\", feedOp)\n",
+   "new": "        _ = feedOp\n",
+   "expect": "killed",
+   "note": "testADrainRecordsItsStepsAndPublishesOnlyTheReveal: names lacks term.drain.feed (op term.drain.feed)"
+  },
+  {
+   "name": "2482-no-marks-op",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        Perf.end(\"term.drain.marks\", marksOp)\n",
+   "new": "        _ = marksOp\n",
+   "expect": "killed",
+   "note": "testADrainRecordsItsStepsAndPublishesOnlyTheReveal: names lacks term.drain.marks (op term.drain.marks)"
+  },
+  {
+   "name": "2482-no-reveal-op",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        Perf.end(\"term.drain.reveal\", revealOp)\n",
+   "new": "        _ = revealOp\n",
+   "expect": "killed",
+   "note": "testADrainRecordsItsStepsAndPublishesOnlyTheReveal: names lacks term.drain.reveal (op term.drain.reveal)"
+  },
+  {
+   "name": "2482-unfloored-steps",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "        \"term.drain.feed\", \"term.drain.marks\", \"term.drain.reveal\",\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testADrainRecordsItsStepsAndPublishesOnlyTheReveal (flooredOps filter == drainSteps) and PerfRecorderTests/testFlooredOpsWriteOnlySlowCallsButStillNameTheStall (list row)"
+  }
+ ]
+}

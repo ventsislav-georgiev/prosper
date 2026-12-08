@@ -261,6 +261,58 @@ final class AgentTerminalTests: XCTestCase {
         rig2.c.detach()
     }
 
+    /// #2482: the steps term.drain records as their own floored ops (the whole drain stays term.drain).
+    static let drainSteps: Set<String> = ["term.drain.feed", "term.drain.marks", "term.drain.reveal"]
+
+    /// #2482: red if a drain does not record its feed and marks steps inside term.drain, records the reveal step on any
+    /// drain but the one that reveals, or publishes (objectWillChange) once the pane is revealed: every publish ran the
+    /// pane's SwiftUI body and its representable's update again, once per frame while output streams.
+    @MainActor
+    func testADrainRecordsItsStepsAndPublishesOnlyTheReveal() {
+        XCTAssertEqual(PerfRecorder.flooredOps.filter { $0.hasPrefix("term.drain.") }, Self.drainSteps)
+        XCTAssertTrue(Self.drainSteps.allSatisfy(PerfDiagnostics.isOpName))
+        let perf = PerfStore(dir: tempDir())
+        PerfRecorder.sink = perf
+        PerfRecorder.floorForTests = 0
+        defer { PerfRecorder.sink = nil; PerfRecorder.floorForTests = nil }
+        let rig = Rig()
+        let c = rig.c
+        c.drainFrame = 0   // one drain per put
+        c.attach(Self.key)
+        rig.grid(80, 24)
+        guard let io = rig.ios.first else { return XCTFail("no client") }
+        XCTAssertFalse(c.revealed)
+        var sends = 0
+        let sub = c.objectWillChange.sink { _ in sends += 1 }
+        defer { sub.cancel() }
+        io.output(Array("one".utf8))
+        wait("first drain") { rig.screen?.feeds == 1 }
+        XCTAssertTrue(c.revealed, "the first drain reveals")
+        spin()
+        let revealedSends = sends
+        XCTAssertGreaterThanOrEqual(revealedSends, 1, "the reveal publishes")
+        for (i, chunk) in ["two", "three", "four"].enumerated() {
+            io.output(Array(chunk.utf8))
+            wait("drain \(chunk)") { rig.screen?.feeds == i + 2 }
+        }
+        XCTAssertEqual(String(decoding: rig.screen?.fed ?? [], as: UTF8.self), "onetwothreefour")
+        XCTAssertEqual(sends, revealedSends, "a revealed pane's drain publishes nothing")
+        perf.flush()
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: perf.dir.path)) ?? []).filter { $0.hasSuffix(".jsonl") }.sorted()
+        let names = files.flatMap { f -> [String] in
+            let text = (try? String(contentsOf: perf.dir.appending(path: f), encoding: .utf8)) ?? ""
+            return text.split(separator: "\n").compactMap { line in
+                let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+                guard o?["type"] as? String == "op", let n = o?["op"] as? String, n.hasPrefix("term.drain") else { return nil }
+                return n
+            }
+        }
+        let later = ["term.drain.feed", "term.drain.marks", "term.drain"]
+        XCTAssertEqual(names, ["term.drain.feed", "term.drain.marks", "term.drain.reveal", "term.drain"] + later + later + later,
+                       "each step ends inside its drain; the reveal step on the first drain only")
+        c.detach()
+    }
+
     func testInboxBlocksThePumpAtItsCapUntilMainDrains() {
         let box = AgentTerminalInbox()
         XCTAssertTrue(box.put([1]), "the first put schedules a drain")

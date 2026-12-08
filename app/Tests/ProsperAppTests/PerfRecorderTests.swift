@@ -170,7 +170,8 @@ final class PerfRecorderTests: XCTestCase {
         XCTAssertEqual(PerfRecorder.flooredOps, Set(["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret",
                                                  "term.drain", "transcript.publish", "clip.capture", "extmenu.set",
                                                  "stats.render"]).union(AgentIslandApplyStepTests.steps)
-                                                 .union(AgentSidebarRefreshCostTests.steps))
+                                                 .union(AgentSidebarRefreshCostTests.steps)
+                                                 .union(AgentTerminalTests.drainSteps))
         let store = PerfStore(dir: try tempDir())
         let r = PerfRecorder(store: store)
         r.windowCensus = { PerfRecorder.WindowCensus(visible: 1, all: 1, top: [:]) }

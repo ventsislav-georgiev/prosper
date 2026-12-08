@@ -839,12 +839,23 @@ final class AgentTerminalController: ObservableObject {
         if backlogged { return box.unschedule() }
         let bytes = box.take()
         guard !bytes.isEmpty else { return }
-        let perfOp = Perf.begin("term.drain")   // #2359: measurement only
+        let perfOp = Perf.begin("term.drain")   // #2359: measurement only (the whole drain, steps included)
         defer { Perf.end("term.drain", perfOp) }
+        // #2482: each step is its own floored op too, so a slow drain names the step it spent its time in
+        let feedOp = Perf.begin("term.drain.feed")
         screen.feed(bytes)
+        Perf.end("term.drain.feed", feedOp)
+        let marksOp = Perf.begin("term.drain.marks")
         view?.marks.output()   // #1559, #1628: marks whose text changed off now, all placed again once output rests
+        Perf.end("term.drain.marks", marksOp)
         fed = true
+        // #2482: set on the drain that reveals only: @Published publishes every set, equal or not, so each drain of a
+        // revealed pane ran its observers again (AgentTerminalPane's body and its representable's update, once per frame
+        // while output streams)
+        guard !revealed else { return }
+        let revealOp = Perf.begin("term.drain.reveal")
         revealed = true
+        Perf.end("term.drain.reveal", revealOp)
     }
 
     private func backlogChanged(_ on: Bool, generation gen: Int) {
