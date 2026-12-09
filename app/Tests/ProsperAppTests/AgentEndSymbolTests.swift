@@ -144,6 +144,9 @@ final class AgentEndSymbolTests: XCTestCase {
             ("AgentIsland/AgentIslandActions.swift", #"\(killWarning)"#, "an identifier in an interpolation"),
             ("AgentIsland/AgentIslandActions.swift", #"hasPrefix("killed: ")"#, "dch's output line, parsed"),
             ("AgentIsland/AgentIslandActions.swift", #""stop", "kill", "ultrareview""#, "dch's subcommand names"),
+            ("AgentIsland/AgentIslandController.swift", #"verbGate("kill")"#, "a dch shim's kill verb name, never shown (#2507)"),
+            ("AgentIsland/AgentIslandView.swift", #"verbGate("kill")"#, "a dch shim's kill verb name, never shown (#2507)"),
+            ("AgentWindow/AgentWindowControls.swift", #"verbGate("kill")"#, "a dch shim's kill verb name, never shown (#2507)"),
         ]
         var used = Set<Int>()
         let literal = try NSRegularExpression(pattern: #""[^"\n]*kill[^"\n]*""#, options: .caseInsensitive)
