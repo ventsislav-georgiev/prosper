@@ -18,7 +18,7 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.191.0 *(unreleased)*
+## v2.191.0
 
 - Clipboard: a copy does less on the main thread: only the clipboard read itself stays there, a large text copy is
   checked for blankness in the background, and an image copy that is not kept no longer reads its text. (#2501)
