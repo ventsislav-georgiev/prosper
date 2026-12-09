@@ -20,6 +20,9 @@ tag from the now-released section and put it on the new top draft.
 
 ## v2.191.0 *(unreleased)*
 
+- Agent Sessions: Settings has a "dch shim" path, so another terminal multiplexer (rex, herdr, cmux and the like)
+  can stand in for the bundled dch through a small documented interface: uniform subcommands with JSON answers,
+  described in docs/session-backend.md under "Writing a dch shim". Empty keeps the bundled dch. (#2489, #2494)
 - Agent Sessions: the sidebar rebuilds faster: its rows no longer measure PR chip text or look up count symbols on
   every refresh. (#2451)
 - Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.

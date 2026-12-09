@@ -7,9 +7,12 @@ import Foundation
 struct DchCtlOps: Sendable {
     /// The dch attach and create run (DchCommand.dchPath, the bundled one first). Under XCTest only
     /// a test's dchPathOverride: nil there refuses the request, so an unstubbed test runs no dch.
+    /// #2494 (Q4): with a dch shim set, the shim when its `info` names a compat_dch, else nil (refused).
     var path: @Sendable () -> String? = {
-        NSClassFromString("XCTestCase") == nil || DchCommand.dchPathOverride != nil ? DchCommand.dchPath : nil
+        NSClassFromString("XCTestCase") == nil || DchCommand.dchPathOverride != nil ? SessionBackends.ctlPath(dch: DchCommand.dchPath) : nil
     }
+    /// #2494 (Q4): whether "ctl" and "ctl-cancel" go in the handshake's ops: dch, or a dch shim with compat_dch.
+    var offered: @Sendable () -> Bool = { SessionBackends.ctlPath(dch: "") != nil }
     /// Remote Terminal's one dir, as list, kill and rename.
     var env: @Sendable () -> [String: String] = { DchCommand.remoteEnv() }
     /// Non-follow verbs but DchCtl.longVerbs: dch serve's CTL_MS.

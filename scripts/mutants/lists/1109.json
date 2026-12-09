@@ -19,8 +19,8 @@
   {
    "name": "M3-gate-ignored",
    "file": "app/Sources/ProsperApp/TextViewer/TerminalEditor.swift",
-   "old": "        guard case .ok(let dch) = io.gate() else { return .refused(needsDch) }\n",
-   "new": "        let dch = { if case .ok(let p) = io.gate() { p } else { \"/usr/local/bin/dch\" } }()\n",
+   "old": "        guard case .ok(let dch) = gate else { return .refused(needsDch) }\n",
+   "new": "        let dch = { if case .ok(let p) = gate { p } else { \"/usr/local/bin/dch\" } }()\n",
    "expect": "killed"
   },
   {

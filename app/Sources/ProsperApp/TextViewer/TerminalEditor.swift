@@ -17,6 +17,9 @@ struct TerminalEditorIO: Sendable {
     var isExecutable: @Sendable (String) -> Bool
     /// The spawn's environment before PATH is set.
     var env: @Sendable () -> [String: String]
+    /// #2494: the dch shim's path when one is set (the editor's session is then its `attach --create` and `kill`, no
+    /// dch gate); nil: dch.
+    var shim: @Sendable () -> String? = { nil }
 
     static let live = TerminalEditorIO(
         probe: { LoginPath.value(of: $0) },
@@ -27,7 +30,8 @@ struct TerminalEditorIO: Sendable {
             return FileManager.default.fileExists(atPath: path, isDirectory: &dir) && !dir.boolValue
                 && FileManager.default.isExecutableFile(atPath: path)
         },
-        env: { AgentIsland.spawnEnv(DchCommand.childEnv()) })
+        env: { AgentIsland.spawnEnv(DchCommand.childEnv()) },
+        shim: { SessionBackends.shim?.path })
 
     static let inert = TerminalEditorIO(probe: { _ in nil }, loginPath: { nil }, gate: { .refused("no dch under XCTest") },
                                         isExecutable: { _ in false }, env: { [:] })
@@ -57,10 +61,14 @@ enum TerminalEditor {
         /// The editor's words with argv[0] absolute, then the path.
         let argv: [String]
         let env: [String: String]
+        /// #2494: true when `dch` is a dch shim's path.
+        var shim = false
 
         /// `dch -E -n <name> -- <argv…>`: creates the session running the editor, or attaches it.
+        /// #2494: a dch shim's `attach <name> --create -- <argv…>`, the same create-or-attach.
         func request(cols: Int, rows: Int) -> AgentTerminalSpawn {
-            AgentTerminalSpawn(exe: dch, args: DchCommand.spawnArgs(name: key.name, command: argv, attach: false),
+            AgentTerminalSpawn(exe: dch, args: shim ? ["attach", key.name, "--create", "--"] + argv
+                                   : DchCommand.spawnArgs(name: key.name, command: argv, attach: false),
                                env: env, cols: cols, rows: rows)
         }
     }
@@ -159,7 +167,9 @@ enum TerminalEditor {
         // The path is one argv element after the editor's words; absolute, so it never starts with a dash.
         guard path.hasPrefix("/") else { return .refused(notAbsolute) }
         guard !hasControl(path) else { return .refused(controlChars) }
-        guard case .ok(let dch) = io.gate() else { return .refused(needsDch) }
+        let shim = io.shim()   // #2494: a dch shim answers no dch version gate
+        let gate = shim == nil ? io.gate() : DchCommand.Gate.ok(shim ?? "")
+        guard case .ok(let dch) = gate else { return .refused(needsDch) }
         var command = setting.trimmingCharacters(in: .whitespacesAndNewlines)
         if command.isEmpty {
             switch detect(io.probe, cache: cache) {
@@ -178,7 +188,7 @@ enum TerminalEditor {
         let dir = DchCommand.socketDir(env: env)
         env["DCH_SOCKET_DIR"] = dir
         return .spawn(Spawn(dch: dch, key: AgentSessionKey(dir: dir, name: sessionName(path: path)),
-                            argv: [exe] + words.dropFirst() + [path], env: env))
+                            argv: [exe] + words.dropFirst() + [path], env: env, shim: shim != nil))
     }
 
     /// #1604: how long Quit waits for the edit sessions' `dch -k` before it goes on.
@@ -187,7 +197,7 @@ enum TerminalEditor {
     /// OQ-118 Q3: the window closed, so its session ends (`dch -k <name>`, the spawn's dch and dir). Off main;
     /// `done` is entered until the kill has ended (Quit waits on it, #1604).
     static func end(_ s: Spawn, done: DispatchGroup) {
-        guard NSClassFromString("XCTestCase") == nil, let args = AgentIsland.killArgs(s.key.name) else { return }
+        guard NSClassFromString("XCTestCase") == nil, let args = s.shim ? ["kill", s.key.name] : AgentIsland.killArgs(s.key.name) else { return }
         done.enter()
         DispatchQueue.global(qos: .utility).async {
             defer { done.leave() }

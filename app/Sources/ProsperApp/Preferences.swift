@@ -416,6 +416,8 @@ enum Preferences {
         // Remote Terminal (DchTerm): serve dch sessions over Tailscale.
         static let remoteTerminalEnabled = "remoteTerminalEnabled"
         static let isolateRemoteSessions = "isolateRemoteSessions"
+        // #2494: Settings › Agent Sessions › "dch shim" (a path); empty = the bundled dch.
+        static let sessionBackendPath = "sessionBackendPath"
         // #617: serve and accept clipboard history over Remote Terminal. Per Mac.
         static let clipboardSyncWithPhone = "clipboardSyncWithPhone"
         // #619: run allowlisted palette commands from the iPhone. Per Mac.
@@ -1185,6 +1187,13 @@ enum Preferences {
     static var isolateRemoteSessions: Bool {
         get { defaults.bool(forKey: Keys.isolateRemoteSessions) }
         set { defaults.set(newValue, forKey: Keys.isolateRemoteSessions) }
+    }
+
+    /// #2494 (#2489 Q1): the dch shim executable; empty (the default) is the bundled dch. Read through
+    /// SessionBackends.configuredPath, which refuses a path that fails its trust check.
+    static var sessionBackendPath: String {
+        get { defaults.string(forKey: Keys.sessionBackendPath) ?? "" }
+        set { defaults.set(newValue, forKey: Keys.sessionBackendPath) }
     }
 
     /// #617 "Sync clipboard history with iPhone". Off by default (absent = off).

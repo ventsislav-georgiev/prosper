@@ -120,10 +120,11 @@ enum DchFrame {
     /// #765: "watch" only while Agent Island lists Remote Terminal's dir (DchWatchHub.available).
     static func machineInfo(deviceID: String, hostname: String, wakeId: String?, clipboard: Bool = false,
                             chat: Bool = false, commands: Bool = false, reviveNoMessage: Bool = false,
-                            watch: Bool = false, create: Bool = true, xray: Bool = false) -> [String: Any] {
+                            watch: Bool = false, create: Bool = true, xray: Bool = false, ctl: Bool = true) -> [String: Any] {
         // #838: `create` is DchConnection.createAllowed, a seam (this Mac always allows create);
         // "xray" only while the dch ctl runs has --xray (DchCtlOps.xray).
-        var all = ops.filter { create || $0 != "create" } + (reviveNoMessage ? ["revive_no_message"] : []) + (clipboard ? ["clipboard", "clipboard_max_side"] : [])
+        // #2494 (Q4): "ctl"/"ctl-cancel" only while the raw dch argv has a binary (dch, or a shim with compat_dch).
+        var all = ops.filter { (create || $0 != "create") && (ctl || !$0.hasPrefix("ctl")) } + (reviveNoMessage ? ["revive_no_message"] : []) + (clipboard ? ["clipboard", "clipboard_max_side"] : [])
         all += (chat ? ["chat"] : []) + (commands ? ["commands"] : []) + (watch ? ["watch"] : []) + (xray ? ["xray"] : [])
         // #776: server, os, name and proto (docs/protocol/remote-frames.md). Added keys only, so an
         // older phone reads the same. `hostname` already carries the computer name, so `name` is it.
@@ -664,7 +665,7 @@ final class DchConnection: @unchecked Sendable {
                 guard answered.withLock({ done in defer { done = true }; return !done }) else { return }
                 let frame = DchFrame.encode(DchFrame.machineInfoResp, json: DchFrame.machineInfo(
                     deviceID: deviceID, hostname: hostname, wakeId: wakeId, clipboard: clip, chat: chat,
-                    commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray))
+                    commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray, ctl: ctl.offered()))
                 self.queue.async { if !self.closed { self.send(frame) } }
             }
             DispatchQueue.global(qos: .userInitiated).async {
@@ -959,10 +960,12 @@ final class DchConnection: @unchecked Sendable {
         let command = name.map { $0.isEmpty ? raw : AgentIsland.naming(raw, name: $0) } ?? raw
         let (cols, rows) = DchFrame.size(o)
 
-        let args = DchCommand.spawnArgs(name: name, command: command, attach: type == DchFrame.attach)
+        // #2494: with a dch shim set, its `attach NAME [--force] --create -- ARGV` (dch's -E -n creates or attaches the
+        // same way; no name: one of ours, a shim has no name picker); else dch's argv unchanged.
+        let (exe, args) = DchCommand.phoneSpawn(name: name, command: command, attach: type == DchFrame.attach)
         do {
             let child = try spawn(
-                DchCommand.dchPath, args, cols, rows,
+                exe, args, cols, rows,
                 { [weak self] bytes in
                     // Blocking send = real backpressure. This runs on PtyChild's pump
                     // thread, so waiting here stalls the pty read; the pty kernel buffer
@@ -2631,15 +2634,11 @@ enum DchCommand {
     /// Bundled copy first (the "user installs nothing" goal), then a brew install,
     /// then the dev clone, then PATH. ponytail: bundling into Resources is a
     /// build.sh step (TODO) — until then the dev clone path keeps it working.
+    /// #2494: the bundled-first resolution now lives in SessionBackends.bundledPath (DchBackend's path). Always dch:
+    /// a dch shim speaks interface 1.0's own verbs, never this argv, so it is reached only through SessionBackends.current.
     static var dchPath: String {
         if let dchPathOverride { return dchPathOverride }
-        let candidates = [
-            Bundle.main.resourceURL?.appendingPathComponent("dch").path,
-            "/opt/homebrew/bin/dch",
-            "\(NSHomeDirectory())/personal/dch/dch",
-            "/usr/local/bin/dch",
-        ].compactMap { $0 }
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "dch"
+        return SessionBackends.bundledPath
     }
 
     /// Test seam (#486): the executable every dch call runs. Tests point it at
@@ -2713,7 +2712,11 @@ enum DchCommand {
     /// The binary control verbs run with; probes are cached, so this forks only
     /// for a binary not seen at its current mtime. Off main: a probe is bounded
     /// at `islandTimeout`.
-    static func controlDch() -> Binary? { newest(trusted(controlCandidates, home: NSHomeDirectory()), version: probedVersion) }
+    /// #2494 (Q1): with a dch shim in use there is no control binary and no candidate search (SessionBackends.controlBinary).
+    static func controlDch() -> Binary? {
+        if case .some(let set) = SessionBackends.controlBinary() { return set }
+        return newest(trusted(controlCandidates, home: NSHomeDirectory()), version: probedVersion)
+    }
 
     /// #1460 b: the candidates that may be probed, judged on the resolved binary, never the path string:
     /// not dch's working tree (a link or a "dir/" PATH entry into it included), and a regular executable
@@ -2844,6 +2847,16 @@ enum DchCommand {
         }
     }
 
+    /// #2494: the phone's attach/create program and argv: dch's (`spawnArgs`) or, with a dch shim set, the shim's
+    /// `attach` with `--create` (the session is made when missing, as dch's `-E -n` does).
+    static func phoneSpawn(name: String?, command: [String], attach: Bool,
+                           shim: DchShimBackend? = SessionBackends.shim) -> (exe: String, args: [String]) {
+        guard let shim else { return (dchPath, spawnArgs(name: name, command: command, attach: attach)) }
+        let n = name.flatMap { $0.isEmpty ? nil : $0 } ?? "phone-" + UUID().uuidString.prefix(6).lowercased()
+        let s = shim.attach(AgentSessionKey(dir: socketDir, name: n), create: command, force: attach, scrollback: nil)
+        return (s.path, s.args)
+    }
+
     static func spawnArgs(name: String?, command: [String], attach: Bool) -> [String] {
         var args = ["-E"]
         if attach { args.append("-f") }
@@ -2883,6 +2896,7 @@ enum DchCommand {
     /// against an older binary it prints nothing and we fall back to `-lj`'s
     /// `name\talias\tactivityEpoch` lines (state empty).
     static func listSessions() -> [DchListRow] {
+        if let shim = SessionBackends.shim { return shim.list(dir: remoteSocketDir()) ?? [] }   // #2494: the shim's `list`
         let end = ProcessInfo.processInfo.systemUptime + remoteTimeout   // R988e-b: one bound for both calls
         guard let json = runCapturingData(args: ["--ls-json"]) else { return [] }   // #988: timed out, no -lj wait
         let rows = parseListJSON(json)
@@ -2947,6 +2961,10 @@ enum DchCommand {
     /// screen bytes. Older dch rejects the flag and older masters report nothing —
     /// both fall back to the screen alone.
     static func readScreen(_ name: String) -> Data {
+        if let shim = SessionBackends.shim {   // #2494: `read NAME --ansi`, its cursor as the same CUP
+            guard let r = shim.read(AgentSessionKey(dir: remoteSocketDir(), name: name), ansi: true, cursor: true) else { return Data() }
+            return r.screen + Data((r.cursor ?? "").utf8)
+        }
         let end = ProcessInfo.processInfo.systemUptime + remoteTimeout   // R988e-b: one bound for both reads
         guard let r = runCapturingBoth(args: ["--read", name, "--ansi", "--cursor"]) else { return Data() }   // #988: timed out
         guard !r.out.isEmpty else { return runCapturingData(args: ["--read", name, "--ansi"], until: end) ?? Data() }
@@ -3019,6 +3037,11 @@ enum DchCommand {
     /// limitation (per the design).
     static func anySessionActive(within seconds: Int) -> Bool {
         guard transportUp else { return false }
+        let backend = SessionBackends.current
+        guard backend.sideChannels else {   // #2494 (Q5): a non-dch backend's activity_epoch from list
+            let cutoff = Date().timeIntervalSince1970 - Double(seconds)
+            return backend.activity(dirs: [socketDir]).values.contains { $0 >= cutoff }
+        }
         let dir = socketDir
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: dir) else { return false }
@@ -3039,6 +3062,8 @@ enum DchCommand {
     /// `anySessionActive` (a `.sock.act` sidecar ends in ".act", so the suffix
     /// filter below sees only the live sockets).
     static func anySessionExists() -> Bool {
+        let backend = SessionBackends.current
+        guard backend.sideChannels else { return !backend.activity(dirs: [socketDir]).isEmpty }   // #2494 (Q5)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: socketDir)
         else { return false }
         return names.contains { $0.hasSuffix(".sock") }
@@ -3053,8 +3078,10 @@ enum DchCommand {
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-Double(seconds))
         let up = transportUp
+        let listOnly = !SessionBackends.current.sideChannels   // #2494 (Q5): activity_epoch, no .sock.act
         return listSessions().map { s in
-            let m = (try? fm.attributesOfItem(atPath: "\(dir)/\(s.name).sock.act"))?[.modificationDate] as? Date
+            let m = listOnly ? Date(timeIntervalSince1970: TimeInterval(max(0, s.activityEpoch)))
+                : (try? fm.attributesOfItem(atPath: "\(dir)/\(s.name).sock.act"))?[.modificationDate] as? Date
             return (s.name, s.alias, up && (m.map { $0 >= cutoff } ?? false))
         }
     }
@@ -3063,7 +3090,7 @@ enum DchCommand {
     /// when the client exited 0 (a signal is 128+n, never 0) for a named session that is still there.
     static func exitIsDetach(code: Int32, name: String?, dir: String) -> Bool {
         guard code == 0, let name, !name.isEmpty else { return false }
-        return sessionLive("\(dir)/\(name).sock")
+        return SessionBackends.current.isLive(AgentSessionKey(dir: dir, name: name))   // #2494: dch: sessionLive of its .sock
     }
 
     static func exitPayload(code: Int32, detach: Bool) -> [UInt8] {
@@ -3093,12 +3120,14 @@ enum DchCommand {
     }
 
     static func kill(_ name: String) {
+        if let shim = SessionBackends.shim { _ = shim.kill(AgentSessionKey(dir: remoteSocketDir(), name: name)); return }   // #2494
         _ = runCapturing(args: ["-k", name])
     }
 
     /// Set (or clear, when empty) a session's display alias. #811: nil on exit 0, else one
     /// line for the phone (renameFailure).
     static func setAlias(_ name: String, alias: String) -> String? {
+        if let shim = SessionBackends.shim { return shim.rename(AgentSessionKey(dir: remoteSocketDir(), name: name), alias: alias) }   // #2494
         guard let r = runCapturingBoth(args: ["-m", name, alias]) else { return renameTimedOut(name) }
         guard r.status != 0 else { return nil }
         return renameFailure(name, err: r.err, status: r.status)

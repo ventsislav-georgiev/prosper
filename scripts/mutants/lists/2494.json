@@ -1,0 +1,223 @@
+{
+ "entry": 2494,
+ "filter": "SessionBackendTests|AgentIslandControlsTests/testDchFollowNeverRunsForASessionBackendPath|AgentIslandControlsTests/testNewSessionSpeaksTheShimsCreateAndShowsItsErrorMessage",
+ "mutants": [
+  {
+   "name": "B1",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "guard !sessions.isEmpty, backendIsDefault() else { return }",
+   "new": "guard !sessions.isEmpty else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "B2",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard FileManager.default.isExecutableFile(atPath: p), st.st_mode & S_IFMT == S_IFREG else {",
+   "new": "guard FileManager.default.isExecutableFile(atPath: p) else {",
+   "expect": "killed"
+  },
+  {
+   "name": "B3",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard !DchCommand.trusted([p], home: home).isEmpty else {",
+   "new": "guard true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "B4",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard p.hasPrefix(\"/\") else { return \"Not an absolute path",
+   "new": "guard true else { return \"Not an absolute path",
+   "expect": "killed"
+  },
+  {
+   "name": "B5",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "return p.isEmpty || refusal(p) != nil ? nil : p",
+   "new": "return p.isEmpty ? nil : p",
+   "expect": "killed"
+  },
+  {
+   "name": "B6",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "if let info, info.interface.first != BackendInfo.major {",
+   "new": "if let info, info.interface.first == -1 {",
+   "expect": "killed"
+  },
+  {
+   "name": "B7",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "(1...4).contains($0.count) &&",
+   "new": "!$0.isEmpty &&",
+   "expect": "killed"
+  },
+  {
+   "name": "B8",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard offers(\"status\"), case .value(let v)?",
+   "new": "guard case .value(let v)?",
+   "expect": "killed"
+  },
+  {
+   "name": "B9",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard offers(\"list-follow\") else { return nil }",
+   "new": "_ = offers(\"list-follow\")",
+   "expect": "killed"
+  },
+  {
+   "name": "B10",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "    var sideChannels: Bool { false }",
+   "new": "    var sideChannels: Bool { true }",
+   "expect": "killed"
+  },
+  {
+   "name": "B11",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "return SessionBackends.current.isLive(AgentSessionKey(dir: dir, name: name))",
+   "new": "return sessionLive(\"\\(dir)/\\(name).sock\")",
+   "expect": "killed"
+  },
+  {
+   "name": "B12",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "if listOnly() { return listOnlyTick(dirs, force: force) }",
+   "new": "_ = listOnly()",
+   "expect": "killed"
+  },
+  {
+   "name": "B13",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "listOnlyAt.map({ t - $0 >= AgentPollGate.floor })",
+   "new": "listOnlyAt.map({ t - $0 >= 0 })",
+   "expect": "killed"
+  },
+  {
+   "name": "B15",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard configuredPath != nil, !current.isDefault else { return nil }",
+   "new": "guard configuredPath != nil else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "B16",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "guard let json = shim.listJSON(dir: dir) else {",
+   "new": "guard let json = Optional<Data>.none else {",
+   "expect": "killed"
+  },
+  {
+   "name": "B17",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "read: { key in shim().map {",
+   "new": "read: { key in Optional<DchShimBackend>.none.map {",
+   "expect": "killed"
+  },
+  {
+   "name": "B18",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if let s = shim() { return s.send(key, text: text) }",
+   "new": "if false, let s = shim() { return s.send(key, text: text) }",
+   "expect": "killed"
+  },
+  {
+   "name": "B19",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard remoteHost(key) == nil, let shim else { return attach(key, cols: cols, rows: rows) }",
+   "new": "guard remoteHost(key) == nil, let shim, shim.path.isEmpty else { return attach(key, cols: cols, rows: rows) }",
+   "expect": "killed"
+  },
+  {
+   "name": "B20",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard let n, args.first != \"attach\" else { return self }",
+   "new": "guard let n else { return self }",
+   "expect": "killed"
+  },
+  {
+   "name": "B21",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "create: command, force: attach, scrollback: nil)",
+   "new": "create: command, force: false, scrollback: nil)",
+   "expect": "killed"
+  },
+  {
+   "name": "B22",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let shim = SessionBackends.shim { return shim.list(dir: remoteSocketDir()) ?? [] }",
+   "new": "if SessionBackends.shim != nil { return [] }",
+   "expect": "killed"
+  },
+  {
+   "name": "B23",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "_ = shim.kill(AgentSessionKey(dir: remoteSocketDir(), name: name)); return }",
+   "new": "_ = shim.kill(AgentSessionKey(dir: remoteSocketDir(), name: name + \"x\")); return }",
+   "expect": "killed"
+  },
+  {
+   "name": "B24",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "return shim.handshake?.compatDch != nil ? shim.path : nil",
+   "new": "return shim.path",
+   "expect": "killed"
+  },
+  {
+   "name": "B25",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "var all = ops.filter { (create || $0 != \"create\") && (ctl || !$0.hasPrefix(\"ctl\")) } +",
+   "new": "var all = ops.filter { (create || $0 != \"create\") } +",
+   "expect": "killed"
+  },
+  {
+   "name": "B26",
+   "file": "app/Sources/ProsperApp/TextViewer/TerminalEditor.swift",
+   "old": "AgentTerminalSpawn(exe: dch, args: shim ? [\"attach\", key.name, \"--create\", \"--\"] + argv",
+   "new": "AgentTerminalSpawn(exe: dch, args: false ? [\"attach\", key.name, \"--create\", \"--\"] + argv",
+   "expect": "killed"
+  },
+  {
+   "name": "B27",
+   "file": "app/Sources/ProsperApp/TextViewer/TerminalEditor.swift",
+   "old": "let gate = shim == nil ? io.gate() : DchCommand.Gate.ok(shim ?? \"\")",
+   "new": "let gate = io.gate()",
+   "expect": "killed"
+  },
+  {
+   "name": "B28",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "(cwd.map { [\"--cwd\", $0] } ?? [])",
+   "new": "([] as [String])",
+   "expect": "killed"
+  },
+  {
+   "name": "B29",
+   "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+   "old": "var offered: @Sendable () -> Bool = { SessionBackends.ctlPath(dch: \"\") != nil }",
+   "new": "var offered: @Sendable () -> Bool = { true }",
+   "expect": "killed"
+  },
+  {
+   "name": "B30",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "if let e = decodeError(Data(l.utf8)) { return e.message.isEmpty ? e.code : e.message }",
+   "new": "if decodeError(Data(l.utf8)) != nil { return l }",
+   "expect": "killed"
+  },
+  {
+   "name": "B31",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "let failed = viaShim ? (r.status == 0 ?",
+   "new": "let failed = false ? (r.status == 0 ?",
+   "expect": "killed"
+  },
+  {
+   "name": "B32",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "let args = shim != nil ? AgentIsland.shimCreateArgs(",
+   "new": "let args = false ? AgentIsland.shimCreateArgs(",
+   "expect": "killed"
+  }
+ ]
+}

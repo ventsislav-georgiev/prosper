@@ -1653,6 +1653,11 @@ extension AgentIsland {
         return ["--spawn", n] + (group.map { ["--group", $0] } ?? []) + ["--"] + naming(command, name: n)
     }
 
+    /// #2494: a dch shim's create argv for New session; the program's argv is named as dch's (`naming`).
+    static func shimCreateArgs(_ name: String, command: [String], group: String?, cwd: String?) -> [String] {
+        DchShimBackend.createArgs(name, argv: naming(command, name: name), group: group, cwd: cwd)
+    }
+
     /// #847: the names a new session in `dir` must not take: its live sessions' and its records'.
     static func spawnTaken(dir: String, sessions: [AgentSession], history: [DchHistoryRecord]) -> Set<String> {
         Set(sessions.filter { $0.key.dir == dir }.map(\.name)).union(history.filter { $0.key.dir == dir }.map(\.name))

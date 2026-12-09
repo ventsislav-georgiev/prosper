@@ -880,6 +880,20 @@ enum AgentIsland {
         }
     }
 
+    /// #2494: the island's list through the session backend: a dch shim's `list` (its array has dch's `--ls-json` row
+    /// keys, mapped as a poll's answer), else `list` above unchanged. A dir whose shim gave no answer keeps its rows, as a
+    /// timed-out `-lj` does.
+    static func listed(dirs: [String], keeping previous: [AgentSession] = [], shim: DchShimBackend? = SessionBackends.shim) -> [AgentSession] {
+        guard let shim else { return list(dirs: dirs, keeping: previous) }
+        let before = Dictionary(previous.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        return dirs.flatMap { dir -> [AgentSession] in
+            guard let json = shim.listJSON(dir: dir) else {
+                return previous.filter { $0.key.dir == dir }.map { var s = $0; s.fresh = false; return s }
+            }
+            return sessions(DchCommand.parseListJSON(json), json: json, dir: dir, before: before, modelIO: .live, known: .shared)
+        }
+    }
+
     /// #2163: one `dch --ls-json --follow` line of `dir` (a whole `--ls-json` array, the same bytes), mapped as `list`
     /// maps a poll's answer. nil when the line is no JSON array (a cut or bad line: the caller keeps its rows); no `-lj`
     /// fallback, the stream is `--ls-json` only.
@@ -1286,6 +1300,9 @@ final class AgentIslandPoller: @unchecked Sendable {
     /// The controller's poll queue and its publish sink (the same one a tick's list goes to); nil: poll only.
     var stream: (queue: DispatchQueue, publish: @Sendable ([AgentSession], [String]) -> Void)?
     private let followStart: FollowStart
+    /// #2494: true while the session backend answers liveness and activity from `list` only (Q5).
+    private let listOnly: () -> Bool
+    private var listOnlyAt: TimeInterval?
     /// Which dch binary the children run (path and mtime): a change stops them and starts them again with it.
     private let followBinary: () -> String
     private let parseLine: (_ line: Data, _ dir: String, _ previous: [AgentSession]) -> [AgentSession]?
@@ -1311,7 +1328,7 @@ final class AgentIslandPoller: @unchecked Sendable {
 
     init(now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
          dirs: @escaping () -> [String] = AgentIsland.liveSocketDirs,
-         list: @escaping ([String], [AgentSession]) -> [AgentSession] = { AgentIsland.list(dirs: $0, keeping: $1) },
+         list: @escaping ([String], [AgentSession]) -> [AgentSession] = { AgentIsland.listed(dirs: $0, keeping: $1) },
          followStart: @escaping FollowStart = { dir, queue, onData, onExit in
              NSClassFromString("XCTestCase") != nil ? nil
                  : AgentRemoteFollowChild.start(path: DchCommand.dchPath, args: AgentIslandPoller.followArgs,
@@ -1323,7 +1340,9 @@ final class AgentIslandPoller: @unchecked Sendable {
          },
          parseLine: @escaping (Data, String, [AgentSession]) -> [AgentSession]? = {
              AgentIsland.followed($0, dir: $1, keeping: $2)
-         }) {
+         },
+         listOnly: @escaping () -> Bool = { !SessionBackends.current.sideChannels }) {
+        self.listOnly = listOnly
         self.now = now
         self.dirs = dirs
         self.list = list
@@ -1338,6 +1357,8 @@ final class AgentIslandPoller: @unchecked Sendable {
     func tick(force: Bool = false) -> [AgentSession]? {
         let dirs = dirs()
         listedDirs = dirs
+        if listOnly() { return listOnlyTick(dirs, force: force) }
+        listOnlyAt = nil
         let snap = scanner.scan(dirs)
         let t = now()
         let live = Set(snap.keys.map(\.dir))
@@ -1358,6 +1379,21 @@ final class AgentIslandPoller: @unchecked Sendable {
                 gate.didFetch(gated, sessions: fetched, now: t)
             }
         }
+        return publish(snap, force: force)
+    }
+
+    /// #2494 (Q5): a backend without dch's socket dir is listed (every dir, at most every AgentPollGate.floor s; a forced
+    /// tick at once), and its rows' own `activity_epoch` stands for the `.sock.act` stat. No follow child: shortcut, a
+    /// shim's list-follow is not started yet; upgrade when a shim offers it (3b).
+    private func listOnlyTick(_ dirs: [String], force: Bool) -> [AgentSession]? {
+        let t = now()
+        for dir in follows.keys { endFollow(dir) }
+        if force || listOnlyAt.map({ t - $0 >= AgentPollGate.floor }) ?? true {
+            polls += 1
+            fetched = list(dirs, fetched)
+            listOnlyAt = t
+        }
+        let snap = Dictionary(fetched.map { ($0.key, AgentSidecarStamp()) }, uniquingKeysWith: { a, _ in a })
         return publish(snap, force: force)
     }
 

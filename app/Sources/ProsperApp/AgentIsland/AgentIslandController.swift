@@ -280,7 +280,7 @@ final class AgentIslandController {
     var seedDirs: @Sendable () -> [String] = {
         NSClassFromString("XCTestCase") == nil ? AgentIsland.seedSocketDirs() : []
     }
-    var listSessions: @Sendable ([String]) -> [AgentSession] = { AgentIsland.list(dirs: $0) }
+    var listSessions: @Sendable ([String]) -> [AgentSession] = { AgentIsland.listed(dirs: $0) }   // #2494: a dch shim's list when set
     /// A control verb's env for one dir, built on the runner's thread (QA #445 M1:
     /// the user's PATH, not launchd's). Under XCTest no login shell runs: the
     /// fallback dirs only.
@@ -1549,25 +1549,32 @@ final class AgentIslandController {
     @discardableResult
     func spawn(in folder: String, command: [String], name: String? = nil, group: String? = nil,
                done: (@MainActor @Sendable (AgentSessionKey?, String?) -> Void)? = nil) -> AgentSessionKey? {
-        guard let store, case .ok(let dch) = store.resumeGate else { return nil }
+        // #2494: with a dch shim set, its `create NAME [--group G] --cwd FOLDER -- ARGV` (no dch version gate); else dch's --spawn.
+        let shim = spawnShim()
+        guard let store, case .ok(let dch) = shim.map({ DchCommand.Gate.ok($0.path) }) ?? store.resumeGate else { return nil }
         let dir = spawnDir()
         if let name, name.isEmpty || name.contains(where: \.isWhitespace) || AgentNewSession.nameError(name, taken: [], dir: dir) != nil {
             return nil
         }
         let taken = AgentIsland.spawnTaken(dir: dir, sessions: store.sessions, history: store.history)
         // QA #713 INFO-3: the island's automatic name fits dch's room in `dir` too.
-        let args = AgentIsland.newSessionArgs(folder: folder, command: command, taken: taken,
-                                              name: name ?? AgentNewSession.autoName(folder: folder, taken: taken, dir: dir), group: group)
-        let key = AgentSessionKey(dir: dir, name: args[1])
+        let picked = name ?? AgentNewSession.autoName(folder: folder, taken: taken, dir: dir)
+        let args = shim != nil ? AgentIsland.shimCreateArgs(picked, command: command, group: group, cwd: folder)
+            : AgentIsland.newSessionArgs(folder: folder, command: command, taken: taken, name: picked, group: group)
+        let key = AgentSessionKey(dir: dir, name: picked)
         // #2009: the argv contributors run on the runner's queue, under the job's hold; none: the args as built.
         let argvContributors = sessionArgvContributors()
+        let viaShim = shim != nil
         let prepare: (@Sendable () -> (args: [String]?, out: Data))? = argvContributors.isEmpty ? nil : { @Sendable () -> (args: [String]?, out: Data) in
-            (AgentIsland.newSessionArgs(folder: folder, command: argvContributors.reduce(command) { $1($0) }, taken: taken,
-                                        name: key.name, group: group), Data())
+            let argv = argvContributors.reduce(command) { $1($0) }
+            return (viaShim ? AgentIsland.shimCreateArgs(key.name, command: argv, group: group, cwd: folder)
+                : AgentIsland.newSessionArgs(folder: folder, command: argv, taken: taken, name: key.name, group: group), Data())
         }
         let started = run(key, dch: dch, args: args, running: nil, cwd: folder, spawn: command, prepare: prepare) { [weak self] r in
             guard let store = self?.store else { return }
-            let failed = AgentIsland.spawnText(r, name: key.name)
+            // #2494: a shim's failure is its error object's message (else code, else exit), never the raw JSON.
+            let failed = viaShim ? (r.status == 0 ? nil : "New session failed: " + DchShimBackend.failureText(r.text, status: r.status))
+                : AgentIsland.spawnText(r, name: key.name)
             if let failed { store.actions[AgentSessionKey(dir: dir, name: "")] = failed }
             done?(failed == nil ? key : nil, failed)
             // #2142: list now, not on the next tick past the gate's 2 s floor: the window lands the row at once
@@ -2183,6 +2190,10 @@ final class AgentIslandController {
               !DchCommand.trusted([p], home: NSHomeDirectory()).isEmpty, let v = DchCommand.probedVersion(p) else { return nil }
         return DchCommand.Binary(path: p, version: v)
     }
+    /// #2494: the dch shim New session creates through (nil: dch's --spawn under the control gate).
+    var spawnShim: @MainActor () -> DchShimBackend? = { SessionBackends.shim }
+    /// #2494 (Q1): whether the session backend is the bundled dch; a dch shim never gets the master move.
+    var backendIsDefault: @MainActor () -> Bool = { SessionBackends.current.isDefault }
     var runFollow: @Sendable (_ path: String, _ args: [String], _ env: [String: String]) -> Data? = {
         DchCommand.runIsland(args: $1, env: $2, path: $0, timeout: DchActionRunner.restartBound)
     }
@@ -2195,7 +2206,7 @@ final class AgentIslandController {
     /// Probes the bundled and control binaries once (off main) for followTarget, then runs followJobs' restarts with it off the poll queue and logs dch's
     /// master lines (a master that could not move says why there). A row tried at this version is not tried again.
     private func followBundledDch(_ sessions: [AgentSession]) {
-        guard !sessions.isEmpty else { return }
+        guard !sessions.isEmpty, backendIsDefault() else { return }
         guard let bin = followBin else {
             followBin = .some(nil)   // probing; a list meanwhile waits for the answer
             let probe = bundledDch, control = controlDch
@@ -2251,7 +2262,7 @@ final class AgentIslandController {
     /// Called on `queue` right before an automatic send (a fork, bounded by DchCommand.islandTimeout; a timeout
     /// lists nothing, so nothing is typed). Under XCTest true, so no row runs a real dch; rows swap it.
     var claudeNow: @Sendable (AgentSessionKey) -> Bool = { key in
-        NSClassFromString("XCTestCase") != nil || AgentIsland.list(dirs: [key.dir]).contains {
+        NSClassFromString("XCTestCase") != nil || AgentIsland.listed(dirs: [key.dir]).contains {
             $0.key == key && $0.claudeReading
         }
     }
@@ -2988,25 +2999,30 @@ extension AgentPromptIO {
     static func live(run: @escaping @Sendable ([String], [String: String]) -> Data,
                      say: @escaping @Sendable ([String], [String: String]) -> Data = liveSay,
                      noMirror: @escaping @Sendable ([String], [String: String]) -> Bool = liveNoMirror,
+                     shim: @escaping @Sendable () -> DchShimBackend? = { SessionBackends.shim },
                      send: @escaping @Sendable ([String], [String: String]) -> (err: String, status: Int32)?) -> AgentPromptIO {
         @Sendable func dch(_ args: [String], _ key: AgentSessionKey) -> String {
             String(decoding: run(args, AgentIsland.listEnv(dir: key.dir)), as: UTF8.self)
         }
         // #1171: dch 1.64.0+ exits 1 with "input dropped" on stderr when the program is not reading; a timeout is delivered, as before.
         @Sendable func typed(_ key: AgentSessionKey, _ text: String) -> Bool {
+            if let s = shim() { return s.send(key, text: text) }   // #2494: `send NAME -- TEXT`; not_reading is dropped
             guard let r = send(["--send", key.name, "--", text], AgentIsland.listEnv(dir: key.dir)) else { return true }
             return !(r.status == 1 && r.err.contains("input dropped"))
         }
         return AgentPromptIO(
-            read: { dch(["--read", $0.name], $0) },
-            status: { dch(["--status", $0.name], $0) },
+            // #2494: with a dch shim set each verb is its uniform form (read's "screen", status's "state"); else dch's argv.
+            read: { key in shim().map { String(decoding: $0.read(key, ansi: false, cursor: false)?.screen ?? Data(), as: UTF8.self) } ?? dch(["--read", key.name], key) },
+            status: { key in shim().map { $0.status(key) ?? "" } ?? dch(["--status", key.name], key) },
             send: { _ = typed($0, $1) },
-            keys: { _ = dch(["--keys", $0.name] + $1, $0) },
+            keys: { key, k in if let s = shim() { _ = s.keys(key, k) } else { _ = dch(["--keys", key.name] + k, key) } },
             say: { key, text in
-                String(decoding: say(["--say", key.name, "--json", "--", text], AgentIsland.listEnv(dir: key.dir)),
-                       as: UTF8.self)
+                if let s = shim() { return String(decoding: s.say(key, text: text) ?? Data(), as: UTF8.self) }
+                return String(decoding: say(["--say", key.name, "--json", "--", text], AgentIsland.listEnv(dir: key.dir)),
+                              as: UTF8.self)
             },
-            noMirror: { noMirror(["--read", $0.name], AgentIsland.listEnv(dir: $0.dir)) },
+            noMirror: { key in shim().map { $0.read(key, ansi: false, cursor: false)?.noMirror ?? false }
+                ?? noMirror(["--read", key.name], AgentIsland.listEnv(dir: key.dir)) },
             checkedSend: typed)
     }
 

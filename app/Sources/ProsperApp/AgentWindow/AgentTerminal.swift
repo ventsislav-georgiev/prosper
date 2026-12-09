@@ -68,10 +68,20 @@ struct AgentTerminalSpawn: Equatable {
         return local(key, cols: cols, rows: rows, dch: dch, env: env)
     }
 
+    /// #2494: the window's attach through the session backend: a local key with a dch shim set is the shim's
+    /// `attach NAME` (attach only, on this pty, DCH_SOCKET_DIR = the key's dir); else `attach` above, dch's argv.
+    /// A remote key is dch's own feature (`--host`), so it always runs dch.
+    static func backendAttach(_ key: AgentSessionKey, cols: Int, rows: Int, shim: DchShimBackend? = SessionBackends.shim) -> AgentTerminalSpawn {
+        guard remoteHost(key) == nil, let shim else { return attach(key, cols: cols, rows: rows) }
+        let s = shim.attach(key, create: nil, force: false, scrollback: nil)
+        return AgentTerminalSpawn(exe: s.path, args: s.args, env: s.env, cols: cols, rows: rows)
+    }
+
     /// `--scrollback n` after the attach arguments (nil: unchanged). dch >= 1.40.0 then sends up to n rows
     /// of history before the screen; an older master ignores it without a word, an older client would not know it.
+    /// #2494: a dch shim's `attach` (interface 1.0 has no scrollback) is never given it; dch's argv starts with "-E".
     func scrollback(_ n: Int?) -> AgentTerminalSpawn {
-        guard let n else { return self }
+        guard let n, args.first != "attach" else { return self }
         return AgentTerminalSpawn(exe: exe, args: args + ["--scrollback", String(n)], env: env, cols: cols, rows: rows)
     }
 }
@@ -343,7 +353,7 @@ final class AgentTerminalController: ObservableObject {
     static let keptSessions = 4
     /// #1793: `dch --passive|--active <name> --pid <client pid>` (dch 1.130.0): a passive client gets the output, never
     /// sets the size, is not counted, so plain `dch` in a terminal joins a session Prosper keeps instead of <name>-2.
-    static let passiveDch = [1, 130, 0]
+    nonisolated static let passiveDch = [1, 130, 0]   // #2494: read by BackendInfo.dch off main
 
     // Seams.
     /// #1782: rows that test one attach at a time set 0 or 1 (every switch detaches, as before).
@@ -356,7 +366,7 @@ final class AgentTerminalController: ObservableObject {
     var passiveToggle: (AgentTerminalSpawn, @escaping @Sendable (Int32?) -> Void) -> Void = AgentTerminalController.runPassiveToggle
     var spawn: (AgentTerminalSpawn, AgentTerminalIO) throws -> AgentTerminalChild = AgentTerminalController.realSpawn
     var makeScreen: (AgentTerminalScreenEvents) -> AgentTerminalScreen = { AgentGhosttyScreen($0) }
-    var request: (AgentSessionKey, Int, Int) -> AgentTerminalSpawn = { AgentTerminalSpawn.attach($0, cols: $1, rows: $2) }
+    var request: (AgentSessionKey, Int, Int) -> AgentTerminalSpawn = { AgentTerminalSpawn.backendAttach($0, cols: $1, rows: $2) }
     /// The store still lists the session (an exit 0 then means it was detached, not ended).
     var isLive: (AgentSessionKey) -> Bool = { _ in false }
     var after: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in

@@ -12,16 +12,21 @@ enum ControlSessionsRead {
     /// XCTest: rows put a fake.
     static var readScreen: @Sendable (_ key: AgentSessionKey) async -> Data? = { key in
         guard NSClassFromString("XCTestCase") == nil else { return nil }
-        let path = DchCommand.dchPath, env = AgentIsland.listEnv(dir: key.dir), child = XrayChild()
+        // #2494: a dch shim's `read NAME` (its "screen" text); else dch's `--read`, unchanged.
+        let shim = SessionBackends.shim
+        let path = shim?.path ?? DchCommand.dchPath, env = AgentIsland.listEnv(dir: key.dir), child = XrayChild()
+        let args = shim == nil ? ["--read", key.name] : ["read", key.name]
         let r = await withTaskCancellationHandler {
             await withCheckedContinuation { c in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    c.resume(returning: XrayPanels.runBounded(child, path, ["--read", key.name], env,
+                    c.resume(returning: XrayPanels.runBounded(child, path, args, env,
                                                               timeout: DchCommand.islandTimeout, outputLimit: screenMaxChars * 4))
                 }
             }
         } onCancel: { child.cancel() }
-        return r.status == -1 || r.status == XrayPanels.overCap ? nil : r.out
+        guard r.status != -1, r.status != XrayPanels.overCap else { return nil }
+        guard shim != nil else { return r.out }
+        return ((try? JSONSerialization.jsonObject(with: r.out)) as? [String: Any])?["screen"].flatMap { $0 as? String }.map { Data($0.utf8) }
     }
 
     nonisolated static let states = ["idle", "needs-you", "ended"]

@@ -1905,6 +1905,36 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(f.args, [], "no island verb")
     }
 
+    /// #2494 (Q1): with a Settings backend path (here a fake shim script), the master move never runs, whatever the
+    /// bundled dch's version; the controller's own default check (SessionBackends.current) decides.
+    @MainActor
+    func testDchFollowNeverRunsForASessionBackendPath() {
+        let f = FakeProc(), argvs = Argvs(), dir = tempDir(), box = Installed(), follows = Follows(), bin = tempDir("shim")
+        let shim = bin.appendingPathComponent("shim").path
+        FileManager.default.createFile(atPath: shim, contents: Data("#!/bin/sh\nexit 2\n".utf8), attributes: [.posixPermissions: 0o755])
+        SessionBackends.pathOverride = shim
+        defer { SessionBackends.pathOverride = nil; SessionBackends.resetCache() }
+        argvs.json = "[]"
+        box.dch = DchCommand.Binary(path: "/opt/homebrew/bin/dch", version: [1, 84, 0])
+        let bundled = DchCommand.Binary(path: "/Users/example/Applications/Prosper.app/Contents/Resources/dch", version: [1, 90, 0])
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("api.sock").path, contents: nil)
+        let c = launched(f, argvs, dir: dir)
+        c.controlDch = { box.lock.withLock { box.dch } }
+        c.bundledDch = { bundled }
+        c.runFollow = { path, args, env in
+            follows.lock.withLock { follows.calls.append((path, args, env["DCH_SOCKET_DIR"])) }
+            return Data()
+        }
+        let path = dir.path
+        c.makePoller = { Self.versionPoller(path, box) }
+        c.extLive = true
+        c.reload()
+        settle(c) { c.store?.sessions.isEmpty == false }
+        settle(c)
+        XCTAssertFalse(c.store?.sessions.isEmpty ?? true, "the list arrived")
+        XCTAssertEqual(follows.lock.withLock { follows.calls.count }, 0, "no master move for a set backend path")
+    }
+
     /// Nonisolated, as sockPoller: its closures run on the poll queue.
     nonisolated private static func threeStaleOneNewPoller(_ dir: String) -> AgentIslandPoller {
         AgentIslandPoller(now: { Date().timeIntervalSince1970 }, dirs: { [dir] }, list: { dirs, _ in
@@ -2889,6 +2919,25 @@ final class AgentIslandControlsTests: XCTestCase {
     private final class Spawned: @unchecked Sendable {
         var keys: [AgentSessionKey?] = []
         var texts: [String?] = []
+    }
+
+    /// #2494: with a dch shim set, New session runs its uniform `create` (no dch gate) and a failure shows the error
+    /// object's message, never the JSON.
+    @MainActor
+    func testNewSessionSpeaksTheShimsCreateAndShowsItsErrorMessage() throws {
+        let f = FakeProc(), got = Spawned()
+        let c = opened(f, [session("a")])
+        c.spawnShim = { DchShimBackend(path: "/Users/example/shim", handshake: nil) }
+        f.status = 1
+        f.output = #"{"error":{"code":"name_taken","message":"sh already exists"}}"# + "\n"
+        let key = c.spawn(in: "/src", command: ["/bin/zsh", "-l"], name: "sh", group: "web") { got.keys.append($0); got.texts.append($1) }
+        XCTAssertEqual(key, AgentSessionKey(dir: "/d", name: "sh"))
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(f.args, [["create", "sh", "--group", "web", "--cwd", "/src", "--", "/bin/zsh", "-l"]])
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.path }, "/Users/example/shim")
+        f.release.signal()
+        settle(c) { !got.keys.isEmpty }
+        XCTAssertEqual(got.texts, ["New session failed: sh already exists"])
     }
 
     /// #847: the window's spawn: the given name and command exactly, the folder as cwd, the key to done;

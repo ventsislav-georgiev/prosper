@@ -1113,6 +1113,7 @@ struct AgentSessionsSection: View {
     @State private var colours = Preferences.agentTerminalColours
     @State private var github = Preferences.xrayGithubLookups
     @State private var docked = Preferences.xrayDocked
+    @State private var backendPath = Preferences.sessionBackendPath   // #2494
     static let dockedLabel = "Dock the X-ray drawer (the terminal makes room)"   // #2055
     static let dockedHint = "Off: the drawer opens over the terminal."
     static let roundedLabel = "Rounded corners"
@@ -1125,6 +1126,14 @@ struct AgentSessionsSection: View {
     static func roundedHint(_ style: AgentWindowStyle) -> String {
         style == .borderless ? "Off: square corners, filling the window to its edges."
             : "Borderless only: a window with a title bar keeps rounded corners."
+    }
+
+    /// #2494 (#2489 Q1): the dch shim path row; saved on Return only, so a half-typed path never runs.
+    static let backendLabel = "dch shim"
+    static func backendHint(_ path: String) -> String {
+        if let why = SessionBackends.refusal(path) { return why }
+        return path.trimmingCharacters(in: .whitespaces).isEmpty ? "Empty: the dch bundled with Prosper."
+            : "A dch shim for another multiplexer (docs/session-backend.md). Press Return to apply."
     }
 
     /// #2046: what the toggle shows; a titled style always has rounded corners, so the stored choice only shows for Borderless.
@@ -1167,6 +1176,12 @@ struct AgentSessionsSection: View {
             NeonDivider()
             // #2055: applied to an open window at once (XrayPanels.docked)
             NeonRow(Self.dockedLabel, subtitle: Self.dockedHint) { Toggle("", isOn: $docked).labelsHidden().accessibilityLabel(Self.dockedLabel) }
+            NeonDivider()
+            NeonRow(Self.backendLabel, subtitle: Self.backendHint(backendPath)) {
+                TextField("Bundled dch", text: $backendPath)
+                    .labelsHidden().frame(width: 220).accessibilityLabel(Self.backendLabel)
+                    .onSubmit { Preferences.sessionBackendPath = backendPath.trimmingCharacters(in: .whitespaces) }
+            }
         }
         .onChange(of: docked) { _, v in XrayPanels.shared.docked = v }
         .onChange(of: github) { _, v in Preferences.xrayGithubLookups = v }
