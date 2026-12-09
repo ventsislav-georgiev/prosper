@@ -47,6 +47,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: keeping the iPhone's session list up to date no longer builds its rows on the main thread, so the
   Mac stays smoother while sessions are busy; Perf diagnostics records the Live status and iPhone halves of each
   update apart. (#2509)
+- Agent Sessions: with a dch shim, Kill, New session and New shell follow the shim's own kill and create verbs, and
+  Message its say, not Resume's revive: a shim without revive keeps them. (#2507)
 - Agent Sessions: the sidebar rebuilds faster: its rows no longer measure PR chip text or look up count symbols on
   every refresh. (#2451)
 - Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.

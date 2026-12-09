@@ -242,7 +242,7 @@ enum AgentWindowControls {
     static func menu(_ s: AgentSession, store: AgentIslandStore) -> [AgentWindowMenuEntry] {
         let d = AgentIslandView.Drawn(session: s, card: nil, open: {}, answer: { _, _ in }, refused: store.resumeGate.refusal,
                                       canStop: store.canStop(s), needs: store.restartNeeds,
-                                      stopNeeds: store.stopNeeds)
+                                      stopNeeds: store.stopNeeds, killOn: store.verbGate("kill").isOK)   // #2507
         // G4: any name (dch -m takes it verbatim), any dch that runs: no gate but the control binary.
         var out: [AgentWindowMenuEntry] = [.item(AgentIsland.renameLabel, enabled: store.controlDch != nil || store.shim != nil, verb: .rename)]   // #2495 (F4)
         if d.controls {
@@ -639,7 +639,7 @@ extension AgentWindowControls {
             .item(($0 as NSString).abbreviatingWithTildeInPath, enabled: true, checked: nil, verb: .newSession($0))
         }
         var out: [AgentSidebarMenuEntry] = [
-            .submenu(AgentIsland.newSessionLabel, enabled: g.on, recent + (recent.isEmpty ? [] : [.divider])
+            .submenu(AgentIsland.newSessionLabel, enabled: g.create, recent + (recent.isEmpty ? [] : [.divider])
                      + [.item(AgentIsland.chooseFolderLabel, enabled: true, checked: nil, verb: .chooseFolder)]),
             newGroupItem(store),   // #2062
             .divider,
@@ -740,7 +740,7 @@ extension AgentWindowControls {
     static func groupMenu(store: AgentIslandStore, rows: [AgentSession], name: String? = nil) -> [AgentSidebarMenuEntry] {
         let g = AgentIslandController.controlGates(store), needs = g.needs
         let restart = g.on && needs == nil, stop = restart && !store.stopTargets(global: false, in: rows).stop.isEmpty
-        let kill = g.on && !store.killTargets(global: false, in: rows).kill.isEmpty
+        let kill = g.killOn && !store.killTargets(global: false, in: rows).kill.isEmpty   // #2507
         func ask(_ label: String, _ on: Bool, _ verb: AgentSidebarVerb) -> AgentSidebarMenuEntry {
             .item(on ? (label.hasSuffix("\u{2026}") ? label : label + "\u{2026}") : AgentIsland.label(label, needs: needs),
                   enabled: on, checked: nil, verb: verb)

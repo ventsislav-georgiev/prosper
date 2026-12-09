@@ -285,8 +285,8 @@
   {
    "name": "E4",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "needs: store.restartNeeds,\n                                      stopNeeds: store.stopNeeds)",
-   "new": "needs: store.restartNeeds)",
+   "old": "needs: store.restartNeeds,\n                                      stopNeeds: store.stopNeeds, killOn: store.verbGate(\"kill\").isOK)",
+   "new": "needs: store.restartNeeds, killOn: store.verbGate(\"kill\").isOK)",
    "expect": "killed"
   },
   {
@@ -320,7 +320,7 @@
   {
    "name": "Q3",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "let sayGate = store.shimGate(\"say\") ?? .ok(\"\")",
+   "old": "let sayGate = store.verbGate(\"say\")",
    "new": "let sayGate: DchCommand.Gate = .ok(\"\")",
    "expect": "killed"
   }

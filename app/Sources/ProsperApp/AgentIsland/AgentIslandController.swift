@@ -966,7 +966,7 @@ final class AgentIslandController {
     /// Only while open (the panel is key then), on the base gate, for a live row dch can name; a busy
     /// row (a job, or a window action in flight) refuses here and says so, before anything is typed.
     func askMessage(_ s: AgentSession) {
-        guard let store, store.expanded, store.resumeGate.isOK, AgentIsland.passable(s.name),
+        guard let store, store.expanded, store.verbGate("say").isOK, AgentIsland.passable(s.name),   // #2507
               store.sessions.contains(where: { $0.key == s.key }) else { return }
         if runner.isBusy(s.key) || inFlight.contains(s.key) { return refuseBusy(s.key, AgentIsland.messageBusyText) }
         store.dropQuestions()
@@ -977,7 +977,7 @@ final class AgentIslandController {
 
     /// The "⋯" menu's Message all in <tab>…: the composer for the shown tab's live rows, fixed now.
     func askMessageAll() {
-        guard let store, store.expanded, store.resumeGate.isOK else { return }
+        guard let store, store.expanded, store.verbGate("say").isOK else { return }   // #2507
         let t = store.messageAllTargets
         guard !t.rows.isEmpty else { return }
         store.dropQuestions()
@@ -1016,10 +1016,11 @@ final class AgentIslandController {
         // #1953 (dch #629): a leading "!" runs a shell command; one session at a time, never a group (dch refuses it with --all)
         let shell = text.hasPrefix("!") && (all || rows.count > 1)
         // #2495 (QA n1): a dch shim without `say` refuses in its gate's words, never the busy text.
-        let sayGate = store.shimGate("say") ?? .ok("")
-        guard !long, !shell, sayGate.isOK, case .ok(let dch) = store.resumeGate else {
+        // #2507: under a shim, `say` alone (not revive); without one, resumeGate as before.
+        let sayGate = store.verbGate("say")
+        guard !long, !shell, case .ok(let dch) = sayGate else {
             let why = long ? AgentIsland.messageTooLongText : shell ? AgentIsland.messageShellGroupText
-                : sayGate.isOK ? "Controls \(store.resumeGate.refusal ?? "")" : "Controls say \(AgentIsland.shimRefusal)"
+                : store.shim == nil ? "Controls \(sayGate.refusal ?? "")" : "Controls say \(AgentIsland.shimRefusal)"
             for s in rows { store.actions[all ? AgentSessionKey(dir: s.key.dir, name: "") : s.key] = why }
             return layout()
         }
@@ -1235,7 +1236,7 @@ final class AgentIslandController {
     /// A row's Kill: only asks (the inline "Kill <name>?" line). Base gate only:
     /// dch -k needs no newer flag and works on any master.
     func askKill(_ s: AgentSession) {
-        guard let store, store.resumeGate.isOK, AgentIsland.killArgs(s.name) != nil,
+        guard let store, store.verbGate("kill").isOK, AgentIsland.killArgs(s.name) != nil,   // #2507
               store.sessions.contains(where: { $0.key == s.key }) else { return }
         store.dropQuestions()
         store.confirmingKill = s.key
@@ -1249,7 +1250,7 @@ final class AgentIslandController {
         guard let store, store.confirmingKill != nil else { return }
         let target = store.killTarget
         store.confirmingKill = nil
-        guard yes, let target, store.resumeGate.isOK else { return layout() }
+        guard yes, let target, store.verbGate("kill").isOK else { return layout() }
         kill(target)
     }
 
@@ -1258,7 +1259,7 @@ final class AgentIslandController {
     /// Restart; any other job refuses it, and the row says so. False: nothing started.
     @discardableResult
     func kill(_ s: AgentSession) -> Bool {
-        guard let store, case .ok(let dch) = store.resumeGate, AgentIsland.killArgs(s.name) != nil,
+        guard let store, case .ok(let dch) = store.verbGate("kill"), AgentIsland.killArgs(s.name) != nil,
               let live = store.sessions.first(where: { $0.key == s.key }) else { return false }
         let started = killRow(live, dch: dch, done: { _ in })
         if !started { refuseKill(live.key) }
@@ -1337,7 +1338,7 @@ final class AgentIslandController {
     /// The "⋯" menu's Kill all in <tab>, or Kill all (`global`): only asks.
     /// QA #572 F1: the rows are fixed now; the answer acts on no other row.
     func askKillAll(global: Bool = false, group: (name: String, rows: [AgentSession])? = nil) {
-        guard let store, store.resumeGate.isOK else { return }
+        guard let store, store.verbGate("kill").isOK else { return }   // #2507
         let t = store.killTargets(global: global, in: group?.rows)
         guard !t.kill.isEmpty else { return }
         store.dropQuestions()
@@ -1361,7 +1362,7 @@ final class AgentIslandController {
     /// is back, unless a dir-wide job's text is up there (QA #572 INFO-2: the rows say
     /// their own). One History re-read once every call is back (INFO-3).
     private func killAll() {
-        guard let store, case .ok(let dch) = store.resumeGate else { return }
+        guard let store, case .ok(let dch) = store.verbGate("kill") else { return }
         let all = KillTally(left: 0)
         for (dir, rows) in Dictionary(grouping: store.killAllTargets, by: \.key.dir).sorted(by: { $0.key < $1.key }) {
             let tally = KillTally(left: rows.count), dirKey = AgentSessionKey(dir: dir, name: "")
@@ -1431,19 +1432,23 @@ final class AgentIslandController {
     /// with the gate's reason under them, while the gate refuses.
     /// #897: the "..." items' gates, shared by the island's menu and the window's sidebar "..." (one rule, two menus).
     /// `on`: the base gate (resumeGate); `needs`: Restart's and Stop's dch hint; no store: no live session.
+    /// #2507: `create`, `killOn`, `say`: New session's, Kill's and Message all's own gates (store.verbGate); `on` without a shim.
     struct ControlGates: Equatable {
         let on: Bool
+        var create = false, killOn = false, say = false
         let needs: String?
         let live: Bool
         let stopTab: Bool, stopAll: Bool, killTab: Bool, killAll: Bool
         /// Restart stale agents and Restart all agents (force): off with history only (#580 addendum 2: and below 1.24.1).
         var restart: Bool { on && needs == nil && live }
         func stop(global: Bool) -> Bool { on && needs == nil && (global ? stopAll : stopTab) }
-        func kill(global: Bool) -> Bool { on && (global ? killAll : killTab) }
+        func kill(global: Bool) -> Bool { killOn && (global ? killAll : killTab) }
     }
 
     static func controlGates(_ store: AgentIslandStore?) -> ControlGates {
-        ControlGates(on: store?.controlsMenu.refused == nil, needs: store?.restartNeeds, live: !(store?.sessions.isEmpty ?? true),
+        ControlGates(on: store?.controlsMenu.refused == nil, create: store?.verbGate("create").isOK ?? true,
+                     killOn: store?.verbGate("kill").isOK ?? true, say: store?.verbGate("say").isOK ?? true,
+                     needs: store?.restartNeeds, live: !(store?.sessions.isEmpty ?? true),
                      stopTab: !(store?.stopTargets(global: false).stop.isEmpty ?? true),
                      stopAll: !(store?.stopTargets(global: true).stop.isEmpty ?? true),
                      killTab: !(store?.killTargets(global: false).kill.isEmpty ?? true),
@@ -1451,7 +1456,7 @@ final class AgentIslandController {
     }
 
     func makeControlsMenu() -> NSMenu {
-        let store = self.store, m = store?.controlsMenu ?? .init(recent: [], refused: nil), g = Self.controlGates(store), on = g.on
+        let store = self.store, m = store?.controlsMenu ?? .init(recent: [], refused: nil), g = Self.controlGates(store)
         let menu = NSMenu(), sub = NSMenu()
         menu.autoenablesItems = false
         sub.autoenablesItems = false
@@ -1461,8 +1466,8 @@ final class AgentIslandController {
         if !m.recent.isEmpty { sub.addItem(.separator()) }
         sub.addItem(AgentIslandMenuItem(AgentIsland.chooseFolderLabel) { [weak self] in self?.chooseNewSessionFolder() })
         sub.addItem(.separator())
-        sub.addItem(AgentIslandMenuItem(AgentIsland.newSessionFormLabel, enabled: on) { [weak self] in self?.openNewSessionForm() })
-        let new = AgentIslandMenuItem(AgentIsland.newSessionLabel, enabled: on)
+        sub.addItem(AgentIslandMenuItem(AgentIsland.newSessionFormLabel, enabled: g.create) { [weak self] in self?.openNewSessionForm() })
+        let new = AgentIslandMenuItem(AgentIsland.newSessionLabel, enabled: g.create)
         new.submenu = sub
         menu.addItem(new)
         // Restart all only reaches live sessions: off with history only.
@@ -1489,7 +1494,7 @@ final class AgentIslandController {
         })
         // #584: the shown tab's live sessions, by name; the base gate only (dch answers an old master itself).
         menu.addItem(AgentIslandMenuItem(AgentIsland.messageAllLabel(tab: tab),
-                                         enabled: on && !(store?.messageAllTargets.rows.isEmpty ?? true)) {
+                                         enabled: g.say && !(store?.messageAllTargets.rows.isEmpty ?? true)) {
             [weak self] in self?.askMessageAll()
         })
         if let why = m.refused {
@@ -1558,7 +1563,7 @@ final class AgentIslandController {
     /// set to it, into the island's first socket dir (it shows on the next tick).
     /// #606: the command is the setting's, else inferred first (off main).
     func newSession(in folder: String) {
-        guard store?.resumeGate.isOK == true else { return }
+        guard store?.verbGate("create").isOK == true else { return }   // #2507
         // #1228: the Default model, read when it starts (on main: newSessionCommand's `done`); Restart/Resume never pass here.
         newSessionCommand { [weak self] command in
             self?.spawn(in: folder, command: AgentIsland.withModel(command, model: Preferences.agentIslandDefaultModel,
@@ -1639,7 +1644,7 @@ final class AgentIslandController {
 
     /// "Choose folder…": the island collapses, then the chooser; a folder spawns.
     func chooseNewSessionFolder() {
-        guard let store, store.resumeGate.isOK else { return }
+        guard let store, store.verbGate("create").isOK else { return }
         setExpanded(false)
         chooseFolder(FolderAsk(prompt: FolderAsk.start) { [weak self] path in
             if let path { self?.newSession(in: path) }
@@ -1648,7 +1653,7 @@ final class AgentIslandController {
 
     /// #910 "New session\u{2026}": the island collapses, then the window's form (it starts nothing itself).
     func openNewSessionForm() {
-        guard let store, store.resumeGate.isOK else { return }
+        guard let store, store.verbGate("create").isOK else { return }
         setExpanded(false)
         showNewSessionForm()
     }

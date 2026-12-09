@@ -1,0 +1,48 @@
+{
+ "entry": "2507",
+ "filter": "AgentIslandControlsTests/testADchShimWithoutReviveKeepsKillAndNewSessionOn|AgentIslandMessageTests/testADchShimWithSayButNoReviveSendsMessage|AgentWindowD1Tests/testAgentWindowNewSessionWithADchShimWithoutReviveStarts",
+ "mutants": [
+  {
+   "name": "verb-gate-is-revive",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "func verbGate(_ verb: String) -> DchCommand.Gate { shimGate(verb) ?? resumeGate }",
+   "new": "func verbGate(_ verb: String) -> DchCommand.Gate { resumeGate }",
+   "expect": "killed"
+  },
+  {
+   "name": "kill-on-revive",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "guard let store, case .ok(let dch) = store.verbGate(\"kill\"), AgentIsland.killArgs(s.name) != nil,",
+   "new": "guard let store, case .ok(let dch) = store.resumeGate, AgentIsland.killArgs(s.name) != nil,",
+   "expect": "killed"
+  },
+  {
+   "name": "row-kill-on-base",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "var killEnabled: Bool { (killOn ?? (refused == nil)) && AgentIsland.killArgs(session.name) != nil }",
+   "new": "var killEnabled: Bool { refused == nil && AgentIsland.killArgs(session.name) != nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "kill-all-on-base",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "func kill(global: Bool) -> Bool { killOn && (global ? killAll : killTab) }",
+   "new": "func kill(global: Bool) -> Bool { on && (global ? killAll : killTab) }",
+   "expect": "killed"
+  },
+  {
+   "name": "message-send-on-revive",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "guard !long, !shell, case .ok(let dch) = sayGate else {",
+   "new": "guard !long, !shell, case .ok(let dch) = store.resumeGate else {",
+   "expect": "killed"
+  },
+  {
+   "name": "quick-shell-on-revive",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard store?.verbGate(\"create\").isOK == true else {   // #2507\n",
+   "new": "guard store?.resumeGate.isOK == true else {   // #2507\n",
+   "expect": "killed"
+  }
+ ]
+}

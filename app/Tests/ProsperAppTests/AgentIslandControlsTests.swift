@@ -1416,6 +1416,56 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertTrue(f.lock.withLock { f.launches.isEmpty })
     }
 
+    /// #2507 (QA q1400 n2): a dch shim offering no revive (and no say) keeps Kill (row, window menu, Kill all) and New
+    /// session (the "..." menus, Choose folder) on: kill and create are required verbs; Message follows say. Kill runs
+    /// at the shim's path. Without a shim or control dch every one of them stays off, as before.
+    @MainActor
+    func testADchShimWithoutReviveKeepsKillAndNewSessionOn() throws {
+        let f = FakeProc(), reads = Reads(), path = "/Users/example/shim"
+        let c = controller(f, reads, dch: nil)
+        let store = try XCTUnwrap(c.store)
+        store.sessions = [session("api"), session("api-qa")]
+        func killItem() -> Bool? {
+            for case let .item(_, enabled: on, verb: v) in AgentWindowControls.menu(session("api"), store: store) where v == .kill { return on }
+            return nil
+        }
+        func newSessionItem() -> Bool? {
+            if case .submenu(_, let on, _)? = AgentWindowControls.sidebarMenu(store: store, autoAllow: false).first { return on }
+            return nil
+        }
+        XCTAssertFalse(store.resumeGate.isOK, "no shim, no control dch: the base gate refuses")
+        var row = try XCTUnwrap(AgentIslandView(store: store).drawn.first)
+        var g = AgentIslandController.controlGates(store)
+        XCTAssertEqual([row.killEnabled, row.messageEnabled, g.create, g.kill(global: true), g.say, killItem(), newSessionItem()],
+                       [false, false, false, false, false, false, false], "no shim: all off, as before")
+
+        store.shim = DchShimBackend(path: path, handshake: SessionBackendTests.info([]))
+        XCTAssertFalse(store.resumeGate.isOK, "no revive: Resume stays off")
+        row = try XCTUnwrap(AgentIslandView(store: store).drawn.first)
+        g = AgentIslandController.controlGates(store)
+        XCTAssertTrue(row.killEnabled, "island Kill")
+        XCTAssertFalse(row.messageEnabled, "no say: Message off")
+        XCTAssertTrue(g.create, "the island's New session")
+        XCTAssertTrue(g.kill(global: true) && g.kill(global: false), "Kill all")
+        XCTAssertFalse(g.say, "Message all")
+        XCTAssertEqual(killItem(), true, "window Kill")
+        XCTAssertEqual(newSessionItem(), true, "the sidebar's New session")
+        XCTAssertEqual(store.verbGate("create"), .ok(path))
+
+        store.shim = DchShimBackend(path: path, handshake: SessionBackendTests.info(["say"]))
+        XCTAssertTrue(try XCTUnwrap(AgentIslandView(store: store).drawn.first).messageEnabled, "say: Message on")
+        XCTAssertTrue(AgentIslandController.controlGates(store).say)
+
+        c.askKill(session("api"))
+        XCTAssertEqual(store.confirmingKill, session("api").key, "Kill asks")
+        c.confirmKill(true)
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.path }, path)
+        f.release.signal()
+        settle(c) { !c.runner.isBusy(session("api").key) }
+        XCTAssertEqual(f.lock.withLock { f.launches.count }, 1)
+    }
+
     @MainActor
     func testHistoryIsReadOnOpenWithTheControlBinaryAndNeverOtherwise() {
         let f = FakeProc(), reads = Reads()

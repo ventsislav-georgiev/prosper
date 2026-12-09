@@ -3347,8 +3347,8 @@ final class AgentWindowModel: ObservableObject {
             if let group { setNewSessionGroup(group) }
             return
         }
-        guard store?.resumeGate.isOK == true else {   // R2 F2: the one gate check for ⌘N, + and the pill
-            store?.resumeGate.refusal.map { sayOnDirLine("Controls \($0)", until: .gate) }   // #887: Command-N says why too
+        guard store?.verbGate("create").isOK == true else {   // R2 F2: the one gate check for ⌘N, + and the pill (#2507: create)
+            store?.verbGate("create").refusal.map { sayOnDirLine("Controls \($0)", until: .gate) }   // #887: Command-N says why too
             return
         }
         pendingSpawn = nil
@@ -3610,7 +3610,7 @@ final class AgentWindowModel: ObservableObject {
     var newSessionStatus: String? {
         guard let f = newSession else { return nil }
         if let k = f.starting { return "Starting \(k.name)…" }
-        if let why = store?.resumeGate.refusal { return "Controls \(why)" }
+        if let why = store?.verbGate("create").refusal { return "Controls \(why)" }   // #2507
         return f.status
     }
 
@@ -3620,7 +3620,7 @@ final class AgentWindowModel: ObservableObject {
     /// #1919: Start's checks without the Name's presence: New shell takes the folder's free name when none is typed.
     /// A typed name keeps its errors.
     var canStartNewShell: Bool {
-        guard newSession?.starting == nil, (newSession?.pasting ?? 0) == 0, store?.resumeGate.isOK == true else { return false }   // #1836
+        guard newSession?.starting == nil, (newSession?.pasting ?? 0) == 0, store?.verbGate("create").isOK == true else { return false }   // #1836, #2507
         if let host = newSession?.host, !newSessionHosts.contains(host) { return false }   // #1323: gone, or dch too old
         let e = newSessionErrors
         return e.folder == nil && e.name == nil
@@ -3655,8 +3655,8 @@ final class AgentWindowModel: ObservableObject {
             let name = typed.isEmpty ? AgentNewSession.shellName(folder: folder, taken: spawnTaken, dir: dir) : typed
             return spawn(folder, argv, name: name)
         }
-        guard store?.resumeGate.isOK == true else {
-            store?.resumeGate.refusal.map { sayOnDirLine("Controls \($0)", until: .gate) }   // #887 (QA #747 INFO-3): Shift-Command-N says why
+        guard store?.verbGate("create").isOK == true else {   // #2507
+            store?.verbGate("create").refusal.map { sayOnDirLine("Controls \($0)", until: .gate) }   // #887 (QA #747 INFO-3): Shift-Command-N says why
             return false
         }
         let folder = newSessionDefaultFolder
@@ -3677,7 +3677,7 @@ final class AgentWindowModel: ObservableObject {
             if newSession != nil {
                 newSession?.status = why
             } else {
-                sayOnDirLine(why, until: store?.resumeGate.isOK == false ? .gate : nil)
+                sayOnDirLine(why, until: store?.verbGate("create").isOK == false ? .gate : nil)
             }
             return false
         }
@@ -3695,7 +3695,7 @@ final class AgentWindowModel: ObservableObject {
 
     /// QA #736 INFO-3: why the island refused, re-checked in its own order: the gate, the name, then the runner.
     private func spawnRefusal(_ name: String) -> String {
-        if let why = store?.resumeGate.refusal ?? (store == nil ? "Agent Island is off" : nil) { return "Controls \(why)" }
+        if let why = store?.verbGate("create").refusal ?? (store == nil ? "Agent Island is off" : nil) { return "Controls \(why)" }
         return AgentNewSession.nameError(name, taken: [], dir: island().spawnDir()) ?? "\(name) is busy: try again"
     }
 
@@ -3727,7 +3727,7 @@ final class AgentWindowModel: ObservableObject {
         guard let l = dirLine else { return }
         guard actions[l.key] == l.text else { dirLine = nil; return }
         let gone = switch l.cause {
-        case .gate?: store?.resumeGate.isOK == true
+        case .gate?: store?.verbGate("create").isOK == true   // #2507: only New session and New shell say `.gate` lines
         case .listed(let name)?: sessions.contains { $0.key == AgentSessionKey(dir: l.key.dir, name: name) }
         case nil: false
         }

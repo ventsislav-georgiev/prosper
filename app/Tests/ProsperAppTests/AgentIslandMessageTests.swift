@@ -342,6 +342,33 @@ final class AgentIslandMessageTests: XCTestCase {
         XCTAssertEqual(p.args.count, 2, "nothing more ran")
     }
 
+    /// #2507 (QA q1400 n2): a dch shim offering say but no revive sends Message (its gate is say, not revive); one
+    /// offering neither refuses Message in the shim's words, never revive's.
+    @MainActor
+    func testADchShimWithSayButNoReviveSendsMessage() throws {
+        let p = Proc(), path = "/Users/example/shim"
+        let c = controller(p, [session("api")], dch: nil)
+        let store = try XCTUnwrap(c.store)
+        store.shim = DchShimBackend(path: path, handshake: SessionBackendTests.info(["say"]))
+        XCTAssertFalse(store.resumeGate.isOK, "no revive")
+        XCTAssertEqual(AgentIslandView(store: store).drawn.map(\.messageEnabled), [true])
+        store.ask([session("api")], skipped: 0, global: true)
+        store.messageDraft = ""
+        store.typeMessage("hi")
+        c.sendMessage()
+        settle { p.args.count == 1 && !c.runner.isBusy(AgentSessionKey(dir: "/d", name: "api")) }
+        XCTAssertEqual(p.args.last, ["say", "api", "--", "hi"])
+
+        store.shim = DchShimBackend(path: path, handshake: SessionBackendTests.info([]))
+        XCTAssertEqual(AgentIslandView(store: store).drawn.map(\.messageEnabled), [false])
+        store.ask([session("api")], skipped: 0, global: true)
+        store.messageDraft = ""
+        store.typeMessage("hi")
+        c.sendMessage()
+        XCTAssertEqual(store.actions[AgentSessionKey(dir: "/d", name: "api")], "Controls say \(AgentIsland.shimRefusal)")
+        XCTAssertEqual(p.args.count, 1, "nothing more ran")
+    }
+
     /// The tally alone: unknown names ignored, missing ones failed, the bound cancelled.
     func testMessageTally() {
         let out = [Self.say("a", "ok"), Self.say("b", "skipped", "not_claude"), Self.say("zz", "ok"), Self.say("zz", "skipped"),

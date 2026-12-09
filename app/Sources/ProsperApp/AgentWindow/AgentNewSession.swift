@@ -736,7 +736,7 @@ struct AgentNewSessionButtons: View {
 
     var body: some View {
         let _ = AgentSidebarContent.bodyProbe?("new session buttons")
-        let why = store.resumeGate.refusal
+        let why = store.verbGate("create").refusal   // #2507: a dch shim's create, not revive
         HStack(spacing: sz(4)) {
             icon("apple.terminal", help: Self.help("New shell (⇧⌘N)", refusal: why), label: "New shell", on: why == nil) {
                 model.startShell()

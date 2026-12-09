@@ -579,6 +579,10 @@ final class AgentIslandStore: ObservableObject {
         return verbs.allSatisfy(shim.offers) ? .ok(shim.path) : .refused(AgentIsland.shimRefusal)
     }
 
+    /// #2507: Kill's ("kill"), New session's and New shell's ("create") and Message's ("say") gate: resumeGate without a
+    /// shim (as before); with a dch shim, the shim's own verb, never revive (kill and create are required verbs).
+    func verbGate(_ verb: String) -> DchCommand.Gate { shimGate(verb) ?? resumeGate }
+
     /// #605: the pin, X and Clear unpinned's gate, 1.25.0; refused, they do not show.
     var historyEditGate: DchCommand.Gate {
         shimGate("pin", "unpin", "forget") ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.historyEditMinimum)
@@ -810,6 +814,8 @@ struct AgentIslandView: View {
         /// #2452: its Pin in History or Unpin from History; nil title: no item (History's edit gate closed).
         var pin: () -> Void = {}
         var pinTitle: String? = nil
+        /// #2507: Kill's and Message's own gates (store.verbGate("kill"), ("say")); nil: `refused` decides, as before.
+        var killOn: Bool? = nil, messageOn: Bool? = nil
         var id: AgentSessionKey { session.key }
         var restartTitle: String { AgentIsland.label(AgentIsland.restartLabel, needs: needs) }
         /// One hint, never both: the dch one wins over "restart this session first".
@@ -820,17 +826,18 @@ struct AgentIslandView: View {
         var controls: Bool { AgentIsland.passable(session.name) }
         var restartEnabled: Bool { refused == nil && needs == nil && controls }
         var stopEnabled: Bool { refused == nil && stopNeeds == nil && controls && canStop }
-        var killEnabled: Bool { refused == nil && AgentIsland.killArgs(session.name) != nil }
-        var messageEnabled: Bool { refused == nil && controls }
+        var killEnabled: Bool { (killOn ?? (refused == nil)) && AgentIsland.killArgs(session.name) != nil }
+        var messageEnabled: Bool { (messageOn ?? (refused == nil)) && controls }
     }
 
     var drawn: [Drawn] {
         let refused = store.resumeGate.refusal, needs = store.restartNeeds
+        let killOn = store.verbGate("kill").isOK, messageOn = store.verbGate("say").isOK   // #2507
         return store.visible.map { s in
             Drawn(session: s, card: store.card(for: s), open: { onRow(s) }, answer: { onAnswer(s, $0, $1) },
                   restart: { onRestart(s) }, refused: refused, stop: { onStop(s) }, canStop: store.canStop(s),
                   needs: needs, stopNeeds: store.stopNeeds, kill: { onKill(s) }, message: { onMessage(s) }, pin: { onPinLive(s) },
-                  pinTitle: AgentWindowControls.pinLiveTitle(s, store: store))
+                  pinTitle: AgentWindowControls.pinLiveTitle(s, store: store), killOn: killOn, messageOn: messageOn)
         }
     }
 

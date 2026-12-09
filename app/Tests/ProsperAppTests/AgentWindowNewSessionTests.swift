@@ -612,6 +612,27 @@ extension AgentWindowD1Tests {
         }
     }
 
+    /// #2507 (QA q1400 n2): with a dch shim offering no revive, the form opens, says no gate refusal and New shell
+    /// starts (create is a required verb); without the shim the same store refuses, as before.
+    @MainActor
+    func testAgentWindowNewSessionWithADchShimWithoutReviveStarts() {
+        withNewSessionPrefs {
+            let spawns = SpawnCalls(), st = store([session("a", .idle)]), m = newSessionModel(st, spawns)
+            defer { m.close() }
+            st.controlDch = nil
+            XCTAssertFalse(m.startShell(), "no shim, no control dch: refused")
+            st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info([]))
+            XCTAssertFalse(st.resumeGate.isOK, "no revive")
+            XCTAssertEqual(AgentNoSessionsState(store: st).detail, AgentNoSessionsState.detail(canStart: true))
+            m.openNewSessionNamed(folder: "/Users/example/api")
+            XCTAssertNotNil(m.newSession, "the form opens")
+            XCTAssertTrue(m.newSessionStatus == nil, "no Controls line")
+            m.cancelNewSession()
+            XCTAssertTrue(m.startShell(), "New shell starts")
+            XCTAssertEqual(spawns.calls.count, 1)
+        }
+    }
+
     // MARK: QA #713 INFO-3: dch's room for a name
 
     /// The form's limit is dch's room in the socket dir the island spawns into, and the automatic name fits it.

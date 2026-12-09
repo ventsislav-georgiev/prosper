@@ -3652,7 +3652,7 @@ struct AgentNoSessionsState: View {
     }
 
     /// #1096 4: what the body shows, from the store's gate now.
-    var detail: String { Self.detail(canStart: store.resumeGate.isOK) }
+    var detail: String { Self.detail(canStart: store.verbGate("create").isOK) }   // #2507
 
     static func detail(canStart: Bool) -> String {
         "Sessions started with dch show up here." + (canStart ? " Press + or ⌘N to start one." : "")
@@ -5121,7 +5121,7 @@ struct AgentUnfocusedPane: View, Equatable {
             connect = m.connectPanes.contains(pane)
             xray = XrayTarget.of(r.ended?.row ?? live ?? remoteRow)
             many = m.layout.panes.count > 1
-            gate = r.content == nil ? m.store?.resumeGate : nil
+            gate = r.content == nil ? m.store?.verbGate("create") : nil   // #2507: the empty card's New shell and New session
             loading = m.shellLoading?.pane == pane
         }
     }
@@ -5252,8 +5252,8 @@ struct AgentPanePlaceholder: View {
     /// takes the next pick). Gate and help as the sidebar's [>_].
     @MainActor @ViewBuilder static func newShellPill(_ model: AgentWindowModel, pane: UUID) -> some View {
         AgentPillButton(title: "New shell", icon: "apple.terminal", tint: Neon.terminal,
-                        enabled: model.store?.resumeGate.isOK == true) { model.focusPane(pane); model.startShell() }
-            .help(AgentNewSessionButtons.help("New shell (⇧⌘N)", refusal: model.store?.resumeGate.refusal))
+                        enabled: model.store?.verbGate("create").isOK == true) { model.focusPane(pane); model.startShell() }
+            .help(AgentNewSessionButtons.help("New shell (⇧⌘N)", refusal: model.store?.verbGate("create").refusal))
             .accessibilityLabel("New shell")
     }
 
@@ -5277,8 +5277,8 @@ struct AgentPanePlaceholder: View {
                 closePill(close(model, pane: pane))   // #1658
                 newShellPill(model, pane: pane)   // #1920
                 AgentPillButton(title: "New session", icon: "plus", tint: Neon.blue,
-                                enabled: model.store?.resumeGate.isOK == true) { model.focusPane(pane); model.openNewSession() }
-                    .help(AgentNewSessionButtons.help("New session… (⌘N)", refusal: model.store?.resumeGate.refusal))
+                                enabled: model.store?.verbGate("create").isOK == true) { model.focusPane(pane); model.openNewSession() }
+                    .help(AgentNewSessionButtons.help("New session… (⌘N)", refusal: model.store?.verbGate("create").refusal))
                     .accessibilityLabel("New session")
             }
             .padding(.top, sz(4))
