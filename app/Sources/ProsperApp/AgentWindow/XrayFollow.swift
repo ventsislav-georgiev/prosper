@@ -601,6 +601,8 @@ extension XrayPanels {
         guard NSClassFromString("XCTestCase") == nil else { return {} }
         let child = XrayChild()
         DispatchQueue.global(qos: .utility).async {
+            // #2496: a dch shim's `xray NAME --follow ...`; dch's argv unchanged. No form: ended as a refusal (exit 2).
+            guard let args = routed(path, args) else { return DispatchQueue.main.async { MainActor.assumeIsolated { ended(2) } } }
             // #1638: each batch straight to the follow's sink, off main (it coalesces them on its queue, #1629)
             let status = streamLines(child, path, args, env) { lines($0) }
             DispatchQueue.main.async { MainActor.assumeIsolated { ended(status) } }   // the follow drains what waits first

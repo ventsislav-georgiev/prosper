@@ -807,6 +807,7 @@ final class XrayPanels: ObservableObject {
     /// fake here; no row runs a real dch).
     static var run: Run = { path, args, env in
         guard NSClassFromString("XCTestCase") == nil else { return (-1, Data()) }
+        guard let args = routed(path, args) else { return (2, Data()) }   // #2496: a form the shim has none of is refused
         let child = XrayChild(), input = XrayPanels.stdin.get()   // #1368: a cancelled read (panel closed, session switched) SIGTERMs its dch
         return await withTaskCancellationHandler {
             await withCheckedContinuation { c in
@@ -839,7 +840,27 @@ final class XrayPanels: ObservableObject {
     }
 
     /// The dch path X-ray runs, when it passes XrayTabs.gate (1.78.0); nil below it: no item, no route, no process.
-    static var dch: @MainActor () -> String? = { if case .ok(let path) = XrayTabs.gate(probed) { path } else { nil } }
+    /// #2496: with a dch shim, the shim's path when its `info` lists `xray`, else nil (gate).
+    static var dch: @MainActor () -> String? = { gate(probed, shim: SessionBackends.shim) }
+
+    /// #2496 (Q2): with a dch shim X-ray is its optional `xray` verb: the shim's path when `info` lists it, else nil: the
+    /// panel, its bands, keys, recap and ref cards are off and no process runs (never dch, never the shim). The forms'
+    /// version gates stay the bundled dch's (`probed`). No shim: XrayTabs.gate, as before.
+    static func gate(_ probed: DchCommand.Binary?, shim: DchShimBackend?) -> String? {
+        if let shim { return shim.offers("xray") ? shim.path : nil }
+        if case .ok(let path) = XrayTabs.gate(probed) { return path }
+        return nil
+    }
+
+    /// #2496: a dch shim is set (the off reason names the shim, XrayButton.offReason; no warm request line, XrayRequests).
+    static var shimmed: @MainActor () -> Bool = { SessionBackends.shim != nil }
+
+    /// #2496: the argv one X-ray run sends to `path`: dch's unchanged; the dch shim's (`path` is its) in the `xray`
+    /// verb's uniform form (DchShimBackend.xrayArgs), nil when the argv has none (the run is refused, nothing runs).
+    nonisolated static func routed(_ path: String, _ args: [String], shim: DchShimBackend? = SessionBackends.shim) -> [String]? {
+        guard let shim, shim.path == path else { return args }
+        return DchShimBackend.xrayArgs(args)
+    }
 
     /// The bundled (else installed) dch's version, probed off main by `warm`; nil until then and under XCTest.
     static var probed: DchCommand.Binary?   // internal: rows set it (#1443)

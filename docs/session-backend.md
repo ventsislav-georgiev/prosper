@@ -222,7 +222,7 @@ it; for dch, when its version is below the gate. Interface 1.0 defines the shim 
   `list-follow`; a 3a Prosper still polls `list` for a shim.
 
 3b (#2495) defines the shim form of the action, history and config verbs below (`### Actions, history and config`).
-The table is dch's argv today; X-ray moves behind the interface in 3c. Each row's file:line is in Appendix A.
+3c (#2496) defines X-ray's (`### X-ray`). The table is dch's argv today. Each row's file:line is in Appendix A.
 
 | Verb | Call | Out | Feature hidden without it |
 |---|---|---|---|
@@ -243,7 +243,7 @@ The table is dch's argv today; X-ray moves behind the interface in 3c. Each row'
 | groups | `--group-set NAME (G\|--auto) --json`, `--group G` on spawn, `group = NAME = REGEX` config lines | action line | group tabs follow Prosper's own patterns only |
 | auto-allow | `--build`, `--config`, `auto_allow`/`sidekick_pattern` config keys | text | Prosper's island stays the only prompt answerer |
 | remote hosts | `--host H ...`, `--ls-json --remote [--follow]`, `--history --json --remote`, `H:NAME` | as local | remote sessions in the Agents window |
-| X-ray | `--xray ...` (below) | JSON | the X-ray panel, recap, refs, requests, tasks |
+| xray | `--xray NAME FORM... --json` (below) | JSON | the X-ray panel (its Context and Activity bands), ⌘⇧X / ⌘⇧Z, recap, ref cards, the phone's X-ray |
 | master move | `--restart NAME --json` with a newer binary | action lines | dch-only (#2378); not part of the interface |
 
 ### Actions, history and config (3b)
@@ -293,18 +293,48 @@ A dch shim's action verbs print these same lines (and its error object for a ref
 `result` is `ok`, `failed`, `interrupted` or `skipped`; a line without `phase` and with `result` is final for
 that name. Output may stream: Prosper's bound on these verbs is an *idle* bound, reset by each chunk.
 
-### X-ray (optional, its own sub-interface)
+### X-ray (optional, 3c)
 
-X-ray is the largest optional area (24 files, about 470 `dch` mentions). Every call is
-`--xray NAME <form> --json`, read as one JSON object, except the follow form, a stream of JSON lines.
-Forms Prosper sends (`AgentWindow/XrayPanel.swift:80-90`, `Server/DchCtl.swift:316-330`): chapters (no form),
-`--tasks`, `--memory`, `--questions`, `--schedules`, `--requests`, `--prompts`, `--refs`, `--since EPOCH`,
-`--search TEXT [--scope project]`, `--chapter ANCHOR`, `--ref TEXT [--scope S] [--full] [--budget-ms N]`,
-`--answer QID - [--notify N]`, `--clear`, `--follow [--tasks --memory] [--schedules]`, plus `--limit N` and
-`--no-github`. A record target is `FILE.json` in place of `NAME` (`AgentWindow/XrayPanel.swift:73-78`).
-The JSON shapes are defined by their Swift decoders today (XrayPanel, XrayFollow, XrayTasks, XrayMemory,
-XraySchedules, XrayRequests, XrayRefCard, XrayRecap); step 4 should freeze them as golden files, as
-remote-frames does. [Q2](#rulings): X-ray is an optional `xray` verb.
+[Q2](#rulings): X-ray is the optional `xray` verb, with dch's JSON as its definition. A dch shim whose `info` lists
+`xray` gets every X-ray call in one uniform form:
+
+```
+xray NAME [FORM ARGS...]          one JSON value on stdout (the follow form: a stream of JSON lines)
+```
+
+It is dch's own X-ray argv with `--xray` read as the verb and `--json` left out: Prosper builds dch's argv and
+rewrites it (`DchShimBackend.xrayArgs`, `SessionBackend/SessionBackend.swift`). The words after a valued flag go as
+they are (a search text may itself start with `-`; `-` alone means the text is on stdin, see Transport). A History
+record is addressed by its NAME (as `history` addresses it in 3b), never by a `FILE.json` path. A form the shim does
+not take answers the error object with `unsupported`; Prosper reads it as that one read refused.
+
+Without `xray` in `verbs`, X-ray is off for the shim: no X-ray button (its tooltip says "X-ray is not offered by the
+dch shim"), no Go menu item, ⌘⇧X and the band toggles do nothing, no recap or ref card, and the phone's handshake
+leaves out its "xray" op (a phone `--xray` ctl is refused). Prosper never sends dch's argv to a shim and never runs dch
+in its place. The phone's X-ray goes to the shim's `xray` verb too, with or without `compat_dch`.
+
+**Forms** (each after `xray NAME`; **dch today:** the same after `--xray NAME`, with `--json`):
+
+- (none): chapters (prompts and commands) as one object.
+- `--tasks`, `--memory`, `--questions`, `--schedules`, `--prompts [--limit N]`, `--refs [--limit N]`.
+- `--search TEXT [--scope project]`, `--chapter ANCHOR`, `--since EPOCH`.
+- `--ref TEXT [--scope S] [--full] [--budget-ms N] [--no-github]`.
+- `--answer QID - [--notify N]` (the answer text on stdin), `--clear`.
+- `--follow [--tasks --memory] [--schedules]`: JSON lines until Prosper ends it (SIGTERM).
+
+Prosper sends a form only when the bundled dch's version takes it (Appendix C): a shim answers the forms of the dch
+it ships with. dch's warm request line (`--xray NAME --requests --json`) and local reader (`--xray --requests
+--json`) are dch-only: with a shim every read is one `xray` call.
+
+**JSON shapes**, by the Swift decoder that reads them (`app/Sources/ProsperApp/AgentWindow/`): chapters
+`XrayChapters.swift` / `XrayPanel.swift` (`XrayPanelModel.parse`); `--tasks` and `--questions` `XrayTasks.swift`;
+`--memory` `XrayMemory.swift`; `--schedules` `XraySchedules.swift`; `--prompts`, `--refs` `XrayRefs.swift`;
+`--search` `XraySearch.swift`; `--ref` `XrayRefCard.swift`; `--since` `XrayRecap.swift`; `--answer`
+`XrayAnswer.swift`; `--follow` `XrayFollow.swift`. Step 4 should freeze them as golden files, as remote-frames does.
+
+**dch today:** `--xray NAME <form> --json`, read as one JSON object, except the follow form, a stream of JSON lines
+(`AgentWindow/XrayPanel.swift:80-90`, `Server/DchCtl.swift:316-330`). A record target is `FILE.json` in place of
+`NAME` (`AgentWindow/XrayPanel.swift:73-78`).
 
 ## Side channels
 
@@ -378,6 +408,14 @@ passive NAME --pid PID / active NAME --pid PID         kept panes stay attached,
 config-set KEY -- VALUE...                   Always allow, group lines: only the keys `config_keys` lists
 ```
 
+**Optional verb (3c):**
+
+```
+xray NAME [FORM ARGS...]                     X-ray: the panel, its bands, recap, ref cards, the phone's X-ray
+```
+
+Forms and JSON in [X-ray](#x-ray-optional-3c): dch's `--xray` argv without `--json`; a record by its NAME.
+
 `config-set` goes with `info`'s `config_keys` (for example `"config_keys": ["auto_allow", "group"]`): list
 `auto_allow` only when your shim answers permission prompts itself; without it Prosper's island answers them. Settings
 says which keys stay Prosper's.
@@ -395,7 +433,7 @@ missing. Nothing else goes on stdout.
 **What changes for a shim.** Prosper lists it with `list` (at most every 2 s per namespace), uses `list` for
 liveness and keep-awake, never moves its sessions to a newer dch (#2378), never runs dch's control-candidate
 search, and offers the phone's raw ctl only when `info` names `compat_dch`. Actions, history and config-set run
-in their 3b forms when `info` lists them; X-ray stays off until 3c defines its form.
+in their 3b forms when `info` lists them; X-ray runs as `xray` when `info` lists it, else it is hidden.
 
 ## How Prosper finds dch
 
@@ -446,8 +484,8 @@ statics, X-ray `*Args`) move as a second wave, about 40 more sites.
 280 call sites rewritten, most of them mechanical (`DchCommand.runIsland(args:env:)` to `backend.list(dir:)`
 and the like). `DchCtl` (the phone's ctl allowlist) stays dch-argv by design: it forwards the phone's dch argv
 and is offered only when the backend is dch or claims `compat_dch` ([Q4](#rulings)). Suggested split:
-3a core verbs + attach (no X-ray, done in #2494), 3b actions, history and config-set (done in #2495), 3c X-ray,
-each its own PR.
+3a core verbs + attach (no X-ray, done in #2494), 3b actions, history and config-set (done in #2495), 3c X-ray
+(the `xray` verb, done in #2496), each its own PR.
 
 **Conformance kit (step 4)** runs against a backend path in a temp namespace (`DCH_SOCKET_DIR` and
 `XDG_STATE_HOME` under a temp dir, never the user's): `info` shape; `create` then `list` shows it

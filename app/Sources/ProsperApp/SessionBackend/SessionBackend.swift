@@ -5,7 +5,7 @@ import Foundation
 // DchBackend speaks today's dch argv exactly (no behaviour change), DchShimBackend speaks interface 1.0's uniform
 // form (`<shim> <verb> [args]`, one JSON value on stdout, `{"error":{"code","message"}}` + exit 1) that a "dch shim"
 // for another multiplexer implements. #2495 (3b): history, the actions and config-set in the shim's form (actArgs,
-// history, configSet); X-ray (3c) still calls DchCommand directly.
+// history, configSet). #2496 (3c): X-ray as the optional `xray` verb (xrayArgs; XrayPanels.gate, routed).
 
 /// The `<shim> info` handshake (docs/session-backend.md "Handshake and versioning"); for dch, derived.
 struct BackendInfo: Equatable, Sendable {
@@ -384,6 +384,29 @@ struct DchShimBackend: SessionBackend {
             if r.status == 0 { r.text.append("killed: \(name)") } else if gone { r.text.append("no session: \(name)") }
         }
         return r
+    }
+
+    /// #2496 (3c): the X-ray forms' flags that take a value (DchCtl's lists) and `--answer`'s two (QID, then TEXT or "-").
+    static let xrayValued: [String: Int] = Dictionary(uniqueKeysWithValues: DchCtl.xrayValued.union(DchCtl.xrayGatedValued).map { ($0, 1) })
+        .merging(["--answer": 2]) { $1 }
+
+    /// #2496 (3c): Prosper's dch X-ray argv (`--xray NAME FORM... --json`) in the `xray` verb's uniform form,
+    /// `xray NAME FORM...`: `--json` goes (one JSON value is the form's output; the follow form JSON lines), every value
+    /// after a valued flag is kept as it is, so a search text "--json" stays. A record target (`NAME.json`) is addressed
+    /// by its NAME (3b's history rule). nil: no `--xray`, no NAME (dch's all-session `--xray --requests`), or a path as
+    /// the target: nothing runs then.
+    static func xrayArgs(_ a: [String]) -> [String]? {
+        guard a.count >= 2, a[0] == "--xray", !a[1].hasPrefix("-"), !a[1].contains("/") else { return nil }
+        let name = a[1].hasSuffix(".json") ? String(a[1].dropLast(5)) : a[1]
+        guard !name.isEmpty else { return nil }
+        var out = ["xray", name], i = 2
+        while i < a.count {
+            let t = a[i], n = xrayValued[t] ?? 0
+            guard i + n < a.count else { return nil }
+            if t != "--json" { out += a[i...(i + n)] }
+            i += n + 1
+        }
+        return out
     }
 
     /// `config-set KEY -- VALUE...`: auto_allow and sidekick_pattern take one value, group and group_color every line's

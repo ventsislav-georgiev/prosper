@@ -490,6 +490,48 @@ final class DchCtlTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "--xray\nalpha\n--chapter\n0\n--json\n")
     }
 
+    /// #2496 (3c): with a dch shim, the phone's "xray" op and its --xray follow the shim's `xray` verb (dch's version does
+    /// not count, no compat_dch needed): listed, the shim gets `xray NAME FORM...` at its own path (never the ctl path,
+    /// never dch); not listed, "xray" leaves ops and an --xray is one 0x13 with nothing run.
+    func testXrayGoesToTheShimsXrayVerbOnlyWhenItOffersIt() throws {
+        let f = try fake("printf '%s\\n' \"$@\" > \"$D/argv\"; printf '{\"chapter\":0}\\n'")
+        let ctlPath = try fake("printf '%s\\n' \"$@\" > \"$D/argv\"; exit 9")
+        let info = { (verbs: Set<String>) in
+            BackendInfo(interface: [1, 0], name: "test-shim", version: "0.1.0", verbs: BackendInfo.required.union(verbs), compatDch: nil)
+        }
+        let offered = DchShimBackend(path: f.path, handshake: info(["xray"]))
+        let core = DchShimBackend(path: f.path, handshake: info([]))
+        for (shim, on) in [(offered, true), (core, false)] {
+            let r = rig(ctlPath.path)
+            r.conn.ctl.xray = { !on }   // dch's own gate says the opposite: the shim's verb decides
+            r.conn.ctl.shim = { shim }
+            XCTAssertEqual(r.conn.ctl.xrayOffered(), on)
+            send(r, DchFrame.encode(DchFrame.machineInfo, []))
+            XCTAssertTrue(wait(5) { all(r).contains { Self.type($0) == DchFrame.machineInfoResp } })
+            let info = Self.object(all(r).first { Self.type($0) == DchFrame.machineInfoResp })
+            XCTAssertEqual((info["ops"] as? [String] ?? []).contains("xray"), on, "the 0x08 reply follows the shim's verb")
+        }
+        let off = rig(ctlPath.path)
+        off.conn.ctl.shim = { core }
+        send(off, Self.ctl(["--xray", "alpha", "--chapter", "0", "--json"]))
+        XCTAssertTrue(wait(5) { !finals(off).isEmpty })
+        XCTAssertEqual(Self.object(finals(off).first)["message"] as? String, DchCtl.xrayOff)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.dir.appendingPathComponent("argv").path), "nothing ran")
+        let on = rig(ctlPath.path)
+        on.conn.ctl.xray = { false }
+        on.conn.ctl.shim = { offered }
+        send(on, Self.ctl(["--xray", "alpha", "--chapter", "0", "--json"]))
+        XCTAssertTrue(wait(5) { finals(on).count == 1 })
+        XCTAssertEqual(Self.object(finals(on).last) as NSDictionary, ["exit": 0] as NSDictionary)
+        XCTAssertEqual(bytes(on, DchFrame.ctlStdout), Data("{\"chapter\":0}\n".utf8))
+        XCTAssertEqual(try String(contentsOf: f.dir.appendingPathComponent("argv"), encoding: .utf8), "xray\nalpha\n--chapter\n0\n")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ctlPath.dir.appendingPathComponent("argv").path), "the ctl path never ran")
+        let none = rig(f.path)
+        none.conn.ctl.xray = { true }
+        none.conn.ctl.shim = { nil }
+        XCTAssertTrue(none.conn.ctl.xrayOffered(), "no shim: dch's gate, as before")
+    }
+
     /// #2169: --prompts, --refs and --limit run only while the host dch is 1.223.0 or later (DchCtlOps.xrayDch); below it they
     /// are refused as an old dch words them, nothing runs, and an existing read still runs.
     func testXrayPromptsFlagsFollowTheDchVersion() throws {

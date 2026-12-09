@@ -482,6 +482,102 @@ final class SessionBackendTests: XCTestCase {
         XCTAssertEqual(dch.count, 0, "dch's argv never ran with a shim")
     }
 
+    // MARK: - #2496 (#2489 step 3c): X-ray as the optional `xray` verb
+
+    /// dch's X-ray argv, built by today's builders (pinned byte for byte: no shim changes them), and the same call in the
+    /// `xray` verb's uniform form: `--json` dropped only in flag position, values kept, a record by its NAME.
+    func testXrayArgvIsDchsAndTheShimsUniformForm() {
+        let t = XrayTarget(name: "api", dir: "/Users/example/sock")
+        let rows: [([String], [String], String)] = [
+            (t.chaptersArgs, ["xray", "api"], "chapters"),
+            (t.args("tasks"), ["xray", "api", "--tasks"], "tasks"),
+            (t.args("clear"), ["xray", "api", "--clear"], "clear"),
+            (t.searchArgs("--json", scope: "project"), ["xray", "api", "--search", "--json", "--scope", "project"], "a search text is a value"),
+            (t.chapterArgs("c7"), ["xray", "api", "--chapter", "c7"], "chapter"),
+            (t.refArgs("#12"), ["xray", "api", "--ref", "#12", "--scope", "project", "--full"], "ref"),
+            (t.lightArgs("#12", budget: 900), ["xray", "api", "--ref", "#12", "--scope", "project", "--budget-ms", "300"], "light ref"),
+            (t.sinceArgs(Date(timeIntervalSince1970: 1_700_000_000)), ["xray", "api", "--since", "1700000000"], "recap"),
+            (t.answerArgs("q1", notify: "n"), ["xray", "api", "--answer", "q1", "-", "--notify", "n"], "answer: text on stdin"),
+            (t.followArgs(tasks: true, schedules: true), ["xray", "api", "--follow", "--tasks", "--memory", "--schedules"], "follow"),
+        ]
+        let dch: [[String]] = [
+            ["--xray", "api", "--json"], ["--xray", "api", "--tasks", "--json"], ["--xray", "api", "--clear", "--json"],
+            ["--xray", "api", "--search", "--json", "--scope", "project", "--json"], ["--xray", "api", "--chapter", "c7", "--json"],
+            ["--xray", "api", "--ref", "#12", "--scope", "project", "--full", "--json"],
+            ["--xray", "api", "--ref", "#12", "--scope", "project", "--budget-ms", "300", "--json"],
+            ["--xray", "api", "--since", "1700000000", "--json"], ["--xray", "api", "--answer", "q1", "-", "--json", "--notify", "n"],
+            ["--xray", "api", "--follow", "--tasks", "--memory", "--schedules", "--json"],
+        ]
+        XCTAssertEqual(rows.map { $0.0 }, dch, "dch's argv unchanged")
+        let shim = DchShimBackend(path: "/Users/example/shim", handshake: Self.info(["xray"]))
+        for (args, form, what) in rows {
+            XCTAssertEqual(DchShimBackend.xrayArgs(args), form, what)
+            XCTAssertEqual(XrayPanels.routed("/Users/example/shim", args, shim: shim), form, "routed to the shim: \(what)")
+            XCTAssertEqual(XrayPanels.routed("/Users/example/dch", args, shim: shim), args, "another path: dch's argv: \(what)")
+            XCTAssertEqual(XrayPanels.routed("/Users/example/shim", args, shim: nil), args, "no shim: unchanged: \(what)")
+        }
+        XCTAssertEqual(DchShimBackend.xrayArgs(["--xray", "api-qa.json", "--json"]), ["xray", "api-qa"], "a record by its NAME")
+        XCTAssertTrue(DchShimBackend.xrayArgs(["--xray", "--requests", "--json"]) == nil, "dch's all-session reader: no form")
+        XCTAssertTrue(DchShimBackend.xrayArgs(["--xray", "/Users/example/api.json", "--json"]) == nil, "a path: no form")
+        XCTAssertTrue(DchShimBackend.xrayArgs(["--xray", ".json", "--json"]) == nil, "no name")
+        XCTAssertTrue(DchShimBackend.xrayArgs(["--xray", "api", "--search"]) == nil, "a value missing")
+        XCTAssertTrue(DchShimBackend.xrayArgs(["--read", "api"]) == nil, "not X-ray")
+        XCTAssertTrue(XrayPanels.routed("/Users/example/shim", ["--xray", "--requests", "--json"], shim: shim) == nil)
+    }
+
+    /// The gate: with a dch shim its `xray` verb decides (the shim's path, else nil), whatever the bundled dch is; no
+    /// shim: XrayTabs.gate as before. The off reason names the shim.
+    @MainActor
+    func testXrayGateIsTheShimsVerbAndItsOffReasonNamesTheShim() {
+        let dch = DchCommand.Binary(path: "/Users/example/dch", version: [1, 280, 0])
+        let offered = DchShimBackend(path: "/Users/example/shim", handshake: Self.info(["xray"]))
+        let core = DchShimBackend(path: "/Users/example/shim", handshake: Self.info([]))
+        XCTAssertEqual(XrayPanels.gate(dch, shim: nil), "/Users/example/dch", "no shim: dch")
+        XCTAssertTrue(XrayPanels.gate(DchCommand.Binary(path: "/Users/example/dch", version: [1, 77, 0]), shim: nil) == nil)
+        XCTAssertEqual(XrayPanels.gate(dch, shim: offered), "/Users/example/shim")
+        XCTAssertEqual(XrayPanels.gate(nil, shim: offered), "/Users/example/shim", "the shim's verb, not dch's probe")
+        XCTAssertTrue(XrayPanels.gate(dch, shim: core) == nil, "not listed: off, never dch")
+        XCTAssertTrue(XrayPanels.gate(dch, shim: DchShimBackend(path: "/Users/example/shim", handshake: nil)) == nil, "no handshake yet")
+
+        let (gate, shimmed) = (XrayPanels.dch, XrayPanels.shimmed)
+        defer { (XrayPanels.dch, XrayPanels.shimmed) = (gate, shimmed) }
+        XrayPanels.dch = { nil }
+        XrayPanels.shimmed = { true }
+        XCTAssertEqual(AgentXrayButton.offReason(nil), AgentXrayButton.noShim)
+        XrayPanels.shimmed = { false }
+        XCTAssertEqual(AgentXrayButton.offReason(nil), AgentXrayButton.noDch)
+        XrayPanels.shimmed = shimmed
+        XCTAssertFalse(XrayPanels.shimmed(), "the XCTest setting is empty: no shim")
+    }
+
+    /// One read and one follow run against a temp shim: it gets `xray NAME FORM...` in the target's namespace and its
+    /// JSON comes back as dch's would.
+    func testXrayReadAndFollowReachTheShimInItsForm() throws {
+        let dir = tempDir(), sock = tempDir().path
+        let path = script(dir, body: """
+        echo "$DCH_SOCKET_DIR" > '\(dir.path)/sock'
+        case "$1 $3" in
+        "xray --tasks") printf '{"schema":1,"tasks":[]}\n' ;;
+        "xray --follow") printf '{"n":1}\n{"n":2}\n' ;;
+        *) echo '{"error":{"code":"unsupported","message":"no such form"}}'; exit 1 ;;
+        esac
+        """)
+        let shim = DchShimBackend(path: path, handshake: Self.info(["xray"]))
+        let t = XrayTarget(name: "api", dir: sock)
+        let args = try XCTUnwrap(XrayPanels.routed(path, t.args("tasks"), shim: shim))
+        let r = offMain { XrayPanels.runBounded(XrayChild(), path, args, t.env, timeout: 10) }
+        XCTAssertEqual(r.status, 0)
+        XCTAssertEqual(String(decoding: r.out, as: UTF8.self), "{\"schema\":1,\"tasks\":[]}\n")
+        let fargs = try XCTUnwrap(XrayPanels.routed(path, t.followArgs(tasks: false, schedules: false), shim: shim))
+        final class Lines: @unchecked Sendable { var all: [Data] = [] }
+        let lines = Lines()
+        let status = offMain { XrayPanels.streamLines(XrayChild(), path, fargs, t.env) { lines.all += $0 } }
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(lines.all.count, 2, "two JSON lines")
+        XCTAssertEqual(calls(dir), "xray api --tasks\nxray api --follow\n")
+        XCTAssertEqual((try? String(contentsOfFile: dir.appendingPathComponent("sock").path, encoding: .utf8)) ?? "", sock + "\n")
+    }
+
     /// A shim's failure reads as its error object's message, else its code, else the exit status; never the raw JSON.
 
     func testShimErrorsShowTheirMessageNotTheirJSON() {

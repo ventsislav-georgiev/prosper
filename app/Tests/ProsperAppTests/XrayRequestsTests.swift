@@ -260,6 +260,23 @@ final class XrayRequestsTests: XCTestCase {
     }
 
     /// A local target never uses it: the cold run, no spawn (red with the dir check gone).
+    /// #2496: with a dch shim no request line is dialled and no local reader asked (dch's own protocols): every read is
+    /// the cold run (its `xray` form, XrayPanels.routed), remote or local alike.
+    func testADchShimRunsEveryReadCold() async {
+        let spawns = Spawns { Child(reply: XrayRequestsTests.echo) }, cold = Cold(), r = requests(spawns)
+        r.shimmed = { true }
+        for target in [Self.remote, XrayTarget(name: "api", dir: "/tmp/dch-test")] {
+            let run = r.run(for: target, cold: cold.run)
+            _ = await run(Self.path, ["--xray", target.name, "--json"], [:])
+        }
+        XCTAssertEqual(spawns.calls, [])
+        XCTAssertEqual(cold.calls, [["--xray", "box:api", "--json"], ["--xray", "api", "--json"]])
+        XCTAssertTrue(r.lines.isEmpty && r.locals.isEmpty)
+        r.shimmed = { false }
+        _ = await r.run(for: Self.remote, cold: cold.run)(Self.path, ["--xray", "box:api", "--json"], [:])
+        XCTAssertEqual(spawns.calls, [["--xray", "box:api", "--requests", "--json"]], "no shim: warm, as before")
+    }
+
     func testALocalTargetNeverUsesIt() async {
         let spawns = Spawns { Child(reply: XrayRequestsTests.echo) }, cold = Cold(), r = requests(spawns)
         let run = r.run(for: XrayTarget(name: "api", dir: "/tmp/dch-test"), cold: cold.run)

@@ -669,7 +669,7 @@ final class DchConnection: @unchecked Sendable {
                 self.queue.async { if !self.closed { self.send(frame) } }
             }
             DispatchQueue.global(qos: .userInitiated).async {
-                answer(DchCommand.gate(ops.binary(), masters: [], minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xray())
+                answer(DchCommand.gate(ops.binary(), masters: [], minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xrayOffered())
             }
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) { answer(false, false) }
         case DchFrame.models, DchFrame.chat:
@@ -764,8 +764,9 @@ final class DchConnection: @unchecked Sendable {
         // did (rframe.c:574-576@v1.54.0; 1.55.0+ runs it, ctl_xray, v1.57.0 rframe.c:682-683). The xray probe
         // may take seconds, so an --xray is vetted off this queue, every other 0x30 here.
         let vet: @Sendable () -> (String?, String?) = {
-            if argv.first == "--xray", !ctl.xray() { return (nil, DchCtl.xrayOff) }
+            if argv.first == "--xray", !ctl.xrayOffered() { return (nil, DchCtl.xrayOff) }
             if let why = DchCtl.refusal(argv, create: create, xrayDch: argv.first == "--xray" ? ctl.xrayDch() : nil) ?? cwdWhy { return (nil, why) }
+            if argv.first == "--xray", let shim = ctl.shim() { return (shim.path, nil) }   // #2496: the shim's xray verb
             return ctl.path().map { ($0, nil) } ?? (nil, "dch is not available on this Mac")
         }
         let vetted = argv.first == "--xray" ? nil : vet()
@@ -784,6 +785,12 @@ final class DchConnection: @unchecked Sendable {
             let follow = DchCtl.follows(argv), timeout = ctl.timeout(of: argv[0]), env = ctl.env()
             // #2172, #2173: an --answer's, --search's or --ref's text on dch's stdin, "-" in its argv (serve's ctl_secret)
             let run = DchCtl.secret(argv, xrayDch: argv.first == "--xray" ? ctl.xrayDch() : nil)
+            // #2496: vet chose a dch shim's path for --xray: its `xray NAME FORM...` (no form: refused, nothing runs);
+            // dch's argv unchanged
+            let shimmed = argv.first == "--xray" && ctl.shim()?.path == path
+            guard let runArgv = shimmed ? DchShimBackend.xrayArgs(run.argv) : run.argv else {
+                return self.ctlFinal(DchControlOps.error(DchCtl.xrayOff))
+            }
             // #1013: serve's ctl_end (serve.c:1512-1514@v1.73.0): none for a follow.
             let end: DispatchTime? = follow ? nil : .now() + timeout
             // #1556: only --xray --follow is counted (serve's CTL_NOCAP, serve.c:1515-1518@v1.99.0), not --follow.
@@ -797,7 +804,7 @@ final class DchConnection: @unchecked Sendable {
             // #1680, serve's ctl_busy (serve.c:1538-1574@v1.99.0): a counted follow busy at its start (nothing out but
             // "dch: busy", exit 1) runs once more DchCtl.retryDelay later, nothing sent, its slot kept; never a third run.
             for attempt in 1...2 {
-                let busy = job.run(path: path, argv: run.argv, env: env, cwd: cwd, follow: follow, cap: ctl.cap, stdin: run.stdin,
+                let busy = job.run(path: path, argv: runArgv, env: env, cwd: cwd, follow: follow, cap: ctl.cap, stdin: run.stdin,
                                    holdBusy: counted && attempt == 1, afterReap: ctl.afterReap, timeout: timeout, grace: ctl.grace(of: argv[0]),
                                    after: ctl.after, send: { self.sendStreamed($0, stall: ctl.stall, end: end) },
                                    reply: { self.ctlFinal($0) })

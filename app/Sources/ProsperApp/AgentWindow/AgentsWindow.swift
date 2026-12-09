@@ -3385,11 +3385,13 @@ struct AgentXrayButton: View {
     static let help = "X-ray (\u{21E7}\u{2318}X)"
     static let noDch = "X-ray needs dch 1.78 or later"
     static let noSession = "No session to X-ray in this pane"
+    /// #2496: a dch shim whose `info` does not list `xray`.
+    static let noShim = "X-ray is not offered by the dch shim"
     static var width: CGFloat { sz(22) }
 
     /// Why the button is off, nil when on: AgentsNSWindow.xrayItem's rule (the gate, then a session).
     @MainActor static func offReason(_ target: XrayTarget?) -> String? {
-        XrayPanels.dch() == nil ? noDch : target == nil ? noSession : nil
+        XrayPanels.dch() == nil ? (XrayPanels.shimmed() ? noShim : noDch) : target == nil ? noSession : nil
     }
 
     /// The drawer is open for this pane on the session it shows (what XrayDrawer draws).

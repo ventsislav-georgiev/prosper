@@ -30,6 +30,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: with a dch shim, history, Resume, Stop, Restart, pin and remove, Move to group, rename, a shell's
   Stop, the X-ray agent switch, kept-pane passive mode and the Always allow and group settings run through the shim
   when it offers them, and are hidden or refused with a reason when it does not. (#2495)
+- Agent Sessions: with a dch shim, X-ray runs through the shim when it offers X-ray; otherwise the X-ray panel, its
+  keys, recaps and ref cards are off and say the shim does not offer it. (#2496)
 - Agent Sessions: the sidebar rebuilds faster: its rows no longer measure PR chip text or look up count symbols on
   every refresh. (#2451)
 - Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.

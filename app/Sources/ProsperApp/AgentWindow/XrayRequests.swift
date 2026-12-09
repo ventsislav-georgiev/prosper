@@ -32,6 +32,8 @@ final class XrayRequests: NSObject {
     /// nil: no warm connection, every read is cold (under XCTest, so no row runs a process; rows put a fake here).
     var spawn: Spawn? = NSClassFromString("XCTestCase") == nil ? XrayRequests.process : nil
     nonisolated static let process: Spawn = { path, args, env in XrayRequestProcess.start(path, args, env) }
+    /// #2496: a dch shim is set (XrayPanels.shimmed); rows set it.
+    var shimmed: @MainActor () -> Bool = { XrayPanels.shimmed() }
     private(set) var lines: [String: XrayRequestLine] = [:]
     /// #2388: the window's local readers, by socket dir (the dial's env names it; one dir in practice, so one reader).
     private(set) var locals: [String: XrayLocalReader] = [:]
@@ -51,7 +53,8 @@ final class XrayRequests: NSObject {
     /// `cold` (#2388). A remote one: a Run that sends the request forms through the target's connection, dialled on its
     /// first request. Any other form, bound stdin (remote), a dial that failed or `busy`: `cold`.
     func run(for target: XrayTarget, cold: @escaping XrayPanels.Run) -> XrayPanels.Run {
-        guard let spawn else { return cold }
+        // #2496: a dch shim has no request line or local reader (dch's own protocols): every read is cold, in its xray form
+        guard let spawn, !shimmed() else { return cold }
         if let dir = target.dir {
             guard localOn(target) else { return cold }
             let reader = locals[dir] ?? XrayLocalReader(spawn: spawn)

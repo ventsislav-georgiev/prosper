@@ -47,6 +47,14 @@ struct DchCtlOps: Sendable {
     var xray: @Sendable () -> Bool = {
         NSClassFromString("XCTestCase") == nil && DchCtl.hasXray(DchCommand.probedVersion(DchCommand.dchPath))
     }
+    /// #2496 (3c): the dch shim the phone's X-ray goes through: its `xray NAME FORM...` at its own path (no compat_dch
+    /// needed) when its `info` lists `xray`; else "xray" leaves ops and --xray is refused. nil: dch, as before.
+    var shim: @Sendable () -> DchShimBackend? = { SessionBackends.shim }
+    /// #2496: "xray" in ops and --xray allowed: with a dch shim its `xray` verb decides, else `xray` (dch's version).
+    func xrayOffered() -> Bool {
+        if let s = shim() { return s.offers("xray") }
+        return xray()
+    }
     /// #2169, #2172: the host dch's version for --xray's gated flags (DchCtl.xrayGated), the same cached probe. Under XCTest nil.
     var xrayDch: @Sendable () -> [Int]? = {
         NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion(DchCommand.dchPath) : nil

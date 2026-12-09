@@ -1,0 +1,97 @@
+{
+  "entry": "2496",
+  "filter": "SessionBackendTests|DchCtlTests/testXrayGoesToTheShimsXrayVerbOnlyWhenItOffersIt|XrayRequestsTests/testADchShimRunsEveryReadCold",
+  "mutants": [
+    {
+      "name": "gate-ignores-xray-verb",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "if let shim { return shim.offers(\"xray\") ? shim.path : nil }",
+      "new": "if let shim { return shim.path }",
+      "expect": "killed"
+    },
+    {
+      "name": "gate-falls-to-dch-with-shim",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "if let shim { return shim.offers(\"xray\") ? shim.path : nil }",
+      "new": "if let shim, shim.offers(\"xray\") { return shim.path }",
+      "expect": "killed"
+    },
+    {
+      "name": "routed-ignores-path",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "old": "guard let shim, shim.path == path else { return args }",
+      "new": "guard let shim else { return args }",
+      "expect": "killed"
+    },
+    {
+      "name": "xray-keeps-json",
+      "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+      "old": "if t != \"--json\" { out += a[i...(i + n)] }",
+      "new": "out += a[i...(i + n)]",
+      "expect": "killed"
+    },
+    {
+      "name": "xray-values-not-skipped",
+      "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+      "old": "let t = a[i], n = xrayValued[t] ?? 0",
+      "new": "let t = a[i], n = 0",
+      "expect": "killed"
+    },
+    {
+      "name": "xray-record-keeps-suffix",
+      "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+      "old": "let name = a[1].hasSuffix(\".json\") ? String(a[1].dropLast(5)) : a[1]",
+      "new": "let name = a[1]",
+      "expect": "killed"
+    },
+    {
+      "name": "xray-nameless-allowed",
+      "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+      "old": "guard a.count >= 2, a[0] == \"--xray\", !a[1].hasPrefix(\"-\"),",
+      "new": "guard a.count >= 2, a[0] == \"--xray\",",
+      "expect": "killed"
+    },
+    {
+      "name": "requests-warm-with-shim",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+      "old": "guard let spawn, !shimmed() else { return cold }",
+      "new": "guard let spawn else { return cold }",
+      "expect": "killed"
+    },
+    {
+      "name": "off-reason-says-dch",
+      "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+      "old": "(XrayPanels.shimmed() ? noShim : noDch)",
+      "new": "noDch",
+      "expect": "killed"
+    },
+    {
+      "name": "ctl-offered-ignores-verb",
+      "file": "app/Sources/ProsperApp/Server/DchCtl.swift",
+      "old": "if let s = shim() { return s.offers(\"xray\") }",
+      "new": "if shim() != nil { return true }",
+      "expect": "killed"
+    },
+    {
+      "name": "ctl-handshake-uses-dch-gate",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xrayOffered())",
+      "new": "minimum: AgentIsland.reviveNoMessageMinimum).isOK, ctl.xray())",
+      "expect": "killed"
+    },
+    {
+      "name": "ctl-vet-uses-ctl-path",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "if argv.first == \"--xray\", let shim = ctl.shim() { return (shim.path, nil) }",
+      "new": "if argv.first == \"--xray\", let shim = ctl.shim(), shim.path.isEmpty { return (shim.path, nil) }",
+      "expect": "killed"
+    },
+    {
+      "name": "ctl-sends-dch-argv",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "guard let runArgv = shimmed ? DchShimBackend.xrayArgs(run.argv) : run.argv else {",
+      "new": "guard let runArgv = Optional(run.argv) else {",
+      "expect": "killed"
+    }
+  ]
+}
