@@ -1,0 +1,55 @@
+{
+ "entry": "2497",
+ "filter": "SessionBackendConformanceTests",
+ "mutants": [
+  {
+   "name": "2497-create-group-flag",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "group.map { [\"--group\", $0] }",
+   "new": "group.map { [\"-g\", $0] }",
+   "expect": "killed"
+  },
+  {
+   "name": "2497-xray-keeps-json",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "if t != \"--json\" { out += a[i...(i + n)] }",
+   "new": "if true { out += a[i...(i + n)] }",
+   "expect": "killed"
+  },
+  {
+   "name": "2497-attach-force-word",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "let args = [\"attach\", key.name] + (force ? [\"--force\"] : [])",
+   "new": "let args = [\"attach\", key.name] + (force ? [\"-f\"] : [])",
+   "expect": "killed"
+  },
+  {
+   "name": "2497-act-keeps-json",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "let rest = a.dropFirst().filter { $0 != \"--json\" }",
+   "new": "let rest = a.dropFirst().filter { _ in true }",
+   "expect": "killed"
+  },
+  {
+   "name": "2497-recap-refs-key",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRecap.swift",
+   "old": "let rs = o[\"refs\"] as? [Any]",
+   "new": "let rs = o[\"ref_list\"] as? [Any]",
+   "expect": "killed"
+  },
+  {
+   "name": "2497-tasks-row-key",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "let t = row.task ?? row.question",
+   "new": "let t = row.question",
+   "expect": "killed"
+  },
+  {
+   "name": "2497-chapter-text-key",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapterCard.swift",
+   "old": "guard let raw = e?[\"text\"] as? String else { return nil }",
+   "new": "guard let raw = e?[\"body\"] as? String else { return nil }",
+   "expect": "killed"
+  }
+ ]
+}

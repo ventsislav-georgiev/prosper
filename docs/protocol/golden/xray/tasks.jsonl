@@ -1,0 +1,3 @@
+{"schema":1,"block":"tasks","source":"claude","session":"api","title":"api"}
+{"task":{"id":"1","title":"Fix the login test","status":"active","active":"Fixing the login test","created":"2026-01-02T03:04:05Z","updated":"2026-01-02T03:04:05Z"}}
+{"done":true,"count":1}

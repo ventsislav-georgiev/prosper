@@ -1,0 +1,3 @@
+{"schema":1,"block":"questions","source":"dch","session":"api","answer":true}
+{"question":{"id":"q1","title":"Ship the login fix today?","status":"pending","options":["yes","no"],"recommended":"yes","asker":"api","created":"2026-01-02T03:04:05Z"}}
+{"done":true,"count":1}

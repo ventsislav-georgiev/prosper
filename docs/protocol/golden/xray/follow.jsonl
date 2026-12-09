@@ -1,0 +1,12 @@
+{"schema":1,"snapshot":{"schema":1,"session":"api","corpus":"claude","complete":true,"chapters":[{"anchor":"c1:0","offset":0,"i":1,"title":"Fix the login test","kind":"prompt"}],"refs":[{"key":"issue:#12","shape":"issue","text":"#12","count":2}],"dropped_keys":0}}
+{"schema":1,"chapter":{"anchor":"c1:100","offset":100,"i":2,"title":"Rerun the api suite","kind":"prompt"}}
+{"schema":1,"ref":{"key":"pull:#7","shape":"pull","text":"#7","count":1}}
+{"schema":1,"block":"tasks","source":"claude","session":"api"}
+{"task":{"id":"1","title":"Fix the login test","status":"active"}}
+{"done":true,"count":1}
+{"schema":1,"block":"memory","source":"claude"}
+{"memory":{"id":"m1","title":"Build","kind":"project","scope":"project","path":"/Users/example/project/CLAUDE.md"}}
+{"done":true,"count":1}
+{"schema":1,"block":"schedules","source":"claude","session":"api","live":true}
+{"schedule":{"id":"s1","kind":"cron","status":"pending","cron":"*/5 * * * *"}}
+{"done":true}

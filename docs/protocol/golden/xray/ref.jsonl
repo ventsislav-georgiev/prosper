@@ -1,0 +1,3 @@
+{"schema":1,"first":{"session":"api","key":"issue:#12","shape":"issue","text":"#12","elapsed_ms":3}}
+{"schema":1,"mention":{"session":"api","chapter":"c1:0","at":1767323045,"line":"see #12 for the login test","offset":0}}
+{"schema":1,"done":true,"partial":false,"counts":{"session":1,"project":1,"project_sessions":1}}

@@ -1,0 +1,3 @@
+{"schema":1,"block":"schedules","source":"claude","session":"api","live":true}
+{"schedule":{"id":"s1","kind":"cron","status":"pending","recurring":true,"durable":false,"cron":"*/5 * * * *","human":"every 5 minutes","prompt":"check the build","next":"2026-01-02T03:05:00Z","fires":0}}
+{"done":true}

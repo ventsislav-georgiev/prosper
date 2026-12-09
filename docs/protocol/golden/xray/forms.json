@@ -1,0 +1,16 @@
+{
+  "comment": "X-ray's JSON shapes frozen (#2497). One minimal valid sample per form Prosper's Mac reads; app/Tests/ProsperAppTests/XrayGoldenTests.swift decodes each with the product decoder, scripts/dch-shim-conformance/check.py checks a shim's `xray NAME FORM...` answer against the same file (keys and JSON types, never values). args: the words after `xray NAME` (ANCHOR, QID: taken from the chapters and questions answers). lines: JSON lines rather than one value. required: keys at least one line (or the object) must carry.",
+  "forms": [
+    {"form": "chapters", "args": [], "file": "chapters.json", "lines": false, "required": ["schema", "chapters"], "decoder": "XrayChapters.parse, XrayRefs.parse (XrayPanelModel.parse .chapters)"},
+    {"form": "tasks", "args": ["--tasks"], "file": "tasks.jsonl", "lines": true, "required": ["schema", "done"], "decoder": "XrayTasks.parse (XrayPanelModel.parse .tasks)"},
+    {"form": "questions", "args": ["--questions"], "file": "questions.jsonl", "lines": true, "required": ["schema", "done"], "decoder": "XrayTasks.parse (XrayPanelModel.parse .questions)"},
+    {"form": "memory", "args": ["--memory"], "file": "memory.jsonl", "lines": true, "required": ["schema", "done"], "decoder": "XrayMemory.parse"},
+    {"form": "schedules", "args": ["--schedules"], "file": "schedules.jsonl", "lines": true, "required": ["schema", "done"], "decoder": "XraySchedules.parse"},
+    {"form": "search", "args": ["--search", "conformance"], "file": "search.json", "lines": false, "required": ["schema", "hits"], "decoder": "XraySearch.parse"},
+    {"form": "chapter", "args": ["--chapter", "ANCHOR"], "file": "chapter.json", "lines": false, "required": ["schema", "entries"], "decoder": "XrayChapterRead.parse"},
+    {"form": "ref", "args": ["--ref", "#12", "--scope", "project", "--full"], "file": "ref.jsonl", "lines": true, "required": ["schema", "done"], "decoder": "XrayRefStream.parse"},
+    {"form": "since", "args": ["--since", "0"], "file": "since.json", "lines": false, "required": ["schema", "chapters", "refs"], "decoder": "XrayRecap.parse"},
+    {"form": "answer", "args": ["--answer", "QID", "-", "--notify", "NAME"], "file": "answer.json", "lines": false, "required": ["answered"], "decoder": "XrayAnswerResult.parse"},
+    {"form": "follow", "args": ["--follow", "--tasks", "--memory", "--schedules"], "file": "follow.jsonl", "lines": true, "required": ["schema", "snapshot"], "decoder": "XrayFollow.take"}
+  ]
+}

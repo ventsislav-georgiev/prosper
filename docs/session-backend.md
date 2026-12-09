@@ -25,6 +25,7 @@ error text Prosper parses; [Appendix C](#appendix-c-version-gates) every version
 - [Side channels](#side-channels)
 - [Timing Prosper relies on](#timing-prosper-relies-on)
 - [Writing a dch shim](#writing-a-dch-shim)
+- [Checking your shim](#checking-your-shim)
 - [How Prosper finds dch](#how-prosper-finds-dch)
 - [Step 3 plan](#step-3-plan)
 - [Rulings](#rulings)
@@ -331,7 +332,11 @@ it ships with. dch's warm request line (`--xray NAME --requests --json`) and loc
 `XrayChapters.swift` / `XrayPanel.swift` (`XrayPanelModel.parse`); `--tasks` and `--questions` `XrayTasks.swift`;
 `--memory` `XrayMemory.swift`; `--schedules` `XraySchedules.swift`; `--prompts`, `--refs` `XrayRefs.swift`;
 `--search` `XraySearch.swift`; `--ref` `XrayRefCard.swift`; `--since` `XrayRecap.swift`; `--answer`
-`XrayAnswer.swift`; `--follow` `XrayFollow.swift`. Step 4 should freeze them as golden files, as remote-frames does.
+`XrayAnswer.swift`; `--follow` `XrayFollow.swift`. They are frozen as golden files (step 4, #2497), one minimal sample per
+form in `docs/protocol/golden/xray/` (`forms.json` names each form's file and argv); `SessionBackendConformanceTests`
+decodes every one with these decoders, so a decoder change that stops reading the frozen shape fails CI. `--prompts`,
+`--refs` and `--clear` have no golden: only the phone's raw ctl sends the first two, and Prosper reads no answer from
+`--clear`.
 
 **dch today:** `--xray NAME <form> --json`, read as one JSON object, except the follow form, a stream of JSON lines
 (`AgentWindow/XrayPanel.swift:80-90`, `Server/DchCtl.swift:316-330`). A record target is `FILE.json` in place of
@@ -437,6 +442,52 @@ missing. Nothing else goes on stdout.
 liveness and keep-awake, never moves its sessions to a newer dch (#2378), never runs dch's control-candidate
 search, and offers the phone's raw ctl only when `info` names `compat_dch`. Actions, history and config-set run
 in their 3b forms when `info` lists them; X-ray runs as `xray` when `info` lists it, else it is hidden.
+
+## Checking your shim
+
+The conformance kit runs your shim the way Prosper does and says, check by check, what Prosper would not accept
+(#2497). Python 3, standard library only:
+
+```
+python3 -B scripts/dch-shim-conformance/check.py /Users/example/bin/my-shim [--verbose] [--only VERB...] [--timeout S]
+```
+
+- **Its own namespace.** Every call gets `DCH_SOCKET_DIR`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`,
+  `DCH_CONFIG` and `HOME` under one temp folder the kit makes and removes at the end (after killing the sessions it
+  created, by name; never a row it did not create), with `DCH_SESSION`, `CLAUDECODE` and `CLAUDE_CODE_*` removed.
+  When `list` in that fresh namespace is not `[]`, or a second namespace lists anything after the first `create`, the
+  shim does not keep namespaces apart (say it talks to your default server): the kit stops there with one
+  `FAIL setup` line and exit 1, before any other create, rename or kill, so none of your sessions is touched.
+- **Prosper's argv.** Each call is the argv Prosper sends, from `scripts/dch-shim-conformance/argv.json`;
+  `SessionBackendConformanceTests` builds every entry with Prosper's own code (`DchShimBackend` and the builders it
+  rewrites), so the kit cannot drift from the app.
+- **Bounded.** Each call is killed by its pid past `--timeout` (10 s; `say` 75 s). `list` and `read` also fail past
+  Prosper's 4 s island bound.
+- **One line per check**, then `N passed, N failed, N skipped`. Exit 0 only with no FAIL (2: a bad command line).
+  - `PASS check  what was checked`.
+  - `FAIL check  what Prosper wants, then what your shim did` (its exit status and the start of its stdout).
+  - `SKIP check  why`: an optional verb `info` does not list (Prosper never runs it either), an X-ray form your shim
+    answers `unsupported` or with an error (nothing to compare), or a check only a person can make.
+- `--only VERB...` runs those verbs' checks (`info`, a required verb, or an optional verb word); `info` and the first
+  `create` always run, as every check needs them. `--verbose` prints every call, its exit and its stdout.
+
+| Checks | What passes |
+|---|---|
+| `info`, `info.unknown-verb` | the handshake's keys and types; an unknown verb is exit 1 with `unsupported` |
+| `list.empty`, `list.row`, `list.namespace` | `[]` in a fresh namespace; a row's required keys and the optional ones typed and in range; another `DCH_SOCKET_DIR` lists nothing |
+| `create`, `create.name-taken`, `create.bad-name`, `create.group`, `create.literal-argv` | `create api -- /bin/cat` is listed within 2 s; `name_taken` again; `bad_name` for a leading `-` (or `unsupported`), `/`, a bidi or control code point, 256 bytes and `serve`; `--group`; `create api-c -- -kl` kills nothing |
+| `read`, `read-ansi`, `read.no-session` | `{"screen", "cursor"}` (cursor optional, 1-based) or `no_mirror`; an error object for a missing session |
+| `send`, `keys` | `{}` (`send` may answer `not_reading`) |
+| `rename`, `rename-flag`, `rename-clear`, `rename.no-session` | `{}`, and `list`'s `alias` (when it has one) follows, an alias `--force` included; `no_session` |
+| `attach.first-bytes`, `attach.echo`, `attach.resize`, `attach.detach` | on a pty the kit opens: screen bytes within 3 s; typed bytes come back; after a 100x30 `TIOCSWINSZ` `list`'s `cols`/`rows` say so (SKIP when `list` has no size: then check by hand that a resize redraws); closing the pty is exit 0 with the session still listed |
+| `kill`, `kill.listed`, `kill.no-session` | `{}`, the session leaves `list` and the other stays; `no_session` |
+| `status`, `say`, `list-follow` | when listed: `{"state"}`; one JSON object; the first line is `list`'s array |
+| `history`, `group-set`, `pin`, `unpin`, `stop`, `revive`, `restart`, `forget` | when listed: an array of named records; [action lines](#action-output) (`name` with `phase` or a final `result`) or the error object |
+| `stop-shell`, `view-agent`, `passive`, `active`, `config-set` | when listed: their documented objects or the error object; `config-set` once per `config_keys` key |
+| `xray.<form>` | when `xray` is listed: each form in `forms.json` (`chapter` and `answer` use the anchor and question id the earlier answers named) against its golden: every golden key your answer has carries the golden's JSON type, and the form's required keys are there. Values are never compared |
+
+The kit is tested against `scripts/dch-shim-conformance/testdata/stub-shim.py` (state in a file in its namespace)
+and broken copies of it (a wrong error code, a missing row key, a wrongly typed X-ray key).
 
 ## How Prosper finds dch
 
