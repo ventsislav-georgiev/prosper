@@ -38,7 +38,7 @@ tag from the now-released section and put it on the new top draft.
   decoders are tested against. (#2497)
 - Session backends: Prosper ships a reference dch shim over tmux (scripts/dch-shim-tmux) and a guide to writing one,
   docs/dch-shims.md, with verb-by-verb maps for rex, herdr and cmux; the conformance kit now fails a shim whose
-  targets match a name by prefix (kill ap must not kill api) or that loses a trailing ";" from sent text. (#2498)
+  targets match a name by prefix (kill ap must not kill api) or that loses a trailing ";" from sent text or a session name. (#2498, #2511)
 - Agent Sessions: with a dch shim, X-ray runs through the shim when it offers X-ray; otherwise the X-ray panel, its
   keys, recaps and ref cards are off and say the shim does not offer it. (#2496)
 - Agent Sessions: Prosper runs its own bundled dch even when Homebrew has the same version installed; a newer

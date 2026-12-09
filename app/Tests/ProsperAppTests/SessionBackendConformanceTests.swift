@@ -320,5 +320,6 @@ final class SessionBackendConformanceTests: XCTestCase {
         XCTAssertFalse(r.out.split(separator: "\n").contains { $0.hasPrefix("FAIL") }, r.out)
         XCTAssertTrue(r.out.contains(" 0 failed,"), r.out)
         XCTAssertTrue(r.out.contains("PASS  send.semicolon"), r.out)
+        XCTAssertTrue(r.out.contains("PASS  name.semicolon"), r.out)   // a name "api;" beside "api"
     }
 }

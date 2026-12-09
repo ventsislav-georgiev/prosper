@@ -485,7 +485,7 @@ python3 -B scripts/dch-shim-conformance/check.py /Users/example/bin/my-shim [--v
 | `send`, `keys` | `{}` (`send` may answer `not_reading`) |
 | `rename`, `rename-flag`, `rename-clear`, `rename.no-session` | `{}`, and `list`'s `alias` (when it has one) follows, an alias `--force` included; `no_session` |
 | `attach.first-bytes`, `attach.echo`, `attach.resize`, `attach.detach` | on a pty the kit opens: screen bytes within 3 s; typed bytes come back; after a 100x30 `TIOCSWINSZ` `list`'s `cols`/`rows` say so (SKIP when `list` has no size: then check by hand that a resize redraws); closing the pty is exit 0 with the session still listed |
-| `kill`, `kill.listed`, `kill.no-session`, `read.prefix`, `kill.prefix` | `{}`, the session leaves `list` and the other stays; `no_session`; `read ap` and `kill ap` (a strict prefix of a live `api`) answer `no_session` and `api` stays |
+| `kill`, `kill.listed`, `kill.no-session`, `read.prefix`, `kill.prefix`, `name.semicolon` | `{}`, the session leaves `list` and the other stays; `no_session`; `read ap` and `kill ap` (a strict prefix of a live `api`) answer `no_session` and `api` stays; a name `api;` is created, read, sent to and killed beside `api`, which stays listed (SKIP when the shim answers `bad_name` to it) |
 | `status`, `say`, `list-follow` | when listed: `{"state"}`; one JSON object; the first line is `list`'s array |
 | `history`, `group-set`, `pin`, `unpin`, `stop`, `revive`, `restart`, `forget` | when listed: an array of named records; [action lines](#action-output) (`name` with `phase` or a final `result`) or the error object |
 | `stop-shell`, `view-agent`, `passive`, `active`, `config-set` | when listed: their documented objects or the error object; `config-set` once per `config_keys` key |

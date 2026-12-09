@@ -38,6 +38,7 @@ CONFIG_KEYS = {"auto_allow", "sidekick_pattern", "group", "group_color"}
 RESULTS = {"ok", "failed", "interrupted", "skipped"}
 HOT_BOUND = 4.0   # list and read: Prosper's island bound (docs "Timing Prosper relies on")
 MAIN, QA, ACT, LITERAL = "api", "api-qa", "api-b", "api-c"
+SEMI = MAIN + ";"   # a kit-made twin of MAIN whose name ends in tmux's command separator
 PREFIX = MAIN[:-1]   # "ap": a strict prefix of MAIN, never created
 
 
@@ -482,6 +483,42 @@ class Kit:
         else:
             self.expect_error("kill.prefix", r, {"no_session"}, "kill %s while %s lives" % (PREFIX, MAIN))
 
+    def check_name_semicolon(self):
+        """A NAME ending in `;` is a name like any other (tmux reads a word ending in `;` as its command separator, so
+        an unescaped target `api;` means `api` plus an empty command). Kit-made SEMI (in self.created through run, so
+        cleanup kills only it) lives beside MAIN: list shows both, read and send answer, kill removes only SEMI. A shim
+        that refuses `;` in a name (bad_name) SKIPs: that is its right."""
+        r = self.run(self.argv("create", SEMI))
+        if self.is_error(r, {"bad_name"}):
+            return self.skip("name.semicolon", "the shim refuses a name ending in ; (bad_name)")
+        if r.status != 0 or self.row(SEMI, wait=2.0) is None:
+            return self.fail("name.semicolon", "create %s: want it listed within 2 s, got %s" % (SEMI, r.brief()))
+        problems = []
+        if self.row(MAIN) is None:
+            problems.append("%s left list when %s was created" % (MAIN, SEMI))
+        rd = self.run(self.argv("read", SEMI))
+        if rd.status != 0 and not self.is_error(rd, {"no_mirror"}):
+            problems.append("read %s: %s" % (SEMI, rd.brief()))
+        sd = self.run(["send", SEMI, "--", "semi-name"])
+        if sd.status != 0 and not self.is_error(sd, {"not_reading"}):
+            problems.append("send %s: %s" % (SEMI, sd.brief()))
+        k = self.run(self.argv("kill", SEMI))
+        if k.status != 0:
+            problems.append("kill %s: %s" % (SEMI, k.brief()))
+        end = time.monotonic() + 2.0
+        while self.row(SEMI) is not None and time.monotonic() < end:
+            time.sleep(0.2)
+        if self.row(SEMI) is not None:
+            problems.append("%s still listed after kill" % SEMI)
+        if self.row(MAIN) is None:
+            problems.append("kill %s killed %s" % (SEMI, MAIN))
+            self.run(self.argv("create", MAIN))   # so the later checks still run
+            self.row(MAIN, wait=2.0)
+        if problems:
+            self.fail("name.semicolon", "; ".join(problems))
+        else:
+            self.ok("name.semicolon", "%s created, read, sent to and killed beside %s, which stayed listed" % (SEMI, MAIN))
+
     def check_kill(self):
         if self.row(QA) is None:
             self.run(self.argv("create", QA))
@@ -495,6 +532,7 @@ class Kit:
             self.fail("kill.listed", "after kill %s: want it gone and %s still listed" % (QA, MAIN))
         self.expect_error("kill.no-session", self.run(self.argv("kill", QA)), {"no_session"}, "kill of a missing session")
         self.check_prefix()   # after QA is gone: with api-qa live, "ap" is ambiguous and tmux-like resolvers refuse it
+        self.check_name_semicolon()
 
     def check_optional(self):
         for verb in ["status", "say", "list-follow"]:
