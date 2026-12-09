@@ -5,22 +5,22 @@
   {
    "name": "M1",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "AgentIsland.controlsNote(why, shim: store?.shim != nil)",
-   "new": "AgentIsland.controlsNote(why, shim: false)",
+   "old": "AgentIsland.controlsNote(why, shim: store?.shim != nil,",
+   "new": "AgentIsland.controlsNote(why, shim: false,",
    "expect": "killed"
   },
   {
    "name": "M2",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "killOn: store.verbGate(\"kill\").isOK, shimmed: store.shim != nil)",
-   "new": "killOn: store.verbGate(\"kill\").isOK, shimmed: false)",
+   "old": "stopOn: store.stopOn, shimmed: store.shim != nil)",
+   "new": "stopOn: store.stopOn, shimmed: false)",
    "expect": "killed"
   },
   {
    "name": "M3",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "AgentIsland.controlsNote(why, shim: store.shim != nil)",
-   "new": "AgentIsland.controlsNote(why, shim: false)",
+   "old": "AgentIsland.controlsNote(why, shim: store.shim != nil,",
+   "new": "AgentIsland.controlsNote(why, shim: false,",
    "expect": "killed"
   },
   {
@@ -33,8 +33,8 @@
   {
    "name": "M5",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
-   "old": "shim ? \"Resume, Restart and Stop",
-   "new": "!shim ? \"Resume, Restart and Stop",
+   "old": "guard shim else { return \"Controls",
+   "new": "guard !shim else { return \"Controls",
    "expect": "killed"
   }
  ]

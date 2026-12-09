@@ -568,6 +568,11 @@ final class AgentIslandStore: ObservableObject {
     /// #2495: Stop's gate: restartGate for dch (1.24.1, as before), the shim's `stop` verb for a dch shim.
     var stopGate: DchCommand.Gate { shimGate("stop") ?? restartGate }
 
+    /// #2512: Restart's and Stop's base gate: resumeGate without a shim (as before); under a dch shim each one's own
+    /// verb only (restart, stop), never revive. Their "(needs ...)" hints (restartNeeds, stopNeeds) still apply.
+    var restartOn: Bool { shim == nil ? resumeGate.isOK : restartGate.isOK }
+    var stopOn: Bool { shim == nil ? resumeGate.isOK : stopGate.isOK }
+
     /// #2495: a row Stop can name: any row of a dch shim (its `list` need not carry a master version), else
     /// AgentIsland.canStop (a dch master at 1.24.0 or later).
     func canStop(_ s: AgentSession) -> Bool { shim != nil || AgentIsland.canStop(s) }
@@ -816,6 +821,8 @@ struct AgentIslandView: View {
         var pinTitle: String? = nil
         /// #2507: Kill's and Message's own gates (store.verbGate("kill"), ("say")); nil: `refused` decides, as before.
         var killOn: Bool? = nil, messageOn: Bool? = nil
+        /// #2512: Restart's and Stop's own gates (store.restartOn, stopOn); nil: `refused` decides, as before.
+        var restartOn: Bool? = nil, stopOn: Bool? = nil
         /// #2510: under a dch shim the note names the revive family only (AgentIsland.controlsNote).
         var shimmed = false
         var id: AgentSessionKey { session.key }
@@ -826,8 +833,12 @@ struct AgentIslandView: View {
         }
         /// #627: a name dch would read as a flag gets no Restart or Stop at all.
         var controls: Bool { AgentIsland.passable(session.name) }
-        var restartEnabled: Bool { refused == nil && needs == nil && controls }
-        var stopEnabled: Bool { refused == nil && stopNeeds == nil && controls && canStop }
+        var restartEnabled: Bool { (restartOn ?? (refused == nil)) && needs == nil && controls }
+        var stopEnabled: Bool { (stopOn ?? (refused == nil)) && stopNeeds == nil && controls && canStop }
+        /// The gate's note under the menus: nil while the base gate passes (#2510, #2512: names only what is off).
+        var note: String? {
+            refused.map { AgentIsland.controlsNote($0, shim: shimmed, restartOn: restartOn ?? false, stopOn: stopOn ?? false) }
+        }
         var killEnabled: Bool { (killOn ?? (refused == nil)) && AgentIsland.killArgs(session.name) != nil }
         var messageEnabled: Bool { (messageOn ?? (refused == nil)) && controls }
     }
@@ -840,7 +851,7 @@ struct AgentIslandView: View {
                   restart: { onRestart(s) }, refused: refused, stop: { onStop(s) }, canStop: store.canStop(s),
                   needs: needs, stopNeeds: store.stopNeeds, kill: { onKill(s) }, message: { onMessage(s) }, pin: { onPinLive(s) },
                   pinTitle: AgentWindowControls.pinLiveTitle(s, store: store), killOn: killOn, messageOn: messageOn,
-                  shimmed: store.shim != nil)   // #2510
+                  restartOn: store.restartOn, stopOn: store.stopOn, shimmed: store.shim != nil)   // #2510, #2512
         }
     }
 
@@ -870,7 +881,7 @@ struct AgentIslandView: View {
                    MenuLine(title: AgentIsland.killLabel, enabled: r.killEnabled)]   // #744
             if let t = r.pinTitle { out.append(MenuLine(title: t)) }
         }
-        if let why = r.refused { out.append(MenuLine(title: AgentIsland.controlsNote(why, shim: r.shimmed), enabled: false, note: true)) }
+        if let note = r.note { out.append(MenuLine(title: note, enabled: false, note: true)) }
         return out
     }
 

@@ -401,7 +401,7 @@ keys NAME KEY...                             {}
 
 The phone shows only the actions the shim offers: its handshake lists history, revive (and Resume with no message), restart, stop, pin (needs `pin` and `unpin`), and forget only for the verbs `info` names; `groups` (Prosper's own group list) stays.
 
-On the Mac, each control follows its own verb: Kill (`kill`) and New session and New shell (`create`) are always on, Message needs `say`, Resume needs `revive`; a shim without `revive` keeps Kill and New session, and Message when it offers `say`.
+On the Mac, each control follows its own verb: Kill (`kill`) and New session and New shell (`create`) are always on, Message needs `say`, Resume needs `revive`, Restart needs `restart` and Stop needs `stop`; a shim without `revive` keeps Kill and New session, Message when it offers `say`, and Restart and Stop when it offers theirs.
 
 Optional: `status`, `say`, `list --follow` (declare `status`, `say`, `list-follow` in `info`'s `verbs`).
 

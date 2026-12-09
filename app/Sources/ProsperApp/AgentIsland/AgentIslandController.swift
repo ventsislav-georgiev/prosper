@@ -1188,7 +1188,7 @@ final class AgentIslandController {
     /// QA #572 F2: the rows are fixed now; the answer acts on no other row.
     /// #2060: `group`, a group header's name and its rows: the question and its answer reach those rows only.
     func askStopAll(global: Bool = false, group: (name: String, rows: [AgentSession])? = nil) {
-        guard let store, store.restartGate.isOK else { return }
+        guard let store, store.stopGate.isOK else { return }   // #2512: Stop's own gate (restartGate for dch, as before)
         let t = store.stopTargets(global: global, in: group?.rows)
         guard !t.stop.isEmpty else { return }
         store.dropQuestions()
@@ -1433,22 +1433,26 @@ final class AgentIslandController {
     /// #897: the "..." items' gates, shared by the island's menu and the window's sidebar "..." (one rule, two menus).
     /// `on`: the base gate (resumeGate); `needs`: Restart's and Stop's dch hint; no store: no live session.
     /// #2507: `create`, `killOn`, `say`: New session's, Kill's and Message all's own gates (store.verbGate); `on` without a shim.
+    /// #2512: `restartOn`, `stopOn`: Restart's and Stop's (store.restartOn, stopOn); `stopNeeds`: Stop's own hint
+    /// (store.stopNeeds, the same as `needs` for dch). Without a shim both gates are `on`, as before.
     struct ControlGates: Equatable {
         let on: Bool
-        var create = false, killOn = false, say = false
+        var create = false, killOn = false, say = false, restartOn = false, stopOn = false
         let needs: String?
+        var stopNeeds: String? = nil
         let live: Bool
         let stopTab: Bool, stopAll: Bool, killTab: Bool, killAll: Bool
         /// Restart stale agents and Restart all agents (force): off with history only (#580 addendum 2: and below 1.24.1).
-        var restart: Bool { on && needs == nil && live }
-        func stop(global: Bool) -> Bool { on && needs == nil && (global ? stopAll : stopTab) }
+        var restart: Bool { restartOn && needs == nil && live }
+        func stop(global: Bool) -> Bool { stopOn && stopNeeds == nil && (global ? stopAll : stopTab) }
         func kill(global: Bool) -> Bool { killOn && (global ? killAll : killTab) }
     }
 
     static func controlGates(_ store: AgentIslandStore?) -> ControlGates {
         ControlGates(on: store?.controlsMenu.refused == nil, create: store?.verbGate("create").isOK ?? true,
                      killOn: store?.verbGate("kill").isOK ?? true, say: store?.verbGate("say").isOK ?? true,
-                     needs: store?.restartNeeds, live: !(store?.sessions.isEmpty ?? true),
+                     restartOn: store?.restartOn ?? true, stopOn: store?.stopOn ?? true,   // #2512
+                     needs: store?.restartNeeds, stopNeeds: store?.stopNeeds, live: !(store?.sessions.isEmpty ?? true),
                      stopTab: !(store?.stopTargets(global: false).stop.isEmpty ?? true),
                      stopAll: !(store?.stopTargets(global: true).stop.isEmpty ?? true),
                      killTab: !(store?.killTargets(global: false).kill.isEmpty ?? true),
@@ -1481,10 +1485,10 @@ final class AgentIslandController {
         })
         // #580: the shown tab's sessions; off when none of them can stop.
         let tab = store?.sessionTab.label ?? "Sessions"
-        menu.addItem(AgentIslandMenuItem(AgentIsland.label(AgentIsland.stopAllLabel(tab: tab), needs: needs),
+        menu.addItem(AgentIslandMenuItem(AgentIsland.label(AgentIsland.stopAllLabel(tab: tab), needs: g.stopNeeds),
                                          enabled: g.stop(global: false)) { [weak self] in self?.askStopAll() })
         // #744: every tab's; then the non-graceful Kill all, per tab and every tab (base gate only).
-        menu.addItem(AgentIslandMenuItem(AgentIsland.label(AgentIsland.stopAllGlobalLabel, needs: needs),
+        menu.addItem(AgentIslandMenuItem(AgentIsland.label(AgentIsland.stopAllGlobalLabel, needs: g.stopNeeds),
                                          enabled: g.stop(global: true)) { [weak self] in self?.askStopAll(global: true) })
         menu.addItem(AgentIslandMenuItem(AgentIsland.killAllLabel(tab: tab), enabled: g.kill(global: false)) {
             [weak self] in self?.askKillAll()
@@ -1499,7 +1503,8 @@ final class AgentIslandController {
         })
         if let why = m.refused {
             menu.addItem(.separator())
-            menu.addItem(AgentIslandMenuItem(AgentIsland.controlsNote(why, shim: store?.shim != nil), enabled: false))   // #2510
+            menu.addItem(AgentIslandMenuItem(AgentIsland.controlsNote(why, shim: store?.shim != nil, restartOn: g.restartOn,
+                                                                      stopOn: g.stopOn), enabled: false))   // #2510, #2512
         }
         return menu
     }

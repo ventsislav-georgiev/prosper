@@ -242,7 +242,8 @@ enum AgentWindowControls {
     static func menu(_ s: AgentSession, store: AgentIslandStore) -> [AgentWindowMenuEntry] {
         let d = AgentIslandView.Drawn(session: s, card: nil, open: {}, answer: { _, _ in }, refused: store.resumeGate.refusal,
                                       canStop: store.canStop(s), needs: store.restartNeeds,
-                                      stopNeeds: store.stopNeeds, killOn: store.verbGate("kill").isOK, shimmed: store.shim != nil)   // #2507, #2510
+                                      stopNeeds: store.stopNeeds, killOn: store.verbGate("kill").isOK, restartOn: store.restartOn,
+                                      stopOn: store.stopOn, shimmed: store.shim != nil)   // #2507, #2510, #2512
         // G4: any name (dch -m takes it verbatim), any dch that runs: no gate but the control binary.
         var out: [AgentWindowMenuEntry] = [.item(AgentIsland.renameLabel, enabled: store.controlDch != nil || store.shim != nil, verb: .rename)]   // #2495 (F4)
         if d.controls {
@@ -258,7 +259,7 @@ enum AgentWindowControls {
             out.append(.divider)
             out.append(.item(pin, enabled: true, verb: .pin))
         }
-        if let why = d.refused { out.append(.note(AgentIsland.controlsNote(why, shim: d.shimmed))) }
+        if let note = d.note { out.append(.note(note)) }
         return out
     }
 
@@ -631,9 +632,9 @@ extension AgentWindowControls {
     @MainActor
     static func sidebarMenu(store: AgentIslandStore, autoAllow: Bool) -> [AgentSidebarMenuEntry] {
         let g = AgentIslandController.controlGates(store), m = store.controlsMenu, needs = g.needs
-        func ask(_ label: String, _ on: Bool, _ verb: AgentSidebarVerb) -> AgentSidebarMenuEntry {
+        func ask(_ label: String, _ on: Bool, _ verb: AgentSidebarVerb, stopHint: Bool = false) -> AgentSidebarMenuEntry {
             let asks = label.hasSuffix("\u{2026}") ? label : label + "\u{2026}"
-            return .item(on ? asks : AgentIsland.label(label, needs: needs), enabled: on, checked: nil, verb: verb)
+            return .item(on ? asks : AgentIsland.label(label, needs: stopHint ? g.stopNeeds : needs), enabled: on, checked: nil, verb: verb)
         }
         let recent: [AgentSidebarMenuEntry] = m.recent.map {
             .item(($0 as NSString).abbreviatingWithTildeInPath, enabled: true, checked: nil, verb: .newSession($0))
@@ -645,7 +646,7 @@ extension AgentWindowControls {
             .divider,
             ask(AgentIsland.restartAllLabel, g.restart, .restartAll(force: false)),
             ask(AgentIsland.restartAllForceLabel, g.restart, .restartAll(force: true)),
-            ask(AgentIsland.stopAllGlobalLabel, g.stop(global: true), .stopAll),
+            ask(AgentIsland.stopAllGlobalLabel, g.stop(global: true), .stopAll, stopHint: true),   // #2512
             .item(AgentIsland.killAllGlobalLabel, enabled: g.kill(global: true), checked: nil, verb: .killAll),
         ]
         let history = historyMenu(store: store)
@@ -663,7 +664,9 @@ extension AgentWindowControls {
             .item(AgentDiagnostics.menuLabel, enabled: true, checked: nil, verb: .diagnostics),
             .item(statsLabel, enabled: true, checked: nil, verb: .stats),   // #2303
         ]
-        if let why = m.refused { out += [.divider, .note(AgentIsland.controlsNote(why, shim: store.shim != nil))] }
+        if let why = m.refused {   // #2510, #2512
+            out += [.divider, .note(AgentIsland.controlsNote(why, shim: store.shim != nil, restartOn: g.restartOn, stopOn: g.stopOn))]
+        }
         return out
     }
 
@@ -739,17 +742,19 @@ extension AgentWindowControls {
     /// while no colour is picked); no such group in the store, no Colour.
     static func groupMenu(store: AgentIslandStore, rows: [AgentSession], name: String? = nil) -> [AgentSidebarMenuEntry] {
         let g = AgentIslandController.controlGates(store), needs = g.needs
-        let restart = g.on && needs == nil, stop = restart && !store.stopTargets(global: false, in: rows).stop.isEmpty
+        // #2512: each on its own gate (g.restartOn, g.stopOn: `on` without a shim, as before).
+        let restart = g.restartOn && needs == nil
+        let stop = g.stopOn && g.stopNeeds == nil && !store.stopTargets(global: false, in: rows).stop.isEmpty
         let kill = g.killOn && !store.killTargets(global: false, in: rows).kill.isEmpty   // #2507
-        func ask(_ label: String, _ on: Bool, _ verb: AgentSidebarVerb) -> AgentSidebarMenuEntry {
-            .item(on ? (label.hasSuffix("\u{2026}") ? label : label + "\u{2026}") : AgentIsland.label(label, needs: needs),
+        func ask(_ label: String, _ on: Bool, _ verb: AgentSidebarVerb, stopHint: Bool = false) -> AgentSidebarMenuEntry {
+            .item(on ? (label.hasSuffix("\u{2026}") ? label : label + "\u{2026}") : AgentIsland.label(label, needs: stopHint ? g.stopNeeds : needs),
                   enabled: on, checked: nil, verb: verb)
         }
         // #2106: an empty group's header has no session to act on: New session here and Colour only.
         let actions: [AgentSidebarMenuEntry] = rows.isEmpty ? [] : [
             ask(AgentIsland.restartAllLabel, restart, .restartAll(force: false)),
             ask(AgentIsland.restartAllForceLabel, restart, .restartAll(force: true)),
-            ask(AgentIsland.stopAllGlobalLabel, stop, .stopAll),
+            ask(AgentIsland.stopAllGlobalLabel, stop, .stopAll, stopHint: true),   // #2512
             .item(AgentIsland.killAllGlobalLabel, enabled: kill, checked: nil, verb: .killAll),
         ]
         guard let group = store.sessionGroups.first(where: { $0.name == name }) else { return actions }

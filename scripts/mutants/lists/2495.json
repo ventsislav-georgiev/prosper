@@ -278,15 +278,15 @@
   {
    "name": "E3",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
-   "old": "var stopEnabled: Bool { refused == nil && stopNeeds == nil && controls && canStop }",
+   "old": "var stopEnabled: Bool { (stopOn ?? (refused == nil)) && stopNeeds == nil && controls && canStop }",
    "new": "var stopEnabled: Bool { restartEnabled && canStop }",
    "expect": "killed"
   },
   {
    "name": "E4",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "needs: store.restartNeeds,\n                                      stopNeeds: store.stopNeeds, killOn: store.verbGate(\"kill\").isOK, shimmed: store.shim != nil)",
-   "new": "needs: store.restartNeeds, killOn: store.verbGate(\"kill\").isOK, shimmed: store.shim != nil)",
+   "old": "needs: store.restartNeeds,\n                                      stopNeeds: store.stopNeeds, killOn: store.verbGate(\"kill\").isOK, restartOn: store.restartOn,",
+   "new": "needs: store.restartNeeds, killOn: store.verbGate(\"kill\").isOK, restartOn: store.restartOn,",
    "expect": "killed"
   },
   {

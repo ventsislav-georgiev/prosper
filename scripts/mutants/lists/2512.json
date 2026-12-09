@@ -1,0 +1,48 @@
+{
+ "entry": "2512",
+ "filter": "AgentIslandControlsTests/testUnderADchShimRestartAndStopFollowTheirOwnVerbsNotRevive",
+ "mutants": [
+  {
+   "name": "restart-on-revive",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "var restartOn: Bool { shim == nil ? resumeGate.isOK : restartGate.isOK }",
+   "new": "var restartOn: Bool { resumeGate.isOK }",
+   "expect": "killed"
+  },
+  {
+   "name": "stop-on-revive",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "var stopOn: Bool { shim == nil ? resumeGate.isOK : stopGate.isOK }",
+   "new": "var stopOn: Bool { resumeGate.isOK }",
+   "expect": "killed"
+  },
+  {
+   "name": "note-names-all-three",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "case (true, true): return \"Resume \\(why)\"",
+   "new": "case (true, true): return \"Resume, Restart and Stop \\(why)\"",
+   "expect": "killed"
+  },
+  {
+   "name": "stop-all-reads-restart-hint",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "func stop(global: Bool) -> Bool { stopOn && stopNeeds == nil && (global ? stopAll : stopTab) }",
+   "new": "func stop(global: Bool) -> Bool { stopOn && needs == nil && (global ? stopAll : stopTab) }",
+   "expect": "killed"
+  },
+  {
+   "name": "ask-stop-all-on-restart-gate",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "guard let store, store.stopGate.isOK else { return }",
+   "new": "guard let store, store.restartGate.isOK else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "group-stop-on-base",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "let stop = g.stopOn && g.stopNeeds == nil && !store.stopTargets(",
+   "new": "let stop = g.on && g.stopNeeds == nil && !store.stopTargets(",
+   "expect": "killed"
+  }
+ ]
+}

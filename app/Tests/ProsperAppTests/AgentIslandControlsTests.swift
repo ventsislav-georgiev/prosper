@@ -1353,6 +1353,87 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(AgentIslandView.rowMenu(prow).last?.title, "Controls \(why)")
     }
 
+    /// #2512: under a dch shim Restart and Stop follow the shim's restart and stop alone, never revive: a shim with both
+    /// and no revive has them on everywhere (island row, window row menu, the "..." menus' Restart all and Stop all, a
+    /// group header's) with Resume off, and the note names Resume only; one with neither has all three off and the note
+    /// names all three. Stop all reads Stop's own hint, so a shim with revive and stop but no restart keeps it on.
+    @MainActor
+    func testUnderADchShimRestartAndStopFollowTheirOwnVerbsNotRevive() throws {
+        let c = controller(FakeProc(), Reads(), dch: nil)
+        let st = try XCTUnwrap(c.store)
+        st.sessions = [session("api"), session("api-qa")]
+        func window(_ verb: AgentWindowVerb) -> Bool? {
+            for case let .item(_, enabled: on, verb: v) in AgentWindowControls.menu(session("api"), store: st) where v == verb { return on }
+            return nil
+        }
+        func sidebar(_ entries: [AgentSidebarMenuEntry], _ verb: AgentSidebarVerb) -> Bool? {
+            for case let .item(_, enabled: on, checked: _, verb: v) in entries where v == verb { return on }
+            return nil
+        }
+        func island(_ title: String) -> Bool? { c.makeControlsMenu().items.first { $0.title == title }?.isEnabled }
+        // [row Restart, row Stop, window Restart, window Stop, Restart all, Stop all, sidebar Restart all, sidebar Stop
+        // all, group Restart all, group Stop all, island Restart all, island Stop all]
+        func all() throws -> [Bool?] {
+            let row = try XCTUnwrap(AgentIslandView(store: st).drawn.first)
+            let g = AgentIslandController.controlGates(st)
+            let side = AgentWindowControls.sidebarMenu(store: st, autoAllow: false)
+            let group = AgentWindowControls.groupMenu(store: st, rows: st.sessions)
+            return [row.restartEnabled, row.stopEnabled, window(.restart), window(.stop), g.restart, g.stop(global: true),
+                    sidebar(side, .restartAll(force: false)), sidebar(side, .stopAll), sidebar(group, .restartAll(force: false)),
+                    sidebar(group, .stopAll), island(AgentIsland.restartAllLabel), island(AgentIsland.stopAllGlobalLabel)]
+        }
+        func notes() throws -> [String?] {
+            let row = try XCTUnwrap(AgentIslandView(store: st).drawn.first)
+            var side: String? = nil
+            for case let .note(n) in AgentWindowControls.sidebarMenu(store: st, autoAllow: false) { side = n }
+            var win: String? = nil
+            if case .note(let n)? = AgentWindowControls.menu(session("api"), store: st).last { win = n }
+            return [AgentIslandView.rowMenu(row).last.flatMap { $0.note ? $0.title : nil }, win, side,
+                    c.makeControlsMenu().items.last?.title]
+        }
+        let why = AgentIsland.shimRefusal
+        st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(["restart", "stop"]))
+        XCTAssertFalse(st.resumeGate.isOK, "no revive: Resume stays off")
+        XCTAssertEqual(try all(), Array(repeating: true as Bool?, count: 12), "restart and stop offered: each on")
+        XCTAssertEqual(try notes(), Array(repeating: "Resume \(why)" as String?, count: 4), "only Resume is off")
+        c.askRestartAll()
+        XCTAssertEqual(st.confirmingRestartAll, true, "Restart all asks")
+        c.confirmRestartAll(false)
+        c.askStopAll(global: true)
+        XCTAssertEqual(st.confirmingStopAll, true, "Stop all asks")
+        c.confirmStopAll(false)
+
+        st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(["stop"]))
+        XCTAssertEqual(try all(), [false, true, false, true, false, true, false, true, false, true, false, true], "stop alone")
+        XCTAssertEqual(try notes(), Array(repeating: "Resume and Restart \(why)" as String?, count: 4))
+        c.askStopAll(global: true)
+        XCTAssertEqual(st.confirmingStopAll, true, "Stop all asks on stop alone (its own gate, not restart's)")
+        c.confirmStopAll(false)
+
+        st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(["restart"]))
+        XCTAssertEqual(try all(), [true, false, true, false, true, false, true, false, true, false, true, false], "restart alone")
+        XCTAssertEqual(try notes(), Array(repeating: "Resume and Stop \(why)" as String?, count: 4))
+
+        st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info([]))
+        XCTAssertEqual(try all(), Array(repeating: false as Bool?, count: 12), "none of the three: all off")
+        XCTAssertEqual(try notes(), Array(repeating: "Resume, Restart and Stop \(why)" as String?, count: 4))
+
+        st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(["revive", "stop"]))
+        XCTAssertTrue(st.resumeGate.isOK)
+        let g = AgentIslandController.controlGates(st)
+        XCTAssertEqual(g.needs, why, "Restart's hint")
+        XCTAssertTrue(g.stopNeeds == nil && g.stop(global: true) && !g.restart, "Stop all reads Stop's own hint")
+        XCTAssertEqual(island(AgentIsland.stopAllGlobalLabel), true, "Stop all on, with no Restart hint in its title")
+        XCTAssertEqual(Array(try notes().prefix(3)), [nil, nil, nil], "revive on: no note")
+        XCTAssertFalse(c.makeControlsMenu().items.contains { $0.title.hasPrefix("Resume") }, "nor in the island's menu")
+
+        // No shim, no control dch: the base gate decides, as before.
+        st.shim = nil
+        let base = try XCTUnwrap(st.resumeGate.refusal)
+        XCTAssertEqual(try all(), Array(repeating: false as Bool?, count: 12), "no shim: all off, as before")
+        XCTAssertEqual(try notes(), Array(repeating: "Controls \(base)" as String?, count: 4))
+    }
+
     /// #2495 (QA F1): with a dch shim, a group header's Restart stale agents (#2060) restarts only the group's rows by
     /// name: of three live rows in two groups, the two asked each get `restart NAME ...`, the third nothing.
     @MainActor
@@ -1445,6 +1526,13 @@ final class AgentIslandControlsTests: XCTestCase {
             XCTAssertEqual(row.restartEnabled, !stop, "\(verbs.sorted()): island Restart")
             XCTAssertEqual(menu(.stop), stop, "\(verbs.sorted()): window Stop")
             XCTAssertEqual(menu(.restart), !stop, "\(verbs.sorted()): window Restart")
+            // #2512: Stop's own gate now turns it off either way, so the window item's hint is what shows stopNeeds reached it.
+            let stopTitle = AgentWindowControls.menu(session("api"), store: store).lazy
+                .compactMap { if case let .item(t, enabled: _, verb: .stop) = $0 { return t } else { return nil } }.first
+            if !stop {
+                XCTAssertEqual(stopTitle, AgentIsland.label(AgentIsland.stopLabel, needs: AgentIsland.shimRefusal),
+                               "\(verbs.sorted()): window Stop's hint")
+            }
         }
         XCTAssertTrue(f.lock.withLock { f.launches.isEmpty })
     }

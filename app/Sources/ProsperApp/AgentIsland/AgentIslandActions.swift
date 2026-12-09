@@ -430,7 +430,17 @@ extension AgentIsland {
 
     /// #2510: the note under the menus when the base gate (revive) refuses. Under a dch shim Kill, New session and Message
     /// follow their own verbs, so it names the revive family only; without a shim it reads "Controls <why>" as before.
-    static func controlsNote(_ why: String, shim: Bool) -> String { shim ? "Resume, Restart and Stop \(why)" : "Controls \(why)" }
+    /// #2512: under a shim Restart and Stop follow restart and stop too, so it names only those off ("Resume <why>",
+    /// "Resume and Stop <why>", ..., "Resume, Restart and Stop <why>").
+    static func controlsNote(_ why: String, shim: Bool, restartOn: Bool, stopOn: Bool) -> String {
+        guard shim else { return "Controls \(why)" }
+        switch (restartOn, stopOn) {
+        case (true, true): return "Resume \(why)"
+        case (true, false): return "Resume and Stop \(why)"
+        case (false, true): return "Resume and Restart \(why)"
+        case (false, false): return "Resume, Restart and Stop \(why)"
+        }
+    }
 
     /// `name` when free, else the first free `<name>-2`, `-3`, ….
     /// #847: compared case-folded: on a case-insensitive APFS "Proj" and "proj" share one socket path.
