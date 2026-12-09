@@ -1,0 +1,46 @@
+{
+ "entry": "2502",
+ "filter": "AgentIslandControllerTests",
+ "mutants": [
+  {
+   "name": "2502-deferred-writes-store",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "            deferred = sessions\n",
+   "new": "            deferred = sessions\n            store.sessions = sessions\n",
+   "note": "testADeferredApplyNeverRefreshesTheSidebarAndAnActivityOnlyListNeverBuildsIt: the held-back list goes into the store, so the sidebar refreshes (refreshes +1, store activity now-29)",
+   "expect": "killed"
+  },
+  {
+   "name": "2502-deferred-no-onSessions",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "            onSessions?(published(sessions))\n",
+   "new": "",
+   "note": "testADeferredApplyNeverRefreshesTheSidebarAndAnActivityOnlyListNeverBuildsIt: Live status and the watch stream no longer get the deferred list (applies stays, the wait fails)",
+   "expect": "killed"
+  },
+  {
+   "name": "2502-deferred-ignores-hidden",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "windowWatching) || screen.hidden, AgentIsland.onlyActivityMoved",
+   "new": "windowWatching), AgentIsland.onlyActivityMoved",
+   "note": "testADeferredApplyNeverRefreshesTheSidebarAndAnActivityOnlyListNeverBuildsIt: with the display asleep the shown window's list is applied, the sidebar refreshes (refreshes +1)",
+   "expect": "killed"
+  },
+  {
+   "name": "2502-window-never-reages",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "AgentIsland.onlyActivityMoved(sessions, b.sessions),",
+   "new": "false, AgentIsland.onlyActivityMoved(sessions, b.sessions),",
+   "note": "testADeferredApplyNeverRefreshesTheSidebarAndAnActivityOnlyListNeverBuildsIt: an activity-only list builds the sidebar (sectionBuilds +1)",
+   "expect": "killed"
+  },
+  {
+   "name": "2502-reage-ignores-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "                    if ordered, let p = rows.last?.session, !before(p, s) { return nil }\n",
+   "new": "",
+   "note": "testAnActivityOnlyListThatReordersTheRowsBuildsOnce: a reorder is re-aged in the old order, no build (sectionBuilds +0, rows api, web)",
+   "expect": "killed"
+  }
+ ]
+}

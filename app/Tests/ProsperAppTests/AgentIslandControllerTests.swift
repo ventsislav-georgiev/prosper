@@ -167,4 +167,57 @@ final class AgentIslandControllerTests: XCTestCase {
         XCTAssertEqual(log.lines.count, 4)
         XCTAssertEqual(log.lines.last, "land [\"d\"] []")
     }
+
+    /// #2502: the deferred apply (#768: only activity moved and nobody sees it, here the display asleep under a shown
+    /// Agents window) gives the list to Live status and the watch stream (onSessions) and never reaches the sidebar: no
+    /// store publish, so no refresh and no build. Awake again, an activity-only list goes in and re-ages the rows
+    /// (#1634): one refresh, no build. Counters, not timings.
+    func testADeferredApplyNeverRefreshesTheSidebarAndAnActivityOnlyListNeverBuildsIt() throws {
+        let r = rig(), c = r.c
+        let m = try watchingWindow(c)
+        let hop = try XCTUnwrap(c.hop)
+        hop.send([session("api", ago: 30), session("web", ago: 60)], [])
+        waitUntil("the first list applied") { r.applies == 2 }
+        settle()
+        XCTAssertEqual(m.rows.filter { $0.session != nil }.count, 2)
+
+        c.screenChanged(.sleep)
+        let (refreshes, builds, applies) = (m.refreshes, m.sectionBuilds, r.applies)
+        hop.send([session("api", ago: 29), session("web", ago: 59)], [])
+        waitUntil("the deferred list reached onSessions") { r.applies > applies }
+        settle()
+        XCTAssertEqual(r.applies - applies, 1, "Live status and the watch stream still get the list (#768)")
+        XCTAssertEqual(c.store?.sessions.first?.activity, Self.now - 30, "held back: the store keeps its list")
+        XCTAssertEqual(m.refreshes - refreshes, 0, "the deferred apply refreshes no sidebar")
+        XCTAssertEqual(m.sectionBuilds - builds, 0, "and builds none")
+
+        c.screenChanged(.wake)
+        hop.send([session("api", ago: 28), session("web", ago: 58)], [])
+        waitUntil("the awake list applied") { r.applies - applies == 2 }
+        settle()
+        XCTAssertEqual(c.store?.sessions.first?.activity, Self.now - 28, "awake and watched: the list goes in")
+        XCTAssertGreaterThanOrEqual(m.refreshes - refreshes, 1, "the shown sidebar takes it")
+        XCTAssertEqual(m.sectionBuilds - builds, 0, "only activity moved, the order kept: the rows are re-aged, never built")
+        // #1634: no age moved (ages read to the minute), so the rows were not republished: same rows, same order.
+        XCTAssertEqual(m.rows.compactMap(\.session).map(\.key.name), ["api", "web"], "the rows kept, in their order")
+    }
+
+    /// #2502: under the `.activity` sort an activity-only list can reorder the rows (an older working session printed):
+    /// that case builds as before, once, and its rows are a full build's (newest first).
+    func testAnActivityOnlyListThatReordersTheRowsBuildsOnce() throws {
+        let r = rig(), c = r.c
+        let m = try watchingWindow(c)
+        let hop = try XCTUnwrap(c.hop)
+        hop.send([session("api", ago: 30), session("web", ago: 60)], [])
+        waitUntil("the first list applied") { r.applies == 2 }
+        settle()
+        c.store?.sort = .activity   // the sort that reads activity (`.name` never reorders on it)
+        settle()
+        let (builds, applies) = (m.sectionBuilds, r.applies)
+        hop.send([session("api", ago: 30), session("web", ago: 10)], [])
+        waitUntil("applied") { r.applies > applies }
+        settle()
+        XCTAssertEqual(m.sectionBuilds - builds, 1, "a reorder builds the sidebar once")
+        XCTAssertEqual(m.rows.compactMap(\.session).map(\.key.name), ["web", "api"], "newest activity first")
+    }
 }
