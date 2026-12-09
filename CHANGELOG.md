@@ -32,6 +32,8 @@ tag from the now-released section and put it on the new top draft.
   when it offers them, and are hidden or refused with a reason when it does not. (#2495)
 - Agent Sessions: with a dch shim, X-ray runs through the shim when it offers X-ray; otherwise the X-ray panel, its
   keys, recaps and ref cards are off and say the shim does not offer it. (#2496)
+- Agent Sessions: Prosper runs its own bundled dch even when Homebrew has the same version installed; a newer
+  installed dch is still preferred. (#2505)
 - Agent Sessions: the sidebar rebuilds faster: its rows no longer measure PR chip text or look up count symbols on
   every refresh. (#2451)
 - Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.

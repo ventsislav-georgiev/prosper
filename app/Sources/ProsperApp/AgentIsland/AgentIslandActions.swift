@@ -602,8 +602,8 @@ extension AgentIsland {
     static func followArgs(_ name: String) -> [String]? { named("--restart", [name], ["--json"]) }
 
     /// #2378: the binary masters move onto. The rule is the version (never below the dch Prosper ships), not the path:
-    /// the control dch (Homebrew first, a path that survives the app moving) when it is at least the bundled one, a tie
-    /// included; else the bundled one. No bundled dch: nil (nothing to follow).
+    /// the control dch (the bundled one first since #2505, so a tie is the bundled one) when it is at least the bundled
+    /// one; else the bundled one. No bundled dch: nil (nothing to follow).
     static func followTarget(control: DchCommand.Binary?, bundled: DchCommand.Binary?) -> DchCommand.Binary? {
         guard let bundled else { return nil }
         if let control, DchCommand.isAtLeast(control.version, bundled.version) { return control }

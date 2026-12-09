@@ -47,11 +47,11 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(DchCommand.masterVersion("1.24.0-rc1"), [1, 24, 0])
     }
 
-    /// Never dch's working tree; Homebrew first so it wins a tie.
-    func testControlCandidatesSkipTheDchWorkingTreeAndLeadWithHomebrew() {
+    /// Never dch's working tree; the bundled dch first so it wins a tie (#2505).
+    func testControlCandidatesSkipTheDchWorkingTreeAndLeadWithTheBundledDch() {
         let c = DchCommand.controlCandidates(bundled: "/app/dch", home: "/Users/example", loginPath: "/Users/example/personal/dch")
-        XCTAssertEqual(c.first, "/opt/homebrew/bin/dch")
-        XCTAssertEqual(c, ["/opt/homebrew/bin/dch", "/app/dch", "/usr/local/bin/dch", "/Users/example/.local/bin/dch"])
+        XCTAssertEqual(c.first, "/app/dch")
+        XCTAssertEqual(c, ["/app/dch", "/opt/homebrew/bin/dch", "/usr/local/bin/dch", "/Users/example/.local/bin/dch"])
         XCTAssertFalse(c.contains { $0.contains("/personal/dch") }, "\(c)")
     }
 
@@ -60,7 +60,7 @@ final class AgentIslandControlsTests: XCTestCase {
     func testAnInstalledNewerDchBeatsTheBundledOneAndANewerMasterStillRefuses() {
         let c = DchCommand.controlCandidates(bundled: "/app/dch", home: "/Users/example",
                                              loginPath: "/Users/example/bin:relative/bin:/opt/homebrew/bin:/Users/example/bin")
-        XCTAssertEqual(c, ["/opt/homebrew/bin/dch", "/app/dch", "/usr/local/bin/dch", "/Users/example/.local/bin/dch",
+        XCTAssertEqual(c, ["/app/dch", "/opt/homebrew/bin/dch", "/usr/local/bin/dch", "/Users/example/.local/bin/dch",
                            "/Users/example/bin/dch"])
         let installed = ["/app/dch": [1, 84, 0], "/Users/example/.local/bin/dch": [1, 86, 0]]
         let dch = DchCommand.newest(c, version: { installed[$0] })
@@ -105,12 +105,23 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(dch, DchCommand.Binary(path: good, version: [1, 86, 0]))
     }
 
+    /// #2505: the real candidate order, bundled first: at the same version the bundled path wins; a strictly newer brew wins.
+    func testTheBundledDchWinsAVersionTieAndAStrictlyNewerBrewWins() {
+        let c = DchCommand.controlCandidates(bundled: "/app/dch", home: "/Users/example", loginPath: nil)
+        func pick(_ brew: [Int]) -> String? {
+            DchCommand.newest(c, version: { ["/app/dch": [1, 289, 0], "/opt/homebrew/bin/dch": brew][$0] })?.path
+        }
+        XCTAssertEqual(pick([1, 289, 0]), "/app/dch", "a tie goes to the bundled dch")
+        XCTAssertEqual(pick([1, 290, 0]), "/opt/homebrew/bin/dch", "a strictly newer brew still wins")
+        XCTAssertEqual(pick([1, 288, 0]), "/app/dch", "an older brew never wins")
+    }
+
     func testNewestBinaryWinsAndTheEarlierCandidateWinsATie() {
         func pick(_ v: [String: [Int]]) -> String? {
-            DchCommand.newest(["/opt/homebrew/bin/dch", "/app/dch", "/usr/local/bin/dch"], version: { v[$0] })?.path
+            DchCommand.newest(["/app/dch", "/opt/homebrew/bin/dch", "/usr/local/bin/dch"], version: { v[$0] })?.path
         }
         XCTAssertEqual(pick(["/opt/homebrew/bin/dch": [1, 23, 0], "/app/dch": [1, 23, 0], "/usr/local/bin/dch": [1, 23, 0]]),
-                       "/opt/homebrew/bin/dch", "a tie keeps Homebrew")
+                       "/app/dch", "a tie keeps the earlier candidate")
         XCTAssertEqual(pick(["/opt/homebrew/bin/dch": [1, 9, 0], "/app/dch": [1, 10, 0]]), "/app/dch", "numeric")
         XCTAssertEqual(pick(["/opt/homebrew/bin/dch": [1, 23, 0], "/usr/local/bin/dch": [1, 24, 0]]), "/usr/local/bin/dch")
         XCTAssertEqual(pick(["/app/dch": [1, 22, 0]]), "/app/dch", "a candidate with no answer is skipped")

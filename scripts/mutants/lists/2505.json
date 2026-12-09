@@ -1,0 +1,33 @@
+{
+  "filter": "AgentIslandControlsTests/testTheBundledDchWinsAVersionTieAndAStrictlyNewerBrewWins|AgentIslandControlsTests/testControlCandidatesSkipTheDchWorkingTreeAndLeadWithTheBundledDch|AgentIslandControlsTests/testNewestBinaryWinsAndTheEarlierCandidateWinsATie",
+  "mutants": [
+    {
+      "name": "brew_first",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "([bundled, \"/opt/homebrew/bin/dch\", \"/usr/local/bin/dch\",",
+      "new": "([\"/opt/homebrew/bin/dch\", bundled, \"/usr/local/bin/dch\",",
+      "expect": "killed"
+    },
+    {
+      "name": "bundled_last",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "([bundled, \"/opt/homebrew/bin/dch\", \"/usr/local/bin/dch\", home + \"/.local/bin/dch\"]",
+      "new": "([\"/opt/homebrew/bin/dch\", \"/usr/local/bin/dch\", home + \"/.local/bin/dch\", bundled]",
+      "expect": "killed"
+    },
+    {
+      "name": "tie_takes_later",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "if best.map({ !isAtLeast($0.version, v) }) ?? true",
+      "new": "if best.map({ isAtLeast(v, $0.version) }) ?? true",
+      "expect": "killed"
+    },
+    {
+      "name": "drop_bundled",
+      "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+      "old": "([bundled, \"/opt/homebrew/bin/dch\",",
+      "new": "([\"/opt/homebrew/bin/dch\",",
+      "expect": "killed"
+    }
+  ]
+}

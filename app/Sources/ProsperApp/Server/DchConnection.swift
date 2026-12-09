@@ -2688,9 +2688,10 @@ enum DchCommand {
 
     /// The binaries a control verb (--history, --revive; later --restart, --spawn)
     /// may run with. Never ~/personal/dch/dch: that is dch's working tree, built
-    /// from uncommitted code, so its version string proves nothing. Homebrew first,
-    /// so it wins a version tie: --restart re-execs masters onto the calling
-    /// binary's path, and a path inside Prosper.app goes away when the app moves.
+    /// from uncommitted code, so its version string proves nothing. The bundled dch first, so it wins a
+    /// version tie (operator ruling 2026-12-05: dch comes from Prosper only; #2378 moves live masters onto
+    /// a newer bundled dch itself, so the old "Homebrew first, a path that survives the app moving" is gone).
+    /// Then /opt/homebrew/bin, /usr/local/bin:
     /// #1460: then dch's README install (~/.local/bin/dch) and a dch on the login PATH,
     /// read only from LoginPath's cache (never a shell spawn here), so an installed dch
     /// newer than the bundled one is found. Absolute dirs only, deduplicated.
@@ -2703,7 +2704,7 @@ enum DchCommand {
         let tree = home + "/personal/dch/dch"
         let path = (loginPath ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map { "\($0)/dch" }
         var seen = Set<String>()
-        return (["/opt/homebrew/bin/dch", bundled, "/usr/local/bin/dch", home + "/.local/bin/dch"].compactMap { $0 } + path)
+        return ([bundled, "/opt/homebrew/bin/dch", "/usr/local/bin/dch", home + "/.local/bin/dch"].compactMap { $0 } + path)
             .filter { $0 != tree && seen.insert($0).inserted }
     }
 
