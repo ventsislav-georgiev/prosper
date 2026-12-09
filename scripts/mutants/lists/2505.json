@@ -1,4 +1,5 @@
 {
+  "entry": "2505",
   "filter": "AgentIslandControlsTests/testTheBundledDchWinsAVersionTieAndAStrictlyNewerBrewWins|AgentIslandControlsTests/testControlCandidatesSkipTheDchWorkingTreeAndLeadWithTheBundledDch|AgentIslandControlsTests/testNewestBinaryWinsAndTheEarlierCandidateWinsATie",
   "mutants": [
     {

@@ -440,8 +440,8 @@ in their 3b forms when `info` lists them; X-ray runs as `xray` when `info` lists
 
 dch's own calls run `DchCommand.dchPath`: `Prosper.app/Contents/Resources/dch` first, then
 `/opt/homebrew/bin/dch`, then a dev path, then `/usr/local/bin/dch` (`SessionBackends.bundledPath`). Control verbs
-(history, revive, stop, restart, auto-allow probes) run the newest *trusted* candidate of Homebrew, the bundled
-one, `/usr/local/bin`, `~/.local/bin` and the login `PATH` (`Server/DchConnection.swift:2659-2740`). Neither
+(history, revive, stop, restart, auto-allow probes) run the newest *trusted* candidate of the bundled one
+(first, so it wins a version tie, #2505), Homebrew, `/usr/local/bin`, `~/.local/bin` and the login `PATH` (`Server/DchConnection.swift:2659-2740`). Neither
 lookup ever finds a dch shim: a shim is only the Settings path, and replacing the bundled binary would break the
 app's signature. The #2378 master move (`--restart NAME --json` with the bundled dch for every older local master,
 `AgentIsland/AgentIslandController.swift:2188-2225`) runs only with the setting empty.
