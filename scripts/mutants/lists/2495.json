@@ -1,6 +1,6 @@
 {
  "entry": 2495,
- "filter": "SessionBackendTests|AgentIslandControlsTests/testADchShimsHistoryAndActionsGoThroughItsVerbs|AgentIslandControlsTests/testADchShimsStopAndRestartAreEachGatedOnTheirOwnVerb|AgentIslandControlsTests/testIslandRenameWithADchShimRunsItsRenameForm|AgentTerminalKeepTests/testKeptClientGoesPassiveThroughADchShimOnlyWhenItListsBothVerbs|DchControlFramesTests/testADchShimsHistoryAndVerbsGateOnItsInfoVerbs|DchConfigWriterTests/testADchShimGetsConfigSetLinesForItsKeysAndTheFileIsLeftAlone|DchConfigWriterTests/testTheIslandStandsDownForADchShimOnlyWhenItTakesAutoAllow|AgentIslandControlsTests/testADchShimRecordResumesByItsNameNotItsFile|AgentIslandControlsTests/testStopAndRestartItemsReadTheirOwnGatesWithADchShim|AgentWindowD1Tests/testAgentWindowRenameWithADchShimKeepsTheFieldOnABusyRow",
+ "filter": "SessionBackendTests|AgentIslandControlsTests/testADchShimsHistoryAndActionsGoThroughItsVerbs|AgentIslandControlsTests/testADchShimsStopAndRestartAreEachGatedOnTheirOwnVerb|AgentIslandControlsTests/testIslandRenameWithADchShimRunsItsRenameForm|AgentTerminalKeepTests/testKeptClientGoesPassiveThroughADchShimOnlyWhenItListsBothVerbs|DchControlFramesTests/testADchShimsHistoryAndVerbsGateOnItsInfoVerbs|DchConfigWriterTests/testADchShimGetsConfigSetLinesForItsKeysAndTheFileIsLeftAlone|DchConfigWriterTests/testTheIslandStandsDownForADchShimOnlyWhenItTakesAutoAllow|AgentIslandControlsTests/testADchShimRecordResumesByItsNameNotItsFile|AgentIslandControlsTests/testStopAndRestartItemsReadTheirOwnGatesWithADchShim|AgentWindowD1Tests/testAgentWindowRenameWithADchShimKeepsTheFieldOnABusyRow|AgentIslandControlsTests/testADchShimsGroupRestartAllRestartsOnlyTheGroupsRows|AgentIslandMessageTests/testADchShimsMessageAllSaysOncePerNameAndWithoutSayIsRefusedAsNotOffered",
  "mutants": [
   {
    "name": "C1",
@@ -301,6 +301,27 @@
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
    "old": "store?.controlDch != nil || store?.shim != nil else { renameEdit = nil",
    "new": "store?.controlDch != nil else { renameEdit = nil",
+   "expect": "killed"
+  },
+  {
+   "name": "Q1",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if store.asked.group {",
+   "new": "if store.asked.group && store.shim == nil {",
+   "expect": "killed"
+  },
+  {
+   "name": "Q2",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "let perDir = all && store.shim == nil",
+   "new": "let perDir = all",
+   "expect": "killed"
+  },
+  {
+   "name": "Q3",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "let sayGate = store.shimGate(\"say\") ?? .ok(\"\")",
+   "new": "let sayGate: DchCommand.Gate = .ok(\"\")",
    "expect": "killed"
   }
  ]

@@ -1320,6 +1320,29 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(f.lock.withLock { f.launches.count }, 2, "one launch each")
     }
 
+    /// #2495 (QA F1): with a dch shim, a group header's Restart stale agents (#2060) restarts only the group's rows by
+    /// name: of three live rows in two groups, the two asked each get `restart NAME ...`, the third nothing.
+    @MainActor
+    func testADchShimsGroupRestartAllRestartsOnlyTheGroupsRows() {
+        let f = FakeProc(), reads = Reads(), path = "/Users/example/shim"
+        let c = controller(f, reads, dch: nil)
+        let api = session("api"), qa = session("api-qa"), web = session("web", dir: "/e")
+        c.store?.sessions = [api, qa, web]
+        c.store?.shim = DchShimBackend(path: path, handshake: SessionBackendTests.info(["restart"]))
+        c.askRestartAll(group: (name: "api", rows: [api, qa]))
+        XCTAssertEqual(c.store?.confirmingRestartAll, true)
+        c.confirmRestartAll(true)
+        for _ in 0..<2 {
+            XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+            f.release.signal()
+        }
+        settle(c) { !c.runner.isBusy(api.key) && !c.runner.isBusy(qa.key) }
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 0.3), .timedOut, "the third row never runs")
+        let sent = f.lock.withLock { f.launches.map(\.args) }
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(Set(sent.compactMap { $0.count > 1 ? $0[0] + " " + $0[1] : nil }), ["restart api", "restart api-qa"])
+    }
+
     /// #2495 F4: the island's and window's Rename with a dch shim (no control dch) runs the shim's `rename NAME -- ALIAS`
     /// at its path (an alias that looks like a flag stays the alias) and the Rename item is on; with neither nothing runs.
     @MainActor

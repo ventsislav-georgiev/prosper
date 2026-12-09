@@ -316,6 +316,32 @@ final class AgentIslandMessageTests: XCTestCase {
         XCTAssertTrue(store.actions[AgentSessionKey(dir: "/d", name: "-x")] == nil, "never asked: its line is not its")
     }
 
+    /// #2495 (QA n1): with a dch shim offering `say`, Message all to two rows of one dir sends one `say NAME -- TEXT`
+    /// each (never the busy text); a shim without `say` refuses in its gate's words and runs nothing.
+    @MainActor
+    func testADchShimsMessageAllSaysOncePerNameAndWithoutSayIsRefusedAsNotOffered() throws {
+        let p = Proc(), path = "/Users/example/shim"
+        let c = controller(p, [session("api"), session("api-qa")], dch: nil)
+        let store = try XCTUnwrap(c.store)
+        store.shim = DchShimBackend(path: path, handshake: SessionBackendTests.info(["revive", "say"]))
+        store.ask(store.sessions, skipped: 0, global: false, group: "Sessions")
+        store.messageDraft = ""
+        store.typeMessage("hi")
+        c.sendMessage()
+        settle { p.args.count == 2 && !c.runner.isBusy(AgentSessionKey(dir: "/d", name: "api")) && !c.runner.isBusy(AgentSessionKey(dir: "/d", name: "api-qa")) }
+        XCTAssertEqual(Set(p.args), [["say", "api", "--", "hi"], ["say", "api-qa", "--", "hi"]])
+        XCTAssertNotEqual(store.actions[AgentSessionKey(dir: "/d", name: "api-qa")], AgentIsland.messageBusyText)
+        XCTAssertNotEqual(store.actions[AgentSessionKey(dir: "/d", name: "")], AgentIsland.messageBusyText)
+
+        store.shim = DchShimBackend(path: path, handshake: SessionBackendTests.info(["revive"]))
+        store.ask([session("api")], skipped: 0, global: true)
+        store.messageDraft = ""
+        store.typeMessage("hi")
+        c.sendMessage()
+        XCTAssertEqual(store.actions[AgentSessionKey(dir: "/d", name: "api")], "Controls say \(AgentIsland.shimRefusal)")
+        XCTAssertEqual(p.args.count, 2, "nothing more ran")
+    }
+
     /// The tally alone: unknown names ignored, missing ones failed, the bound cancelled.
     func testMessageTally() {
         let out = [Self.say("a", "ok"), Self.say("b", "skipped", "not_claude"), Self.say("zz", "ok"), Self.say("zz", "skipped"),

@@ -258,7 +258,8 @@ the dch shim" and nothing runs (Prosper never sends dch argv to a shim). Free te
 - `revive NAME [--as NEW] [--no-message] [--env K=V]... [--unset K]...` (action lines). No `--all` and no record
   file: "Resume interrupted" is hidden. **dch today:** `--revive (NAME|FILE.json|--all) ... --json`.
 - `stop NAME...`, `restart NAME... [--include-agents] [--force]` (action lines). Restart all restarts each live row by
-  name. Stop is gated on `stop` alone (Restart on `restart`), and a row needs no master `version` for it. Rename
+  name (a group's Restart all only that group's rows); the phone's Restart `{"all":true}` is refused under a shim, as
+  restart has no `--all` form. Stop is gated on `stop` alone (Restart on `restart`), and a row needs no master `version` for it. Rename
   (required) sends `rename NAME -- ALIAS` from the island, the window and the phone alike. **dch today:** `--stop NAME... --json`, `--restart (NAME|--all) --include-agents [-f] --json`.
 - `pin NAME...`, `unpin NAME...`, `forget NAME...|--all` (action lines; History edit needs all three).
   **dch today:** `--pin|--unpin|--forget NAME... --json`, `--forget --all --json`.

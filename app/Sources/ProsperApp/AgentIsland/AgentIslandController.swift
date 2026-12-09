@@ -1015,16 +1015,22 @@ final class AgentIslandController {
         let long = text.utf8.count > AgentIsland.messageCap
         // #1953 (dch #629): a leading "!" runs a shell command; one session at a time, never a group (dch refuses it with --all)
         let shell = text.hasPrefix("!") && (all || rows.count > 1)
-        guard !long, !shell, case .ok(let dch) = store.resumeGate else {
+        // #2495 (QA n1): a dch shim without `say` refuses in its gate's words, never the busy text.
+        let sayGate = store.shimGate("say") ?? .ok("")
+        guard !long, !shell, sayGate.isOK, case .ok(let dch) = store.resumeGate else {
             let why = long ? AgentIsland.messageTooLongText : shell ? AgentIsland.messageShellGroupText
-                : "Controls \(store.resumeGate.refusal ?? "")"
+                : sayGate.isOK ? "Controls \(store.resumeGate.refusal ?? "")" : "Controls say \(AgentIsland.shimRefusal)"
             for s in rows { store.actions[all ? AgentSessionKey(dir: s.key.dir, name: "") : s.key] = why }
             return layout()
         }
-        for (dir, group) in Dictionary(grouping: rows, by: \.key.dir).sorted(by: { $0.key < $1.key }) {
+        // #2495 (QA n1): a shim's say takes one name: one job per row, each with its own row text.
+        let perDir = all && store.shim == nil
+        let jobs = store.shim != nil ? rows.map { ($0.key.dir, [$0]) }
+            : Dictionary(grouping: rows, by: \.key.dir).sorted(by: { $0.key < $1.key }).map { ($0.key, $0.value) }
+        for (dir, group) in jobs {
             let names = group.map(\.name), only = Set(names)
             let dashed = tabRows.filter { $0.key.dir == dir && !AgentIsland.passable($0.name) }.count
-            let key = all ? AgentSessionKey(dir: dir, name: "") : group[0].key
+            let key = perDir ? AgentSessionKey(dir: dir, name: "") : group[0].key
             let line: (@MainActor @Sendable (String) -> Void)? = { [weak self] in self?.dirLine($0, dir: dir, .message, only: only) }
             let read = readLiveRecords
             let screens: @Sendable () -> (args: [String]?, out: Data) = {
@@ -1039,8 +1045,8 @@ final class AgentIslandController {
             var started = false
             if !group.contains(where: { inFlight.contains($0.key) }) {
                 started = run(key, dch: dch, args: AgentIsland.messageArgs(names, text), running: AgentIsland.sendingText,
-                              bound: DchActionRunner.messageBound, onLine: all ? line : nil, prepare: screens) { [weak self] r in
-                    if all { self?.dirDone(dir, AgentIsland.messageTally(r, names: names, dashed: dashed)) } else {
+                              bound: DchActionRunner.messageBound, onLine: perDir ? line : nil, prepare: screens) { [weak self] r in
+                    if perDir { self?.dirDone(dir, AgentIsland.messageTally(r, names: names, dashed: dashed)) } else {
                         self?.setRow(key, AgentIsland.rowText(r, name: key.name, .message))
                     }
                 }
@@ -1048,7 +1054,7 @@ final class AgentIslandController {
             if !started {
                 // #1104 (QA #836 INFO-3): the dir line too: never over a running text ("Stopping…"), cleared once free.
                 refuseBusy(key, AgentIsland.messageBusyText)
-            } else if all {
+            } else if perDir {
                 for s in group { store.actions[s.key] = AgentIsland.sendingText }
             }
         }
@@ -1519,13 +1525,13 @@ final class AgentIslandController {
     private func restartAll(force: Bool) {
         guard let store, case .ok(let dch) = store.restartGate else { return }
         // #2060: a group's: each asked row still live, by name (`--all` would reach the dir's other sessions).
+        if store.asked.group {
+            for s in store.sessions where store.asked.keys.contains(s.key) { restart(s, sayBusy: true, force: force) }
+            return layout()
+        }
         // #2495: a dch shim's restart has no `--all`: every live row by name.
         if store.shim != nil {
             for s in store.sessions { restart(s, sayBusy: true, force: force) }
-            return layout()
-        }
-        if store.asked.group {
-            for s in store.sessions where store.asked.keys.contains(s.key) { restart(s, sayBusy: true, force: force) }
             return layout()
         }
         for dir in Set(store.sessions.map(\.key.dir)).sorted() {
