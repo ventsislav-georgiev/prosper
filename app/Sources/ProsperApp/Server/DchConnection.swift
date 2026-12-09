@@ -1604,6 +1604,8 @@ struct DchControlOps: Sendable {
     var seedDirs: @Sendable () -> [String] = {
         NSClassFromString("XCTestCase") == nil ? AgentIsland.seedSocketDirs() : []
     }
+    /// #2495: the dch shim the phone's history and actions go through (nil: dch and its control binary).
+    var shim: @Sendable () -> DchShimBackend? = { SessionBackends.shim }
     /// After a verb: the island re-reads its history, as after its own Resume and Stop
     /// (its live rows follow on the next poll tick).
     var refresh: @Sendable () -> Void = {
@@ -1700,6 +1702,15 @@ struct DchControlOps: Sendable {
     /// The island's gate: the control binary against `minimum` and every live
     /// master. No binary refuses before any listing, so an unstubbed test forks nothing.
     private func gated(_ verb: String, minimum: [Int], _ reply: Reply) -> (path: String, live: [AgentSession])? {
+        // #2495: with a dch shim the gate is its `info` verbs (the request's), never a dch version.
+        if let shim = self.shim() {
+            let need = Self.shimVerbs[verb] ?? [verb]
+            guard need.allSatisfy(shim.offers) else {
+                reply(Self.error("\(verb) \(AgentIsland.shimRefusal)"))
+                return nil
+            }
+            return (shim.path, sessions())
+        }
         guard let bin = binary() else {
             reply(Self.error("\(verb) needs dch \(DchCommand.versionString(minimum))"))
             return nil
@@ -1712,7 +1723,14 @@ struct DchControlOps: Sendable {
         return (path, live)
     }
 
+    /// #2495: the shim verbs each phone request needs.
+    static let shimVerbs: [String: [String]] = [
+        "Resume": ["revive"], AgentIsland.resumeNoMessageLabel: ["revive"], "Restart": ["restart"], "Stop": ["stop"],
+        "Pin": ["pin", "unpin"], "Forget": ["forget"], "Clear unpinned": ["forget"], "History": ["history"],
+    ]
+
     private func records(_ path: String) -> [DchHistoryRecord] {
+        if let shim = self.shim() { return AgentIsland.newestFirst(dirs().flatMap { shim.history(dir: $0) ?? [] }) }   // #2495
         let read = read
         return AgentIsland.history(dirs: dirs()) { read($0, $1, path) }
     }
@@ -1724,6 +1742,14 @@ struct DchControlOps: Sendable {
     /// (QA #489 I6). Fix if pins ever get that many: past DchLibraryOps.maxReply drop the argv, then
     /// the oldest unpinned rows.
     private func history(_ reply: Reply) {
+        // #2495: a dch shim's `history` (no record file read, so no held ids: every interrupted record counts).
+        if self.shim() != nil {
+            guard case let (path, live)? = gated("History", minimum: [], reply) else { return }
+            let t = now(), all = records(path)
+            let taken = AgentIsland.reviveAllTaken(all, now: t, held: nil, endedHolds: false, live: Set(live.map(\.key)))
+            return reply(DchFrame.encode(DchFrame.historyResp,
+                                         json: AgentIsland.cappedHistory(all, live: Set(live.map(\.key))).map { Self.historyWire($0, now: t, taken: taken) }))
+        }
         let bin = binary(), gate = DchCommand.gate(bin, masters: [], minimum: AgentIsland.controlMinimum)
         guard case .ok(let path) = gate else { return reply(Self.error("History \(gate.refusal ?? "")")) }
         let t = now(), all = records(path)
@@ -1870,7 +1896,7 @@ struct DchControlOps: Sendable {
         switch Self.resolve(names, live: live) {
         case .failure(let why): reply(Self.error(why.message))
         case .success(let rows):
-            if let old = rows.first(where: { !AgentIsland.canStop($0) }) {
+            if let old = rows.first(where: { self.shim() == nil && !AgentIsland.canStop($0) }) {   // #2495: a shim's rows carry no master version
                 return reply(Self.error("\(old.name): restart this session first, its dch cannot stop"))
             }
             let groups = Dictionary(grouping: rows, by: \.key.dir).sorted { $0.key < $1.key }
@@ -2018,13 +2044,19 @@ struct DchControlOps: Sendable {
     private func run(_ jobs: [(AgentSessionKey, [String]?)], path: String, bound: TimeInterval?, yields: Bool = false,
                      alias: AgentSessionKey? = nil, rows: [String: [String]] = [:], _ reply: @escaping Reply,
                      answer: @escaping @Sendable ([DchActionResult]) -> Data) {
-        let ready = jobs.compactMap { key, args in args.map { (key, $0) } }
+        var ready = jobs.compactMap { key, args in args.map { (key, $0) } }
         guard ready.count == jobs.count else { return reply(Self.error(Self.dashNameRefusal)) }
+        // #2495: a dch shim gets each job in its uniform form; one it has no form for (`--all`) refuses the request.
+        let shim = self.shim()
+        if let shim {
+            ready = ready.compactMap { key, args in shim.actArgs(args).map { (key, $0) } }
+            guard ready.count == jobs.count else { return reply(Self.error(AgentIsland.shimRefusal)) }
+        }
         let group = DispatchGroup(), results = Results(jobs.count), env = env
         for (i, (key, args)) in ready.enumerated() {
             group.enter()
             let started = runner.start(key, alias: alias, rows: rows[key.dir] ?? [], path: path, args: args, bound: bound, yields: yields, env: { env(key.dir) }) { r in
-                results.lock.withLock { results.all[i] = r }
+                results.lock.withLock { results.all[i] = shim == nil ? r : DchShimBackend.normalized(r, kill: nil) }
                 group.leave()
             }
             if !started {

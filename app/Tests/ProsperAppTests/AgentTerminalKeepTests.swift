@@ -347,6 +347,48 @@ final class AgentTerminalKeepTests: XCTestCase {
         XCTAssertEqual(rig.requests.count, 2, "no new client")
     }
 
+    /// #2495 F1: with a dch shim a kept client goes passive and a restored one active through the shim's
+    /// `passive|active NAME --pid PID` on the passiveToggle seam (its path, the attach's socket dir), no dch version needed,
+    /// when its `info` lists both verbs; with one missing nothing runs (even where dch's own gate would pass) and the keep
+    /// is as before.
+    @MainActor
+    func testKeptClientGoesPassiveThroughADchShimOnlyWhenItListsBothVerbs() {
+        let both = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(["passive", "active"]))
+        let rig = AgentTerminalTests.Rig(version: nil, keep: AgentTerminalController.keptSessions)
+        var runs: [AgentTerminalSpawn] = []
+        let c = rig.c, a = Self.key("api"), b = Self.key("api-qa")
+        c.passiveShim = { both }
+        c.passiveToggle = { r, _ in runs.append(r) }
+        c.attach(a)
+        rig.grid(100, 30)
+        c.attach(b)
+        XCTAssertEqual(runs.map(\.args), [["passive", "api", "--pid", "4001"]], "a kept: passive")
+        XCTAssertEqual(runs.last?.exe, "/Users/example/shim")
+        XCTAssertEqual(runs.last?.env["DCH_SOCKET_DIR"], "/Users/example/.dch-test")
+        c.attach(a)
+        XCTAssertEqual(runs.map(\.args).suffix(2), [["passive", "api-qa", "--pid", "4002"], ["active", "api", "--pid", "4001"]],
+                       "b kept, a restored")
+        XCTAssertEqual(c.passiveToggles, 3)
+        c.attach(nil)
+
+        for verbs in [["passive"], ["active"], []] as [Set<String>] {
+            let shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(verbs))
+            let rig = AgentTerminalTests.Rig(version: [1, 130, 0], keep: AgentTerminalController.keptSessions)
+            var n = 0
+            let c = rig.c
+            c.passiveShim = { shim }
+            c.passiveToggle = { _, _ in n += 1 }
+            c.attach(a)
+            rig.grid(100, 30)
+            c.attach(b)
+            c.attach(a)
+            XCTAssertEqual(n, 0, "\(verbs): nothing runs, never dch's --passive")
+            XCTAssertEqual(c.passiveToggles, 0)
+            XCTAssertEqual(rig.requests.count, 2, "the keep itself is unchanged")
+            c.attach(nil)
+        }
+    }
+
     /// #1793: below dch 1.130.0, with no probed version, or with a client that has no pid (gone), nothing runs and the
     /// keep is as before (a -> b -> a: 2 clients, none ended).
     @MainActor

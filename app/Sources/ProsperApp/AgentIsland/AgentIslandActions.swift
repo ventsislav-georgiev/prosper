@@ -285,8 +285,12 @@ extension AgentIsland {
     /// Every dir's records, newest first (dch's array is not in end order: a
     /// vanished record has ended 0). `run` is bound to the control binary.
     static func history(dirs: [String], run: Runner) -> [DchHistoryRecord] {
-        dirs.flatMap { parseHistory(run(["--history", "--json"], listEnv(dir: $0)) ?? Data(), dir: $0) }
-            .sorted { $0.lastSeen != $1.lastSeen ? $0.lastSeen > $1.lastSeen : ($0.name, $0.key.dir, $0.file) < ($1.name, $1.key.dir, $1.file) }
+        newestFirst(dirs.flatMap { parseHistory(run(["--history", "--json"], listEnv(dir: $0)) ?? Data(), dir: $0) })
+    }
+
+    /// History's order (#2495: a dch shim's `history` too): last seen first, then name, dir and file.
+    static func newestFirst(_ records: [DchHistoryRecord]) -> [DchHistoryRecord] {
+        records.sorted { $0.lastSeen != $1.lastSeen ? $0.lastSeen > $1.lastSeen : ($0.name, $0.key.dir, $0.file) < ($1.name, $1.key.dir, $1.file) }
     }
 
     /// #585: the end in neutral words; nothing the user did on purpose reads as
@@ -420,6 +424,9 @@ extension AgentIsland {
     static let reviveAllArgs = ["--revive", "--all", "--json"]
     /// #669: the same without the resume message.
     static let reviveAllNoMessageArgs = ["--revive", "--all", "--no-message", "--json"]
+
+    /// #2495: a control the dch shim's `info` does not list (or a dch-only form: a record file, `--all`), as its gate says it.
+    static let shimRefusal = "not offered by the dch shim"
 
     /// `name` when free, else the first free `<name>-2`, `-3`, ….
     /// #847: compared case-folded: on a case-insensitive APFS "Proj" and "proj" share one socket path.
@@ -1510,8 +1517,11 @@ extension AgentIsland {
     /// the record opened O_NOFOLLOW and its fd a regular file, ours, closed to
     /// others, at most 1 MB; its sock_dir the session's own (the slug folds /
     /// and -); and only one still running.
+    /// #2495 (Q5): with a dch shim in use (`shim` set) no record file is read: its `history` carries live records.
     static func liveRecords(_ sessions: [AgentSession],
-                            env: [String: String] = ProcessInfo.processInfo.environment) -> [DchHistoryRecord] {
+                            env: [String: String] = ProcessInfo.processInfo.environment,
+                            shim: Bool = SessionBackends.shim != nil) -> [DchHistoryRecord] {
+        guard !shim else { return [] }
         let xdg = env["XDG_STATE_HOME"] ?? ""
         let root = xdg.hasPrefix("/") ? xdg : (env["HOME"] ?? NSHomeDirectory()) + "/.local/state"
         return sessions.sorted { $0.activity > $1.activity }.compactMap { s -> DchHistoryRecord? in

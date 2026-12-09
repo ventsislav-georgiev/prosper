@@ -3,6 +3,16 @@ import XCTest
 
 private final class OffMainBox<T>: @unchecked Sendable { var v: T? }
 
+/// #2495: counts runs of a dch argv seam (stopShellRun, viewAgentRun); with a shim none may run.
+private final class DchRuns: @unchecked Sendable {
+    let lock = NSLock()
+    var n = 0
+    var count: Int { lock.withLock { n } }
+    var run: @Sendable ([String], [String: String], TimeInterval) -> Data? {
+        { _, _, _ in self.lock.withLock { self.n += 1 }; return nil }
+    }
+}
+
 /// #2494 (#2489 step 3a): the session backend handshake, a test dch shim's core verbs (uniform form), the verbs gate, the Settings path
 /// check and the list-only poll. Every backend here is a /bin/sh script in a tempDir(); no dch runs, and every key's
 /// socket dir is a tempDir().
@@ -254,7 +264,7 @@ final class SessionBackendTests: XCTestCase {
         let log = calls(dir)
         XCTAssertTrue(log.contains("list\n"), log)
         XCTAssertTrue(log.contains("kill api\n"), log)
-        XCTAssertTrue(log.contains("rename api x"), log)
+        XCTAssertTrue(log.contains("rename api -- x"), log)   // #2495 (QA n1): the alias after `--`
         XCTAssertFalse(log.contains("-k api") || log.contains("--ls-json"), log)
     }
 
@@ -291,7 +301,189 @@ final class SessionBackendTests: XCTestCase {
         XCTAssertTrue(shown.contains("ctl") && shown.contains("ctl-cancel"))
     }
 
+    // MARK: - #2495 (3b): the optional action, history and config verbs
+
+    nonisolated static func info(_ verbs: Set<String>, keys: Set<String> = []) -> BackendInfo {
+        BackendInfo(interface: [1, 0], name: "test-shim", version: "0.1.0", verbs: BackendInfo.required.union(verbs), compatDch: nil,
+                    configKeys: keys)
+    }
+    static let actionVerbs: Set<String> = ["history", "revive", "stop", "restart", "pin", "unpin", "forget", "group-set",
+                                           "stop-shell", "view-agent", "passive", "active", "config-set", "say"]
+
+    func testActionArgvBecomesTheUniformFormOnlyWhenOffered() {
+        let all = DchShimBackend(path: "/Users/example/shim", handshake: Self.info(Self.actionVerbs))
+        let r = DchHistoryRecord(key: AgentSessionKey(dir: "/d", name: "api"))
+        let revive = AgentIsland.reviveArgs(r, live: ["api"], records: [], noMessage: true) ?? []
+        XCTAssertEqual(all.actArgs(revive + ["--env", "K=V", "--unset", "U"]),
+                       ["revive", "api", "--as", "api-2", "--no-message", "--env", "K=V", "--unset", "U"])
+        XCTAssertEqual(all.actArgs(AgentIsland.stopArgs(["api", "web"]) ?? []), ["stop", "api", "web"])
+        XCTAssertEqual(all.actArgs(AgentIsland.restartArgs("api") ?? []), ["restart", "api", "--include-agents", "--force"])
+        XCTAssertEqual(all.actArgs(AgentIsland.restartArgs("api", force: false) ?? []), ["restart", "api", "--include-agents"])
+        XCTAssertEqual(all.actArgs(AgentIsland.pinArgs(["api"], pin: true) ?? []), ["pin", "api"])
+        XCTAssertEqual(all.actArgs(AgentIsland.pinArgs(["api"], pin: false) ?? []), ["unpin", "api"])
+        XCTAssertEqual(all.actArgs(AgentIsland.forgetArgs(["api"]) ?? []), ["forget", "api"])
+        XCTAssertEqual(all.actArgs(AgentIsland.forgetAllArgs), ["forget", "--all"])
+        XCTAssertEqual(all.actArgs(AgentIsland.groupSetArgs("api", "web") ?? []), ["group-set", "api", "web"])
+        XCTAssertEqual(all.actArgs(AgentIsland.groupSetArgs("api", nil) ?? []), ["group-set", "api", "--auto"])
+        XCTAssertEqual(all.actArgs(AgentIsland.killArgs("api") ?? []), ["kill", "api"])
+        XCTAssertEqual(all.actArgs(AgentIsland.messageArgs(["api"], "-hi") ?? []), ["say", "api", "--", "-hi"])
+        XCTAssertEqual(all.actArgs(["-m", "api", "--force"]), ["rename", "api", "--", "--force"], "QA n1: an alias that looks like a flag")
+        XCTAssertEqual(all.actArgs(["create", "api", "--", "zsh"]), ["create", "api", "--", "zsh"], "3a's create passes through")
+        for dchOnly in [AgentIsland.reviveAllArgs, AgentIsland.restartAllArgs, AgentIsland.restartAllForceArgs,
+                        ["--restart", "api", "--include-agents", "--codex-drop-provider", "--json"], ["--xray", "api", "--json"],
+                        AgentIsland.messageArgs(["api", "web"], "hi") ?? [], ["--stop", "--json"], []] {
+            XCTAssertTrue(all.actArgs(dchOnly) == nil, "never dch argv to a shim: \(dchOnly)")
+        }
+        let core = DchShimBackend(path: "/Users/example/shim", handshake: Self.info([]))
+        for verb in [AgentIsland.stopArgs(["api"]), AgentIsland.restartArgs("api"), AgentIsland.pinArgs(["api"], pin: true),
+                     AgentIsland.forgetArgs(["api"]), AgentIsland.groupSetArgs("api", nil), revive] {
+            XCTAssertTrue(core.actArgs(verb ?? []) == nil, "not in info's verbs: \(verb ?? [])")
+        }
+        XCTAssertEqual(core.actArgs(AgentIsland.killArgs("api") ?? []), ["kill", "api"], "kill is required")
+    }
+
+    func testShimActionLinesParseAndErrorsReadAsText() {
+        let out = #"{"name":"api","phase":"pausing"}"# + "\n" + #"{"name":"api","result":"ok","as":"api-2","session_id":"s1","agent":"claude"}"#
+            + "\n" + #"{"error":{"code":"no_session","message":"no session api"}}"# + "\n"
+        let r = DchShimBackend.normalized(AgentIsland.actionResult(status: 1, output: Data(out.utf8)), kill: nil)
+        XCTAssertEqual(r.json.count, 2)
+        XCTAssertEqual(r.json.last?.revivedAs, "api-2")
+        XCTAssertEqual(r.json.last?.agent, "claude")
+        XCTAssertEqual(r.json.first?.isPhase, true)
+        XCTAssertEqual(r.text, ["no session api"], "the error object's message, never its JSON")
+        XCTAssertTrue(AgentIsland.killed(DchShimBackend.normalized(AgentIsland.actionResult(status: 0, output: Data("{}\n".utf8)), kill: "api")))
+        let gone = DchShimBackend.normalized(AgentIsland.actionResult(status: 1, output: Data(#"{"error":{"code":"no_session","message":""}}"#.utf8)), kill: "api")
+        XCTAssertTrue(AgentIsland.killGone(gone))
+        XCTAssertFalse(AgentIsland.killed(gone))
+    }
+
+    func testHistoryRenameAndConfigSetGoToTheShimWhenOffered() {
+        let dir = tempDir(), sock = tempDir().path
+        let path = script(dir, body: """
+        case "$1" in
+        history) printf '[{"name":"old","cwd":"/Users/example/p","argv":["zsh"],"ended":1700000000,"end":"signal 15","pinned":true}]\\n' ;;
+        *) echo '{}' ;;
+        esac
+        """)
+        let all = DchShimBackend(path: path, handshake: Self.info(Self.actionVerbs, keys: DchShimBackend.configKeys))
+        let h = offMain { all.history(dir: sock) }
+        XCTAssertEqual(h?.map(\.name), ["old"])
+        XCTAssertEqual(h?.first?.pinned, true)
+        XCTAssertEqual(h?.first?.key.dir, sock)
+        XCTAssertTrue(offMain { all.rename(AgentSessionKey(dir: sock, name: "api"), alias: "--force") } == nil)
+        XCTAssertTrue(offMain { DchConfigWriter.shimSet(all, autoAllow: true, pattern: "-qa$", groups: ["Web = ^web", "QA = -qa$"], colors: []) })
+        XCTAssertTrue(DchConfigWriter.shimNote(all, about: DchConfigWriter.promptKeys + DchConfigWriter.groupKeys) == nil)
+        let log = calls(dir)
+        XCTAssertTrue(log.contains("history\n"), log)
+        XCTAssertTrue(log.contains("rename api -- --force\n"), log)
+        XCTAssertTrue(log.contains("config-set auto_allow -- true\n"), log)
+        XCTAssertTrue(log.contains("config-set sidekick_pattern -- -qa$\n"), log)
+        XCTAssertTrue(log.contains("config-set group -- Web = ^web QA = -qa$\n"), log)
+        XCTAssertTrue(log.contains("config-set group_color --\n"), log)
+
+        let core = DchShimBackend(path: path, handshake: Self.info([]))
+        XCTAssertTrue(offMain { core.history(dir: sock) } == nil)
+        XCTAssertFalse(offMain { DchConfigWriter.shimSet(core, autoAllow: true, pattern: "", groups: [], colors: []) })
+        XCTAssertFalse(offMain { core.configSet("auto_allow", ["true"]) })
+        XCTAssertFalse(offMain { all.configSet("not_a_key", ["x"]) }, "only the four keys")
+        XCTAssertEqual(calls(dir), log, "nothing ran for a verb info does not list")
+    }
+
+    /// #2495 F3: `config_keys` parses like `verbs` (absent: none); config-set sends only the keys it lists, and only a
+    /// shim that lists auto_allow answers prompts itself (offering config-set alone does not say so).
+    func testConfigSetSendsOnlyTheConfigKeysInfoListsAndAutoAllowDecidesWhoAnswers() {
+        let parsed = BackendInfo.parse(Data(#"{"interface":"1.0","name":"x","verbs":["config-set"],"config_keys":["group","auto_allow"]}"#.utf8))
+        XCTAssertEqual(parsed?.configKeys, ["group", "auto_allow"])
+        XCTAssertEqual(BackendInfo.parse(Data(#"{"interface":"1.0","name":"x","verbs":["config-set"]}"#.utf8))?.configKeys, [], "absent: none")
+        XCTAssertEqual(BackendInfo.parse(Data(#"{"interface":"1.0","name":"x","verbs":[],"config_keys":"auto_allow"}"#.utf8))?.configKeys, [],
+                       "not an array: none")
+
+        let dir = tempDir()
+        let path = script(dir, body: "echo '{}'\n")
+        let groupsOnly = DchShimBackend(path: path, handshake: Self.info(["config-set"], keys: ["group", "group_color"]))
+        XCTAssertTrue(offMain { DchConfigWriter.shimSet(groupsOnly, autoAllow: true, pattern: "-qa$", groups: ["Web = ^web"], colors: ["Web = blue"]) })
+        let log = calls(dir)
+        XCTAssertTrue(log.contains("config-set group -- Web = ^web\n"), log)
+        XCTAssertTrue(log.contains("config-set group_color -- Web = blue\n"), log)
+        XCTAssertFalse(log.contains("auto_allow") || log.contains("sidekick_pattern"), "only the listed keys: \(log)")
+        XCTAssertFalse(groupsOnly.answersPrompts, "config-set offered, auto_allow not listed: Prosper answers")
+        XCTAssertFalse(offMain { groupsOnly.configSet("auto_allow", ["true"]) })
+
+        let prompts = DchShimBackend(path: path, handshake: Self.info(["config-set"], keys: ["auto_allow"]))
+        XCTAssertTrue(prompts.answersPrompts, "auto_allow listed: the shim answers")
+        let listedNotOffered = DchShimBackend(path: path, handshake: Self.info([], keys: ["auto_allow", "group"]))
+        XCTAssertFalse(listedNotOffered.answersPrompts, "no config-set: it never hears the toggle")
+        XCTAssertFalse(offMain { DchConfigWriter.shimSet(listedNotOffered, autoAllow: true, pattern: "", groups: [], colors: []) })
+        XCTAssertFalse(DchShimBackend(path: path, handshake: nil).answersPrompts, "no handshake yet: Prosper answers")
+        let oddKey = DchShimBackend(path: path, handshake: Self.info(["config-set"], keys: ["not_a_key"]))
+        XCTAssertFalse(offMain { oddKey.configSet("not_a_key", ["x"]) }, "only the four keys, whatever config_keys lists")
+        XCTAssertEqual(calls(dir), log, "nothing more ran")
+    }
+
+    /// #2495 F3: the Settings rows' notes under a shim, per key it does not take; none without a shim.
+    func testSettingsNotesSayPerMissingKeyWhatStaysProspers() {
+        let prompts = "The dch shim does not take auto_allow: Prosper answers prompts itself."
+        let groups = "The dch shim does not take sidekick_pattern, group, group_color: groups stay Prosper's own."
+        let none = DchShimBackend(path: "/Users/example/shim", handshake: Self.info([]))
+        XCTAssertEqual(DchConfigWriter.shimNote(none, about: DchConfigWriter.promptKeys), prompts)
+        XCTAssertEqual(DchConfigWriter.shimNote(none, about: DchConfigWriter.groupKeys), groups)
+        let keysButNoVerb = DchShimBackend(path: "/Users/example/shim", handshake: Self.info([], keys: DchShimBackend.configKeys))
+        XCTAssertEqual(DchConfigWriter.shimNote(keysButNoVerb, about: DchConfigWriter.promptKeys), prompts, "config-set not offered")
+        let some = DchShimBackend(path: "/Users/example/shim", handshake: Self.info(["config-set"], keys: ["auto_allow", "group"]))
+        XCTAssertTrue(DchConfigWriter.shimNote(some, about: DchConfigWriter.promptKeys) == nil, "auto_allow taken")
+        XCTAssertEqual(DchConfigWriter.shimNote(some, about: DchConfigWriter.groupKeys),
+                       "The dch shim does not take sidekick_pattern, group_color: groups stay Prosper's own.")
+        let prosperAll = DchShimBackend(path: "/Users/example/shim", handshake: Self.info(["config-set"], keys: ["group"]))
+        XCTAssertEqual(DchConfigWriter.shimNote(prosperAll, about: DchConfigWriter.promptKeys + DchConfigWriter.groupKeys),
+                       prompts + " The dch shim does not take sidekick_pattern, group_color: groups stay Prosper's own.")
+        XCTAssertTrue(DchConfigWriter.shimNote(nil, about: DchConfigWriter.promptKeys + DchConfigWriter.groupKeys) == nil, "no shim: no note")
+        XCTAssertTrue(DchConfigWriter.shimNote(about: DchConfigWriter.promptKeys) == nil, "the XCTest setting is empty: dch, no note")
+    }
+
+    /// #2495 F1: the window model's stop-shell and view-agent with a dch shim: its uniform form at its path in the key's
+    /// namespace, the reply read as dch's; refused with the shim's reason (nothing runs) when `info` does not list the
+    /// verb; an error object reads as its message. dch's argv seams never run.
+    @MainActor
+    func testWindowStopShellAndViewAgentGoThroughTheShimOnlyWhenOffered() async {
+        let dir = tempDir(), sock = tempDir().path
+        let path = script(dir, body: """
+        echo "$DCH_SOCKET_DIR" > '\(dir.path)/sock'
+        case "$1" in
+        stop-shell) if [ "$3" = b1 ]; then echo '{"name":"api","id":"b1","result":"ok","reason":""}'; else echo '{"error":{"code":"no_session","message":"no session api"}}'; exit 1; fi ;;
+        view-agent) if [ "$3" = a1 ]; then echo '{"name":"api","result":"switched","reason":"","detail":""}'; else echo '{"error":{"code":"failed","message":"no such agent"}}'; exit 1; fi ;;
+        *) echo '{"error":{"code":"unsupported","message":"no such verb"}}'; exit 1 ;;
+        esac
+        """)
+        let key = AgentSessionKey(dir: sock, name: "api"), dch = DchRuns(), m = AgentWindowModel()
+        m.stopShellRun = dch.run
+        m.viewAgentRun = dch.run
+        let offered = DchShimBackend(path: path, handshake: Self.info(["stop-shell", "view-agent"]))
+        m.backendShim = { offered }
+        let stopped = await m.stopShell(key, id: "b1")
+        XCTAssertTrue(stopped == nil, "ok: stopped")
+        let failed = await m.stopShell(key, id: "b2")
+        XCTAssertEqual(failed, "no session api", "the error object's message")
+        let shown = await m.viewAgent(key, id: "a1")
+        XCTAssertEqual(shown, .shown("a1"))
+        let refused = await m.viewAgent(key, id: nil)
+        XCTAssertEqual(refused, .refused("no such agent"), "the error object's message")
+        let log = calls(dir)
+        XCTAssertEqual(log, "stop-shell api b1\nstop-shell api b2\nview-agent api a1\nview-agent api main\n")
+        XCTAssertEqual((try? String(contentsOfFile: dir.appendingPathComponent("sock").path, encoding: .utf8)) ?? "", sock + "\n",
+                       "the key's namespace")
+
+        let core = DchShimBackend(path: path, handshake: Self.info([]))
+        m.backendShim = { core }
+        let notStopped = await m.stopShell(key, id: "b1")
+        XCTAssertEqual(notStopped, AgentIsland.shimRefusal)
+        let notViewed = await m.viewAgent(key, id: "a1")
+        XCTAssertEqual(notViewed, .refused(AgentIsland.shimRefusal))
+        XCTAssertEqual(calls(dir), log, "not offered: nothing ran")
+        XCTAssertEqual(dch.count, 0, "dch's argv never ran with a shim")
+    }
+
     /// A shim's failure reads as its error object's message, else its code, else the exit status; never the raw JSON.
+
     func testShimErrorsShowTheirMessageNotTheirJSON() {
         let taken = #"{"error":{"code":"name_taken","message":"api already exists"}}"#
         XCTAssertEqual(DchShimBackend.failureText(["starting", taken], status: 1), "api already exists")

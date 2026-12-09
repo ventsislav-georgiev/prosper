@@ -27,6 +27,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: Settings has a "dch shim" path, so another terminal multiplexer (rex, herdr, cmux and the like)
   can stand in for the bundled dch through a small documented interface: uniform subcommands with JSON answers,
   described in docs/session-backend.md under "Writing a dch shim". Empty keeps the bundled dch. (#2489, #2494)
+- Agent Sessions: with a dch shim, history, Resume, Stop, Restart, pin and remove, Move to group, rename, a shell's
+  Stop, the X-ray agent switch, kept-pane passive mode and the Always allow and group settings run through the shim
+  when it offers them, and are hidden or refused with a reason when it does not. (#2495)
 - Agent Sessions: the sidebar rebuilds faster: its rows no longer measure PR chip text or look up count symbols on
   every refresh. (#2451)
 - Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.

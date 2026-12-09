@@ -312,6 +312,29 @@ enum DchConfigWriter {
         case refused(String)
     }
 
+    /// #2495: the same values through a dch shim's `config-set KEY -- VALUE...` (DchShimBackend.configSet), each key only
+    /// when the shim takes it (F3: its `info` `config_keys` lists it): auto_allow as the toggle, the one sidekick pattern,
+    /// every group line and group_color line. false: the shim does not offer `config-set` (nothing sent) or a call failed.
+    @discardableResult
+    static func shimSet(_ shim: DchShimBackend, autoAllow: Bool, pattern: String, groups: [String], colors: [String]) -> Bool {
+        guard shim.offers("config-set") else { return false }
+        let sets: [(String, [String])] = [("auto_allow", [autoAllow ? "true" : "false"]), ("sidekick_pattern", [pattern]), ("group", groups), ("group_color", colors)]
+        return sets.filter { shim.takes($0.0) }.map { shim.configSet($0.0, $0.1) }.allSatisfy { $0 }
+    }
+
+    /// #2495 (F3): a Settings row's note under a dch shim, per key of `keys` it does not take: auto_allow: Prosper answers
+    /// prompts itself; the group keys: groups stay Prosper's own. nil: no shim, or it takes every one of `keys`.
+    static func shimNote(_ shim: DchShimBackend? = SessionBackends.shim, about keys: [String]) -> String? {
+        guard let shim else { return nil }
+        let missing = keys.filter { !shim.takes($0) }, groups = missing.filter { $0 != "auto_allow" }
+        let notes: [String] = (missing.contains("auto_allow") ? ["The dch shim does not take auto_allow: Prosper answers prompts itself."] : [])
+            + (groups.isEmpty ? [] : ["The dch shim does not take \(groups.joined(separator: ", ")): groups stay Prosper's own."])
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
+    }
+
+    /// #2495: the keys each Settings row's note is about.
+    static let promptKeys = ["auto_allow"], groupKeys = ["sidekick_pattern", "group", "group_color"]
+
     /// The file layer, on the caller's queue (the controller's poll queue). A symbolic link is followed and
     /// its target replaced (the link stays), as dch's own writer does; a link to nothing, a folder, an unreadable
     /// file or a failed write changes nothing and is logged. A missing file is created (its folder 0700, the

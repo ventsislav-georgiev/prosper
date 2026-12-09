@@ -308,6 +308,9 @@ final class AgentIslandStore: ObservableObject {
     @Published var focusKey: AgentSessionKey?
     /// The control binary (DchCommand.controlDch), probed with the history.
     @Published var controlDch: DchCommand.Binary?
+    /// #2495: the dch shim in use, set with the history read (nil: the bundled dch and its version gates). With one, every
+    /// action gate is the shim's `info` verbs (shimGate), never a dch version.
+    @Published var shim: DchShimBackend?
     /// #719: the live sessions' Claude ids (their dch records), read with the history
     /// while the control dch is 1.28.2 or later: what its --revive --all holds.
     @Published var liveSIDs: Set<String> = []
@@ -429,8 +432,8 @@ final class AgentIslandStore: ObservableObject {
     /// #2060: `in`, a group header's rows (the window sidebar's section), in place of the tab's.
     func stopTargets(global: Bool, in group: [AgentSession]? = nil) -> (stop: [AgentSession], skipped: Int, dashed: Int) {
         let rows = group ?? (global ? sessions : sessionTab.sessions)
-        let stop = rows.filter { AgentIsland.canStop($0) && AgentIsland.passable($0.name) }
-        return (stop, rows.count - stop.count, rows.filter { AgentIsland.canStop($0) && !AgentIsland.passable($0.name) }.count)
+        let stop = rows.filter { canStop($0) && AgentIsland.passable($0.name) }
+        return (stop, rows.count - stop.count, rows.filter { canStop($0) && !AgentIsland.passable($0.name) }.count)
     }
 
     /// #744: Kill all's rows, the shown tab's or every tab's. Any master can be killed
@@ -524,7 +527,7 @@ final class AgentIslandStore: ObservableObject {
     /// button) at n == 0 or while the gate refuses (its reason shows instead).
     var resumeAllButton: String? {
         let n = resumableCount
-        return resumeGate.isOK && n > 0 ? AgentIsland.resumeAllLabel(n) : nil
+        return shim == nil && resumeGate.isOK && n > 0 ? AgentIsland.resumeAllLabel(n) : nil
     }
 
     /// #605: every unpinned record, not just the shown ones: `--forget --all` takes them all.
@@ -546,12 +549,12 @@ final class AgentIslandStore: ObservableObject {
     /// session, #580's Stop): the control binary against 1.24.0 and every live
     /// master; `.refused` carries the one-line reason.
     var resumeGate: DchCommand.Gate {
-        DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.controlMinimum)
+        shimGate("revive") ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.controlMinimum)
     }
 
     /// #580 addendum 2: Restart agent, Restart all and Stop's gate, 1.24.1.
     var restartGate: DchCommand.Gate {
-        DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.restartMinimum)
+        shimGate("restart") ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.restartMinimum)
     }
 
     /// Those items' "(needs dch 1.24.1)", only while the base gate passes: its
@@ -559,24 +562,41 @@ final class AgentIslandStore: ObservableObject {
     /// least every master, so this can only name `restartMinimum`.
     var restartNeeds: String? { resumeGate.isOK ? restartGate.refusal : nil }
 
+    /// r2b: Stop's own "(needs ...)" from stopGate (for dch the same as restartNeeds: stopGate is restartGate there).
+    var stopNeeds: String? { resumeGate.isOK ? stopGate.refusal : nil }
+
+    /// #2495: Stop's gate: restartGate for dch (1.24.1, as before), the shim's `stop` verb for a dch shim.
+    var stopGate: DchCommand.Gate { shimGate("stop") ?? restartGate }
+
+    /// #2495: a row Stop can name: any row of a dch shim (its `list` need not carry a master version), else
+    /// AgentIsland.canStop (a dch master at 1.24.0 or later).
+    func canStop(_ s: AgentSession) -> Bool { shim != nil || AgentIsland.canStop(s) }
+
+    /// #2495: with a dch shim, `.ok(its path)` when its `info` lists every verb, else refused with the reason the
+    /// controls show; nil without a shim (dch's version gate decides).
+    func shimGate(_ verbs: String...) -> DchCommand.Gate? {
+        guard let shim else { return nil }
+        return verbs.allSatisfy(shim.offers) ? .ok(shim.path) : .refused(AgentIsland.shimRefusal)
+    }
+
     /// #605: the pin, X and Clear unpinned's gate, 1.25.0; refused, they do not show.
     var historyEditGate: DchCommand.Gate {
-        DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.historyEditMinimum)
+        shimGate("pin", "unpin", "forget") ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.historyEditMinimum)
     }
 
     /// #714: 1.28.1: pin, unpin and forget take `<file>.json`, one record each.
     var recordFileGate: DchCommand.Gate {
-        DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.recordFileMinimum)
+        shim.map { _ in DchCommand.Gate.refused(AgentIsland.shimRefusal) } ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.recordFileMinimum)
     }
 
     /// #719: 1.28.2: Resume takes `<file>.json`; --revive --all holds live and newer Claude ids.
     var reviveFileGate: DchCommand.Gate {
-        DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.reviveFileMinimum)
+        shim.map { _ in DchCommand.Gate.refused(AgentIsland.shimRefusal) } ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.reviveFileMinimum)
     }
 
     /// #669: Resume (no message)'s gate, 1.27.0; refused, its controls do not show (Resume stays).
     var reviveNoMessageGate: DchCommand.Gate {
-        DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.reviveNoMessageMinimum)
+        shimGate("revive") ?? DchCommand.gate(controlDch, masters: sessions.map(\.version), minimum: AgentIsland.reviveNoMessageMinimum)
     }
 
     /// Cards show under blocked rows only.
@@ -781,6 +801,8 @@ struct AgentIslandView: View {
         var canStop = false
         /// #580 addendum 2: Restart agent and Stop off, reading "(needs dch 1.24.1)".
         var needs: String? = nil
+        /// #2495 r2b: Stop's own (store.stopNeeds, from stopGate): a dch shim may offer stop without restart, or the reverse.
+        var stopNeeds: String? = nil
         /// #744: its Kill (asks first); any master, only the base gate and a passable name.
         var kill: () -> Void = {}
         /// #584: its Message… (opens the composer); the base gate and a passable name, any master.
@@ -792,12 +814,12 @@ struct AgentIslandView: View {
         var restartTitle: String { AgentIsland.label(AgentIsland.restartLabel, needs: needs) }
         /// One hint, never both: the dch one wins over "restart this session first".
         var stopTitle: String {
-            canStop || needs != nil ? AgentIsland.label(AgentIsland.stopLabel, needs: needs) : AgentIsland.stopOldMasterLabel
+            canStop || stopNeeds != nil ? AgentIsland.label(AgentIsland.stopLabel, needs: stopNeeds) : AgentIsland.stopOldMasterLabel
         }
         /// #627: a name dch would read as a flag gets no Restart or Stop at all.
         var controls: Bool { AgentIsland.passable(session.name) }
         var restartEnabled: Bool { refused == nil && needs == nil && controls }
-        var stopEnabled: Bool { restartEnabled && canStop }
+        var stopEnabled: Bool { refused == nil && stopNeeds == nil && controls && canStop }
         var killEnabled: Bool { refused == nil && AgentIsland.killArgs(session.name) != nil }
         var messageEnabled: Bool { refused == nil && controls }
     }
@@ -806,8 +828,8 @@ struct AgentIslandView: View {
         let refused = store.resumeGate.refusal, needs = store.restartNeeds
         return store.visible.map { s in
             Drawn(session: s, card: store.card(for: s), open: { onRow(s) }, answer: { onAnswer(s, $0, $1) },
-                  restart: { onRestart(s) }, refused: refused, stop: { onStop(s) }, canStop: AgentIsland.canStop(s),
-                  needs: needs, kill: { onKill(s) }, message: { onMessage(s) }, pin: { onPinLive(s) },
+                  restart: { onRestart(s) }, refused: refused, stop: { onStop(s) }, canStop: store.canStop(s),
+                  needs: needs, stopNeeds: store.stopNeeds, kill: { onKill(s) }, message: { onMessage(s) }, pin: { onPinLive(s) },
                   pinTitle: AgentWindowControls.pinLiveTitle(s, store: store))
         }
     }

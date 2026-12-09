@@ -1220,6 +1220,168 @@ final class AgentIslandControlsTests: XCTestCase {
         } while !done() && Date() < end
     }
 
+    /// #2495: with a dch shim the History tab is its `history`, each action its uniform form under its own `info` verb;
+    /// a verb the shim does not list is refused with the reason and runs nothing (never dch argv to a shim).
+    @MainActor
+    func testADchShimsHistoryAndActionsGoThroughItsVerbs() throws {
+        let dir = tempDir(), path = dir.appendingPathComponent("shim").path
+        let text = "#!/bin/sh\necho \"$*\" >> '\(dir.path)/calls'\ncase \"$1\" in\nhistory) printf '[{\"name\":\"old\",\"cwd\":\"/src\",\"started\":1,\"ended\":1000,\"end\":\"signal 15\"}]\\n' ;;\n*) echo '{}' ;;\nesac\n"
+        FileManager.default.createFile(atPath: path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o755])
+        let f = FakeProc(), reads = Reads()
+        let c = controller(f, reads, dch: nil)
+        nonisolated(unsafe) var offered: Set<String> = ["history", "revive", "stop", "restart", "pin", "unpin", "forget", "group-set"]
+        c.actionShim = {
+            DchShimBackend(path: path, handshake: BackendInfo(interface: [1, 0], name: "t", version: "0", verbs: BackendInfo.required.union(offered), compatDch: nil))
+        }
+        c.store?.sessions = [session("api")]
+        c.refreshHistory()
+        settle(c) { c.store?.history.isEmpty == false }
+        XCTAssertEqual(c.store?.history.map(\.name), ["old"])
+        XCTAssertEqual(reads.count, 0, "no dch --history read")
+        XCTAssertEqual(c.store?.resumeGate, .ok(path))
+        XCTAssertEqual(c.store?.stopGate, .ok(path))
+        XCTAssertEqual(c.store?.recordFileGate.isOK, false, "names only: no record file targets")
+        c.store?.now = { 1000 }   // the record ended now after 999 s, so it is interrupted work Resume-all would take
+        XCTAssertEqual(c.store?.resumableCount, 1, "an interrupted record, so the nil below is the shim's doing")
+        XCTAssertTrue(c.store?.resumeAllButton == nil, "no revive --all in the shim form")
+        XCTAssertTrue(c.restart(session("api")))
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.path }, path)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.args }, ["restart", "api", "--include-agents", "--force"])
+        f.lock.withLock { f.output = #"{"name":"api","result":"ok","agent":"claude"}"# + "\n" }
+        f.release.signal()
+        settle(c) { !c.runner.isBusy(AgentSessionKey(dir: "/d", name: "api")) }
+        XCTAssertTrue(c.setGroup(session("api"), group: "web"))
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.args }, ["group-set", "api", "web"])
+        f.release.signal()
+        settle(c) { !c.runner.isBusy(AgentSessionKey(dir: "/d", name: "api")) }
+
+        offered = []
+        c.refreshHistory()
+        settle(c) { c.store?.history.isEmpty == true }
+        let n = f.lock.withLock { f.launches.count }
+        XCTAssertEqual(c.store?.stopGate.refusal, AgentIsland.shimRefusal)
+        XCTAssertEqual(c.store?.resumeGate.refusal, AgentIsland.shimRefusal)
+        XCTAssertEqual(c.store?.historyEditGate.refusal, AgentIsland.shimRefusal)
+        XCTAssertFalse(c.restart(session("api")))
+        XCTAssertFalse(c.stop(session("api")))
+        XCTAssertFalse(c.setGroup(session("api"), group: "web"))
+        XCTAssertEqual(f.lock.withLock { f.launches.count }, n, "nothing runs for a verb the shim does not list")
+        let log = (try? String(contentsOf: dir.appendingPathComponent("calls"), encoding: .utf8)) ?? ""
+        XCTAssertTrue(log.hasPrefix("history\n") && log.split(separator: "\n").allSatisfy { $0 == "history" }, "only the shim's history, never dch argv: \(log)")
+    }
+
+    /// #2495 F2: Stop is gated on the shim's `stop` alone and Restart on `restart` alone (stopGate is no alias of
+    /// restartGate): stop without restart runs Stop as `stop NAME` (a shim row carries no master version) and refuses
+    /// Restart; the reverse runs Restart and refuses Stop.
+    @MainActor
+    func testADchShimsStopAndRestartAreEachGatedOnTheirOwnVerb() {
+        let f = FakeProc(), reads = Reads(), path = "/Users/example/shim", key = AgentSessionKey(dir: "/d", name: "api")
+        let c = controller(f, reads, dch: nil)
+        c.store?.sessions = [session("api")]
+        // Through the seam, so the history re-read after Stop keeps the shim (no "history" verb: no process runs).
+        nonisolated(unsafe) var verbs: Set<String> = ["stop"]
+        c.actionShim = { DchShimBackend(path: path, handshake: SessionBackendTests.info(verbs)) }
+        c.refreshHistory()
+        settle(c) { c.store?.shim?.offers("stop") == true }
+        XCTAssertEqual(c.store?.stopGate, .ok(path))
+        XCTAssertEqual(c.store?.restartGate.refusal, AgentIsland.shimRefusal)
+        XCTAssertFalse(c.restart(session("api")), "restart not offered")
+        XCTAssertTrue(c.stop(session("api")), "stop offered, no master version needed")
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.path }, path)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.args }, ["stop", "api"])
+        f.release.signal()
+        settle(c) { !c.runner.isBusy(key) }
+
+        verbs = ["restart"]
+        c.refreshHistory()
+        settle(c) { c.store?.shim?.offers("restart") == true }
+        XCTAssertEqual(c.store?.stopGate.refusal, AgentIsland.shimRefusal)
+        XCTAssertEqual(c.store?.restartGate, .ok(path))
+        XCTAssertFalse(c.stop(session("api")), "stop not offered")
+        XCTAssertTrue(c.restart(session("api")))
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.args }, ["restart", "api", "--include-agents", "--force"])
+        f.release.signal()
+        settle(c) { !c.runner.isBusy(key) }
+        XCTAssertEqual(f.lock.withLock { f.launches.count }, 2, "one launch each")
+    }
+
+    /// #2495 F4: the island's and window's Rename with a dch shim (no control dch) runs the shim's `rename NAME -- ALIAS`
+    /// at its path (an alias that looks like a flag stays the alias) and the Rename item is on; with neither nothing runs.
+    @MainActor
+    func testIslandRenameWithADchShimRunsItsRenameForm() {
+        let f = FakeProc(), reads = Reads(), path = "/Users/example/shim", key = AgentSessionKey(dir: "/d", name: "api")
+        let c = controller(f, reads, dch: nil)
+        c.store?.sessions = [session("api")]
+        XCTAssertFalse(c.rename(session("api"), alias: "--force"), "no shim, no control dch: nothing runs")
+        if let store = c.store {
+            XCTAssertEqual(AgentWindowControls.menu(session("api"), store: store).first, .item(AgentIsland.renameLabel, enabled: false, verb: .rename))
+        }
+        c.store?.shim = DchShimBackend(path: path, handshake: SessionBackendTests.info([]))
+        if let store = c.store {
+            XCTAssertEqual(AgentWindowControls.menu(session("api"), store: store).first, .item(AgentIsland.renameLabel, enabled: true, verb: .rename))
+        }
+        XCTAssertTrue(c.rename(session("api"), alias: "--force"))
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.path }, path)
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.args }, ["rename", "api", "--", "--force"])
+        XCTAssertEqual(f.lock.withLock { f.launches.last?.dir }, "/d")
+        f.release.signal()
+        settle(c) { !c.runner.isBusy(key) }
+        XCTAssertEqual(c.store?.sessions.first?.alias, "--force", "the sent alias shows")
+        XCTAssertEqual(f.lock.withLock { f.launches.count }, 1)
+    }
+
+    /// #2495 r2b: a shim record is addressed by its NAME: one whose `file` is "x.json" resumes as `revive b` (never the
+    /// file), and the record is no aside one.
+    @MainActor
+    func testADchShimRecordResumesByItsNameNotItsFile() throws {
+        let dir = tempDir(), path = dir.appendingPathComponent("shim").path
+        let text = "#!/bin/sh\ncase \"$1\" in\nhistory) printf '[{\"name\":\"b\",\"file\":\"x.json\",\"cwd\":\"/src\",\"ended\":100,\"end\":\"signal 15\"}]\\n' ;;\n*) echo '{}' ;;\nesac\n"
+        FileManager.default.createFile(atPath: path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o755])
+        let f = FakeProc(), reads = Reads()
+        let c = controller(f, reads, dch: nil)
+        c.actionShim = { DchShimBackend(path: path, handshake: SessionBackendTests.info(["history", "revive"])) }
+        c.refreshHistory()
+        settle(c) { c.store?.history.isEmpty == false }
+        let r = try XCTUnwrap(c.store?.history.first)
+        XCTAssertEqual(r.name, "b")
+        XCTAssertFalse(r.isAside, "file set to the name")
+        XCTAssertTrue(c.resume(r))
+        XCTAssertEqual(f.launched.wait(timeout: .now() + 5), .success)
+        let args = f.lock.withLock { f.launches.last?.args } ?? []
+        XCTAssertEqual(Array(args.prefix(2)), ["revive", "b"])
+        XCTAssertFalse(args.contains { $0.contains("x.json") }, "\(args)")
+        f.release.signal()
+        settle(c) { !c.runner.isBusy(AgentSessionKey(dir: "/d", name: "b")) }
+    }
+
+    /// #2495 r2b: the island row's and the window menu's Stop read stopGate, Restart restartGate: a shim offering stop
+    /// but not restart has Stop on and Restart off, and the reverse.
+    @MainActor
+    func testStopAndRestartItemsReadTheirOwnGatesWithADchShim() throws {
+        let f = FakeProc(), reads = Reads()
+        let c = controller(f, reads, dch: nil)
+        let store = try XCTUnwrap(c.store)
+        store.sessions = [session("api")]
+        func menu(_ verb: AgentWindowVerb) -> Bool? {
+            for case let .item(_, enabled: on, verb: v) in AgentWindowControls.menu(session("api"), store: store) where v == verb { return on }
+            return nil
+        }
+        for (verbs, stop) in [(["revive", "stop"], true), (["revive", "restart"], false)] as [(Set<String>, Bool)] {
+            store.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(verbs))
+            let row = try XCTUnwrap(AgentIslandView(store: store).drawn.first { $0.session.name == "api" })
+            XCTAssertEqual(row.stopEnabled, stop, "\(verbs.sorted()): island Stop")
+            XCTAssertEqual(row.restartEnabled, !stop, "\(verbs.sorted()): island Restart")
+            XCTAssertEqual(menu(.stop), stop, "\(verbs.sorted()): window Stop")
+            XCTAssertEqual(menu(.restart), !stop, "\(verbs.sorted()): window Restart")
+        }
+        XCTAssertTrue(f.lock.withLock { f.launches.isEmpty })
+    }
+
     @MainActor
     func testHistoryIsReadOnOpenWithTheControlBinaryAndNeverOtherwise() {
         let f = FakeProc(), reads = Reads()

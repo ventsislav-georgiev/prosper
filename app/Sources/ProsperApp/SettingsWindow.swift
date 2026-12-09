@@ -1219,7 +1219,7 @@ struct AgentIslandListSection: View {
                 .labelsHidden().pickerStyle(.menu).fixedSize()
             }
             NeonDivider()
-            NeonRow("Group tabs") { Toggle("", isOn: $tabs).labelsHidden().accessibilityLabel("Group tabs") }   // #1758: every group's tabs; key stays agentIslandSidekickTabs
+            NeonRow("Group tabs", subtitle: DchConfigWriter.shimNote(about: DchConfigWriter.groupKeys)) { Toggle("", isOn: $tabs).labelsHidden().accessibilityLabel("Group tabs") }   // #1758: every group's tabs; key stays agentIslandSidekickTabs
             NeonDivider()
             NeonRow("Hide empty groups", subtitle: "Leave out a group with no sessions in the Agent Sessions sidebar") {   // #2106
                 Toggle("", isOn: $hideEmpty).labelsHidden().accessibilityLabel("Hide empty groups").disabled(!tabs)

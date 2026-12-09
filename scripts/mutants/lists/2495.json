@@ -1,0 +1,307 @@
+{
+ "entry": 2495,
+ "filter": "SessionBackendTests|AgentIslandControlsTests/testADchShimsHistoryAndActionsGoThroughItsVerbs|AgentIslandControlsTests/testADchShimsStopAndRestartAreEachGatedOnTheirOwnVerb|AgentIslandControlsTests/testIslandRenameWithADchShimRunsItsRenameForm|AgentTerminalKeepTests/testKeptClientGoesPassiveThroughADchShimOnlyWhenItListsBothVerbs|DchControlFramesTests/testADchShimsHistoryAndVerbsGateOnItsInfoVerbs|DchConfigWriterTests/testADchShimGetsConfigSetLinesForItsKeysAndTheFileIsLeftAlone|DchConfigWriterTests/testTheIslandStandsDownForADchShimOnlyWhenItTakesAutoAllow|AgentIslandControlsTests/testADchShimRecordResumesByItsNameNotItsFile|AgentIslandControlsTests/testStopAndRestartItemsReadTheirOwnGatesWithADchShim|AgentWindowD1Tests/testAgentWindowRenameWithADchShimKeepsTheFieldOnABusyRow",
+ "mutants": [
+  {
+   "name": "C1",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "switch call([\"rename\", key.name, \"--\", alias], dir: key.dir) {",
+   "new": "switch call([\"rename\", key.name, alias], dir: key.dir) {",
+   "expect": "killed"
+  },
+  {
+   "name": "C2",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard let verb = Self.dchVerbs[first], offers(verb) else { return nil }",
+   "new": "guard let verb = Self.dchVerbs[first] else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "C3",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard let n = flags[t], i + n < rest.endIndex else { return nil }",
+   "new": "guard let n = flags[t] ?? Optional(0), i + n < rest.endIndex else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "C4",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "out += [t == \"-f\" ? \"--force\" : t] + rest[(i + 1)..<(i + 1 + n)]",
+   "new": "out += [t] + rest[(i + 1)..<(i + 1 + n)]",
+   "expect": "killed"
+  },
+  {
+   "name": "C5",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "if verb == \"rename\" { return a.count == 3 ? [\"rename\", a[1], \"--\", a[2]] : nil }",
+   "new": "if verb == \"rename\" { return a.count == 3 ? [\"rename\", a[1], a[2]] : nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "C6",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "if r.status == 0 { r.text.append(\"killed: \\(name)\") } else if gone {",
+   "new": "if r.status == 0 { r.text.append(\"ok\") } else if gone {",
+   "expect": "killed"
+  },
+  {
+   "name": "C7",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "return e.message.isEmpty ? e.code : e.message\n        }\n        if let name",
+   "new": "return l\n        }\n        if let name",
+   "expect": "killed"
+  },
+  {
+   "name": "C8",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "guard offers(\"history\"), case .value(let v)? = call([\"history\"], dir: dir), v is [Any],",
+   "new": "guard case .value(let v)? = call([\"history\"], dir: dir), v is [Any],",
+   "expect": "killed"
+  },
+  {
+   "name": "C9",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "Self.configKeys.contains(key) && offers(\"config-set\") && handshake",
+   "new": "offers(\"config-set\") && handshake",
+   "expect": "killed"
+  },
+  {
+   "name": "C11",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "return verbs.allSatisfy(shim.offers) ? .ok(shim.path) : .refused(AgentIsland.shimRefusal)",
+   "new": "return .ok(shim.path)",
+   "expect": "killed"
+  },
+  {
+   "name": "C13",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "            guard let a = shim.actArgs(args) else { return false }\n",
+   "new": "            guard let a = Optional(args) else { return false }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "C14",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "                let records = AgentIsland.newestFirst(dirs.flatMap { shim.history(dir: $0) ?? [] })",
+   "new": "                let records = [DchHistoryRecord]()",
+   "expect": "killed"
+  },
+  {
+   "name": "C16",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "return shim == nil && resumeGate.isOK && n > 0",
+   "new": "return resumeGate.isOK && n > 0",
+   "expect": "killed"
+  },
+  {
+   "name": "C12",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "var stopGate: DchCommand.Gate { shimGate(\"stop\") ?? restartGate }",
+   "new": "var stopGate: DchCommand.Gate { restartGate }",
+   "expect": "killed"
+  },
+  {
+   "name": "D1",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "&& offers(\"config-set\") && handshake?.configKeys.contains(key) == true",
+   "new": "&& offers(\"config-set\")",
+   "expect": "killed"
+  },
+  {
+   "name": "D2",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "var answersPrompts: Bool { takes(\"auto_allow\") }",
+   "new": "var answersPrompts: Bool { offers(\"config-set\") }",
+   "expect": "killed"
+  },
+  {
+   "name": "D3",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "let dch = shimSeam().map { $0.answersPrompts } ?? DchAutoAllowGate.answers(",
+   "new": "let dch = DchAutoAllowGate.answers(",
+   "expect": "killed"
+  },
+  {
+   "name": "D4",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "configKeys: Set(((o[\"config_keys\"] as? [String]) ?? []).prefix(256))",
+   "new": "configKeys: []",
+   "expect": "killed"
+  },
+  {
+   "name": "D5",
+   "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
+   "old": "return sets.filter { shim.takes($0.0) }.map {",
+   "new": "return sets.map {",
+   "expect": "killed"
+  },
+  {
+   "name": "D6",
+   "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
+   "old": "(missing.contains(\"auto_allow\") ? [",
+   "new": "(false ? [",
+   "expect": "killed"
+  },
+  {
+   "name": "D7",
+   "file": "app/Sources/ProsperApp/AgentIsland/DchConfigWriter.swift",
+   "old": "+ (groups.isEmpty ? [] :",
+   "new": "+ (true ? [] :",
+   "expect": "killed"
+  },
+  {
+   "name": "D8",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "if shimSeam() != nil {   // on main",
+   "new": "if shimSeam() == nil, false {   // on main",
+   "expect": "killed"
+  },
+  {
+   "name": "D10",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "func canStop(_ s: AgentSession) -> Bool { shim != nil || AgentIsland.canStop(s) }",
+   "new": "func canStop(_ s: AgentSession) -> Bool { AgentIsland.canStop(s) }",
+   "expect": "killed"
+  },
+  {
+   "name": "D11",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "rows.first(where: { self.shim() == nil && !AgentIsland.canStop($0) })",
+   "new": "rows.first(where: { !AgentIsland.canStop($0) })",
+   "expect": "killed"
+  },
+  {
+   "name": "D12",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "let dch = store.shim?.path ?? store.controlDch?.path,",
+   "new": "let dch = store.controlDch?.path,",
+   "expect": "killed"
+  },
+  {
+   "name": "D13",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "enabled: store.controlDch != nil || store.shim != nil, verb: .rename)",
+   "new": "enabled: store.controlDch != nil, verb: .rename)",
+   "expect": "killed"
+  },
+  {
+   "name": "D14",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard shim.offers(\"stop-shell\") else",
+   "new": "guard shim.offers(\"stop-shell\") || true else",
+   "expect": "killed"
+  },
+  {
+   "name": "D15",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if let e = out.flatMap(DchShimBackend.decodeError) { return e.message.isEmpty ? e.code : OutsideText.shown(e.message, max: 60) }",
+   "new": "if false, let e = out.flatMap(DchShimBackend.decodeError) { return e.code }",
+   "expect": "killed"
+  },
+  {
+   "name": "D16",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard shim.offers(\"view-agent\") else",
+   "new": "guard shim.offers(\"view-agent\") || true else",
+   "expect": "killed"
+  },
+  {
+   "name": "D17",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if let e = out.flatMap(DchShimBackend.decodeError) { return .refused(",
+   "new": "if false, let e = out.flatMap(DchShimBackend.decodeError) { return .refused(",
+   "expect": "killed"
+  },
+  {
+   "name": "D18",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard let pid = child.clientPid, shim.offers(\"passive\"), shim.offers(\"active\") else { return }",
+   "new": "guard let pid = child.clientPid, shim.offers(\"passive\") else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "D19",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "if let shim = passiveShim() {",
+   "new": "if false, let shim = passiveShim() {",
+   "expect": "killed"
+  },
+  {
+   "name": "D20",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "guard need.allSatisfy(shim.offers) else {",
+   "new": "guard need.allSatisfy(shim.offers) || true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "D21",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "if let shim = self.shim() { return AgentIsland.newestFirst(dirs().flatMap { shim.history(dir: $0) ?? [] }) }",
+   "new": "if let shim = self.shim() { return dirs().flatMap { shim.history(dir: $0) ?? [] } }",
+   "expect": "killed"
+  },
+  {
+   "name": "D22",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "ready = ready.compactMap { key, args in shim.actArgs(args).map { (key, $0) } }",
+   "new": "ready = ready.compactMap { key, args in shim.actArgs(args).map { (key, $0) } ?? (key, args) }",
+   "expect": "killed"
+  },
+  {
+   "name": "D23",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "results.all[i] = shim == nil ? r : DchShimBackend.normalized(r, kill: nil)",
+   "new": "results.all[i] = r",
+   "expect": "killed"
+  },
+  {
+   "name": "D24",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if let shim = backendShim() {\n            guard shim.offers(\"stop-shell\")",
+   "new": "        if false, let shim = backendShim() {\n            guard shim.offers(\"stop-shell\")",
+   "expect": "killed"
+  },
+  {
+   "name": "E1",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "            r.file = r.name\n",
+   "new": "            r.file = r.file.isEmpty ? r.name : r.file\n",
+   "expect": "killed"
+  },
+  {
+   "name": "E2",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "var stopNeeds: String? { resumeGate.isOK ? stopGate.refusal : nil }",
+   "new": "var stopNeeds: String? { resumeGate.isOK ? restartGate.refusal : nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "E3",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "var stopEnabled: Bool { refused == nil && stopNeeds == nil && controls && canStop }",
+   "new": "var stopEnabled: Bool { restartEnabled && canStop }",
+   "expect": "killed"
+  },
+  {
+   "name": "E4",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "needs: store.restartNeeds,\n                                      stopNeeds: store.stopNeeds)",
+   "new": "needs: store.restartNeeds)",
+   "expect": "killed"
+  },
+  {
+   "name": "E5",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "needs: needs, stopNeeds: store.stopNeeds, kill:",
+   "new": "needs: needs, kill:",
+   "expect": "killed"
+  },
+  {
+   "name": "E6",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "store?.controlDch != nil || store?.shim != nil else { renameEdit = nil",
+   "new": "store?.controlDch != nil else { renameEdit = nil",
+   "expect": "killed"
+  }
+ ]
+}

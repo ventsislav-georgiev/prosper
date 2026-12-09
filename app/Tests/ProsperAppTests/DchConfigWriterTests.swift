@@ -740,6 +740,43 @@ final class DchConfigWriterTests: XCTestCase {
         }
     }
 
+    /// #2495 F1/F3: with a dch shim, Settings' values go out as its `config-set` lines, only the keys its `config_keys`
+    /// lists; dch's config file is neither read nor written, and no dch is asked (`--build`, `--config`).
+    @MainActor func testADchShimGetsConfigSetLinesForItsKeysAndTheFileIsLeftAlone() {
+        usePattern(tabs: true, "-qa")
+        let dir = tempDir(), path = dir.appendingPathComponent("shim").path
+        let text = "#!/bin/sh\necho \"$*\" >> '\(dir.path)/calls'\necho '{}'\n"
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o755]))
+        let file = dir.appendingPathComponent("config").path
+        FileManager.default.createFile(atPath: file, contents: Data("# mine\nauto_allow = false\n".utf8))
+        let (c, d) = controller(FakeIO(), on: true, version: [1, 30, 0], build: "full", config: file)
+        let shim = DchShimBackend(path: path, handshake: SessionBackendTests.info(["config-set"], keys: ["auto_allow", "sidekick_pattern"]))
+        c.actionShim = { shim }
+        c.syncDchConfig()
+        c.queue.sync {}
+        let log = (try? String(contentsOfFile: dir.appendingPathComponent("calls").path, encoding: .utf8)) ?? ""
+        XCTAssertEqual(log, "config-set auto_allow -- true\nconfig-set sidekick_pattern -- -qa\n", "only the listed keys")
+        XCTAssertEqual(read(file), "# mine\nauto_allow = false\n", "dch's config file is not written")
+        XCTAssertEqual(d.called(), [], "no dch asked")
+    }
+
+    /// #2495 F3: a dch shim answers permission prompts only when its `config_keys` lists auto_allow: then Prosper's island
+    /// stands down (no screen read, no key); a shim that offers config-set without it leaves the prompt to Prosper, which
+    /// answers it, as with no shim (the installed dch here, 1.29.2, would leave it to Prosper too).
+    @MainActor func testTheIslandStandsDownForADchShimOnlyWhenItTakesAutoAllow() {
+        usePattern(tabs: true, "-qa")
+        for (keys, island) in [(["auto_allow", "group"], false), (["group", "group_color"], true), ([], true)] as [(Set<String>, Bool)] {
+            let file = tempDir("shimAnswers").appendingPathComponent("config").path
+            let f = FakeIO(), (c, _) = controller(f, on: true, version: [1, 29, 2], build: "full", config: file)
+            let shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(["config-set"], keys: keys))
+            c.actionShim = { shim }
+            tick(c, row(master: "1.29.2"))
+            drain(c)
+            XCTAssertEqual(f.sent == ["1"], island, "config_keys \(keys.sorted()): the island answers \(island)")
+            XCTAssertTrue(f.sent.isEmpty || f.sent == ["1"], "\(f.sent)")
+        }
+    }
+
     /// No dch found, or its --build timed out at the gate: the file is not touched.
     @MainActor func testNoDchOrAnUnknownBuildWritesNothing() {
         usePattern(tabs: true, "-qa")

@@ -1619,6 +1619,8 @@ final class AgentWindowModel: ObservableObject {
     var stopShellRun: @Sendable (_ args: [String], _ env: [String: String], _ timeout: TimeInterval) -> Data? = { args, env, timeout in
         NSClassFromString("XCTestCase") == nil ? DchCommand.runIsland(args: args, env: env, timeout: timeout) : nil
     }
+    /// #2495: the dch shim stop-shell and view-agent go through (nil: dch's argv through the seams above and below).
+    var backendShim: @Sendable () -> DchShimBackend? = { SessionBackends.shim }
     /// #2052: the stop's bound, not `islandTimeout` (4 s): dch's --stop-shell re-checks the shell and waits for its process
     /// tree to end (about 3 s, longer under load), and killing dch mid-way can abort the stop.
     nonisolated static let stopShellTimeout: TimeInterval = 15
@@ -1629,6 +1631,13 @@ final class AgentWindowModel: ObservableObject {
     /// stopped, else the short reason the row shows after "Couldn't stop: ". A name or id dch would read as a flag never runs.
     func stopShell(_ key: AgentSessionKey, id: String) async -> String? {
         guard !key.name.isEmpty, !key.name.hasPrefix("-"), !id.isEmpty, !id.hasPrefix("-") else { return "not a shell dch can name" }
+        // #2495: a dch shim's `stop-shell NAME ID` when its `info` lists it (else refused, nothing runs); an error object's message.
+        if let shim = backendShim() {
+            guard shim.offers("stop-shell") else { return AgentIsland.shimRefusal }
+            let out = await Task.detached(priority: .utility) { shim.run(["stop-shell", key.name, id], dir: key.dir, timeout: Self.stopShellTimeout)?.out }.value
+            if let e = out.flatMap(DchShimBackend.decodeError) { return e.message.isEmpty ? e.code : OutsideText.shown(e.message, max: 60) }
+            return Self.stopShellReason(out)
+        }
         let run = stopShellRun, args = ["--stop-shell", key.name, id, "--json"], env = AgentIsland.listEnv(dir: key.dir)
         return Self.stopShellReason(await Task.detached(priority: .utility) { run(args, env, Self.stopShellTimeout) }.value)
     }
@@ -1676,6 +1685,14 @@ final class AgentWindowModel: ObservableObject {
     func viewAgent(_ key: AgentSessionKey, id: String?) async -> XrayAgentView {
         guard !key.name.isEmpty, !key.name.hasPrefix("-") else { return .refused("not a session dch can name") }
         if let id { guard !id.isEmpty, !id.hasPrefix("-"), id != "main" else { return .refused("not an agent dch can name") } }
+        // #2495: a dch shim's `view-agent NAME (ID|main)` when its `info` lists it, else refused (nothing runs).
+        if let shim = backendShim() {
+            guard shim.offers("view-agent") else { return .refused(AgentIsland.shimRefusal) }
+            let target = id ?? "main"
+            let out = await Task.detached(priority: .utility) { shim.run(["view-agent", key.name, target], dir: key.dir, timeout: Self.viewAgentTimeout)?.out }.value
+            if let e = out.flatMap(DchShimBackend.decodeError) { return .refused(OutsideText.shown(e.message.isEmpty ? e.code : e.message, max: 40)) }
+            return Self.viewAgentResult(out, target: target)
+        }
         let run = viewAgentRun, args = ["--view-agent", key.name, id ?? "main", "--json"], env = AgentIsland.listEnv(dir: key.dir)
         return Self.viewAgentResult(await Task.detached(priority: .utility) { run(args, env, Self.viewAgentTimeout) }.value,
                                     target: id ?? "main")
@@ -3902,8 +3919,9 @@ final class AgentWindowModel: ObservableObject {
         refusal = nil
         guard let text, let s = store?.sessions.first(where: { $0.key == key }),
               AgentIsland.renameArgs(s.name, text, current: s.alias) != nil else { renameEdit = nil; return false }
-        // Past the checks above, a rename not run with a control dch there is a busy row.
-        guard !renameSession(s, text), store?.controlDch != nil else { renameEdit = nil; return false }
+        // Past the checks above, a rename not run with a control dch (#2495 r2b: or a dch shim, which the controller's
+        // rename runs as `rename NAME -- ALIAS`) there is a busy row.
+        guard !renameSession(s, text), store?.controlDch != nil || store?.shim != nil else { renameEdit = nil; return false }
         edit.text = text
         refusal = AgentWindowRefusal(id: .live(key), text: AgentIsland.renameBusyText)
         return true

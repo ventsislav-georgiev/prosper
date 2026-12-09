@@ -241,9 +241,10 @@ enum AgentWindowControls {
     @MainActor
     static func menu(_ s: AgentSession, store: AgentIslandStore) -> [AgentWindowMenuEntry] {
         let d = AgentIslandView.Drawn(session: s, card: nil, open: {}, answer: { _, _ in }, refused: store.resumeGate.refusal,
-                                      canStop: AgentIsland.canStop(s), needs: store.restartNeeds)
+                                      canStop: store.canStop(s), needs: store.restartNeeds,
+                                      stopNeeds: store.stopNeeds)
         // G4: any name (dch -m takes it verbatim), any dch that runs: no gate but the control binary.
-        var out: [AgentWindowMenuEntry] = [.item(AgentIsland.renameLabel, enabled: store.controlDch != nil, verb: .rename)]
+        var out: [AgentWindowMenuEntry] = [.item(AgentIsland.renameLabel, enabled: store.controlDch != nil || store.shim != nil, verb: .rename)]   // #2495 (F4)
         if d.controls {
             out.append(.divider)
             out.append(.item(d.restartEnabled ? AgentIsland.restartLabel + "…" : d.restartTitle, enabled: d.restartEnabled,
@@ -683,7 +684,8 @@ extension AgentWindowControls {
     @MainActor
     static func moveToGroupMenu(_ s: AgentSession, store: AgentIslandStore) -> [AgentSidebarMenuEntry] {
         guard s.group != nil, AgentIsland.passable(s.name),
-              store.controlDch.map({ DchCommand.isAtLeast($0.version, AgentIsland.groupSetMinimum) }) == true else { return [] }
+              (store.shim.map { $0.offers("group-set") } ?? store.controlDch.map({ DchCommand.isAtLeast($0.version, AgentIsland.groupSetMinimum) })) == true   // #2495
+        else { return [] }
         let manual = SessionGroup.nameKey(s.groupManual ?? "")
         let groups: [AgentSidebarMenuEntry] = store.sessionGroups.map {
             // #2070 n5: a name dch reads as a flag (stored through Settings before it refused one) is off with the reason.

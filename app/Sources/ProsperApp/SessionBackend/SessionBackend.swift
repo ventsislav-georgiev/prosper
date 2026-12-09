@@ -4,7 +4,8 @@ import Foundation
 // #2494 (#2489 step 3a): the session backend interface of docs/session-backend.md, core verbs only. Two backends:
 // DchBackend speaks today's dch argv exactly (no behaviour change), DchShimBackend speaks interface 1.0's uniform
 // form (`<shim> <verb> [args]`, one JSON value on stdout, `{"error":{"code","message"}}` + exit 1) that a "dch shim"
-// for another multiplexer implements. Actions, history and config (3b) and X-ray (3c) still call DchCommand directly.
+// for another multiplexer implements. #2495 (3b): history, the actions and config-set in the shim's form (actArgs,
+// history, configSet); X-ray (3c) still calls DchCommand directly.
 
 /// The `<shim> info` handshake (docs/session-backend.md "Handshake and versioning"); for dch, derived.
 struct BackendInfo: Equatable, Sendable {
@@ -15,6 +16,9 @@ struct BackendInfo: Equatable, Sendable {
     let verbs: Set<String>
     /// Q4: a dch shim that also forwards dch's raw argv names the dch version it speaks; nil: none (no phone ctl).
     let compatDch: [Int]?
+    /// #2495 (F3): the `config-set` keys the shim acts on (`config_keys`, parsed like `verbs`; absent: none). Only these are
+    /// sent, and Prosper's island stands down on permission prompts only when it lists `auto_allow`.
+    var configKeys: Set<String> = []
 
     /// The interface major Prosper speaks; a backend with a newer major is refused.
     static let major = 1
@@ -49,7 +53,7 @@ struct BackendInfo: Equatable, Sendable {
               let maj = Int(parts[0]), let min = Int(parts[1]) else { return nil }
         let compat = (o["compat_dch"] as? String).flatMap { DchCommand.parseVersion("dch " + $0) }
         return BackendInfo(interface: [maj, min], name: String(name.prefix(64)), version: String((o["version"] as? String ?? "").prefix(64)),
-                           verbs: Set(verbs.prefix(256)), compatDch: compat)
+                           verbs: Set(verbs.prefix(256)), compatDch: compat, configKeys: Set(((o["config_keys"] as? [String]) ?? []).prefix(256)))
     }
 }
 
@@ -270,8 +274,9 @@ struct DchShimBackend: SessionBackend {
         }
     }
 
+    /// `rename NAME -- ALIAS` (#2495, QA n1: an alias that starts with "-" is never read as a flag).
     func rename(_ key: AgentSessionKey, alias: String) -> String? {
-        switch call(["rename", key.name, alias], dir: key.dir) {
+        switch call(["rename", key.name, "--", alias], dir: key.dir) {
         case .value?: nil
         case .error(let code, let message)?:
             code == "no_session" ? "Couldn't rename \(DchCommand.renameShown(key.name)): no such session"
@@ -314,6 +319,89 @@ struct DchShimBackend: SessionBackend {
         guard offers("status"), case .value(let v)? = call(["status", key.name], dir: key.dir) else { return nil }
         return (v as? [String: Any])?["state"] as? String
     }
+
+    // MARK: - #2495 (#2489 step 3b): the optional action, history and config verbs, each offered only when `info` lists it
+
+    /// `history` in one namespace: an array of records with dch's `--history --json` keys (DchHistoryRecord's parser);
+    /// nil when the shim does not offer it, errs or does not answer. Live records come in it too (Q5: no record file is read).
+    /// r2b: a shim record is addressed by its NAME only: its `file` is set to the name, whatever the shim sent, so no
+    /// record reads as moved aside and Resume, pin, unpin and forget always send NAME.
+    func history(dir: String) -> [DchHistoryRecord]? {
+        guard offers("history"), case .value(let v)? = call(["history"], dir: dir), v is [Any],
+              let data = try? JSONSerialization.data(withJSONObject: v) else { return nil }
+        return AgentIsland.parseHistory(data, dir: dir).map { r in
+            var r = r
+            r.file = r.name
+            return r
+        }
+    }
+
+    /// dch's flag of each action Prosper builds (the AgentIsland `*Args` builders) and the shim verb it is.
+    static let dchVerbs: [String: String] = [
+        "--revive": "revive", "--stop": "stop", "--restart": "restart", "--pin": "pin", "--unpin": "unpin", "--forget": "forget",
+        "--group-set": "group-set", "--stop-shell": "stop-shell", "--view-agent": "view-agent", "--passive": "passive",
+        "--active": "active", "-k": "kill", "-m": "rename", "--say": "say",
+    ]
+    /// The flags each verb's uniform form takes and how many words follow each (docs "Optional verbs"). Any other flag
+    /// (dch's `--codex-*`, `--all` where the form has none) makes the whole call nil: never dch argv to a shim.
+    static let verbFlags: [String: [String: Int]] = [
+        "revive": ["--as": 1, "--no-message": 0, "--env": 1, "--unset": 1], "restart": ["--include-agents": 0, "-f": 0],
+        "forget": ["--all": 0], "group-set": ["--auto": 0], "passive": ["--pid": 1], "active": ["--pid": 1],
+    ]
+
+    /// #2495: one of Prosper's dch action argv in interface 1.0's uniform form: `--json` goes (the action lines are the
+    /// form's output), `-f` reads `--force`, free text goes after `--` (rename, say). nil: the shim does not offer the
+    /// verb, or the argv is no form it has (Resume interrupted's and Restart all's `--all`); nothing runs then.
+    /// 3a's New session already builds the shim's own `create` and passes through.
+    func actArgs(_ a: [String]) -> [String]? {
+        guard let first = a.first else { return nil }
+        if first == "create" { return a }
+        guard let verb = Self.dchVerbs[first], offers(verb) else { return nil }
+        if verb == "rename" { return a.count == 3 ? ["rename", a[1], "--", a[2]] : nil }
+        if verb == "say" { return a.count == 5 && a[2] == "--json" && a[3] == "--" ? ["say", a[1], "--", a[4]] : nil }
+        let rest = a.dropFirst().filter { $0 != "--json" }, flags = Self.verbFlags[verb] ?? [:]
+        var out = [verb], i = rest.startIndex
+        while i < rest.endIndex {
+            let t = rest[i]
+            guard t.hasPrefix("-") else { out.append(t); i += 1; continue }
+            guard let n = flags[t], i + n < rest.endIndex else { return nil }
+            out += [t == "-f" ? "--force" : t] + rest[(i + 1)..<(i + 1 + n)]
+            i += n + 1
+        }
+        return out.count > 1 ? out : nil
+    }
+
+    /// #2495: a shim action's result read as dch's: an error object's line becomes its message (never the raw JSON),
+    /// and a `kill` (dch's `-k`, which prints text) reads "killed: NAME" on exit 0 or "no session: NAME" for `no_session`.
+    static func normalized(_ r: DchActionResult, kill name: String?) -> DchActionResult {
+        var r = r, gone = false
+        r.text = r.text.map { l in
+            guard let e = decodeError(Data(l.utf8)) else { return l }
+            if e.code == "no_session" { gone = true }
+            return e.message.isEmpty ? e.code : e.message
+        }
+        if let name, !r.stopped {
+            if r.status == 0 { r.text.append("killed: \(name)") } else if gone { r.text.append("no session: \(name)") }
+        }
+        return r
+    }
+
+    /// `config-set KEY -- VALUE...`: auto_allow and sidekick_pattern take one value, group and group_color every line's
+    /// value in order (none clears them). false: a key the shim does not take (takes), an error or no answer.
+    static let configKeys: Set<String> = ["auto_allow", "sidekick_pattern", "group", "group_color"]
+    func configSet(_ key: String, _ values: [String]) -> Bool {
+        guard takes(key), case .value? = call(["config-set", key, "--"] + values, dir: DchCommand.defaultSocketDir) else { return false }
+        return true
+    }
+
+    /// #2495 (F3): one of the four keys, `config-set` offered and `info`'s `config_keys` listing the key.
+    func takes(_ key: String) -> Bool {
+        Self.configKeys.contains(key) && offers("config-set") && handshake?.configKeys.contains(key) == true
+    }
+
+    /// #2495 (F3): the shim answers permission prompts itself (it takes auto_allow), so Prosper's island stands down;
+    /// offering `config-set` alone does not say so.
+    var answersPrompts: Bool { takes("auto_allow") }
 
     /// Q5: list membership (one fork), never a socket file.
     func isLive(_ key: AgentSessionKey) -> Bool { list(dir: key.dir)?.contains { $0.name == key.name } ?? false }
@@ -418,7 +506,7 @@ enum SessionBackends {
     }
 
     /// Q1: outer nil when no dch shim is in use (the control-candidate search runs as before); `.some(nil)` for a dch
-    /// shim: no control binary in 3a, so every dch control gate refuses (actions move behind the interface in 3b).
+    /// shim: no dch control binary, so every dch version gate refuses; #2495: the shim's own verbs gate its actions.
     static func controlBinary() -> DchCommand.Binary?? {
         guard configuredPath != nil, !current.isDefault else { return nil }
         return .some(nil)

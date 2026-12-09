@@ -139,6 +139,50 @@ final class DchControlFramesTests: XCTestCase {
         return json(o)
     }
 
+    // MARK: - #2495 F1: a dch shim behind the phone's history and verbs
+
+    /// With a dch shim the History frame is its `history` (newest first: the newer of two records of one name is the
+    /// row), never dch's `--history`; each verb is gated on the shim's `info` verbs ("<verb> not offered by the dch
+    /// shim"), a job it has no form for (`--all`) is refused, the rest run in its form at its path, results normalized
+    /// (an error object's line reads as its message). Its rows need no master version for Stop.
+    func testADchShimsHistoryAndVerbsGateOnItsInfoVerbs() {
+        let f = Fake(), dir = tempDir(), sock = tempDir().path
+        let path = dir.appendingPathComponent("shim").path
+        let hist = #"[{"name":"old","cwd":"/src","file":"a.json","ended":999400,"end":"signal 15"},"#
+            + #"{"name":"old","cwd":"/src","file":"b.json","ended":999940,"end":"signal 15"},"#
+            + #"{"name":"b","cwd":"/src","file":"x.json","ended":999000,"end":"signal 15"}]"#
+        let text = "#!/bin/sh\necho \"$*\" >> '\(dir.path)/calls'\ncase \"$1\" in\nhistory) echo '\(hist)' ;;\n*) echo '{}' ;;\nesac\n"
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o755]))
+        f.ls[sock] = Self.ls([("api", "")])
+        f.out["revive old"] = Self.ok("old")
+        f.out["revive b"] = Self.ok("b")
+        f.out["stop api"] = #"{"error":{"code":"failed","message":"dch: api: no such shell"}}"#
+        f.statusFor["stop api"] = 1
+        var o = ops(f, dirs: [sock], binary: nil)
+        let shim = DchShimBackend(path: path, handshake: SessionBackendTests.info(["history", "revive", "stop"]))
+        o.shim = { shim }
+
+        let h = call(o, DchFrame.history, raw: Data())
+        XCTAssertEqual(h.type, DchFrame.historyResp)
+        let rows = h.json as? [[String: Any]] ?? []
+        XCTAssertEqual(rows.compactMap { $0["name"] as? String }.sorted(), ["b", "old"], "a record per name: files are not ids")
+        XCTAssertEqual(rows.first { $0["name"] as? String == "old" }?["last_seen"] as? Int, 999_940, "newest first: the newer record is the row")
+        XCTAssertFalse(f.lock.withLock { f.reads.contains { $0.arg == "--history" } }, "never dch's --history")
+
+        XCTAssertEqual(message(call(o, DchFrame.restart, ["names": ["api"]])), "Restart \(AgentIsland.shimRefusal)")
+        XCTAssertEqual(message(call(o, DchFrame.pin, ["name": "old", "pin": true])), "Pin \(AgentIsland.shimRefusal)")
+        XCTAssertEqual(message(call(o, DchFrame.forget, ["name": "old"])), "Forget \(AgentIsland.shimRefusal)")
+        XCTAssertEqual(message(call(o, DchFrame.revive, ["all": true])), AgentIsland.shimRefusal, "no revive --all in the shim form")
+        XCTAssertTrue(f.launchedArgs.isEmpty, "nothing ran: \(f.launchedArgs)")
+
+        XCTAssertEqual(names(call(o, DchFrame.revive, ["name": "old"])), ["old"])
+        XCTAssertEqual(names(call(o, DchFrame.revive, ["name": "b"])), ["b"], "r2b: by NAME, never the record's file")
+        let stop = message(call(o, DchFrame.stop, ["names": ["api"]]))
+        XCTAssertTrue(stop.contains("dch: api: no such shell") && !stop.contains("{"), "the error object's message: \(stop)")
+        XCTAssertEqual(f.launchedArgs, [["revive", "old"], ["revive", "b"], ["stop", "api"]])
+        XCTAssertEqual(f.lock.withLock { f.launches.map(\.path) }, [path, path, path])
+    }
+
     // MARK: - history 0x0b
 
     func testHistoryRespHasTheTabsRowsFieldsAndTakes() {

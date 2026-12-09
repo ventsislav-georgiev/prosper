@@ -113,7 +113,7 @@ on the main thread (`SessionBackends.backend(at:)`):
 <shim> info
 {"interface": "1.0", "name": "rex-shim", "version": "0.4.0",
  "verbs": ["list", "attach", "create", "kill", "rename", "read", "send", "keys", "status", "say", "list-follow"],
- "compat_dch": "1.225.0"}
+ "compat_dch": "1.225.0", "config_keys": ["group", "group_color"]}
 ```
 
 - `interface` is `"<major>.<minor>"` (one to four digits each), as remote-frames' `proto`: a minor adds optional
@@ -122,6 +122,10 @@ on the main thread (`SessionBackends.backend(at:)`):
   non-zero exit, a timeout) keeps the [required verbs](#required-verbs) only.
 - `compat_dch` (optional, `X.Y.Z`): the shim also forwards dch's raw argv at that dch version. Only then does the
   phone get its raw ctl ([Q4](#rulings)).
+- `config_keys` (optional, an array like `verbs`; absent: none): the `config-set` keys the shim acts on, of
+  `auto_allow`, `sidekick_pattern`, `group`, `group_color`. Prosper sends only those, and only with `config-set` in
+  `verbs`. Listing `auto_allow` says the shim answers permission prompts itself while it is true; only then does
+  Prosper's island stand down. Without it Prosper answers prompts itself, `config-set` or not.
 
 **dch** is the empty setting and is never asked `info`. Its verbs come from `dch --version` (exactly
 `dch X.Y.Z`; `Server/DchConnection.swift:2673`, probed once per path and mtime, bounded at 4 s) through Appendix C.
@@ -183,7 +187,8 @@ namespace given by `DCH_SOCKET_DIR`.
 
 ### rename
 
-- **Shim:** `rename NAME ALIAS` (empty ALIAS clears) prints `{}`; an error's message is shown to the user.
+- **Shim:** `rename NAME -- ALIAS` (empty ALIAS clears; after `--`, so an alias such as `--force` is never read as a
+  flag) prints `{}`; an error's message is shown to the user.
 - **dch today:** `-m NAME ALIAS`; stderr `no session: NAME` and `dch: name looks like a session_id` are mapped to
   Prosper's words (`Server/DchConnection.swift:3101-3135`).
 
@@ -216,8 +221,8 @@ it; for dch, when its version is below the gate. Interface 1.0 defines the shim 
 - `list --follow` prints `list`'s array again, one line per change (dch today: `--ls-json --follow`). Declared as
   `list-follow`; a 3a Prosper still polls `list` for a shim.
 
-The table is dch's argv today; beyond those three a dch shim gets none of them (actions and history move behind the interface in 3b,
-X-ray in 3c, each with its own uniform form). Each row's file:line is in Appendix A.
+3b (#2495) defines the shim form of the action, history and config verbs below (`### Actions, history and config`).
+The table is dch's argv today; X-ray moves behind the interface in 3c. Each row's file:line is in Appendix A.
 
 | Verb | Call | Out | Feature hidden without it |
 |---|---|---|---|
@@ -241,9 +246,41 @@ X-ray in 3c, each with its own uniform form). Each row's file:line is in Appendi
 | X-ray | `--xray ...` (below) | JSON | the X-ray panel, recap, refs, requests, tasks |
 | master move | `--restart NAME --json` with a newer binary | action lines | dch-only (#2378); not part of the interface |
 
+### Actions, history and config (3b)
+
+Each is offered only when `info`'s `verbs` lists it; otherwise its feature is hidden or refused with "not offered by
+the dch shim" and nothing runs (Prosper never sends dch argv to a shim). Free text always follows `--`.
+
+- `history [--remote]` prints an array of records with dch's `--history --json` keys (`name`, `alias`, `cwd`, `argv`,
+  `started`, `updated`, `ended`, `end`, `agent`, `codex`, `pinned`), live sessions' records included. A shim record
+  is addressed by its `name` only: Resume, pin, unpin and forget send NAME (a `file` key is ignored). Prosper
+  never reads `$XDG_STATE_HOME/dch/sessions` for a shim. **dch today:** `--history --json [--remote]`.
+- `revive NAME [--as NEW] [--no-message] [--env K=V]... [--unset K]...` (action lines). No `--all` and no record
+  file: "Resume interrupted" is hidden. **dch today:** `--revive (NAME|FILE.json|--all) ... --json`.
+- `stop NAME...`, `restart NAME... [--include-agents] [--force]` (action lines). Restart all restarts each live row by
+  name. Stop is gated on `stop` alone (Restart on `restart`), and a row needs no master `version` for it. Rename
+  (required) sends `rename NAME -- ALIAS` from the island, the window and the phone alike. **dch today:** `--stop NAME... --json`, `--restart (NAME|--all) --include-agents [-f] --json`.
+- `pin NAME...`, `unpin NAME...`, `forget NAME...|--all` (action lines; History edit needs all three).
+  **dch today:** `--pin|--unpin|--forget NAME... --json`, `--forget --all --json`.
+- `group-set NAME (G|--auto)` (one action line). **dch today:** `--group-set NAME (G|--auto) --json`.
+- `stop-shell NAME ID` prints `{"name","id","result":"ok"|"failed","reason"}`. **dch today:** `--stop-shell NAME ID --json`.
+- `view-agent NAME (ID|main)` prints `{"name","result":"switched"|"already_main"|"refused","reason","detail"}`.
+  **dch today:** `--view-agent NAME ID|main --json`.
+- `passive NAME --pid PID` / `active NAME --pid PID` print `{}` (both must be listed). **dch today:** `--passive|--active NAME --pid PID`.
+- `config-set KEY -- VALUE...` prints `{}`; KEY is `auto_allow` (`true`|`false`), `sidekick_pattern` (one regex),
+  `group` or `group_color` (every line's value in order; none clears). Prosper sends a KEY only when `info`'s
+  `config_keys` lists it. Offering `config-set` does not mean the shim answers permission prompts: only a shim whose
+  `config_keys` lists `auto_allow` does (when it is true), and only then does Prosper's island stand down, as it does
+  for dch's own auto-allow. Settings says, per key the shim does not take, what stays Prosper's: prompts answered by
+  Prosper (`auto_allow`), groups Prosper's own (`sidekick_pattern`, `group`, `group_color`).
+  **dch today:** Prosper rewrites those lines of dch's config file (`AgentIsland/DchConfigWriter.swift`).
+
+`kill` and `say` run through the same action runner as dch's `-k` and `--say`; an error object there reads as its
+message.
+
 ### Action output
 
-Every long control verb (`--spawn`, `--revive`, `--stop`, `--restart`, `--pin`, `--unpin`, `--forget`,
+A dch shim's action verbs print these same lines (and its error object for a refusal). Every long control verb (`--spawn`, `--revive`, `--stop`, `--restart`, `--pin`, `--unpin`, `--forget`,
 `--group-set`, `--say`) prints one JSON object per line (`DchJSONLine`, `AgentIsland/AgentIslandActions.swift:80-106`):
 
 ```
@@ -318,13 +355,32 @@ list                                         [{"name":"api","activity_epoch":170
 attach NAME [--force] [--create [--cwd DIR] -- ARGV...]    (a pty client, see below)
 create NAME [--group G] [--cwd DIR] -- ARGV...             {}
 kill NAME                                    {}
-rename NAME ALIAS                            {}
+rename NAME -- ALIAS                         {}
 read NAME [--ansi]                           {"screen":"...","cursor":{"row":1,"col":1}}
 send NAME -- TEXT                            {}
 keys NAME KEY...                             {}
 ```
 
 Optional: `status`, `say`, `list --follow` (declare `status`, `say`, `list-follow` in `info`'s `verbs`).
+
+**Optional verbs (3b)** and the Prosper feature each switches on (forms in [Optional verbs](#actions-history-and-config-3b)):
+
+```
+history [--remote]                           History tab, the phone's history
+revive NAME [--as NEW] [--no-message] [--env K=V]... [--unset K]...    Resume, Resume (no message)
+stop NAME...                                 Stop, Stop all
+restart NAME... [--include-agents] [--force] Restart agent, Restart stale agents
+pin NAME... / unpin NAME... / forget NAME...|--all    History pin, remove, Clear unpinned
+group-set NAME (G|--auto)                    Move to group
+stop-shell NAME ID                           a shell row's Stop
+view-agent NAME (ID|main)                    the X-ray subagent view switch
+passive NAME --pid PID / active NAME --pid PID         kept panes stay attached, passive
+config-set KEY -- VALUE...                   Always allow, group lines: only the keys `config_keys` lists
+```
+
+`config-set` goes with `info`'s `config_keys` (for example `"config_keys": ["auto_allow", "group"]`): list
+`auto_allow` only when your shim answers permission prompts itself; without it Prosper's island answers them. Settings
+says which keys stay Prosper's.
 `DCH_SOCKET_DIR` names the namespace on every call.
 
 **The error object.** Exit 1 with `{"error":{"code":"no_session","message":"no session api"}}` on stdout; `code`
@@ -338,8 +394,8 @@ missing. Nothing else goes on stdout.
 
 **What changes for a shim.** Prosper lists it with `list` (at most every 2 s per namespace), uses `list` for
 liveness and keep-awake, never moves its sessions to a newer dch (#2378), never runs dch's control-candidate
-search, and offers the phone's raw ctl only when `info` names `compat_dch`. Actions (resume, stop, restart, pin,
-history), auto-allow and X-ray stay off until 3b and 3c define their uniform forms.
+search, and offers the phone's raw ctl only when `info` names `compat_dch`. Actions, history and config-set run
+in their 3b forms when `info` lists them; X-ray stays off until 3c defines its form.
 
 ## How Prosper finds dch
 
@@ -390,7 +446,8 @@ statics, X-ray `*Args`) move as a second wave, about 40 more sites.
 280 call sites rewritten, most of them mechanical (`DchCommand.runIsland(args:env:)` to `backend.list(dir:)`
 and the like). `DchCtl` (the phone's ctl allowlist) stays dch-argv by design: it forwards the phone's dch argv
 and is offered only when the backend is dch or claims `compat_dch` ([Q4](#rulings)). Suggested split:
-3a core verbs + attach (no X-ray), 3b actions and history, 3c X-ray, each its own PR.
+3a core verbs + attach (no X-ray, done in #2494), 3b actions, history and config-set (done in #2495), 3c X-ray,
+each its own PR.
 
 **Conformance kit (step 4)** runs against a backend path in a temp namespace (`DCH_SOCKET_DIR` and
 `XDG_STATE_HOME` under a temp dir, never the user's): `info` shape; `create` then `list` shows it

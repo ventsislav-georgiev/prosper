@@ -534,6 +534,32 @@ extension AgentWindowD1Tests {
     /// INFO-4: Return while a Restart or Stop runs on the row: the controller refuses and its running text stays
     /// the row's line (the input lock reads it), so the field stays open with the text and the row says why.
     /// Return again once the job ended renames. Model, then the hosted field (it takes a second Return).
+    /// #2495 r2b: with a dch shim and no control dch, a Return the controller refused (a busy row) keeps the field and
+    /// says why, as with dch; one that ran (the controller's `rename NAME -- ALIAS` through the shim) closes it.
+    @MainActor
+    func testAgentWindowRenameWithADchShimKeepsTheFieldOnABusyRow() throws {
+        try withModePref {
+            let a = session("a", .idle, alias: "Alpha", agent: "claude")
+            let st = store([a])
+            st.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info([]))
+            let m = windowModel(st)
+            Calls().wire(m)
+            var started = false
+            m.renameSession = { _, _ in started }
+            showTranscript(m)
+            m.setVisible(true)
+            defer { m.close() }
+            XCTAssertEqual(AgentWindowControls.menu(a, store: st).first, .item("Rename…", enabled: true, verb: .rename))
+            m.ask(.rename, a)
+            XCTAssertTrue(m.endRename(try XCTUnwrap(m.renameEdit), "Busy"), "refused with a shim: the edit goes on")
+            XCTAssertEqual(m.renaming, a.key)
+            XCTAssertEqual(m.refusalText(.live(a.key)), "Rename not run: another job is running")
+            started = true
+            XCTAssertFalse(m.endRename(try XCTUnwrap(m.renameEdit), "Done"), "ran: the field closes")
+            XCTAssertTrue(m.renaming == nil)
+        }
+    }
+
     @MainActor
     func testAgentWindowRenameReturnWhileAJobRunsKeepsTheFieldAndSaysWhy() throws {
         try withModePref {

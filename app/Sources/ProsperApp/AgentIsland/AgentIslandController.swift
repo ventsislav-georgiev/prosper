@@ -270,6 +270,8 @@ final class AgentIslandController {
         AgentIsland.history(dirs: dirs) { DchCommand.runIsland(args: $0, env: $1, path: dch) }
     }
     var historyDirs: @MainActor () -> [String] = { AgentIsland.liveSocketDirs() }
+    /// #2495: the dch shim the history and every action go through (nil: the bundled dch), read off main with the history.
+    var actionShim: @Sendable () -> DchShimBackend? = { SessionBackends.shim }
     /// #606 seam: the live sessions' dch records, read off main. Under XCTest
     /// the default reads none, so no test reads the operator's records.
     var readLiveRecords: @Sendable ([AgentSession]) -> [DchHistoryRecord] = {
@@ -565,8 +567,14 @@ final class AgentIslandController {
     func refreshHistory() {
         guard store != nil else { return }
         let dirs = historyDirs(), probe = controlDch, read = readHistory
-        let live = readLiveRecords, sessions = store?.sessions ?? [], seed = seedDirs, list = listSessions
+        let live = readLiveRecords, sessions = store?.sessions ?? [], seed = seedDirs, list = listSessions, shimSeam = actionShim
         queue.async { [weak self] in
+            // #2495: with a dch shim its `history` per dir (none when not offered) and no record file is read (held: none).
+            if let shim = shimSeam() {
+                let records = AgentIsland.newestFirst(dirs.flatMap { shim.history(dir: $0) ?? [] })
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.setHistory(records, nil, [], shim: shim) } }
+                return
+            }
             let dch = probe()
             let records = dch.map { DchCommand.isAtLeast($0.version, AgentIsland.controlMinimum) ? read($0.path, dirs) : [] } ?? []
             // #719: the Claude ids dch 1.28.2's --revive --all holds; never read below it.
@@ -597,9 +605,10 @@ final class AgentIslandController {
     }
     private var reprobing = false
 
-    private func setHistory(_ records: [DchHistoryRecord], _ dch: DchCommand.Binary?, _ held: Set<String>) {
+    private func setHistory(_ records: [DchHistoryRecord], _ dch: DchCommand.Binary?, _ held: Set<String>, shim: DchShimBackend? = nil) {
         guard let store else { return }
         store.controlDch = dch
+        store.shim = shim
         store.liveSIDs = held
         store.history = records
         if store.unpinnedCount == 0 { store.confirmingClear = false }   // #627 I4: no "Clear 0 unpinned?"
@@ -634,7 +643,7 @@ final class AgentIslandController {
         // #1499: dch runs a login shell for --revive and takes its env, so an rc file's ANTHROPIC_* would win over the
         // routing above; 1.94.0's --env/--unset apply after it. Local only (dch refuses host:name); built on the runner's queue.
         var prepare: (@Sendable () -> (args: [String]?, out: Data))?
-        if let command, let args, store.controlDch.map({ DchCommand.isAtLeast($0.version, AgentIsland.reviveEnvMinimum) }) == true {
+        if let command, let args, store.shim != nil || store.controlDch.map({ DchCommand.isAtLeast($0.version, AgentIsland.reviveEnvMinimum) }) == true {   // #2495: the shim's revive takes --env/--unset
             let flags = reviveEnvFlags(), bins = reviveKitBins(), env = controlEnv, dir = r.key.dir
             // #1684: PATH goes the way a spawn builds it (control env + kit bins appended), after the pool's flags.
             // #2031: a Codex record always gets the drop (plus the pool's words while routing is on), from dch 1.189.0.
@@ -763,7 +772,19 @@ final class AgentIslandController {
                      onLine: (@MainActor @Sendable (String) -> Void)? = nil,
                      prepare: (@Sendable () -> (args: [String]?, out: Data))? = nil,
                      done: @escaping @MainActor @Sendable (DchActionResult) -> Void) -> Bool {
-        guard let args else { return false }
+        guard var args else { return false }
+        // #2495: with a dch shim every action runs in its uniform form (actArgs; prepare's argv too) and reads back as
+        // dch's (normalized); an argv the shim has no form for runs nothing. Without one the dch argv runs as before.
+        var prepare = prepare
+        let shimmed = store?.shim != nil, killed = args.first == "-k" ? args.last : nil
+        if let shim = store?.shim {
+            guard let a = shim.actArgs(args) else { return false }
+            args = a
+            prepare = prepare.map { p in { @Sendable () -> (args: [String]?, out: Data) in
+                let r = p()
+                return (r.args.flatMap { shim.actArgs($0) }, r.out)
+            } }
+        }
         // The contributor list is read on main now; each contributor reads the toggle itself when it runs, so a toggle turned off before then holds.
         let env = controlEnv, contributors = spawn == nil ? [] : sessionEnvContributors()
         var hook: (@Sendable (String) -> Void)?
@@ -774,7 +795,7 @@ final class AgentIslandController {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.store != nil else { return }
-                    done(r)
+                    done(shimmed ? DchShimBackend.normalized(r, kill: killed) : r)
                     self.layout()
                 }
             }
@@ -922,7 +943,7 @@ final class AgentIslandController {
     /// #829: false when nothing started; with `sayBusy` (the window's call) a busy row says so.
     @discardableResult
     func stop(_ s: AgentSession, sayBusy: Bool = false) -> Bool {
-        guard let store, case .ok(let dch) = store.restartGate, AgentIsland.canStop(s),
+        guard let store, case .ok(let dch) = store.stopGate, store.canStop(s),
               let args = AgentIsland.stopArgs([s.name]) else { return false }
         let key = s.key
         if inFlight.contains(key) {   // #990: as restart()
@@ -1043,7 +1064,8 @@ final class AgentIslandController {
     /// (not live, no dch, the text unchanged, or a busy row, which says so).
     @discardableResult
     func rename(_ s: AgentSession, alias: String) -> Bool {
-        guard let store, let dch = store.controlDch?.path,
+        // #2495 (F4): with a dch shim its path; run() sends `rename NAME -- ALIAS` (actArgs, DchShimBackend.rename's form).
+        guard let store, let dch = store.shim?.path ?? store.controlDch?.path,
               let live = store.sessions.first(where: { $0.key == s.key }),
               let args = AgentIsland.renameArgs(live.name, alias, current: live.alias) else { return false }
         let key = live.key, name = live.name, sent = args[2]
@@ -1079,7 +1101,7 @@ final class AgentIslandController {
     /// write dropped, and the job's `prepare` waits on `queue` (serial: that write is queued before it) before the launch.
     @discardableResult
     func setGroup(_ s: AgentSession, group: String?, configFirst: Bool = false) -> Bool {
-        guard let store, let dch = store.controlDch?.path,
+        guard let store, let dch = store.shim.map({ $0.offers("group-set") ? $0.path : nil }) ?? store.controlDch?.path,   // #2495
               let live = store.sessions.first(where: { $0.key == s.key }),
               let args = AgentIsland.groupSetArgs(live.name, group) else { return false }
         let key = live.key, q = queue
@@ -1180,7 +1202,7 @@ final class AgentIslandController {
     /// running is refused whole. Each row shows "Stopping…", then its result;
     /// the dir gets "N stopped, N failed, N skipped".
     private func stopAll() {
-        guard let store, case .ok(let dch) = store.restartGate else { return }
+        guard let store, case .ok(let dch) = store.stopGate else { return }
         let byDir = Dictionary(grouping: store.stopAllTargets, by: \.key.dir)
         for (dir, all) in byDir.sorted(by: { $0.key < $1.key }) {
             let key = AgentSessionKey(dir: dir, name: "")
@@ -1497,6 +1519,11 @@ final class AgentIslandController {
     private func restartAll(force: Bool) {
         guard let store, case .ok(let dch) = store.restartGate else { return }
         // #2060: a group's: each asked row still live, by name (`--all` would reach the dir's other sessions).
+        // #2495: a dch shim's restart has no `--all`: every live row by name.
+        if store.shim != nil {
+            for s in store.sessions { restart(s, sayBusy: true, force: force) }
+            return layout()
+        }
         if store.asked.group {
             for s in store.sessions where store.asked.keys.contains(s.key) { restart(s, sayBusy: true, force: force) }
             return layout()
@@ -2283,6 +2310,19 @@ final class AgentIslandController {
     /// plain X.Y.Z, or a dir's `--ls-json` times out or does not parse (DchConfigWriter.holdsTrue): false is written
     /// meanwhile, and checkAutoAllow syncs again when the newest list's masters move in or out of that set.
     func syncDchConfig() {
+        // #2495: with a dch shim its `config-set` carries the same values, only the keys its `config_keys` lists (F3; no dch
+        // config file is read or written, the file's group lines are never adopted); the rest is not sent (Settings says so).
+        let shimSeam = actionShim
+        if shimSeam() != nil {   // on main: never probes (SessionBackends.backend(at:)); the queue reads it again with its handshake
+            let toggle = autoAllowOn(), groups = Self.groups
+            let pattern = DchConfigWriter.sidekickValue(groups.first { !$0.isManual }?.pattern ?? "")
+            let lines = DchConfigWriter.groupValues(groups), colors = DchConfigWriter.colorValues(groups, colors: Preferences.sessionGroupColors())
+            queue.async {
+                guard let shim = shimSeam() else { return }
+                DchConfigWriter.shimSet(shim, autoAllow: toggle, pattern: pattern, groups: lines, colors: colors)
+            }
+            return
+        }
         guard let path = dchConfigPath() else { return }
         let toggle = autoAllowOn(), groups = Self.groups, pattern = DchConfigWriter.sidekickValue(groups.first { !$0.isManual }?.pattern ?? "")   // #2062: an older dch's one pattern
         let lines = DchConfigWriter.groupValues(groups)
@@ -2572,10 +2612,12 @@ final class AgentIslandController {
         let recent = (allowed[key] ?? []).filter { t.timeIntervalSince($0.at) < Self.loopWindow }.map(\.prompt)
         // #792: a fresh blocked stretch only; the re-read after Prosper's own answer stays Prosper's.
         let master = answered ? "" : store?.sessions.first { $0.key == key }?.version ?? ""
-        let probe = controlDch, run = runDch, builds = dchBuilds, path = dchConfigPath()
+        let probe = controlDch, run = runDch, builds = dchBuilds, path = dchConfigPath(), shimSeam = actionShim
         queue.async { [weak self] in
             let env = AgentIsland.listEnv(dir: key.dir)
-            let dch = DchAutoAllowGate.answers(master: master, dch: probe,
+            // #2495 (F3): a dch shim answers the prompt itself only when its `config_keys` lists auto_allow (it was told the
+            // toggle): Prosper stands down, as for dch's own auto-allow. Any other shim, `config-set` or not, leaves it to Prosper.
+            let dch = shimSeam().map { $0.answersPrompts } ?? DchAutoAllowGate.answers(master: master, dch: probe,
                                                build: Self.buildProbe(builds, run: run, env: env, t: t, retry: retry),
                                                config: { bin in run(bin.path, ["--config"], env).map { String(decoding: $0, as: UTF8.self) } },
                                                timedOut: { DchConfigWriter.mayAllow(path: path) })

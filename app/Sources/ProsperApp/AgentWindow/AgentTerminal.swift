@@ -364,6 +364,9 @@ final class AgentTerminalController: ObservableObject {
     /// never awaited; never under XCTest (rows record it here). #1799: the second argument gets dch's exit status off main
     /// (nil: timed out).
     var passiveToggle: (AgentTerminalSpawn, @escaping @Sendable (Int32?) -> Void) -> Void = AgentTerminalController.runPassiveToggle
+    /// #2495: the dch shim a kept pane goes passive through (`passive|active NAME --pid PID` when its `info` lists both;
+    /// else nothing runs and the pane detaches on switch as with an old dch); nil: dch's version gate.
+    var passiveShim: () -> DchShimBackend? = { SessionBackends.shim }
     var spawn: (AgentTerminalSpawn, AgentTerminalIO) throws -> AgentTerminalChild = AgentTerminalController.realSpawn
     var makeScreen: (AgentTerminalScreenEvents) -> AgentTerminalScreen = { AgentGhosttyScreen($0) }
     var request: (AgentSessionKey, Int, Int) -> AgentTerminalSpawn = { AgentTerminalSpawn.backendAttach($0, cols: $1, rows: $2) }
@@ -627,6 +630,17 @@ final class AgentTerminalController: ObservableObject {
     /// only at its next focus-in or resize, and the view's focus-in reaches the master while the client is still passive,
     /// so once `--active` exits 0 one main hop runs activated() if that client is still the shown one.
     private func setPassive(_ on: Bool, key: AgentSessionKey, child: AgentTerminalChild, version: [Int]?) {
+        if let shim = passiveShim() {
+            guard let pid = child.clientPid, shim.offers("passive"), shim.offers("active") else { return }
+            let r = request(key, 1, 1)   // the attach's env (DCH_SOCKET_DIR = the key's dir)
+            passiveToggles = passiveToggles + 1   // (written apart from dch's branch below, whose mutant anchors stay unique)
+            passiveToggle(AgentTerminalSpawn(exe: shim.path, args: [on ? "passive" : "active", key.name, "--pid", String(pid)],
+                                             env: r.env, cols: r.cols, rows: r.rows)) { [weak self] status in
+                if on || status != 0 { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.activated(child) } }
+            }
+            return
+        }
         guard let pid = child.clientPid, let version,
               DchCommand.gate(.init(path: DchCommand.dchPath, version: version), masters: [], minimum: Self.passiveDch).isOK
         else { return }
