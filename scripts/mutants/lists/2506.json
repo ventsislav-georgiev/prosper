@@ -24,10 +24,10 @@
    "expect": "killed"
   },
   {
-   "name": "groups-gated-on-nothing",
+   "name": "groups-gated-on-group-set",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "return op == \"groups\" ? [\"group-set\"] : []",
-   "new": "return []",
+   "old": "return []   // \"groups\" (0x2f)",
+   "new": "return op == \"groups\" ? [\"group-set\"] : []   // \"groups\" (0x2f)",
    "expect": "killed"
   },
   {

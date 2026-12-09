@@ -31,7 +31,7 @@ tag from the now-released section and put it on the new top draft.
   Stop, the X-ray agent switch, kept-pane passive mode and the Always allow and group settings run through the shim
   when it offers them, and are hidden or refused with a reason when it does not. (#2495)
 - iPhone: with a dch shim, the phone shows only the session actions the shim offers (history, Resume, Restart, Stop,
-  pin, forget and groups). (#2506)
+  pin and forget). (#2506)
 - Session backends: scripts/dch-shim-conformance/check.py checks a dch shim the way Prosper runs it, in a throwaway
   namespace (it stops before any write when the shim does not isolate by DCH_SOCKET_DIR, and kills only the sessions
   it made), with one PASS, FAIL or SKIP line per check; X-ray's JSON answers are frozen as golden files the app's

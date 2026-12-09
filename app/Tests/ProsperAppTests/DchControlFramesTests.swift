@@ -603,23 +603,23 @@ final class DchControlFramesTests: XCTestCase {
     }
 
     /// #2506: with a dch shim the handshake's ops carry an action only while the shim's `info` lists its verbs (pin needs
-    /// pin and unpin, groups needs group-set, revive_no_message follows revive); the rest of the list is unchanged,
+    /// pin and unpin, revive_no_message follows revive; "groups" is Prosper's own list, never gated); the rest is unchanged,
     /// and with no shim it is the full list.
     func testMachineInfoWithAShimAdvertisesOnlyWhatItOffers() {
         func ops(_ verbs: Set<String>?, reviveNoMessage: Bool = false) -> [String] {
             let shim = verbs.map { DchShimBackend(path: "/x/shim", handshake: SessionBackendTests.info($0)) }
             return DchFrame.machineInfo(deviceID: "d", hostname: "h", wakeId: nil, reviveNoMessage: reviveNoMessage, shim: shim)["ops"] as? [String] ?? []
         }
-        let actions: Set<String> = ["history", "revive", "restart", "stop", "pin", "forget", "groups", "revive_no_message"]
+        let actions: Set<String> = ["history", "revive", "restart", "stop", "pin", "forget", "revive_no_message"]
         let kept = DchFrame.ops.filter { !actions.contains($0) }
         XCTAssertEqual(ops(nil), DchFrame.ops, "no shim: unchanged")
         XCTAssertEqual(ops(nil, reviveNoMessage: true), DchFrame.ops + ["revive_no_message"])
         XCTAssertEqual(ops([]), kept, "a minimal shim: no action")
         XCTAssertEqual(ops([], reviveNoMessage: true), kept, "the dch binary's gate does not reach a shim's ops")
         XCTAssertEqual(ops(["history", "revive", "stop"]),
-                       DchFrame.ops.filter { !["restart", "pin", "forget", "groups"].contains($0) } + ["revive_no_message"])
+                       DchFrame.ops.filter { !["restart", "pin", "forget"].contains($0) } + ["revive_no_message"])
         for (verbs, op) in [(["history"], "history"), (["restart"], "restart"), (["stop"], "stop"), (["forget"], "forget"),
-                            (["group-set"], "groups"), (["pin", "unpin"], "pin")] as [(Set<String>, String)] {
+                            (["pin", "unpin"], "pin")] as [(Set<String>, String)] {
             XCTAssertEqual(Set(ops(verbs)), Set(kept + [op]), "\(verbs) offers exactly \(op)")
         }
         XCTAssertFalse(ops(["pin"]).contains("pin"), "pin needs unpin too")
@@ -637,9 +637,10 @@ final class DchControlFramesTests: XCTestCase {
         let (conn, queue, frames) = connection(o)
         queue.sync { conn.handle(type: DchFrame.machineInfo, payload: Data()) }
         let got = machineInfoResp(frames)?["ops"] as? [String] ?? []
-        let actions: Set<String> = ["history", "revive", "restart", "stop", "pin", "forget", "groups", "revive_no_message"]
-        XCTAssertEqual(got.filter { actions.contains($0) }, ["restart", "groups"], "only the shim's verbs, not the 1.27 dch gate")
+        let actions: Set<String> = ["history", "revive", "restart", "stop", "pin", "forget", "revive_no_message"]
+        XCTAssertEqual(got.filter { actions.contains($0) }, ["restart"], "only the shim's verbs, not the 1.27 dch gate")
         XCTAssertTrue(got.contains("library"), "the rest of the list stays")
+        XCTAssertTrue(got.contains("groups"), "groups (0x2f) is Prosper's own list, kept under a shim (QA q1404)")
     }
 
     func testFrameBytesAreThePhonesContract() {

@@ -1741,7 +1741,7 @@ struct DchControlOps: Sendable {
         let label = ["history": "History", "revive": "Resume", "revive_no_message": AgentIsland.resumeNoMessageLabel, "restart": "Restart",
                      "stop": "Stop", "pin": "Pin", "forget": "Forget"][op]
         if let label { return shimVerbs[label] ?? [] }
-        return op == "groups" ? ["group-set"] : []
+        return []   // "groups" (0x2f) is Prosper's own group list, kept under a shim (QA q1404)
     }
 
     /// #2495: the shim verbs each phone request needs.

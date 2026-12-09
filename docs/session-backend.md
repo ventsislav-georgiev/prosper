@@ -397,7 +397,7 @@ send NAME -- TEXT                            {}
 keys NAME KEY...                             {}
 ```
 
-The phone shows only the actions the shim offers: its handshake lists history, revive (and Resume with no message), restart, stop, pin (needs `pin` and `unpin`), forget and groups (`group-set`) only for the verbs `info` names.
+The phone shows only the actions the shim offers: its handshake lists history, revive (and Resume with no message), restart, stop, pin (needs `pin` and `unpin`), and forget only for the verbs `info` names; `groups` (Prosper's own group list) stays.
 
 Optional: `status`, `say`, `list --follow` (declare `status`, `say`, `list-follow` in `info`'s `verbs`).
 
