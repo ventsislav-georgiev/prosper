@@ -41,9 +41,12 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: Prosper runs its own bundled dch even when Homebrew has the same version installed; a newer
   installed dch is still preferred. (#2505)
 - Perf diagnostics: a session switch in the Agents window records each of its steps (layout, terminal, X-ray
-  drawer), so the next fix targets the slow one; step lines are capped at 80 an hour, down from 100. (#2500)
+  drawer), so the next fix targets the slow one; step lines are capped at 75 an hour, down from 100. (#2500, #2509)
 - Agent Sessions: streaming output in a session tab with X-ray marks costs less: the marks pass reads the visible
   screen in one read instead of one per row. (#2482)
+- Agent Sessions: keeping the iPhone's session list up to date no longer builds its rows on the main thread, so the
+  Mac stays smoother while sessions are busy; Perf diagnostics records the Live status and iPhone halves of each
+  update apart. (#2509)
 - Agent Sessions: the sidebar rebuilds faster: its rows no longer measure PR chip text or look up count symbols on
   every refresh. (#2451)
 - Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.

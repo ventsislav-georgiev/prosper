@@ -372,17 +372,35 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
 
     enum ServerError: Error { case noTailscale }
 
+    /// #2509: AgentIslandController.onSessions (AppDelegate), on main: Live status, then Remote Terminal's list, each
+    /// its own floored op, so a slow publish (island.apply.deferred is little else) names its half in the field.
+    @MainActor static func islandPublished(_ sessions: [AgentSession]?, server: DchSessionServer = .shared,
+                                           live: @MainActor ([AgentSession]?) -> Void = { LiveStatusPublisher.shared.sessionsChanged($0) }) {
+        let liveOp = Perf.begin("island.sessions.live")
+        live(sessions)
+        Perf.end("island.sessions.live", liveOp)
+        let watchOp = Perf.begin("island.sessions.watch")
+        server.islandSessions(sessions)
+        Perf.end("island.sessions.watch", watchOp)
+    }
+
     /// #765: AgentIslandController.onSessions, on main: the rows for Remote Terminal's dir
     /// (nil once the island stops or lists other dirs), cached for the list frame and pushed
     /// to the watch streams. No dch fork: these are the island poller's own sessions.
     /// QA #606 INFO-6: `dirs` are the ones that list was read from, not the Preferences' now.
+    /// #2509: main reads only the inputs (the dir and the two Preferences, as before, at publish time); the rows are built
+    /// on `queue`, in the block that hands them to the hub, so publishes reach the hub in the order main made them.
     @MainActor func islandSessions(_ sessions: [AgentSession]?, dirs: [String] = AgentIslandController.shared.listedDirs) {
-        let cache = DchWatchHub.cache(island: sessions, dirs: dirs,
-                                      remote: DchCommand.remoteSocketDir(),
-                                      defaultModel: Preferences.agentIslandDefaultModel,
-                                      defaultEffort: Preferences.agentIslandDefaultEffort)
-        queue.async { self.watch.island(cache) }
+        let remote = DchCommand.remoteSocketDir()
+        let model = Preferences.agentIslandDefaultModel, effort = Preferences.agentIslandDefaultEffort
+        queue.async {
+            self.islandBuilds += 1
+            self.watch.island(DchWatchHub.cache(island: sessions, dirs: dirs, remote: remote,
+                                                defaultModel: model, defaultEffort: effort))
+        }
     }
+    /// #2509: the island lists built for the hub, on `queue` (a test counter: none is built on main).
+    private(set) var islandBuilds = 0
 
     /// #765: AgentIslandController.onRowDetails (the sidekick pattern may have changed).
     func sidekickChanged() {

@@ -324,13 +324,16 @@ final class PerfRecorder {
         "agents.switch.pick", "agents.switch.layout", "agents.switch.follow", "agents.switch.xray",
         // #2501: the pasteboard reads inside clip.capture (image decode + size, string read).
         "clip.capture.image", "clip.capture.text",
+        // #2509: the two halves of AgentIslandController.onSessions (DchSessionServer.islandPublished).
+        "island.sessions.live", "island.sessions.watch",
     ]
 
     /// #2359: a floored op also writes at most this many op lines per clock hour; past it, its lines are dropped until
-    /// the next hour. Bound: 33 ops x 80 x 24 x ~75 B = ~4.75 MB/day if every one ran at the cap all day, under the 5 MB day
-    /// file (`dayMaxBytes`), which stops it as it does any day of stalls; the 34th, term.drain.reveal, writes at most once per
-    /// attach (a pane's first drain). #2500: lowered from 100 when agents.switch's 4 steps joined (33 x 100 would be ~5.9 MB).
-    nonisolated static let flooredOpsPerHour = 80
+    /// the next hour. Bound: 35 ops x 75 x 24 x ~75 B = ~4.73 MB/day if every one ran at the cap all day, under the 5 MB day
+    /// file (`dayMaxBytes`), which stops it as it does any day of stalls; the 36th, term.drain.reveal, writes at most once per
+    /// attach (a pane's first drain). #2500: lowered from 100 when agents.switch's 4 steps joined (33 x 100 would be ~5.9 MB);
+    /// #2509: from 80 when island.sessions' 2 steps joined (35 x 80 would be ~5.04 MB).
+    nonisolated static let flooredOpsPerHour = 75
     /// Floored names only: name -> (clock hour, lines written in it). recordOp also runs off main, hence the lock.
     private nonisolated static let flooredLines = OSAllocatedUnfairLock(initialState: [String: (hour: Double, count: Int)]())
 

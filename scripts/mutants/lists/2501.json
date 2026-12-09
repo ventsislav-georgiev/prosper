@@ -37,8 +37,8 @@
   {
    "name": "2501-image-step-unfloored",
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
-   "old": "\"clip.capture.image\", \"clip.capture.text\",\n    ]",
-   "new": "\"clip.capture.text\",\n    ]",
+   "old": "\"clip.capture.image\", \"clip.capture.text\",\n",
+   "new": "\"clip.capture.text\",\n",
    "expect": "killed",
    "note": "#2501 clip.capture: text payload and whitespace test off the pasteboard read"
   }

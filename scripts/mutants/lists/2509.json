@@ -1,0 +1,48 @@
+{
+ "entry": "2509",
+ "filter": "DchSessionServerIslandTests|PerfRecorderTests",
+ "mutants": [
+  {
+   "name": "2509-list-built-on-main",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "        queue.async {\n            self.islandBuilds += 1\n            self.watch.island(DchWatchHub.cache(island: sessions, dirs: dirs, remote: remote,\n                                                defaultModel: model, defaultEffort: effort))\n        }\n",
+   "new": "        islandBuilds += 1\n        let cache = DchWatchHub.cache(island: sessions, dirs: dirs, remote: remote, defaultModel: model, defaultEffort: effort)\n        queue.async { self.watch.island(cache) }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2509-wrong-dirs-on-queue",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "DchWatchHub.cache(island: sessions, dirs: dirs, remote: remote,",
+   "new": "DchWatchHub.cache(island: sessions, dirs: [], remote: remote,",
+   "expect": "killed"
+  },
+  {
+   "name": "2509-live-not-called",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "        live(sessions)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2509-no-watch-op-end",
+   "file": "app/Sources/ProsperApp/Server/DchSessionServer.swift",
+   "old": "        Perf.end(\"island.sessions.watch\", watchOp)\n",
+   "new": "        _ = watchOp\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2509-sessions-steps-unfloored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "        \"island.sessions.live\", \"island.sessions.watch\",\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2509-cap-back-to-80",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "    nonisolated static let flooredOpsPerHour = 75\n",
+   "new": "    nonisolated static let flooredOpsPerHour = 80\n",
+   "expect": "killed"
+  }
+ ]
+}

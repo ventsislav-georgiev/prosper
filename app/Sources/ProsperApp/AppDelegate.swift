@@ -169,10 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentIslandController.shared.extLive = agentIslandExtLive
         // #523: Live status on iPhone reads the island's list (no second dch poll).
         // #765: and the phone's list and watch stream (no second dch poll either).
-        AgentIslandController.shared.onSessions = {
-            LiveStatusPublisher.shared.sessionsChanged($0)
-            DchSessionServer.shared.islandSessions($0)
-        }
+        AgentIslandController.shared.onSessions = { DchSessionServer.islandPublished($0) }   // #2509: each half a floored op
         AgentIslandController.shared.onRowDetails = { DchSessionServer.shared.sidekickChanged() }
         LiveStatusPublisher.shared.start()
         AgentIslandController.shared.reload()
