@@ -127,7 +127,7 @@ final class ClipboardOffMainCaptureTests: XCTestCase {
 
     /// #2501: the text payload and the whitespace test run off the pasteboard read, yet the rows and the event
     /// are as before: a whitespace-only copy is no event and no row, a padded text keeps its padding, the
-    /// repeat is one row, and an image's fallback text is still read only when the image is recorded.
+    /// repeat is one row.
     func testTextCopiesKeepOrderDedupeAndTheWhitespaceRuleOffMain() {
         let key = SymmetricKey(size: .bits256)
         let dir = tempDir(), s = store(dir, key: key, delay: 0.05)
