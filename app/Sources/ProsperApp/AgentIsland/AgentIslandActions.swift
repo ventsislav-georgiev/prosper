@@ -428,6 +428,10 @@ extension AgentIsland {
     /// #2495: a control the dch shim's `info` does not list (or a dch-only form: a record file, `--all`), as its gate says it.
     static let shimRefusal = "not offered by the dch shim"
 
+    /// #2510: the note under the menus when the base gate (revive) refuses. Under a dch shim Kill, New session and Message
+    /// follow their own verbs, so it names the revive family only; without a shim it reads "Controls <why>" as before.
+    static func controlsNote(_ why: String, shim: Bool) -> String { shim ? "Resume, Restart and Stop \(why)" : "Controls \(why)" }
+
     /// `name` when free, else the first free `<name>-2`, `-3`, ….
     /// #847: compared case-folded: on a case-insensitive APFS "Proj" and "proj" share one socket path.
     static func freeName(_ name: String, taken: Set<String>) -> String {

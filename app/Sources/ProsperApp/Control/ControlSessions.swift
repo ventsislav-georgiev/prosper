@@ -217,7 +217,7 @@ enum ControlSessions {
         guard images.isEmpty || m.promptImagesDir != nil else { throw ControlError("images are not available here") }
         m.openNewSession()
         guard let f = m.newSession else {
-            throw ControlError(m.store?.resumeGate.refusal.map { "Controls \($0)" } ?? "New session is not available")
+            throw ControlError(m.store?.verbGate("create").refusal.map { "Controls \($0)" } ?? "New session is not available")
         }
         func refuse(_ why: String?) -> ControlError {
             m.cancelNewSession()

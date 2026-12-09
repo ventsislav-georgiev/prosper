@@ -1,0 +1,41 @@
+{
+ "entry": "2510",
+ "filter": "AgentIslandControlsTests/testTheRefusalNoteNamesTheReviveFamilyUnderAShimWithoutRevive",
+ "mutants": [
+  {
+   "name": "M1",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "AgentIsland.controlsNote(why, shim: store?.shim != nil)",
+   "new": "AgentIsland.controlsNote(why, shim: false)",
+   "expect": "killed"
+  },
+  {
+   "name": "M2",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "killOn: store.verbGate(\"kill\").isOK, shimmed: store.shim != nil)",
+   "new": "killOn: store.verbGate(\"kill\").isOK, shimmed: false)",
+   "expect": "killed"
+  },
+  {
+   "name": "M3",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
+   "old": "AgentIsland.controlsNote(why, shim: store.shim != nil)",
+   "new": "AgentIsland.controlsNote(why, shim: false)",
+   "expect": "killed"
+  },
+  {
+   "name": "M4",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "shimmed: store.shim != nil)   // #2510",
+   "new": "shimmed: false)   // #2510",
+   "expect": "killed"
+  },
+  {
+   "name": "M5",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "old": "shim ? \"Resume, Restart and Stop",
+   "new": "!shim ? \"Resume, Restart and Stop",
+   "expect": "killed"
+  }
+ ]
+}

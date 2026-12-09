@@ -1320,6 +1320,39 @@ final class AgentIslandControlsTests: XCTestCase {
         XCTAssertEqual(f.lock.withLock { f.launches.count }, 2, "one launch each")
     }
 
+    /// #2510: a dch shim without revive keeps Kill, New session and Message on, so the menus' note names the revive family
+    /// (Resume, Restart, Stop), not "Controls"; without a shim the note reads "Controls <why>" as before.
+    @MainActor
+    func testTheRefusalNoteNamesTheReviveFamilyUnderAShimWithoutRevive() throws {
+        let c = controller(FakeProc(), Reads(), dch: nil)
+        c.store?.sessions = [session("api")]
+        c.actionShim = { DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(["say"])) }   // say is optional; kill and create are required
+        c.refreshHistory()
+        settle(c) { c.store?.shim != nil }
+        let st = try XCTUnwrap(c.store)
+        let note = "Resume, Restart and Stop \(AgentIsland.shimRefusal)"
+        XCTAssertEqual(st.resumeGate.refusal, AgentIsland.shimRefusal)
+        XCTAssertTrue(st.verbGate("kill").isOK && st.verbGate("create").isOK && st.verbGate("say").isOK, "the shim's own verbs stay on")
+        let island = c.makeControlsMenu().items
+        XCTAssertEqual(island.last?.title, note, "the island's menu")
+        XCTAssertEqual(island.first { $0.title == AgentIsland.newSessionLabel }?.isEnabled, true)
+        XCTAssertEqual(island.first { $0.title == AgentIsland.killAllGlobalLabel }?.isEnabled, true)
+        let row = try XCTUnwrap(AgentIslandView(store: st).drawn.first)
+        XCTAssertEqual(AgentIslandView.rowMenu(row).last?.title, note, "the island's row menu")
+        XCTAssertEqual(AgentWindowControls.menu(session("api"), store: st).last, .note(note), "the window's row menu")
+        let notes = AgentWindowControls.sidebarMenu(store: st, autoAllow: false).filter { if case .note = $0 { return true } else { return false } }
+        XCTAssertEqual(notes.last, .note(note), "the window's sidebar menu")
+        // No shim: byte-identical to before.
+        let plain = controller(FakeProc(), Reads(), dch: nil)
+        plain.store?.sessions = [session("api")]
+        let ps = try XCTUnwrap(plain.store)
+        let why = try XCTUnwrap(ps.resumeGate.refusal)
+        XCTAssertEqual(plain.makeControlsMenu().items.last?.title, "Controls \(why)")
+        XCTAssertEqual(AgentWindowControls.menu(session("api"), store: ps).last, .note("Controls \(why)"))
+        let prow = try XCTUnwrap(AgentIslandView(store: ps).drawn.first)
+        XCTAssertEqual(AgentIslandView.rowMenu(prow).last?.title, "Controls \(why)")
+    }
+
     /// #2495 (QA F1): with a dch shim, a group header's Restart stale agents (#2060) restarts only the group's rows by
     /// name: of three live rows in two groups, the two asked each get `restart NAME ...`, the third nothing.
     @MainActor

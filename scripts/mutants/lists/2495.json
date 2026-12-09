@@ -285,8 +285,8 @@
   {
    "name": "E4",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowControls.swift",
-   "old": "needs: store.restartNeeds,\n                                      stopNeeds: store.stopNeeds, killOn: store.verbGate(\"kill\").isOK)",
-   "new": "needs: store.restartNeeds, killOn: store.verbGate(\"kill\").isOK)",
+   "old": "needs: store.restartNeeds,\n                                      stopNeeds: store.stopNeeds, killOn: store.verbGate(\"kill\").isOK, shimmed: store.shim != nil)",
+   "new": "needs: store.restartNeeds, killOn: store.verbGate(\"kill\").isOK, shimmed: store.shim != nil)",
    "expect": "killed"
   },
   {

@@ -242,7 +242,7 @@ enum AgentWindowControls {
     static func menu(_ s: AgentSession, store: AgentIslandStore) -> [AgentWindowMenuEntry] {
         let d = AgentIslandView.Drawn(session: s, card: nil, open: {}, answer: { _, _ in }, refused: store.resumeGate.refusal,
                                       canStop: store.canStop(s), needs: store.restartNeeds,
-                                      stopNeeds: store.stopNeeds, killOn: store.verbGate("kill").isOK)   // #2507
+                                      stopNeeds: store.stopNeeds, killOn: store.verbGate("kill").isOK, shimmed: store.shim != nil)   // #2507, #2510
         // G4: any name (dch -m takes it verbatim), any dch that runs: no gate but the control binary.
         var out: [AgentWindowMenuEntry] = [.item(AgentIsland.renameLabel, enabled: store.controlDch != nil || store.shim != nil, verb: .rename)]   // #2495 (F4)
         if d.controls {
@@ -258,7 +258,7 @@ enum AgentWindowControls {
             out.append(.divider)
             out.append(.item(pin, enabled: true, verb: .pin))
         }
-        if let why = d.refused { out.append(.note("Controls \(why)")) }
+        if let why = d.refused { out.append(.note(AgentIsland.controlsNote(why, shim: d.shimmed))) }
         return out
     }
 
@@ -663,7 +663,7 @@ extension AgentWindowControls {
             .item(AgentDiagnostics.menuLabel, enabled: true, checked: nil, verb: .diagnostics),
             .item(statsLabel, enabled: true, checked: nil, verb: .stats),   // #2303
         ]
-        if let why = m.refused { out += [.divider, .note("Controls \(why)")] }
+        if let why = m.refused { out += [.divider, .note(AgentIsland.controlsNote(why, shim: store.shim != nil))] }
         return out
     }
 

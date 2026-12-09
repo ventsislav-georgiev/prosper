@@ -816,6 +816,8 @@ struct AgentIslandView: View {
         var pinTitle: String? = nil
         /// #2507: Kill's and Message's own gates (store.verbGate("kill"), ("say")); nil: `refused` decides, as before.
         var killOn: Bool? = nil, messageOn: Bool? = nil
+        /// #2510: under a dch shim the note names the revive family only (AgentIsland.controlsNote).
+        var shimmed = false
         var id: AgentSessionKey { session.key }
         var restartTitle: String { AgentIsland.label(AgentIsland.restartLabel, needs: needs) }
         /// One hint, never both: the dch one wins over "restart this session first".
@@ -837,7 +839,8 @@ struct AgentIslandView: View {
             Drawn(session: s, card: store.card(for: s), open: { onRow(s) }, answer: { onAnswer(s, $0, $1) },
                   restart: { onRestart(s) }, refused: refused, stop: { onStop(s) }, canStop: store.canStop(s),
                   needs: needs, stopNeeds: store.stopNeeds, kill: { onKill(s) }, message: { onMessage(s) }, pin: { onPinLive(s) },
-                  pinTitle: AgentWindowControls.pinLiveTitle(s, store: store), killOn: killOn, messageOn: messageOn)
+                  pinTitle: AgentWindowControls.pinLiveTitle(s, store: store), killOn: killOn, messageOn: messageOn,
+                  shimmed: store.shim != nil)   // #2510
         }
     }
 
@@ -867,7 +870,7 @@ struct AgentIslandView: View {
                    MenuLine(title: AgentIsland.killLabel, enabled: r.killEnabled)]   // #744
             if let t = r.pinTitle { out.append(MenuLine(title: t)) }
         }
-        if let why = r.refused { out.append(MenuLine(title: "Controls \(why)", enabled: false, note: true)) }
+        if let why = r.refused { out.append(MenuLine(title: AgentIsland.controlsNote(why, shim: r.shimmed), enabled: false, note: true)) }
         return out
     }
 

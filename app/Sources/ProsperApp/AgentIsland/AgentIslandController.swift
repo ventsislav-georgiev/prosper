@@ -1499,7 +1499,7 @@ final class AgentIslandController {
         })
         if let why = m.refused {
             menu.addItem(.separator())
-            menu.addItem(AgentIslandMenuItem("Controls \(why)", enabled: false))
+            menu.addItem(AgentIslandMenuItem(AgentIsland.controlsNote(why, shim: store?.shim != nil), enabled: false))   // #2510
         }
         return menu
     }
