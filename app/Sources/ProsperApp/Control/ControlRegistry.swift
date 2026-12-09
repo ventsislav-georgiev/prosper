@@ -137,8 +137,9 @@ struct ControlRegistry: Sendable {
     /// The registry the app serves.
     static func standard() -> ControlRegistry {
         var r = ControlRegistry()
-        r.register(ControlCommand(name: "describe", summary: "List every command with its summary, arguments and whether it changes state.",
-                                  args: [:], mutates: false) { reg, _ in reg.describe })
+        r.register(ControlCommand(name: "describe", summary: "List every command with its summary, arguments and whether it changes state; pass command to get one.",
+                                  args: ["command": ControlArg(type: "string", summary: "one command's name: returns just that entry")],
+                                  mutates: false) { reg, a in try reg.describe(command: { if case .string(let n)? = a["command"] { return n } else { return nil } }()) })
         r.register(ControlCommand(name: "ping", summary: "Check that Prosper is running and answering.",
                                   args: [:], mutates: false) { _, _ in .string("pong") })
         r.register(ControlCommand(name: "version", summary: "Prosper's version and build number.",
@@ -171,11 +172,23 @@ struct ControlRegistry: Sendable {
         return r
     }
 
+    /// One command's {name, summary, mutates, args}: the element of `describe` and the whole reply of describe {"command"}.
+    private func entry(_ c: ControlCommand) -> ControlJSON {
+        .object(["name": .string(c.name), "summary": .string(c.summary), "mutates": .bool(c.mutates), "args": c.argsSchema])
+    }
+
     /// {"commands": [{name, summary, mutates, args}, ...]} sorted by name.
     var describe: ControlJSON {
-        .object(["commands": .array(commands.keys.sorted().compactMap { commands[$0] }.map { c -> ControlJSON in
-            .object(["name": .string(c.name), "summary": .string(c.summary), "mutates": .bool(c.mutates), "args": c.argsSchema])
-        })])
+        .object(["commands": .array(commands.keys.sorted().compactMap { commands[$0] }.map(entry))])
+    }
+
+    /// #2499: nil is the whole list; a name is that one entry; an unknown name (empty too) errors with the valid names.
+    func describe(command: String?) throws -> ControlJSON {
+        guard let command else { return describe }
+        guard let c = commands[command] else {
+            throw ControlError("unknown command '\(command)'; commands: \(commands.keys.sorted().joined(separator: ", "))")
+        }
+        return entry(c)
     }
 
     /// Parse one request line, check it, run its command on main. Never throws: every failure is an error reply.

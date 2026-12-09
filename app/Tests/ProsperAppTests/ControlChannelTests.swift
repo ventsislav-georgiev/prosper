@@ -142,8 +142,43 @@ final class ControlChannelTests: XCTestCase {
             if case .string(let summary)? = d["summary"] { XCTAssertFalse(summary.isEmpty) } else { XCTFail("no summary: \(d)") }
             guard case .string(let n)? = d["name"], core.contains(n) else { continue }
             XCTAssertEqual(d["mutates"], .bool(false), n)
+            if n == "describe" { continue }  // takes the optional command (#2499)
             XCTAssertEqual(d["args"], .object(["type": .string("object"), "properties": .object([:]), "required": .array([])]), n)
         }
+    }
+
+    /// #2499: no argument is the whole list (describe itself lists its optional "command"); a known name is exactly that
+    /// element of the list; an unknown or empty name errors with the sorted names only; a number is a type error.
+    func testDescribeCommandReturnsOneEntryOrTheValidNames() async {
+        let reg = ControlRegistry.standard()
+        let all = await reg.reply(to: Data(#"{"cmd":"describe"}"#.utf8))
+        guard case .object(let o)? = all.result, case .array(let cmds)? = o["commands"] else { return XCTFail(String(describing: all)) }
+        XCTAssertEqual(cmds.count, reg.commands.count)
+        guard let me = cmds.first(where: { if case .object(let d) = $0 { return d["name"] == .string("describe") } else { return false } }),
+              case .object(let md) = me, case .object(let schema)? = md["args"], case .object(let props)? = schema["properties"] else {
+            return XCTFail("describe lists itself")
+        }
+        XCTAssertTrue(props["command"] != nil, "\(props)")
+        for n in ["describe", "ping", "sessions.resume"] {
+            guard let want = cmds.first(where: { if case .object(let d) = $0 { return d["name"] == .string(n) } else { return false } }) else {
+                XCTFail("no \(n) in the list"); continue
+            }
+            let one = await reg.reply(to: Data(#"{"cmd":"describe","args":{"command":"\#(n)"}}"#.utf8))
+            XCTAssertEqual(one.ok, true, n)
+            XCTAssertEqual(one.result, want, n)
+        }
+        for bad in ["sessions.resumee", ""] {
+            let r = await reg.reply(to: Data(#"{"cmd":"describe","args":{"command":"\#(bad)"}}"#.utf8))
+            XCTAssertEqual(r.ok, false, bad)
+            XCTAssertTrue(r.result == nil, bad)
+            let want = "unknown command '\(bad)'; commands: " + reg.commands.keys.sorted().joined(separator: ", ")
+            XCTAssertEqual(r.error, want)
+            XCTAssertTrue(r.error?.contains("ping, ") == true && r.error?.contains("actions.list") == true, "\(String(describing: r.error))")
+            XCTAssertTrue((r.error?.count ?? Int.max) < 4000, "names only, no summaries")
+        }
+        let num = await reg.reply(to: Data(#"{"cmd":"describe","args":{"command":5}}"#.utf8))
+        XCTAssertEqual(num.ok, false)
+        XCTAssertEqual(num.error, "argument 'command' must be string, got number")
     }
 
     func testVersionAnswersTheBundleVersion() async {

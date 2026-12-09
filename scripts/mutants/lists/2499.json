@@ -1,0 +1,27 @@
+{
+  "entry": "2499",
+  "filter": "ControlChannelTests/testDescribeCommandReturnsOneEntryOrTheValidNames",
+  "mutants": [
+    {
+      "name": "single-returns-full",
+      "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+      "old": "        return entry(c)\n",
+      "new": "        return describe\n",
+      "expect": "killed"
+    },
+    {
+      "name": "unknown-returns-full",
+      "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+      "old": "        guard let c = commands[command] else {\n            throw ControlError(",
+      "new": "        guard let c = commands[command] else {\n            return describe; _ = ControlError(",
+      "expect": "killed"
+    },
+    {
+      "name": "names-include-summaries",
+      "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+      "old": "commands.keys.sorted().joined(separator: \", \"))\")",
+      "new": "commands.keys.sorted().map { \"\\($0) - \\(commands[$0]?.summary ?? \"\")\" }.joined(separator: \", \"))\")",
+      "expect": "killed"
+    }
+  ]
+}

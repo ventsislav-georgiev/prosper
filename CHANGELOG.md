@@ -20,6 +20,8 @@ tag from the now-released section and put it on the new top draft.
 
 ## v2.191.0 *(unreleased)*
 
+- Control: `ProsperApp ctl describe --json '{"command":"<name>"}'` shows just that command's entry; an unknown name
+  answers with the list of valid command names. (#2499)
 - Agent Sessions: Settings has a "dch shim" path, so another terminal multiplexer (rex, herdr, cmux and the like)
   can stand in for the bundled dch through a small documented interface: uniform subcommands with JSON answers,
   described in docs/session-backend.md under "Writing a dch shim". Empty keeps the bundled dch. (#2489, #2494)
