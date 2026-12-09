@@ -314,11 +314,14 @@ final class ClipboardMonitor {
             if record { for url in urls { submit(queue, store) { store.sealCapture(.file(url), date: date) } } }
             return ("file", nil)
         }
-        let string = pb.string(forType: .string)
-        let text = string.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
-           let image = images.first {
-            let (w, h) = Self.pixelSize(of: image)
+        // #2501: the steps below are the pasteboard reads that must stay on main; each is timed on its own
+        // (floored ops clip.capture.image / .text) so a slow tick names the read. Everything after a read
+        // (the byte count, the 140-character preview, the thresholds) is computed on the queue.
+        let imageOp = Perf.begin("clip.capture.image")
+        let image = (pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage])?.first
+        let pixels = image.map { Self.pixelSize(of: $0) }
+        Perf.end("clip.capture.image", imageOp)
+        if let image, let (w, h) = pixels {
             if w > 0, h > 0, w * h > Self.maxImagePixels {
                 if record { submit(queue, store) { store.sealCapture(.oversizeImage(width: w, height: h), date: date) } }
                 return ("image", nil)
@@ -328,23 +331,33 @@ final class ClipboardMonitor {
                 // shortcut: NSImage is not Sendable; main hands it over and never touches it again, and
                 // tiffRepresentation off main is what NSImage supports for an image no one else draws.
                 nonisolated(unsafe) let handed = image
-                let fallback = text.map { Self.textPayload($0) }
+                // The text is read only for an image that is recorded (its fallback row); an unrecorded or
+                // oversize image answers "image" without reading the string.
+                let fallback = readText(pb)
                 submit(queue, store) {
                     if let png = Self.pngData(from: handed) {
                         return store.sealCapture(.image(png: png, width: Int(size.width), height: Int(size.height),
                                                         encrypt: png.count <= Self.softImageBytes), date: date)
                     }
-                    return fallback.flatMap { store.sealCapture($0, date: date) }
+                    return fallback.flatMap { store.sealCapture(Self.textPayload($0), date: date) }
                 }
             }
             return ("image", nil)
         }
-        guard let text else { return nil }
-        if record {
-            let payload = Self.textPayload(text)
-            submit(queue, store) { store.sealCapture(payload, date: date) }
-        }
+        guard let text = readText(pb) else { return nil }
+        if record { submit(queue, store) { store.sealCapture(Self.textPayload(text), date: date) } }
         return ("text", text)
+    }
+
+    /// #2501: the pasteboard string, nil when absent or only whitespace. The whitespace test stops at the
+    /// first other scalar, where `trimmingCharacters` copied the whole string (up to 100 MB) on main; the
+    /// set is the same, so the same strings count as empty.
+    private func readText(_ pb: NSPasteboard) -> String? {
+        let op = Perf.begin("clip.capture.text")
+        defer { Perf.end("clip.capture.text", op) }
+        guard let string = pb.string(forType: .string),
+              !string.unicodeScalars.allSatisfy({ CharacterSet.whitespacesAndNewlines.contains($0) }) else { return nil }
+        return string
     }
 
     /// The text thresholds `capture` applies, as a store payload.

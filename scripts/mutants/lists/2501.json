@@ -1,0 +1,46 @@
+{
+ "entry": 2501,
+ "filter": "ClipboardOffMainCaptureTests/testTextCopiesKeepOrderDedupeAndTheWhitespaceRuleOffMain|PerfRecorderTests/testFlooredOpsWriteOnlySlowCallsButStillNameTheStall",
+ "mutants": [
+  {
+   "name": "2501-ws-never-blank",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "allSatisfy({ CharacterSet.whitespacesAndNewlines.contains($0) })",
+   "new": "allSatisfy({ _ in false })",
+   "expect": "killed",
+   "note": "#2501 clip.capture: text payload and whitespace test off the pasteboard read"
+  },
+  {
+   "name": "2501-ws-set-narrow",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "CharacterSet.whitespacesAndNewlines.contains($0)",
+   "new": "CharacterSet.whitespaces.contains($0)",
+   "expect": "killed",
+   "note": "#2501 clip.capture: text payload and whitespace test off the pasteboard read"
+  },
+  {
+   "name": "2501-text-never-submitted",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "if record { submit(queue, store) { store.sealCapture(Self.textPayload(text), date: date) } }",
+   "new": "if record, text.isEmpty { submit(queue, store) { store.sealCapture(Self.textPayload(text), date: date) } }",
+   "expect": "killed",
+   "note": "#2501 clip.capture: text payload and whitespace test off the pasteboard read"
+  },
+  {
+   "name": "2501-dedupe-inverted",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "if let a = first.sha256, let b = item.sha256 { duplicate = a == b }",
+   "new": "if let a = first.sha256, let b = item.sha256 { duplicate = a != b }",
+   "expect": "killed",
+   "note": "#2501 clip.capture: text payload and whitespace test off the pasteboard read"
+  },
+  {
+   "name": "2501-image-step-unfloored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "\"clip.capture.image\", \"clip.capture.text\",\n    ]",
+   "new": "\"clip.capture.text\",\n    ]",
+   "expect": "killed",
+   "note": "#2501 clip.capture: text payload and whitespace test off the pasteboard read"
+  }
+ ]
+}

@@ -20,6 +20,8 @@ tag from the now-released section and put it on the new top draft.
 
 ## v2.191.0 *(unreleased)*
 
+- Clipboard: a copy does less on the main thread: only the clipboard read itself stays there, a large text copy is
+  checked for blankness in the background, and an image copy that is not kept no longer reads its text. (#2501)
 - Control: `ProsperApp ctl describe --json '{"command":"<name>"}'` shows just that command's entry; an unknown name
   answers with the list of valid command names. (#2499)
 - Agent Sessions: Settings has a "dch shim" path, so another terminal multiplexer (rex, herdr, cmux and the like)

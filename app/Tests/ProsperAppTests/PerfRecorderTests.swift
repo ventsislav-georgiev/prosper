@@ -169,7 +169,7 @@ final class PerfRecorderTests: XCTestCase {
         XCTAssertEqual(PerfRecorder.opFloorNs, 2_000_000)
         XCTAssertEqual(PerfRecorder.flooredOps, Set(["island.apply", "island.layout", "sidebar.refresh", "tap.key", "ax.caret",
                                                  "term.drain", "transcript.publish", "clip.capture", "extmenu.set",
-                                                 "stats.render"]).union(AgentIslandApplyStepTests.steps)
+                                                 "stats.render", "clip.capture.image", "clip.capture.text"]).union(AgentIslandApplyStepTests.steps)
                                                  .union(AgentSidebarRefreshCostTests.steps)
                                                  .union(AgentTerminalTests.drainSteps))
         let store = PerfStore(dir: try tempDir())
