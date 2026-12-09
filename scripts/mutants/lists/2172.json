@@ -253,8 +253,8 @@
   {
    "name": "2172-conn-argv-raw",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "job.run(path: path, argv: run.argv,",
-   "new": "job.run(path: path, argv: argv,",
+   "old": "DchShimBackend.xrayArgs(run.argv) : run.argv else {",
+   "new": "DchShimBackend.xrayArgs(run.argv) : argv else {",
    "expect": "killed",
    "note": "#2172 r2: the row that must fail is DchCtlTests/testXrayQuestionsAndAnswerFollowTheDchVersion (text in argv: bad usage, exit 2)"
   },
