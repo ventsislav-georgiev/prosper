@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit   // #2482: ghostty_surface_read_text for the one-read viewport (readViewport)
 import GhosttyTerminal
 import os
 import SwiftUI
@@ -1251,6 +1252,12 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
     weak var owner: AgentTerminalController?
     /// Public only through the lifecycle delegate.
     private(set) var surface: TerminalSurface?
+    /// #2482: the screen `surface` draws (the one installed when it attached); readViewport reads only that one.
+    private weak var surfaceScreen: AgentGhosttyScreen?
+    /// #2482: the one-read attempts readViewport made (each one take of the surface's renderer lock), and those that fell
+    /// back to the per-row read (rows count them).
+    private(set) var viewportReads = 0
+    private(set) var viewportFallbacks = 0
     var pasteboard: () -> NSPasteboard = { Pasteboard.general }
     /// The ghostty app; tests hand in their own and drop it (its config file goes with it).
     var look: () -> TerminalController = { AgentTerminalLook.controller }
@@ -1290,7 +1297,7 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
         AgentTerminalLook.refresh(look())
         installed = screen
         screen.mounts += 1
-        viewportText = { [weak screen] in screen?.session.readViewportText() }
+        viewportText = { [weak self, weak screen] in MainActor.assumeIsolated { screen.flatMap { self?.readViewport($0) } } }
         // The backend first: a controller set while the options still name `.exec` (the default)
         // would build a surface that runs a login shell.
         fontShown = AgentTerminalController.fontSize
@@ -1671,6 +1678,7 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
 
     func terminalDidAttachSurface(_ surface: TerminalSurface) {
         self.surface = surface
+        surfaceScreen = installed
         surfaceStarted()
     }
 
@@ -1679,7 +1687,7 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
     func surfaceStarted() {
         if !libghosttyFocus(responder: window?.firstResponder === self) { unfocusSurface() }
     }
-    func terminalDidDetachSurface() { surface = nil }
+    func terminalDidDetachSurface() { surface = nil; surfaceScreen = nil }
 
     /// The grid as laid out, on main right after the surface took its pixel size: the only size the pty
     /// gets. The in-memory session's own report (IO thread) trails it on every new surface (720x420 pt
@@ -1718,6 +1726,52 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
     // MARK: VoiceOver (parity row 26: the visible screen as the value)
 
     override func accessibilityValue() -> Any? { installed?.session.readViewportText() }
+
+    // MARK: #2482: the viewport in one read
+
+    /// The viewport as `InMemoryTerminalSession.readViewportText` gives it (one line per viewport row, a soft-wrapped
+    /// row still its own line, joined with "\n"), in ONE ghostty_surface_read_text when it can. readViewportText reads
+    /// row by row, each read a take of the surface's renderer lock, so a drain's marks pass (XrayGridMarksView.output)
+    /// waited behind the renderer and the parser once per row (term.drain.marks p95 41 ms). One read over the viewport
+    /// (bytes captured in testTheViewportIsOneReadAndMatchesTheRowByRowRead) ends each row with "\n" but a soft-wrapped
+    /// row, which it joins to the next: so exactly `rows` lines means no row was joined and line i is row i; any other
+    /// count (a soft wrap on screen) takes the per-row read. Main only: TerminalSurface frees its handle on main.
+    /// The per-row read also answers when the surface is not `screen`'s (a switch before the new surface attached) or
+    /// its handle is gone.
+    func readViewport(_ screen: AgentGhosttyScreen) -> String? {
+        guard screen === installed, screen === surfaceScreen, let surface, let s = Self.handle(surface) else {
+            return screen.session.readViewportText()
+        }
+        let size = ghostty_surface_size(s)
+        guard size.columns > 0, size.rows > 0 else { return "" }
+        let rows = Int(size.rows)
+        let sel = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT,
+                                          x: UInt32(size.columns) - 1, y: UInt32(size.rows) - 1),
+            rectangle: true)
+        var out = ghostty_text_s()
+        viewportReads += 1
+        guard ghostty_surface_read_text(s, sel, &out) else { viewportFallbacks += 1; return screen.session.readViewportText() }   // never nil: no text would drop every mark
+        defer { ghostty_surface_free_text(s, &out) }
+        let count = Int(exactly: out.text_len) ?? 0
+        let text = out.text.map { String(decoding: UnsafeRawBufferPointer(start: $0, count: count), as: UTF8.self) } ?? ""
+        var lines = text.components(separatedBy: "\n")
+        if text.hasSuffix("\n") { lines.removeLast() }   // the last row's own newline (none when it soft-wraps below)
+        guard lines.count == rows else {   // a soft-wrapped row joined its neighbour: not one line per row
+            viewportFallbacks += 1
+            return screen.session.readViewportText()
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The surface's ghostty handle, nil once freed. GhosttyTerminal keeps it internal (TerminalSurface.rawValue), so its
+    /// stored `surface` is read by reflection. shortcut: reflection on the pinned package's private field; upgrade to a
+    /// one-read readViewportText in the libghostty-spm fork at its next bump (a renamed field turns
+    /// AgentTerminalTests.testTheViewportIsOneReadAndMatchesTheRowByRowRead red; the per-row read still answers).
+    static func handle(_ surface: TerminalSurface) -> ghostty_surface_t? {
+        Mirror(reflecting: surface).children.first { $0.label == "surface" }?.value as? ghostty_surface_t
+    }
 }
 
 /// The ghostty app and its config: Prosper's background, text and palette colours (#1754), libghostty's own

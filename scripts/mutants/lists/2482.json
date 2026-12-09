@@ -1,6 +1,6 @@
 {
  "entry": "2482",
- "filter": "AgentTerminalTests/testADrainRecordsItsStepsAndPublishesOnlyTheReveal|PerfRecorderTests",
+ "filter": "AgentTerminalTests/testADrainRecordsItsStepsAndPublishesOnlyTheReveal|AgentTerminalTests/testTheViewportIsOneReadAndMatchesTheRowByRowRead|PerfRecorderTests",
  "mutants": [
   {
    "name": "2482-reveal-every-drain",
@@ -49,6 +49,46 @@
    "new": "",
    "expect": "killed",
    "note": "testADrainRecordsItsStepsAndPublishesOnlyTheReveal (flooredOps filter == drainSteps) and PerfRecorderTests/testFlooredOpsWriteOnlySlowCallsButStillNameTheStall (list row)"
+  },
+  {
+   "name": "2482-viewport-per-row",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        viewportText = { [weak self, weak screen] in MainActor.assumeIsolated { screen.flatMap { self?.readViewport($0) } } }\n",
+   "new": "        viewportText = { [weak screen] in screen?.session.readViewportText() }\n",
+   "expect": "killed",
+   "note": "testTheViewportIsOneReadAndMatchesTheRowByRowRead: the parent's per-row read again, viewportReads does not move (delta 0, want 1)"
+  },
+  {
+   "name": "2482-viewport-no-row-count-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        guard lines.count == rows else {   // a soft-wrapped row joined its neighbour: not one line per row\n",
+   "new": "        guard lines.count >= 0 else {\n",
+   "expect": "killed",
+   "note": "testTheViewportIsOneReadAndMatchesTheRowByRowRead: with soft wraps on screen the joined one read is taken (fallbacks delta 0, want 1; text != row-by-row read; the wrapped-row check)"
+  },
+  {
+   "name": "2482-viewport-keeps-last-newline",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        if text.hasSuffix(\"\\n\") { lines.removeLast() }   // the last row's own newline (none when it soft-wraps below)\n",
+   "new": "        _ = text.hasSuffix(\"\\n\")\n",
+   "expect": "survives",
+   "note": "supervisor gate 12-09: survives: on the captured screens the one read ends without a trailing newline, so this line only guards one (either way safe: a rows+1 count falls back to the per-row read)"
+  },
+  {
+   "name": "2482-viewport-no-surface-screen",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        surfaceScreen = installed\n",
+   "new": "        _ = installed\n",
+   "expect": "killed",
+   "note": "testTheViewportIsOneReadAndMatchesTheRowByRowRead: the attached surface is never this screen's, every read falls back to per-row before the one read (viewportReads delta 0)"
+  },
+  {
+   "name": "2482-viewport-short-rect",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "                                          x: UInt32(size.columns) - 1, y: UInt32(size.rows) - 1),\n",
+   "new": "                                          x: UInt32(size.columns) - 1, y: UInt32(size.rows) - 2),\n",
+   "expect": "killed",
+   "note": "testTheViewportIsOneReadAndMatchesTheRowByRowRead: the last row is not read, rows - 1 lines, the no-wrap screen falls back (fallbacks delta 1, want 0)"
   }
  ]
 }

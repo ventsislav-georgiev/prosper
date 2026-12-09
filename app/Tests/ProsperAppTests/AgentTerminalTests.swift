@@ -952,6 +952,60 @@ final class AgentTerminalTests: XCTestCase {
         XCTAssertFalse(v.window.isKeyWindow)
     }
 
+    /// #2482: the X-ray marks pass reads the viewport once per drain through host.viewportText; on a real surface
+    /// (offscreen, never shown) that is ONE libghostty read (one renderer-lock take, not one per row) whenever no row on
+    /// screen is soft-wrapped, and its lines are the bytes the package's row-by-row read captures from the same surface:
+    /// wide characters, trailing blanks, a blank row, a tab, a scrolled viewport. Captured on the first run: the one read
+    /// joins a soft-wrapped row to the next (a long line, a wide character that cannot fit at the edge), so with one on
+    /// screen the row-by-row read answers.
+    @MainActor
+    func testTheViewportIsOneReadAndMatchesTheRowByRowRead() throws {
+        let v = startedView()
+        defer { v.tearDown() }
+        let req = try XCTUnwrap(v.rig.requests.first)
+        let cols = req.cols
+        var out = (1...(req.rows + 4)).map { "scrolled line \($0)" }.joined(separator: "\r\n") + "\r\n"
+        out += "wide 日本語 and ✅ done\r\n"
+        out += "trailing blanks   \r\n\r\n"
+        out += "tab\there\r\n"
+        out += "last row, no newline"
+        v.output(out, self)
+        var rowByRow = try XCTUnwrap(v.session?.readViewportText())
+        var (reads, fallbacks) = (v.host.viewportReads, v.host.viewportFallbacks)
+        let one = try XCTUnwrap(v.host.viewportText())
+        XCTAssertEqual(v.host.viewportReads - reads, 1, "one libghostty read for the whole viewport")
+        XCTAssertEqual(v.host.viewportFallbacks - fallbacks, 0, "no soft wrap: the one read is the answer")
+        XCTAssertEqual(one, rowByRow, "line for line the row-by-row read")
+        let lines = one.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, req.rows, "one line per row")
+        XCTAssertEqual(lines.last, "last row, no newline")
+        // soft wraps on screen: the row-by-row read answers
+        let long = String(repeating: "abcdefghij", count: cols / 10 + 2)
+        v.output("\r\n" + long + "\r\n" + String(repeating: "x", count: cols - 1) + "日本 wide at the edge\r\nend", self)
+        rowByRow = try XCTUnwrap(v.session?.readViewportText())
+        (reads, fallbacks) = (v.host.viewportReads, v.host.viewportFallbacks)
+        let wrapped = try XCTUnwrap(v.host.viewportText())
+        XCTAssertEqual(v.host.viewportReads - reads, 1)
+        XCTAssertEqual(v.host.viewportFallbacks - fallbacks, 1, "a soft-wrapped row joined its neighbour")
+        XCTAssertEqual(wrapped, rowByRow)
+        let wl = wrapped.components(separatedBy: "\n")
+        XCTAssertEqual(wl.count, req.rows)
+        let at = wl.firstIndex(of: String(long.prefix(cols)))
+        XCTAssertTrue(at.map { $0 + 1 < wl.count && wl[$0 + 1] == String(long.dropFirst(cols)) } == true,
+                      "a soft-wrapped row stays its own line")
+        // cleared: blank rows under the text (the one read or the row-by-row one, the same text)
+        v.output("\u{1b}[H\u{1b}[2Jtop only\r\n\r\nthird", self)
+        rowByRow = try XCTUnwrap(v.session?.readViewportText())
+        (reads, fallbacks) = (v.host.viewportReads, v.host.viewportFallbacks)
+        let blank = try XCTUnwrap(v.host.viewportText())
+        XCTAssertEqual(v.host.viewportReads - reads, 1)
+        XCTAssertEqual(blank, rowByRow)
+        XCTAssertEqual(blank.components(separatedBy: "\n").count, req.rows)
+        XCTAssertTrue(blank.hasPrefix("top only\n\nthird\n"))
+        print("TG2482 cleared viewport fell back: \(v.host.viewportFallbacks - fallbacks)")
+        XCTAssertFalse(v.window.isVisible, "never shown")
+    }
+
     /// #1615: a live screen that went into a second surface attaches again on the next main turn (never inside the
     /// view update), so dch replays into a fresh screen. A screen another attach replaced, or a parked one (no client),
     /// changes nothing.

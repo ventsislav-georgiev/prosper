@@ -36,6 +36,8 @@ tag from the now-released section and put it on the new top draft.
   installed dch is still preferred. (#2505)
 - Perf diagnostics: a session switch in the Agents window records each of its steps (layout, terminal, X-ray
   drawer), so the next fix targets the slow one; step lines are capped at 80 an hour, down from 100. (#2500)
+- Agent Sessions: streaming output in a session tab with X-ray marks costs less: the marks pass reads the visible
+  screen in one read instead of one per row. (#2482)
 - Agent Sessions: the sidebar rebuilds faster: its rows no longer measure PR chip text or look up count symbols on
   every refresh. (#2451)
 - Links: when macOS will not bring the browser to the front, a link opens at once instead of after a short wait.
