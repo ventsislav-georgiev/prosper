@@ -30,6 +30,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: with a dch shim, history, Resume, Stop, Restart, pin and remove, Move to group, rename, a shell's
   Stop, the X-ray agent switch, kept-pane passive mode and the Always allow and group settings run through the shim
   when it offers them, and are hidden or refused with a reason when it does not. (#2495)
+- iPhone: with a dch shim, the phone shows only the session actions the shim offers (history, Resume, Restart, Stop,
+  pin, forget and groups). (#2506)
 - Agent Sessions: with a dch shim, X-ray runs through the shim when it offers X-ray; otherwise the X-ray panel, its
   keys, recaps and ref cards are off and say the shim does not offer it. (#2496)
 - Agent Sessions: Prosper runs its own bundled dch even when Homebrew has the same version installed; a newer

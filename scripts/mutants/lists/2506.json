@@ -1,0 +1,41 @@
+{
+ "entry": "2506",
+ "filter": "DchControlFramesTests/testMachineInfoWithAShimAdvertisesOnlyWhatItOffers|DchControlFramesTests/testMachineInfoFrameWithAShimListsItsVerbs",
+ "mutants": [
+  {
+   "name": "shim-gate-dropped",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "&& (ctl || !$0.hasPrefix(\"ctl\")) && shimOn($0) }",
+   "new": "&& (ctl || !$0.hasPrefix(\"ctl\")) }",
+   "expect": "killed"
+  },
+  {
+   "name": "rnm-from-binary",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "((shim == nil ? reviveNoMessage : shimOn(\"revive_no_message\")) ? [",
+   "new": "((shim == nil ? reviveNoMessage : reviveNoMessage || shimOn(\"revive_no_message\")) ? [",
+   "expect": "killed"
+  },
+  {
+   "name": "pin-without-unpin",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "\"Pin\": [\"pin\", \"unpin\"]",
+   "new": "\"Pin\": [\"pin\"]",
+   "expect": "killed"
+  },
+  {
+   "name": "groups-gated-on-nothing",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "return op == \"groups\" ? [\"group-set\"] : []",
+   "new": "return []",
+   "expect": "killed"
+  },
+  {
+   "name": "restart-on-stop",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "\"restart\": \"Restart\",\n                     \"stop\"",
+   "new": "\"restart\": \"Stop\",\n                     \"stop\"",
+   "expect": "killed"
+  }
+ ]
+}

@@ -166,8 +166,8 @@
   {
    "name": "B25",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "var all = ops.filter { (create || $0 != \"create\") && (ctl || !$0.hasPrefix(\"ctl\")) } +",
-   "new": "var all = ops.filter { (create || $0 != \"create\") } +",
+   "old": "var all = ops.filter { (create || $0 != \"create\") && (ctl || !$0.hasPrefix(\"ctl\")) && shimOn($0) }",
+   "new": "var all = ops.filter { (create || $0 != \"create\") && shimOn($0) }",
    "expect": "killed"
   },
   {

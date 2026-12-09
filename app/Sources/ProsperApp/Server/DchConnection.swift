@@ -120,11 +120,16 @@ enum DchFrame {
     /// #765: "watch" only while Agent Island lists Remote Terminal's dir (DchWatchHub.available).
     static func machineInfo(deviceID: String, hostname: String, wakeId: String?, clipboard: Bool = false,
                             chat: Bool = false, commands: Bool = false, reviveNoMessage: Bool = false,
-                            watch: Bool = false, create: Bool = true, xray: Bool = false, ctl: Bool = true) -> [String: Any] {
+                            watch: Bool = false, create: Bool = true, xray: Bool = false, ctl: Bool = true,
+                            shim: DchShimBackend? = nil) -> [String: Any] {
         // #838: `create` is DchConnection.createAllowed, a seam (this Mac always allows create);
         // "xray" only while the dch ctl runs has --xray (DchCtlOps.xray).
         // #2494 (Q4): "ctl"/"ctl-cancel" only while the raw dch argv has a binary (dch, or a shim with compat_dch).
-        var all = ops.filter { (create || $0 != "create") && (ctl || !$0.hasPrefix("ctl")) } + (reviveNoMessage ? ["revive_no_message"] : []) + (clipboard ? ["clipboard", "clipboard_max_side"] : [])
+        // #2506: with a dch shim, each action op only while the shim offers its verbs (DchControlOps.shimOpVerbs), and
+        // "revive_no_message" with revive (the shim's revive takes --no-message), never the dch binary's version gate.
+        let shimOn: (String) -> Bool = { op in shim.map { s in DchControlOps.shimOpVerbs(op).allSatisfy(s.offers) } ?? true }
+        var all = ops.filter { (create || $0 != "create") && (ctl || !$0.hasPrefix("ctl")) && shimOn($0) }
+            + ((shim == nil ? reviveNoMessage : shimOn("revive_no_message")) ? ["revive_no_message"] : []) + (clipboard ? ["clipboard", "clipboard_max_side"] : [])
         all += (chat ? ["chat"] : []) + (commands ? ["commands"] : []) + (watch ? ["watch"] : []) + (xray ? ["xray"] : [])
         // #776: server, os, name and proto (docs/protocol/remote-frames.md). Added keys only, so an
         // older phone reads the same. `hostname` already carries the computer name, so `name` is it.
@@ -655,7 +660,7 @@ final class DchConnection: @unchecked Sendable {
             let wakeId = LiveExtensionHostServices.currentWakeId, clip = clipboard.enabled()
             clipboard.log(.default, "machineInfo: clipboard \(clip ? "advertised" : "not advertised")")   // #701
             let chat = chat.available, commands = commands.enabled(), ops = ops, watch = watch?.available() ?? false
-            let create = createAllowed(), ctl = ctl
+            let create = createAllowed(), ctl = ctl, shim = ops.shim()   // #2506
             // #704: the phone gives up after 2 s and a cold probe can take 4 s per hung
             // candidate, so the reply waits at most 0.25 s for it (a cached probe is a stat
             // per candidate). Past that it goes without the bit; the probe runs on and fills
@@ -665,7 +670,8 @@ final class DchConnection: @unchecked Sendable {
                 guard answered.withLock({ done in defer { done = true }; return !done }) else { return }
                 let frame = DchFrame.encode(DchFrame.machineInfoResp, json: DchFrame.machineInfo(
                     deviceID: deviceID, hostname: hostname, wakeId: wakeId, clipboard: clip, chat: chat,
-                    commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray, ctl: ctl.offered()))
+                    commands: commands, reviveNoMessage: revive, watch: watch, create: create, xray: xray, ctl: ctl.offered(),
+                    shim: shim))
                 self.queue.async { if !self.closed { self.send(frame) } }
             }
             DispatchQueue.global(qos: .userInitiated).async {
@@ -1728,6 +1734,14 @@ struct DchControlOps: Sendable {
             return nil
         }
         return (path, live)
+    }
+
+    /// #2506: the shim verbs behind each handshake op that is an island action (none listed: not gated), from shimVerbs.
+    static func shimOpVerbs(_ op: String) -> [String] {
+        let label = ["history": "History", "revive": "Resume", "revive_no_message": AgentIsland.resumeNoMessageLabel, "restart": "Restart",
+                     "stop": "Stop", "pin": "Pin", "forget": "Forget"][op]
+        if let label { return shimVerbs[label] ?? [] }
+        return op == "groups" ? ["group-set"] : []
     }
 
     /// #2495: the shim verbs each phone request needs.
