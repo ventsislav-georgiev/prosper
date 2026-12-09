@@ -1,0 +1,62 @@
+{
+ "entry": "2500",
+ "filter": "AgentSwitchStepTests|PerfRecorderTests",
+ "mutants": [
+  {
+   "name": "2500-no-layout-step",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        step(\"agents.switch.layout\")\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testSwitchRecordsItsStepsInOrderAndTellsTheDrawerInItsOwnStep: no agents.switch.layout line; pick runs on over the layout write"
+  },
+  {
+   "name": "2500-no-follow-step",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        step(\"agents.switch.follow\")\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testSwitchRecordsItsStepsInOrderAndTellsTheDrawerInItsOwnStep: no agents.switch.follow line"
+  },
+  {
+   "name": "2500-xray-back-in-follow",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        follow(xray: false)\n",
+   "new": "        follow()\n",
+   "expect": "killed",
+   "note": "testSwitchRecordsItsStepsInOrderAndTellsTheDrawerInItsOwnStep: the tell lands inside follow (test.tell before agents.switch.follow), not the xray step"
+  },
+  {
+   "name": "2500-no-xray-note",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if !closed { noteXrayShown() }   // follow()'s own rule: a closed window's follow returns before its defer\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testSwitchRecordsItsStepsInOrderAndTellsTheDrawerInItsOwnStep: the drawer is never told on a pick (tells 0, no test.tell line)"
+  },
+  {
+   "name": "2500-follow-never-notes",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        defer { if xray { noteXrayShown() } }",
+   "new": "        defer { if !xray { noteXrayShown() } }",
+   "expect": "killed",
+   "note": "testSwitchRecordsItsStepsInOrderAndTellsTheDrawerInItsOwnStep: select's follow(xray: false) now tells inside follow (test.tell before agents.switch.follow)"
+  },
+  {
+   "name": "2500-switch-steps-unfloored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "        \"agents.switch.pick\", \"agents.switch.layout\", \"agents.switch.follow\", \"agents.switch.xray\",\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testSwitchRecordsItsStepsInOrderAndTellsTheDrawerInItsOwnStep (isSubset of flooredOps) and PerfRecorderTests/testFlooredOpsWriteOnlySlowCallsButStillNameTheStall (the set)"
+  },
+  {
+   "name": "2500-cap-back-to-100",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "    nonisolated static let flooredOpsPerHour = 80\n",
+   "new": "    nonisolated static let flooredOpsPerHour = 100\n",
+   "expect": "killed",
+   "note": "PerfRecorderTests/testFlooredOpWritesAtMostAHundredLinesAnHour: the pin (80) and the day bound (33 x 100 x 24 x 75 > 5 MB)"
+  }
+ ]
+}

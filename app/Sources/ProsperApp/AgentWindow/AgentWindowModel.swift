@@ -2765,6 +2765,14 @@ final class AgentWindowModel: ObservableObject {
     func select(_ id: AgentSidebar.RowID?, manual: Bool = true, placement: PaneLayout.Placement = .focused) {
         let sp = Perf.begin("agents.switch")   // #2077
         defer { Perf.end("agents.switch", sp) }
+        // #2500: the steps are their own floored ops, agents.switch.<step>, so a slow switch names its step in the field
+        var cur: (name: StaticString, op: PerfOp)?
+        func step(_ name: StaticString?) {
+            if let c = cur { Perf.end(c.name, c.op) }
+            cur = name.map { ($0, Perf.begin($0)) }
+        }
+        defer { step(nil) }
+        step("agents.switch.pick")
         if manual { removing = nil; pendingSpawn = nil; newSession = nil; pendingResume = nil }
         // #831 A2 (3.5): into the focused pane through the browse rule, never straight into the tree. One pane: the
         // pick replaces its target (or swaps it for the name's own record, #580); B1: `selection` is its resolve, and
@@ -2774,6 +2782,7 @@ final class AgentWindowModel: ObservableObject {
         let next = if let id, manual, placement == .focused, layoutMade, focusedTarget != nil { lockedShowing(id) } else {
             id.map { showing($0, placement: placement) } ?? layout.replace(layout.focused, target: nil)
         }
+        step("agents.switch.layout")
         switch next {
         case let .success(l):
             if paneRefusal != nil { paneRefusal = nil }
@@ -2787,8 +2796,11 @@ final class AgentWindowModel: ObservableObject {
         }
         // #1330 (R836-q1): only the human's pick (a click, a key) arms a remote attach; follow() alone never starts one.
         // #1477 b3: armed after the move, on the pane the pick focused (rule 1 can move the focus to another pane's terminal).
+        step("agents.switch.follow")
         if manual, case let .remote(h, n)? = id { terminal.arm(AgentTerminalSpawn.remoteKey(host: h, name: n)) }
-        follow()
+        follow(xray: false)
+        step("agents.switch.xray")   // #2500: the X-ray drawer's follow (AgentsNSWindow.followXray), follow()'s last act as before
+        if !closed { noteXrayShown() }   // follow()'s own rule: a closed window's follow returns before its defer
     }
 
     /// #845: the selection sits in a folded section (Right unfolds it before it moves in).
@@ -4177,9 +4189,10 @@ final class AgentWindowModel: ObservableObject {
         Array(("\u{1B}[200~" + AgentTerminalController.pasteText(text) + "\u{1B}[201~").utf8)
     }
 
-    private func follow() {
+    /// #2500: `xray` false: the caller tells the X-ray drawer itself, right after (select, so its step is timed on its own).
+    private func follow(xray: Bool = true) {
         guard !closed else { return }
-        defer { noteXrayShown() }   // #2092: every change of focus, session or form ends here
+        defer { if xray { noteXrayShown() } }   // #2092: every change of focus, session or form ends here
         let shown = visible ? shownPanes : []
         let keep = visible && AgentPaneLayout.splitsEnabled   // hidden or the gate off: stopped as before
         for r in runtimes.values {
