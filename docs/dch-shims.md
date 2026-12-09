@@ -191,7 +191,7 @@ does not list). Needs tmux 3.2 or later on `PATH` (`new-session -e`). How each p
   The shim's own SIGHUP is caught (a handler, not `SIG_IGN`, which tmux would inherit); SIGWINCH from the kernel
   reaches tmux in the same process group. `-u` tells the client the terminal is UTF-8.
 - **Trailing `;`.** tmux splits commands on an argument ending in `;` (and turns a trailing `\;` into `;`), so every
-  user-derived word (send text, ARGV words, `-e K=V`, `-c DIR`, key names) that ends in `;` is passed with that `;`
+  user-derived word (send text, ARGV words, `-e K=V`, `-c DIR`, key names, and the session name in `-s NAME` and `=NAME` targets) that ends in `;` is passed with that `;`
   escaped as `\;` (`word()`); the shim's own `;` separators are separate arguments and stay bare.
 - **kill.** `kill-session -t =NAME`; tmux's "can't find session" is `no_session`.
 - **rename.** `set-option -t =NAME: @dch_alias VALUE`. The value is JSON-encoded (ASCII, no tab or newline) so
