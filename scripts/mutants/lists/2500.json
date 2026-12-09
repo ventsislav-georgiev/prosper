@@ -56,7 +56,7 @@
    "old": "    nonisolated static let flooredOpsPerHour = 75\n",
    "new": "    nonisolated static let flooredOpsPerHour = 100\n",
    "expect": "killed",
-   "note": "PerfRecorderTests/testFlooredOpWritesAtMostAHundredLinesAnHour: the pin (80) and the day bound (33 x 100 x 24 x 75 > 5 MB)"
+   "note": "PerfRecorderTests/testFlooredOpWritesAtMostAHundredLinesAnHour: the pin (75, since #2509) and the day bound (35 x 100 x 24 x 75 > 5 MB)"
   }
  ]
 }
