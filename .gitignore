@@ -37,6 +37,7 @@ app/*.log
 docs/*
 !docs/protocol/
 !docs/session-backend.md
+!docs/dch-shims.md
 app/docs/
 scripts/AppIcon-1024.png
 

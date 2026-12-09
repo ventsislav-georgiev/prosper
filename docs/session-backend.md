@@ -378,6 +378,8 @@ hot path and should answer in tens of milliseconds.
 
 ## Writing a dch shim
 
+How to write one in an afternoon, a reference shim over tmux and verb maps for rex, herdr and cmux: [dch-shims.md](dch-shims.md).
+
 A dch shim puts another terminal multiplexer (rex, herdr, cmux, ...) behind Prosper. It is one executable; the
 user sets its path in Settings, Agent Sessions, "dch shim" (absolute, a regular executable owned by you or root,
 not group- or world-writable; else Settings says why and the bundled dch stays in use).
@@ -470,6 +472,7 @@ python3 -B scripts/dch-shim-conformance/check.py /Users/example/bin/my-shim [--v
   - `FAIL check  what Prosper wants, then what your shim did` (its exit status and the start of its stdout).
   - `SKIP check  why`: an optional verb `info` does not list (Prosper never runs it either), an X-ray form your shim
     answers `unsupported` or with an error (nothing to compare), or a check only a person can make.
+- **Config isolation.** The `config-set` check sends clearing values (`config-set group --`, `config-set group_color --`), isolated only through `HOME`, `XDG_CONFIG_HOME` and `DCH_CONFIG`: keep your shim's config under those, or run the kit with `--only` and leave `config-set` out.
 - `--only VERB...` runs those verbs' checks (`info`, a required verb, or an optional verb word); `info` and the first
   `create` always run, as every check needs them. `--verbose` prints every call, its exit and its stdout.
 
@@ -482,7 +485,7 @@ python3 -B scripts/dch-shim-conformance/check.py /Users/example/bin/my-shim [--v
 | `send`, `keys` | `{}` (`send` may answer `not_reading`) |
 | `rename`, `rename-flag`, `rename-clear`, `rename.no-session` | `{}`, and `list`'s `alias` (when it has one) follows, an alias `--force` included; `no_session` |
 | `attach.first-bytes`, `attach.echo`, `attach.resize`, `attach.detach` | on a pty the kit opens: screen bytes within 3 s; typed bytes come back; after a 100x30 `TIOCSWINSZ` `list`'s `cols`/`rows` say so (SKIP when `list` has no size: then check by hand that a resize redraws); closing the pty is exit 0 with the session still listed |
-| `kill`, `kill.listed`, `kill.no-session` | `{}`, the session leaves `list` and the other stays; `no_session` |
+| `kill`, `kill.listed`, `kill.no-session`, `read.prefix`, `kill.prefix` | `{}`, the session leaves `list` and the other stays; `no_session`; `read ap` and `kill ap` (a strict prefix of a live `api`) answer `no_session` and `api` stays |
 | `status`, `say`, `list-follow` | when listed: `{"state"}`; one JSON object; the first line is `list`'s array |
 | `history`, `group-set`, `pin`, `unpin`, `stop`, `revive`, `restart`, `forget` | when listed: an array of named records; [action lines](#action-output) (`name` with `phase` or a final `result`) or the error object |
 | `stop-shell`, `view-agent`, `passive`, `active`, `config-set` | when listed: their documented objects or the error object; `config-set` once per `config_keys` key |

@@ -283,6 +283,10 @@ final class SessionBackendConformanceTests: XCTestCase {
             XCTAssertEqual(r.status, 1, "\(brk): \(r.out)")
             XCTAssertTrue(r.out.contains(line), "\(brk): \(r.out)")
         }
+        let prefix = runKit([Self.stub, "--only", "kill"], env: ["STUB_BREAK": "prefix-match"])   // #2498
+        XCTAssertEqual(prefix.status, 1, prefix.out)
+        XCTAssertTrue(prefix.out.contains("FAIL  kill.prefix"), prefix.out)
+        XCTAssertTrue(prefix.out.contains("kill ap killed api (targets must match the whole name)"), prefix.out)
         XCTAssertEqual(runKit(["relative/shim"]).status, 2, "a shim path that is not absolute is refused")
     }
 
@@ -300,5 +304,21 @@ final class SessionBackendConformanceTests: XCTestCase {
             .map { String($0.dropFirst(6).prefix(while: { $0 != " " })) }
         XCTAssertEqual(checks, ["info", "info.unknown-verb", "setup"], r.out)
         XCTAssertFalse(FileManager.default.fileExists(atPath: log.path), "real-session was killed")
+    }
+
+    /// #2498: the reference shim over tmux (scripts/dch-shim-tmux) passes the kit: one tmux server per namespace under
+    /// the kit's temp folder, gone once the kit kills what it made. Skipped where tmux is not on PATH (CI).
+    func testReferenceTmuxShimPassesTheKit() throws {
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        let tmux = path.split(separator: ":").map { "\($0)/tmux" }.first { FileManager.default.isExecutableFile(atPath: $0) }
+        try XCTSkipIf(tmux == nil, "tmux is not on PATH")
+        let shim = Self.root.appendingPathComponent("scripts/dch-shim-tmux/dch-shim-tmux").path
+        // r3: every create carries the call's environment as -e K=V; one value ending in ";" (tmux's separator) must
+        // not break it, and send text ending in ";" reads back whole (the kit's send.semicolon).
+        let r = runKit([shim], env: ["DCH_SHIM_CONFORMANCE_SEMI": "a;"], limit: 150)
+        XCTAssertEqual(r.status, 0, r.out)
+        XCTAssertFalse(r.out.split(separator: "\n").contains { $0.hasPrefix("FAIL") }, r.out)
+        XCTAssertTrue(r.out.contains(" 0 failed,"), r.out)
+        XCTAssertTrue(r.out.contains("PASS  send.semicolon"), r.out)
     }
 }

@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""dch-shim-tmux: a reference dch shim (docs/session-backend.md, interface 1.0) over tmux 3.x.
+
+    dch-shim-tmux <verb> [NAME] [flags] [-- ARGV...]
+
+One tmux server per namespace: every tmux call is `tmux -S "$DCH_SOCKET_DIR/tmux.sock" -f /dev/null`, so two
+namespaces never share a session and the user's own tmux server (and ~/.tmux.conf) is never touched. Without
+DCH_SOCKET_DIR every verb refuses with `failed`. Every target is `=NAME` (tmux prefix-matches a bare name).
+Walkthrough: docs/dch-shims.md. Standard library only; tmux is found on PATH.
+"""
+
+import json
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import unicodedata
+
+INTERFACE = "1.0"
+VERSION = "1.0.0"
+VERBS = ["list", "attach", "create", "kill", "rename", "read", "send", "keys"]
+BIDI = {0x061C, 0x200E, 0x200F} | set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A))
+# dch key names -> tmux key names (send-keys without -l). ctrl+X / alt+X / f1-f12 are built in key_name().
+KEYS = {"enter": "Enter", "return": "Enter", "escape": "Escape", "esc": "Escape", "tab": "Tab", "shift+tab": "BTab",
+        "backtab": "BTab", "space": "Space", "backspace": "BSpace", "delete": "DC", "insert": "IC", "up": "Up",
+        "down": "Down", "left": "Left", "right": "Right", "home": "Home", "end": "End", "pageup": "PPage",
+        "pagedown": "NPage"}
+# Set before every create and attach --create (server and global options; harmless when already set): no status
+# line (window rows = the pty's rows), no prefix key (every byte the user types reaches the program), no Escape delay,
+# 24-bit colour passed through.
+SERVER_OPTIONS = [["set-option", "-g", "status", "off"], ["set-option", "-g", "prefix", "None"],
+                  ["set-option", "-g", "prefix2", "None"], ["set-option", "-s", "escape-time", "0"],
+                  ["set-option", "-s", "terminal-overrides", ",*:Tc"]]
+LIST_FORMAT = "\t".join(["#{session_name}", "#{session_activity}", "#{pane_current_path}", "#{window_width}",
+                         "#{window_height}", "#{@dch_alias}", "#{@dch_group}"])
+
+
+class Refusal(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+def emit(value, status=0):
+    sys.stdout.write(json.dumps(value) + "\n")
+    sys.stdout.flush()
+    sys.exit(status)
+
+
+# ---- tmux
+
+def tmux_bin():
+    path = shutil.which("tmux")
+    if not path:
+        raise Refusal("failed", "tmux is not on PATH")
+    return path
+
+
+def socket_path():
+    ns = os.environ.get("DCH_SOCKET_DIR", "")
+    if not ns:
+        raise Refusal("failed", "DCH_SOCKET_DIR is not set: dch-shim-tmux runs only inside a namespace")
+    return os.path.join(ns, "tmux.sock")
+
+
+def tmux_env():
+    env = dict(os.environ)
+    env.pop("TMUX", None)        # a call from inside another tmux must not nest into it
+    env.pop("TMUX_PANE", None)
+    return env
+
+
+def tmux_argv(args, utf8=False):
+    return [tmux_bin()] + (["-u"] if utf8 else []) + ["-f", "/dev/null", "-S", socket_path()] + args
+
+
+def word(w):
+    """A user-derived word as one tmux argument. tmux reads an argument ending in `;` as a command separator (it
+    strips the `;`, and turns a trailing `\\;` into `;`), so `x;` is passed as `x\\;` and `x\\;` as `x\\\\;`: both
+    arrive whole. Every send text, ARGV word, -e K=V, -c DIR, key name and session-name target goes through here; chain()'s own `;`
+    separators never do."""
+    return w[:-1] + "\\;" if w.endswith(";") else w
+
+
+def chain(*commands):
+    """Several tmux commands in one call, separated by the `;` argument."""
+    out = []
+    for c in commands:
+        if out:
+            out.append(";")
+        out.extend(c)
+    return out
+
+
+def server_up():
+    return os.path.exists(socket_path())
+
+
+def tmux(args):
+    p = subprocess.run(tmux_argv(args), env=tmux_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise classify(p.stderr.decode("utf-8", "replace"))
+    return p.stdout.decode("utf-8", "replace")
+
+
+def classify(stderr):
+    text = " ".join(stderr.split())[:300] or "tmux failed"
+    low = text.lower()
+    if "no server running" in low or "error connecting to" in low or "can't find session" in low \
+            or "can't find window" in low or "can't find pane" in low or "no such session" in low:
+        return Refusal("no_session", "no session: " + text)
+    if "duplicate session" in low:
+        return Refusal("name_taken", text)
+    return Refusal("failed", text)
+
+
+# ---- names and arguments
+
+def check_name(name):
+    raw = name.encode("utf-8", "surrogateescape")
+    if not name:
+        raise Refusal("bad_name", "a session name is not empty")
+    if len(raw) > 255:
+        raise Refusal("bad_name", "a session name is at most 255 bytes")
+    if name.startswith("-"):
+        raise Refusal("bad_name", "a session name does not start with -")
+    if "/" in name:
+        raise Refusal("bad_name", "a session name has no /")
+    if name == "serve":
+        raise Refusal("bad_name", "serve is not a session name")
+    if any(unicodedata.category(c) in ("Cc", "Cs") or ord(c) in BIDI for c in name):
+        raise Refusal("bad_name", "a session name has no control or bidi code points")
+    if "." in name or ":" in name:   # tmux's own rule: it rewrites these to _ (and they split targets)
+        raise Refusal("bad_name", "tmux session names have no . or :")
+    return name
+
+
+def split(args):
+    """(words before --, words after --)."""
+    if "--" in args:
+        i = args.index("--")
+        return args[:i], args[i + 1:]
+    return args, None
+
+
+def parse(args, valued=(), switches=()):
+    """NAME then flags; returns (name, {flag: value or True}, words after -- or None). An unknown flag is unsupported."""
+    head, tail = split(args)
+    if not head:
+        raise Refusal("failed", "a session name is required")
+    name, flags, i = head[0], {}, 1
+    while i < len(head):
+        w = head[i]
+        if w in valued and i + 1 < len(head):
+            flags[w] = head[i + 1]
+            i += 2
+        elif w in switches:
+            flags[w] = True
+            i += 1
+        else:
+            raise Refusal("unsupported", "dch-shim-tmux does not take %s here" % w[:80])
+    return name, flags, tail
+
+
+def program(argv):
+    """ARGV as exec words. tmux runs a single command word through `sh -c`, so the words go behind /usr/bin/env --
+    (always two or more words: tmux execs them directly, every word literal, `-kl` included). None: the shell."""
+    return ["/usr/bin/env", "--"] + [word(w) for w in argv] if argv else []
+
+
+def session_env():
+    """The call's environment as the new session's (docs: the session's own variables are in create's environment)."""
+    out = []
+    for k, v in tmux_env().items():
+        if k and "=" not in k:
+            out += ["-e", word("%s=%s" % (k, v))]
+    return out
+
+
+def exact(name):
+    return word("=" + name)
+
+
+def pane(name):
+    return "=" + name + ":"   # the session's current window and pane (set-option wants this form too)
+
+
+# ---- verbs
+
+def v_info(args):
+    emit({"interface": INTERFACE, "name": "dch-shim-tmux", "version": VERSION, "verbs": VERBS, "config_keys": []})
+
+
+def rows():
+    if not server_up():
+        return []
+    try:
+        out = tmux(["list-sessions", "-F", LIST_FORMAT])
+    except Refusal as e:
+        if e.code == "no_session":   # a stale socket: no server, no sessions
+            return []
+        raise
+    result = []
+    for line in out.split("\n"):
+        f = line.split("\t")
+        if len(f) != 7 or not f[0]:
+            continue
+        row = {"name": f[0], "activity_epoch": int(f[1]) if f[1].isdigit() and len(f[1]) < 12 else 0, "state": ""}
+        if f[2]:
+            row["cwd"] = f[2]
+        for key, val in (("cols", f[3]), ("rows", f[4])):
+            if val.isdigit() and len(val) <= 5 and 1 <= int(val) <= 65535:
+                row[key] = int(val)
+        for key, val in (("alias", f[5]), ("group", f[6])):
+            text = decode_option(val)
+            if text is not None:
+                row[key] = text
+        result.append(row)
+    return result
+
+
+def encode_option(text):
+    """Aliases and groups are kept JSON-encoded (ASCII, no tab or newline) so list's tab-separated lines stay whole."""
+    return json.dumps(text)
+
+
+def decode_option(val):
+    if not val:
+        return None
+    try:
+        text = json.loads(val)
+    except ValueError:
+        return None
+    return text if isinstance(text, str) else None
+
+
+def v_list(args):
+    if args:
+        raise Refusal("unsupported", "list takes no flags (list --follow is not offered)")
+    emit(rows())
+
+
+def live(name):
+    """name is live (exact); a name equal to a live one case-folded counts as taken (Prosper compares case-folded)."""
+    return any(r["name"].casefold() == name.casefold() for r in rows())
+
+
+def new_session_args(name, flags, argv, attach=False):
+    args = ["new-session"] + (["-A"] + (["-D"] if flags.get("--force") else []) if attach else ["-d"]) + ["-s", word(name)]
+    if "--cwd" in flags:
+        args += ["-c", word(flags["--cwd"])]
+    return args + session_env() + ["--"] + program(argv or [])
+
+
+def v_create(args):
+    name, flags, argv = parse(args, valued=("--group", "--cwd"))
+    check_name(name)
+    if live(name):
+        raise Refusal("name_taken", "session %s exists" % name)
+    os.makedirs(os.path.dirname(socket_path()), mode=0o700, exist_ok=True)
+    cmds = SERVER_OPTIONS + [new_session_args(name, flags, argv)]
+    if "--group" in flags:
+        cmds.append(["set-option", "-t", pane(name), "@dch_group", encode_option(flags["--group"])])
+    tmux(chain(*cmds))
+    emit({})
+
+
+def v_attach(args):
+    name, flags, argv = parse(args, valued=("--cwd",), switches=("--force", "--create"))
+    check_name(name)
+    if "--create" in flags:
+        os.makedirs(os.path.dirname(socket_path()), mode=0o700, exist_ok=True)
+        cmd = chain(*(SERVER_OPTIONS + [new_session_args(name, flags, argv, attach=True)]))
+    elif argv is not None or "--cwd" in flags:
+        raise Refusal("unsupported", "attach takes -- ARGV and --cwd only with --create")
+    else:
+        cmd = ["attach-session"] + (["-d"] if flags.get("--force") else []) + ["-t", exact(name)]
+    # The client runs as a child, not exec'd: closing the pty hangs it up and tmux then exits 1, while the
+    # contract says a detach (the session lives on) is exit 0. SIGHUP to this process is ignored by a handler (not
+    # SIG_IGN, which tmux would inherit); the kernel's SIGWINCH reaches tmux in this same process group.
+    signal.signal(signal.SIGHUP, lambda *_: None)
+    p = subprocess.Popen(tmux_argv(cmd, utf8=True), env=tmux_env())
+    while True:
+        try:
+            status = p.wait()
+            break
+        except KeyboardInterrupt:
+            continue
+    if status == 0:
+        sys.exit(0)
+    try:
+        alive = live(name)
+    except Refusal:
+        alive = False
+    sys.exit(0 if alive else 1)
+
+
+def v_kill(args):
+    name, _, tail = parse(args)
+    if tail is not None:
+        raise Refusal("unsupported", "kill takes no -- words")
+    check_name(name)
+    if not server_up():
+        raise Refusal("no_session", "no session %s" % name)
+    tmux(["kill-session", "-t", exact(name)])
+    emit({})
+
+
+def v_rename(args):
+    name, _, alias = parse(args)
+    check_name(name)
+    if alias is None or len(alias) != 1:
+        raise Refusal("failed", "rename NAME -- ALIAS (one word after --)")
+    if not server_up():
+        raise Refusal("no_session", "no session %s" % name)
+    tmux(["set-option", "-t", pane(name), "@dch_alias", encode_option(alias[0])])
+    emit({})
+
+
+def v_read(args):
+    name, flags, tail = parse(args, switches=("--ansi",))
+    if tail is not None:
+        raise Refusal("unsupported", "read takes no -- words")
+    check_name(name)
+    if not server_up():
+        raise Refusal("no_session", "no session %s" % name)
+    target = pane(name)
+    out = tmux(chain(["capture-pane", "-p"] + (["-e"] if flags.get("--ansi") else []) + ["-t", target],
+                     ["display-message", "-p", "-t", target, "#{cursor_y} #{cursor_x}"]))
+    body, _, last = out.rstrip("\n").rpartition("\n")
+    value = {"screen": body + "\n" if body else ""}
+    yx = last.split(" ")
+    if len(yx) == 2 and all(x.isdigit() and len(x) <= 5 for x in yx):
+        value["cursor"] = {"row": int(yx[0]) + 1, "col": int(yx[1]) + 1}   # tmux is 0-based, the interface 1-based
+    emit(value)
+
+
+def v_send(args):
+    name, _, text = parse(args)
+    check_name(name)
+    if text is None or len(text) != 1:
+        raise Refusal("failed", "send NAME -- TEXT (one word after --)")
+    if not server_up():
+        raise Refusal("no_session", "no session %s" % name)
+    if text[0]:
+        tmux(["send-keys", "-t", pane(name), "-l", "--", word(text[0])])
+    else:
+        tmux(["has-session", "-t", exact(name)])
+    emit({})
+
+
+def key_name(word):
+    w = word.lower()
+    if w in KEYS:
+        return KEYS[w]
+    if len(w) >= 2 and w[0] == "f" and w[1:].isdigit() and 1 <= int(w[1:]) <= 12:
+        return "F" + w[1:]
+    for mod, tm in (("ctrl+", "C-"), ("alt+", "M-")):
+        if w.startswith(mod):
+            rest = w[len(mod):]
+            if len(rest) == 1 and rest.isprintable():
+                return tm + rest
+            if rest in KEYS:
+                return tm + KEYS[rest]
+    if len(word) == 1 and word.isprintable():
+        return word
+    raise Refusal("unsupported", "no tmux key for %s" % word[:40])
+
+
+def v_keys(args):
+    head, tail = split(args)
+    if tail is not None or len(head) < 2:
+        raise Refusal("failed", "keys NAME KEY...")
+    name = check_name(head[0])
+    names = [word(key_name(k)) for k in head[1:]]
+    if not server_up():
+        raise Refusal("no_session", "no session %s" % name)
+    tmux(["send-keys", "-t", pane(name), "--"] + names)
+    emit({})
+
+
+HANDLERS = {"info": v_info, "list": v_list, "create": v_create, "attach": v_attach, "kill": v_kill,
+            "rename": v_rename, "read": v_read, "send": v_send, "keys": v_keys}
+
+
+def main(argv):
+    if not argv or argv[0] not in HANDLERS:
+        raise Refusal("unsupported", "dch-shim-tmux has no verb %s" % (shlex.quote(argv[0][:40]) if argv else "(none)"))
+    if argv[0] != "info":
+        socket_path()   # refuse before anything else without a namespace
+    HANDLERS[argv[0]](argv[1:])
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Refusal as e:
+        emit({"error": {"code": e.code, "message": e.message}}, 1)

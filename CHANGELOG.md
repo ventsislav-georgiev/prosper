@@ -33,9 +33,12 @@ tag from the now-released section and put it on the new top draft.
 - iPhone: with a dch shim, the phone shows only the session actions the shim offers (history, Resume, Restart, Stop,
   pin and forget). (#2506)
 - Session backends: scripts/dch-shim-conformance/check.py checks a dch shim the way Prosper runs it, in a throwaway
-  namespace (it stops before any write when the shim does not isolate by DCH_SOCKET_DIR, and kills only the sessions
+  namespace (it stops before any other create when the shim does not isolate by DCH_SOCKET_DIR, and kills only the sessions
   it made), with one PASS, FAIL or SKIP line per check; X-ray's JSON answers are frozen as golden files the app's
   decoders are tested against. (#2497)
+- Session backends: Prosper ships a reference dch shim over tmux (scripts/dch-shim-tmux) and a guide to writing one,
+  docs/dch-shims.md, with verb-by-verb maps for rex, herdr and cmux; the conformance kit now fails a shim whose
+  targets match a name by prefix (kill ap must not kill api) or that loses a trailing ";" from sent text. (#2498)
 - Agent Sessions: with a dch shim, X-ray runs through the shim when it offers X-ray; otherwise the X-ray panel, its
   keys, recaps and ref cards are off and say the shim does not offer it. (#2496)
 - Agent Sessions: Prosper runs its own bundled dch even when Homebrew has the same version installed; a newer

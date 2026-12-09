@@ -38,6 +38,7 @@ CONFIG_KEYS = {"auto_allow", "sidekick_pattern", "group", "group_color"}
 RESULTS = {"ok", "failed", "interrupted", "skipped"}
 HOT_BOUND = 4.0   # list and read: Prosper's island bound (docs "Timing Prosper relies on")
 MAIN, QA, ACT, LITERAL = "api", "api-qa", "api-b", "api-c"
+PREFIX = MAIN[:-1]   # "ap": a strict prefix of MAIN, never created
 
 
 def load_json(name, base=HERE):
@@ -360,6 +361,30 @@ class Kit:
                 self.expect_object("send", r, "send %s -- conformance-ping" % MAIN)
         if self.wants("keys"):
             self.expect_object("keys", self.run(self.argv("keys")), "keys %s enter" % MAIN)
+        if self.wants("send"):
+            self.check_send_semicolon()
+
+    def check_send_semicolon(self):
+        """#2498 r3: send text ending in `;` (and in `\\;`) arrives whole. tmux, for one, reads a word ending in `;` as
+        its command separator. Checked through read only when read shows what send typed (the ordinary send's
+        conformance-ping); a shim whose screen does not echo input SKIPs."""
+        want = "semi-a; semi-b\\;"
+        for text in ("semi-a;", " semi-b\\;"):
+            self.run(["send", MAIN, "--", text])
+        end, screen = time.monotonic() + 2.0, ""
+        while True:
+            v = self.run(self.argv("read")).value()
+            screen = v.get("screen") if isinstance(v, dict) and isinstance(v.get("screen"), str) else ""
+            if want in screen or time.monotonic() >= end:
+                break
+            time.sleep(0.2)
+        if want in screen:
+            self.ok("send.semicolon", "send text ending in ; and \\; reads back whole")
+        elif "conformance-ping" not in screen:
+            self.skip("send.semicolon", "read does not show sent text: a person checks that `send -- 'ab;'` types ab;")
+        else:
+            self.fail("send.semicolon", "sent %s, read shows %s" % (json.dumps(want),
+                      json.dumps(next((l for l in screen.split("\n") if "semi-" in l), "no semi- line"))))
 
     def check_rename(self):
         for key, alias in (("rename", "Conformance alias"), ("rename-flag", "--force"), ("rename-clear", "")):
@@ -442,6 +467,21 @@ class Kit:
             self.fail("attach.detach", "closing the pty: want exit 0 with the session still listed, got exit %s%s"
                       % (status, "" if self.row(MAIN) is not None else " and the session gone"))
 
+    def check_prefix(self):
+        """#2498: a target matches the whole name. PREFIX is a strict prefix of MAIN that no create made (never in
+        self.created, so cleanup never kills it), asked while MAIN is the only kit row it prefixes (a resolver that
+        prefix-matches only a unique name, as tmux does, would refuse an ambiguous one and pass). A shim that resolves
+        it to MAIN fails here, and MAIN is made again so the later checks still run."""
+        self.expect_error("read.prefix", self.run(self.argv("read", PREFIX)), {"no_session"},
+                          "read %s while %s lives" % (PREFIX, MAIN))
+        r = self.run(self.argv("kill", PREFIX))
+        if self.row(MAIN) is None:
+            self.fail("kill.prefix", "kill %s killed %s (targets must match the whole name)" % (PREFIX, MAIN))
+            self.run(self.argv("create", MAIN))
+            self.row(MAIN, wait=2.0)
+        else:
+            self.expect_error("kill.prefix", r, {"no_session"}, "kill %s while %s lives" % (PREFIX, MAIN))
+
     def check_kill(self):
         if self.row(QA) is None:
             self.run(self.argv("create", QA))
@@ -454,6 +494,7 @@ class Kit:
         else:
             self.fail("kill.listed", "after kill %s: want it gone and %s still listed" % (QA, MAIN))
         self.expect_error("kill.no-session", self.run(self.argv("kill", QA)), {"no_session"}, "kill of a missing session")
+        self.check_prefix()   # after QA is gone: with api-qa live, "ap" is ambiguous and tmux-like resolvers refuse it
 
     def check_optional(self):
         for verb in ["status", "say", "list-follow"]:

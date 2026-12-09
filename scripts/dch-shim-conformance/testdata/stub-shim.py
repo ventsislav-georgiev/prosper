@@ -3,7 +3,8 @@
 xray, over state kept in a JSON file inside DCH_SOCKET_DIR (each call is one process). No program runs: a session is a
 record; attach echoes what is typed; xray answers docs/protocol/golden/xray. STUB_BREAK makes a broken copy for the
 kit's self-test: kill-code (a missing session reads `failed`), list-key (rows lack activity_epoch), xray-type (the
-tasks header's schema is a string), ignore-ns (list also shows a
+tasks header's schema is a string), prefix-match (a target resolves to the first
+live name it is a prefix of, as a bare tmux target does), ignore-ns (list also shows a
 foreign row "real-session", as a shim on its user's default server would; a kill of it is appended to $STUB_KILL_LOG)."""
 
 import json
@@ -113,6 +114,8 @@ def main(a):
         err("unsupported", "no such verb %s" % verb)
     s = load()
     name = args[0] if args else ""
+    if BREAK == "prefix-match" and verb not in ("create", "list", "history") and name not in s:
+        name = next((n for n in sorted(s) if n.startswith(name)), name) if name else name
     if verb == "list":
         rows = [{"name": n, "alias": r["alias"], "activity_epoch": r["epoch"], "state": "idle", "group": r["group"]}
                 for n, r in sorted(s.items())]
