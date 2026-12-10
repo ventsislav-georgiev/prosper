@@ -286,7 +286,7 @@ final class XrayQuestionsTabTests: XCTestCase {
         await withQuestions {
             let clock = Clock(), rec = Recorder(questions: (0, Self.out)), p = live(clock, tab: .tasks)
             p.read(dch: "/fake/dch", run: rec.run)
-            await p.reading?.value
+            await p.reads()
             XCTAssertEqual(rec.count("questions"), 1, "the open reads it once")
             XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
             XCTAssertTrue(p.has(.questions))
@@ -295,7 +295,7 @@ final class XrayQuestionsTabTests: XCTestCase {
             for s in 1...40 {   // Tasks shown: its 5 s poll, no questions read
                 clock.t = XrayChaptersTests.base + Double(s)
                 p.tick()
-                await p.reading?.value
+                await p.reads()
             }
             XCTAssertEqual(rec.count("questions"), 1, "not polled while Tasks shows")
             XCTAssertGreaterThan(rec.count("tasks"), 1)
@@ -303,14 +303,14 @@ final class XrayQuestionsTabTests: XCTestCase {
             for s in 41...100 {
                 clock.t = XrayChaptersTests.base + Double(s)
                 p.tick()
-                await p.reading?.value
+                await p.reads()
             }
             XCTAssertEqual(rec.count("questions"), 3, "every 30 s while Questions shows (and the answer changes nothing: 30 then 60)")
             p.below = { nil }   // #2145: another bottom tab: no more reads
             for s in 101...200 {
                 clock.t = XrayChaptersTests.base + Double(s)
                 p.tick()
-                await p.reading?.value
+                await p.reads()
             }
             XCTAssertEqual(rec.count("questions"), 3, "not polled once Questions no longer shows")
             p.stop()
@@ -326,13 +326,13 @@ final class XrayQuestionsTabTests: XCTestCase {
             p.below = { nil }
             p.bottomFolded = { folded }
             p.read(dch: "/fake/dch", run: rec.run)
-            await p.reading?.value
+            await p.reads()
             XCTAssertEqual(rec.count("questions"), 1, "the open reads it once")
             @MainActor func ticks(_ r: ClosedRange<Int>) async {
                 for s in r {
                     clock.t = XrayChaptersTests.base + Double(s)
                     p.tick()
-                    await p.reading?.value
+                    await p.reads()
                 }
             }
             await ticks(1...40)
@@ -355,7 +355,7 @@ final class XrayQuestionsTabTests: XCTestCase {
             let clock = Clock(), rec = Recorder(questions: (2, Data())), p = live(clock, tab: .questions)
             p.below = { .questions }   // #2145: the remembered Questions tab is the bottom pane's
             p.read(dch: "/fake/dch", run: rec.run)
-            await p.reading?.value
+            await p.reads()
             XCTAssertTrue(p.questions == nil)
             XCTAssertEqual(p.tabs.filter(p.has), [.tasks, .memory])
             XCTAssertEqual(p.tab, .tasks, "the remembered Questions tab opens the top on Tasks (#2145)")
@@ -364,7 +364,7 @@ final class XrayQuestionsTabTests: XCTestCase {
             for s in 1...100 {
                 clock.t = XrayChaptersTests.base + Double(s)
                 p.tick()
-                await p.reading?.value
+                await p.reads()
             }
             XCTAssertEqual(rec.count("questions"), 4, "#2210: at 30, 60 and 90 s, the 30 s poll only")
             p.stop()
@@ -375,7 +375,7 @@ final class XrayQuestionsTabTests: XCTestCase {
     func testTheSeamIsOffUnderXCTest() async {
         let rec = Recorder(questions: (0, Self.out)), p = live(Clock(), tab: .tasks)
         p.read(dch: "/fake/dch", run: rec.run)
-        await p.reading?.value
+        await p.reads()
         XCTAssertEqual(rec.count("questions"), 0)
         p.stop()
     }

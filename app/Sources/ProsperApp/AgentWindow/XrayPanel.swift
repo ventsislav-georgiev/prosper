@@ -1100,6 +1100,8 @@ final class XrayPanelModel: ObservableObject {
     /// #1475: the open's Tasks and Memory reads answered; with a follow the open ends at its first snapshot too.
     var answered = false
     var reading: Task<Void, Never>?   // the open read or a poll (XrayPoller.swift)
+    /// #2517: the one Questions poll in flight (XrayPoller readQuestions), beside `reading`, never queued behind it.
+    var questionsReading: Task<Void, Never>?
     /// #1368: the poller's state (XrayPoller.swift): the read's dch and runner, when the last read started, the dch
     /// path's mtime after a failed read (no retry until it moves), exit 4/7's "host unreachable", the ticker's stop.
     var dch: String?

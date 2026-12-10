@@ -52,7 +52,7 @@ final class XrayQuestionsRetryTests: XCTestCase {
         p.below = { shown ? .questions : nil }
         p.bottomFolded = { false }   // #2392: a folded shared bottom pane polls Questions; not this row's case
         p.read(dch: "/fake/dch", run: r.run)
-        await p.reading?.value
+        await p.reads()
         try await body(p, clock)
         p.stop()
     }
@@ -64,7 +64,7 @@ final class XrayQuestionsRetryTests: XCTestCase {
             let n = r.count("questions")
             clock.t = XrayChaptersTests.base + Double(s)
             p.tick()
-            await p.reading?.value
+            await p.reads()
             if r.count("questions") > n { at.append(s) }
         }
         return at

@@ -70,8 +70,8 @@
   {
    "name": "q-poll-never",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }",
-   "new": "if false, loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }",
+   "old": "if now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }",
+   "new": "if false, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }",
    "expect": "killed",
    "note": "#2145: anchor moved (Questions polls on below, its own clock)."
   },

@@ -287,9 +287,9 @@ final class XrayReadyTests: XCTestCase {
                 clock.t = XrayChaptersTests.base + 40
                 b.show(.questions)
                 XCTAssertTrue(p.readyDone.contains(.questions), "timed at the switch (complete on show)")
-                XCTAssertTrue(p.reading != nil, "the due poll starts at the switch, before any tick")
+                XCTAssertTrue(p.questionsReading != nil, "the due poll starts at the switch, before any tick")
                 clock.t = XrayChaptersTests.base + 40.5
-                await p.reading?.value
+                await p.reads()
                 XCTAssertEqual(r.count("questions"), 2, "one poll: the open's and this")
             }
         }
@@ -306,8 +306,8 @@ final class XrayReadyTests: XCTestCase {
                 b.show(.questions)
                 XCTAssertFalse(b.collapsed, "control: unfolded")
                 XCTAssertTrue(p.readyDone.contains(.questions), "timed at the unfold")
-                XCTAssertTrue(p.reading != nil, "the due poll starts at the unfold, before any tick")
-                await p.reading?.value
+                XCTAssertTrue(p.questionsReading != nil, "the due poll starts at the unfold, before any tick")
+                await p.reads()
                 XCTAssertEqual(r.count("questions"), 2, "one poll: the open's and this")
             }
         }

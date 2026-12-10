@@ -1,0 +1,48 @@
+{
+ "entry": 2517,
+ "filter": "XrayQuestionsOwnSlotTests",
+ "mutants": [
+  {
+   "name": "2517-slot-behind-reading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "if asked, s.live, questionsReading == nil, answered || reading != nil {",
+   "new": "if asked, s.live, questionsReading == nil, answered, reading == nil {",
+   "expect": "killed"
+  },
+  {
+   "name": "2517-slot-needs-loaded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "if asked, s.live, questionsReading == nil, answered || reading != nil {",
+   "new": "if asked, s.live, questionsReading == nil, loaded, answered || reading != nil {",
+   "expect": "killed"
+  },
+  {
+   "name": "2517-slot-while-unanswered",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "if asked, s.live, questionsReading == nil, answered || reading != nil {",
+   "new": "if asked, s.live, questionsReading == nil {",
+   "expect": "killed"
+  },
+  {
+   "name": "2517-no-openstep",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "self.openStep(tasksIn: false)   // #2517",
+   "new": "_ = 0   // #2517",
+   "expect": "killed"
+  },
+  {
+   "name": "2517-cancel-leaves-questions",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "questionsReading?.cancel()   // #2517",
+   "new": "_ = 0   // #2517",
+   "expect": "killed"
+  },
+  {
+   "name": "2517-poll-in-reading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "questionsReading = Task { [weak self] in",
+   "new": "reading = Task { [weak self] in",
+   "expect": "killed"
+  }
+ ]
+}

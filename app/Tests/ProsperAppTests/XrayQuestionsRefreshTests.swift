@@ -34,7 +34,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
         p.panels = XrayPanels()
         p.below = { .questions }
         p.read(dch: "/fake/dch", run: r.run)
-        await p.reading?.value
+        await p.reads()
         await body(p, clock)
         p.stop()
     }
@@ -44,7 +44,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
         let n = r.count("questions")
         clock.t = XrayChaptersTests.base + s
         p.tick()
-        await p.reading?.value
+        await p.reads()
         return r.count("questions") > n
     }
 
@@ -341,7 +341,7 @@ final class XrayQuestionsRefreshTests: XCTestCase {
             clock.t = XrayChaptersTests.base + 0.5
             p.tick()
             p.tick()
-            await p.reading?.value
+            await p.reads()
             XCTAssertEqual(r2.count("questions"), 2, "two ticks, one read in flight")
             p.questionsRefreshAt = clock.t.addingTimeInterval(0.5)
             p.cancel()

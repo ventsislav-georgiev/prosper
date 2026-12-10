@@ -16,6 +16,8 @@ import AppKit
 // carries questions (dch refuses `--follow --questions`), so this poll runs beside one too.
 // #2145: Questions and Schedules show in the bottom pane (`below`), beside a top tab: the Questions poll keeps its own
 // 30 s clock (lastQuestions) and goes first when due; the top tab's polls keep theirs (lastRead).
+// #2517: the Questions poll has its own read in flight (questionsReading): a due one starts beside the open's reads or the
+// top tab's poll, never queued behind them or behind the drawer's first draw (the follow's first snapshot).
 // #2210 (operator 2026-11-30, "make this working robust and fast"): the Questions poll never gives up. A failed read
 // (a non-zero exit but 2, a timeout, no header, dch's own failure line) keeps the rows and is read again at 2, 5, then
 // 15 s, then the 30 s cadence; a refusal (exit 2, another schema) and an empty list keep the 30 s poll. All of it only
@@ -96,7 +98,21 @@ extension XrayPanelModel {
         if s.visible { prsTick() }   // #2229: the PRs tab's "Status from <age> ago" moves with the minute (one comparison)
         if s.visible, below == .schedules { schedulesTick() }   // #2014: the countdowns, on this ticker (no timer of their own)
         else if schedules != nil { schedulesExpiryTick() }   // #2182: the always-drawn "Schedules N" title drops at an expiry
-        guard s.visible, reading == nil, let dch, let run else { return }
+        guard s.visible, let dch, let run else { return }
+        // #1974: never carried by the follow. #2210: polled whatever the last read said (a failure, an empty list, a refusal)
+        // #2392: and while the bottom is folded: its row's dot (questionsOpen) is drawn from this poll, at its cadence
+        let asked = (below == .questions || bottomFolded()) && XrayPanels.questionsTab()
+        // #2517: the Questions read has its own slot (questionsReading): when due it starts beside the open's reads or the
+        // top tab's poll, never behind them (the open's reader snapshot beside a follow, seconds on a big transcript, held
+        // a 2 s retry or a 0.5 s refresh), and never waits for the drawer's first draw (loaded: the follow's snapshot).
+        // With no read out and the open unanswered, readBoth below reads Questions with the rest, as before.
+        if asked, s.live, questionsReading == nil, answered || reading != nil {
+            // #2380: a refreshing answer's re-read, when due; it moves lastQuestions
+            if let t = questionsRefreshAt, now() >= t { return readQuestions(dch, run, again: true) }
+            // #2145: the bottom pane's Questions, on its own clock, before the top tab's read
+            if now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }
+        }
+        guard reading == nil else { return }
         // ended: the open read was its one read; a Memory tab gone (a failed read) is not polled again
         // #1389: Prompts polls dch only on a dch-chapters pane whose read answered (a Transcript pane never)
         // #1475: a follow keeps both live: no chapters or Refs poll beside it
@@ -104,15 +120,8 @@ extension XrayPanelModel {
         let prose = tab == .prompts && dchChapters != nil && fromDch() && follow == nil && !refused.contains(.prompts)
         let refsShown = tab == .refs && refs != nil && follow == nil && !refused.contains(.refs)   // #1415: only while Refs is the shown tab (gate A keeps it nil)
         let streamed = follow?.carriesTasks == true   // #1475 c: the follow carries Tasks and Memory: no poll beside it
-        // #1974: never carried by the follow. #2210: polled whatever the last read said (a failure, an empty list, a refusal)
-        // #2392: and while the bottom is folded: its row's dot (questionsOpen) is drawn from this poll, at its cadence
-        let asked = (below == .questions || bottomFolded()) && XrayPanels.questionsTab()
         // #1976: an open drawn early (kept rows, its tab answered) whose reads a cancel left out still reads them all
         guard !loaded || !answered || s.live && (!streamed && (tab == .tasks || tab == .memory && memory != nil && !refused.contains(.memory)) || asked || prose || refsShown) else { return }
-        // #2380: a refreshing answer's re-read, when due (one read in flight: reading == nil above); it moves lastQuestions
-        if loaded, answered, asked, let t = questionsRefreshAt, now() >= t { return readQuestions(dch, run, again: true) }
-        // #2145: the bottom pane's Questions, on its own clock, before the top tab's read
-        if loaded, answered, asked, now().timeIntervalSince(lastQuestions) >= questionsInterval { return readQuestions(dch, run) }
         // #2332: the top folded to its strip: no read for its tab (the open's reads still run: the strip's counts); the
         // first tick it shows again reads once, at once
         if loaded, answered, !above() { topFolded = true; return }
@@ -150,13 +159,15 @@ extension XrayPanelModel {
         questionsRearm = false
         if !again { questionsRefreshes = 0 }
         let env = target.env, a = target.args("questions")
-        reading = Task { [weak self] in
+        // #2517: its own slot, not `reading`: no top read waits behind it, nor it behind one. A pending Memory read
+        // (landed) is the top read's to run, so this end runs none
+        questionsReading = Task { [weak self] in
             let r = await run(dch, a, env), p = await XrayPanelModel.parsed(.questions, r)   // #2091: off main
             guard !Task.isCancelled, let self else { return }
-            self.reading = nil
+            self.questionsReading = nil
             if p.refreshing { self.quiet.settle("q") } else { self.quiet.note("q", r) }   // #2380
             self.take(p)
-            self.landed()
+            self.openStep(tasksIn: false)   // #2517: an open not drawn yet (the follow's snapshot out) draws at this answer, as readBoth's
         }
     }
 
@@ -345,6 +356,8 @@ extension XrayPanelModel {
     func cancel() {
         reading?.cancel()
         reading = nil
+        questionsReading?.cancel()   // #2517: the Questions read too (a hide SIGTERMs it, as the top read)
+        questionsReading = nil
         pendingMemory = false
         armRearm()   // #2382: before the clear
         questionsRefreshAt = nil   // #2380: a hide leaves no re-read pending

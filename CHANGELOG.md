@@ -23,6 +23,9 @@ tag from the now-released section and put it on the new top draft.
 - Marketplace: kits published by the Prosper team read "Reviewed — published by the Prosper team" instead of the
   magenta Unreviewed warning, and their KIT badge drops the magenta warning colour, in the kit row and its install
   sheet; every other kit still reads Unreviewed and still asks you to trust it before it runs. (#2515, #2516)
+- X-ray Questions: a retry or refresh of the Questions list no longer waits for the drawer's other reads or for the
+  session's live stream to send its first snapshot, so the list shows as soon as dch answers instead of after several
+  seconds. (#2517)
 
 ## v2.191.0
 

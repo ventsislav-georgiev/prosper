@@ -53,7 +53,7 @@ final class XrayAnswerTests: XCTestCase {
         p.answerText = text
         p.sendAnswer()
         await p.answerTask?.value
-        await p.reading?.value
+        await p.reads()
     }
 
     // MARK: parse
