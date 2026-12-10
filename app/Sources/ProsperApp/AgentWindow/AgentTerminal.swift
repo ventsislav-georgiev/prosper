@@ -1774,6 +1774,26 @@ final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDele
     }
 }
 
+/// #2518: gettext's LANGUAGE for the shells under Prosper. libghostty-spm's TerminalLocaleEnvironment lists every
+/// preferred language ("en_US.UTF-8:bg_BG.UTF-8" for en-US then bg-BG); English is the source language and ships no
+/// catalog, so gettext falls through to the next one and git prints Bulgarian. An English-first list keeps only its
+/// first entry; any other first language keeps the whole list.
+enum TerminalLanguage {
+    /// The LANGUAGE to set after the runtime init, nil to leave it as it is. Nil when it was already set before
+    /// (the user's own, or a later make()), when it is unset, when it is one entry, or when the first is not English.
+    static func fixed(before: String?, after: String?) -> String? {
+        guard before == nil, let after else { return nil }
+        let names = after.split(separator: ":", omittingEmptySubsequences: false)
+        guard names.count > 1, let first = names.first, isEnglish(first) else { return nil }
+        return String(first)
+    }
+
+    /// A gettext locale name's language part ("en" in en_US.UTF-8, en.UTF-8, en@latin) is "en".
+    static func isEnglish(_ name: Substring) -> Bool {
+        name.prefix { $0 != "_" && $0 != "." && $0 != "@" } == "en"
+    }
+}
+
 /// The ghostty app and its config: Prosper's background, text and palette colours (#1754), libghostty's own
 /// font (what Ghostty draws), no key bindings inside libghostty but Ghostty's macOS text ones (the window owns Cmd
 /// keys, the view's Edit-menu actions own Cmd-C/V/A), OSC 52 reads denied and writes asked (see the view).
@@ -1799,7 +1819,15 @@ enum AgentTerminalLook {
     /// A ghostty app on Prosper's config, its generated config file already gone (QA #681 INFO-10).
     /// #1456: `colours` nil reads the Settings choice (and the user's file); a row hands in its own.
     static func make(colours: [(key: String, value: String)]? = nil) -> TerminalController {
+        // #2518: the first controller runs libghostty's runtime init, which sets LANG and LANGUAGE in this process
+        // (every preferred language) when Prosper was started without LANG; every terminal, dch master and runner
+        // shell spawned later inherits them. An English-first list is cut to its English entry (TerminalLanguage).
+        let languageBefore = getenv("LANGUAGE").map { String(cString: $0) }
         let c = TerminalController(configuration: configuration, theme: theme())
+        if let language = TerminalLanguage.fixed(before: languageBefore,
+                                                 after: getenv("LANGUAGE").map { String(cString: $0) }) {
+            setenv("LANGUAGE", language, 1)
+        }
         dropConfigFile(c)
         refresh(c, colours: colours)
         return c

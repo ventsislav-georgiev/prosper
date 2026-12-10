@@ -26,6 +26,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray Questions: a retry or refresh of the Questions list no longer waits for the drawer's other reads or for the
   session's live stream to send its first snapshot, so the list shows as soon as dch answers instead of after several
   seconds. (#2517)
+- Agent Sessions: when English is your first macOS language, git and other command-line tools in Prosper's terminals
+  now print English instead of falling back to your second language (for example Bulgarian). Restart a dch session for
+  it to pick this up. (#2518)
 
 ## v2.191.0
 

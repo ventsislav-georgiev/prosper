@@ -1,0 +1,48 @@
+{
+ "entry": 2518,
+ "filter": "TerminalLanguageTests",
+ "mutants": [
+  {
+   "name": "L1",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard before == nil, let after else { return nil }",
+   "new": "guard let after else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "L2",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard names.count > 1, let first = names.first, isEnglish(first) else { return nil }",
+   "new": "guard let first = names.first, isEnglish(first) else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "L3",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "guard names.count > 1, let first = names.first, isEnglish(first) else { return nil }",
+   "new": "guard names.count > 1, let first = names.first else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "L4",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        return String(first)\n    }",
+   "new": "        return after\n    }",
+   "expect": "killed"
+  },
+  {
+   "name": "L5",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "name.prefix { $0 != \"_\" && $0 != \".\" && $0 != \"@\" } == \"en\"",
+   "new": "name.hasPrefix(\"en\")",
+   "expect": "killed"
+  },
+  {
+   "name": "L6",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "name.prefix { $0 != \"_\" && $0 != \".\" && $0 != \"@\" } == \"en\"",
+   "new": "name.prefix { $0 != \"_\" && $0 != \".\" } == \"en\"",
+   "expect": "killed"
+  }
+ ]
+}
