@@ -113,17 +113,18 @@ final class KitPaneModelTests: XCTestCase {
         XCTAssertEqual(KitPaneModel.source(updateURL: ""), .local)
     }
 
-    /// A market kit applies with the market byte cap: a 300 KiB source is refused, nothing asked.
+    /// A market kit applies with the market byte cap: a 5 MiB source is refused with the sizes, nothing asked.
     func testMarketKitAppliesWithTheMarketCap() async throws {
         let e = try env()
-        let big = String(repeating: "x", count: 300 << 10)
+        let big = String(repeating: "x", count: 5 << 20)
         let r = ExtensionRecord(loaded: try source(e, updateURL: "prosper://market/com.example.kit", extra: [("big.txt", big, 0o644)]),
                                 enabled: true, trusted: true)
         let m = KitPaneModel(extID: Self.ext, owner: owner(e) { [r] })
         await m.load()?.value
         XCTAssertEqual(m.source, .market)
         await m.apply()?.value
-        XCTAssertEqual(m.result?.hasPrefix("source:"), true, "\(String(describing: m.result))")
+        XCTAssertEqual(m.result?.hasPrefix("This kit is over the size limit"), true, "\(String(describing: m.result))")
+        XCTAssertEqual(m.facts?.sourceRefusal?.contains("at most 4 MiB"), true, "\(String(describing: m.facts?.sourceRefusal))")
         XCTAssertTrue(m.live == nil)
         XCTAssertEqual(e.consent.seen.count, 0)
     }

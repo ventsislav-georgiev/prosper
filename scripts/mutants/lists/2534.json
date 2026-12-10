@@ -1,0 +1,41 @@
+{
+ "entry": 2534,
+ "filter": "KitStoreTests/testByteCapStopsCopy|KitStoreTests/testTooLargeNamesBothSizes|KitRuntimePaneTests/testAMarketKitOf800KiBApplies|KitRuntimePaneTests/testTheMarketByteCapRefusesABigSourceAndLocalApplies|KitPaneModelTests/testMarketKitAppliesWithTheMarketCap|KitPaneViewTests/testMarketKitOverTheCapIsNamedBeforeApply",
+ "mutants": [
+  {
+   "name": "market-cap-back-to-256KiB",
+   "file": "app/Sources/ProsperApp/Kit/KitStore.swift",
+   "old": "static let marketByteCap = 4 << 20",
+   "new": "static let marketByteCap = 256 << 10",
+   "expect": "killed"
+  },
+  {
+   "name": "market-cap-as-big-as-local",
+   "file": "app/Sources/ProsperApp/Kit/KitStore.swift",
+   "old": "static let marketByteCap = 4 << 20",
+   "new": "static let marketByteCap = 16 << 20",
+   "expect": "killed"
+  },
+  {
+   "name": "message-drops-the-sizes",
+   "file": "app/Sources/ProsperApp/Kit/KitStore.swift",
+   "old": "\"This kit is over the size limit: it is at least \\(Self.size(reached)), and kits from this source can be at most \\(Self.size(cap)).\"",
+   "new": "\"source: tooLarge\"",
+   "expect": "killed"
+  },
+  {
+   "name": "source-refusal-bare-tooLarge",
+   "file": "app/Sources/ProsperApp/Kit/KitStore.swift",
+   "old": "let text = e.errorDescription { return text }",
+   "new": "let text = e.errorDescription { return \"source: \\(text.count)\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "reached-drops-the-breaking-file",
+   "file": "app/Sources/ProsperApp/Kit/KitStore.swift",
+   "old": "reached: bytes + Int(min(size, Int64(Int32.max)))",
+   "new": "reached: bytes",
+   "expect": "killed"
+  }
+ ]
+}

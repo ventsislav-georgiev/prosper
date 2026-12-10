@@ -381,15 +381,31 @@ final class KitRuntimePaneTests: XCTestCase {
 
     // MARK: L6 (source and otherKitSlugs explicit)
 
+    /// #2534: the published Prosper Agent Kit is 729 KiB; a 256 KiB market cap refused it as "source: tooLarge".
+    func testAMarketKitOf800KiBApplies() async throws {
+        let e = try env()
+        let rt = try runtime(e)
+        // about 810,000 bytes in three files: over the old 256 KiB cap, far under KitStore.marketByteCap
+        let chunk = String(repeating: "calm notes, nothing to run\n", count: 10_000)
+        let ext = try source(e, version: "1.0.0", extra: (1...3).map { ("docs/note\($0).txt", chunk, 0o644) })
+        let market = await rt.apply(ext, source: .market, otherKitSlugs: [])
+        XCTAssertTrue(market.refused == nil, "\(String(describing: market.refused))")
+        XCTAssertEqual(market.failures, [])
+        XCTAssertEqual(market.state?.live.version, "1.0.0")
+    }
+
     func testTheMarketByteCapRefusesABigSourceAndLocalApplies() async throws {
         let e = try env()
         let rt = try runtime(e)
         let (md, st) = (bytes(e.claudeMD), bytes(e.settings))
-        // 324,000 bytes: over KitStore.marketByteCap (256 KiB), far under localByteCap
-        let big = String(repeating: "calm notes, nothing to run\n", count: 12_000)
-        let ext = try source(e, version: "1.0.0", extra: [("docs/big.txt", big, 0o644)])
+        // about 4.5 MB in five files: over KitStore.marketByteCap (4 MiB), far under localByteCap
+        let big = String(repeating: "calm notes, nothing to run\n", count: 33_334)
+        let ext = try source(e, version: "1.0.0", extra: (1...5).map { ("docs/big\($0).txt", big, 0o644) })
         let market = await rt.apply(ext, source: .market, otherKitSlugs: [])
-        XCTAssertTrue(market.refused?.hasPrefix("source:") == true, "\(String(describing: market.refused))")
+        let why = market.refused ?? ""
+        XCTAssertTrue(why.hasPrefix("This kit is over the size limit"), "\(why)")
+        XCTAssertTrue(why.contains("at most 4 MiB"), "\(why)")
+        XCTAssertTrue(why.contains("it is at least 4."), "\(why)")
         XCTAssertTrue(market.state == nil)
         XCTAssertEqual(e.consent.seen.count, 0)
         XCTAssertEqual(kind(rt.store.layout.live), .missing)

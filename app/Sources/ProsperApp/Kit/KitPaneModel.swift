@@ -185,7 +185,7 @@ final class KitPaneModel: ObservableObject {
         if let ref = rt.current?.live, !ref.version.isEmpty, let want = ref.rendered { edited = (try? store.treeHash(of: layout.live)) != want }
         var capped: String?
         if source == .market {
-            do { _ = try store.treeHash(of: ext.directory.path, byteCap: KitStore.marketByteCap) } catch { capped = "source: \(error)" }
+            do { _ = try store.treeHash(of: ext.directory.path, byteCap: KitStore.marketByteCap) } catch { capped = KitStoreError.sourceRefusal(error) }
         }
         return Facts(status: status, preview: rt.preview(ext, source: source, otherKitSlugs: others), requirements: reqs,
                      overrides: hooksDir.flatMap { KitPaneFacts.overrides($0, uid: getuid()) }, inUse: inUse, hooksDisabled: hooksOff,

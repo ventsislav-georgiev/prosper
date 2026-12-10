@@ -27,7 +27,10 @@ enum KitStoreError: Error, Equatable, Sendable {
     case setuid(String)
     case unreadableDir(String)
     case badName(String)
-    case tooManyFiles, tooDeep, tooLarge
+    case tooManyFiles, tooDeep
+    /// #2534: the byte cap was passed. `reached` is what the walk had read plus the file that broke the cap, and the walk
+    /// stops there: a lower bound of the kit, never its size.
+    case tooLarge(reached: Int, cap: Int)
     /// a remove asked for a path that is not strictly inside kits/<ext-id>/
     case outsideStore
     /// kit.env exists but does not hold a recorded slug: never overwritten
@@ -46,7 +49,28 @@ enum KitStoreError: Error, Equatable, Sendable {
 }
 
 extension KitStoreError: LocalizedError {
-    var errorDescription: String? { self == .rollbackCopyGone ? "the rollback copy is gone" : nil }
+    var errorDescription: String? {
+        switch self {
+        case .rollbackCopyGone: "the rollback copy is gone"
+        case .tooLarge(let reached, let cap):
+            "This kit is over the size limit: it is at least \(Self.size(reached)), and kits from this source can be at most \(Self.size(cap))."
+        default: nil
+        }
+    }
+
+    /// #2534: whole MiB as "4 MiB", a MiB or more as "4.3 MiB", less as KiB, rounded to the nearest ("729 KiB").
+    static func size(_ bytes: Int) -> String {
+        let n = max(bytes, 0)
+        if n >= 1 << 20 { return n % (1 << 20) == 0 ? "\(n >> 20) MiB" : String(format: "%.1f MiB", Double(n) / Double(1 << 20)) }
+        return "\((n + 512) >> 10) KiB"
+    }
+
+    /// The refusal a source check shows (kits.apply's error, kits.list's notes, the Kits pane): the size text for a
+    /// too-large kit, "source: <case>" for any other store error.
+    static func sourceRefusal(_ error: Error) -> String {
+        if let e = error as? KitStoreError, case .tooLarge = e, let text = e.errorDescription { return text }
+        return "source: \(error)"
+    }
 }
 
 /// #1393 (kit917k L2'): which step of KitStore.swap threw, so the effect runner can tell "nothing changed" from "live is new".
@@ -366,8 +390,8 @@ struct KitStore: Sendable {
     static let dirFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW
     /// plan A7: the managed-config rule's age (ManagedConfig.staleTempAge), against an injected clock
     static let staleTempAge: TimeInterval = 60
-    /// E-7: the caller picks; spec 4.9 for the Marketplace
-    static let marketByteCap = 256 << 10
+    /// E-7: the caller picks; spec 4.9 for the Marketplace. 4 MiB (#2534): the published Prosper Agent Kit is 729 KiB, a 256 KiB cap refused it as "source: tooLarge"
+    static let marketByteCap = 4 << 20
     static let localByteCap = 16 << 20
 
     let layout: KitStoreLayout
@@ -468,7 +492,7 @@ struct KitStore: Sendable {
     /// The no-follow walk the copy, the hash and the render share. The validator's bounds apply DURING the walk
     /// (4096 entries, a dir 16 deep refused, KitValidator.swift:267-275), and so does the byte cap: a huge tree stops early.
     func walk(_ root: String, byteCap: Int) throws -> [Entry] {
-        guard byteCap >= 0 else { throw KitStoreError.tooLarge }
+        guard byteCap >= 0 else { throw KitStoreError.tooLarge(reached: 0, cap: byteCap) }
         switch fs.kind(root) {
         case .directory: break
         case .symlink: throw KitStoreError.link("")
@@ -502,7 +526,7 @@ struct KitStore: Sendable {
                 case .file(let mode, let size):
                     guard mode & 0o6000 == 0 else { throw KitStoreError.setuid(r) }
                     let room = byteCap - bytes
-                    guard size <= Int64(room) else { throw KitStoreError.tooLarge }
+                    guard size <= Int64(room) else { throw KitStoreError.tooLarge(reached: bytes + Int(min(size, Int64(Int32.max))), cap: byteCap) }
                     guard let data = here.read(name, limit: room) else { throw KitStoreError.special(r) }
                     bytes += data.count
                     out.append(Entry(rel: r, mode: Self.copyMode(mode), data: data))

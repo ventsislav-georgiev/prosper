@@ -171,11 +171,11 @@ final class HelloKitExampleTests: XCTestCase {
         XCTAssertLessThan(encoded.count, 16384)
     }
 
-    func testThePackedTreeIsUnder256KiB() throws {
+    func testThePackedTreeIsUnderTheMarketCap() throws {
         let b64 = try RemoteInstaller.packageForPublish(Self.kitDir)
         let size = try XCTUnwrap(Data(base64Encoded: b64)).count
         XCTAssertGreaterThan(size, 0)
-        XCTAssertLessThan(size, 256 << 10)
+        XCTAssertLessThan(size, KitStore.marketByteCap)
     }
 
     func testNoFileCarriesAHomePathOrADomainThatIsNotExample() throws {

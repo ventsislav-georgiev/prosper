@@ -422,7 +422,7 @@ final class KitRuntime: @unchecked Sendable {
         let meta = ext.manifest.extension
         let cap = source == .market ? KitStore.marketByteCap : KitStore.localByteCap
         let tree: String
-        do { tree = try store.treeHash(of: ext.directory.path, byteCap: cap) } catch { return KitRuntimeResult(refused: "source: \(error)") }
+        do { tree = try store.treeHash(of: ext.directory.path, byteCap: cap) } catch { return KitRuntimeResult(refused: KitStoreError.sourceRefusal(error)) }
         var s = current ?? KitUpdateState(live: KitRef(version: "", treeHash: "", slug: meta.name)) // first apply: no live yet
         s.live.slug = kitSlug(meta.name)
         let host = await ExtensionRegistry.bundleVersion

@@ -125,15 +125,37 @@ final class KitStoreTests: XCTestCase {
 
     func testByteCapStopsCopy() throws {
         let (f, _, store) = try scene()
-        XCTAssertEqual(KitStore.marketByteCap, 262_144)
+        XCTAssertEqual(KitStore.marketByteCap, 4_194_304)
         XCTAssertEqual(KitStore.localByteCap, 16_777_216)
         let total = try store.walk(f.kit.path, byteCap: KitStore.localByteCap).reduce(0) { $0 + $1.data.count }
         XCTAssertGreaterThan(total, 100)
-        XCTAssertThrowsError(try stage(store, f.kit, cap: total - 1)) { XCTAssertEqual($0 as? KitStoreError, .tooLarge) }
+        XCTAssertThrowsError(try stage(store, f.kit, cap: total - 1)) {
+            guard case .tooLarge(let reached, let cap)? = $0 as? KitStoreError else { return XCTFail("\($0)") }
+            XCTAssertEqual(cap, total - 1)
+            XCTAssertGreaterThan(reached, cap)
+        }
         XCTAssertEqual(list(store.layout.staged), [])
         XCTAssertEqual(list(store.layout.tmp), [])
-        XCTAssertThrowsError(try stage(store, f.kit, cap: -1)) { XCTAssertEqual($0 as? KitStoreError, .tooLarge) }
+        XCTAssertThrowsError(try stage(store, f.kit, cap: -1)) { XCTAssertEqual($0 as? KitStoreError, .tooLarge(reached: 0, cap: -1)) }
         XCTAssertEqual(try stage(store, f.kit, cap: total).path, store.layout.staged + "/1.0.0+" + Self.tree0)
+    }
+
+    /// #2534: the refusal names the kit's size (a lower bound: the walk stops at the cap) and the limit, never a bare "tooLarge".
+    func testTooLargeNamesBothSizes() throws {
+        let (_, _, store) = try scene()
+        let dir = tempDir("big-kit")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(count: 1_500_000).write(to: dir.appendingPathComponent("big.bin"))
+        XCTAssertThrowsError(try store.walk(dir.path, byteCap: 1 << 20)) {
+            XCTAssertEqual($0 as? KitStoreError, .tooLarge(reached: 1_500_000, cap: 1 << 20))
+            XCTAssertEqual(KitStoreError.sourceRefusal($0),
+                           "This kit is over the size limit: it is at least 1.4 MiB, and kits from this source can be at most 1 MiB.")
+        }
+        XCTAssertEqual(KitStoreError.size(746_805), "729 KiB")
+        XCTAssertEqual(KitStoreError.size(KitStore.marketByteCap), "4 MiB")
+        XCTAssertEqual(KitStoreError.size(0), "0 KiB")
+        XCTAssertEqual(KitStoreError.sourceRefusal(KitStoreError.tooDeep), "source: tooDeep")
+        try? FileManager.default.removeItem(at: dir)
     }
 
     private func memory(_ entries: [String: KitFileKind], _ label: String = #function) throws -> (KitStore, KitStoreMemorySourceFS) {

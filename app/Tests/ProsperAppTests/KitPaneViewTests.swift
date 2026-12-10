@@ -238,11 +238,11 @@ final class KitPaneViewTests: XCTestCase {
     /// one (the local cap) is offered.
     func testMarketKitOverTheCapIsNamedBeforeApply() async throws {
         let e = try kitPaneEnv()
-        let big = String(repeating: "x", count: 300 << 10)
+        let big = String(repeating: "x", count: 5 << 20)
         let market = try kitPaneSource(e, updateURL: "prosper://market/com.example.kit", extra: [("big.txt", big, 0o644)])
         let m = model(e, ExtensionRecord(loaded: market, enabled: true, trusted: true))
         await m.load()?.value
-        XCTAssertNotNil(m.facts?.sourceRefusal)
+        XCTAssertEqual(m.facts?.sourceRefusal?.contains("at most 4 MiB"), true, "\(String(describing: m.facts?.sourceRefusal))")
         XCTAssertTrue(KitInstallSheet.lines(m).contains { $0.hasPrefix(KitInstallSheet.capNote) }, "\(KitInstallSheet.lines(m))")
         XCTAssertFalse(KitInstallSheet.controls(m).contains { $0.id == "install" })
         let e2 = try kitPaneEnv(label: "local")

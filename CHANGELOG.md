@@ -53,6 +53,9 @@ tag from the now-released section and put it on the new top draft.
   an "Answered together with #<n>" link to that prompt, instead of "No response yet". (#2527)
 - Status menu: a shortcut another app already holds is no longer shown next to its item. (#2532)
 - Tests: the actions.list refresh coalescing test holds the first refresh open instead of racing it. (#2535)
+- Agent kits from the Marketplace up to 4 MiB now apply; before, a kit over 256 KiB (the Prosper Agent Kit among them)
+  failed with "source: tooLarge". A kit that is still too large now says so, naming the 4 MiB limit and its size.
+  (#2534)
 
 ## v2.191.0
 
