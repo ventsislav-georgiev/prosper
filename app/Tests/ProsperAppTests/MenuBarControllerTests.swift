@@ -1,3 +1,4 @@
+import Carbon
 import XCTest
 
 @testable import ProsperApp
@@ -35,5 +36,69 @@ final class MenuBarControllerTests: XCTestCase {
         MenuBarController.carryAutosave(from: "Item-0", to: "ProsperLauncher", in: d)
         XCTAssertNil(d.object(forKey: pos + "ProsperLauncher"))
         XCTAssertNil(d.object(forKey: vis + "ProsperLauncher"))
+    }
+
+    // MARK: - #2531: the Agent Sessions row shows its shortcut
+
+    /// Builds the controller on a private bar (never the system one), opens its menu value (no real NSMenu is shown)
+    /// and hands back the "Agent Sessions…" row. Puts back the raw saved combo and the registered set afterwards.
+    @MainActor
+    private func withAgentSessionsRow(saved: KeyCombo?, registered: Set<ShortcutAction>,
+                                      _ body: (NSMenuItem) -> Void) {
+        XCTAssertTrue(Preferences.defaults is XCTestDefaults, "never the app's or the operator's defaults")
+        guard Preferences.defaults is XCTestDefaults else { return }
+        let storeKey = "shortcut.agentSessions"
+        let rawBefore = Preferences.defaults.object(forKey: storeKey)
+        let registeredBefore = ShortcutStore.registeredBuiltIns
+        defer {
+            if let rawBefore { Preferences.defaults.set(rawBefore, forKey: storeKey) }
+            else { Preferences.defaults.removeObject(forKey: storeKey) }
+            ShortcutStore.registeredBuiltIns = registeredBefore
+        }
+        if let saved { ShortcutStore.setCombo(saved, for: .agentSessions) }
+        ShortcutStore.registeredBuiltIns = registered
+        let bar = NSStatusBar()
+        let controller = MenuBarController(
+            onOpenRunner: {}, onOpenClipboard: {}, onOpenSettings: {},
+            onCheckForUpdates: {}, onRerunSetup: {}, onRestart: {}, onQuit: {}, statusBar: bar)
+        defer { bar.removeStatusItem(controller.statusItem) }
+        let menu = controller.buildMenu()
+        let rows = menu.items.filter { $0.title == "Agent Sessions\u{2026}" }
+        XCTAssertEqual(rows.count, 1, "the Agent Sessions row")
+        guard let row = rows.first else { return }
+        body(row)
+    }
+
+    @MainActor
+    func testAgentSessionsRowShowsTheConfiguredShortcutWhenRegistered() {
+        let combo = KeyCombo(keyCode: UInt32(kVK_ANSI_J), carbonModifiers: UInt32(cmdKey | shiftKey), display: "⇧⌘J")
+        withAgentSessionsRow(saved: combo, registered: [.agentSessions]) { row in
+            XCTAssertEqual(row.keyEquivalent, "j")
+            XCTAssertEqual(row.keyEquivalentModifierMask, [.command, .shift])
+        }
+    }
+
+    @MainActor
+    func testAgentSessionsRowShowsTheDefaultShortcutWhenNothingIsSaved() {
+        withAgentSessionsRow(saved: nil, registered: [.agentSessions]) { row in
+            XCTAssertEqual(row.keyEquivalent, "s")
+            XCTAssertEqual(row.keyEquivalentModifierMask, [.option, .shift])
+        }
+    }
+
+    @MainActor
+    func testAgentSessionsRowShowsNoShortcutWhenItStoodDown() {
+        withAgentSessionsRow(saved: nil, registered: []) { row in
+            XCTAssertEqual(row.keyEquivalent, "")
+            XCTAssertTrue(row.keyEquivalentModifierMask.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testAgentSessionsRowShowsNoShortcutWhenTheComboIsUnset() {
+        withAgentSessionsRow(saved: unsetKeyCombo, registered: [.agentSessions]) { row in
+            XCTAssertEqual(row.keyEquivalent, "")
+            XCTAssertTrue(row.keyEquivalentModifierMask.isEmpty)
+        }
     }
 }

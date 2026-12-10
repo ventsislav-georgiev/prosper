@@ -360,6 +360,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         apply(clipboardOpenItem, .clipboard)
         apply(agentItem, .agent)
         apply(settingsItem, .settings)
+        // #2531: Open Agent Sessions' default stands down while a key rule holds its chord (nothing registered then):
+        // show a glyph only for what registerHotKeys registered. An unset combo still clears it.
+        if ShortcutStore.registeredBuiltIns.contains(.agentSessions) {
+            apply(agentsWindowItem, .agentSessions)
+        } else {
+            agentsWindowItem.keyEquivalent = ""
+            agentsWindowItem.keyEquivalentModifierMask = []
+        }
     }
 
     // MARK: - NSMenuDelegate

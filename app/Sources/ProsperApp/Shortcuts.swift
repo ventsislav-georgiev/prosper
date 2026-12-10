@@ -635,6 +635,11 @@ enum ShortcutStore {
     private static var defaults: UserDefaults { Preferences.defaults }
     private static func key(_ action: ShortcutAction) -> String { "shortcut.\(action.rawValue)" }
 
+    /// #2531: the built-in actions `registerHotKeys` actually registered on its last run. The status menu shows a
+    /// key glyph for an action whose chord can stand down (Open Agent Sessions) only while it is in here, so a glyph
+    /// never claims a key the app did not take. Empty until the first registration.
+    @MainActor static var registeredBuiltIns: Set<ShortcutAction> = []
+
     static func combo(for action: ShortcutAction) -> KeyCombo {
         savedCombo(for: action) ?? action.defaultCombo
     }

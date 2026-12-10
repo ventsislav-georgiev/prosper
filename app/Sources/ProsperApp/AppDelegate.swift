@@ -919,8 +919,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             add(entry.action) { DispatchQueue.main.async { WindowManager.perform(op) } }
         }
         builtInPayloads = Dictionary(builtIns.map { ($0.action, $0.payload) }, uniquingKeysWith: { first, _ in first })
-        for reg in ShortcutStore.builtInRegistrations(builtIns, isAvailable: { $0.isAvailable(registry: extensions) },
-                                                      held: held) {
+        let registrations = ShortcutStore.builtInRegistrations(builtIns, isAvailable: { $0.isAvailable(registry: extensions) },
+                                                               held: held)
+        ShortcutStore.registeredBuiltIns = Set(registrations.map(\.action))   // #2531: the status menu reads this
+        for reg in registrations {
             bound.append(
                 (GlobalHotKey(keyCode: reg.combo.keyCode, modifiers: reg.combo.carbonModifiers,
                               id: reg.action.hotKeyId, handler: reg.payload),

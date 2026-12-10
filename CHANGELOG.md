@@ -41,6 +41,7 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: every tab now shows its cached or partly loaded rows at once under "Updating…" and swaps in the full list in
   place when it arrives, instead of saying "Reading…" until then; a tab whose count is not known yet, top or bottom
   strip, shows the small loader in place of its count, and an empty Questions or Schedules list shows "0". (#2525)
+- Status menu: Agent Sessions… shows its keyboard shortcut, like the other items. (#2531)
 
 ## v2.191.0
 

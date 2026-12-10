@@ -1,0 +1,27 @@
+{
+ "entry": 2531,
+ "filter": "MenuBarControllerTests",
+ "mutants": [
+  {
+   "name": "M1_apply_dropped",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "            apply(agentsWindowItem, .agentSessions)\n",
+   "new": "            _ = agentsWindowItem\n",
+   "expect": "killed"
+  },
+  {
+   "name": "M2_registered_check_dropped",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "if ShortcutStore.registeredBuiltIns.contains(.agentSessions) {",
+   "new": "if true {",
+   "expect": "killed"
+  },
+  {
+   "name": "M3_registered_check_inverted",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "if ShortcutStore.registeredBuiltIns.contains(.agentSessions) {",
+   "new": "if !ShortcutStore.registeredBuiltIns.contains(.agentSessions) {",
+   "expect": "killed"
+  }
+ ]
+}
