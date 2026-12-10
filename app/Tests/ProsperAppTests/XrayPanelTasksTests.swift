@@ -521,6 +521,45 @@ final class XrayPanelTasksTests: XCTestCase {
         }
     }
 
+    /// #2522: the both key: closed opens with both bands; both shown closes; one band hidden (by a band key) shows both;
+    /// below the gate it passes through. One read per open. Mutant 2522-both-open-one (the open leaves the stored hidden
+    /// band hidden) fails "both shown on open"; mutant 2522-show-closes (one hidden closes instead) fails "the drawer stays".
+    func testBothKeyShowsBothBandsAndClosesWhenBothShow() async throws {
+        let restore = XrayPlacementTests.saved()
+        defer { restore() }
+        let b = XrayBottomPane.shared
+        for band in XrayBand.allCases { b.setHidden(band, false) }
+        b.setHidden(.top, true)   // a stored hidden band from an earlier session
+        let fake = FakeRun()
+        try await withSeams([1, 78, 0], fake) {
+            try await window { win, m, _ in
+                let pane = m.layout.focused, panels = XrayPanels.shared
+                XCTAssertTrue(win.perform(.xrayBoth), "closed: opens")
+                XCTAssertTrue(panels.open[pane] != nil, "open")
+                XCTAssertTrue(b.hiddenBand == nil, "both shown on open")
+                await panels.open[pane]?.reading?.value
+                XCTAssertTrue(win.perform(.xrayBoth))
+                XCTAssertTrue(panels.open[pane] == nil, "both shown: closes")
+                XCTAssertFalse(panels.drawerOpen, "closed by the person")
+                XCTAssertTrue(win.perform(.xray(.top)), "Context alone")
+                XCTAssertEqual(b.hiddenBand, .bottom)
+                await panels.open[pane]?.reading?.value
+                XCTAssertTrue(win.perform(.xrayBoth))
+                XCTAssertTrue(panels.open[pane] != nil, "the drawer stays")
+                XCTAssertTrue(b.hiddenBand == nil, "both again")
+                XCTAssertEqual(fake.calls.count, 4, "one read per open (two forms), none on a show")
+                XCTAssertTrue(win.perform(.xrayBoth))
+                XCTAssertTrue(panels.open[pane] == nil, "closed at the end")
+            }
+        }
+        try await withSeams([1, 77, 9], FakeRun()) {
+            try await window { win, _, _ in
+                XCTAssertFalse(win.perform(.xrayBoth), "below the gate: the key passes through")
+                XCTAssertFalse(win.enabled(.key(.xrayBoth)), "and the Go menu item is off")
+            }
+        }
+    }
+
     /// A tab link (the Todos chip, a recap's Refs, a bottom tab by name) shows its tab's band; a follow (a focus move, a
     /// session change) keeps the bands. Mutant 2488-link-band (the link leaves the band hidden) fails "a tab link shows
     /// its band"; mutant 2488-follow-shows (a follow shows it too) fails "a follow keeps the bands".

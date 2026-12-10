@@ -467,6 +467,14 @@ final class SettingsModel: ObservableObject {
     /// Per-action global shortcuts (rebindable).
     @Published var shortcutCombos: [ShortcutAction: KeyCombo]
 
+    /// #2522: the Agents window's drawer chords (window keys, rebindable).
+    @Published var drawerCombos: [AgentsDrawerChord: KeyCombo] =
+        Dictionary(uniqueKeysWithValues: AgentsDrawerChord.allCases.map { ($0, ShortcutStore.drawerCombo(for: $0)) })
+
+    /// #2522: why the last recorded combo was refused (a drawer chord taken elsewhere), shown above the shortcut lists;
+    /// nil: nothing refused. Cleared by the next bind, reset or clear.
+    @Published var shortcutRefusal: String?
+
     /// User-defined custom shortcuts (open the runner pre-seeded with a prefix).
     @Published var customShortcuts: [CustomShortcut]
 
@@ -2629,6 +2637,36 @@ private struct PersonalizationPane: View {
 
 // MARK: - Shortcuts
 
+/// #2522 (operator 2026-12-10: "a reset defaults for shortcuts in general, with confirmation"): the button under the
+/// shortcut lists and its confirmation. The destructive button says what happens; Cancel is the default (Return and
+/// Escape both cancel). Confirmed: SettingsModel.resetAllShortcuts.
+struct ResetAllShortcutsButton: View {
+    @ObservedObject var model: SettingsModel
+    @State private var asking = false
+
+    static let buttonTitle = "Reset All Shortcuts to Defaults\u{2026}"
+    static let alertTitle = "Reset all shortcuts to their defaults?"
+    static let alertMessage = "Every built-in Prosper shortcut, the Agents window keys and every extension's own "
+        + "keybindings go back to their defaults, including any you turned off. Shortcuts you created yourself "
+        + "(runner, app and extension shortcuts) are kept."
+    static let confirmTitle = "Reset All Shortcuts"
+
+    var body: some View {
+        HStack {
+            Spacer()
+            Button(Self.buttonTitle) { asking = true }
+                .buttonStyle(.neon)
+        }
+        .alert(Self.alertTitle, isPresented: $asking) {
+            Button(Self.confirmTitle, role: .destructive) { model.resetAllShortcuts() }
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text(Self.alertMessage)
+        }
+    }
+}
+
 /// Settings › Shortcuts: ONE searchable table of actions.
 ///
 /// Every bindable thing is a row — fixed Prosper actions (window snapping
@@ -2685,7 +2723,9 @@ private struct ShortcutsPane: View {
             keyRuleChords: ShortcutStore.keyRuleChords(
                 ruleTriggers: model.keyMappings.filter(\.enabled).map(\.trigger),
                 extensionRuleChords: ExtensionKeyRules.shared.extensionKeyboardChords),
-            savedActions: Set(ShortcutAction.allCases.filter { ShortcutStore.savedCombo(for: $0) != nil }))
+            savedActions: Set(ShortcutAction.allCases.filter { ShortcutStore.savedCombo(for: $0) != nil }),
+            // #2522: the Agents window's drawer chords, while the window is (it goes with Agent Sessions)
+            drawerCombos: ShortcutAction.agentSessions.isAvailable(registry: registry) ? model.drawerCombos : nil)
     }
 
     var body: some View {
@@ -2702,7 +2742,17 @@ private struct ShortcutsPane: View {
                 // INSIDE `ShortcutTable`, so a keystroke re-runs only that subtree
                 // — this pane's body (and with it the registry walks behind
                 // `catalog`) does not run again until the stores actually change.
+                // #2522: a refused drawer chord names what holds its combo (nothing was saved)
+                if let why = model.shortcutRefusal {
+                    Text("\u{26A0}\u{FE0F} \(why)")
+                        .font(Neon.font(.caption))
+                        .foregroundStyle(.orange)
+                }
+
                 ShortcutTable(rows: catalog, paneHeight: geo.size.height, model: model)
+
+                // #2522 (operator 2026-12-10): one reset for every built-in shortcut, asked first
+                ResetAllShortcutsButton(model: model)
 
                 // #122: the four sections live INSIDE this one now. They used to be
                 // siblings rendered after it, so "Advanced" read as a button with

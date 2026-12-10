@@ -36,7 +36,7 @@ final class AgentGoMenuTests: XCTestCase {
             "Jump to Session 9", "Jump to Session 10", "Jump to Session 11", "Jump to Session 12", "Jump to Session 13",
             "Jump to Session 14", "Jump to Session 15", "Jump to Session 16", "Jump to Session 17", "Jump to Session 18",
             // #1471: "Terminal or Transcript" and "Jump to Chapter\u{2026}" went with Transcript mode.
-            "Show Context", "Show Activity", "Find\u{2026}", "Find Next", "Find Previous", "Bigger Text",
+            "Show Context", "Show Activity", "Show Context and Activity", "Find\u{2026}", "Find Next", "Find Previous", "Bigger Text",
             "Smaller Text", "Actual Size", "New Session", "New Shell", "Stop or Remove", "Close Window",
         ])
         XCTAssertEqual(AgentGoMenu.title, "Go")
@@ -44,7 +44,7 @@ final class AgentGoMenuTests: XCTestCase {
 
     /// Every table chord, built as a key-down, is what `route` returns (a terminal pane or none; the sidebar focused).
     func testKeyTableIsWhatRouteReturns() {
-        XCTAssertEqual(AgentsNSWindow.keyTable.count, 32)   // #2488: Shift-Command-Z in; #1470: the 3 level keys out, Option-Command-1...9 in; #1471: Command-T, L out; #1820: #1111's Control-Tab, Control-Shift-Tab out
+        XCTAssertEqual(AgentsNSWindow.keyTable.count, 33)   // #2522: Shift-Command-` in; #2488: Shift-Command-Z in; #1470: the 3 level keys out, Option-Command-1...9 in; #1471: Command-T, L out; #1820: #1111's Control-Tab, Control-Shift-Tab out
         for c in AgentsNSWindow.keyTable {
             guard let e = AgentsNSWindow.keyEvent(c.key, c.mods, c.keyCode) else { return XCTFail("event \(c.route)") }
             let routes = [true, false].map {
@@ -80,7 +80,7 @@ final class AgentGoMenuTests: XCTestCase {
                   "Jump to Session 3", "Jump to Session 4", "Jump to Session 5", "Jump to Session 6", "Jump to Session 7",
                   "Jump to Session 8", "Jump to Session 9", "Jump to Session 10", "Jump to Session 11", "Jump to Session 12",
                   "Jump to Session 13", "Jump to Session 14", "Jump to Session 15", "Jump to Session 16", "Jump to Session 17",
-                  "Jump to Session 18", "Show Context", "Show Activity", "Find\u{2026}", "Find Next", "Find Previous", "Next Needs You"],
+                  "Jump to Session 18", "Show Context", "Show Activity", "Show Context and Activity", "Find\u{2026}", "Find Next", "Find Previous", "Next Needs You"],
             .layout: ["Split Right", "Split Down", "Next Pane", "Previous Pane"],   // #1895: no Edit Layout
         ][go.kind], "\(go.kind)")
         for (item, entry) in zip(items, go.shown) {
@@ -98,7 +98,7 @@ final class AgentGoMenuTests: XCTestCase {
             XCTAssertFalse(go.menuHasKeyEquivalent(menu, for: e, target: &target, action: &action), "\(c.route)")
         }
         }
-        XCTAssertEqual(all.count, 42, "#2488: Show Context and Show Activity for X-Ray; #1379: the 31 keyed items (#1471; #1820: #1111's two out) and the three sidebar modes; #1477: the 7 pane items, splits on; #1895: no Edit Layout (#1538's)")
+        XCTAssertEqual(all.count, 43, "#2522: Show Context and Activity; #2488: Show Context and Show Activity for X-Ray; #1379: the 31 keyed items (#1471; #1820: #1111's two out) and the three sidebar modes; #1477: the 7 pane items, splits on; #1895: no Edit Layout (#1538's)")
         // #1586: the list itself, literal (no model: one pane, so #1367's Command-W item reads Close Window); #1726: as a set
         XCTAssertEqual(all.count, Set(all).count, "no item in two menus")
         XCTAssertEqual(Set(all), Set([
@@ -106,7 +106,7 @@ final class AgentGoMenuTests: XCTestCase {
             "Jump to Session 4", "Jump to Session 5", "Jump to Session 6", "Jump to Session 7", "Jump to Session 8",
             "Jump to Session 9", "Jump to Session 10", "Jump to Session 11", "Jump to Session 12", "Jump to Session 13",
             "Jump to Session 14", "Jump to Session 15", "Jump to Session 16", "Jump to Session 17", "Jump to Session 18",
-            "Show Context", "Show Activity", "Find\u{2026}", "Find Next", "Find Previous", "Bigger Text",
+            "Show Context", "Show Activity", "Show Context and Activity", "Find\u{2026}", "Find Next", "Find Previous", "Bigger Text",
             "Smaller Text", "Actual Size", "New Session", "New Shell", "Stop or Remove", "Close Window",
             "Next Needs You", "Toggle Sidebar", "Split Right", "Split Down", "Next Pane", "Previous Pane", "Zoom Pane",
             "Full Sidebar", "Mini Sidebar", "Slide-In Sidebar",

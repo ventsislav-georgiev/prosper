@@ -31,6 +31,10 @@ tag from the now-released section and put it on the new top draft.
   it to pick this up. (#2518)
 - X-ray: Questions, Schedules, PRs, Agents and Shells in the drawer's bottom strip now show a small quiet spinner in
   place of the count while it is still loading, instead of an empty slot. (#2520)
+- Agents window: Shift-Command-` shows or hides Context and Activity together. All three drawer keys (Shift-Command-X,
+  Shift-Command-Z and Shift-Command-`) can be changed in Settings > Shortcuts, and a new "Reset All Shortcuts to
+  Defaults…" button (it asks first) puts every built-in shortcut and extension keybinding back to its default while
+  keeping the shortcuts you created. (#2522)
 
 ## v2.191.0
 

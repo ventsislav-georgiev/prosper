@@ -362,6 +362,32 @@ extension KeyCombo {
         return mask
     }
 
+    /// #2522: `menuModifierMask`'s inverse: AppKit flags to the Carbon mask (Command, Option, Control, Shift only).
+    static func carbonModifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
+        var mods = 0
+        if flags.contains(.command) { mods |= cmdKey }
+        if flags.contains(.option) { mods |= optionKey }
+        if flags.contains(.control) { mods |= controlKey }
+        if flags.contains(.shift) { mods |= shiftKey }
+        return UInt32(mods)
+    }
+
+    /// #2522: the character a menu item and a built key-down carry for `keyCode`: the key's own (layout-independent,
+    /// `asciiChar`), else the function-key character AppKit uses for it; nil: neither (the Agents window's Go menu then
+    /// lists a rebound drawer chord without a key).
+    static func menuCharacter(forKeyCode keyCode: UInt32) -> String? {
+        if let c = asciiChar(forKeyCode: keyCode) { return c }
+        return functionKeyCharacters[Int(keyCode)].flatMap { UnicodeScalar($0) }.map { String(Character($0)) }
+    }
+
+    static let functionKeyCharacters: [Int: UInt32] = [
+        kVK_LeftArrow: 0xF702, kVK_RightArrow: 0xF703, kVK_UpArrow: 0xF700, kVK_DownArrow: 0xF701,
+        kVK_Home: 0xF729, kVK_End: 0xF72B, kVK_PageUp: 0xF72C, kVK_PageDown: 0xF72D, kVK_ForwardDelete: 0xF728,
+        kVK_Return: 0x0D, kVK_Tab: 0x09, kVK_Space: 0x20, kVK_Delete: 0x08, kVK_Escape: 0x1B,
+        kVK_F1: 0xF704, kVK_F2: 0xF705, kVK_F3: 0xF706, kVK_F4: 0xF707, kVK_F5: 0xF708, kVK_F6: 0xF709,
+        kVK_F7: 0xF70A, kVK_F8: 0xF70B, kVK_F9: 0xF70C, kVK_F10: 0xF70D, kVK_F11: 0xF70E, kVK_F12: 0xF70F,
+    ]
+
     static let keyCodeTable: [String: Int] = [
         "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D,
         "e": kVK_ANSI_E, "f": kVK_ANSI_F, "g": kVK_ANSI_G, "h": kVK_ANSI_H,
@@ -747,4 +773,100 @@ enum ShortcutStore {
         guard let data = try? JSONEncoder().encode(map) else { return }
         defaults.set(data, forKey: extensionKeybindingsKey)
     }
+
+    // MARK: - #2522 the Agents window's drawer chords (window keys, never global hotkeys)
+
+    /// `shortcut.` prefix: synced with the rest (SyncCoordinator.SyncedKeys.prefixes).
+    static func drawerKey(_ chord: AgentsDrawerChord) -> String { "shortcut.agentsDrawer.\(chord.rawValue)" }
+
+    /// The chord's combo: the saved choice (a clear included), else its default.
+    static func drawerCombo(for chord: AgentsDrawerChord) -> KeyCombo {
+        savedDrawerCombo(for: chord) ?? chord.defaultCombo
+    }
+
+    static func savedDrawerCombo(for chord: AgentsDrawerChord) -> KeyCombo? {
+        guard let data = defaults.data(forKey: drawerKey(chord)) else { return nil }
+        return try? JSONDecoder().decode(KeyCombo.self, from: data)
+    }
+
+    static func setDrawerCombo(_ combo: KeyCombo, for chord: AgentsDrawerChord) {
+        guard let data = try? JSONEncoder().encode(combo) else { return }
+        defaults.set(data, forKey: drawerKey(chord))
+    }
+
+    static func resetDrawerCombo(_ chord: AgentsDrawerChord) {
+        defaults.removeObject(forKey: drawerKey(chord))
+    }
+
+    /// #2522: why `combo` cannot be `chord`'s, naming what holds it; nil: it can. An unset combo (a clear) is always
+    /// allowed. A chord needs Command (the window reads its keys as key equivalents). Taken: another drawer chord, a key
+    /// of the Agents window itself (`windowChords`, AgentsNSWindow.windowChords), a built-in Prosper shortcut, a runner,
+    /// app or extension shortcut the person bound, or an extension keybinding override.
+    static func drawerRefusal(_ combo: KeyCombo, for chord: AgentsDrawerChord,
+                              windowChords: [(title: String, chord: KeyCombo)]) -> String? {
+        guard combo.carbonModifiers != 0 else { return nil }
+        guard combo.carbonModifiers & UInt32(cmdKey) != 0 else {
+            return "\(combo.label) needs Command (\u{2318}) to work in the Agents window."
+        }
+        let c = combo.chord
+        func taken(_ owner: String) -> String { "\(combo.label) is already used by \u{201C}\(owner)\u{201D}." }
+        if let o = AgentsDrawerChord.allCases.first(where: { $0 != chord && drawerCombo(for: $0).chord == c }) {
+            return taken(o.title)
+        }
+        if let w = windowChords.first(where: { $0.chord == c }) { return taken("Agents window: \(w.title)") }
+        if let a = ShortcutAction.allCases.first(where: { self.combo(for: $0).chord == c }) { return taken(a.title) }
+        if let s = customShortcuts().first(where: { $0.combo.chord == c }) {
+            return taken(s.label.isEmpty ? "Blank Runner" : s.label)
+        }
+        if let s = appShortcuts().first(where: { $0.combo.chord == c }) { return taken(s.name.isEmpty ? s.target : s.name) }
+        if let s = extensionShortcuts().first(where: { $0.combo.chord == c }) { return taken(s.label) }
+        if let id = extensionKeybindings().first(where: { $0.value.chord == c })?.key { return taken(id) }
+        return nil
+    }
+
+    /// #2522 (operator 2026-12-10): Settings' "Reset All Shortcuts to Defaults…": every built-in shortcut (each
+    /// ShortcutAction and each Agents window drawer chord) back to its default, and every override of an extension's
+    /// default keybinding dropped (supervisor ruling 2026-12-10: everything that has a default). What the person made is
+    /// kept: runner, app and extension shortcuts.
+    static func resetAllBuiltIns() {
+        for a in ShortcutAction.allCases { reset(a) }
+        for c in AgentsDrawerChord.allCases { resetDrawerCombo(c) }
+        dropKeybindingOverrides()   // #2522: the manifest defaults again
+    }
+
+    /// No override left: every extension keybinding is its manifest default again.
+    private static func dropKeybindingOverrides() {
+        defaults.removeObject(forKey: extensionKeybindingsKey)
+    }
+}
+
+/// #2522: the Agents window's X-ray drawer keys (operator 2026-12-10: "these should be allowed to change if user prefers
+/// others"). Window keys read by AgentsNSWindow's route at each key down, not Carbon hotkeys (no hotKeyId).
+enum AgentsDrawerChord: String, CaseIterable, Sendable {
+    /// The Context band (Tasks, Memory, ...): Shift-Command-X.
+    case context
+    /// The Activity band (PRs, Questions, ...): Shift-Command-Z.
+    case activity
+    /// Both bands at once: Shift-Command-` (kVK_ANSI_Grave, matched by key code: with Shift it types "~" on US).
+    case both
+
+    var title: String {
+        switch self {
+        case .context: return "Toggle Context"
+        case .activity: return "Toggle Activity"
+        case .both: return "Toggle Context and Activity"
+        }
+    }
+
+    var defaultCombo: KeyCombo {
+        let mods = UInt32(cmdKey | shiftKey)
+        switch self {
+        case .context: return KeyCombo(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: mods, display: "\u{21E7}\u{2318}X")
+        case .activity: return KeyCombo(keyCode: UInt32(kVK_ANSI_Z), carbonModifiers: mods, display: "\u{21E7}\u{2318}Z")
+        case .both: return KeyCombo(keyCode: UInt32(kVK_ANSI_Grave), carbonModifiers: mods, display: "\u{21E7}\u{2318}`")
+        }
+    }
+
+    /// Edit > Redo's chord: whichever drawer chord holds it leaves it to a text field or view.
+    static let redoChord = KeyCombo(keyCode: UInt32(kVK_ANSI_Z), carbonModifiers: UInt32(cmdKey | shiftKey), display: "")
 }

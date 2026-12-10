@@ -92,8 +92,10 @@ final class AgentGoMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         e += [
             nil,
             // #2488: one item per band (each key toggles its band alone); the pane's "..." X-Ray item opens the drawer
-            Entry("Show Context", "x", sc, .key(.xray(.top))),
-            Entry("Show Activity", "z", sc, .key(.xray(.bottom))),
+            // #2522: the keys as stored (Settings rebinds them), the third both bands at once; a cleared one shows no key
+            drawerEntry("Show Context", .context),
+            drawerEntry("Show Activity", .activity),
+            drawerEntry("Show Context and Activity", .both),
             nil,
             Entry("Find\u{2026}", "f", c, .key(.find)),
             Entry("Find Next", "g", c, .key(.findNext(true))),
@@ -118,6 +120,12 @@ final class AgentGoMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
             Entry("Previous Pane", "[", c, .pane(.cycle(-1))),
             Entry("Zoom Pane", "\r", sc, .pane(.zoom)),
         ]
+    }
+
+    /// #2522: a drawer chord's item: its key from the window's table (AgentsNSWindow.drawerRow), none while cleared.
+    static func drawerEntry(_ title: String, _ chord: AgentsDrawerChord) -> Entry {
+        let row = AgentsNSWindow.drawerRow(chord)
+        return Entry(title, row?.key ?? "", row?.mods ?? [], .key(AgentsNSWindow.route(of: chord)))
     }
 
     /// #1379: the three sidebar modes, after the other items (a separator first).
@@ -209,8 +217,13 @@ extension AgentsNSWindow {
         case .sidebarMode: return true
         case .pane: return AgentPaneLayout.splitsEnabled && !renaming && !form
         case .key(.xray) where XrayPanels.dch() == nil: return false   // #1351: below the gate the item is off (no process)
+        case .key(.xrayBoth) where XrayPanels.dch() == nil: return false   // #2522: the same gate
         case .key(let r):
             guard let c = Self.keyTable.first(where: { $0.route == r }), let e = Self.keyEvent(c.key, c.mods, c.keyCode) else {
+                // #2522: a cleared drawer chord has no key; its item is on where the key's route would be (not renaming,
+                // no form). Every other item has its key.
+                if case .key(.xray) = a { return !renaming && !form }
+                if case .key(.xrayBoth) = a { return !renaming && !form }
                 return false
             }
             return Self.route(e, responder: .other, sidebarFocused: sidebarFocused, terminalMode: model.paneHasTerminal,

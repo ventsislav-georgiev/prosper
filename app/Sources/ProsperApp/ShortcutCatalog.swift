@@ -15,6 +15,8 @@ enum BindableActionKind: String, Sendable, Hashable, CaseIterable {
     case runnerPrefix
     /// Launches or focuses one app — `shortcut.apps`.
     case app
+    /// #2522: an Agents window drawer chord — `shortcut.agentsDrawer.<rawValue>`; a window key, not a global hotkey.
+    case agentsWindow
 
     /// Fallback for the row's "kind" column when nothing better is derivable.
     var label: String {
@@ -23,6 +25,7 @@ enum BindableActionKind: String, Sendable, Hashable, CaseIterable {
         case .manifest, .extensionItem: return "Extension"
         case .runnerPrefix: return "Runner"
         case .app: return "App"
+        case .agentsWindow: return "Agents Window"
         }
     }
 }
@@ -70,7 +73,7 @@ struct BindableAction: Identifiable, Hashable, Sendable {
     var isUserCreated: Bool {
         switch kind {
         case .extensionItem, .runnerPrefix, .app: return true
-        case .prosper, .manifest: return false
+        case .prosper, .manifest, .agentsWindow: return false
         }
     }
 
@@ -156,7 +159,8 @@ enum ShortcutCatalog {
         appShortcuts: [AppShortcut] = [],
         spotlightChords: Set<KeyCombo> = [],
         keyRuleChords: Set<KeyCombo> = [],
-        savedActions: Set<ShortcutAction> = []
+        savedActions: Set<ShortcutAction> = [],
+        drawerCombos: [AgentsDrawerChord: KeyCombo]? = nil
     ) -> [BindableAction] {
         var out: [BindableAction] = []
         out.reserveCapacity(prosperActions.count + manifestKeybindings.count
@@ -171,6 +175,16 @@ enum ShortcutCatalog {
                 combo: combo, defaultCombo: action.defaultCombo,
                 conflictNote: keyRuleNote(action, saved: savedActions.contains(action), combo: combo,
                                           keyRuleChords: keyRuleChords)))
+        }
+
+        // #2522: the Agents window's drawer chords, after the built-ins (nil: the window is not available, no rows)
+        if let drawerCombos {
+            for chord in AgentsDrawerChord.allCases {
+                out.append(BindableAction(
+                    kind: .agentsWindow, key: chord.rawValue, title: chord.title,
+                    category: BindableActionKind.agentsWindow.label, icon: "rectangle.split.1x2",
+                    combo: drawerCombos[chord] ?? chord.defaultCombo, defaultCombo: chord.defaultCombo))
+            }
         }
 
         for kb in manifestKeybindings {
@@ -364,7 +378,44 @@ extension SettingsModel {
         case .app:
             guard let id = row.recordID else { return }
             updateAppShortcutCombo(id: id, combo: combo)
+        case .agentsWindow:
+            guard let chord = AgentsDrawerChord(rawValue: row.key) else { return }
+            setDrawerChord(combo, for: chord)
         }
+    }
+
+    /// #2522: records a drawer chord unless another Prosper shortcut holds the combo (ShortcutStore.drawerRefusal): then
+    /// nothing is saved and `shortcutRefusal` names the holder. True: saved.
+    @discardableResult func setDrawerChord(_ combo: KeyCombo, for chord: AgentsDrawerChord) -> Bool {
+        if let why = ShortcutStore.drawerRefusal(combo, for: chord, windowChords: AgentsNSWindow.windowChords) {
+            shortcutRefusal = why
+            drawerCombos[chord] = ShortcutStore.drawerCombo(for: chord)   // the recorder shows the kept combo again
+            return false
+        }
+        shortcutRefusal = nil
+        ShortcutStore.setDrawerCombo(combo, for: chord)
+        drawerCombos[chord] = combo
+        return true
+    }
+
+    func resetDrawerChord(_ chord: AgentsDrawerChord) {
+        shortcutRefusal = nil
+        ShortcutStore.resetDrawerCombo(chord)
+        drawerCombos[chord] = chord.defaultCombo
+    }
+
+    /// #2522: Settings' "Reset All Shortcuts to Defaults…" (asked first, in the pane): every built-in shortcut and
+    /// drawer chord back to its default, extension keybinding overrides dropped (ShortcutStore.resetAllBuiltIns); the
+    /// person's own shortcuts kept. Re-registers once.
+    func resetAllShortcuts() {
+        ShortcutStore.resetAllBuiltIns()
+        shortcutRefusal = nil
+        extensionKeybindings = ShortcutStore.extensionKeybindings()
+        var combos: [ShortcutAction: KeyCombo] = [:]
+        for action in ShortcutAction.allCases { combos[action] = ShortcutStore.combo(for: action) }
+        shortcutCombos = combos
+        for chord in AgentsDrawerChord.allCases { drawerCombos[chord] = ShortcutStore.drawerCombo(for: chord) }
+        onShortcutsChanged?()
     }
 
     /// ↩ — only offered where a default exists.
@@ -376,6 +427,9 @@ extension SettingsModel {
         case .manifest:
             // Removing the override is what restores the manifest default.
             setExtensionKeybinding(nil, for: row.key)
+        case .agentsWindow:
+            guard let chord = AgentsDrawerChord(rawValue: row.key) else { return }
+            resetDrawerChord(chord)
         case .extensionItem, .runnerPrefix, .app:
             break
         }
@@ -396,6 +450,9 @@ extension SettingsModel {
             if let id = row.recordID { removeCustomShortcut(id: id) }
         case .app:
             if let id = row.recordID { removeAppShortcut(id: id) }
+        case .agentsWindow:
+            guard let chord = AgentsDrawerChord(rawValue: row.key) else { return }
+            setDrawerChord(unsetKeyCombo, for: chord)   // off: a clear is never refused
         }
     }
 }

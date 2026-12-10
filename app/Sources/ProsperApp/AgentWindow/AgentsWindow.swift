@@ -483,6 +483,8 @@ final class AgentsNSWindow: NSWindow {
         /// #1351 (#1346 3.1): Shift-Command-X (key code 7, any layout), the focused pane's X-ray panel (opens or closes it).
         /// #2488: one band each (toggleXray(_ band:)): Shift-Command-X the Context band, Shift-Command-Z the Activity band.
         case xray(XrayBand)
+        /// #2522: Shift-Command-` (rebindable, as the two above): both bands at once (toggleXrayBoth).
+        case xrayBoth
         /// The window's, doing nothing here (a chord under the New session form, a held Command-N).
         case swallow
         case pass
@@ -512,7 +514,7 @@ final class AgentsNSWindow: NSWindow {
         let r = paneRoute(event, responder: responder, sidebarFocused: sidebarFocused, terminalMode: terminalMode,
                           renaming: renaming)
         switch r {
-        case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray:
+        case .session, .jump, .find, .findNext, .font, .stopOrRemove, .xray, .xrayBoth:
             return form ? .swallow : r
         case .card: return form ? .pass : r
         default: return r
@@ -530,6 +532,9 @@ final class AgentsNSWindow: NSWindow {
             if event.isARepeat { return .swallow }   // R2 F1: a held chord starts one session, not one per key repeat
             return mods == [.command] ? .newSession : .newShell
         }
+        // #2522: the three drawer chords, as stored (Settings rebinds them; a chord taken by a key above or below is refused
+        // there). Defaults: Shift-Command-X, Z and `, in both modes; the gate is perform's.
+        if let r = drawerRoute(event, mods: mods, key: key, responder: responder) { return r }
         // #1470: Option-Command-1...9 jump to rows 10...18 in both modes, by key code as Command-1...9 (the old detail-level
         // keys are gone).
         if mods == [.command, .option], let n = digit(event.keyCode) { return .jump(n + 9) }
@@ -554,10 +559,6 @@ final class AgentsNSWindow: NSWindow {
                 return responder == .text ? .pass : .session(event.keyCode == 126 ? -1 : 1)
             }
         }
-        if mods == [.command, .shift], event.keyCode == 7 { return .xray(.top) }   // #1351: both modes; the gate is perform's
-        // #2488: Shift-Command-Z, the Activity band; by its letter, as Edit > Redo matches it, which a text field or view
-        // keeps (the terminal is not one: the band's there, as Shift-Command-X)
-        if mods == [.command, .shift], key == "z" { return responder == .text ? .pass : .xray(.bottom) }
         if mods == [.command, .shift], key == "g" { return terminalMode ? .findNext(false) : .pass }
         if mods == [.command, .shift], key == "+" || key == "=" { return terminalMode ? .font(1) : .pass }   // #895: Shift-Command-=
         if mods.isEmpty, sidebarFocused, responder == .other, [126, 125, 123, 124, 36, 76].contains(event.keyCode) {
@@ -618,8 +619,10 @@ final class AgentsNSWindow: NSWindow {
         switch PaneKeys.action(for: event, context: c) {
         case .split?, .zoom?, .closePane?: return true
         default:
-            if case .xray = route(event, responder: .other, sidebarFocused: false, terminalMode: true) { return true }
-            return false
+            switch route(event, responder: .other, sidebarFocused: false, terminalMode: true) {
+            case .xray, .xrayBoth: return true
+            default: return false
+            }
         }
     }
 
@@ -679,6 +682,7 @@ final class AgentsNSWindow: NSWindow {
         case .stopOrRemove: model.askStopOrRemove()
         case .card(let v): return model.runShownRecordPill(v)   // not a History card: false, the key goes on
         case .xray(let band): return toggleXray(band)   // below the gate: false, so the key goes on (passes through)
+        case .xrayBoth: return toggleXrayBoth()   // #2522: the same gate and shell-pane pass-through
         case .swallow: break
         case .sidebar, .pass: return false
         }
@@ -688,7 +692,13 @@ final class AgentsNSWindow: NSWindow {
     /// #1359: the chords `route` acts on, one per action (Shift-Command-= and the keypad digits are aliases left out): the key
     /// equivalent as a menu shows it, the modifiers, the key code and the route. The Go menu's rows hold its list to this
     /// table and this table to `route`.
-    static let keyTable: [(key: String, mods: NSEvent.ModifierFlags, keyCode: UInt16, route: KeyRoute)] = [
+    /// #2522: the drawer chords (drawerRows) come last, as stored, so a rebind moves the Go menu's key with the route's.
+    static var keyTable: [(key: String, mods: NSEvent.ModifierFlags, keyCode: UInt16, route: KeyRoute)] {
+        fixedKeyTable + AgentsDrawerChord.allCases.compactMap(drawerRow)
+    }
+
+    /// #2522: the table without the drawer chords (they are the person's to rebind).
+    static let fixedKeyTable: [(key: String, mods: NSEvent.ModifierFlags, keyCode: UInt16, route: KeyRoute)] = [
         ("w", .command, 13, .close), ("n", .command, 45, .newSession), ("n", [.command, .shift], 45, .newShell),
         ("1", .command, 18, .jump(1)), ("2", .command, 19, .jump(2)), ("3", .command, 20, .jump(3)),
         ("4", .command, 21, .jump(4)), ("5", .command, 23, .jump(5)), ("6", .command, 22, .jump(6)),
@@ -702,8 +712,65 @@ final class AgentsNSWindow: NSWindow {
         ("f", .command, 3, .find), ("g", .command, 5, .findNext(true)), ("g", [.command, .shift], 5, .findNext(false)),
         ("=", .command, 24, .font(1)), ("-", .command, 27, .font(-1)), ("0", .command, 29, .font(0)),
         ("\u{F700}", .command, 126, .session(-1)), ("\u{F701}", .command, 125, .session(1)),
-        ("x", [.command, .shift], 7, .xray(.top)), ("z", [.command, .shift], 6, .xray(.bottom)),
     ]
+
+    /// #2522: the route a drawer chord's key takes.
+    static func route(of chord: AgentsDrawerChord) -> KeyRoute {
+        switch chord {
+        case .context: return .xray(.top)
+        case .activity: return .xray(.bottom)
+        case .both: return .xrayBoth
+        }
+    }
+
+    /// #2522: a drawer chord's table row from its stored combo; nil while it is cleared (no key) or its key has no
+    /// character a menu can show.
+    static func drawerRow(_ chord: AgentsDrawerChord) -> (key: String, mods: NSEvent.ModifierFlags, keyCode: UInt16, route: KeyRoute)? {
+        let c = ShortcutStore.drawerCombo(for: chord)
+        guard c.carbonModifiers != 0, c.keyCode <= UInt32(UInt16.max),
+              let key = KeyCombo.menuCharacter(forKeyCode: c.keyCode) else { return nil }
+        return (key, c.menuModifierMask, UInt16(c.keyCode), route(of: chord))
+    }
+
+    /// #2522: the drawer chord `event` is, as its route; nil: none. Modifiers exactly the stored ones. The key: the Activity
+    /// chord on a letter matches the letter (chordLetter, the #882/#887 rules: Shift-Command-Z as Edit > Redo matches it);
+    /// every other chord, and Activity on a key with no letter, matches the key code (Shift-Command-X as #1351, any layout;
+    /// Shift-Command-` types "~" on US and another character elsewhere, so only its key code holds). Edit > Redo's chord
+    /// (whichever drawer chord has it) is left to a text field or view. A cleared chord (no modifier) never matches.
+    static func drawerRoute(_ event: NSEvent, mods: NSEvent.ModifierFlags, key: String?, responder: ResponderKind) -> KeyRoute? {
+        // Every drawer chord has Command (drawerRefusal): a key without it (terminal typing) reads no stored combo.
+        guard mods.contains(.command) else { return nil }
+        for chord in AgentsDrawerChord.allCases {
+            let c = ShortcutStore.drawerCombo(for: chord)
+            guard c.carbonModifiers != 0, c.menuModifierMask == mods, drawerKeyMatches(c, chord, event, key) else { continue }
+            if c.chord == AgentsDrawerChord.redoChord, responder == .text { return .pass }
+            return route(of: chord)
+        }
+        return nil
+    }
+
+    static func drawerKeyMatches(_ c: KeyCombo, _ chord: AgentsDrawerChord, _ event: NSEvent, _ key: String?) -> Bool {
+        if chord == .activity, let letter = KeyCombo.codeToName[Int(c.keyCode)], letter.count == 1,
+           letter.unicodeScalars.allSatisfy({ (0x61...0x7a).contains($0.value) }) {
+            return key == letter
+        }
+        return UInt32(event.keyCode) == c.keyCode
+    }
+
+    /// #2522: the window's own keys as combos, named as the Go menu names them (the drawer chords left out): what a drawer
+    /// chord may not take (ShortcutStore.drawerRefusal). The pane keys too (as with the split gate on: they are read first).
+    static var windowChords: [(title: String, chord: KeyCombo)] {
+        let table = fixedKeyTable
+        return AgentGoMenu.entries(splits: true, panes: 2).compactMap { e -> (title: String, chord: KeyCombo)? in
+            guard let e else { return nil }
+            if case .key(let r) = e.action, AgentsDrawerChord.allCases.contains(where: { route(of: $0) == r }) { return nil }
+            let code: Int?
+            if case .key(let r) = e.action, let row = table.first(where: { $0.route == r }) { code = Int(row.keyCode) }
+            else { code = KeyCombo.keyCodeTable[e.key == "\r" ? "return" : e.key] }
+            guard let code, code >= 0 else { return nil }
+            return (e.title, KeyCombo(keyCode: UInt32(code), carbonModifiers: KeyCombo.carbonModifiers(e.mods), display: ""))
+        }
+    }
 
     /// #1359: a built key-down for a table chord (handed to `route`, never posted).
     static func keyEvent(_ key: String, _ mods: NSEvent.ModifierFlags, _ keyCode: UInt16) -> NSEvent? {
@@ -801,6 +868,24 @@ final class AgentsNSWindow: NSWindow {
         case .close: return toggleXray()
         case .hide: bottom.setHidden(band, true)
         case .show: bottom.setHidden(band, false)
+        }
+        return true
+    }
+
+    /// #2522 (operator 2026-12-10): Shift-Command-` (rebindable), both bands at once (XrayBothKeyStep): either band not
+    /// shown (the drawer closed, or one band hidden) shows both, the drawer opening through toggleXray as the band keys'
+    /// does; both shown, the drawer closes (toggleXray: xray.close stays the perf op). The gate and the shell pane pass
+    /// the key through as the band keys do; an open that found nothing to show (no session, the form) leaves the bands.
+    @discardableResult func toggleXrayBoth(bottom: XrayBottomPane = .shared) -> Bool {
+        guard let model, XrayPanels.dch() != nil else { return false }   // below the gate: the key passes through
+        if model.newSession == nil, XrayTarget.shell(model.selectedRow) { return false }   // #2196: a shell pane too
+        let pane = model.layout.focused, panels = XrayPanels.shared
+        switch XrayBothKeyStep.of(drawerOpen: panels.open[pane] != nil, hidden: bottom.hiddenBand) {
+        case .openBoth:
+            guard toggleXray(), panels.open[pane] != nil else { return true }
+            for band in XrayBand.allCases { bottom.setHidden(band, false) }
+        case .showBoth: for b in XrayBand.allCases { bottom.setHidden(b, false) }
+        case .close: return toggleXray()
         }
         return true
     }
@@ -6264,5 +6349,22 @@ final class AgentComposerTextView: NSTextView {
             if mods == .command, !returnSubmits { return onSubmit() }
         }
         super.keyDown(with: event)
+    }
+}
+
+/// #2522 (operator 2026-12-10: "add cmd+shift+` for both at once"): what the both-bands key does in a window, from the
+/// drawer (open on the focused pane or not) and the hidden band alone. Either band not shown: both show; both shown:
+/// both go (the drawer closes; XrayBottomPane keeps one band at least, so "both hidden" is the closed drawer).
+enum XrayBothKeyStep: Equatable {
+    /// The drawer closed: it opens with both bands shown.
+    case openBoth
+    /// Open with one band hidden: that band shows (both shown).
+    case showBoth
+    /// Open with both shown: the drawer closes.
+    case close
+
+    static func of(drawerOpen: Bool, hidden: XrayBand?) -> XrayBothKeyStep {
+        guard drawerOpen else { return .openBoth }
+        return hidden == nil ? .close : .showBoth
     }
 }

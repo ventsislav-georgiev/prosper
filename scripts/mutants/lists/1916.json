@@ -54,8 +54,8 @@
     {
       "name": "hint_key_no_xray",
       "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-      "old": "if case .xray = route(event, responder: .other, sidebarFocused: false, terminalMode: true) { return true }",
-      "new": "if case .find = route(event, responder: .other, sidebarFocused: false, terminalMode: true) { return true }",
+      "old": "            case .xray, .xrayBoth: return true",
+      "new": "            case .find: return true",
       "expect": "killed"
     }
   ]

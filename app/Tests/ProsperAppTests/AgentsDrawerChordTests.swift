@@ -1,0 +1,220 @@
+import AppKit
+import Carbon
+import XCTest
+@testable import ProsperApp
+
+/// #2522: the Agents window's drawer chords (Shift-Command-X, Z and `), rebindable in Settings, and Settings' Reset All
+/// Shortcuts. Offscreen only: key events are built and handed to the pure route, never posted; every store write goes to
+/// `Preferences.defaults` (the in-memory XCTest store) and is undone in a defer; no alert, menu or window is shown.
+@MainActor
+final class AgentsDrawerChordTests: XCTestCase {
+
+    private func route(_ e: NSEvent, _ r: AgentsNSWindow.ResponderKind = .other, renaming: Bool = false,
+                       form: Bool = false) -> AgentsNSWindow.KeyRoute {
+        AgentsNSWindow.route(e, responder: r, sidebarFocused: false, terminalMode: true, renaming: renaming, form: form)
+    }
+
+    private func key(_ chars: String, _ mods: NSEvent.ModifierFlags, _ code: UInt16) throws -> NSEvent {
+        try XCTUnwrap(AgentsNSWindow.keyEvent(chars, mods, code))
+    }
+
+    private static let sc: NSEvent.ModifierFlags = [.command, .shift]
+
+    /// Every drawer chord back to its default after a row (a rebind must never leak into another test).
+    private func resetChords() { for c in AgentsDrawerChord.allCases { ShortcutStore.resetDrawerCombo(c) } }
+
+    // MARK: the store
+
+    /// Defaults are Shift-Command-X, Z and ` (key codes 7, 6, 50); a saved combo wins, a clear included; reset restores
+    /// the default. Mutant 2522-default-grave (the both chord's default on another key) fails "the both chord's key".
+    func testDrawerChordDefaultsSaveAndReset() {
+        resetChords()
+        defer { resetChords() }
+        let mods = UInt32(cmdKey | shiftKey)
+        XCTAssertEqual(ShortcutStore.drawerCombo(for: .context).chord, KeyCombo(keyCode: 7, carbonModifiers: mods, display: ""))
+        XCTAssertEqual(ShortcutStore.drawerCombo(for: .activity).chord, KeyCombo(keyCode: 6, carbonModifiers: mods, display: ""))
+        XCTAssertEqual(ShortcutStore.drawerCombo(for: .both).chord, KeyCombo(keyCode: 50, carbonModifiers: mods, display: ""),
+                       "the both chord's key")
+        XCTAssertTrue(AgentsDrawerChord.allCases.allSatisfy { ShortcutStore.savedDrawerCombo(for: $0) == nil }, "nothing saved")
+        XCTAssertTrue(ShortcutStore.drawerKey(.both).hasPrefix("shortcut."), "synced with the other shortcuts")
+        let k = KeyCombo(keyCode: 40, carbonModifiers: UInt32(cmdKey | controlKey), display: "\u{2303}\u{2318}K")
+        ShortcutStore.setDrawerCombo(k, for: .both)
+        XCTAssertEqual(ShortcutStore.drawerCombo(for: .both), k, "the saved combo wins")
+        ShortcutStore.setDrawerCombo(unsetKeyCombo, for: .both)
+        XCTAssertEqual(ShortcutStore.drawerCombo(for: .both), unsetKeyCombo, "a clear is kept")
+        ShortcutStore.resetDrawerCombo(.both)
+        XCTAssertEqual(ShortcutStore.drawerCombo(for: .both), AgentsDrawerChord.both.defaultCombo, "reset: the default")
+    }
+
+    // MARK: the matcher
+
+    /// The defaults: X by key code (any layout), Z by its letter (a text field keeps Redo), ` by key code on US (Shift
+    /// types "~") and on German (Shift types ">" there), from every responder. Command-` (no Shift) stays macOS's.
+    /// Mutant 2522-grave-by-letter (the both chord matched by its letter) fails "US"; mutant 2522-no-both-route (the
+    /// both chord routed as Context) fails "US".
+    func testDefaultChordsRouteByTheirRules() throws {
+        resetChords()
+        for r in [AgentsNSWindow.ResponderKind.text, .terminal, .other] {
+            XCTAssertEqual(route(try key("x", Self.sc, 7), r), .xray(.top), "X, \(r)")
+            XCTAssertEqual(route(try key("\u{0447}", Self.sc, 7), r), .xray(.top), "X on Cyrillic, \(r)")
+            XCTAssertEqual(route(try key("~", Self.sc, 50), r), .xrayBoth, "US, \(r)")
+            XCTAssertEqual(route(try key(">", Self.sc, 50), r), .xrayBoth, "German, \(r)")
+        }
+        XCTAssertEqual(route(try key("z", Self.sc, 6)), .xray(.bottom))
+        XCTAssertEqual(route(try key("z", Self.sc, 6), .text), .pass, "a text field keeps Redo")
+        XCTAssertEqual(route(try key("z", Self.sc, 16)), .xray(.bottom), "Z by its letter (QWERTZ: key 16)")
+        XCTAssertEqual(route(try key("y", Self.sc, 6)), .pass, "not by Z's key code")
+        XCTAssertEqual(route(try key("`", .command, 50)), .pass, "Command-` stays macOS's window cycle")
+        XCTAssertEqual(route(try key("~", Self.sc, 50), form: true), .swallow, "under the New session form")
+        XCTAssertEqual(route(try key("~", Self.sc, 50), renaming: true), .pass, "the rename field keeps it")
+        XCTAssertTrue(AgentsNSWindow.menuHintKey(try key("~", Self.sc, 50)), "a drawer key skips the view tree")
+        XCTAssertTrue(AgentsNSWindow.keyTable.contains { $0.key == "`" && $0.mods == Self.sc && $0.keyCode == 50 && $0.route == .xrayBoth },
+                      "in the Go menu's table")
+    }
+
+    /// A rebound chord routes by the stored combo and its old key no longer does; the table follows. Activity on another
+    /// letter matches that letter (Y on QWERTZ is key 6); a cleared chord matches nothing and has no table row.
+    /// Mutant 2522-table-static (the table keeps the default rows) fails "the table follows"; mutant 2522-mods-subset (the
+    /// stored modifiers only contained in the event's) fails "exact modifiers"; mutant 2522-no-cmd-guard (drawerRoute's Command guard dropped) fails "no Command".
+    func testReboundChordsRouteByTheStoredCombo() throws {
+        resetChords()
+        defer { resetChords() }
+        ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 40, carbonModifiers: UInt32(cmdKey | controlKey), display: ""), for: .context)
+        XCTAssertEqual(route(try key("k", [.command, .control], 40)), .xray(.top), "the rebound key")
+        XCTAssertEqual(route(try key("k", [.command, .control, .shift], 40)), .pass, "exact modifiers")
+        // a combo with no Command (only from a sync or a direct write: Settings refuses it) never routes
+        ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 40, carbonModifiers: UInt32(optionKey), display: ""), for: .context)
+        XCTAssertEqual(route(try key("k", .option, 40)), .pass, "no Command: not a drawer key")
+        ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 40, carbonModifiers: UInt32(cmdKey | controlKey), display: ""), for: .context)
+        XCTAssertEqual(route(try key("x", Self.sc, 7)), .pass, "the old key is free")
+        XCTAssertTrue(AgentsNSWindow.keyTable.contains { $0.key == "k" && $0.keyCode == 40 && $0.route == .xray(.top) },
+                      "the table follows")
+        XCTAssertFalse(AgentsNSWindow.keyTable.contains { $0.keyCode == 7 && $0.mods == Self.sc }, "the old row is gone")
+        ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 16, carbonModifiers: UInt32(cmdKey | shiftKey), display: ""), for: .activity)
+        XCTAssertEqual(route(try key("y", Self.sc, 6)), .xray(.bottom), "Activity on Y: its letter")
+        XCTAssertEqual(route(try key("z", Self.sc, 6)), .pass, "Z is free (Redo again)")
+        ShortcutStore.setDrawerCombo(unsetKeyCombo, for: .both)
+        XCTAssertEqual(route(try key("~", Self.sc, 50)), .pass, "cleared: no key")
+        XCTAssertFalse(AgentsNSWindow.keyTable.contains { $0.route == .xrayBoth }, "cleared: no row")
+        let both = AgentGoMenu.entries(splits: false).compactMap { $0 }.first { $0.title == "Show Context and Activity" }
+        XCTAssertEqual(both?.key, "", "cleared: the item shows no key")
+    }
+
+    /// The both key's step from the drawer and the hidden band: closed opens both, one hidden shows both, both shown
+    /// closes. Mutant 2522-both-hides-one (both shown hides one band) fails "both shown: closes".
+    func testBothKeyStepTruthTable() {
+        for h in [nil, XrayBand.top, .bottom] {
+            XCTAssertEqual(XrayBothKeyStep.of(drawerOpen: false, hidden: h), .openBoth, "closed: \(String(describing: h))")
+        }
+        XCTAssertEqual(XrayBothKeyStep.of(drawerOpen: true, hidden: nil), .close, "both shown: closes")
+        XCTAssertEqual(XrayBothKeyStep.of(drawerOpen: true, hidden: .top), .showBoth, "Context hidden")
+        XCTAssertEqual(XrayBothKeyStep.of(drawerOpen: true, hidden: .bottom), .showBoth, "Activity hidden")
+    }
+
+    // MARK: refusal
+
+    /// A combo another Prosper shortcut holds is refused, naming it: another drawer chord, a window key, a built-in, a
+    /// runner shortcut the person made. No Command: refused. A clear and a free combo: allowed. Mutant 2522-no-window-keys
+    /// (the window keys not checked) fails "Find"; mutant 2522-no-cmd (Command not required) fails "needs Command".
+    func testDrawerRefusalNamesTheHolder() {
+        resetChords()
+        // the stored value as it was, absent included (ShortcutDefaultsTests checks no shortcut.* key is left behind)
+        let saved = Preferences.defaults.object(forKey: "shortcut.custom")
+        defer { resetChords(); Preferences.defaults.set(saved, forKey: "shortcut.custom") }
+        let w = AgentsNSWindow.windowChords
+        func combo(_ code: Int, _ mods: Int) -> KeyCombo { KeyCombo(keyCode: UInt32(code), carbonModifiers: UInt32(mods), display: "") }
+        let z = combo(kVK_ANSI_Z, cmdKey | shiftKey)
+        XCTAssertTrue(ShortcutStore.drawerRefusal(z, for: .context, windowChords: w)?.contains("Toggle Activity") ?? false,
+                      "another drawer chord")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(z, for: .activity, windowChords: w) == nil, "its own combo")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_F, cmdKey), for: .both, windowChords: w)?.contains("Find") ?? false,
+                      "Find")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_D, cmdKey), for: .both, windowChords: w)?.contains("Split Right") ?? false,
+                      "a pane key")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_Space, cmdKey), for: .both, windowChords: w)?
+            .contains(ShortcutAction.runner.title) ?? false, "a built-in")
+        let k = combo(kVK_ANSI_K, cmdKey | shiftKey)
+        ShortcutStore.setCustomShortcuts(ShortcutStore.customShortcuts() + [CustomShortcut(combo: k, prefix: "o ", label: "Open App")])
+        XCTAssertTrue(ShortcutStore.drawerRefusal(k, for: .both, windowChords: w)?.contains("Open App") ?? false, "a runner shortcut")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_X, optionKey), for: .both, windowChords: w)?
+            .contains("needs Command") ?? false, "needs Command")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(unsetKeyCombo, for: .both, windowChords: w) == nil, "a clear")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_K, cmdKey | controlKey), for: .both, windowChords: w) == nil,
+                      "a free combo")
+    }
+
+    /// Settings' write-back: a refused combo is not saved and the model names why; a free one is saved and clears it.
+    /// Mutant 2522-save-refused (the refusal still saves) fails "not saved".
+    func testSettingsRefusesATakenComboAndSavesAFreeOne() {
+        resetChords()
+        defer { resetChords() }
+        let m = SettingsModel()
+        let taken = KeyCombo(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: UInt32(cmdKey | shiftKey), display: "")
+        XCTAssertFalse(m.setDrawerChord(taken, for: .both))
+        XCTAssertTrue(ShortcutStore.savedDrawerCombo(for: .both) == nil, "not saved")
+        XCTAssertTrue(m.shortcutRefusal?.contains("Toggle Context") ?? false, "named")
+        let free = KeyCombo(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(cmdKey | controlKey), display: "")
+        XCTAssertTrue(m.setDrawerChord(free, for: .both))
+        XCTAssertEqual(ShortcutStore.drawerCombo(for: .both), free)
+        XCTAssertEqual(m.drawerCombos[.both], free)
+        XCTAssertTrue(m.shortcutRefusal == nil, "cleared")
+        m.resetDrawerChord(.both)
+        XCTAssertEqual(m.drawerCombos[.both], AgentsDrawerChord.both.defaultCombo)
+        XCTAssertTrue(ShortcutStore.savedDrawerCombo(for: .both) == nil)
+    }
+
+    /// The catalog lists the three chords as Agents Window rows with their defaults (reset offered, not user-made) when
+    /// given; none when not (the window unavailable).
+    func testCatalogRowsForTheDrawerChords() {
+        let none = ShortcutCatalog.build(prosperActions: [], combos: [:])
+        XCTAssertFalse(none.contains { $0.kind == .agentsWindow })
+        let rows = ShortcutCatalog.build(prosperActions: [], combos: [:], drawerCombos: [:]).filter { $0.kind == .agentsWindow }
+        XCTAssertEqual(rows.map(\.title), ["Toggle Context", "Toggle Activity", "Toggle Context and Activity"])
+        XCTAssertTrue(rows.allSatisfy { $0.defaultCombo == $0.combo && !$0.isUserCreated && $0.category == "Agents Window" })
+    }
+
+    // MARK: reset all
+
+    /// Reset All: every built-in shortcut and drawer chord back to its default (cleared ones too); runner and app
+    /// shortcuts the person made are kept. Mutant 2522-reset-all-skips-drawer (drawer chords left) fails "drawer chords
+    /// reset"; mutant 2522-reset-all-custom (custom shortcuts dropped too) fails "custom kept"; mutant 2522-reset-all-overrides (the overrides kept) fails "keybinding overrides dropped".
+    func testResetAllRestoresBuiltInsAndKeepsCustomShortcuts() {
+        // the stored values as they were, absent included (ShortcutDefaultsTests checks no shortcut.* key is left behind)
+        let rawKeys = ["shortcut.custom", "shortcut.apps", ShortcutStore.extensionKeybindingsKey]
+        let raw = rawKeys.map { Preferences.defaults.object(forKey: $0) }
+        let savedActions = ShortcutAction.allCases.map { ($0, ShortcutStore.savedCombo(for: $0)) }
+        defer {
+            for (k, v) in zip(rawKeys, raw) { Preferences.defaults.set(v, forKey: k) }
+            for (a, c) in savedActions { if let c { ShortcutStore.setCombo(c, for: a) } else { ShortcutStore.reset(a) } }
+            resetChords()
+        }
+        let k = KeyCombo(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(cmdKey | optionKey), display: "")
+        ShortcutStore.setCombo(k, for: .clipboard)
+        ShortcutStore.setCombo(unsetKeyCombo, for: .runner)
+        ShortcutStore.setDrawerCombo(unsetKeyCombo, for: .context)
+        ShortcutStore.setDrawerCombo(k, for: .both)
+        let custom = [CustomShortcut(combo: KeyCombo(keyCode: 3, carbonModifiers: UInt32(cmdKey | optionKey), display: ""),
+                                     prefix: "> ", label: "Run Shell Command")]
+        let apps = [AppShortcut(target: "com.example.app", combo: KeyCombo(keyCode: 2, carbonModifiers: UInt32(cmdKey | optionKey),
+                                                                           display: ""), name: "Example")]
+        ShortcutStore.setCustomShortcuts(custom)
+        ShortcutStore.setAppShortcuts(apps)
+        ShortcutStore.setExtensionKeybinding(unsetKeyCombo, for: "com.example.ext.cmd")   // an override (here: turned off)
+        let m = SettingsModel()
+        var changed = 0
+        m.onShortcutsChanged = { changed += 1 }
+        m.resetAllShortcuts()
+        XCTAssertTrue(ShortcutAction.allCases.allSatisfy { ShortcutStore.savedCombo(for: $0) == nil }, "built-ins reset")
+        XCTAssertEqual(ShortcutStore.combo(for: .runner), ShortcutAction.runner.defaultCombo, "a cleared one too")
+        XCTAssertTrue(AgentsDrawerChord.allCases.allSatisfy { ShortcutStore.savedDrawerCombo(for: $0) == nil }, "drawer chords reset")
+        XCTAssertEqual(m.drawerCombos[.both], AgentsDrawerChord.both.defaultCombo, "the model shows the defaults")
+        XCTAssertEqual(m.shortcutCombos[.clipboard], ShortcutAction.clipboard.defaultCombo)
+        XCTAssertEqual(ShortcutStore.customShortcuts(), custom, "custom kept")
+        XCTAssertEqual(ShortcutStore.appShortcuts(), apps, "app shortcuts kept")
+        XCTAssertTrue(ShortcutStore.extensionKeybindings().isEmpty, "keybinding overrides dropped")
+        XCTAssertTrue(m.extensionKeybindings.isEmpty, "the model shows the manifest defaults")
+        XCTAssertEqual(changed, 1, "re-registered once")
+        XCTAssertTrue(ResetAllShortcutsButton.alertMessage.contains("created yourself"), "the alert says what is kept")
+        XCTAssertTrue(ResetAllShortcutsButton.alertMessage.contains("extension's own keybindings"), "and that those reset")
+    }
+}

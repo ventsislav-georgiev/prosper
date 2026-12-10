@@ -29,8 +29,8 @@
   {
    "name": "2488-z-text",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "key == \"z\" { return responder == .text ? .pass : .xray(.bottom) }",
-   "new": "key == \"z\" { return .xray(.bottom) }",
+   "old": "if c.chord == AgentsDrawerChord.redoChord, responder == .text { return .pass }",
+   "new": "if false, c.chord == AgentsDrawerChord.redoChord, responder == .text { return .pass }",
    "expect": "killed",
    "note": "row: XrayPanelTasksTests/testShiftCommandZRoutesTheActivityBandOutsideText (\"a text field keeps Redo\") and testShiftCommandZInATextViewIsNotHandled"
   },

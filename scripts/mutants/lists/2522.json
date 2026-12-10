@@ -1,0 +1,142 @@
+{
+ "entry": 2522,
+ "filter": "AgentsDrawerChordTests|XrayPanelTasksTests/testBothKeyShowsBothBandsAndClosesWhenBothShow",
+ "mutants": [
+  {
+   "name": "2522-default-grave",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "case .both: return KeyCombo(keyCode: UInt32(kVK_ANSI_Grave),",
+   "new": "case .both: return KeyCombo(keyCode: UInt32(kVK_ISO_Section),",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerChordDefaultsSaveAndReset (\"the both chord's key\")"
+  },
+  {
+   "name": "2522-grave-by-letter",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        return UInt32(event.keyCode) == c.keyCode\n",
+   "new": "        return key == KeyCombo.codeToName[Int(c.keyCode)]\n",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDefaultChordsRouteByTheirRules (\"US\": Shift-Command-` types ~)"
+  },
+  {
+   "name": "2522-no-both-route",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "case .both: return .xrayBoth",
+   "new": "case .both: return .xray(.top)",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDefaultChordsRouteByTheirRules (\"US\")"
+  },
+  {
+   "name": "2522-table-static",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "fixedKeyTable + AgentsDrawerChord.allCases.compactMap(drawerRow)",
+   "new": "fixedKeyTable + [(\"x\", [.command, .shift], 7, .xray(.top)), (\"z\", [.command, .shift], 6, .xray(.bottom)), (\"`\", [.command, .shift], 50, .xrayBoth)]",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testReboundChordsRouteByTheStoredCombo (\"the table follows\")"
+  },
+  {
+   "name": "2522-mods-subset",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "guard c.carbonModifiers != 0, c.menuModifierMask == mods,",
+   "new": "guard c.carbonModifiers != 0, mods.isSuperset(of: c.menuModifierMask),",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testReboundChordsRouteByTheStoredCombo (\"exact modifiers\")"
+  },
+  {
+   "name": "2522-activity-by-code",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if chord == .activity, let letter = KeyCombo.codeToName[Int(c.keyCode)]",
+   "new": "if chord == .both, let letter = KeyCombo.codeToName[Int(c.keyCode)]",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDefaultChordsRouteByTheirRules (\"Z by its letter (QWERTZ: key 16)\")"
+  },
+  {
+   "name": "2522-both-hides-one",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return hidden == nil ? .close : .showBoth",
+   "new": "return .showBoth",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testBothKeyStepTruthTable (\"both shown: closes\")"
+  },
+  {
+   "name": "2522-both-open-one",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            for band in XrayBand.allCases { bottom.setHidden(band, false) }",
+   "new": "            bottom.setHidden(.bottom, false)",
+   "expect": "killed",
+   "note": "row: XrayPanelTasksTests/testBothKeyShowsBothBandsAndClosesWhenBothShow (\"both shown on open\")"
+  },
+  {
+   "name": "2522-show-closes",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "case .showBoth: for b in XrayBand.allCases { bottom.setHidden(b, false) }",
+   "new": "case .showBoth: return toggleXray()",
+   "expect": "killed",
+   "note": "row: XrayPanelTasksTests/testBothKeyShowsBothBandsAndClosesWhenBothShow (\"the drawer stays\")"
+  },
+  {
+   "name": "2522-no-window-keys",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "windowChords.first(where: { $0.chord == c })",
+   "new": "windowChords.first(where: { _ in false })",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesTheHolder (\"Find\")"
+  },
+  {
+   "name": "2522-no-cmd",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "guard combo.carbonModifiers & UInt32(cmdKey) != 0 else {",
+   "new": "guard true else {",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesTheHolder (\"needs Command\")"
+  },
+  {
+   "name": "2522-save-refused",
+   "file": "app/Sources/ProsperApp/ShortcutCatalog.swift",
+   "old": "            shortcutRefusal = why\n",
+   "new": "            shortcutRefusal = why; ShortcutStore.setDrawerCombo(combo, for: chord)\n",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testSettingsRefusesATakenComboAndSavesAFreeOne (\"not saved\")"
+  },
+  {
+   "name": "2522-reset-all-skips-drawer",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "for c in AgentsDrawerChord.allCases { resetDrawerCombo(c) }",
+   "new": "for c in AgentsDrawerChord.allCases where c == .context { resetDrawerCombo(c) }",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testResetAllRestoresBuiltInsAndKeepsCustomShortcuts (\"drawer chords reset\")"
+  },
+  {
+   "name": "2522-reset-all-custom",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "for a in ShortcutAction.allCases { reset(a) }",
+   "new": "for a in ShortcutAction.allCases { reset(a) }; setCustomShortcuts([])",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testResetAllRestoresBuiltInsAndKeepsCustomShortcuts (\"custom kept\")"
+  },
+  {
+   "name": "2522-reset-all-overrides",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "        dropKeybindingOverrides()   // #2522: the manifest",
+   "new": "        _ = 0   // #2522: the manifest",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testResetAllRestoresBuiltInsAndKeepsCustomShortcuts (\"keybinding overrides dropped\")"
+  },
+  {
+   "name": "2522-no-cmd-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard mods.contains(.command) else { return nil }\n        for chord in AgentsDrawerChord.allCases {",
+   "new": "        for chord in AgentsDrawerChord.allCases {",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testReboundChordsRouteByTheStoredCombo (\"no Command: not a drawer key\")"
+  },
+  {
+   "name": "2522-catalog-rows",
+   "file": "app/Sources/ProsperApp/ShortcutCatalog.swift",
+   "old": "        if let drawerCombos {\n",
+   "new": "        if let drawerCombos, drawerCombos.count > 99 {\n",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testCatalogRowsForTheDrawerChords (the three titles)"
+  }
+ ]
+}
