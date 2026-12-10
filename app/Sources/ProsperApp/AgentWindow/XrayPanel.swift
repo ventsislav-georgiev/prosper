@@ -169,8 +169,24 @@ enum XrayBand: String, CaseIterable {
                      : "PRs \u{00B7} Questions \u{00B7} Schedules \u{00B7} Agents \u{00B7} Shells"
     }
 
-    /// #2488: the band's key (AgentsNSWindow.KeyRoute.xray): Shift-Command-X the Context band, Shift-Command-Z Activity.
-    var shortcut: String { self == .top ? "Shift-Command-X" : "Shift-Command-Z" }
+    /// #2488: the band's key (AgentsNSWindow.KeyRoute.xray): the Context band's, the Activity band's.
+    /// #2524: the drawer chord whose stored key it is (ShortcutStore.drawerCombo).
+    var chord: AgentsDrawerChord { self == .top ? .context : .activity }
+
+    /// #2524: a drawer chord's key as the person bound it, read from the store now (a rebind shows with no relaunch); nil
+    /// while it is cleared (no modifier: never a blank glyph).
+    static func keyLabel(_ chord: AgentsDrawerChord) -> String? {
+        let c = ShortcutStore.drawerCombo(for: chord)
+        return c.carbonModifiers == 0 ? nil : c.label
+    }
+
+    /// #2524: the band's stored key, then the both-bands key ("⇧⌘X, ⇧⌘` for both bands"); an unset one is left out; nil
+    /// while neither is set. Read from the store at each call.
+    var shortcut: String? {
+        let own = Self.keyLabel(chord), both = Self.keyLabel(.both).map { "\($0) for both bands" }
+        let keys = [own, both].compactMap { $0 }
+        return keys.isEmpty ? nil : keys.joined(separator: ", ")
+    }
 }
 
 /// #2488 (operator 2026-12-08: "each toggles only its band; the last one off closes the drawer"): what a band's key does
@@ -2927,7 +2943,8 @@ struct XrayCloseButton: View {
     /// band shown). The drawer's X (both bands in it): no key closes both.
     static func help(_ band: XrayBand?, hidden: XrayBand?) -> String {
         guard let band else { return "Close X-Ray" }
-        return (closes(band, hidden: hidden) ? "Close X-Ray" : "Hide \(band.name)") + " (\(band.shortcut))"
+        let what = closes(band, hidden: hidden) ? "Close X-Ray" : "Hide \(band.name)"
+        return band.shortcut.map { "\(what) (\($0))" } ?? what
     }
 }
 

@@ -21,8 +21,8 @@
   {
    "name": "2488-x-help-band",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "+ \" (\\(band.shortcut))\"",
-   "new": "+ \" (\\(XrayBand.top.shortcut))\"",
+   "old": "return band.shortcut.map { \"\\(what) (\\($0))\" } ?? what",
+   "new": "return XrayBand.top.shortcut.map { \"\\(what) (\\($0))\" } ?? what",
    "expect": "killed",
    "note": "row: XrayBandPlacementTests/testXrayCloseButtonHelpNamesTheBandAndItsKey (\"Activity's key\")"
   },

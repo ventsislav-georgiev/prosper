@@ -42,6 +42,8 @@ tag from the now-released section and put it on the new top draft.
   place when it arrives, instead of saying "Reading…" until then; a tab whose count is not known yet, top or bottom
   strip, shows the small loader in place of its count, and an empty Questions or Schedules list shows "0". (#2525)
 - Status menu: Agent Sessions… shows its keyboard shortcut, like the other items. (#2531)
+- The X-ray drawer's hover help now names the keys you actually set for each band, and the both-bands key, instead of
+  fixed Shift-Command-X and Z; a key you cleared is left out. (#2524)
 
 ## v2.191.0
 

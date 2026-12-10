@@ -1,0 +1,46 @@
+{
+ "entry": 2524,
+ "filter": "XrayBandPlacementTests",
+ "mutants": [
+  {
+   "name": "2524-stored-label-not-read",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        let c = ShortcutStore.drawerCombo(for: chord)\n        return c.carbonModifiers == 0",
+   "new": "        let c = chord.defaultCombo\n        return c.carbonModifiers == 0",
+   "expect": "killed",
+   "note": "the key shown is the default's, not the stored one: testXrayBandHelpFollowsTheStoredDrawerKeys fails 'stored label read: Context'"
+  },
+  {
+   "name": "2524-both-key-not-named",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "both = Self.keyLabel(.both).map { \"\\($0) for both bands\" }",
+   "new": "both: String? = nil",
+   "expect": "killed",
+   "note": "the both-bands key is left out: testXrayBandNamesAndKeys and testXrayBandHelpFollowsTheStoredDrawerKeys fail"
+  },
+  {
+   "name": "2524-unset-not-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return c.carbonModifiers == 0 ? nil : c.label",
+   "new": "return c.label",
+   "expect": "killed",
+   "note": "a cleared key shows as 'Unset': testXrayBandHelpFollowsTheStoredDrawerKeys fails 'unset both-bands key dropped'"
+  },
+  {
+   "name": "2524-band-chord-swapped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var chord: AgentsDrawerChord { self == .top ? .context : .activity }",
+   "new": "var chord: AgentsDrawerChord { .context }",
+   "expect": "killed",
+   "note": "the Activity band shows the Context key: testXrayBandNamesAndKeys fails"
+  },
+  {
+   "name": "2524-help-keeps-parens-when-unset",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return band.shortcut.map { \"\\(what) (\\($0))\" } ?? what",
+   "new": "return \"\\(what) (\\(band.shortcut ?? \"\"))\"",
+   "expect": "killed",
+   "note": "empty parentheses when no key is set: testXrayBandHelpFollowsTheStoredDrawerKeys fails 'Hide Context'"
+  }
+ ]
+}
