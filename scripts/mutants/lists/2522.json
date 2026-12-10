@@ -137,6 +137,70 @@
    "new": "        if let drawerCombos, drawerCombos.count > 99 {\n",
    "expect": "killed",
    "note": "row: AgentsDrawerChordTests/testCatalogRowsForTheDrawerChords (the three titles)"
+  },
+  {
+   "name": "2522-no-menu-check",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "        if c != AgentsDrawerChord.redoChord, let m = menuChords.first(where: { $0.chord.chord == c }) { return taken(m.title) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesAMainMenuHolder (\"Edit > Copy\")"
+  },
+  {
+   "name": "2522-menu-no-submenus",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "                    walk(sub, path + [sub.title.isEmpty ? item.title : sub.title])\n",
+   "new": "",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesAMainMenuHolder (\"submenus walked\")"
+  },
+  {
+   "name": "2522-menu-upper-no-shift",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "        if lower != key { mods |= UInt32(shiftKey) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesAMainMenuHolder (\"uppercase implies Shift\")"
+  },
+  {
+   "name": "2522-menu-case-sensitive",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "        if let c = keyCodeTable[lower] { code = c }",
+   "new": "        if let c = keyCodeTable[key] { code = c }",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesAMainMenuHolder (\"uppercase maps\")"
+  },
+  {
+   "name": "2522-menu-go-not-skipped",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "                if item.action == #selector(AgentGoMenu.pick(_:)), drawer.contains(k.chord) { continue }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesAMainMenuHolder (\"the Go menu's drawer item\")"
+  },
+  {
+   "name": "2522-menu-go-skip-all",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "                if item.action == #selector(AgentGoMenu.pick(_:)), drawer.contains(k.chord) { continue }",
+   "new": "                if item.action == #selector(AgentGoMenu.pick(_:)) { continue }",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesAMainMenuHolder (\"another Go item still holds\")"
+  },
+  {
+   "name": "2522-menu-no-fkeys",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "        else if let s = key.unicodeScalars.first, let c = functionKeyCharacters.first(where: { $0.value == s.value })?.key { code = c }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testDrawerRefusalNamesAMainMenuHolder (\"a function key\")"
+  },
+  {
+   "name": "2522-menu-no-redo-exempt",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "if c != AgentsDrawerChord.redoChord, let m = menuChords",
+   "new": "if let m = menuChords",
+   "expect": "killed",
+   "note": "row: AgentsDrawerChordTests/testMenuRedoDoesNotRefuseTheActivityChord (\"Redo shared\")"
   }
  ]
 }

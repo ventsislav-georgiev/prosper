@@ -32,9 +32,9 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: Questions, Schedules, PRs, Agents and Shells in the drawer's bottom strip now show a small quiet spinner in
   place of the count while it is still loading, instead of an empty slot. (#2520)
 - Agents window: Shift-Command-` shows or hides Context and Activity together. All three drawer keys (Shift-Command-X,
-  Shift-Command-Z and Shift-Command-`) can be changed in Settings > Shortcuts, and a new "Reset All Shortcuts to
-  Defaults…" button (it asks first) puts every built-in shortcut and extension keybinding back to its default while
-  keeping the shortcuts you created. (#2522)
+  Shift-Command-Z and Shift-Command-`) can be changed in Settings > Shortcuts (a key another shortcut or a menu item
+  already uses is refused, naming it), and a new "Reset All Shortcuts to Defaults…" button (it asks first) puts every
+  built-in shortcut and extension keybinding back to its default while keeping the shortcuts you created. (#2522)
 - Agent-change notices look cleaner: a symbol for the kind of change, a bold title that names what changed and how
   ("Prosper Agent Kit 0.4.30 applied"), a quieter line with which session did it and how to roll back, and a small
   close button at the top right that brightens on hover. (#2523)

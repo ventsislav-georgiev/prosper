@@ -124,23 +124,91 @@ final class AgentsDrawerChordTests: XCTestCase {
         let w = AgentsNSWindow.windowChords
         func combo(_ code: Int, _ mods: Int) -> KeyCombo { KeyCombo(keyCode: UInt32(code), carbonModifiers: UInt32(mods), display: "") }
         let z = combo(kVK_ANSI_Z, cmdKey | shiftKey)
-        XCTAssertTrue(ShortcutStore.drawerRefusal(z, for: .context, windowChords: w)?.contains("Toggle Activity") ?? false,
+        XCTAssertTrue(ShortcutStore.drawerRefusal(z, for: .context, windowChords: w, menuChords: [])?.contains("Toggle Activity") ?? false,
                       "another drawer chord")
-        XCTAssertTrue(ShortcutStore.drawerRefusal(z, for: .activity, windowChords: w) == nil, "its own combo")
-        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_F, cmdKey), for: .both, windowChords: w)?.contains("Find") ?? false,
+        XCTAssertTrue(ShortcutStore.drawerRefusal(z, for: .activity, windowChords: w, menuChords: []) == nil, "its own combo")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_F, cmdKey), for: .both, windowChords: w, menuChords: [])?.contains("Find") ?? false,
                       "Find")
-        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_D, cmdKey), for: .both, windowChords: w)?.contains("Split Right") ?? false,
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_D, cmdKey), for: .both, windowChords: w, menuChords: [])?.contains("Split Right") ?? false,
                       "a pane key")
-        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_Space, cmdKey), for: .both, windowChords: w)?
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_Space, cmdKey), for: .both, windowChords: w, menuChords: [])?
             .contains(ShortcutAction.runner.title) ?? false, "a built-in")
         let k = combo(kVK_ANSI_K, cmdKey | shiftKey)
         ShortcutStore.setCustomShortcuts(ShortcutStore.customShortcuts() + [CustomShortcut(combo: k, prefix: "o ", label: "Open App")])
-        XCTAssertTrue(ShortcutStore.drawerRefusal(k, for: .both, windowChords: w)?.contains("Open App") ?? false, "a runner shortcut")
-        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_X, optionKey), for: .both, windowChords: w)?
+        XCTAssertTrue(ShortcutStore.drawerRefusal(k, for: .both, windowChords: w, menuChords: [])?.contains("Open App") ?? false, "a runner shortcut")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_X, optionKey), for: .both, windowChords: w, menuChords: [])?
             .contains("needs Command") ?? false, "needs Command")
-        XCTAssertTrue(ShortcutStore.drawerRefusal(unsetKeyCombo, for: .both, windowChords: w) == nil, "a clear")
-        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_K, cmdKey | controlKey), for: .both, windowChords: w) == nil,
+        XCTAssertTrue(ShortcutStore.drawerRefusal(unsetKeyCombo, for: .both, windowChords: w, menuChords: []) == nil, "a clear")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(combo(kVK_ANSI_K, cmdKey | controlKey), for: .both, windowChords: w, menuChords: []) == nil,
                       "a free combo")
+    }
+
+    /// QA q1433 F1: the window reads its keys before the main menu, so a combo a main-menu item holds is refused, named
+    /// "<Menu> > <Item>". A hand-built menu (never NSApp's, never shown). Mutant 2522-no-menu-check fails "Edit > Copy";
+    /// 2522-menu-no-submenus fails "submenus walked"; 2522-menu-upper-no-shift fails "uppercase implies Shift";
+    /// 2522-menu-case-sensitive fails "uppercase maps"; 2522-menu-go-not-skipped fails "the Go menu's drawer item".
+    func testDrawerRefusalNamesAMainMenuHolder() {
+        resetChords()
+        defer { resetChords() }
+        func item(_ t: String, _ k: String, _ m: NSEvent.ModifierFlags = .command, _ a: Selector? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k)
+            i.keyEquivalentModifierMask = m
+            return i
+        }
+        let main = NSMenu(title: "Main")
+        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        let edit = NSMenu(title: "Edit")
+        edit.items = [item("Copy", "c"), item("Paste and Match Style", "V", [.command, .option]), item("Untitled", "")]
+        let findItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
+        let find = NSMenu(title: "Find")
+        find.items = [item("Find Next", "g")]
+        findItem.submenu = find
+        edit.addItem(findItem)
+        editItem.submenu = edit
+        let goItem = NSMenuItem(title: "Go", action: nil, keyEquivalent: "")
+        let go = NSMenu(title: "Go")
+        go.items = [item("Toggle Context", "x", [.command, .shift], #selector(AgentGoMenu.pick(_:))),
+                    item("Back", "[", .command, #selector(AgentGoMenu.pick(_:)))]
+        goItem.submenu = go
+        main.items = [editItem, goItem]
+        let menu = ShortcutStore.menuChords(from: main)
+        func combo(_ code: Int, _ mods: Int) -> KeyCombo { KeyCombo(keyCode: UInt32(code), carbonModifiers: UInt32(mods), display: "") }
+        func refusal(_ c: KeyCombo, _ d: AgentsDrawerChord = .context) -> String? {
+            ShortcutStore.drawerRefusal(c, for: d, windowChords: [], menuChords: menu)
+        }
+        XCTAssertTrue(refusal(combo(kVK_ANSI_C, cmdKey))?.contains("Edit > Copy") ?? false, "Edit > Copy")
+        XCTAssertTrue(refusal(combo(kVK_ANSI_G, cmdKey))?.contains("Edit > Find > Find Next") ?? false, "submenus walked")
+        XCTAssertTrue(refusal(combo(kVK_ANSI_V, cmdKey | optionKey)) == nil, "uppercase implies Shift")
+        XCTAssertTrue(refusal(combo(kVK_ANSI_V, cmdKey | optionKey | shiftKey))?.contains("Paste and Match Style") ?? false,
+                      "uppercase maps")
+        XCTAssertTrue(refusal(combo(kVK_ANSI_X, cmdKey | shiftKey)) == nil, "the Go menu's drawer item")
+        XCTAssertTrue(refusal(combo(kVK_ANSI_LeftBracket, cmdKey))?.contains("Go > Back") ?? false, "another Go item still holds")
+        XCTAssertEqual(menu.count, 4, "no entry for an item without a key or for a submenu holder")
+        XCTAssertTrue(KeyCombo.menuChord(keyEquivalent: "C", mask: .command)
+                      == combo(kVK_ANSI_C, cmdKey | shiftKey), "a Shift-letter equivalent")
+        XCTAssertTrue(KeyCombo.menuChord(keyEquivalent: "\u{F704}", mask: .command) == combo(kVK_F1, cmdKey), "a function key")
+        XCTAssertTrue(KeyCombo.menuChord(keyEquivalent: "{", mask: .command) == nil, "an unknown character")
+    }
+
+    /// Edit > Redo's ⇧⌘Z is shared with the Activity chord by design (#2488: a text field gets Redo), so it never refuses;
+    /// another menu key still does. Mutant 2522-menu-no-redo-exempt fails "Redo shared".
+    func testMenuRedoDoesNotRefuseTheActivityChord() {
+        resetChords()
+        defer { resetChords() }
+        let main = NSMenu(title: "Main")
+        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        let edit = NSMenu(title: "Edit")
+        let redo = NSMenuItem(title: "Redo", action: nil, keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.items = [redo, NSMenuItem(title: "Copy", action: nil, keyEquivalent: "c")]
+        editItem.submenu = edit
+        main.items = [editItem]
+        let menu = ShortcutStore.menuChords(from: main)
+        let z = KeyCombo(keyCode: UInt32(kVK_ANSI_Z), carbonModifiers: UInt32(cmdKey | shiftKey), display: "")
+        let c = KeyCombo(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: UInt32(cmdKey), display: "")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(z, for: .activity, windowChords: [], menuChords: menu) == nil, "Redo shared")
+        XCTAssertTrue(ShortcutStore.drawerRefusal(c, for: .activity, windowChords: [], menuChords: menu)?
+            .contains("Edit > Copy") ?? false, "Copy still refused")
     }
 
     /// Settings' write-back: a refused combo is not saved and the model names why; a free one is saved and clears it.

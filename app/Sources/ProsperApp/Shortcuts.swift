@@ -380,6 +380,21 @@ extension KeyCombo {
         return functionKeyCharacters[Int(keyCode)].flatMap { UnicodeScalar($0) }.map { String(Character($0)) }
     }
 
+    /// #2522 F1: a menu item's key equivalent as a chord: the character to a key code (case-insensitive, through
+    /// `keyCodeTable`, else the function-key characters), the mask to Carbon; an uppercase letter implies Shift (AppKit's
+    /// rule for "C" with ⌘ is ⇧⌘C). nil: no equivalent, or a character no key code is known for (a shifted symbol).
+    static func menuChord(keyEquivalent key: String, mask: NSEvent.ModifierFlags) -> KeyCombo? {
+        guard key.count == 1 else { return nil }
+        var mods = carbonModifiers(mask)
+        let lower = key.lowercased()
+        if lower != key { mods |= UInt32(shiftKey) }
+        let code: Int
+        if let c = keyCodeTable[lower] { code = c }
+        else if let s = key.unicodeScalars.first, let c = functionKeyCharacters.first(where: { $0.value == s.value })?.key { code = c }
+        else { return nil }
+        return KeyCombo(keyCode: UInt32(code), carbonModifiers: mods, display: "")
+    }
+
     static let functionKeyCharacters: [Int: UInt32] = [
         kVK_LeftArrow: 0xF702, kVK_RightArrow: 0xF703, kVK_UpArrow: 0xF700, kVK_DownArrow: 0xF701,
         kVK_Home: 0xF729, kVK_End: 0xF72B, kVK_PageUp: 0xF72C, kVK_PageDown: 0xF72D, kVK_ForwardDelete: 0xF728,
@@ -803,7 +818,8 @@ enum ShortcutStore {
     /// of the Agents window itself (`windowChords`, AgentsNSWindow.windowChords), a built-in Prosper shortcut, a runner,
     /// app or extension shortcut the person bound, or an extension keybinding override.
     static func drawerRefusal(_ combo: KeyCombo, for chord: AgentsDrawerChord,
-                              windowChords: [(title: String, chord: KeyCombo)]) -> String? {
+                              windowChords: [(title: String, chord: KeyCombo)],
+                              menuChords: [(title: String, chord: KeyCombo)]) -> String? {
         guard combo.carbonModifiers != 0 else { return nil }
         guard combo.carbonModifiers & UInt32(cmdKey) != 0 else {
             return "\(combo.label) needs Command (\u{2318}) to work in the Agents window."
@@ -814,6 +830,9 @@ enum ShortcutStore {
             return taken(o.title)
         }
         if let w = windowChords.first(where: { $0.chord == c }) { return taken("Agents window: \(w.title)") }
+        // #2522 F1: the window reads its keys before the main menu, so a chord on Copy or Quit would take that key over
+        // Edit > Redo's ⇧⌘Z is shared by design (#2488): drawerRoute passes it to a text responder
+        if c != AgentsDrawerChord.redoChord, let m = menuChords.first(where: { $0.chord.chord == c }) { return taken(m.title) }
         if let a = ShortcutAction.allCases.first(where: { self.combo(for: $0).chord == c }) { return taken(a.title) }
         if let s = customShortcuts().first(where: { $0.combo.chord == c }) {
             return taken(s.label.isEmpty ? "Blank Runner" : s.label)
@@ -822,6 +841,28 @@ enum ShortcutStore {
         if let s = extensionShortcuts().first(where: { $0.combo.chord == c }) { return taken(s.label) }
         if let id = extensionKeybindings().first(where: { $0.value.chord == c })?.key { return taken(id) }
         return nil
+    }
+
+    /// #2522 F1: every key equivalent in `menu` (the app's main menu; submenus walked), titled "<Menu> > <Item>". The
+    /// Agents window's Go menu items for the drawer chords are left out (action AgentGoMenu.pick and a key that is a
+    /// drawer chord's): they list the chord, they do not hold it. Pure: tests hand it a built menu, never NSApp's.
+    @MainActor static func menuChords(from menu: NSMenu) -> [(title: String, chord: KeyCombo)] {
+        let drawer = AgentsDrawerChord.allCases.map { drawerCombo(for: $0).chord }
+        var out: [(title: String, chord: KeyCombo)] = []
+        func walk(_ m: NSMenu, _ path: [String]) {
+            for item in m.items {
+                if let sub = item.submenu {
+                    walk(sub, path + [sub.title.isEmpty ? item.title : sub.title])
+                    continue
+                }
+                guard let k = KeyCombo.menuChord(keyEquivalent: item.keyEquivalent, mask: item.keyEquivalentModifierMask)
+                else { continue }
+                if item.action == #selector(AgentGoMenu.pick(_:)), drawer.contains(k.chord) { continue }
+                out.append(((path + [item.title]).joined(separator: " > "), k))
+            }
+        }
+        walk(menu, [])
+        return out
     }
 
     /// #2522 (operator 2026-12-10): Settings' "Reset All Shortcuts to Defaults…": every built-in shortcut (each

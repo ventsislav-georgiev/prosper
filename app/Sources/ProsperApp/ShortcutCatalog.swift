@@ -1,3 +1,4 @@
+import AppKit
 import Carbon
 import Foundation
 
@@ -387,7 +388,8 @@ extension SettingsModel {
     /// #2522: records a drawer chord unless another Prosper shortcut holds the combo (ShortcutStore.drawerRefusal): then
     /// nothing is saved and `shortcutRefusal` names the holder. True: saved.
     @discardableResult func setDrawerChord(_ combo: KeyCombo, for chord: AgentsDrawerChord) -> Bool {
-        if let why = ShortcutStore.drawerRefusal(combo, for: chord, windowChords: AgentsNSWindow.windowChords) {
+        if let why = ShortcutStore.drawerRefusal(combo, for: chord, windowChords: AgentsNSWindow.windowChords,
+                                                   menuChords: NSApp.mainMenu.map { ShortcutStore.menuChords(from: $0) } ?? []) {
             shortcutRefusal = why
             drawerCombos[chord] = ShortcutStore.drawerCombo(for: chord)   // the recorder shows the kept combo again
             return false
