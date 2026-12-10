@@ -11,6 +11,7 @@ import XCTest
 final class ControlKitsTests: XCTestCase {
     private static let ext = KitPaneModelTests.ext
     private var notices: [String] = []
+    private var noticeContents: [ControlNoticeContent] = []
     /// GitHub installs asked of the fake (the real one would reach the network).
     private var fetched: [String] = []
 
@@ -28,7 +29,7 @@ final class ControlKitsTests: XCTestCase {
         var r = ControlRegistry()
         ControlRegistry.registerKits(&r)
         let changes = ControlChanges()
-        changes.present = { [weak self] text, _, _ in self?.notices.append(text.text) }
+        changes.present = { [weak self] text, _, _ in self?.notices.append(text.text); self?.noticeContents.append(text) }
         r.changes = changes
         return r
     }
@@ -738,18 +739,53 @@ final class ControlKitsTests: XCTestCase {
         let reply = await call(registry(), "kits.install", ["source": .string(try source(e, kit: kit))])
         XCTAssertTrue(reply.ok, reply.error ?? "")
         guard case .array(let slots)? = object(reply)["slots"] else { return XCTFail("no slots: \(reply)") }
-        XCTAssertEqual(slots.first, .string("Claude Code env CLAUDE_CODE_ENABLE_AUTO_MODE=1: Claude Code sessions act without asking you."), "the warned slot first")
+        XCTAssertEqual(slots.first, .string("Claude Code env CLAUDE_CODE_ENABLE_AUTO_MODE set: Claude Code sessions act without asking you."), "the warned slot first")
         XCTAssertTrue(slots.contains(.string(#"Claude Code permissions.allow adds ["Bash(calm-note:*)"]"#)), "\(slots)")
-        XCTAssertTrue(notices.last?.contains("CLAUDE_CODE_ENABLE_AUTO_MODE=1: Claude Code sessions act without asking you.") == true, "\(notices)")
+        XCTAssertTrue(notices.last?.contains("CLAUDE_CODE_ENABLE_AUTO_MODE set: Claude Code sessions act without asking you.") == true, "\(notices)")
+    }
+
+    /// #2529: an env slot shows its KEY only; the value, or a cut prefix of it, reaches neither the notice body, the
+    /// log summary nor the reply.
+    func testEnvSlotShowsItsKeyNeverItsValue() async throws {
+        let e = try kitPaneEnv()
+        _ = installEnv(e)
+        let sentinel = "sk-SENTINEL-2529-secret-value"
+        let kit = KitRuntimePaneTests.neededKit.replacingOccurrences(of: "\n[[contributes.kit.settings]]", with: """
+
+        [[contributes.kit.pieces]]
+        id   = "tok"
+        kind = "env"
+        vars = { CLAUDE_CODE_AUTO_COMPACT_WINDOW = "\(sentinel)", ENABLE_CLAUDEAI_MCP_SERVERS = "\(sentinel)-warned" }
+
+        [[contributes.kit.settings]]
+        """)
+        let reg = registry()
+        let reply = await call(reg, "kits.install", ["source": .string(try source(e, kit: kit))])
+        XCTAssertTrue(reply.ok, reply.error ?? "")
+        let line = "Claude Code env CLAUDE_CODE_AUTO_COMPACT_WINDOW set"
+        let body = noticeContents.last?.body ?? ""
+        let summary = reg.changes.entries.last?.summary ?? ""
+        let replyText = String(decoding: (try? JSONEncoder().encode(reply)) ?? Data(), as: UTF8.self)
+        XCTAssertTrue(body.contains(line), "the notice body names the key: \(body)")
+        XCTAssertTrue(body.contains("Claude Code env ENABLE_CLAUDEAI_MCP_SERVERS set: Your claude.ai connectors load in every session."), "a warned key keeps its warning: \(body)")
+        // the log line is cut at 200 (the warned slot comes first), so it names the warned key
+        XCTAssertTrue(summary.contains("Claude Code env ENABLE_CLAUDEAI_MCP_SERVERS set"), "the log names the key: \(summary)")
+        XCTAssertTrue(replyText.contains(line), "the reply names the key: \(replyText)")
+        for (name, text) in [("body", body), ("summary", summary), ("reply", replyText)] {
+            XCTAssertFalse(text.contains(sentinel), "\(name) shows the value")
+            XCTAssertFalse(text.contains(String(sentinel.prefix(3))), "\(name) shows a cut prefix of the value")
+            XCTAssertFalse(text.contains("CLAUDE_CODE_AUTO_COMPACT_WINDOW="), "\(name) shows KEY=value")
+        }
+        XCTAssertTrue(body.contains(#"Claude Code permissions.allow adds ["Bash(calm-note:*)"]"#), "a non-env slot line is as before: \(body)")
     }
 
     func testSlotLinesNameTheKindOfSlot() {
         let env = { (v: String) in
             ManagedConfigPiece(id: "e", kind: .json, target: "claude:settings.json", path: ["env", "CLAUDE_CODE_ENABLE_AUTO_MODE"], op: .set, value: v)
         }
-        let warned = "Claude Code env CLAUDE_CODE_ENABLE_AUTO_MODE=1: Claude Code sessions act without asking you."
+        let warned = "Claude Code env CLAUDE_CODE_ENABLE_AUTO_MODE set: Claude Code sessions act without asking you."
         XCTAssertEqual(KitAgentConsent.slot(env(#""1""#)), warned)
-        XCTAssertEqual(KitAgentConsent.slot(env(#""0""#)), "Claude Code env CLAUDE_CODE_ENABLE_AUTO_MODE=0", "clearly off: no warning")
+        XCTAssertEqual(KitAgentConsent.slot(env(#""0""#)), "Claude Code env CLAUDE_CODE_ENABLE_AUTO_MODE set", "clearly off: no warning")
         XCTAssertEqual(KitAgentConsent.slot(ManagedConfigPiece(id: "b", kind: .json, target: "claude:settings.json",
                                                                path: ManagedConfigPlanner.bypassPath, op: .set, value: #""disable""#)),
                        "Claude Code bypass permissions mode switched off")
@@ -758,6 +794,6 @@ final class ControlKitsTests: XCTestCase {
         XCTAssertTrue(KitAgentConsent.slot(md) == nil)
         let a = KitAgentConsent()
         a.planned([md, env(#""0""#), env(#""1""#), env(#""1""#)])
-        XCTAssertEqual(a.slots, [warned, "Claude Code env CLAUDE_CODE_ENABLE_AUTO_MODE=0"], "warned first, each once")
+        XCTAssertEqual(a.slots, [warned, "Claude Code env CLAUDE_CODE_ENABLE_AUTO_MODE set"], "warned first, each once")
     }
 }

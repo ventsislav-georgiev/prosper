@@ -1,0 +1,27 @@
+{
+ "entry": 2529,
+ "filter": "ControlKitsTests",
+ "mutants": [
+  {
+   "name": "E1_env_value_shown_again",
+   "file": "app/Sources/ProsperApp/Kit/KitRuntime.swift",
+   "old": "let line = \"Claude Code env \\(key) set\"",
+   "new": "let line = \"Claude Code env \\(key)=\\(OutsideText.shown(value, max: 40))\"",
+   "expect": "killed"
+  },
+  {
+   "name": "E2_env_value_prefix_shown",
+   "file": "app/Sources/ProsperApp/Kit/KitRuntime.swift",
+   "old": "let line = \"Claude Code env \\(key) set\"",
+   "new": "let line = \"Claude Code env \\(key) set \\(OutsideText.shown(value, max: 8))\"",
+   "expect": "killed"
+  },
+  {
+   "name": "E3_permissions_slot_loses_its_value",
+   "file": "app/Sources/ProsperApp/Kit/KitRuntime.swift",
+   "old": "adds \\(OutsideText.shown(p.value ?? \"\", max: 120))",
+   "new": "adds",
+   "expect": "killed"
+  }
+ ]
+}

@@ -62,7 +62,7 @@ final class KitAgentConsent: ManagedConfigConsent, @unchecked Sendable {
     }
 
     /// One line per piece that writes a Claude Code permission, env or bypass slot, or a shell rc block; nil for the rest.
-    /// The kit's values are outside text: shown cleaned and cut. An env key's sheet warning (envWarning) follows its line.
+    /// The kit's values are outside text: shown cleaned and cut, except an env value, which is never shown (#2529: its key and "set" only). An env key's sheet warning (envWarning) follows its line.
     static func slot(_ p: ManagedConfigPiece) -> String? {
         if p.target.hasPrefix("shellrc:") { return "shell startup block in ~/\(OutsideText.shown(String(p.target.dropFirst("shellrc:".count)), max: 40))" }
         guard p.kind == .json, let path = p.path else { return nil }
@@ -72,7 +72,7 @@ final class KitAgentConsent: ManagedConfigConsent, @unchecked Sendable {
         }
         guard ManagedConfigPlanner.isEnvSlot(path), let key = path.last else { return nil }
         let value = p.value.flatMap { try? JSONDecoder().decode(String.self, from: Data($0.utf8)) } ?? ""
-        let line = "Claude Code env \(key)=\(OutsideText.shown(value, max: 40))"
+        let line = "Claude Code env \(key) set"
         return ManagedConfigPlanner.envWarning(key, value).map { line + ": " + $0 } ?? line
     }
 

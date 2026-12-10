@@ -47,6 +47,8 @@ tag from the now-released section and put it on the new top draft.
 - New sessions and shells (the form, Shift-Command-N, [>_] and a new pane) now start in the focused session's folder;
   Settings > Agent Sessions > "New sessions start in" can switch to the last used folder or a fixed folder of your
   choice. (#2526)
+- Agent kits: a kit's environment settings show by name only in the change notice, the control log and the control
+  reply, never their values. (#2529)
 
 ## v2.191.0
 
