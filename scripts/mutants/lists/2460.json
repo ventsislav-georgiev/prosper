@@ -5,8 +5,8 @@
   {
    "name": "plain-keeps-slot",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "slot: counts)",
-   "new": "slot: true)",
+   "old": "slot: counts, loading: loading)",
+   "new": "slot: true, loading: loading)",
    "expect": "killed"
   }
  ]

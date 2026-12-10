@@ -1,0 +1,83 @@
+{
+ "entry": 2520,
+ "filter": "XrayBottomLoaderTests",
+ "mutants": [
+  {
+   "name": "L1",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        return loading ? .loading : .unavailable\n    }\n\n    /// #2520: PRs, Agents",
+   "new": "        return .unavailable\n    }\n\n    /// #2520: PRs, Agents",
+   "expect": "killed"
+  },
+  {
+   "name": "L2",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        return loading ? .loading : .unavailable\n    }\n\n    /// #2520: PRs, Agents",
+   "new": "        return .loading\n    }\n\n    /// #2520: PRs, Agents",
+   "expect": "killed"
+  },
+  {
+   "name": "L3",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let count { return .known(count) }\n        return loading ? .loading : .unavailable\n    }\n\n    /// #2520: PRs",
+   "new": "if let count, count > 0 { return .known(count) }\n        return loading ? .loading : .unavailable\n    }\n\n    /// #2520: PRs",
+   "expect": "killed"
+  },
+  {
+   "name": "L4",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "state(count: count(t, s), loading: !listed)",
+   "new": "state(count: count(t, s), loading: listed)",
+   "expect": "killed"
+  },
+  {
+   "name": "L5",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p.count(x) : nil, loading: p.loading(x))",
+   "new": "p.count(x) : nil, loading: false)",
+   "expect": "killed"
+  },
+  {
+   "name": "L6",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "state(count: p.has(x) ? p.count(x) : nil, loading: p.loading(x))",
+   "new": "state(count: p.count(x), loading: p.loading(x))",
+   "expect": "killed"
+  },
+  {
+   "name": "L7",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if n == nil && loading { return \"\\(t.spoken), loading\" }",
+   "new": "if loading { return \"\\(t.spoken), loading\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "L8",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if n == nil && loading { return \"\\(t.spoken), loading\" }",
+   "new": "if n == nil && !loading { return \"\\(t.spoken), loading\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "L9",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        return loading ? .loader : .blank",
+   "new": "        return .blank",
+   "expect": "killed"
+  },
+  {
+   "name": "L10",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if let count { return .count(count) }\n        return loading",
+   "new": "        return loading",
+   "expect": "killed"
+  },
+  {
+   "name": "L11",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if let count { return .count(count) }\n        return loading ? .loader : .blank",
+   "new": "        if let count { return .count(count) }\n        return .loader",
+   "expect": "killed"
+  }
+ ]
+}

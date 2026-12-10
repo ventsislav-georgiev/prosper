@@ -29,6 +29,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: when English is your first macOS language, git and other command-line tools in Prosper's terminals
   now print English instead of falling back to your second language (for example Bulgarian). Restart a dch session for
   it to pick this up. (#2518)
+- X-ray: Questions, Schedules, PRs, Agents and Shells in the drawer's bottom strip now show a small quiet spinner in
+  place of the count while it is still loading, instead of an empty slot. (#2520)
 
 ## v2.191.0
 

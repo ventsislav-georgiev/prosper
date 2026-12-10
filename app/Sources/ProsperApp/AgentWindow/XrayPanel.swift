@@ -2823,11 +2823,11 @@ struct XrayBottomView: View {
         capsule { t in
             // #2145: Questions and Schedules carry the panel's count, redrawn by its own observer
             if let panel, t.xray != nil {
-                XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1, counts: counts) }
+                XrayBottomTitle(panel: panel, tab: t) { button(t, title: $0, spoken: $1, counts: counts, loading: $2) }
             } else if let store, t.xray == nil {
                 // #2241: PRs, Agents and Shells carry the count of the rows they list, redrawn by the island store's own
                 // observer (the one their lists use), not the strip's owner
-                XrayBottomSessionTitle(store: store, target: target, tab: t) { button(t, title: $0, spoken: $1, counts: counts) }
+                XrayBottomSessionTitle(store: store, target: target, tab: t) { button(t, title: $0, spoken: $1, counts: counts, loading: $2) }
             } else {
                 button(t, title: t.rawValue, spoken: t.spoken, counts: counts)
             }
@@ -2846,10 +2846,10 @@ struct XrayBottomView: View {
         .accessibilityLabel("\(XrayBand.bottom.name) tabs")   // #2485 (QA q1377 n3): the band's name
     }
 
-    func button(_ t: XrayBottomTab, title: String, spoken: String, counts: Bool = true) -> some View {
+    func button(_ t: XrayBottomTab, title: String, spoken: String, counts: Bool = true, loading: Bool = false) -> some View {
         Button { bottom.show(t) } label: {
             // #2397: the count in a fixed "99+" slot (XrayPillText), so the capsule never moves as counts arrive
-            XrayPillText(name: t.rawValue, count: XrayPillText.count(title, name: t.rawValue), slot: counts)
+            XrayPillText(name: t.rawValue, count: XrayPillText.count(title, name: t.rawValue), slot: counts, loading: loading)   // #2520
                 .font(Neon.font(10.5, weight: .medium))
                 .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
                 .xrayTabLabel(selected: t == bottom.tab)
@@ -3031,10 +3031,12 @@ struct XrayFoldedBottom: View {
 struct XrayBottomTitle<Content: View>: View {
     @ObservedObject var panel: XrayPanelModel
     let tab: XrayBottomTab
-    /// The title and the VoiceOver label.
-    @ViewBuilder let content: (String, String) -> Content
+    /// The title, the VoiceOver label and #2520: whether the count is still loading (the loader in its slot).
+    @ViewBuilder let content: (String, String, Bool) -> Content
 
-    var body: some View { content(XrayBottomTitles.title(panel, tab), XrayBottomTitles.spoken(panel, tab)) }
+    var body: some View {
+        content(XrayBottomTitles.title(panel, tab), XrayBottomTitles.spoken(panel, tab), XrayBottomTitles.state(panel, tab) == .loading)
+    }
 }
 
 /// #2241: PRs, Agents and Shells with the count of the rows their list shows ("PRs 11"), from the island store the lists
@@ -3043,13 +3045,22 @@ struct XrayBottomSessionTitle<Content: View>: View {
     @ObservedObject var store: AgentIslandStore
     let target: XrayTarget?
     let tab: XrayBottomTab
-    @ViewBuilder let content: (String, String) -> Content
+    @ViewBuilder let content: (String, String, Bool) -> Content
 
     var body: some View {
         let _ = XrayBottomTitles.probe?(tab.rawValue)
-        let n = XrayBottomTitles.count(tab, XrayBottomLists.session(store.sessions, target))
-        content(XrayBottomTitles.title(tab, count: n), XrayBottomTitles.spoken(tab, count: n))
+        let s = XrayBottomLists.session(store.sessions, target)
+        let n = XrayBottomTitles.count(tab, s)
+        let loading = XrayBottomTitles.state(tab, s, listed: store.listed) == .loading   // #2520
+        content(XrayBottomTitles.title(tab, count: n), XrayBottomTitles.spoken(tab, count: n, loading: loading), loading)
     }
+}
+
+/// #2520 (operator 2026-12-10, "instead of empty, you can show an unobtrusive loader in place of the number"): what a bottom
+/// tab's count is right now. known: a number (0 is one); loading: not known yet, its source has not answered (the loader
+/// is drawn in the slot); unavailable: no count and none coming (the name alone, as before).
+enum XrayBottomCount: Equatable {
+    case known(Int), loading, unavailable
 }
 
 enum XrayBottomTitles {
@@ -3069,13 +3080,34 @@ enum XrayBottomTitles {
         }
     }
 
+    /// #2520: the count-or-loading choice, pure: a known count wins (0 too); else `loading` (the source has not answered) is
+    /// the loader; else the name alone.
+    static func state(count: Int?, loading: Bool) -> XrayBottomCount {
+        if let count { return .known(count) }
+        return loading ? .loading : .unavailable
+    }
+
+    /// #2520: PRs, Agents or Shells: loading until the island's first listing (`listed`); after it a list that is still
+    /// unknown (no live session here, no `subagents`, no `prs` object, #2200) is unavailable, as before.
+    static func state(_ t: XrayBottomTab, _ s: AgentSession?, listed: Bool) -> XrayBottomCount {
+        state(count: count(t, s), loading: !listed)
+    }
+
+    /// #2520: Questions or Schedules, from the panel's own rule (XrayPanelModel.loading: no rows and its source has not
+    /// answered); no panel, or a tab the panel does not draw: unavailable.
+    @MainActor static func state(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> XrayBottomCount {
+        guard let p, let x = t.xray else { return .unavailable }
+        return state(count: p.has(x) ? p.count(x) : nil, loading: p.loading(x))
+    }
+
     /// #2241: "PRs 11", "Agents 2", "Shells 0" (a known empty list, as "Questions 0"); the name alone while unknown.
     static func title(_ t: XrayBottomTab, count n: Int?) -> String { n.map { "\(t.rawValue) \($0)" } ?? t.rawValue }
 
     /// #2241: VoiceOver, as Questions' "Questions, 2 open": "Pull requests, 11 open", "Agents, 2 running",
     /// "Shells, 1 running"; the name alone while unknown.
-    static func spoken(_ t: XrayBottomTab, count n: Int?) -> String {
-        n.map { "\(t.spoken), \($0) \(t == .prs ? "open" : "running")" } ?? t.spoken
+    static func spoken(_ t: XrayBottomTab, count n: Int?, loading: Bool = false) -> String {
+        if n == nil && loading { return "\(t.spoken), loading" }   // #2520
+        return n.map { "\(t.spoken), \($0) \(t == .prs ? "open" : "running")" } ?? t.spoken
     }
 
     @MainActor static func title(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> String {
@@ -3085,7 +3117,7 @@ enum XrayBottomTitles {
 
     /// VoiceOver: "Questions, 2 open", "Schedules, 1 pending"; the name alone while there is none.
     @MainActor static func spoken(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> String {
-        guard let p, let x = t.xray, p.has(x) else { return t.spoken }
+        guard let p, let x = t.xray, p.has(x) else { return state(p, t) == .loading ? "\(t.spoken), loading" : t.spoken }   // #2520
         return p.spoken(x)
     }
 }
@@ -5838,6 +5870,8 @@ struct XrayPillText: View {
     let name: String
     let count: String?
     let slot: Bool
+    /// #2520: the count is not known yet: a quiet mini spinner in the slot (its size and place, so nothing moves), none once known.
+    var loading = false
     static let template = "99+"
     static let loop = " \u{21BB}"
 
@@ -5848,10 +5882,26 @@ struct XrayPillText: View {
                 Text(verbatim: " ")
                 Text(verbatim: Self.template).monospacedDigit().lineLimit(1).fixedSize().hidden().accessibilityHidden(true)
                     .overlay(alignment: .center) {
-                        if let count { Text(verbatim: count).monospacedDigit().lineLimit(1).fixedSize() }
+                        switch Self.filling(count: count, loading: loading) {
+                        case .count(let c): Text(verbatim: c).monospacedDigit().lineLimit(1).fixedSize()
+                        case .loader: Self.loader
+                        case .blank: EmptyView()
+                        }
                     }
             }
         }
+    }
+
+    /// #2520: what the slot holds, pure: the count when there is one, else the loader while loading, else nothing.
+    enum Filling: Equatable { case count(String), loader, blank }
+    static func filling(count: String?, loading: Bool) -> Filling {
+        if let count { return .count(count) }
+        return loading ? .loader : .blank
+    }
+
+    /// #2520: XrayLoadingLine's mini spinner at a digit's size, a little faded; hidden from VoiceOver (the pill says "loading").
+    static var loader: some View {
+        ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: sz(7), height: sz(7)).opacity(0.7).accessibilityHidden(true)
     }
 
     /// Search's pill has no count to show (its hits are the person's query, read on Return): no slot.

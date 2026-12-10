@@ -48,15 +48,15 @@
   {
    "name": "2396b-count-leading",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": ".overlay(alignment: .center) {\n                        if let count {",
-   "new": ".overlay(alignment: .leading) {\n                        if let count {",
+   "old": ".overlay(alignment: .center) {\n                        switch Self.filling",
+   "new": ".overlay(alignment: .leading) {\n                        switch Self.filling",
    "expect": "killed"
   },
   {
    "name": "2396b-bottom-no-slot",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "count: XrayPillText.count(title, name: t.rawValue), slot: counts)",
-   "new": "count: XrayPillText.count(title, name: t.rawValue), slot: false)",
+   "old": "count: XrayPillText.count(title, name: t.rawValue), slot: counts, loading: loading)",
+   "new": "count: XrayPillText.count(title, name: t.rawValue), slot: false, loading: loading)",
    "expect": "killed"
   },
   {
