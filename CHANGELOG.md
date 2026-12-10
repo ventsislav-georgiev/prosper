@@ -21,8 +21,8 @@ tag from the now-released section and put it on the new top draft.
 ## v2.192.0 *(unreleased)*
 
 - Marketplace: kits published by the Prosper team read "Reviewed — published by the Prosper team" instead of the
-  magenta Unreviewed warning, in the kit row and its install sheet; every other kit still reads Unreviewed and still
-  asks you to trust it before it runs. (#2515)
+  magenta Unreviewed warning, and their KIT badge drops the magenta warning colour, in the kit row and its install
+  sheet; every other kit still reads Unreviewed and still asks you to trust it before it runs. (#2515, #2516)
 
 ## v2.191.0
 

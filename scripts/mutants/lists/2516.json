@@ -1,0 +1,20 @@
+{
+ "entry": 2516,
+ "filter": "MarketKitSheetTests",
+ "mutants": [
+  {
+   "name": "badge-tint-reviewed-flipped",
+   "file": "app/Sources/ProsperApp/MarketKitSheet.swift",
+   "old": "static func badgeTint(_ id: String) -> Color { reviewed(id) ? Color",
+   "new": "static func badgeTint(_ id: String) -> Color { !reviewed(id) ? Color",
+   "expect": "killed"
+  },
+  {
+   "name": "badge-tint-neutral-is-magenta",
+   "file": "app/Sources/ProsperApp/MarketKitSheet.swift",
+   "old": "reviewed(id) ? Color.accentColor.opacity(0.25) : Neon",
+   "new": "reviewed(id) ? Neon.magenta.opacity(0.25) : Neon",
+   "expect": "killed"
+  }
+ ]
+}

@@ -47,6 +47,7 @@ enum MarketKitText {
     static func reviewed(_ id: String) -> Bool { reviewedIDs.contains(id) }
     static func statusLine(_ id: String) -> String { reviewed(id) ? reviewedLine : unreviewed }
     static func badgeLabel(_ id: String) -> String { reviewed(id) ? reviewedBadgeLabel : unreviewedBadgeLabel }
+    static func badgeTint(_ id: String) -> Color { reviewed(id) ? Color.accentColor.opacity(0.25) : Neon.magenta.opacity(0.25) }
     static let preparingLabel = "Preparing kit"
 
     static func lines(_ lines: [String], max: Int) -> [String] {
@@ -303,7 +304,7 @@ struct MarketKitBadge: View {
     var body: some View {
         Text(MarketKitText.badge).font(Neon.font(.caption2)).bold()
             .padding(.horizontal, sz(5)).padding(.vertical, sz(1))
-            .background(Neon.magenta.opacity(0.25))
+            .background(MarketKitText.badgeTint(id))
             .clipShape(Capsule())
             .accessibilityLabel(MarketKitText.badgeLabel(id))
     }

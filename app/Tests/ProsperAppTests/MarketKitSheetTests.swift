@@ -127,6 +127,13 @@ final class MarketKitSheetTests: XCTestCase {
         }
     }
 
+    func testReviewedKitBadgeIsNeutralAndEveryOtherKitKeepsMagenta() {
+        XCTAssertTrue(MarketKitText.badgeTint(firstPartyID) == Color.accentColor.opacity(0.25))
+        XCTAssertTrue(MarketKitText.badgeTint(firstPartyID) != Neon.magenta.opacity(0.25))
+        XCTAssertTrue(MarketKitText.badgeTint(kitID) == Neon.magenta.opacity(0.25))
+        XCTAssertTrue(MarketKitText.badgeTint(firstPartyID + "-x") == Neon.magenta.opacity(0.25))
+    }
+
     func testReviewedAllowlistIsAnExactCaseSensitiveIDMatch() {
         XCTAssertEqual(MarketKitText.reviewedIDs, [firstPartyID])
         XCTAssertTrue(MarketKitText.reviewed(firstPartyID))
