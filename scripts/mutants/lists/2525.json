@@ -1,0 +1,190 @@
+{
+ "entry": 2525,
+ "filter": "XrayCachedRowsTests|XrayHonestLoadingTests|XrayBottomLoaderTests",
+ "mutants": [
+  {
+   "name": "2525-land-ended-back",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if !failed, !final, whole(t) || empty { return mark(t, false, final: false) }",
+   "new": "if !failed, !final, !ended || whole(t) || empty { return mark(t, false, final: false) }",
+   "expect": "killed",
+   "note": "#2525: a running follow's partial rows wait again (Reading): XrayCachedRowsTests.testFollowedTabsShowPartialRowsAtOnceThenTheWholeBlock, XrayHonestLoadingTests.testPartialRowsShowAtOnceUnderUpdating"
+  },
+  {
+   "name": "2525-land-empty-guard",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if !failed, !final, whole(t) || empty { return mark(t, false, final: false) }",
+   "new": "if !failed, !final, whole(t) { return mark(t, false, final: false) }",
+   "expect": "killed",
+   "note": "#2525: an empty partial answer empties cut rows: XrayCachedRowsTests.testOneShotCutRowsStayThroughAnEmptyPartialRead, XrayHonestLoadingTests.testFastFirstPaintThenFullReset"
+  },
+  {
+   "name": "2525-prompts-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "ended: ended, empty: s.chapters?.isEmpty != false)",
+   "new": "ended: ended, empty: false)",
+   "expect": "killed",
+   "note": "the reset's empty chapters replace the fast paint's: XrayHonestLoadingTests.testFastFirstPaintThenFullReset"
+  },
+  {
+   "name": "2525-refs-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "empty: s.refs?.entries.isEmpty != false)",
+   "new": "empty: false)",
+   "expect": "killed",
+   "note": "the reset's empty refs replace cut refs: XrayCachedRowsTests.testRefsPartialSnapshotShowsAtOnceAndTheResetNeverEmptiesIt"
+  },
+  {
+   "name": "2525-follow-tasks-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "empty: Self.tasksTab(t) == nil)",
+   "new": "empty: false)",
+   "expect": "killed",
+   "note": "an empty partial Tasks block empties cut rows: XrayCachedRowsTests.testFollowedTabsShowPartialRowsAtOnceThenTheWholeBlock"
+  },
+  {
+   "name": "2525-follow-memory-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "empty: m.count == 0)",
+   "new": "empty: false)",
+   "expect": "killed",
+   "note": "an empty partial Memory block empties cut rows: XrayCachedRowsTests.testFollowedTabsShowPartialRowsAtOnceThenTheWholeBlock"
+  },
+  {
+   "name": "2525-follow-schedules-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "empty: Self.schedulesTab(sc) == nil)",
+   "new": "empty: false)",
+   "expect": "killed",
+   "note": "an empty partial Schedules block empties the cut row: XrayCachedRowsTests.testSchedulesPartialBlockShowsAtOnce"
+  },
+  {
+   "name": "2525-oneshot-questions-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "ended: true, empty: p.tasks == nil)",
+   "new": "ended: true, empty: false)",
+   "expect": "killed",
+   "note": "XrayCachedRowsTests.testOneShotCutRowsStayThroughAnEmptyPartialRead (Questions)"
+  },
+  {
+   "name": "2525-oneshot-tasks-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "fresh: p.fresh, empty: p.tasks == nil)",
+   "new": "fresh: p.fresh, empty: false)",
+   "expect": "killed",
+   "note": "XrayCachedRowsTests.testOneShotCutRowsStayThroughAnEmptyPartialRead (Tasks)"
+  },
+  {
+   "name": "2525-oneshot-memory-empty",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "empty: p.memory == nil)",
+   "new": "empty: false)",
+   "expect": "killed",
+   "note": "XrayCachedRowsTests.testOneShotCutRowsStayThroughAnEmptyPartialRead (Memory)"
+  },
+  {
+   "name": "2525-bottom-cut-loader",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if p.has(x) { return p.cut.contains(x) ? .loading : .known(p.count(x)) }",
+   "new": "if p.has(x) { return .known(p.count(x)) }",
+   "expect": "killed",
+   "note": "cut rows draw a blank slot again: XrayCachedRowsTests.testBottomCountIsALoaderWhileCutAndZeroWhenFinalEmpty, testSchedulesPartialBlockShowsAtOnce"
+  },
+  {
+   "name": "2525-bottom-final-empty-zero",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if p.heard.contains(x), !p.unavailable.contains(x) { return",
+   "new": "if false, !p.unavailable.contains(x) { return",
+   "expect": "killed",
+   "note": "a final empty answer is the bare name again: XrayCachedRowsTests.testBottomCountIsALoaderWhileCutAndZeroWhenFinalEmpty, XrayBottomLoaderTests.testPanelTabsAreLoadingBeforeTheirReadAndKnownAfterIt"
+  },
+  {
+   "name": "2525-bottom-zero-waits-for-whole",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "p.pending.contains(x) ? .loading : .known(0)",
+   "new": ".known(0)",
+   "expect": "killed",
+   "note": "0 drawn while a newer answer is on its way: XrayCachedRowsTests.testBottomCountIsALoaderWhileCutAndZeroWhenFinalEmpty"
+  },
+  {
+   "name": "2525-bottom-unavailable-no-zero",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if p.heard.contains(x), !p.unavailable.contains(x) { return",
+   "new": "if p.heard.contains(x) { return",
+   "expect": "killed",
+   "note": "an unavailable tab says 0: XrayCachedRowsTests.testBottomCountIsALoaderWhileCutAndZeroWhenFinalEmpty (refused)"
+  },
+  {
+   "name": "2525-bottom-title-zero",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "state(p, t) == .known(0) ? \"\\(t.rawValue) 0\" : t.rawValue",
+   "new": "t.rawValue",
+   "expect": "killed",
+   "note": "XrayCachedRowsTests.testBottomCountIsALoaderWhileCutAndZeroWhenFinalEmpty (Questions 0, Schedules 0), XrayBottomLoaderTests"
+  },
+  {
+   "name": "2525-bottom-spoken-zero",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if s == .known(0), let p, let x = t.xray { return p.spoken(x) }",
+   "new": "if false, let p, let x = t.xray { return p.spoken(x) }",
+   "expect": "killed",
+   "note": "XrayCachedRowsTests.testBottomCountIsALoaderWhileCutAndZeroWhenFinalEmpty (Schedules, 0 pending), XrayBottomLoaderTests (Questions, 0 open)"
+  },
+  {
+   "name": "2525-bottom-spoken-cut-loading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return state(p, t) == .loading ? \"\\(t.spoken), loading\" : p.spoken(x)",
+   "new": "return p.spoken(x)",
+   "expect": "killed",
+   "note": "cut rows say updating, not loading: XrayCachedRowsTests.testBottomCountIsALoaderWhileCutAndZeroWhenFinalEmpty"
+  },
+  {
+   "name": "2525-top-count-loading-reading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "func countLoading(_ tab: XrayTab) -> Bool { loading(tab) || has(tab) && cut.contains(tab) }",
+   "new": "func countLoading(_ tab: XrayTab) -> Bool { false || has(tab) && cut.contains(tab) }",
+   "expect": "killed",
+   "note": "a Reading tab's top slot is blank again: XrayCachedRowsTests.testTopStripLoaderWhileLoadingOrPartialAndTheCountWhenWhole (Memory)"
+  },
+  {
+   "name": "2525-top-count-loading-cut",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "func countLoading(_ tab: XrayTab) -> Bool { loading(tab) || has(tab) && cut.contains(tab) }",
+   "new": "func countLoading(_ tab: XrayTab) -> Bool { loading(tab) }",
+   "expect": "killed",
+   "note": "partial rows' top slot is blank again: XrayCachedRowsTests.testTopStripLoaderWhileLoadingOrPartialAndTheCountWhenWhole (Tasks)"
+  },
+  {
+   "name": "2525-top-items-loading-arg",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "spoken: loading ? \"\\(t.rawValue), loading\" : panel.spoken(t), loading: loading)",
+   "new": "spoken: loading ? \"\\(t.rawValue), loading\" : panel.spoken(t), loading: false)",
+   "expect": "killed",
+   "note": "items() drops the loader: XrayCachedRowsTests.testTopStripLoaderWhileLoadingOrPartialAndTheCountWhenWhole"
+  },
+  {
+   "name": "2525-top-items-spoken",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "spoken: loading ? \"\\(t.rawValue), loading\" : panel.spoken(t), loading: loading)",
+   "new": "spoken: panel.spoken(t), loading: loading)",
+   "expect": "killed",
+   "note": "partial rows say Tasks, updating: XrayCachedRowsTests.testTopStripLoaderWhileLoadingOrPartialAndTheCountWhenWhole"
+  },
+  {
+   "name": "2525-top-items-before-open",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "spoken: \"\\($0.rawValue), loading\", loading: true) } }",
+   "new": "spoken: \"\\($0.rawValue), loading\", loading: false) } }",
+   "expect": "killed",
+   "note": "before the open's reads the slot is blank: XrayCachedRowsTests.testTopStripLoaderWhileLoadingOrPartialAndTheCountWhenWhole"
+  },
+  {
+   "name": "2525-top-pill-loading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "slot: counts && XrayPillText.slotted(item.tab), loading: item.loading)",
+   "new": "slot: counts && XrayPillText.slotted(item.tab))",
+   "expect": "killed",
+   "note": "the strip's pill never draws the loader: XrayCachedRowsTests.testTopStripLoaderWhileLoadingOrPartialAndTheCountWhenWhole (pill)"
+  }
+ ]
+}

@@ -214,8 +214,8 @@ final class XrayHonestLoadingTests: XCTestCase {
         XCTAssertEqual(p.title(.tasks), "Tasks 3")
     }
 
-    /// The follow's schedules block: partial with no row says "Reading…", with rows "Updating…" and no count; the whole
-    /// block counts. Red with takeFollow's schedules mark final.
+    /// The follow's schedules block: partial with no row says "Reading…", with rows "Updating…" and no count (#2525: shown
+    /// at once); the whole block counts. Red with takeFollow's schedules mark final.
     func testPartialSchedulesBlock() async throws {
         let s = S()
         try await s.withFollow { fake, panels in
@@ -225,8 +225,9 @@ final class XrayHonestLoadingTests: XCTestCase {
             XCTAssertEqual(p.emptyLines(.schedules), [Self.reading], "never No schedules while partial")
             XCTAssertEqual(p.title(.schedules), "Schedules")
             s.send(fake, [head, S.cron("c1"), Self.done(1)])
-            XCTAssertNil(p.schedules, "#2259: partial rows never show alone")
-            XCTAssertEqual(p.emptyLines(.schedules), [Self.reading])
+            XCTAssertEqual(p.schedules?.schedules.count, 1, "#2525: partial rows show at once")
+            XCTAssertTrue(p.updating(.schedules))
+            XCTAssertEqual(p.title(.schedules), "Schedules", "no count while partial")
             s.send(fake, S.schedules([S.cron("c1")]))
             XCTAssertFalse(p.updating(.schedules))
             XCTAssertEqual(p.title(.schedules), "Schedules 1")
@@ -364,20 +365,34 @@ final class XrayHonestLoadingTests: XCTestCase {
         }
     }
 
-    /// (c) No list yet: a partial block with rows shows none of them ("Reading…", no count), the whole block shows its
-    /// list; the same for the bottom pane's Schedules. Red with land's partial guard gone (the partial rows show alone).
-    func testPartialRowsAreNeverShownAlone() async throws {
+    /// (c) #2525 (operator 2026-12-10, "show cached and updating dynamically"): no list yet, a running follow's partial
+    /// block with rows shows them at once under "Updating…" (cut, no count, the bottom slot's loader); an empty partial
+    /// block never empties them; the whole block swaps in, in one step, with no empty frame between. The same for the
+    /// bottom pane's Schedules. Red with land's `!ended` back (Reading… until the whole block) or its `empty` guard gone
+    /// (the empty block empties the rows to Reading…).
+    func testPartialRowsShowAtOnceUnderUpdating() async throws {
         let t = T()
         try await t.withFollow { fake, panels in
             let p = t.panel(panels)
             await t.open(p, Self.partialReads)
+            XCTAssertNil(p.tasks, "control: the open's partial reads had no rows")
+            var seen: [[String]?] = []
+            let sink = p.$tasks.dropFirst().sink { seen.append($0?.tasks.map(\.id)) }
+            defer { sink.cancel() }
             t.send(fake, [XrayFollowTests.snapshot()] + Self.tasks(partial: true, ["1", "2"]))
-            XCTAssertNil(p.tasks, "partial rows never show alone")
-            XCTAssertEqual(p.emptyLines(.tasks), [Self.reading])
-            XCTAssertEqual(p.title(.tasks), "Tasks")
+            XCTAssertEqual(p.tasks?.tasks.map(\.id), ["1", "2"], "#2525: the partial rows show at once")
+            XCTAssertTrue(p.updating(.tasks) && p.cut.contains(.tasks), "under Updating…, cut")
+            XCTAssertEqual(p.title(.tasks), "Tasks", "no count while partial")
+            XCTAssertEqual(p.spoken(.tasks), "Tasks, updating")
+            XCTAssertNil(p.keptRows.tasks, "never kept for the next open")
+            t.send(fake, Self.tasks(partial: true, []))
+            XCTAssertEqual(p.tasks?.tasks.map(\.id), ["1", "2"], "an empty partial block never empties the rows")
+            XCTAssertNotEqual(p.emptyLines(.tasks), [Self.reading])
             t.send(fake, Self.tasks(partial: false, ["1", "2", "3"]))
             XCTAssertEqual(p.tasks?.tasks.map(\.id), ["1", "2", "3"])
+            XCTAssertFalse(p.updating(.tasks) || p.cut.contains(.tasks), "the whole block is final")
             XCTAssertEqual(p.title(.tasks), "Tasks 3")
+            XCTAssertEqual(seen, [["1", "2"], ["1", "2", "3"]], "rows, then the whole rows: no empty step between")
             p.stop()
         }
         let s = S()
@@ -385,10 +400,12 @@ final class XrayHonestLoadingTests: XCTestCase {
             let p = await s.panel(panels)
             let head = S.header().replacingOccurrences(of: #""partial":false"#, with: #""partial":true"#)
             s.send(fake, [XrayFollowTests.snapshot(), head, S.cron("c1"), Self.done(1)])
-            XCTAssertNil(p.schedules, "a partial Schedules block shows no row")
-            XCTAssertEqual(p.emptyLines(.schedules), [Self.reading])
-            XCTAssertEqual(XrayBottomTitles.title(p, .schedules), "Schedules")
+            XCTAssertEqual(p.schedules?.schedules.count, 1, "#2525: a partial Schedules block shows its row at once")
+            XCTAssertTrue(p.updating(.schedules))
+            XCTAssertEqual(XrayBottomTitles.title(p, .schedules), "Schedules", "no count while partial")
+            XCTAssertEqual(XrayBottomTitles.state(p, .schedules), .loading, "#2525: the bottom slot's loader, not a blank")
             s.send(fake, S.schedules([S.cron("c1"), S.cron("c2")]))
+            XCTAssertEqual(XrayBottomTitles.state(p, .schedules), .known(2))
             XCTAssertEqual(XrayBottomTitles.title(p, .schedules), "Schedules 2")
             s.send(fake, [head, Self.done(0)])
             XCTAssertEqual(XrayBottomTitles.title(p, .schedules), "Schedules 2", "an empty partial block leaves the list")
@@ -457,12 +474,12 @@ final class XrayHonestLoadingTests: XCTestCase {
         XCTAssertEqual(XrayBottomTitles.title(p, .questions), "Questions")
     }
 
-    /// Coordinator 2026-12-01 (the phone's end state): partial rows show only when their read ended with no whole answer
-    /// on screen, cut ("Updating…", no count), and are never kept for the next open; a whole list shown stays through an
-    /// ended partial read and is what the next open draws; an ended follow with only a partial block shows it cut, never
-    /// Reading… for good. Red with land's `ended` gone (Reading… after the read), keptRows' cut filter gone, or the tick's
-    /// takeFollow(ended:) gone.
-    func testCutRowsShowOnlyWhenTheReadEndedAndAreNeverKept() async throws {
+    /// Coordinator 2026-12-01 (the phone's end state): partial rows show with no whole answer on screen, cut
+    /// ("Updating…", no count), and are never kept for the next open; a whole list shown stays through an ended partial
+    /// read and is what the next open draws. #2525: a running follow's partial block shows at once too (before, only once
+    /// the follow ended), and stays cut through the follow's end. Red with keptRows' cut filter gone or land's partial
+    /// guard gone (the partial read replaces the whole list).
+    func testCutRowsShowAtOnceAndAreNeverKept() async throws {
         let p = XrayPanelModel(target: XrayChaptersTests.local, tab: .tasks)
         p.take((0, Self.ndjson(Self.tasks(partial: true, ["1"]))))
         XCTAssertEqual(p.tasks?.tasks.map(\.id), ["1"], "the read ended with no whole list: its rows, cut")
@@ -480,10 +497,12 @@ final class XrayHonestLoadingTests: XCTestCase {
             let f = t.panel(panels, clock: clock)
             await t.open(f, Self.partialReads)
             t.send(fake, [XrayFollowTests.snapshot()] + Self.tasks(partial: true, ["5", "6"]))
-            XCTAssertNil(f.tasks, "control: the follow runs, partial rows held")
+            XCTAssertEqual(f.tasks?.tasks.map(\.id), ["5", "6"], "#2525: the follow runs, its partial rows show at once, cut")
+            XCTAssertTrue(f.cut.contains(.tasks))
             fake.end(1, 0)
             await t.tick(f, clock, at: 1)
-            XCTAssertEqual(f.tasks?.tasks.map(\.id), ["5", "6"], "the follow ended: its partial rows show, cut")
+            XCTAssertEqual(f.tasks?.tasks.map(\.id), ["5", "6"], "the follow ended: its partial rows stay, cut")
+            XCTAssertTrue(f.updating(.tasks), "cut rows stay under Updating… (keepShown leaves them)")
             XCTAssertNotEqual(f.emptyLines(.tasks), [Self.reading])
             XCTAssertEqual(f.title(.tasks), "Tasks")
             XCTAssertNil(f.keptRows.tasks)

@@ -93,8 +93,8 @@
   {
    "name": "2145-bottom-title-no-count",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        guard let p, let x = t.xray, p.has(x) else { return t.rawValue }\n        return p.title(x)",
-   "new": "        guard let p, let x = t.xray, p.has(x) else { return t.rawValue }\n        return t.rawValue",
+   "old": "}   // #2525\n        return p.title(x)",
+   "new": "}   // #2525\n        return t.rawValue",
    "expect": "killed",
    "note": "XrayTabPriorityTests/testQuestionsAndSchedulesDrawInTheBottomPane (\"Questions\", not \"Questions 2\"); filter: XrayTabPriorityTests"
   },

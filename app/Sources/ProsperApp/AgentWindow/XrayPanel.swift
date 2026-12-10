@@ -1475,10 +1475,11 @@ final class XrayPanelModel: ObservableObject {
         // #2259: a partial state (s.complete false) never replaces a whole list (land). Prompts keeps dch's fast first
         // paint (supervisor ruling): with nothing whole on screen its rows show under "Updating…", never kept (cut); a
         // reset's empty state (0 rows) never replaces rows
+        // #2525: every tab's partial rows show at once (land); an empty partial state never replaces shown ones (`empty`)
         if fromDch() {
-            land(.prompts, failed: s.chapters == nil, final: s.complete, ended: ended || s.chapters?.isEmpty == false) { put(\.dchChapters, s.chapters); chapterAnchors = s.anchors; put(\.corpus, s.corpus) }
+            land(.prompts, failed: s.chapters == nil, final: s.complete, ended: ended, empty: s.chapters?.isEmpty != false) { put(\.dchChapters, s.chapters); chapterAnchors = s.anchors; put(\.corpus, s.corpus) }
         }
-        if XrayPanels.refsTab() { land(.refs, failed: s.refs == nil, final: s.complete, ended: ended) { put(\.refs, s.refs) } }
+        if XrayPanels.refsTab() { land(.refs, failed: s.refs == nil, final: s.complete, ended: ended, empty: s.refs?.entries.isEmpty != false) { put(\.refs, s.refs) } }
         // #1475 c: the stream's Tasks and Memory replace the reads' (a reset keeps the rows until its blocks come)
         // #1972: the same rows as the open's reads publish nothing: the drawer does not redraw under the reader
         // #2183, #2259: a partial block (the fast first paint's, a command's stand-in, a block cut by a reset) never
@@ -1490,10 +1491,10 @@ final class XrayPanelModel: ObservableObject {
             if t != followFailedTasks { followFailedTasks = t; awaitFollow.remove(.tasks); tasksFailed(Self.tasksTab(t), why: w, pastRetries: true) }
         } else if let t = s.tasks, !held.contains(.tasks) {
             if t.final { tasksAnswered() }
-            land(.tasks, final: t.final, ended: ended) { put(\.tasks, Self.tasksTab(t)) }
+            land(.tasks, final: t.final, ended: ended, empty: Self.tasksTab(t) == nil) { put(\.tasks, Self.tasksTab(t)) }
         }
-        if let m = s.memory, !held.contains(.memory) { land(.memory, final: m.final, ended: ended) { put(\.memory, m.count == 0 ? nil : m) } }
-        if let sc = s.schedules, !held.contains(.schedules) { land(.schedules, final: !sc.partial, ended: ended) { put(\.schedules, Self.schedulesTab(sc)) } }   // #2014
+        if let m = s.memory, !held.contains(.memory) { land(.memory, final: m.final, ended: ended, empty: m.count == 0) { put(\.memory, m.count == 0 ? nil : m) } }
+        if let sc = s.schedules, !held.contains(.schedules) { land(.schedules, final: !sc.partial, ended: ended, empty: Self.schedulesTab(sc) == nil) { put(\.schedules, Self.schedulesTab(sc)) } }   // #2014
         // #2035: the note only for an agent session (the snapshot's corpus), never a shell
         if follow?.schedulesRefused == true, let c = s.corpus?.corpus, c == "claude" || c == "codex" {
             put(\.schedulesNote, "needs dch \(DchCommand.versionString(XrayFollow.schedulesDch))")   // #2014: the host's older dch
@@ -1554,12 +1555,17 @@ final class XrayPanelModel: ObservableObject {
     /// final answer swaps them in one step (`rows`, then mark); a partial one never touches them (a shown list stays
     /// under "Updating…", none says "Reading…": partial rows are never shown, alone or over a list); a failure with a
     /// list shown keeps it and drops "Updating…" (keepShown), with none it says unavailable as before. `ended`: the read
-    /// is over (a one-shot answer, an ended follow): its partial rows show when no whole answer is on screen, cut.
+    /// is over (a one-shot answer, an ended follow): #2184's hold below.
     /// #2391: `fresh` (the local reader's answer, not kept, XrayParsed.fresh): ready at once, still in awaitFollow (an
     /// ended follow's older replay never lands over it, as over a held one; the follow's next block replaces it).
-    func land(_ t: XrayTab, failed: Bool = false, final: Bool = true, ended: Bool = false, fresh: Bool = false, _ rows: () -> Void) {
+    /// #2525 (operator 2026-12-10, "do it for all consistently, show cached and updating dynamically"): a partial answer
+    /// with rows shows them at once, cut ("Updating…", no count), on every tab whose screen holds no whole answer, its
+    /// read ended or not (before, a running follow's partial block waited for the whole one: "Reading…"); `empty`, a
+    /// partial answer with no rows (a reset's state, an open block), never replaces what is shown (no empty frame).
+    func land(_ t: XrayTab, failed: Bool = false, final: Bool = true, ended: Bool = false, fresh: Bool = false, empty: Bool = false,
+              _ rows: () -> Void) {
         if failed, has(t) { return keepShown(t) }
-        if !failed, !final, !ended || whole(t) { return mark(t, false, final: false) }
+        if !failed, !final, whole(t) || empty { return mark(t, false, final: false) }
         rows()
         if failed || final || !has(t) { cut.remove(t) } else { cut.insert(t) }
         if !failed, final { landedAt[t] = now() }   // QA n1: the kept list's age once its source stops (staleLine)
@@ -1814,6 +1820,11 @@ final class XrayPanelModel: ObservableObject {
     /// #2183: `tab` has rows and a newer whole list is on its way (kept from the last panel, or dch said partial):
     /// "Updating…" over them. #2259: the rows are the last whole list (land), so the title counts them (R4).
     func updating(_ tab: XrayTab) -> Bool { has(tab) && pending.contains(tab) && (tab != .search || search != nil) }
+
+    /// #2525 (supervisor review, "for all consistently"): `tab`'s count is not known yet, so its pill's slot draws the
+    /// #2520 loader: Reading… (loading), or partial rows under "Updating…" (cut: their title has no count). A kept whole
+    /// list under "Updating…" keeps its count (R4). Search has no count slot.
+    func countLoading(_ tab: XrayTab) -> Bool { loading(tab) || has(tab) && cut.contains(tab) }   // Search: neither (loading excludes it; no answer lands on it)
 
     /// "Tasks 3" (open tasks), "Memory 2" (every row); #1355: "Search" before a search, "Search 50+" past dch's cap;
     /// #1415: "Refs \u{2265}3" while dch says its list is not complete.
@@ -3095,9 +3106,14 @@ enum XrayBottomTitles {
 
     /// #2520: Questions or Schedules, from the panel's own rule (XrayPanelModel.loading: no rows and its source has not
     /// answered); no panel, or a tab the panel does not draw: unavailable.
+    /// #2525 (folded in from #2520's review): cut rows (a partial list under "Updating…", its title with no count) draw
+    /// the loader, never a blank slot; a final empty answer ("No questions", "No schedules") is a known 0, as PRs,
+    /// Agents and Shells; an empty one still waiting for a whole answer (pending) is loading.
     @MainActor static func state(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> XrayBottomCount {
         guard let p, let x = t.xray else { return .unavailable }
-        return state(count: p.has(x) ? p.count(x) : nil, loading: p.loading(x))
+        if p.has(x) { return p.cut.contains(x) ? .loading : .known(p.count(x)) }
+        if p.heard.contains(x), !p.unavailable.contains(x) { return p.pending.contains(x) ? .loading : .known(0) }
+        return state(count: nil, loading: p.loading(x))
     }
 
     /// #2241: "PRs 11", "Agents 2", "Shells 0" (a known empty list, as "Questions 0"); the name alone while unknown.
@@ -3111,14 +3127,18 @@ enum XrayBottomTitles {
     }
 
     @MainActor static func title(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> String {
-        guard let p, let x = t.xray, p.has(x) else { return t.rawValue }
+        guard let p, let x = t.xray, p.has(x) else { return state(p, t) == .known(0) ? "\(t.rawValue) 0" : t.rawValue }   // #2525
         return p.title(x)
     }
 
     /// VoiceOver: "Questions, 2 open", "Schedules, 1 pending"; the name alone while there is none.
     @MainActor static func spoken(_ p: XrayPanelModel?, _ t: XrayBottomTab) -> String {
-        guard let p, let x = t.xray, p.has(x) else { return state(p, t) == .loading ? "\(t.spoken), loading" : t.spoken }   // #2520
-        return p.spoken(x)
+        guard let p, let x = t.xray, p.has(x) else {
+            let s = state(p, t)
+            if s == .known(0), let p, let x = t.xray { return p.spoken(x) }   // #2525: "Questions, 0 open", "Schedules, 0 pending"
+            return s == .loading ? "\(t.spoken), loading" : t.spoken   // #2520
+        }
+        return state(p, t) == .loading ? "\(t.spoken), loading" : p.spoken(x)   // #2525: cut rows, the loader drawn
     }
 }
 
@@ -5808,6 +5828,9 @@ struct XrayTabStrip: View, Equatable {
         let tab: XrayTab, title: String, spoken: String
         /// #2396: the count drawn in the pill's slot (nil: blank); Search keeps no slot (XrayPillText.slotted).
         var count: String? { XrayPillText.count(title, name: tab.rawValue) }
+        /// #2525 (supervisor review, "for all consistently"): no count known yet (Reading…, or partial rows under
+        /// "Updating…"): the #2520 loader in the slot, as the bottom strip's.
+        var loading = false
     }
     let items: [Item]
     let tab: XrayTab
@@ -5819,8 +5842,11 @@ struct XrayTabStrip: View, Equatable {
     /// #2396: the names before the open's reads answered (not loaded), no count worked out (#2124's intent: nothing heavy
     /// while Reading…), so the strip is there at its final size from the first frame; then the titles and counts.
     static func items(_ panel: XrayPanelModel) -> [Item] {
-        guard panel.loaded else { return panel.tabs.map { Item(tab: $0, title: $0.rawValue, spoken: "\($0.rawValue), loading") } }
-        return panel.tabs.map { Item(tab: $0, title: panel.title($0), spoken: panel.spoken($0)) }
+        guard panel.loaded else { return panel.tabs.map { Item(tab: $0, title: $0.rawValue, spoken: "\($0.rawValue), loading", loading: true) } }
+        return panel.tabs.map { t in
+            let loading = panel.countLoading(t)   // #2525: the loader in the slot, and said so
+            return Item(tab: t, title: panel.title(t), spoken: loading ? "\(t.rawValue), loading" : panel.spoken(t), loading: loading)
+        }
     }
 
     /// The strip as XrayPanelView draws it for `panel` (XrayDrawerWidthTests measures it).
@@ -5832,13 +5858,18 @@ struct XrayTabStrip: View, Equatable {
         (self.items, self.tab, self.counts, self.select) = (items, tab, counts, select)
     }
 
+    /// #2396: one pill's text; #2525: the loader in its slot while its count is not known (item.loading).
+    static func pill(_ item: Item, counts: Bool) -> XrayPillText {
+        XrayPillText(name: item.tab.rawValue, count: item.count, slot: counts && XrayPillText.slotted(item.tab), loading: item.loading)
+    }
+
     var body: some View {
         let _ = XrayPaneProbe.bodies?["strip", default: 0] += 1   // #2124: tests only (nil: nothing)
         HStack(spacing: 0) {
             ForEach(items, id: \.tab) { item in
                 let t = item.tab
                 Button { select(t) } label: {
-                    XrayPillText(name: t.rawValue, count: item.count, slot: counts && XrayPillText.slotted(t))   // #2396
+                    Self.pill(item, counts: counts)   // #2396, #2525
                         .font(Neon.font(10.5, weight: .medium))
                         .padding(.horizontal, sz(8)).padding(.vertical, sz(3))
                         .xrayTabLabel(selected: t == tab)

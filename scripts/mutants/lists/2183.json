@@ -5,24 +5,24 @@
   {
    "name": "2183-follow-tasks-partial-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "land(.tasks, final: t.final, ended: ended)",
-   "new": "land(.tasks, final: true, ended: ended)",
+   "old": "land(.tasks, final: t.final, ended: ended, empty:",
+   "new": "land(.tasks, final: true, ended: ended, empty:",
    "expect": "killed",
    "note": "#2183: the row that must fail is XrayHonestLoadingTests.testPartialAnswersWithNoRowsSayReading (the partial block says \"No tasks\"), testFastFirstPaintThenFullReset"
   },
   {
    "name": "2183-oneshot-tasks-partial-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "land(.tasks, failed: failed, final: p.final, ended: true, fresh: p.fresh)",
-   "new": "land(.tasks, failed: failed, ended: true, fresh: p.fresh)",
+   "old": "land(.tasks, failed: failed, final: p.final, ended: true, fresh: p.fresh, empty:",
+   "new": "land(.tasks, failed: failed, ended: true, fresh: p.fresh, empty:",
    "expect": "killed",
    "note": "#2183: the row that must fail is testMissingPartialKeyIsFinalAndNoDoneLineIsNot (a cut read says \"No tasks\"), testPartialAnswersWithNoRowsSayReading (open's partial read)"
   },
   {
    "name": "2183-oneshot-memory-partial-ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
-   "old": "land(.memory, failed: p.status != 0, final: p.final, ended: true, fresh: p.fresh)",
-   "new": "land(.memory, failed: p.status != 0, ended: true, fresh: p.fresh)",
+   "old": "land(.memory, failed: p.status != 0, final: p.final, ended: true, fresh: p.fresh, empty:",
+   "new": "land(.memory, failed: p.status != 0, ended: true, fresh: p.fresh, empty:",
    "expect": "killed",
    "note": "#2183: the row that must fail is testKeptRowsUpdateUntilTheFirstFinalAnswer (a partial Memory read ends Updating), testPartialAnswersWithNoRowsSayReading"
   },

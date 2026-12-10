@@ -33,15 +33,15 @@
   {
    "name": "L5",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "p.count(x) : nil, loading: p.loading(x))",
-   "new": "p.count(x) : nil, loading: false)",
+   "old": "return state(count: nil, loading: p.loading(x))",
+   "new": "return state(count: nil, loading: false)",
    "expect": "killed"
   },
   {
    "name": "L6",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "state(count: p.has(x) ? p.count(x) : nil, loading: p.loading(x))",
-   "new": "state(count: p.count(x), loading: p.loading(x))",
+   "old": "if p.has(x) { return p.cut.contains(x)",
+   "new": "if true { return p.cut.contains(x)",
    "expect": "killed"
   },
   {

@@ -183,7 +183,7 @@ extension XrayPanelModel {
         switch p.outcome {
         case .answer:
             put(\.questionsFails, 0)
-            land(.questions, final: p.final, ended: true) {   // #2259: a partial answer leaves the shown list (or Reading…)
+            land(.questions, final: p.final, ended: true, empty: p.tasks == nil) {   // #2259: a partial answer leaves the shown list (or Reading…)
                 put(\.questions, p.tasks)
                 let since: Date? = p.stale || p.refreshing ? p.age.map { now().addingTimeInterval(-TimeInterval($0)) } ?? Date.distantPast : nil
                 put(\.questionsStaleSince, since)
@@ -298,13 +298,13 @@ extension XrayPanelModel {
             failed = p.status != 0
             // #1972: an unchanged poll publishes nothing. #2182; #2183, #2259: a partial or cut read never replaces the
             // rows (Reading… / Updating…); a failed one keeps them (R3)
-            land(.tasks, failed: failed, final: p.final, ended: true, fresh: p.fresh) { put(\.tasks, p.tasks) }   // #2391
+            land(.tasks, failed: failed, final: p.final, ended: true, fresh: p.fresh, empty: p.tasks == nil) { put(\.tasks, p.tasks) }   // #2391, #2525
             if p.status == XrayPanels.overCap { tasksRefused = true }   // #1407: no Tasks read again until the panel is reopened
             if failed { failedMtime = dch.flatMap(mtime) }
         case .questions: break   // #2210: takeQuestions(_ p:), above
         case .memory:
             if p.status == 1 || p.status == 6 || p.status == XrayPanels.overCap { refused.insert(.memory) }   // #2259 (QA n2): as chapters: rows stay, no poll
-            land(.memory, failed: p.status != 0, final: p.final, ended: true, fresh: p.fresh) { takeMemory(p.memory) }   // #2259, #2391
+            land(.memory, failed: p.status != 0, final: p.final, ended: true, fresh: p.fresh, empty: p.memory == nil) { takeMemory(p.memory) }   // #2259, #2391, #2525
         case .chapters:
             put(\.unreachable, false)
             // #1972: each through put: a poll's unchanged answer publishes nothing (no redraw, nothing moves)

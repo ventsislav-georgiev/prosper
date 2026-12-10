@@ -27,8 +27,8 @@
   {
    "name": "2396-variant-counts",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "slot: counts && XrayPillText.slotted(t))",
-   "new": "slot: counts && XrayPillText.slotted(t) && item.count != nil)",
+   "old": "slot: counts && XrayPillText.slotted(item.tab), loading",
+   "new": "slot: counts && XrayPillText.slotted(item.tab) && item.count != nil, loading",
    "expect": "killed"
   },
   {

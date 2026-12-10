@@ -54,9 +54,10 @@ final class XrayBottomLoaderTests: XCTestCase {
         XCTAssertEqual(XrayBottomTitles.state(p, .schedules), .loading)
         let h = XrayQuestionsTabTests.header
         p.takeQuestions((0, XrayHonestLoadingTests.ndjson([h, XrayHonestLoadingTests.done(0)])))
-        XCTAssertEqual(XrayBottomTitles.state(p, .questions), .unavailable, "answered and empty: no loader, the name alone as before")
-        XCTAssertEqual(XrayBottomTitles.title(p, .questions), "Questions")
-        XCTAssertEqual(XrayBottomTitles.spoken(p, .questions), "Questions")
+        // #2525 (folded in from #2520's review): a final empty answer is a known 0, as PRs, Agents and Shells
+        XCTAssertEqual(XrayBottomTitles.state(p, .questions), .known(0), "answered and empty: 0, no loader")
+        XCTAssertEqual(XrayBottomTitles.title(p, .questions), "Questions 0")
+        XCTAssertEqual(XrayBottomTitles.spoken(p, .questions), "Questions, 0 open")
         let q = #"{"question":{"id":"OQ-3","title":"Ship the flag on?","status":"pending","label":"OPEN"}}"#
         p.takeQuestions((0, XrayHonestLoadingTests.ndjson([h, q, XrayHonestLoadingTests.done(1)])))
         XCTAssertEqual(XrayBottomTitles.state(p, .questions), .known(1))

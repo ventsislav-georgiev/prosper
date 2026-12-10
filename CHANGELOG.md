@@ -38,6 +38,9 @@ tag from the now-released section and put it on the new top draft.
 - Agent-change notices look cleaner: a symbol for the kind of change, a bold title that names what changed and how
   ("Prosper Agent Kit 0.4.30 applied"), a quieter line with which session did it and how to roll back, and a small
   close button at the top right that brightens on hover. (#2523)
+- X-ray: every tab now shows its cached or partly loaded rows at once under "Updating…" and swaps in the full list in
+  place when it arrives, instead of saying "Reading…" until then; a tab whose count is not known yet, top or bottom
+  strip, shows the small loader in place of its count, and an empty Questions or Schedules list shows "0". (#2525)
 
 ## v2.191.0
 
