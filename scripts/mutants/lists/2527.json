@@ -1,0 +1,134 @@
+{
+ "entry": 2527,
+ "filter": "XrayFoldedPromptTests|SessionBackendConformanceTests",
+ "mutants": [
+  {
+   "name": "2527-from-not-decoded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "old": "ch.responseFrom = (c[\"response_from\"] as? String).flatMap { DchCtl.anchorOK($0) ? $0 : nil }",
+   "new": "ch.responseFrom = nil",
+   "expect": "killed",
+   "note": "#2527: response_from never read: XrayFoldedPromptTests.testFoldedPromptsTakeTheHoldersResponseWhenTheCopiesWereDropped, SessionBackendConformanceTests.testEveryXrayGoldenDecodesWithTheProductDecoder"
+  },
+  {
+   "name": "2527-from-any-string",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "old": "ch.responseFrom = (c[\"response_from\"] as? String).flatMap { DchCtl.anchorOK($0) ? $0 : nil }",
+   "new": "ch.responseFrom = c[\"response_from\"] as? String",
+   "expect": "killed",
+   "note": "#2527: a value that is no anchor counts as one: XrayFoldedPromptTests.testAnUnresolvedResponseFromSaysALaterPrompt"
+  },
+  {
+   "name": "2527-not-resolved",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "old": "return shared(out, anchors: rows.map { $0[\"anchor\"] as? String })",
+   "new": "return out",
+   "expect": "killed",
+   "note": "#2527: response_from never resolved to the holder: XrayFoldedPromptTests.testFoldedPromptsTakeTheHoldersResponseWhenTheCopiesWereDropped"
+  },
+  {
+   "name": "2527-holder-text-not-taken",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "old": "if ch.response == nil {",
+   "new": "if false {",
+   "expect": "killed",
+   "note": "#2527: a copy dropped by dch's cap stays empty: XrayFoldedPromptTests.testFoldedPromptsTakeTheHoldersResponseWhenTheCopiesWereDropped"
+  },
+  {
+   "name": "2527-kept-copy-overwritten",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "old": "if ch.response == nil {",
+   "new": "if true {",
+   "expect": "killed",
+   "note": "#2527: a kept copy replaced by the holder's: XrayFoldedPromptTests.testFoldedPromptsKeepTheirOwnCopies"
+  },
+  {
+   "name": "2527-self-holder",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "old": ", h != k else { return c }",
+   "new": " else { return c }",
+   "expect": "killed",
+   "note": "#2527: a chapter pointing at itself names its own number: XrayFoldedPromptTests.testAnUnresolvedResponseFromSaysALaterPrompt"
+  },
+  {
+   "name": "2527-shortcut-gone",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapters.swift",
+   "old": "guard chapters.contains(where: { $0.responseFrom != nil }) else { return chapters }",
+   "new": "",
+   "expect": "survives",
+   "note": "#2527: equivalent: a read with no response_from skips building the anchor map (work, not output)"
+  },
+  {
+   "name": "2527-answered-line-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapterCard.swift",
+   "old": "\"Response\", answered(c), r?.head ?? noAnswer(c)",
+   "new": "\"Response\", r?.head ?? noAnswer(c)",
+   "expect": "killed",
+   "note": "#2527: no Answered together line: XrayFoldedPromptTests.testFoldedPromptsTakeTheHoldersResponseWhenTheCopiesWereDropped, testAnUnresolvedResponseFromSaysALaterPrompt"
+  },
+  {
+   "name": "2527-unresolved-no-response-yet",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapterCard.swift",
+   "old": "{ c.responseFrom == nil ? noResponse : nil }",
+   "new": "{ noResponse }",
+   "expect": "killed",
+   "note": "#2527: an unresolved folded prompt says No response yet: XrayFoldedPromptTests.testAnUnresolvedResponseFromSaysALaterPrompt"
+  },
+  {
+   "name": "2527-unresolved-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapterCard.swift",
+   "old": "?? answeredLater",
+   "new": "?? noResponse",
+   "expect": "killed",
+   "note": "#2527: the holder not read falls back to No response yet: XrayFoldedPromptTests.testAnUnresolvedResponseFromSaysALaterPrompt"
+  },
+  {
+   "name": "2527-read-mid-turn",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayChapterCard.swift",
+   "old": "if c.responseFrom == nil, let f = full, let r = f.response {",
+   "new": "if let f = full, let r = f.response {",
+   "expect": "killed",
+   "note": "#2527: the folded prompt's --chapter read shows mid-turn text as its answer: XrayFoldedPromptTests.testTheReadsMidTurnTextIsNotTheFoldedPromptsAnswer"
+  },
+  {
+   "name": "2527-link-not-wired",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "answer: answerChapter(c) == nil ? nil :",
+   "new": "answer: true ? nil :",
+   "expect": "killed",
+   "note": "#2527: the card never links the holder: XrayFoldedPromptTests.testTheRowsJoinByAnchorAndTheLinkOpensTheHoldersCard"
+  },
+  {
+   "name": "2527-link-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "answer: answerChapter(c) == nil ? nil :",
+   "new": "answer: false ? nil :",
+   "expect": "killed",
+   "note": "#2527: a link on every card: XrayFoldedPromptTests.testTheRowsJoinByAnchorAndTheLinkOpensTheHoldersCard (no link on the holder, none when not read)"
+  },
+  {
+   "name": "2527-holder-by-number",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return dchChapters?.last { $0.ordinal == n }",
+   "new": "return dchChapters?.first",
+   "expect": "killed",
+   "note": "#2527: the link opens another row: XrayFoldedPromptTests.testTheRowsJoinByAnchorAndTheLinkOpensTheHoldersCard"
+  },
+  {
+   "name": "2527-open-own-card",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "openChapterCard(h, fromCard: true)",
+   "new": "openChapterCard(c, fromCard: true)",
+   "expect": "killed",
+   "note": "#2527: the link reopens the folded prompt: XrayFoldedPromptTests.testTheRowsJoinByAnchorAndTheLinkOpensTheHoldersCard"
+  },
+  {
+   "name": "2527-not-pushed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "openChapterCard(h, fromCard: true)",
+   "new": "openChapterCard(h)",
+   "expect": "killed",
+   "note": "#2527: the holder's card replaces this one (no Back): XrayFoldedPromptTests.testTheRowsJoinByAnchorAndTheLinkOpensTheHoldersCard"
+  }
+ ]
+}

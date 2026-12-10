@@ -126,7 +126,8 @@ enum XrayChapters {
     static func parse(_ o: [String: Any]) -> [TranscriptOutline.Chapter]? {
         guard o["schema"] as? Int == 1, let list = o["chapters"] as? [Any] else { return nil }
         let cap = TranscriptOutline.titleCap
-        return list.suffix(maxRows).compactMap { $0 as? [String: Any] }.enumerated().map { (k, c) -> TranscriptOutline.Chapter in
+        let rows = list.suffix(maxRows).compactMap { $0 as? [String: Any] }
+        let out = rows.enumerated().map { (k, c) -> TranscriptOutline.Chapter in
             func text(_ key: String, _ max: Int) -> String? { (c[key] as? String).map { String($0.unicodeScalars.prefix(max)) } }
             let auto = c["auto"] as? Bool == true, peer = text("peer", cap), kind = c["kind"] as? String
             // dch README: an auto prompt is titled by its summary, by its title when it has none (a hand-back: its title)
@@ -143,6 +144,24 @@ enum XrayChapters {
             ch.tools = text("tools", toolsCap)
             // dch 1.93.0: `response_cut` stays true; the count is its own field, never read from the text
             if isTrue(c["response_cut"]) { ch.responseCutChars = count(c["response_cut_chars"]) }
+            ch.responseFrom = (c["response_from"] as? String).flatMap { DchCtl.anchorOK($0) ? $0 : nil }   // #2527
+            return ch
+        }
+        return shared(out, anchors: rows.map { $0["anchor"] as? String })
+    }
+
+    /// #2527 (dch #615, #619): a chapter with `response_from` shares the turn response of the chapter at that anchor.
+    /// Its own copy stays when dch kept it; a copy dch dropped under its 4 MiB cap is taken from the holder. The holder
+    /// is found only among `chapters` (same places as `anchors`); one that is not there leaves `answeredWith` nil.
+    static func shared(_ chapters: [TranscriptOutline.Chapter], anchors: [String?]) -> [TranscriptOutline.Chapter] {
+        guard chapters.contains(where: { $0.responseFrom != nil }) else { return chapters }
+        var at: [String: Int] = [:]
+        for (k, a) in zip(chapters.indices, anchors) { if let a { at[a] = k } }   // a repeated anchor: the last, as the follow
+        return chapters.enumerated().map { (k, c) in
+            guard let from = c.responseFrom, let h = at[from], h != k else { return c }
+            var ch = c
+            ch.answeredWith = chapters[h].ordinal
+            if ch.response == nil { (ch.response, ch.responseCutChars) = (chapters[h].response, chapters[h].responseCutChars) }
             return ch
         }
     }

@@ -336,7 +336,9 @@ it ships with. dch's warm request line (`--xray NAME --requests --json`) and loc
 form in `docs/protocol/golden/xray/` (`forms.json` names each form's file and argv); `SessionBackendConformanceTests`
 decodes every one with these decoders, so a decoder change that stops reading the frozen shape fails CI. `--prompts`,
 `--refs` and `--clear` have no golden: only the phone's raw ctl sends the first two, and Prosper reads no answer from
-`--clear`.
+`--clear`. The chapters golden holds a prompt sent while a turn ran (dch #615): its chapter carries `response_from`,
+the anchor of the chapter holding the turn's response; a shim that leaves it out gets "No response yet." on that
+prompt's card (#2527).
 
 **dch today:** `--xray NAME <form> --json`, read as one JSON object, except the follow form, a stream of JSON lines
 (`AgentWindow/XrayPanel.swift:80-90`, `Server/DchCtl.swift:316-330`). A record target is `FILE.json` in place of

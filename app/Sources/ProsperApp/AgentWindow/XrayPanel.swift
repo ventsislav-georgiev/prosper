@@ -2257,9 +2257,29 @@ final class XrayPanelModel: ObservableObject {
                 read.take(r)
             }
         }
-        (fromCard ? pushRef ?? presentRef : presentRef)(AnyView(XrayChapterCard(chapter: c, read: read, refs: refs?.entries ?? [],
-                                           link: { [weak self] in self?.openLink($0) ?? .discarded }, match: filter)),
+        (fromCard ? pushRef ?? presentRef : presentRef)(AnyView(chapterCardView(c, read: read)),
                    XrayChapterCard.size) { [weak read] in read?.cancel() }
+    }
+
+    /// The chapter card as openChapterCard presents it. #2527: with the "Answered together with #<n>" link when the
+    /// holding prompt is among the chapters read.
+    func chapterCardView(_ c: TranscriptOutline.Chapter, read: XrayChapterRead) -> XrayChapterCard {
+        XrayChapterCard(chapter: c, read: read, refs: refs?.entries ?? [], link: { [weak self] in self?.openLink($0) ?? .discarded },
+                        match: filter, answer: answerChapter(c) == nil ? nil : { [weak self] in self?.openHolder(c) })
+    }
+
+    /// #2527: the chapter holding a folded-in prompt's shared response (its `answeredWith`), among the chapters read;
+    /// nil for a chapter that answers for itself or whose holder is not read.
+    func answerChapter(_ c: TranscriptOutline.Chapter) -> TranscriptOutline.Chapter? {
+        guard let n = c.answeredWith else { return nil }
+        return dchChapters?.last { $0.ordinal == n }
+    }
+
+    /// #2527: the card's "Answered together with #<n>": that prompt's card, the way its row opens it (activate),
+    /// pushed over this card (#1944) so Back returns here.
+    func openHolder(_ c: TranscriptOutline.Chapter) {
+        guard let h = answerChapter(c) else { return }
+        openChapterCard(h, fromCard: true)
     }
 
     /// #1472: a link in the chapter card (XrayRefLink.open's rule): a ref of this panel's read opens

@@ -49,6 +49,8 @@ tag from the now-released section and put it on the new top draft.
   choice. (#2526)
 - Agent kits: a kit's environment settings show by name only in the change notice, the control log and the control
   reply, never their values. (#2529)
+- X-ray Prompts: a prompt you sent while the agent was busy now shows the answer it shared with your next prompt and
+  an "Answered together with #<n>" link to that prompt, instead of "No response yet". (#2527)
 
 ## v2.191.0
 

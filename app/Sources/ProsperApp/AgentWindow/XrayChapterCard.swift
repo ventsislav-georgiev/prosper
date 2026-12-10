@@ -14,9 +14,23 @@ struct XrayChapterCard: View {
     var link: (URL) -> XrayRefLink.Outcome = { _ in .discarded }
     /// #1814: the drawer's filter when the card opened; highlighted in the prompt and the response.
     var match = ""
+    /// #2527: opens the card of the prompt that holds this one's shared response (XrayPanelModel.openHolder); nil: no link.
+    var answer: (() -> Void)? = nil
 
     static let size = XrayMemoryCard.size
     static let noResponse = "No response yet."
+    static let answeredLater = "Answered together with a later prompt"
+
+    /// #2527: a prompt sent while a turn ran (dch `response_from`): "Answered together with #<n>", n the number the
+    /// Prompts tab shows for the holding prompt; that prompt not among the chapters read: the later-prompt line.
+    /// nil for a chapter that answers for itself.
+    static func answered(_ c: TranscriptOutline.Chapter) -> String? {
+        guard c.responseFrom != nil else { return nil }
+        return c.answeredWith.map { "Answered together with #\($0)" } ?? answeredLater
+    }
+
+    /// #2527: the Response text when there is none: "No response yet." only for a chapter that answers for itself.
+    static func noAnswer(_ c: TranscriptOutline.Chapter) -> String? { c.responseFrom == nil ? noResponse : nil }
 
     /// "Prompt 3", after dch's mark when it has one (another session's message, a hand-back, an automatic prompt).
     /// #1764: a recap title's card the panel's prompts do not hold (XrayPanelModel.recapOrdinal) is "Earlier prompt".
@@ -55,8 +69,10 @@ struct XrayChapterCard: View {
 
     /// #1472 b: the whole final response (the read's last assistant text, else the capped one); nil: none yet.
     /// #1487: the chapter's own response with dch's `response_cut_chars` is split at its "\u{2026}" line.
+    /// #2527: a chapter with `response_from` keeps the shared turn response: its own --chapter read ends at the later
+    /// prompt, so its last assistant entry is mid-turn text, never the answer.
     static func responseParts(_ c: TranscriptOutline.Chapter, _ full: XrayChapterRead.Full?) -> Parts? {
-        if let f = full, let r = f.response {
+        if c.responseFrom == nil, let f = full, let r = f.response {
             return Parts(head: r, note: f.responseCutChars.map(XrayChapters.cutLine) ?? (f.responseCut ? XrayChapterRead.cutNote : nil), tail: f.responseTail)
         }
         guard let raw = c.response else { return nil }
@@ -75,7 +91,7 @@ struct XrayChapterCard: View {
     static func text(_ c: TranscriptOutline.Chapter, full: XrayChapterRead.Full? = nil, note: String? = nil) -> String {
         let p = promptParts(c, full), r = responseParts(c, full)
         return [heading(c), p.head, p.note, p.tail, tools(c).map { "Tools: " + $0 },
-                "Response", r?.head ?? noResponse, r?.note, r?.tail, note]
+                "Response", answered(c), r?.head ?? noAnswer(c), r?.note, r?.tail, note]
             .compactMap { $0 }.joined(separator: "\n")
     }
 
@@ -97,8 +113,11 @@ struct XrayChapterCard: View {
                         Text(verbatim: "Tools: " + t).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
                     }
                     Text(verbatim: "Response").font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                    answerText(rp?.head, empty: Self.noResponse)
-                        .accessibilityLabel("Response: \(rp?.head ?? Self.noResponse)")
+                    if let a = Self.answered(chapter) { answeredLine(a) }   // #2527
+                    if let empty = rp == nil ? Self.noAnswer(chapter) : "" {
+                        answerText(rp?.head, empty: empty)
+                            .accessibilityLabel("Response: \(rp?.head ?? empty)")
+                    }
                     if let n = rp?.note { faint(n) }
                     if let t = rp?.tail { answerText(t, empty: "") }
                     if let n = read.note { faint(n) }
@@ -120,6 +139,17 @@ struct XrayChapterCard: View {
                 Text(verbatim: empty).font(Neon.font(11)).foregroundStyle(XrayInk.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }
+        }
+    }
+
+    /// #2527: the "Answered together with" line; a link to the holding prompt's card when it is among the chapters read.
+    @ViewBuilder private func answeredLine(_ s: String) -> some View {
+        if let answer, chapter.answeredWith != nil {
+            Button(action: answer) { Text(verbatim: s).underline() }
+                .buttonStyle(.plain).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.accentInk)   // #2049: the readable accent
+                .accessibilityLabel(s).accessibilityAddTraits(.isLink)
+        } else {
+            faint(s)
         }
     }
 

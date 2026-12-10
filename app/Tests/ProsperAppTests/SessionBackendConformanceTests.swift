@@ -151,13 +151,17 @@ final class SessionBackendConformanceTests: XCTestCase {
         var decoded: Set<String> = []
 
         let chapters = try Self.golden("chapters.json")
-        XCTAssertEqual(XrayChapters.parse(chapters)?.map(\.title), ["Fix the login test"])
+        XCTAssertEqual(XrayChapters.parse(chapters)?.map(\.title), ["Fix the login test", "And rerun the api suite"])
         XCTAssertEqual(XrayChapters.parse(chapters)?.first?.response, "Done: login fixed")
+        // #2527 (dch #615): the first prompt was folded into the second's turn: response_from names the holder
+        XCTAssertEqual(XrayChapters.parse(chapters)?.first?.responseFrom, "c1:120")
+        XCTAssertEqual(XrayChapters.parse(chapters)?.first?.answeredWith, 2)
+        XCTAssertTrue(XrayChapters.parse(chapters)?.last?.responseFrom == nil)
         XCTAssertEqual(XrayRefs.parse(chapters)?.entries.map(\.key), ["issue:#12"])
         XCTAssertEqual(XrayChapters.corpus(chapters)?.corpus, "claude")
         let panel = XrayPanelModel.parse(.chapters, (0, chapters), refs: true)
-        XCTAssertEqual(panel.chapters?.count, 1)
-        XCTAssertEqual(panel.anchors, ["c1:0": 1])
+        XCTAssertEqual(panel.chapters?.count, 2)
+        XCTAssertEqual(panel.anchors, ["c1:0": 1, "c1:120": 2])
         decoded.insert("chapters")
 
         let tasks = XrayPanelModel.parse(.tasks, (0, try Self.golden("tasks.jsonl")))

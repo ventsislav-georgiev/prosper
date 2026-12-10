@@ -26,6 +26,12 @@ enum TranscriptOutline {
         var tools: String? = nil
         /// #1487 (dch 1.93.0): scalars dch left out of the middle of `response` (its "\n\u{2026}\n" line); nil: not cut, or no count.
         var responseCutChars: Int? = nil
+        /// #2527 (dch #615, 1.152.0): a prompt sent while a turn ran: dch's `response_from`, the anchor of the chapter
+        /// holding that turn's response; nil: the chapter answers for itself.
+        var responseFrom: String? = nil
+        /// #2527: the holding chapter's ordinal (the number the Prompts tab shows) when it is among the chapters read;
+        /// nil: not read (outside the window or cut).
+        var answeredWith: Int? = nil
 
         enum From: Equatable, Sendable { case own, auto, peer }
         /// dch's row kinds: auto (hidden until shown), peer (dch xv_xs: a peer that is not auto; shown, can be hidden), own.
