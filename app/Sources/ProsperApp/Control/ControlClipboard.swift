@@ -51,6 +51,7 @@ enum ControlClipboard {
         let written = pb.changeCount
         ignoreHistory(written)
         return ControlChange(summary: OutsideText.shown(text, max: summaryMax), verb: "copied to the clipboard",
+                             object: "\u{201C}\(OutsideText.shown(text, max: 40))\u{201D}",
                              undo: { restore(previous, to: pb, ifChangeCount: written) })
     }
 

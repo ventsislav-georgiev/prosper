@@ -337,7 +337,9 @@ enum ControlKits {
                     }
                 }
             }
-            return ControlChange(summary: summary, result: done.json, verb: "installed an agent kit", undo: undo)
+            return ControlChange(summary: summary, result: done.json, verb: "installed", object: "\(title(rec)) \(rec.manifest.extension.version)",
+                                 note: done.first ? nil : "No Undo: it was applied before", undo: undo,
+                                 body: agent.slots.joined(separator: "\n"))
         } catch {
             await putBack()
             throw error
@@ -357,7 +359,7 @@ enum ControlKits {
         do {
             let done = try await applyKit(o, id, args, agent: agent)
             return ControlChange(summary: "\(title(t.rec)), \(approvedLine(agent)) (no Undo: kits.rollback goes back a version)" + slotsLine(agent), result: done.json,
-                                 verb: "applied an agent kit")
+                                 verb: "applied", object: "\(title(t.rec)) \(t.rec.manifest.extension.version)", note: "Roll back in Settings", body: agent.slots.joined(separator: "\n"))
         } catch {
             // nothing applied: the trust this call granted goes back
             if !wasTrusted { try? ControlExtensions.loaded().untrust(id: id) }
@@ -388,7 +390,8 @@ enum ControlKits {
         out["live"] = rt.current.map { .string($0.live.version) } ?? .null
         out["approved"] = approved(agent)
         let what = verb == "remove" ? (ids.map { $0.joined(separator: ", ") } ?? "the whole kit") : verb
-        return ControlChange(summary: "\(title(t.rec)): \(what), \(approvedLine(agent)) (no Undo)", result: .object(out), verb: ["repair": "repaired", "rollback": "rolled back"][verb, default: "removed"] + " an agent kit")
+        return ControlChange(summary: "\(title(t.rec)): \(what), \(approvedLine(agent)) (no Undo)", result: .object(out), verb: ["repair": "repaired", "rollback": "rolled back"][verb, default: "removed"],
+                             object: title(t.rec), note: "No Undo")
     }
 
     /// As ControlCommand.change (switch-gated in reply, notice, log line), awaited: reply(to:) calls runAsync, never run.

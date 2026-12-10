@@ -46,9 +46,9 @@
   },
   {
    "name": "no-notice-clean",
-   "file": "app/Sources/ProsperApp/Control/ControlSessionsTalk.swift",
-   "old": "failed: \\(OutsideText.shown(why, max: 200))\", nil, name)",
-   "new": "failed: \\(why)\", nil, name)",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "detail: OutsideText.shown(why, max: 200)), nil, session)",
+   "new": "detail: why), nil, session)",
    "expect": "killed"
   },
   {

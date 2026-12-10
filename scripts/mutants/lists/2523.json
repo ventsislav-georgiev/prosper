@@ -1,0 +1,216 @@
+{
+ "entry": "2523",
+ "filter": "ControlNoticeTests|ControlExtensionsTests|ControlKitsTests",
+ "mutants": [
+  {
+   "name": "object_ignored",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "if let object, !object.isEmpty {",
+   "new": "if let object, object.isEmpty {",
+   "expect": "killed"
+  },
+  {
+   "name": "empty_object_titles",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "if let object, !object.isEmpty {",
+   "new": "if let object {",
+   "expect": "killed"
+  },
+  {
+   "name": "empty_verb_spaced",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "title = verb.isEmpty ? object : \"\\(object) \\(verb)\"",
+   "new": "title = \"\\(object) \\(verb)\"",
+   "expect": "killed"
+  },
+  {
+   "name": "fallback_drops_verb",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "title = verb.prefix(1).uppercased() + verb.dropFirst() + \": \" + summary",
+   "new": "title = summary",
+   "expect": "killed"
+  },
+  {
+   "name": "note_dropped",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "if let note, !note.isEmpty { detail +=",
+   "new": "if let note, !note.isEmpty, note.isEmpty { detail +=",
+   "expect": "killed"
+  },
+  {
+   "name": "empty_note_added",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "if let note, !note.isEmpty { detail +=",
+   "new": "if let note { detail +=",
+   "expect": "killed"
+  },
+  {
+   "name": "empty_body_message",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "if let body, !body.isEmpty { shown = messageBody(body) }",
+   "new": "if let body { shown = messageBody(body) }",
+   "expect": "killed"
+  },
+  {
+   "name": "kit_slots_not_shown",
+   "file": "app/Sources/ProsperApp/Control/ControlKits.swift",
+   "old": "undo: undo,\n                                 body: agent.slots.joined(separator: \"\\n\"))",
+   "new": "undo: undo)",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_kits",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"kits\": \"shippingbox\"",
+   "new": "case \"kits-x\": \"shippingbox\"",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_sessions",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"sessions\": \"terminal\"",
+   "new": "case \"sessions-x\": \"terminal\"",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_settings",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"settings\", \"themes\": \"gearshape\"",
+   "new": "case \"themes\": \"gearshape\"",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_themes",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"settings\", \"themes\": \"gearshape\"",
+   "new": "case \"settings\": \"gearshape\"",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_clipboard",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"clipboard\": \"doc.on.clipboard\"",
+   "new": "case \"clipboard-x\": \"doc.on.clipboard\"",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_layouts",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"layouts\", \"layout\": \"rectangle.split.2x1\"",
+   "new": "case \"layout\": \"rectangle.split.2x1\"",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_layout",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"layouts\", \"layout\": \"rectangle.split.2x1\"",
+   "new": "case \"layouts\": \"rectangle.split.2x1\"",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_snippets",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"snippets\": \"text.quote\"",
+   "new": "case \"snippets-x\": \"text.quote\"",
+   "expect": "killed"
+  },
+  {
+   "name": "symbol_actions",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "case \"actions\": \"bolt\"",
+   "new": "case \"actions-x\": \"bolt\"",
+   "expect": "killed"
+  },
+  {
+   "name": "object_not_cleaned",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "object: object.map { OutsideText.shown($0, max: Self.objectMax) },",
+   "new": "object: object,",
+   "expect": "killed"
+  },
+  {
+   "name": "note_not_cleaned",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "note: note.map { OutsideText.shown($0, max: Self.noteMax) })",
+   "new": "note: note)",
+   "expect": "killed"
+  },
+  {
+   "name": "record_drops_object_note",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "session: c.session, object: c.object, note: c.note)",
+   "new": "session: c.session)",
+   "expect": "killed"
+  },
+  {
+   "name": "never_wide",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "> Self.titleLines { w = Self.wideWidth }",
+   "new": "> 99 { w = Self.wideWidth }",
+   "expect": "killed"
+  },
+  {
+   "name": "undo_room_always",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "(pendingUndo == nil ? 0 : Self.undoWidth + 8)",
+   "new": "(Self.undoWidth + 8)",
+   "expect": "killed"
+  },
+  {
+   "name": "close_top_left",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "closeButton?.frame = NSRect(x: w - Self.side - Self.closeSide,",
+   "new": "closeButton?.frame = NSRect(x: Self.side,",
+   "expect": "killed"
+  },
+  {
+   "name": "close_off_title_row",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "y: firstLine - Self.closeSide / 2,",
+   "new": "y: Self.pad,",
+   "expect": "killed"
+  },
+  {
+   "name": "close_no_hover",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "contentTintColor = hovered ? hover : rest",
+   "new": "contentTintColor = rest",
+   "expect": "killed"
+  },
+  {
+   "name": "detail_never_hidden",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "detail?.isHidden = c.detail.isEmpty",
+   "new": "detail?.isHidden = false",
+   "expect": "killed"
+  },
+  {
+   "name": "line_count_floor",
+   "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
+   "old": "guard !s.isEmpty, width > 4 else { return 1 }",
+   "new": "guard !s.isEmpty, width > 4 else { return 0 }",
+   "expect": "killed"
+  },
+  {
+   "name": "extension_off_reads_on",
+   "file": "app/Sources/ProsperApp/Control/ControlExtensions.swift",
+   "old": "verb: on ? \"turned on\" : \"turned off\"",
+   "new": "verb: \"turned on\"",
+   "expect": "killed"
+  },
+  {
+   "name": "kit_install_note_always",
+   "file": "app/Sources/ProsperApp/Control/ControlKits.swift",
+   "old": "note: done.first ? nil : \"No Undo: it was applied before\"",
+   "new": "note: \"No Undo: it was applied before\"",
+   "expect": "killed"
+  },
+  {
+   "name": "kit_install_note_never",
+   "file": "app/Sources/ProsperApp/Control/ControlKits.swift",
+   "old": "note: done.first ? nil : \"No Undo: it was applied before\"",
+   "new": "note: nil",
+   "expect": "killed"
+  }
+ ]
+}

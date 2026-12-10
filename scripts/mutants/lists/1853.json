@@ -28,8 +28,8 @@
   {
    "name": "delete_gets_undo",
    "file": "app/Sources/ProsperApp/Control/ControlLayouts.swift",
-   "old": "a layout\")",
-   "new": "a layout\", undo: {})",
+   "old": "\"Final: it cannot be undone\")",
+   "new": "\"Final: it cannot be undone\", undo: {})",
    "expect": "killed",
    "note": "#1884/#1885 past GUARD: deletes less (an empty undo closure, so nothing is restored or removed)"
   }

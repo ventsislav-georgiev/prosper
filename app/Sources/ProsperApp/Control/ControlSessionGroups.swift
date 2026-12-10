@@ -97,7 +97,7 @@ enum ControlSessionGroups {
         guard list != old else { throw ControlError("these are already the groups") }
         store(list)
         return ControlChange(summary: list.isEmpty ? "no session groups" : "groups " + list.map(\.name).joined(separator: ", "),
-                             result: .number(Double(list.count)), verb: "set session groups", undo: {
+                             result: .number(Double(list.count)), verb: "set", object: "Session groups", undo: {
             // n168: only while the groups are still what this call stored (Settings or a phone may have changed them).
             guard Preferences.agentIslandSessionGroups == list else { return }
             store(old)
@@ -125,7 +125,7 @@ enum ControlSessionGroups {
         guard wasHistory || was != target else { throw ControlError("that tab is already shown") }
         showGroup(target)
         let name = target.flatMap { id in shown.first { $0.id == id }?.name } ?? "Sessions"
-        return ControlChange(summary: name, result: .string(target ?? sessionsTab), verb: "showed a tab", undo: {
+        return ControlChange(summary: name, result: .string(target ?? sessionsTab), verb: "shown", object: "\(name) tab", undo: {
             if wasHistory { showHistory() } else { showGroup(was) }
         })
     }
@@ -148,7 +148,7 @@ enum ControlSessionGroups {
             throw ControlError("\(r.title) has been idle \(unpinRefusedFromDays) days or more: dch may delete it once unpinned, so unpin it yourself in History")
         }
         pinRecord(r)
-        return ControlChange(summary: r.title, result: .string(ControlSessions.recordID(r)), verb: pinned ? "pinned" : "unpinned", undo: {
+        return ControlChange(summary: r.title, result: .string(ControlSessions.recordID(r)), verb: pinned ? "pinned" : "unpinned", object: r.title, undo: {
             // Re-read at the click: the record may have moved or been edited meanwhile.
             guard let now = try? ControlSessions.store(),
                   let back = ControlSessions.records(now).first(where: { ControlSessions.recordID($0) == id }), back.pinned == pinned else { return }

@@ -33,7 +33,7 @@ final class ControlInfoTests: XCTestCase {
     private func call(_ cmd: String, _ args: [String: ControlJSON] = [:]) async -> ControlReply {
         var r = ControlRegistry()
         let changes = ControlChanges()
-        changes.present = { [weak self] text, _, _ in self?.shown.append(text) }
+        changes.present = { [weak self] text, _, _ in self?.shown.append(text.text) }
         r.changes = changes
         ControlRegistry.registerInfo(&r)
         return await r.reply(to: try! JSONEncoder().encode(ControlRequest(cmd: cmd, args: args)))
@@ -49,7 +49,7 @@ final class ControlInfoTests: XCTestCase {
     func testNotifyShowsACleanedNoticeAndIsNotUndoable() async {
         let r = await call("notify", ["title": .string("Build\u{202E} done"), "body": .string("all\u{0007} green")])
         XCTAssertTrue(r.ok, "\(r)")
-        XCTAssertEqual(shown, ["Agent notified: Build done: all green"])
+        XCTAssertEqual(shown, ["Build done: all green\nby an agent"])
     }
 
     func testNotifyIsRefusedWhileTheSettingsSwitchIsOff() async {
@@ -74,19 +74,19 @@ final class ControlInfoTests: XCTestCase {
         clock = clock.addingTimeInterval(1)
         let later = await call("notify", ["title": .string("c"), "body": .string("")])
         XCTAssertTrue(later.ok)
-        XCTAssertEqual(shown, ["Agent notified: a", "Agent notified: c"])
+        XCTAssertEqual(shown, ["a\nby an agent", "c\nby an agent"])
     }
 
     /// n179: a body that cleans to nothing leaves the title alone (an uncleaned body would add ": ").
     func testNotifyBodyOfOnlyAnUnseenCharacterIsDropped() async {
         let r = await call("notify", ["title": .string("t"), "body": .string("\u{200B}")])
         XCTAssertTrue(r.ok, "\(r)")
-        XCTAssertEqual(shown, ["Agent notified: t"])
+        XCTAssertEqual(shown, ["t\nby an agent"])
     }
 
     func testNotifyBoundsTitleAndBody() async {
         _ = await call("notify", ["title": .string(String(repeating: "t", count: 500)), "body": .string(String(repeating: "b", count: 500))])
-        XCTAssertTrue((shown.last?.count ?? 999) <= "Agent notified: ".count + ControlChanges.summaryMax)
+        XCTAssertTrue((shown.last?.count ?? 999) <= ControlChanges.objectMax + "\nby an agent".count)
     }
 
     /// #1883: title and body are each cleaned before they are cut: unseen characters ahead of the text never fill the cut.
@@ -95,7 +95,7 @@ final class ControlInfoTests: XCTestCase {
         let pad = String(repeating: "\u{0007}", count: 300)
         let r = await call("notify", ["title": .string(pad + "Done"), "body": .string(pad + "ok")])
         XCTAssertTrue(r.ok, "\(r)")
-        XCTAssertEqual(shown, ["Agent notified: Done: ok"])
+        XCTAssertEqual(shown, ["Done: ok\nby an agent"])
     }
 
     // MARK: - stats.get
@@ -199,7 +199,7 @@ final class ControlInfoTests: XCTestCase {
         XCTAssertEqual(o["note"], .string(ControlInfo.installNote))
         XCTAssertEqual(runs, 1)
         XCTAssertEqual(shown.count, 1)
-        XCTAssertTrue(shown.last?.hasPrefix("Agent started an update install: ") == true, "\(shown)")
+        XCTAssertTrue(shown.last?.hasPrefix("Prosper ") == true && shown.last?.hasSuffix(" installing\nby an agent · Prosper relaunches by itself") == true, "\(shown)")
     }
 
     func testUpdatesInstallUpToDateStartsNothingAndShowsNothing() async {

@@ -110,7 +110,8 @@ enum ControlTextViewer {
         guard Preferences.agentControlEnabled else { throw ControlError(ControlChanges.offError) }
         open(url)
         let shown = OutsideText.shown(url.path, max: 200)
-        return ControlChange(summary: shown, result: .object(["opened": .string(shown)]), verb: "opened a file in Text Viewer")
+        return ControlChange(summary: shown, result: .object(["opened": .string(shown)]), verb: "opened in Text Viewer",
+                             object: url.lastPathComponent)
     }
 
     /// As ControlCommand.change (switch-gated, notice, log line, no undo), awaited: reply(to:) calls runAsync, never run.

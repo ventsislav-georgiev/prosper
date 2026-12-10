@@ -5,15 +5,15 @@
   {
    "name": "middle_reverted_to_tail",
    "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "multi ? .byTruncatingMiddle : .byTruncatingTail",
-   "new": "multi ? .byTruncatingTail : .byTruncatingTail",
+   "old": "text.lineBreakMode = .byWordWrapping",
+   "new": "text.lineBreakMode = .byTruncatingTail",
    "expect": "killed"
   },
   {
    "name": "restore_to_tail_removed",
    "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "multi ? .byTruncatingMiddle : .byTruncatingTail",
-   "new": "multi ? .byTruncatingMiddle : .byTruncatingMiddle",
+   "old": "text.maximumNumberOfLines = Self.titleLines",
+   "new": "text.maximumNumberOfLines = 1",
    "expect": "killed"
   }
  ]

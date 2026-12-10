@@ -82,7 +82,7 @@ enum ControlLayouts {
         }
         guard m.parked != nil || target.id != m.layout.id else { throw ControlError("\(target.name) is already the active layout") }
         if let r = m.switchLayout(target.id) { throw ControlError(message(r)) }
-        return ControlChange(summary: "switch to \(target.name)", result: .string(target.id.uuidString), verb: "switched layout",
+        return ControlChange(summary: "switch to \(target.name)", result: .string(target.id.uuidString), verb: "shown", object: "Layout \(target.name)",
                              undo: { [weak m] in _ = m?.switchLayout(before) })
     }
 
@@ -97,7 +97,7 @@ enum ControlLayouts {
         let made = m.layout.id
         if let n = ControlSessions.string(args, "name") { m.renameLayout(made, to: n) }
         let shown = rows(m).first { $0.id == made }?.name ?? "new layout"
-        return ControlChange(summary: "new layout \(shown)", result: .string(made.uuidString), verb: "made a layout",
+        return ControlChange(summary: "new layout \(shown)", result: .string(made.uuidString), verb: "made", object: "Layout \(shown)",
                              undo: { [weak m] in _ = m?.deleteLayout(made) })
     }
 
@@ -111,7 +111,7 @@ enum ControlLayouts {
         let old = r.active ? m.layout.name : m.layouts?.layouts.first { $0.id == r.id }?.name
         if let why = m.renameLayout(r.id, to: raw) { throw ControlError(message(why)) }
         let now = rows(m).first { $0.id == r.id }?.name ?? raw
-        return ControlChange(summary: "\(r.name) to \(now)", result: .string(r.id.uuidString), verb: "renamed a layout",
+        return ControlChange(summary: "\(r.name) to \(now)", result: .string(r.id.uuidString), verb: "renamed to \(now)", object: "Layout \(r.name)",
                              undo: { [weak m] in _ = m?.renameLayout(r.id, to: old) })
     }
 
@@ -123,7 +123,7 @@ enum ControlLayouts {
         let m = try openModel()
         let r = try find(id: try ControlSessions.required(args, "id"), name: nil, in: m)
         if let why = m.deleteLayout(r.id) { throw ControlError(message(why)) }
-        return ControlChange(summary: "\(r.name) (final: it cannot be undone)", result: .string(r.id.uuidString), verb: "deleted a layout")
+        return ControlChange(summary: "\(r.name) (final: it cannot be undone)", result: .string(r.id.uuidString), verb: "deleted", object: "Layout \(r.name)", note: "Final: it cannot be undone")
     }
 }
 

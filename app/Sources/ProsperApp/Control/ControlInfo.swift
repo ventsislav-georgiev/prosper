@@ -41,7 +41,7 @@ enum ControlInfo {
             throw ControlError("notify is limited to one per \(Int(notifyGap)) seconds")
         }
         lastNotify = at
-        return ControlChange(summary: body.isEmpty ? title : "\(title): \(body)", verb: "notified")
+        return ControlChange(summary: body.isEmpty ? title : "\(title): \(body)", verb: "", object: body.isEmpty ? title : "\(title): \(body)")
     }
 
     static func resetNotify() { lastNotify = nil }
@@ -134,7 +134,8 @@ enum ControlInfo {
             let latest = OutsideText.shown(v, max: 32)
             lastProbe = nil // the kept updates.check answer is stale once an install starts
             let o: ControlJSON = .object(["started": .bool(true), "current": .string(current), "latest": .string(latest), "note": .string(installNote)])
-            return (o, ControlChange(summary: "\(current) to \(latest); Prosper relaunches by itself (no Undo)", result: o, verb: "started an update install"))
+            return (o, ControlChange(summary: "\(current) to \(latest); Prosper relaunches by itself (no Undo)", result: o, verb: "installing", object: "Prosper \(latest)",
+                                                     note: "Prosper relaunches by itself"))
         }
     }
 }
@@ -160,7 +161,8 @@ extension ControlRegistry {
                                   run: { _, _ in throw ControlError("updates.install awaits its answer: send it through the control channel") },
                                   runAsync: { reg, _ in
             let (o, c) = try await ControlInfo.updatesInstall()
-            if let c { reg.changes.record(command: "updates.install", summary: c.summary, verb: c.verb, undo: nil, sender: reg.sender) }
+            if let c { reg.changes.record(command: "updates.install", summary: c.summary, verb: c.verb, undo: nil, sender: reg.sender,
+                                                  object: c.object, note: c.note) }
             return o
         }))
     }

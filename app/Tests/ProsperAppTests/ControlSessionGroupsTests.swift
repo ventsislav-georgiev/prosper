@@ -38,7 +38,7 @@ final class ControlSessionGroupsTests: XCTestCase {
         ControlSessionGroups.pinRecord = { self.pinned.append($0.name) }
         ControlSessionGroups.now = { AgentWindowD1Tests.now }
         let changes = ControlChanges()
-        changes.present = { text, _, _ in self.notices.append(text) }
+        changes.present = { text, _, _ in self.notices.append(text.text) }
         try body(changes)
     }
 
@@ -151,8 +151,8 @@ final class ControlSessionGroupsTests: XCTestCase {
             XCTAssertEqual(stored.count, 1)
             XCTAssertEqual(c.result, .number(2))
             XCTAssertNotNil(c.undo)
-            let entry = changes.record(command: "sessions.groups.set", summary: c.summary, verb: c.verb, undo: c.undo)
-            XCTAssertEqual(notices.last, "Agent set session groups: groups qa, Docs")
+            let entry = changes.record(command: "sessions.groups.set", summary: c.summary, verb: c.verb, undo: c.undo, object: c.object)
+            XCTAssertEqual(notices.last, "Session groups set\nby an agent")
             XCTAssertTrue(changes.undo(entry.id))
             XCTAssertEqual(Preferences.agentIslandSessionGroups, [SessionGroup(id: "keep", name: "Qa", pattern: "qa")])
             XCTAssertEqual(stored.count, 2)

@@ -38,7 +38,7 @@ enum ControlExtensions {
         guard record.enabled != on else { throw ControlError("\(title) is already \(on ? "on" : "off")") }
         let was = record.enabled
         try reg.setEnabled(on, id: id)
-        return ControlChange(summary: "\(title) \(on ? "on" : "off")", result: row(record)) {
+        return ControlChange(summary: "\(title) \(on ? "on" : "off")", result: row(record), verb: on ? "turned on" : "turned off", object: title) {
             // The extension may be gone by the time Undo is clicked: nothing left to flip back.
             try? reg.setEnabled(was, id: id)
         }
@@ -83,7 +83,8 @@ enum ControlExtensions {
         let outcomes = rows.compactMap { row -> ControlJSON? in if case .object(let r) = row { return r["outcome"] } else { return nil } }
         let count = { (o: String) in outcomes.filter { $0 == .string(o) }.count }
         let summary = "checked \(rows.count): \(count("updated")) updated, \(count("held")) held, \(count("failed")) failed (no Undo: an update is a reinstall)"
-        return ControlChange(summary: summary, result: .object(["results": got]), verb: "updated extensions")
+        return ControlChange(summary: summary, result: .object(["results": got]), verb: "checked for updates", object: "Extensions",
+                             note: "\(count("updated")) updated, \(count("held")) held, \(count("failed")) failed, no Undo")
     }
 
     /// #1903 seams for extensions.publish (rows: fakes; never the network, never the stored session).
@@ -131,7 +132,8 @@ enum ControlExtensions {
         let members = plan.members.map { ControlJSON.string(OutsideText.shown(String($0.dropFirst(2)), max: 400)) }
         return ControlChange(summary: "\(title) \(shownVersion), \(members.count) file\(members.count == 1 ? "" : "s") (no Undo: a published version stays live)",
                              result: .object(["id": .string(id), "version": .string(shownVersion), "members": .array(members)]),
-                             verb: "published to the Marketplace")
+                             verb: "published to the Marketplace", object: "\(title) \(shownVersion)",
+                             note: "No Undo: a published version stays live")
     }
 
     static func themes() -> ControlJSON {

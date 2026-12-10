@@ -28,7 +28,7 @@ final class ControlKitsTests: XCTestCase {
         var r = ControlRegistry()
         ControlRegistry.registerKits(&r)
         let changes = ControlChanges()
-        changes.present = { [weak self] text, _, _ in self?.notices.append(text) }
+        changes.present = { [weak self] text, _, _ in self?.notices.append(text.text) }
         r.changes = changes
         return r
     }
@@ -151,7 +151,8 @@ final class ControlKitsTests: XCTestCase {
     func testInstallFromAFolderClosesTheSelectionStoresTheSettingAndAppliesOnce() async throws {
         let e = try kitPaneEnv()
         let (reg, o) = installEnv(e)
-        let reply = await call(registry(), "kits.install", ["source": .string(try source(e)), "off": .array([.string("tools")]),
+        let r = registry()
+        let reply = await call(r, "kits.install", ["source": .string(try source(e)), "off": .array([.string("tools")]),
                                                             "settings": .object(["default_repo": .string("example/repo")])])
         XCTAssertTrue(reply.ok, reply.error ?? "")
         XCTAssertEqual(reg.record(id: Self.ext)?.trusted, true, "trusted through the Trust button's call")
@@ -170,8 +171,9 @@ final class ControlKitsTests: XCTestCase {
             return path.hasSuffix("/claude home/CLAUDE.md") && f["action"] == .string("apply") && f["change"] == .string("edit")
         }, "the CLAUDE.md edit is listed: \(files)")
         XCTAssertEqual(notices.count, 1)
-        XCTAssertTrue(notices.last?.hasPrefix("Agent installed an agent kit:") == true, "\(notices)")
-        XCTAssertTrue(notices.last?.contains("\(files.count) config file change") == true, "the log line counts them: \(notices)")
+        XCTAssertTrue(notices.last?.contains(" installed\nby an agent\n") == true, "\(notices)")
+        XCTAssertTrue(r.changes.entries.last?.summary.contains("\(files.count) config file change") == true, "the log line counts them")
+        XCTAssertFalse(notices.last?.contains(" · ") == true, "a first install has Undo: no note")
     }
 
     func testARefusedSelectionWritesNothingAndPutsTheInstallBack() async throws {
@@ -328,6 +330,7 @@ final class ControlKitsTests: XCTestCase {
         let entry = try XCTUnwrap(r.changes.entries.last)
         XCTAssertFalse(entry.undoable, "applied before this call: no Undo")
         XCTAssertTrue(entry.summary.contains("no Undo"), entry.summary)
+        XCTAssertTrue(notices.last?.hasSuffix(" installed\nby an agent · No Undo: it was applied before") == true, "\(notices)")
         XCTAssertFalse(r.changes.undo(entry.id))
         await ControlKits.lastUndo?.value
         XCTAssertTrue(claudeMD(e).contains(live), "still applied")

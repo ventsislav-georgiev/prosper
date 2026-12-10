@@ -201,14 +201,14 @@ final class ControlClipboardTests: XCTestCase {
         ControlRegistry.registerClipboard(&r)
         let changes = ControlChanges()
         var shown: [(String, (@MainActor () -> Void)?)] = []
-        changes.present = { text, undo, _ in shown.append((text, undo)) }
+        changes.present = { text, undo, _ in shown.append((text.text, undo)) }
         r.changes = changes
         fill(pb)
         let before = Pasteboard.save(pb, access: .allowed)
         let reply = await r.reply(to: Data(#"{"cmd":"clipboard.put","args":{"text":"from the agent"}}"#.utf8))
         XCTAssertEqual(reply, ControlReply(ok: true, result: .bool(true), error: nil))
         XCTAssertEqual(pb.string(forType: .string), "from the agent")
-        XCTAssertEqual(shown.map(\.0), ["Agent copied to the clipboard: from the agent"])
+        XCTAssertEqual(shown.map(\.0), ["\u{201C}from the agent\u{201D} copied to the clipboard\nby an agent"])
         XCTAssertEqual(changes.entries.count, 1)
         XCTAssertEqual(changes.entries.last?.undoable, true)
         shown.last?.1?()

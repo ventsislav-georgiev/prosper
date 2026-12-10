@@ -5,8 +5,8 @@
   {
    "name": "sender_dropped",
    "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "return \"\\(sender ?? \"Agent\") \u2192 \\(target) (\\(verb))\\n\\(shown)\"",
-   "new": "return \"Agent \u2192 \\(target) (\\(verb))\\n\\(shown)\"",
+   "old": "var detail = sender.map { \"by session \\($0)\" } ?? \"by an agent\"",
+   "new": "var detail = \"by an agent\"",
    "expect": "killed"
   },
   {

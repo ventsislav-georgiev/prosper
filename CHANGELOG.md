@@ -35,6 +35,9 @@ tag from the now-released section and put it on the new top draft.
   Shift-Command-Z and Shift-Command-`) can be changed in Settings > Shortcuts, and a new "Reset All Shortcuts to
   Defaults…" button (it asks first) puts every built-in shortcut and extension keybinding back to its default while
   keeping the shortcuts you created. (#2522)
+- Agent-change notices look cleaner: a symbol for the kind of change, a bold title that names what changed and how
+  ("Prosper Agent Kit 0.4.30 applied"), a quieter line with which session did it and how to roll back, and a small
+  close button at the top right that brightens on hover. (#2523)
 
 ## v2.191.0
 

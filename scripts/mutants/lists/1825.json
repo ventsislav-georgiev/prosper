@@ -19,8 +19,8 @@
   {
    "name": "verb-ignored",
    "file": "app/Sources/ProsperApp/Control/ControlNotice.swift",
-   "old": "noticeText(summary, verb: verb, sender: sender)",
-   "new": "noticeText(summary, sender: sender)",
+   "old": "title = verb.isEmpty ? object : \"\\(object) \\(verb)\"",
+   "new": "title = object",
    "expect": "killed"
   },
   {

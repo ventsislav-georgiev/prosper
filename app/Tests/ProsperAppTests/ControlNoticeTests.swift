@@ -26,7 +26,7 @@ final class ControlNoticeTests: XCTestCase {
     private func registry() -> ControlRegistry {
         var reg = ControlRegistry.standard()
         let changes = ControlChanges()
-        changes.present = { [weak self] text, undo, _ in self?.shown.append(Shown(text: text, undo: undo)) }
+        changes.present = { [weak self] text, undo, _ in self?.shown.append(Shown(text: text.text, undo: undo)) }
         reg.changes = changes
         let box = box
         reg.register(.change(name: "color", summary: "set the color", args: ["to": ControlArg(type: "string", required: true)]) { _, args in
@@ -53,7 +53,7 @@ final class ControlNoticeTests: XCTestCase {
         let r = await call(reg, #"{"cmd":"color","args":{"to":"Royal Purple"}}"#)
         XCTAssertEqual(r, ControlReply(ok: true, result: .string("Royal Purple"), error: nil))
         XCTAssertEqual(box.color, "Royal Purple")
-        XCTAssertEqual(shown.map(\.text), ["Agent changed: color to Royal Purple"])
+        XCTAssertEqual(shown.map(\.text), ["Changed: color to Royal Purple\nby an agent"])
         var log = await logChanges(reg)
         XCTAssertEqual(log.count, 1)
         XCTAssertEqual(log.last?["command"], .string("color"))
@@ -79,7 +79,7 @@ final class ControlNoticeTests: XCTestCase {
         reg.register(.change(name: "fire", summary: "fire it") { _, _ in ControlChange(summary: "fired it", verb: "ran") })
         let r = await call(reg, #"{"cmd":"fire"}"#)
         XCTAssertTrue(r.ok, "\(r)")
-        XCTAssertEqual(shown.map(\.text), ["Agent ran: fired it"])
+        XCTAssertEqual(shown.map(\.text), ["Ran: fired it\nby an agent"])
         XCTAssertTrue(shown.last?.undo == nil, "no inverse: the notice model gets no undo, so the panel hides Undo")
         let log = await logChanges(reg)
         XCTAssertEqual(log.last?["undoable"], .bool(false))
@@ -96,7 +96,7 @@ final class ControlNoticeTests: XCTestCase {
         let want = OutsideText.shown(hostile, max: ControlChanges.summaryMax)
         XCTAssertEqual(want.count, ControlChanges.summaryMax)
         XCTAssertTrue(want.hasPrefix("okevillinetwoxxx") && want.hasSuffix("\u{2026}"))
-        XCTAssertEqual(shown.map(\.text), ["Agent changed: " + want])
+        XCTAssertEqual(shown.map(\.text), ["Changed: " + want + "\nby an agent"])
         let log = await logChanges(reg)
         XCTAssertEqual(log.last?["summary"], .string(want))
     }
@@ -167,8 +167,56 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertTrue(panel.styleMask.contains(.nonactivatingPanel))
         XCTAssertFalse(panel.isVisible)
         XCTAssertEqual(ControlNotice.visibleSeconds, 6)
-        XCTAssertEqual(ControlChanges.noticeText("theme to Royal Purple"), "Agent changed: theme to Royal Purple")
-        XCTAssertEqual(ControlChanges.noticeText("x", verb: "ran"), "Agent ran: x")
+    }
+
+    // MARK: - #2523: the content builder, per kind
+
+    private func content(_ command: String, object: String? = nil, summary: String = "s", verb: String = "changed",
+                         sender: String? = nil, target: String? = nil, body: String? = nil, note: String? = nil) -> ControlNoticeContent {
+        ControlChanges.content(command: command, object: object, summary: summary, verb: verb, sender: sender, target: target,
+                               body: body, note: note)
+    }
+
+    /// The title names the object and its outcome first; the quiet line says who, then the rollback or no-Undo note.
+    func testContentPerKindTitlesTheObjectAndItsOutcome() {
+        let kit = content("kits.apply", object: "Prosper Agent Kit 0.4.30", verb: "applied", sender: "prosper", note: "Roll back in Settings")
+        XCTAssertEqual(kit, ControlNoticeContent(symbol: "shippingbox", title: "Prosper Agent Kit 0.4.30 applied",
+                                                 detail: "by session prosper · Roll back in Settings", body: nil))
+        let set = content("settings.set", object: "Theme", summary: "Theme to Royal Purple", verb: "set to Royal Purple", sender: "api")
+        XCTAssertEqual(set, ControlNoticeContent(symbol: "gearshape", title: "Theme set to Royal Purple", detail: "by session api"))
+        // sessions.say: the two-party form, the same title and quiet line, the message below.
+        let say = content("sessions.say", object: "Message to api-qa", verb: "sent", sender: "api", target: "api-qa", body: "go on")
+        XCTAssertEqual(say, ControlNoticeContent(symbol: "terminal", title: "Message to api-qa sent", detail: "by session api", body: "go on"))
+        XCTAssertEqual(say.text, "Message to api-qa sent\nby session api\ngo on")
+        // No sender: "by an agent". No object: "<Verb>: <summary>". An empty verb: the object alone (notify).
+        XCTAssertEqual(content("color", summary: "color to red").title, "Changed: color to red")
+        XCTAssertEqual(content("color", summary: "color to red").detail, "by an agent")
+        XCTAssertEqual(content("color", object: "", summary: "color to red").title, "Changed: color to red", "an empty object: the summary")
+        XCTAssertEqual(content("notify", object: "Build done", verb: "").title, "Build done")
+        XCTAssertEqual(content("color", note: "").detail, "by an agent", "an empty note adds nothing")
+        // A body shows below (a message, or a kit's config lines); an empty one does not.
+        XCTAssertEqual(content("kits.apply", body: "hi").body, "hi")
+        XCTAssertTrue(content("sessions.new", target: "api", body: "").body == nil)
+    }
+
+    /// Each kind's leading symbol, by the command's first word; anything else the slider.
+    func testEachKindHasItsSymbol() {
+        let want = ["kits.apply": "shippingbox", "sessions.say": "terminal", "settings.set": "gearshape", "themes.set": "gearshape",
+                    "clipboard.put": "doc.on.clipboard", "layouts.new": "rectangle.split.2x1", "layout.set": "rectangle.split.2x1",
+                    "snippets.set": "text.quote", "actions.run": "bolt", "notify": "slider.horizontal.3", "": "slider.horizontal.3"]
+        for (command, symbol) in want { XCTAssertEqual(ControlChanges.symbol(for: command), symbol, command) }
+        for symbol in Set(want.values) { XCTAssertTrue(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, symbol) }
+    }
+
+    /// A failure after the reply: the kind symbol, the title, the reason on the quiet line, no Undo, its session.
+    func testAFailureNoticeHasTheKindSymbolAndTheReasonBelow() {
+        let changes = ControlChanges()
+        var got: [(ControlNoticeContent, Bool, String?)] = []
+        changes.present = { got.append(($0, $1 != nil, $2)) }
+        changes.presentFailure(command: "sessions.say", title: "Message to api failed", why: "busy\u{202E}", session: "api")
+        XCTAssertEqual(got.first?.0, ControlNoticeContent(symbol: "terminal", title: "Message to api failed", detail: "busy"))
+        XCTAssertEqual(got.first?.1, false)
+        XCTAssertEqual(got.first?.2, "api")
     }
 
     // MARK: - #2047: who sent it, the whole message, time to read it
@@ -186,16 +234,16 @@ final class ControlNoticeTests: XCTestCase {
         let reg = registry()
 
         _ = await call(reg, #"{"cmd":"color","args":{"to":"blue"},"from":"perf-1"}"#)
-        XCTAssertEqual(shown.map(\.text).last, "Perf changed: color to blue")
+        XCTAssertEqual(shown.map(\.text).last, "Changed: color to blue\nby session Perf")
         XCTAssertEqual(count.n, 1, "one lookup for the change")
         var log = await logChanges(reg)
         XCTAssertEqual(log.last?["sender"], .string("Perf"))
         XCTAssertEqual(reg.changes.entries.last?.sender, "Perf")
 
         _ = await call(reg, #"{"cmd":"color","args":{"to":"green"},"from":"a-terminal"}"#)
-        XCTAssertEqual(shown.map(\.text).last, "Agent changed: color to green", "unknown sender: today's text")
+        XCTAssertEqual(shown.map(\.text).last, "Changed: color to green\nby an agent", "unknown sender: by an agent")
         _ = await call(reg, #"{"cmd":"color","args":{"to":"red"}}"#)
-        XCTAssertEqual(shown.map(\.text).last, "Agent changed: color to red", "no sender: today's text")
+        XCTAssertEqual(shown.map(\.text).last, "Changed: color to red\nby an agent", "no sender: by an agent")
         log = await logChanges(reg)
         XCTAssertTrue(log.last?["sender"] == nil)
 
@@ -205,42 +253,39 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertEqual(count.n, before, "a read costs no lookup")
     }
 
-    /// The message notice: "<sender> → <target> (<verb>)", then the message whole (300 characters come through), at most
-    /// eight lines and a "…" line, every line cleaned of bidi and control characters, the whole at most bodyMax.
+    /// The message below a message notice's title: whole (300 characters come through), at most eight lines and a "…"
+    /// line, every line cleaned of bidi and control characters, the whole at most bodyMax.
     func testMessageNoticeShowsTheWholeMessageUpToEightLinesCleaned() {
         let long = String(repeating: "abcdefghij", count: 30)
-        XCTAssertEqual(ControlChanges.messageText(long, target: "API", verb: "messaged", sender: "Perf"),
-                       "Perf → API (messaged)\n" + long)
-        XCTAssertEqual(ControlChanges.messageText("go on", target: "API", verb: "messaged", sender: nil),
-                       "Agent → API (messaged)\ngo on")
+        XCTAssertEqual(content("sessions.say", object: "Message to API", verb: "sent", sender: "Perf", target: "API", body: long).text,
+                       "Message to API sent\nby session Perf\n" + long)
+        XCTAssertEqual(ControlChanges.messageBody("go on"), "go on")
 
         let twelve = (1...12).map { "line \($0)" }.joined(separator: "\n")
-        let t = ControlChanges.messageText(twelve, target: "API", verb: "messaged", sender: nil)
+        let t = ControlChanges.messageBody(twelve)
         let lines = t.components(separatedBy: "\n")
-        XCTAssertEqual(lines.count, 1 + 8 + 1, "the title, eight lines, the ellipsis")
+        XCTAssertEqual(lines.count, 8 + 1, "eight lines, the ellipsis")
         XCTAssertEqual(lines.last, "…")
         XCTAssertTrue(t.contains("line 8") && !t.contains("line 9"))
         let eight = (1...8).map { "line \($0)" }.joined(separator: "\n")
-        XCTAssertFalse(ControlChanges.messageText(eight, target: "API", verb: "messaged", sender: nil).hasSuffix("…"))
+        XCTAssertFalse(ControlChanges.messageBody(eight).hasSuffix("…"))
 
-        let dirty = ControlChanges.messageText("ok\u{202E}evil\u{07}\tnow\nnext\u{200B}", target: "API", verb: "messaged", sender: nil)
-        XCTAssertEqual(dirty, "Agent → API (messaged)\nokevilnow\nnext")
+        XCTAssertEqual(ControlChanges.messageBody("ok\u{202E}evil\u{07}\tnow\nnext\u{200B}"), "okevilnow\nnext")
 
-        let huge = ControlChanges.messageText(String(repeating: "x", count: 5000), target: "API", verb: "messaged", sender: nil)
-        let body = huge.components(separatedBy: "\n").dropFirst().joined(separator: "\n")
-        XCTAssertEqual(body.count, ControlChanges.bodyMax)
-        XCTAssertTrue(body.hasSuffix("…"))
+        let huge = ControlChanges.messageBody(String(repeating: "x", count: 5000))
+        XCTAssertEqual(huge.count, ControlChanges.bodyMax)
+        XCTAssertTrue(huge.hasSuffix("…"))
     }
 
     /// Through record: a change with a target and a message shows the message notice; the log keeps the short summary.
     func testRecordShowsTheMessageNoticeAndKeepsTheLogSummaryShort() {
         let changes = ControlChanges()
         var texts: [String] = []
-        changes.present = { text, _, _ in texts.append(text) }
+        changes.present = { text, _, _ in texts.append(text.text) }
         let message = String(repeating: "m", count: 300)
-        let c = ControlChange(summary: "API: \(message)", verb: "messaged", target: "API", body: message)
+        let c = ControlChange(summary: "API: \(message)", verb: "sent", object: "Message\u{202E} to API", note: "x\u{202E}y", target: "API", body: message)
         let e = changes.record(command: "sessions.say", change: c, sender: "Perf")
-        XCTAssertEqual(texts, ["Perf → API (messaged)\n" + message])
+        XCTAssertEqual(texts, ["Message to API sent\nby session Perf · xy\n" + message], "the object and the note come cleaned")
         XCTAssertEqual(e.summary.count, ControlChanges.summaryMax)
         XCTAssertEqual(e.sender, "Perf")
     }
@@ -251,7 +296,7 @@ final class ControlNoticeTests: XCTestCase {
         func render(_ body: String) -> (bytes: [UInt8], rowBytes: Int, titleTop: Int, titleRows: Int, total: Int)? {
             let n = ControlNotice()
             let p = n.makePanel()
-            let size = n.layout("Perf \u{2192} API (messaged)\n" + body)
+            let size = n.layout(ControlNoticeContent(symbol: "terminal", title: "Message to API sent", detail: "by session Perf", body: body))
             p.setContentSize(size)
             guard let bg = p.contentView?.subviews.first else { return nil }
             bg.frame = NSRect(origin: .zero, size: size)
@@ -275,15 +320,30 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertTrue(h.bytes != q.bytes, "the render does not see the body at all")
     }
 
-    /// #2064: a message notice with a 60-char sender truncates its title in the middle (the "(messaged)" end stays
-    /// visible); a plain notice after it on the same panel is cut at the tail again.
-    func testMessageTitleTruncatesInTheMiddleAndAPlainNoticeRestoresTail() {
+    /// #2523 (#2064's ask, the title's end stays visible): a long object name wraps to two lines, whole, at the usual
+    /// width; one that needs more than two there gets the wide notice; a short one is one line. No window is shown.
+    func testALongObjectNameWrapsToTwoLinesUncut() {
         let n = ControlNotice()
         _ = n.makePanel()
-        n.layout(String(repeating: "S", count: 60) + " \u{2192} API (messaged)\nhello")
-        XCTAssertEqual(n.titleBreakMode, .byTruncatingMiddle)
-        n.layout("Agent changed: x")
-        XCTAssertEqual(n.titleBreakMode, .byTruncatingTail)
+        let short = n.layout(ControlNoticeContent(symbol: "shippingbox", title: "Kit applied", detail: "by session api"))
+        let lineH = n.titleFrame.height
+        XCTAssertEqual(short.width, ControlNotice.width)
+        XCTAssertEqual(n.titleBreakMode, .byWordWrapping)
+        XCTAssertEqual(n.titleMaxLines, ControlNotice.titleLines)
+        let name = "Prosper Agent Kit For Long Running Sessions 0.4.30 applied"
+        n.set(ControlNoticeContent(symbol: "shippingbox", title: name, detail: "by session api"), undo: nil, session: nil)
+        let two = n.size
+        XCTAssertEqual(two.width, ControlNotice.width, "two lines fit the usual width")
+        XCTAssertEqual(n.titleFrame.height, 2 * lineH, "wrapped to two lines")
+        XCTAssertTrue(n.text.hasPrefix(name + "\n"), "the whole name, uncut")
+        XCTAssertTrue(n.titleFrame.maxY > n.detailFrame.maxY && n.detailFrame.maxY <= n.titleFrame.minY, "the quiet line under the title")
+        let longer = String(repeating: "Prosper Agent Kit ", count: 5) + "0.4.30 applied"
+        XCTAssertGreaterThan(ControlNotice.lineCount(longer, font: .systemFont(ofSize: 13, weight: .semibold), width: n.titleFrame.width), 2)
+        let wide = n.layout(ControlNoticeContent(symbol: "shippingbox", title: longer, detail: "by session api"))
+        XCTAssertEqual(wide.width, ControlNotice.wideWidth, "past two lines: the wide notice")
+        XCTAssertEqual(n.titleFrame.height, 2 * lineH, "still two lines at most")
+        XCTAssertEqual(ControlNotice.lineCount("", font: .systemFont(ofSize: 13), width: 100), 1)
+        XCTAssertEqual(ControlNotice.lineCount("abc", font: .systemFont(ofSize: 13), width: 2), 1)
     }
 
     /// A longer notice stays up longer, never shorter than today's six seconds nor past twelve.
@@ -352,16 +412,48 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertEqual(st.visible.map(\.text), ["b"])
     }
 
-    /// The X is in the top-left corner, inside the corner's radius, and left of the title in both layouts.
-    func testCloseButtonIsTopLeftAndClearOfTheTitle() {
-        for text in ["Agent changed: x", "Perf \u{2192} API (messaged)\nhello"] {
+    /// #2523: the X sits at the top right of the content, `side` in, centred on the title's first line, right of the
+    /// title and of Undo; the kind symbol left of the title on the same line; Undo right of the text. Both layouts,
+    /// with and without Undo. Built, never shown.
+    func testCloseButtonIsTopRightOnTheTitleRow() {
+        let plain = ControlNoticeContent(symbol: "shippingbox", title: "Prosper Agent Kit 0.4.30 applied", detail: "by session api")
+        let message = ControlNoticeContent(symbol: "terminal", title: "Message to api-qa sent", detail: "by session api", body: "hello\nthere")
+        for (c, undo) in [(plain, true), (message, true), (plain, false)] {
             let n = ControlNotice()
-            n.set(text, undo: {}, session: nil)
-            let x = n.closeFrame
-            XCTAssertEqual(x.size, NSSize(width: 12, height: 12))
-            XCTAssertEqual(x.minX, n.size.height - x.maxY, "the same inset from the left and the top")
-            XCTAssertTrue(x.minX >= 3 && x.maxX < n.titleFrame.minX, "inside the 10pt corner, left of the title")
+            var u: (@MainActor () -> Void)?
+            if undo { u = { @MainActor in } }
+            n.set(c, undo: u, session: nil)
+            let x = n.closeFrame, t = n.titleFrame, s = n.symbolFrame
+            let lineH = ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 13, weight: .semibold)))
+            XCTAssertEqual(x.size, NSSize(width: ControlNotice.closeSide, height: ControlNotice.closeSide))
+            XCTAssertEqual(x.maxX, n.size.width - ControlNotice.side, "the right padding")
+            XCTAssertEqual(x.midY, t.maxY - lineH / 2, accuracy: 0.01, "centred on the title's first line")
+            XCTAssertEqual(t.maxY, n.size.height - ControlNotice.pad, accuracy: 0.01, "the title at the top padding")
+            XCTAssertTrue(x.minX >= t.maxX, "right of the title")
+            XCTAssertEqual(s.midY, x.midY, accuracy: 0.01, "the symbol on the same line")
+            XCTAssertTrue(s.minX == ControlNotice.side && s.maxX < t.minX, "the symbol left of the title")
+            if undo { XCTAssertTrue(n.undoFrame.minX >= t.maxX && n.undoFrame.maxX < x.minX, "Undo right of the text, left of the X") }
         }
+        let with = ControlNotice(), without = ControlNotice()
+        with.set(plain, undo: {}, session: nil)
+        without.set(plain, undo: nil, session: nil)
+        XCTAssertEqual(without.titleFrame.width, with.titleFrame.width + ControlNotice.undoWidth + 8, "no Undo: the text takes its room")
+    }
+
+    /// #2523: the X is in the secondary colour, brighter while the pointer is over it, back when it leaves.
+    func testCloseIsFaintUntilHovered() {
+        let n = ControlNotice()
+        n.set(ControlNoticeContent(symbol: nil, title: "a", detail: "b"), undo: nil, session: nil)
+        let rest = n.closeTint
+        XCTAssertTrue(rest != nil)
+        n.closeView?.mouseEntered(with: NSEvent())
+        XCTAssertTrue(n.closeTint != rest, "hovered: brighter")
+        n.closeView?.mouseExited(with: NSEvent())
+        XCTAssertTrue(n.closeTint == rest, "left: faint again")
+        XCTAssertFalse(n.detailHidden)
+        n.set(ControlNoticeContent(symbol: nil, title: "+2 more"), undo: nil, session: nil, closable: false)
+        XCTAssertTrue(n.detailHidden, "no quiet line: no detail field")
+        XCTAssertEqual(n.symbolFrame.width, ControlNotice.symbolSide)
     }
 
     /// Through record: a body click opens the target, else the sender, then dismisses; with neither it only dismisses.
@@ -396,7 +488,7 @@ final class ControlNoticeTests: XCTestCase {
         st.notices.first?.undoClicked()
         XCTAssertEqual(color, "red")
         XCTAssertEqual(changes.entries.map(\.undone), [true, false])
-        XCTAssertEqual(st.visible.map(\.text), ["Agent changed: color to blue"])
+        XCTAssertEqual(st.visible.map(\.text), ["Changed: color to blue\nby an agent"])
     }
 
     // MARK: - the bound, the hover hold, the timers, a click's lifetime, real clicks
@@ -496,9 +588,9 @@ final class ControlNoticeTests: XCTestCase {
         st.open = { opened.append($0) }
         let changes = ControlChanges()
         changes.present = { st.show($0, undo: $1, session: $2) }
-        changes.record(command: "sessions.new", change: ControlChange(summary: "web on mini", verb: "started a session",
+        changes.record(command: "sessions.new", change: ControlChange(summary: "web on mini", verb: "started", object: "web on mini",
                                                                       target: "web on mini", body: "hi", session: "mini:web"), sender: "Perf")
-        XCTAssertEqual(st.notices.first?.text, "Perf \u{2192} web on mini (started a session)\nhi")
+        XCTAssertEqual(st.notices.first?.text, "web on mini started\nby session Perf\nhi")
         st.notices.first?.bodyClicked()
         XCTAssertEqual(opened, ["mini:web"])
     }
@@ -535,8 +627,15 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertTrue(st.notices.isEmpty, "the X: gone")
         XCTAssertEqual(ran, ["b"], "no undo")
         XCTAssertEqual(opened, ["Sc"], "no open")
-        st.show("title\nmessage", undo: nil, session: nil)
+        st.show(ControlNoticeContent(symbol: nil, title: "title", body: "message"), undo: nil, session: nil)
         let two = st.notices.last
         XCTAssertTrue(hit(two, \.messageFrame) === two?.bodyView, "the message's centre: the Body")
+    }
+}
+
+/// The stack rows' title-only notices ("a", "b", ...).
+@MainActor private extension ControlNotices {
+    func show(_ title: String, undo: (@MainActor () -> Void)?, session: String?) {
+        show(ControlNoticeContent(symbol: nil, title: title), undo: undo, session: session)
     }
 }

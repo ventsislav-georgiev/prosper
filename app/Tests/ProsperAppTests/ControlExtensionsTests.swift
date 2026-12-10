@@ -67,7 +67,7 @@ final class ControlExtensionsTests: XCTestCase {
         var r = ControlRegistry()
         ControlRegistry.registerExtensions(&r)
         let changes = ControlChanges()
-        changes.present = { [weak self] text, _, _ in self?.notices.append(text) }
+        changes.present = { [weak self] text, _, _ in self?.notices.append(text.text) }
         r.changes = changes
         return r
     }
@@ -113,7 +113,7 @@ final class ControlExtensionsTests: XCTestCase {
         XCTAssertEqual(ext.record(id: "com.example.fake")?.enabled, false)
         XCTAssertEqual(defaults.stringArray(forKey: "disabledExtensionIDs"), ["com.example.fake"], "persisted as the pane's toggle does")
         XCTAssertTrue(ext.command(id: "com.example.fake.c0") == nil, "routes rebuilt without it")
-        XCTAssertEqual(notices.last, "Agent changed: Fake Tools off")
+        XCTAssertEqual(notices.last, "Fake Tools turned off\nby an agent")
         guard case .object(let row)? = off.result else { return XCTFail("\(off)") }
         XCTAssertEqual(row["enabled"], .bool(false))
 
@@ -126,7 +126,7 @@ final class ControlExtensionsTests: XCTestCase {
         let on = await call(reg, "extensions.enable", ["id": .string("com.example.fake")])
         XCTAssertTrue(on.ok, "\(on)")
         XCTAssertEqual(ext.record(id: "com.example.fake")?.enabled, true)
-        XCTAssertEqual(notices.last, "Agent changed: Fake Tools on")
+        XCTAssertEqual(notices.last, "Fake Tools turned on\nby an agent")
         XCTAssertTrue(reg.changes.undo(reg.changes.entries.last?.id ?? -1))
         XCTAssertEqual(ext.record(id: "com.example.fake")?.enabled, false, "undo of an enable turns it back off")
     }
@@ -253,7 +253,7 @@ final class ControlExtensionsTests: XCTestCase {
         XCTAssertEqual(version(f, "com.example.beta"), "1.0.0")
         XCTAssertEqual(f.fetched.ids, ["com.example.alpha"])
         XCTAssertEqual(reg.changes.entries.last?.command, "extensions.update")
-        XCTAssertTrue(notices.last?.contains("1 updated, 0 held, 0 failed (no Undo") == true, "\(notices)")
+        XCTAssertTrue(notices.last?.hasSuffix("\nby an agent · 1 updated, 0 held, 0 failed, no Undo") == true, "\(notices)")
         XCTAssertFalse(reg.changes.undo(reg.changes.entries.last?.id ?? -1), "an update is a reinstall: no Undo")
         XCTAssertTrue(defaults.object(forKey: "extensionsUpdateLastCheck") != nil, "a check of all of them sets the daily date")
     }

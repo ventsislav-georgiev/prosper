@@ -30,7 +30,7 @@ final class ControlRemoteTests: XCTestCase {
         ControlSessions.storeImages = { src, dir, done in done(AgentPromptImages.write(src, dir: dir, now: Date())) }
         notices = []
         let changes = ControlChanges()
-        changes.present = { text, _, _ in self.notices.append(text) }
+        changes.present = { text, _, _ in self.notices.append(text.text) }
         try body(changes)
     }
 
@@ -203,7 +203,7 @@ final class ControlRemoteTests: XCTestCase {
                 XCTAssertEqual(spawns.calls.count, 0)
                 let ch = try ControlSessions.new(args(ok, images: [a.path, link.path]), changes: changes)
                 XCTAssertEqual(ch.result, .string("api"))
-                XCTAssertEqual(ch.verb, "is starting a session")
+                XCTAssertEqual(ch.verb, "starting")
                 XCTAssertEqual(spawns.calls.count, 1, "Start ran once the images were written")
                 let prompt = m.newSession?.prompt ?? ""
                 XCTAssertTrue(prompt.hasPrefix("look /"), prompt)
@@ -238,7 +238,7 @@ final class ControlRemoteTests: XCTestCase {
                 }
                 XCTAssertEqual(spawns.calls.count, 0)
                 XCTAssertEqual(notices.count, 3)
-                XCTAssertEqual(notices.first, "Agent's new session api did not start: Could not add 1 image")
+                XCTAssertEqual(notices.first, "api did not start\nCould not add 1 image")
                 // The write held; meanwhile the person cancels and opens a form of their own.
                 var held: (@MainActor @Sendable (AgentPromptImages.Outcome) -> Void)?
                 ControlSessions.storeImages = { _, _, done in held = done }
@@ -256,7 +256,7 @@ final class ControlRemoteTests: XCTestCase {
                 XCTAssertEqual(m.newSession?.images.count, 0)
                 XCTAssertEqual(m.newSession?.pasting, 0)
                 XCTAssertEqual(m.newSession?.prompt.contains("x.png"), false)
-                XCTAssertEqual(notices.last, "Agent's new session api did not start: the New session form changed")
+                XCTAssertEqual(notices.last, "api did not start\nthe New session form changed")
                 m.cancelNewSession()
             }
         }

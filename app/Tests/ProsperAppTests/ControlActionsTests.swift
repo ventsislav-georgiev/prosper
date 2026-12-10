@@ -172,11 +172,11 @@ final class ControlActionsTests: XCTestCase {
         var reg = registry()
         let changes = ControlChanges()
         var notices: [(String, Bool)] = []
-        changes.present = { text, undo, _ in notices.append((text, undo != nil)) }
+        changes.present = { text, undo, _ in notices.append((text.text, undo != nil)) }
         reg.changes = changes
         let r = await call(reg, "actions.run", ["id": .string("extensionItem\u{1}fake.pick\u{1}Alpha")])
         XCTAssertTrue(r.ok, "\(r)")
-        XCTAssertEqual(notices.map(\.0), ["Agent ran: Fake Tools \u{203A} Alpha"])
+        XCTAssertEqual(notices.map(\.0), ["Ran: Fake Tools \u{203A} Alpha\nby an agent"])
         XCTAssertEqual(notices.map(\.1), [false])
         XCTAssertEqual(changes.entries.last?.undoable, false)
     }

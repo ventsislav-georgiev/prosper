@@ -214,7 +214,7 @@ final class ControlTextViewerTests: XCTestCase {
             var reg = ControlRegistry()
             let changes = ControlChanges()
             var notices: [String] = []
-            changes.present = { text, _, _ in notices.append(text) }
+            changes.present = { text, _, _ in notices.append(text.text) }
             reg.changes = changes
             reg.register(ControlTextViewer.command)
             let line = Data(#"{"cmd":"textviewer.open","args":{"path":"\#(f.path)"}}"#.utf8)
@@ -227,7 +227,7 @@ final class ControlTextViewerTests: XCTestCase {
             XCTAssertTrue(on.ok)
             XCTAssertEqual(rec.urls.count, 1)
             XCTAssertEqual(notices.count, 1)
-            XCTAssertTrue(notices.last?.hasPrefix("Agent opened a file in Text Viewer: ") == true)
+            XCTAssertTrue(notices.last?.hasSuffix(" opened in Text Viewer\nby an agent") == true)
             XCTAssertTrue(changes.entries.last?.undoable == false)
         }
     }

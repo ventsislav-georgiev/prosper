@@ -66,7 +66,7 @@ final class ControlSessionsTalkTests: XCTestCase {
         }
         ControlSessionsTalk.read = { key, done in self.reads.append(key); self.pendingRead = done }
         let changes = ControlChanges()
-        changes.present = { text, _, _ in self.notices.append(text) }
+        changes.present = { text, _, _ in self.notices.append(text.text) }
         try await body(changes)
     }
 
@@ -141,7 +141,7 @@ final class ControlSessionsTalkTests: XCTestCase {
             XCTAssertEqual(outcomes, [.done])
             XCTAssertEqual(c.result, .object(["delivered": .bool(true)]))
             XCTAssertEqual(c.summary, "API: run the tests", "the notice names the session")
-            XCTAssertEqual(c.verb, "messaged")
+            XCTAssertEqual(c.verb, "sent")
             XCTAssertTrue(c.undo == nil, "no inverse")
             XCTAssertEqual(notices, [], "a sent message adds no failure notice")
         }
@@ -214,7 +214,7 @@ final class ControlSessionsTalkTests: XCTestCase {
             }
             XCTAssertEqual(dch.said, [], "nothing typed over a prompt")
             XCTAssertEqual(notices.count, 1)
-            XCTAssertEqual(notices.last?.hasPrefix("Agent's message to API failed: "), true, "\(notices)")
+            XCTAssertEqual(notices.last?.hasPrefix("Message to API failed\n"), true, "\(notices)")
         }
     }
 
@@ -229,7 +229,7 @@ final class ControlSessionsTalkTests: XCTestCase {
             await refusedAsync({ try await ControlSessionsTalk.say(self.args(["name": "api", "text": "(end of note)"]), changes: changes) },
                                "API: not delivered: \(AgentWindowText.draft)")
             XCTAssertEqual(outcomes, [.failed(AgentWindowText.draft)])
-            XCTAssertEqual(notices, ["Agent's message to API failed: \(AgentWindowText.draft)"], "the UI notice stays")
+            XCTAssertEqual(notices, ["Message to API failed\n\(AgentWindowText.draft)"], "the UI notice stays")
         }
     }
 
@@ -241,7 +241,7 @@ final class ControlSessionsTalkTests: XCTestCase {
             ControlSessionsTalk.act = { s, _, done in done(.failed("no\u{202E}pe")); return true }
             await refusedAsync({ try await ControlSessionsTalk.say(self.args(["name": "api", "text": "go on"]), changes: changes) },
                                "API: not delivered: nope")
-            XCTAssertEqual(notices, ["Agent's message to API failed: nope"])
+            XCTAssertEqual(notices, ["Message to API failed\nnope"])
         }
     }
 
@@ -346,8 +346,8 @@ final class ControlSessionsTalkTests: XCTestCase {
                 ControlSessionsTalk.act = { _, run, done in done(run(dch.io)); return true }
                 _ = try ControlSessionsTalk.interrupt(args(["name": name]), changes: changes)
             }
-            XCTAssertEqual(notices, ["Agent's interrupt to cx failed: " + notWorking,
-                                     "Agent's interrupt to cl failed: " + AgentWindowText.notWorking])
+            XCTAssertEqual(notices, ["Interrupt to cx failed\n" + notWorking,
+                                     "Interrupt to cl failed\n" + AgentWindowText.notWorking])
         }
     }
 
@@ -437,7 +437,7 @@ final class ControlSessionsTalkTests: XCTestCase {
             XCTAssertEqual(reply, ControlReply(ok: true, result: .object(["delivered": .bool(true)]), error: nil))
             XCTAssertEqual(changes.entries.map(\.command), ["sessions.say"], "recorded once")
             XCTAssertEqual(changes.entries.last?.summary, "API: go on")
-            XCTAssertEqual(notices, ["Agent → API (messaged)\ngo on"], "the change's notice, no failure notice")
+            XCTAssertEqual(notices, ["Message to API sent\nby an agent\ngo on"], "the change's notice, no failure notice")
         }
     }
 
@@ -456,7 +456,7 @@ final class ControlSessionsTalkTests: XCTestCase {
             let line = #"{"cmd":"sessions.say","args":{"name":"api","text":"\#(message)"},"from":"perf-1"}"#
             let reply = await registry.reply(to: Data(line.utf8))
             XCTAssertTrue(reply.ok, "\(reply)")
-            XCTAssertEqual(notices, ["Perf → API (messaged)\n" + message])
+            XCTAssertEqual(notices, ["Message to API sent\nby session Perf\n" + message])
             XCTAssertEqual(changes.entries.last?.sender, "Perf")
         }
     }

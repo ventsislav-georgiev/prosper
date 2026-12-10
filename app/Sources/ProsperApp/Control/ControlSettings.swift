@@ -290,7 +290,8 @@ enum ControlSettings {
         for (s, new, _) in done { s.set?(new) }
         let summary: String = done.map { w -> String in "\(w.0.title) to \(describe(w.1))" }.joined(separator: ", ")
         let now: [String: ControlJSON] = Dictionary(uniqueKeysWithValues: done.map { w -> (String, ControlJSON) in (w.0.key, w.0.get()) })
-        return ControlChange(summary: summary, result: .object(now)) {
+        return ControlChange(summary: summary, result: .object(now), verb: "set to " + done.map { describe($0.1) }.joined(separator: ", "),
+                             object: done.map { $0.0.title }.joined(separator: ", ")) {
             for (s, _, old) in done.reversed() { s.set?(old) }
         }
     }

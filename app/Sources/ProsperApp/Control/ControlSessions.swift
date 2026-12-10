@@ -108,7 +108,7 @@ enum ControlSessions {
             else { restart ? AgentIslandController.shared.restart(s, sayBusy: true) : AgentIslandController.shared.stop(s, sayBusy: true) }
         guard started else { throw ControlError(st.actions[s.key] ?? "\(s.title) is busy: try again") }
         // Neither has an inverse: undo nil, so the notice shows no Undo.
-        return ControlChange(summary: s.title, result: .string(s.name), verb: restart ? "restarted" : "stopped")
+        return ControlChange(summary: s.title, result: .string(s.name), verb: restart ? "restarted" : "stopped", object: s.title)
     }
 
     // MARK: - sessions.focus
@@ -129,7 +129,7 @@ enum ControlSessions {
         let s = try session(name, in: st), before = m.selection
         guard !retargetsKeys(m, .live(s.key)) else { throw ControlError(keysInPane) }
         m.keepingKeys { m.select(.live(s.key)) }
-        return ControlChange(summary: "focus \(s.title)", result: .string(s.name), verb: "focused", undo: { [weak m] in
+        return ControlChange(summary: "focus \(s.title)", result: .string(s.name), verb: "focused", object: s.title, undo: { [weak m] in
             // A live row comes back only while its session is listed (the sidebar's rows may not be built yet).
             guard let before, let m, !retargetsKeys(m, before) else { return }
             if case .live(let k) = before, m.store?.sessions.contains(where: { $0.key == k }) != true { return }
@@ -251,7 +251,7 @@ enum ControlSessions {
                 // Only into the form this call filled (its name): another one gets the paste's end and nothing else.
                 guard m.newSession?.starting == nil, m.newSessionName == name, let text = m.newSession?.prompt else {
                     m.endNewSessionPromptPaste()   // n173 (c): nothing of this write reaches the form, its note included
-                    return changes.present("Agent's new session \(OutsideText.shown(name, max: 60)) did not start: the New session form changed", nil, nil)
+                    return changes.presentFailure(command: "sessions.new", title: "\(OutsideText.shown(name, max: 60)) did not start", why: "the New session form changed", session: nil)
                 }
                 m.setNewSessionPrompt(text + AgentPromptImages.insertion(out.made.map(\.path), after: text.last), draft: false)
                 m.addNewSessionPromptImages(out)
@@ -259,17 +259,17 @@ enum ControlSessions {
                     : m.startNewSession(persist: false) ? nil : m.newSession?.status ?? m.newSessionStatus ?? "New session refused"
                 guard let why else { return }
                 m.cancelNewSession()
-                changes.present("Agent's new session \(OutsideText.shown(name, max: 60)) did not start: \(OutsideText.shown(why, max: 200))", nil, nil)
+                changes.presentFailure(command: "sessions.new", title: "\(OutsideText.shown(name, max: 60)) did not start", why: why, session: nil)
             }
-            return ControlChange(summary: name, result: .string(name), verb: "is starting a session", undo: undo(name, m),
+            return ControlChange(summary: name, result: .string(name), verb: "starting", object: name, undo: undo(name, m),
                                  target: name, body: prompt)
         }
         guard m.startNewSession(persist: false) else { throw refuse(m.newSession?.status) }
         guard let host else {
-            return ControlChange(summary: name, result: .string(name), verb: "started a session", undo: undo(name, m), target: name, body: prompt)
+            return ControlChange(summary: name, result: .string(name), verb: "started", object: name, undo: undo(name, m), target: name, body: prompt)
         }
-        return ControlChange(summary: "\(name) on \(host) (no undo on another Mac)", result: .string(name), verb: "started a session",
-                             target: "\(name) on \(host)", body: prompt, session: "\(host):\(name)")
+        return ControlChange(summary: "\(name) on \(host) (no undo on another Mac)", result: .string(name), verb: "started",
+                             object: "\(name) on \(host)", note: "No Undo on another Mac", target: "\(name) on \(host)", body: prompt, session: "\(host):\(name)")
     }
 
     private static func undo(_ name: String, _ m: AgentWindowModel) -> @MainActor () -> Void {
@@ -303,7 +303,7 @@ enum ControlSessions {
             m.deleteLayout(made)
             throw ControlError(why ?? "the two sessions could not be put side by side")
         }
-        return ControlChange(summary: "\(left.title) beside \(right.title)", result: .string(made.uuidString), verb: "set the layout", undo: { [weak m] in
+        return ControlChange(summary: "\(left.title) beside \(right.title)", result: .string(made.uuidString), verb: "side by side", object: "\(left.title) and \(right.title)", undo: { [weak m] in
             _ = m?.deleteLayout(made)
         })
     }
@@ -408,7 +408,7 @@ enum ControlSessions {
                 else { AgentIslandController.shared.sayFirst(key, message, codex: codex, then: then) }
             }
         }
-        return ControlChange(summary: "\(r.title) (a resume has no undo)", result: .string(name), verb: "resumed", target: r.title, body: message,
+        return ControlChange(summary: "\(r.title) (a resume has no undo)", result: .string(name), verb: "resumed", object: r.title, note: "A resume has no Undo", target: r.title, body: message,
                              // The name it revived as (its title can be another session's too)
                              session: remote ? "\(r.key.dir.dropFirst()):\(name)" : name)
     }

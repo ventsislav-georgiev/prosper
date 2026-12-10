@@ -76,7 +76,7 @@ final class ControlExtensionsPublishTests: XCTestCase {
         var r = ControlRegistry()
         ControlRegistry.registerExtensions(&r)
         let changes = ControlChanges()
-        changes.present = { [weak self] text, _, _ in self?.notices.append(text) }
+        changes.present = { [weak self] text, _, _ in self?.notices.append(text.text) }
         r.changes = changes
         return r
     }
@@ -118,7 +118,7 @@ final class ControlExtensionsPublishTests: XCTestCase {
         XCTAssertEqual(Set(try tar(["-tzf", tgz.path])), ["./extension.toml", "./init.lua", "./lib/util.lua"], "the fake got the packed blob")
         XCTAssertEqual(uploads.posted, [["id": "com.example.mine", "version": "1.2.3"]], "the rows' published version is refreshed")
         XCTAssertEqual(reg.changes.entries.count, 1)
-        XCTAssertEqual(notices.last, "Agent published to the Marketplace: Mine 1.2.3, 3 files (no Undo: a published version stays live)")
+        XCTAssertEqual(notices.last, "Mine 1.2.3 published to the Marketplace\nby an agent · No Undo: a published version stays live")
         XCTAssertFalse(reg.changes.undo(reg.changes.entries.last?.id ?? -1), "no undo")
     }
 

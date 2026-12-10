@@ -52,7 +52,7 @@ final class ControlSessionsEditTests: XCTestCase {
         try withSeams(nil, store: st, rename: { calls.append("\($0.name)=\($1)"); return true }) {
             let c = try ControlSessionsEdit.renameSession(args(["name": "api", "to": "  Billing  "]))
             XCTAssertEqual(calls, ["api=Billing"], "trimmed, one line")
-            XCTAssertEqual(c.verb, "renamed")
+            XCTAssertEqual(c.verb, "renamed to Billing")
             XCTAssertEqual(c.result, .string("api"))
             XCTAssertEqual(c.summary, "API to Billing")
             c.undo?()
@@ -110,7 +110,7 @@ final class ControlSessionsEditTests: XCTestCase {
         try withSeams(m, switchTo: { _, c, s in calls.append("\(s.name) \(c.text)"); return nil }) {
             let model = try ControlSessionsEdit.switchSession(args(["name": "api", "model": "sonnet"]), model: true)
             XCTAssertEqual(calls, ["api /model sonnet"])
-            XCTAssertEqual(model.verb, "switched")
+            XCTAssertEqual(model.verb, "switched to model sonnet")
             XCTAssertEqual(model.result, .string("sonnet"))
             model.undo?()
             XCTAssertEqual(calls.last, "api /model opus")
@@ -164,7 +164,7 @@ final class ControlSessionsEditTests: XCTestCase {
         try withSeams(m) {
             ControlSessionsEdit.switchTo = real
             let c = try ControlSessionsEdit.switchSession(args(["name": "s", "effort": "low"]), model: false)
-            XCTAssertEqual(c.verb, "switched")
+            XCTAssertEqual(c.verb, "switched to effort low")
             sw.until("settled") { !m.interaction.busy }
         }
         XCTAssertEqual(f.lock.withLock { f.says }, ["/effort low"], "only the command, typed by dch --say")

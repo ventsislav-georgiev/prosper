@@ -5,17 +5,34 @@ import Foundation
 struct ControlChange {
     var summary: String
     var result: ControlJSON = .bool(true)
-    /// The notice reads "Agent <verb>: <summary>"; "changed" unless a change says otherwise (actions.run says "ran").
+    /// #2523: the outcome, past tense, after the object in the notice's title ("applied", "sent", "renamed to web");
+    /// "changed" unless a change says otherwise. With no `object` the title reads "<Verb>: <summary>".
     var verb = "changed"
+    /// #2523: the title-worthy name the notice's title starts with ("Prosper Agent Kit 0.4.30"); nil: the summary.
+    var object: String? = nil
+    /// #2523: the rollback or no-Undo note on the notice's quiet second line ("Roll back in Settings"); nil: none.
+    var note: String? = nil
     /// nil = no known inverse: the notice has no Undo button and the log marks the entry not undoable.
     var undo: (@MainActor () -> Void)? = nil
     /// #2047: a message's session and the whole message (sessions.say, sessions.new's prompt, sessions.resume's message):
-    /// the notice titles "<sender> → <target> (<verb>)" and shows the message below. nil: the one-line notice.
+    /// the notice shows the message below its title and second line. nil: no message.
     var target: String? = nil
     var body: String? = nil
     /// The session a click on the notice opens, when `target` is not a name ControlSessions.open
     /// resolves ("<name> on <host>" for another Mac's, a resumed record's title). nil: `target`.
     var session: String? = nil
+}
+
+/// #2523: what a notice shows: a kind symbol, a title naming the object and its outcome, a quiet second line (who, and
+/// the rollback or no-Undo note), and for a message (#2047) the message below. Built by `ControlChanges.content`.
+struct ControlNoticeContent: Equatable {
+    var symbol: String?
+    var title: String
+    var detail = ""
+    var body: String? = nil
+
+    /// The notice as one string, its lines in order (the rows and the reading time read it).
+    var text: String { ([title, detail] + [body ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n") }
 }
 
 extension ControlCommand {
@@ -41,6 +58,9 @@ final class ControlChanges {
 
     static let capacity = 100
     static let summaryMax = 200
+    /// #2523: a title's object and a note, cleaned to at most these many characters.
+    static let objectMax = 120
+    static let noteMax = 80
     /// #2047: a message in the notice: at most `bodyLines` lines (then "…") and `bodyMax` characters, each line cleaned.
     static let bodyMax = 1000
     static let bodyLines = 8
@@ -63,36 +83,71 @@ final class ControlChanges {
 
     /// Seam: shows the notice (text, undo, the session a click on it opens). The real panel, never under XCTest; rows
     /// swap in a recorder.
-    var present: @MainActor (_ text: String, _ undo: (@MainActor () -> Void)?, _ session: String?) -> Void = { text, undo, session in
+    var present: @MainActor (_ content: ControlNoticeContent, _ undo: (@MainActor () -> Void)?, _ session: String?) -> Void = { content, undo, session in
         guard NSClassFromString("XCTestCase") == nil else { return }
-        ControlNotices.shared.show(text, undo: undo, session: session)
+        ControlNotices.shared.show(content, undo: undo, session: session)
     }
 
-    /// "Agent <verb>: <summary>"; #2047: the sender's title in place of "Agent" when known.
-    static func noticeText(_ summary: String, verb: String = "changed", sender: String? = nil) -> String {
-        "\(sender ?? "Agent") \(verb): \(summary)"
+    /// #2523: a change that failed after its reply (a new session that did not start, a message that did not land):
+    /// its kind symbol, `title`, the reason on the quiet line, no Undo; a click opens `session`.
+    func presentFailure(command: String, title: String, why: String, session: String?) {
+        present(ControlNoticeContent(symbol: Self.symbol(for: command), title: title, detail: OutsideText.shown(why, max: 200)), nil, session)
     }
 
-    /// #2047: "<sender> → <target> (<verb>)", then the message: every line cleaned of unseen scalars, at most `bodyLines`
-    /// lines (a longer one ends with a "…" line) and `bodyMax` characters. `sender` and `target` come cleaned.
-    static func messageText(_ body: String, target: String, verb: String, sender: String?) -> String {
+    /// #2523: the kind's leading symbol, by the command's first word.
+    static func symbol(for command: String) -> String {
+        switch command.split(separator: ".").first.map(String.init) ?? "" {
+        case "kits": "shippingbox"
+        case "sessions": "terminal"
+        case "settings", "themes": "gearshape"
+        case "clipboard": "doc.on.clipboard"
+        case "layouts", "layout": "rectangle.split.2x1"
+        case "snippets": "text.quote"
+        case "actions": "bolt"
+        default: "slider.horizontal.3"
+        }
+    }
+
+    /// #2523: the notice's content, pure. Title: "<object> <verb>" ("Prosper Agent Kit 0.4.30 applied"), the object
+    /// alone for an empty verb, "<Verb>: <summary>" with no object. Detail: "by session <sender>" ("by an agent" when
+    /// not known), then " · <note>". A non-empty body shows below (#2047 a message; a kit's config lines). Every
+    /// string comes cleaned (record cleans them).
+    static func content(command: String, object: String?, summary: String, verb: String, sender: String?,
+                        target: String?, body: String?, note: String?) -> ControlNoticeContent {
+        let title: String
+        if let object, !object.isEmpty {
+            title = verb.isEmpty ? object : "\(object) \(verb)"
+        } else {
+            title = verb.prefix(1).uppercased() + verb.dropFirst() + ": " + summary
+        }
+        var detail = sender.map { "by session \($0)" } ?? "by an agent"
+        if let note, !note.isEmpty { detail += " · \(note)" }
+        var shown: String?
+        if let body, !body.isEmpty { shown = messageBody(body) }
+        return ControlNoticeContent(symbol: symbol(for: command), title: title, detail: detail, body: shown)
+    }
+
+    /// #2047: the message as the notice shows it: every line cleaned of unseen scalars, at most `bodyLines` lines (a
+    /// longer one ends with a "…" line) and `bodyMax` characters.
+    static func messageBody(_ body: String) -> String {
         let lines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         var shown = lines.prefix(bodyLines).map { OutsideText.shown(String($0), max: bodyMax) }.joined(separator: "\n")
         if lines.count > bodyLines { shown += "\n…" }
         if shown.count > bodyMax { shown = String(shown.prefix(bodyMax - 1)) + "…" }
-        return "\(sender ?? "Agent") → \(target) (\(verb))\n\(shown)"
+        return shown
     }
 
     /// #2047: a change as made, with its message for the notice and the calling session's title.
     @discardableResult
     func record(command: String, change c: ControlChange, sender: String?) -> Entry {
         record(command: command, summary: c.summary, verb: c.verb, undo: c.undo, sender: sender, target: c.target, body: c.body,
-               session: c.session)
+               session: c.session, object: c.object, note: c.note)
     }
 
     @discardableResult
     func record(command: String, summary: String, verb: String = "changed", undo: (@MainActor () -> Void)? = nil,
-                sender: String? = nil, target: String? = nil, body: String? = nil, session: String? = nil) -> Entry {
+                sender: String? = nil, target: String? = nil, body: String? = nil, session: String? = nil,
+                object: String? = nil, note: String? = nil) -> Entry {
         nextID += 1
         // QA n123: a summary can carry agent text; clean it once here so the notice and `ctl log` never show bidi or control
         // characters or a line that pushes the real action out of view.
@@ -111,11 +166,10 @@ final class ControlChanges {
         // A click on the notice opens the session it is about: the change's own `session`, else the
         // target, else the calling session.
         let session = session ?? target ?? rawSender
-        if let body, let target, !body.isEmpty {
-            present(Self.messageText(body, target: OutsideText.shown(target, max: 64), verb: verb, sender: sender), click, session)
-        } else {
-            present(Self.noticeText(summary, verb: verb, sender: sender), click, session)
-        }
+        let content = Self.content(command: command, object: object.map { OutsideText.shown($0, max: Self.objectMax) },
+                                   summary: summary, verb: OutsideText.shown(verb, max: 64), sender: sender, target: target,
+                                   body: body, note: note.map { OutsideText.shown($0, max: Self.noteMax) })
+        present(content, click, session)
         return e
     }
 
@@ -141,8 +195,8 @@ final class ControlChanges {
     }
 }
 
-/// #1808: the small "Agent changed: ..." notice with an Undo button. A borderless non-activating panel that can never
-/// become key or main, so it never takes focus; it hides itself after `seconds(for:)` (#2047: the pointer over it holds
+/// #1808: the small agent-change notice with an Undo button (#2523: a kind symbol, a title, a quiet second line).
+/// A borderless non-activating panel that can never become key or main, so it never takes focus; it hides itself after `seconds(for:)` (#2047: the pointer over it holds
 /// it). One notice of the ControlNotices stack, with its own text, Undo, X, timer and hover hold; a click
 /// on its body opens its session.
 @MainActor
@@ -151,8 +205,19 @@ final class ControlNotice: NSObject {
     /// #2047: a longer notice stays up longer, `charsPerSecond` of reading time, never past `maxSeconds`.
     static let maxSeconds: TimeInterval = 12
     static let charsPerSecond = 20.0
-    /// The text's left edge, right of the X (x 7 to 19), so the X never sits on or against the title.
-    static let textX: CGFloat = 26
+    /// #2523: the layout. Padding (`pad` top and bottom, `side` left and right), the kind symbol's square, the text's left
+    /// edge right of it, the X's square at the top right, Undo's width, and the widths: a notice, a message, and a
+    /// title that needs more than two lines at those (`wide`; past that its second line ends in "…").
+    static let pad: CGFloat = 12
+    static let side: CGFloat = 14
+    static let symbolSide: CGFloat = 18
+    static let textX: CGFloat = side + symbolSide + 10
+    static let closeSide: CGFloat = 14
+    static let undoWidth: CGFloat = 64
+    static let width: CGFloat = 360
+    static let messageWidth: CGFloat = 420
+    static let wideWidth: CGFloat = 480
+    static let titleLines = 2
 
     static func seconds(for text: String) -> TimeInterval {
         min(maxSeconds, max(visibleSeconds, Double(text.count) / charsPerSecond))
@@ -178,18 +243,30 @@ final class ControlNotice: NSObject {
         }
     }
 
+    /// #2523: the X, in the secondary text colour, the primary one while the pointer is over it.
+    private final class CloseButton: NSButton {
+        var rest = NSColor.secondaryLabelColor, hover = NSColor.labelColor
+        var hovered = false { didSet { contentTintColor = hovered ? hover : rest } }
+        override func mouseEntered(with event: NSEvent) { hovered = true }
+        override func mouseExited(with event: NSEvent) { hovered = false }
+    }
+
     private var panel: NSPanel?
     private var label: NSTextField?
+    private var detail: NSTextField?
+    private var symbol: NSImageView?
     private var body: NSTextField?
     private var undoButton: NSButton?
     private var hide: DispatchWorkItem?
-    private var closeButton: NSButton?
+    private var closeButton: CloseButton?
     private var pendingUndo: (@MainActor () -> Void)?
     private var shownFor = ControlNotice.visibleSeconds
     private var closable = true
     /// In one of the stack's slots (restack's word); false under "+N more".
     private var inView = false
-    private(set) var text = ""
+    private(set) var content = ControlNoticeContent(symbol: nil, title: "")
+    /// The notice's lines as one string (the stack's rows read it).
+    var text: String { content.text }
     private(set) var size = NSSize.zero
     /// The session a body click opens; nil: the click only dismisses.
     private(set) var session: String?
@@ -200,12 +277,12 @@ final class ControlNotice: NSObject {
     var pointer: () -> NSPoint = { NSEvent.mouseLocation }
 
     /// Builds the panel and lays the notice out; the stack places and orders it. `closable` false: no X (the "+N more" row).
-    func set(_ text: String, undo: (@MainActor () -> Void)?, session: String?, closable: Bool = true) {
-        self.text = text
+    func set(_ content: ControlNoticeContent, undo: (@MainActor () -> Void)?, session: String?, closable: Bool = true) {
+        self.content = content
         self.session = session
         pendingUndo = undo
         self.closable = closable
-        shownFor = Self.seconds(for: text)
+        shownFor = Self.seconds(for: content.text)
         build()
     }
 
@@ -215,7 +292,7 @@ final class ControlNotice: NSObject {
         if panel == nil { panel = makePanel() }
         undoButton?.isHidden = pendingUndo == nil
         closeButton?.isHidden = !closable
-        size = layout(text)
+        size = layout(content)
         panel?.setContentSize(size)
     }
 
@@ -248,7 +325,7 @@ final class ControlNotice: NSObject {
     func pause() {
         inView = false
         stopTimer()
-        (panel, label, body, undoButton, closeButton) = (nil, nil, nil, nil, nil)
+        (panel, label, detail, symbol, body, undoButton, closeButton) = (nil, nil, nil, nil, nil, nil, nil)
     }
 
     private func stopTimer() {
@@ -256,35 +333,70 @@ final class ControlNotice: NSObject {
         hide = nil
     }
 
-    /// #2057: the title is its own one-line field above the message's field, which clips to its own bounds, so a combining
-    /// mark rising above the message's first line never draws over the title. Sets both fields' text and frames;
-    /// returns the panel's size. A one-line notice is the title field alone.
+    /// #2523: the lines `s` wraps to at `width` in `font`, the label's own 2 pt inset on each side taken off.
+    static func lineCount(_ s: String, font: NSFont, width: CGFloat) -> Int {
+        guard !s.isEmpty, width > 4 else { return 1 }
+        let h = NSAttributedString(string: s, attributes: [.font: font])
+            .boundingRect(with: NSSize(width: width - 4, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height
+        return max(1, Int((h / NSLayoutManager().defaultLineHeight(for: font)).rounded()))
+    }
+
+    /// #2523: top down, the title (wrapped, at most `titleLines`), the quiet detail line and, for a message, the
+    /// message; the kind symbol and the X centred on the title's first line, Undo right of the text. #2057: the
+    /// message's field clips to its own bounds, so a combining mark rising above its first line never draws over the
+    /// title. Sets every field's text and frame; returns the panel's size.
     @discardableResult
-    func layout(_ text: String) -> NSSize {
-        // #2047: a message notice (a title line, then the message) is wider and as tall as its wrapped text.
-        let parts = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-        let multi = parts.count > 1
-        label?.stringValue = multi ? String(parts[0]) : text
-        // #2064: "<sender> -> <target> (<verb>)" keeps its end visible; the one-line notice cuts at the tail.
-        label?.lineBreakMode = multi ? .byTruncatingMiddle : .byTruncatingTail
-        body?.stringValue = multi ? String(parts[1]) : ""
+    func layout(_ c: ControlNoticeContent) -> NSSize {
+        // #2047: a message notice is wider and as tall as its wrapped message.
+        let multi = c.body != nil
+        label?.stringValue = c.title
+        detail?.stringValue = c.detail
+        detail?.isHidden = c.detail.isEmpty
+        symbol?.image = c.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        symbol?.isHidden = c.symbol == nil
+        body?.stringValue = c.body ?? ""
         body?.isHidden = !multi
-        let w: CGFloat = multi ? 420 : 360, textW = w - Self.textX - 88
-        let lineH = ceil(label?.font.map { NSLayoutManager().defaultLineHeight(for: $0) } ?? 16)
+        // Right of the text: the X's column, and Undo's left of it when the notice has one.
+        let right = Self.side + Self.closeSide + 8 + (pendingUndo == nil ? 0 : Self.undoWidth + 8)
+        let titleFont = label?.font ?? .boldSystemFont(ofSize: 13)
+        var w = multi ? Self.messageWidth : Self.width
+        // The object name is never cut: a title that needs more than two lines gets the wide notice.
+        if Self.lineCount(c.title, font: titleFont, width: w - Self.textX - right) > Self.titleLines { w = Self.wideWidth }
+        let textW = w - Self.textX - right
+        let lineH = ceil(NSLayoutManager().defaultLineHeight(for: titleFont))
+        let titleH = lineH * CGFloat(min(Self.titleLines, Self.lineCount(c.title, font: titleFont, width: textW)))
+        let detailH = c.detail.isEmpty ? 0 : ceil(detail?.font.map { NSLayoutManager().defaultLineHeight(for: $0) } ?? 14)
+        let bodyLineH = ceil(body?.font.map { NSLayoutManager().defaultLineHeight(for: $0) } ?? 16)
         // Wrapped, at most `bodyLines` and the "…" line high; past that the last shown line ends in "…".
         let lines = ControlChanges.bodyLines + 1
         body?.maximumNumberOfLines = lines
         let fit = body?.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: textW, height: 2000)).height ?? 20
-        let bodyH = multi ? ceil(min(fit, lineH * CGFloat(lines))) : 0
-        let titleH = multi ? lineH : 20
-        let h = max(48, titleH + bodyH + 28)
-        label?.frame = NSRect(x: Self.textX, y: 14 + bodyH, width: textW, height: titleH)
-        body?.frame = NSRect(x: Self.textX, y: 14, width: textW, height: bodyH)
+        let bodyH = multi ? ceil(min(fit, bodyLineH * CGFloat(lines))) : 0
+        let textH = titleH + (detailH > 0 ? 2 + detailH : 0) + (bodyH > 0 ? 6 + bodyH : 0)
+        let h = max(48, textH + 2 * Self.pad)
+        // The text block centred; `pad` from the top and the bottom when it is the taller.
+        let top = h - (h - textH) / 2
+        label?.frame = NSRect(x: Self.textX, y: top - titleH, width: textW, height: titleH)
+        detail?.frame = NSRect(x: Self.textX, y: top - titleH - 2 - detailH, width: textW, height: detailH)
+        body?.frame = NSRect(x: Self.textX, y: top - textH, width: textW, height: bodyH)
+        let firstLine = top - lineH / 2
+        symbol?.frame = NSRect(x: Self.side, y: firstLine - Self.symbolSide / 2, width: Self.symbolSide, height: Self.symbolSide)
+        closeButton?.frame = NSRect(x: w - Self.side - Self.closeSide, y: firstLine - Self.closeSide / 2,
+                                    width: Self.closeSide, height: Self.closeSide)
+        undoButton?.frame = NSRect(x: w - Self.side - Self.closeSide - 8 - Self.undoWidth, y: top - textH / 2 - 14,
+                                   width: Self.undoWidth, height: 28)
         return NSSize(width: w, height: h)
     }
 
     /// The title field's frame in the panel's content (the row pins the title rect by it).
     var titleFrame: NSRect { label?.frame ?? .zero }
+    /// The detail line's frame and the kind symbol's (the rows pin the layout by them).
+    var detailFrame: NSRect { detail?.frame ?? .zero }
+    var symbolFrame: NSRect { symbol?.frame ?? .zero }
+    var detailHidden: Bool { detail?.isHidden ?? true }
+    /// The X's tint now (the row hovers it).
+    var closeTint: NSColor? { closeButton?.contentTintColor }
+    var closeView: NSButton? { closeButton }
     /// The message field's frame in the panel's content (the row hits its centre).
     var messageFrame: NSRect { body?.frame ?? .zero }
     /// The notice's background view (the row compares what a hit returns with it); its type stays private.
@@ -292,7 +404,8 @@ final class ControlNotice: NSObject {
     /// Undo's frame in the panel's content (the row clicks its centre).
     var undoFrame: NSRect { undoButton?.frame ?? .zero }
     var titleBreakMode: NSLineBreakMode? { label?.lineBreakMode }
-    /// The X's frame in the panel's content (the row checks it is top-left and clear of the title).
+    var titleMaxLines: Int { label?.maximumNumberOfLines ?? 0 }
+    /// The X's frame in the panel's content (the row checks it is top-right, on the title's first line).
     var closeFrame: NSRect { closeButton?.frame ?? .zero }
 
     private func scheduleHide() {
@@ -357,38 +470,51 @@ final class ControlNotice: NSObject {
         bg.material = .hudWindow
         bg.state = .active
         bg.wantsLayer = true
-        bg.layer?.cornerRadius = 10
+        bg.layer?.cornerRadius = 12
         bg.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                           owner: self, userInfo: nil))
+        // #2523: the app's text colours (Neon's, which follow the theme and Increase Contrast), the accent for the symbol.
+        // `layout` sets every frame for the final size; no subview resizes with the panel.
+        let primary = NSColor(Neon.textPrimary), secondary = NSColor(Neon.textSecondary)
+        let mark = NSImageView()
+        mark.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        mark.contentTintColor = NSColor(Neon.blue)
+        mark.imageScaling = .scaleProportionallyDown
         let text = NSTextField(labelWithString: "")
-        text.lineBreakMode = .byTruncatingTail
-        text.maximumNumberOfLines = 1
-        text.textColor = .white
-        text.frame = NSRect(x: 14, y: 14, width: 260, height: 20)
+        text.font = .systemFont(ofSize: 13, weight: .semibold)
+        // Wrapped to `titleLines`, never cut mid-line; only a title past them at the wide width ends in "…".
+        text.lineBreakMode = .byWordWrapping
+        text.maximumNumberOfLines = Self.titleLines
+        text.cell?.truncatesLastVisibleLine = true
+        text.textColor = primary
+        let sub = NSTextField(labelWithString: "")
+        sub.font = .systemFont(ofSize: 11)
+        sub.lineBreakMode = .byTruncatingMiddle   // the sender's middle goes before the note at the end
+        sub.maximumNumberOfLines = 1
+        sub.textColor = secondary
         let msg = NSTextField(labelWithString: "")
         msg.clipsToBounds = true   // #2057: a combining mark rising above the line box never draws over the title
         msg.lineBreakMode = .byWordWrapping
         msg.cell?.truncatesLastVisibleLine = true   // #2047: a wrapped message past its lines ends in "…"
-        msg.textColor = .white
+        msg.textColor = primary
         msg.isHidden = true
         let button = NSButton(title: "Undo", target: self, action: #selector(undoClicked))
         button.bezelStyle = .rounded
-        button.frame = NSRect(x: 280, y: 10, width: 68, height: 28)
-        button.autoresizingMask = [.minXMargin]
-        // A small X in the top-left corner (as a macOS banner's), 7pt in so the 10pt corner radius does not
-        // clip it, left of the text (`textX`) and clear of Undo.
-        let close = NSButton(title: "", target: self, action: #selector(closeClicked))
+        button.controlSize = .small
+        // A small X at the top right, centred on the title's first line, faint until the pointer is over it.
+        let close = CloseButton(title: "", target: self, action: #selector(closeClicked))
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")
+        close.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
         close.isBordered = false
-        close.contentTintColor = .white
-        close.frame = NSRect(x: 7, y: 48 - 19, width: 12, height: 12)
-        close.autoresizingMask = [.minYMargin]
-        bg.addSubview(text)
-        bg.addSubview(msg)
-        bg.addSubview(button)
-        bg.addSubview(close)
+        (close.rest, close.hover) = (secondary, primary)
+        close.contentTintColor = secondary
+        close.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                             owner: close, userInfo: nil))
+        for v in [mark, text, sub, msg, button, close] as [NSView] { bg.addSubview(v) }
         p.contentView?.addSubview(bg)
         label = text
+        detail = sub
+        symbol = mark
         body = msg
         undoButton = button
         closeButton = close
@@ -415,9 +541,9 @@ final class ControlNotices {
     /// Seam: the pointer on screen, for the hover hold (`ControlNotice.timeUp`). Rows swap in their own point.
     var pointer: @MainActor () -> NSPoint = { NSEvent.mouseLocation }
 
-    func show(_ text: String, undo: (@MainActor () -> Void)?, session: String?) {
+    func show(_ content: ControlNoticeContent, undo: (@MainActor () -> Void)?, session: String?) {
         let n = ControlNotice()
-        n.set(text, undo: undo, session: session)
+        n.set(content, undo: undo, session: session)
         n.done = { [weak self] in self?.remove($0) }
         n.open = { [weak self] in self?.open($0) }
         n.pointer = { [weak self] in self?.pointer() ?? NSEvent.mouseLocation }
@@ -440,7 +566,7 @@ final class ControlNotices {
     }
 
     private func restack() {
-        if notices.count > Self.cap { more.set("+\(notices.count - Self.cap + 1) more", undo: nil, session: nil, closable: false) }
+        if notices.count > Self.cap { more.set(ControlNoticeContent(symbol: nil, title: "+\(notices.count - Self.cap + 1) more"), undo: nil, session: nil, closable: false) }
         let shown = visible
         let f = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         var top = f.maxY - 16

@@ -97,7 +97,7 @@ enum ControlSessionsTalk {
         case nil: result = .object(["delivered": .string("unknown"), "note": .string(unknownNote)])
         case .done?, .answered(_)?: result = .object(["delivered": .bool(true)])
         }
-        return ControlChange(summary: "\(s.title): \(message)", result: result, verb: "messaged", target: s.title, body: message)
+        return ControlChange(summary: "\(s.title): \(message)", result: result, verb: "sent", object: "Message to \(s.title)", target: s.title, body: message)
     }
 
     // MARK: - sessions.resume with a message
@@ -149,7 +149,7 @@ enum ControlSessionsTalk {
         guard s.state == .working else { throw ControlError(AgentWindowText.named(AgentWindowText.notWorking, codex: AgentIsland.runsCodex(s, records: []))) }
         let key = s.key, codex = AgentIsland.runsCodex(s, records: [])
         try start(s, in: st, changes: changes, what: "interrupt") { AgentWindowDriver(key: key, io: $0).interrupt(codex: codex) }
-        return ControlChange(summary: s.title, result: .string(s.name), verb: "interrupted")
+        return ControlChange(summary: s.title, result: .string(s.name), verb: "interrupted", object: s.title)
     }
 
     private static func start(_ s: AgentSession, in st: AgentIslandStore, changes: ControlChanges, what: String,
@@ -158,7 +158,7 @@ enum ControlSessionsTalk {
         if let why = refusal(s, in: st) { throw ControlError(why) }
         let title = s.title, name = s.name   // A click on the failure's notice opens that session
         let ok = act(s, run) { r in
-            if case .failed(let why) = r { changes.present("Agent's \(what) to \(OutsideText.shown(title, max: 60)) failed: \(OutsideText.shown(why, max: 200))", nil, name) }
+            if case .failed(let why) = r { changes.presentFailure(command: "sessions.say", title: "\(what.prefix(1).uppercased() + what.dropFirst()) to \(OutsideText.shown(title, max: 60)) failed", why: why, session: name) }
             then(r)
         }
         guard ok else { throw ControlError(AgentWindowText.busy) }
