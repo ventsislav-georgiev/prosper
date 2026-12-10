@@ -36,7 +36,17 @@ enum MarketKitText {
     static let lineMax = 300, rowSummaryLines = 3, sheetSummaryLines = 200, readmeLines = 400
     static let unreviewed = "Unreviewed \u{2014} runs shell commands in your Claude Code sessions"
     static let untrustedNote = "Installs untrusted: nothing runs until you trust it and Apply it in its Settings page."
-    static let badge = "KIT", badgeLabel = "Agent kit, unreviewed"
+    static let badge = "KIT", unreviewedBadgeLabel = "Agent kit, unreviewed", reviewedBadgeLabel = "Agent kit, reviewed"
+    static let reviewedLine = "Reviewed \u{2014} published by the Prosper team"
+
+    /// First-party kits, by exact package id. Safe because the market server gives an id to its first publisher and only
+    /// that owner may publish new versions (server/src/market.ts not_owner check), and the app binds the downloaded
+    /// artifact to its id. Never match a prefix, the title, the author or the description: the publisher writes those.
+    static let reviewedIDs: Set<String> = ["io.github.ventsislav-georgiev.prosper-agentkit"]
+
+    static func reviewed(_ id: String) -> Bool { reviewedIDs.contains(id) }
+    static func statusLine(_ id: String) -> String { reviewed(id) ? reviewedLine : unreviewed }
+    static func badgeLabel(_ id: String) -> String { reviewed(id) ? reviewedBadgeLabel : unreviewedBadgeLabel }
     static let preparingLabel = "Preparing kit"
 
     static func lines(_ lines: [String], max: Int) -> [String] {
@@ -197,9 +207,9 @@ struct MarketKitSheetView: View {
         VStack(alignment: .leading, spacing: sz(10)) {
             HStack(spacing: sz(6)) {
                 ExtensionRowTitle(text: model.title)
-                MarketKitBadge()
+                MarketKitBadge(id: model.pkg.id)
             }
-            Text(MarketKitText.unreviewed).font(Neon.font(.caption)).foregroundStyle(Neon.magenta)
+            MarketKitStatusLine(id: model.pkg.id, font: Neon.font(.caption))
             ScrollView {
                 VStack(alignment: .leading, spacing: sz(8)) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -289,11 +299,22 @@ struct MarketKitSheetView: View {
 
 /// The KIT badge beside a kit's title, with its own VoiceOver label.
 struct MarketKitBadge: View {
+    let id: String
     var body: some View {
         Text(MarketKitText.badge).font(Neon.font(.caption2)).bold()
             .padding(.horizontal, sz(5)).padding(.vertical, sz(1))
             .background(Neon.magenta.opacity(0.25))
             .clipShape(Capsule())
-            .accessibilityLabel(MarketKitText.badgeLabel)
+            .accessibilityLabel(MarketKitText.badgeLabel(id))
+    }
+}
+
+/// The review line under a kit's title: magenta Unreviewed, or the secondary Reviewed line for a first-party kit.
+struct MarketKitStatusLine: View {
+    let id: String
+    let font: Font
+    var body: some View {
+        Text(MarketKitText.statusLine(id)).font(font)
+            .foregroundStyle(MarketKitText.reviewed(id) ? Neon.textSecondary : Neon.magenta)
     }
 }

@@ -94,8 +94,8 @@ final class MarketKitSheetTests: XCTestCase {
     func testKitRowShowsBadgeUnreviewedAndSummaryOnTheTreeAThemeRowDoesNot() {
         let kit = pkg(kitID, kind: "kit", summary: ["rules: a block in CLAUDE.md", "guard: a PreToolUse hook", "tools: one", "hud: fourth"])
         let tree = AXTreeSupport.tree(MarketplacePackageTexts(pkg: kit).frame(width: 600, alignment: .leading),
-                                      CGSize(width: 600, height: 300)) { $0.contains { $0.named(MarketKitText.badgeLabel) } }
-        XCTAssertTrue(tree.contains { $0.named(MarketKitText.badgeLabel) && $0.frame.width > 0 }, "\(tree.map(\.names))")
+                                      CGSize(width: 600, height: 300)) { $0.contains { $0.named(MarketKitText.unreviewedBadgeLabel) } }
+        XCTAssertTrue(tree.contains { $0.named(MarketKitText.unreviewedBadgeLabel) && $0.frame.width > 0 }, "\(tree.map(\.names))")
         XCTAssertTrue(tree.contains { $0.named(MarketKitText.unreviewed) }, "\(tree.map(\.names))")
         XCTAssertTrue(tree.contains { $0.named("rules: a block in CLAUDE.md") })
         XCTAssertTrue(tree.contains { $0.named("tools: one") })
@@ -105,8 +105,72 @@ final class MarketKitSheetTests: XCTestCase {
         let themeTree = AXTreeSupport.tree(MarketplacePackageTexts(pkg: theme).frame(width: 600, alignment: .leading),
                                            CGSize(width: 600, height: 300)) { $0.contains { $0.named("THEME") } }
         XCTAssertTrue(themeTree.contains { $0.named("THEME") }, "the theme row was walked: \(themeTree.map(\.names))")
-        XCTAssertFalse(themeTree.contains { $0.named(MarketKitText.badgeLabel) || $0.named(MarketKitText.badge) })
+        XCTAssertFalse(themeTree.contains { $0.named(MarketKitText.unreviewedBadgeLabel) || $0.named(MarketKitText.badge) })
         XCTAssertFalse(themeTree.contains { $0.named(MarketKitText.unreviewed) })
+    }
+
+    // MARK: first-party kits read Reviewed (#2515)
+
+    private let firstPartyID = "io.github.ventsislav-georgiev.prosper-agentkit"
+
+    private func rowTree(_ p: MarketClient.Package, until name: String) -> [AXTreeNode] {
+        AXTreeSupport.tree(MarketplacePackageTexts(pkg: p).frame(width: 600, alignment: .leading),
+                           CGSize(width: 600, height: 300)) { $0.contains { $0.named(name) } }
+    }
+
+    private func sheetTree(_ p: MarketClient.Package, until name: String) async -> [AXTreeNode] {
+        let i = MarketInstaller(seams: fake().seams)
+        i.install(p)
+        guard let m = await prepared(i) else { XCTFail("no sheet"); return [] }
+        return AXTreeSupport.tree(MarketKitSheetView(model: m, onInstall: {}, onCancel: {}), CGSize(width: 600, height: 700)) {
+            $0.contains { $0.named(name) }
+        }
+    }
+
+    func testReviewedAllowlistIsAnExactCaseSensitiveIDMatch() {
+        XCTAssertEqual(MarketKitText.reviewedIDs, [firstPartyID])
+        XCTAssertTrue(MarketKitText.reviewed(firstPartyID))
+        XCTAssertFalse(MarketKitText.reviewed(firstPartyID + "-x"))
+        XCTAssertFalse(MarketKitText.reviewed(String(firstPartyID.dropLast())))
+        XCTAssertFalse(MarketKitText.reviewed(firstPartyID.uppercased()))
+        XCTAssertFalse(MarketKitText.reviewed(" " + firstPartyID))
+        XCTAssertFalse(MarketKitText.reviewed(kitID))
+        XCTAssertFalse(MarketKitText.reviewed(""))
+        XCTAssertEqual(MarketKitText.reviewedLine, "Reviewed \u{2014} published by the Prosper team")
+        XCTAssertEqual(MarketKitText.badgeLabel(firstPartyID), "Agent kit, reviewed")
+        XCTAssertEqual(MarketKitText.badgeLabel(kitID), "Agent kit, unreviewed")
+        XCTAssertEqual(MarketKitText.unreviewed, "Unreviewed \u{2014} runs shell commands in your Claude Code sessions")
+    }
+
+    func testFirstPartyKitRowReadsReviewedNotUnreviewed() {
+        let tree = rowTree(pkg(firstPartyID, kind: "kit", title: "Prosper Agent Kit"), until: MarketKitText.reviewedBadgeLabel)
+        XCTAssertTrue(tree.contains { $0.named(MarketKitText.reviewedBadgeLabel) }, "\(tree.map(\.names))")
+        XCTAssertTrue(tree.contains { $0.named(MarketKitText.reviewedLine) }, "\(tree.map(\.names))")
+        XCTAssertFalse(tree.contains { $0.named(MarketKitText.unreviewed) || $0.named(MarketKitText.unreviewedBadgeLabel) })
+    }
+
+    func testFirstPartyKitSheetReadsReviewedAndKeepsTheUntrustedNote() async {
+        let tree = await sheetTree(pkg(firstPartyID, kind: "kit"), until: MarketKitText.untrustedNote)
+        XCTAssertTrue(tree.contains { $0.named(MarketKitText.reviewedBadgeLabel) }, "\(tree.map(\.names))")
+        XCTAssertTrue(tree.contains { $0.named(MarketKitText.reviewedLine) })
+        XCTAssertFalse(tree.contains { $0.named(MarketKitText.unreviewed) || $0.named(MarketKitText.unreviewedBadgeLabel) })
+        XCTAssertTrue(tree.contains { $0.named(MarketKitText.untrustedNote) }, "consent to run stays")
+    }
+
+    func testUnlistedPrefixAndTitleLookalikeKitsStayUnreviewedInRowAndSheet() async {
+        let lookalikes = [pkg(kitID, kind: "kit"),
+                          pkg(firstPartyID + "-x", kind: "kit"),
+                          pkg("com.example.kit.other", kind: "kit", title: "Prosper Agent Kit")]
+        for p in lookalikes {
+            let row = rowTree(p, until: MarketKitText.unreviewed)
+            XCTAssertTrue(row.contains { $0.named(MarketKitText.unreviewed) }, "row \(p.id): \(row.map(\.names))")
+            XCTAssertTrue(row.contains { $0.named(MarketKitText.unreviewedBadgeLabel) }, "row \(p.id)")
+            XCTAssertFalse(row.contains { $0.named(MarketKitText.reviewedLine) || $0.named(MarketKitText.reviewedBadgeLabel) })
+            let sheet = await sheetTree(p, until: MarketKitText.untrustedNote)
+            XCTAssertTrue(sheet.contains { $0.named(MarketKitText.unreviewed) }, "sheet \(p.id): \(sheet.map(\.names))")
+            XCTAssertTrue(sheet.contains { $0.named(MarketKitText.unreviewedBadgeLabel) }, "sheet \(p.id)")
+            XCTAssertFalse(sheet.contains { $0.named(MarketKitText.reviewedLine) || $0.named(MarketKitText.reviewedBadgeLabel) })
+        }
     }
 
     /// QA R1520-i1: a summary line with stacked combining marks and a right-to-left override is drawn through OutsideText
@@ -250,7 +314,7 @@ final class MarketKitSheetTests: XCTestCase {
             $0.contains { $0.reads("Install") }
         }
         XCTAssertTrue(readyTree.contains { $0.reads("Install") }, "the control: a ready sheet offers Install")
-        XCTAssertTrue(readyTree.contains { $0.named(MarketKitText.badgeLabel) })
+        XCTAssertTrue(readyTree.contains { $0.named(MarketKitText.unreviewedBadgeLabel) })
         XCTAssertTrue(readyTree.contains { $0.named(MarketKitText.untrustedNote) })
     }
 

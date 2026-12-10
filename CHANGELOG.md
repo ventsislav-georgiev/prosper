@@ -18,6 +18,12 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.192.0 *(unreleased)*
+
+- Marketplace: kits published by the Prosper team read "Reviewed — published by the Prosper team" instead of the
+  magenta Unreviewed warning, in the kit row and its install sheet; every other kit still reads Unreviewed and still
+  asks you to trust it before it runs. (#2515)
+
 ## v2.191.0
 
 - Clipboard: a copy does less on the main thread: only the clipboard read itself stays there, a large text copy is

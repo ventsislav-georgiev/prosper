@@ -373,14 +373,14 @@ struct MarketplacePackageTexts: View {
                         .background(Color.accentColor.opacity(0.25))
                         .clipShape(Capsule())
                 }
-                if pkg.isKit { MarketKitBadge() }
+                if pkg.isKit { MarketKitBadge(id: pkg.id) }
                 Text(verbatim: ExtensionRowText.version(pkg.latestVersion)).font(Neon.font(.caption)).foregroundColor(.secondary)
             }
             Text(verbatim: ExtensionRowText.description(pkg.description)).font(Neon.font(.caption)).foregroundColor(.secondary)
             Text(verbatim: ExtensionRowText.byLine(pkg.author) + " \u{00B7} \(pkg.downloads) downloads")
                 .font(Neon.font(.caption2)).foregroundColor(.secondary)
             if pkg.isKit {
-                Text(MarketKitText.unreviewed).font(Neon.font(.caption2)).foregroundStyle(Neon.magenta).lineLimit(1)
+                MarketKitStatusLine(id: pkg.id, font: Neon.font(.caption2)).lineLimit(1)
                 ForEach(Array(MarketKitText.lines(pkg.preview?.kit?.summary ?? [], max: MarketKitText.rowSummaryLines).enumerated()),
                         id: \.offset) { _, line in
                     Text(verbatim: line).font(Neon.font(.caption2)).foregroundColor(.secondary).lineLimit(1).clipped()

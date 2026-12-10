@@ -1,0 +1,41 @@
+{
+ "entry": 2515,
+ "filter": "MarketKitSheetTests|ExtensionOutsideRowTextTests",
+ "mutants": [
+  {
+   "name": "allowlist-check-flipped",
+   "file": "app/Sources/ProsperApp/MarketKitSheet.swift",
+   "old": "static func reviewed(_ id: String) -> Bool { reviewedIDs.contains(id) }",
+   "new": "static func reviewed(_ id: String) -> Bool { !reviewedIDs.contains(id) }",
+   "expect": "killed"
+  },
+  {
+   "name": "allowlist-prefix-match",
+   "file": "app/Sources/ProsperApp/MarketKitSheet.swift",
+   "old": "static func reviewed(_ id: String) -> Bool { reviewedIDs.contains(id) }",
+   "new": "static func reviewed(_ id: String) -> Bool { reviewedIDs.contains { id.hasPrefix($0) } }",
+   "expect": "killed"
+  },
+  {
+   "name": "row-line-always-unreviewed",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "MarketKitStatusLine(id: pkg.id, font",
+   "new": "MarketKitStatusLine(id: \"\", font",
+   "expect": "killed"
+  },
+  {
+   "name": "sheet-line-always-unreviewed",
+   "file": "app/Sources/ProsperApp/MarketKitSheet.swift",
+   "old": "MarketKitStatusLine(id: model.pkg.id, font",
+   "new": "MarketKitStatusLine(id: \"\", font",
+   "expect": "killed"
+  },
+  {
+   "name": "badge-label-always-unreviewed",
+   "file": "app/Sources/ProsperApp/MarketKitSheet.swift",
+   "old": ".accessibilityLabel(MarketKitText.badgeLabel(id))",
+   "new": ".accessibilityLabel(MarketKitText.unreviewedBadgeLabel)",
+   "expect": "killed"
+  }
+ ]
+}
