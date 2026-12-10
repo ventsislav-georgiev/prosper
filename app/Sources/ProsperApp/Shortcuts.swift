@@ -640,6 +640,12 @@ enum ShortcutStore {
     /// never claims a key the app did not take. Empty until the first registration.
     @MainActor static var registeredBuiltIns: Set<ShortcutAction> = []
 
+    /// #2532: the actions whose hotkey the system accepted (`GlobalHotKey.isRegistered`); a combo another app already
+    /// holds is left out. Pure, so the decision is testable without `RegisterEventHotKey`.
+    static func registeredActions(_ results: [(action: ShortcutAction, isRegistered: Bool)]) -> Set<ShortcutAction> {
+        Set(results.filter { $0.isRegistered }.map(\.action))
+    }
+
     static func combo(for action: ShortcutAction) -> KeyCombo {
         savedCombo(for: action) ?? action.defaultCombo
     }

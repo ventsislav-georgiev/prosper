@@ -921,15 +921,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         builtInPayloads = Dictionary(builtIns.map { ($0.action, $0.payload) }, uniquingKeysWith: { first, _ in first })
         let registrations = ShortcutStore.builtInRegistrations(builtIns, isAvailable: { $0.isAvailable(registry: extensions) },
                                                                held: held)
-        ShortcutStore.registeredBuiltIns = Set(registrations.map(\.action))   // #2531: the status menu reads this
+        var builtInResults: [(action: ShortcutAction, isRegistered: Bool)] = []
         for reg in registrations {
+            let key = GlobalHotKey(keyCode: reg.combo.keyCode, modifiers: reg.combo.carbonModifiers,
+                                   id: reg.action.hotKeyId, handler: reg.payload)
+            builtInResults.append((reg.action, key.isRegistered))
             bound.append(
-                (GlobalHotKey(keyCode: reg.combo.keyCode, modifiers: reg.combo.carbonModifiers,
-                              id: reg.action.hotKeyId, handler: reg.payload),
+                (key,
                  "\(reg.action.title) (\(reg.combo.label))",
                  reg.action == .runner && reg.combo.chord == reg.action.defaultCombo.chord)
             )
         }
+        // #2532: the status menu reads this, so it holds what RegisterEventHotKey accepted, not what was attempted.
+        ShortcutStore.registeredBuiltIns = ShortcutStore.registeredActions(builtInResults)
 
         // User-defined custom shortcuts: each opens the runner pre-seeded with
         // its activation prefix (no need to type "o ", ">", etc.). Ids start at

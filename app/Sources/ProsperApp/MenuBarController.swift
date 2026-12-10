@@ -351,23 +351,24 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     /// drifted from the real bindings. Re-run on every menu open so a rebind shows
     /// immediately. An unset combo clears the equivalent (no bogus glyph).
     private func syncShortcutKeyEquivalents() {
+        // #2532: a glyph only for an action whose hotkey registered (a stood-down default, an unset combo or a combo
+        // another app holds registers nothing); otherwise the row shows none. An unset combo still clears it.
+        let registered = ShortcutStore.registeredBuiltIns
         func apply(_ item: NSMenuItem, _ action: ShortcutAction) {
-            let combo = ShortcutStore.combo(for: action)
-            item.keyEquivalent = combo.menuKeyEquivalent ?? ""
-            item.keyEquivalentModifierMask = combo.menuModifierMask
+            if registered.contains(action) {
+                let combo = ShortcutStore.combo(for: action)
+                item.keyEquivalent = combo.menuKeyEquivalent ?? ""
+                item.keyEquivalentModifierMask = combo.menuModifierMask
+            } else {
+                item.keyEquivalent = ""
+                item.keyEquivalentModifierMask = []
+            }
         }
         apply(runnerItem, .runner)
         apply(clipboardOpenItem, .clipboard)
         apply(agentItem, .agent)
         apply(settingsItem, .settings)
-        // #2531: Open Agent Sessions' default stands down while a key rule holds its chord (nothing registered then):
-        // show a glyph only for what registerHotKeys registered. An unset combo still clears it.
-        if ShortcutStore.registeredBuiltIns.contains(.agentSessions) {
-            apply(agentsWindowItem, .agentSessions)
-        } else {
-            agentsWindowItem.keyEquivalent = ""
-            agentsWindowItem.keyEquivalentModifierMask = []
-        }
+        apply(agentsWindowItem, .agentSessions)
     }
 
     // MARK: - NSMenuDelegate

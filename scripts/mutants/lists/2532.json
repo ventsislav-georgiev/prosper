@@ -1,0 +1,69 @@
+{
+ "entry": 2532,
+ "filter": "MenuBarControllerTests",
+ "mutants": [
+  {
+   "name": "M1_isRegistered_filter_dropped",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "results.filter { $0.isRegistered }.map(\\.action)",
+   "new": "results.map(\\.action)",
+   "expect": "killed"
+  },
+  {
+   "name": "M2_isRegistered_filter_inverted",
+   "file": "app/Sources/ProsperApp/Shortcuts.swift",
+   "old": "results.filter { $0.isRegistered }.map(\\.action)",
+   "new": "results.filter { !$0.isRegistered }.map(\\.action)",
+   "expect": "killed"
+  },
+  {
+   "name": "M4_runner_set_check_dropped",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "            if registered.contains(action) {",
+   "new": "            if registered.contains(action) || action == .runner {",
+   "expect": "killed"
+  },
+  {
+   "name": "M5_clipboard_set_check_dropped",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "            if registered.contains(action) {",
+   "new": "            if registered.contains(action) || action == .clipboard {",
+   "expect": "killed"
+  },
+  {
+   "name": "M6_agent_set_check_dropped",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "            if registered.contains(action) {",
+   "new": "            if registered.contains(action) || action == .agent {",
+   "expect": "killed"
+  },
+  {
+   "name": "M7_agentSessions_set_check_dropped",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "            if registered.contains(action) {",
+   "new": "            if registered.contains(action) || action == .agentSessions {",
+   "expect": "killed"
+  },
+  {
+   "name": "M8_settings_set_check_dropped",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "            if registered.contains(action) {",
+   "new": "            if registered.contains(action) || action == .settings {",
+   "expect": "killed"
+  },
+  {
+   "name": "M9_set_check_inverted",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "            if registered.contains(action) {",
+   "new": "            if !registered.contains(action) {",
+   "expect": "killed"
+  },
+  {
+   "name": "M10_agentSessions_row_not_applied",
+   "file": "app/Sources/ProsperApp/MenuBarController.swift",
+   "old": "        apply(agentsWindowItem, .agentSessions)\n",
+   "new": "        _ = agentsWindowItem\n",
+   "expect": "killed"
+  }
+ ]
+}
