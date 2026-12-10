@@ -144,15 +144,49 @@ final class ControlActionsTests: XCTestCase {
         XCTAssertEqual(ids, ["extensionItem\u{1}fake.pick\u{1}Alpha"])
     }
 
-    /// One refresh at a time: a second list while the first refresh runs starts no other listing.
+    /// One refresh at a time: a second list while the first refresh runs starts no other listing. The listing is
+    /// counted through ControlActions.listing and held open until the test releases it, so nothing depends on timing.
     func testListRefreshIsCoalesced() async throws {
+        await ControlActions.refresh?.value   // a refresh an earlier list left running ends first, so ours is the one held
         useRecorder(try fakeRegistry())
         let reg = registry()
+        var starts = 0
+        var held: [CheckedContinuation<Void, Never>] = []
+        let (reached, signal) = AsyncStream<Void>.makeStream()
+        let real = ControlActions.listing
+        addTeardownBlock { @MainActor in ControlActions.listing = real }
+        ControlActions.listing = { _ in
+            starts += 1
+            await withCheckedContinuation { continuation in
+                held.append(continuation)
+                signal.yield()
+            }
+            return []
+        }
+        var reached1 = reached.makeAsyncIterator()
+
         _ = await call(reg, "actions.list")
-        let first = ControlActions.refresh
+        await reached1.next()              // the first refresh is inside its listing and holding
+        XCTAssertEqual(starts, 1)
+        let running = ControlActions.refresh
+        XCTAssertTrue(running != nil)
         _ = await call(reg, "actions.list")
-        if let first { XCTAssertEqual(ControlActions.refresh, first) }
-        await ControlActions.refresh?.value
+        _ = await call(reg, "actions.list")
+        XCTAssertEqual(starts, 1, "a list while a refresh is in flight starts no other listing")
+        XCTAssertTrue(ControlActions.refresh == running, "the refresh in flight is kept")
+
+        held.forEach { $0.resume() }; held = []
+        await running?.value
+        XCTAssertEqual(starts, 1)
+        XCTAssertTrue(ControlActions.refresh == nil, "the refresh ends and frees the slot")
+
+        _ = await call(reg, "actions.list")
+        await reached1.next()              // a list after the refresh ended starts the next listing
+        XCTAssertEqual(starts, 2)
+        let second = ControlActions.refresh
+        held.forEach { $0.resume() }; held = []
+        await second?.value
+        XCTAssertEqual(starts, 2)
     }
 
     func testRunFiresTheShortcutDispatch() async throws {

@@ -1,0 +1,13 @@
+{
+ "entry": 2535,
+ "filter": "ControlActionsTests/testListRefreshIsCoalesced",
+ "mutants": [
+  {
+   "name": "M1_refresh_not_coalesced",
+   "file": "app/Sources/ProsperApp/Control/ControlActions.swift",
+   "old": "        guard refresh == nil else { return }\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}

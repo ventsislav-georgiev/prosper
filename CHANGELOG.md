@@ -52,6 +52,7 @@ tag from the now-released section and put it on the new top draft.
 - X-ray Prompts: a prompt you sent while the agent was busy now shows the answer it shared with your next prompt and
   an "Answered together with #<n>" link to that prompt, instead of "No response yet". (#2527)
 - Status menu: a shortcut another app already holds is no longer shown next to its item. (#2532)
+- Tests: the actions.list refresh coalescing test holds the first refresh open instead of racing it. (#2535)
 
 ## v2.191.0
 

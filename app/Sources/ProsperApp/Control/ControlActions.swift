@@ -66,10 +66,15 @@ enum ControlActions {
     /// ControlCommand can await.
     private(set) static var refresh: Task<Void, Never>?
 
+    /// Seam: the listing a refresh runs. A row counts it and holds one open; the app always uses the real one.
+    static var listing: @MainActor (ExtensionRegistry) async -> [BindableExtensionAction] = { registry in
+        await ExtensionShortcuts.bindableActions(registry: registry)
+    }
+
     private static func refreshExtensionActions(_ registry: ExtensionRegistry) {
         guard refresh == nil else { return }
         refresh = Task { @MainActor in
-            extensionActions = await ExtensionShortcuts.bindableActions(registry: registry)
+            extensionActions = await listing(registry)
             refresh = nil
         }
     }
