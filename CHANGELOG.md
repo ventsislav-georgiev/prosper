@@ -44,6 +44,9 @@ tag from the now-released section and put it on the new top draft.
 - Status menu: Agent Sessions… shows its keyboard shortcut, like the other items. (#2531)
 - The X-ray drawer's hover help now names the keys you actually set for each band, and the both-bands key, instead of
   fixed Shift-Command-X and Z; a key you cleared is left out. (#2524)
+- New sessions and shells (the form, Shift-Command-N, [>_] and a new pane) now start in the focused session's folder;
+  Settings > Agent Sessions > "New sessions start in" can switch to the last used folder or a fixed folder of your
+  choice. (#2526)
 
 ## v2.191.0
 

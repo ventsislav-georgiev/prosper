@@ -1122,6 +1122,22 @@ struct AgentSessionsSection: View {
     @State private var github = Preferences.xrayGithubLookups
     @State private var docked = Preferences.xrayDocked
     @State private var backendPath = Preferences.sessionBackendPath   // #2494
+    @State private var start = Preferences.agentWindowNewSessionStart   // #2526
+    @State private var fixedFolder = Preferences.agentWindowNewSessionFixedFolder ?? ""
+    /// #2526: "New sessions start in": the focused session's folder (the default), the last used one, or This folder.
+    static let startLabel = "New sessions start in"
+    static let chooseLabel = "Choose…"
+    static let chooseMessage = "The folder every new session and shell starts in"
+    /// #2526: the row's line: what the choice does; This folder: its path (none chosen yet: home).
+    static func startHint(_ mode: AgentNewSession.StartFolder, fixed: String, home: String) -> String {
+        switch mode {
+        case .focused: "Where the focused session is now; with none (or one on another Mac), the last used folder."
+        case .last: "The folder the last new session or shell started in."
+        case .fixed: fixed.isEmpty ? "No folder chosen yet: your home folder." : AgentNewSession.abbreviate(fixed, home: home)
+        }
+    }
+    /// #2526: the chooser's answer as stored: the folder's path; nil (cancelled) keeps the one there.
+    static func chosen(_ url: URL?) -> String? { url.map(\.path) }
     static let dockedLabel = "Dock the X-ray drawer (the terminal makes room)"   // #2055
     static let dockedHint = "Off: the drawer opens over the terminal."
     static let roundedLabel = "Rounded corners"
@@ -1190,7 +1206,23 @@ struct AgentSessionsSection: View {
                     .labelsHidden().frame(width: 220).accessibilityLabel(Self.backendLabel)
                     .onSubmit { Preferences.sessionBackendPath = backendPath.trimmingCharacters(in: .whitespaces) }
             }
+            NeonDivider()
+            // #2526: read at each new session or shell (AgentNewSession.startFolder), so a change applies at once.
+            NeonRow(Self.startLabel, subtitle: Self.startHint(start, fixed: fixedFolder, home: NSHomeDirectory())) {
+                HStack(spacing: sz(6)) {
+                    if start == .fixed {
+                        Button(Self.chooseLabel) { FolderPicker.choose(message: Self.chooseMessage) { url in if let p = Self.chosen(url) { fixedFolder = p } } }
+                            .accessibilityLabel("\(Self.startLabel): \(Self.chooseLabel)")
+                    }
+                    Picker("", selection: $start) {
+                        ForEach(AgentNewSession.StartFolder.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).fixedSize().accessibilityLabel(Self.startLabel)
+                }
+            }
         }
+        .onChange(of: start) { _, v in Preferences.agentWindowNewSessionStart = v }
+        .onChange(of: fixedFolder) { _, v in Preferences.agentWindowNewSessionFixedFolder = v.isEmpty ? nil : v }
         .onChange(of: docked) { _, v in XrayPanels.shared.docked = v }
         .onChange(of: github) { _, v in Preferences.xrayGithubLookups = v }
         .onChange(of: clipboard) { _, v in Preferences.agentWindowClipboardWrites = v }

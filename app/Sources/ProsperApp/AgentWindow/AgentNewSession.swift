@@ -369,6 +369,63 @@ enum AgentNewSession {
             .prefix(AgentIsland.recentFoldersMax))
     }
 
+    // MARK: #2526 Where a new session or shell starts
+
+    /// #2526: Settings › Agent Sessions › "New sessions start in" (Preferences.agentWindowNewSessionStart).
+    enum StartFolder: String, CaseIterable {
+        case focused, last, fixed
+        var label: String {
+            switch self {
+            case .focused: "Focused session's folder"
+            case .last: "Last used folder"
+            case .fixed: "This folder"
+            }
+        }
+    }
+
+    /// #2526: the focused session a new folder may come from: `live`, the folder it is in now as Prosper knows it (its
+    /// transcript's cwd); `start`, the folder it started in (dch's `cwd`); `remote`, a session on another Mac.
+    struct FocusedFolder: Equatable {
+        var live: String?
+        var start: String?
+        var remote = false
+    }
+
+    /// #2526: the folder, and the line that says why it is not the chosen one (This folder missing); nil: nothing to say.
+    struct StartPick: Equatable {
+        let folder: String
+        let note: String?
+    }
+
+    /// #2526: the one rule for the folder of ⌘N's form, ⇧⌘N, [>_] and an empty pane's New shell. Pure: `focused` nil is
+    /// no focused session; `exists` is the folder check. Focused: its live folder, else its start folder, else (remote,
+    /// none, or gone) the last used folder, else home. Last used: it, else the focused session's folder, else home
+    /// (#847's order). This folder: it, else home with a note; none chosen yet: home.
+    static func startFolder(mode: StartFolder, focused: FocusedFolder?, last: String?, fixed: String?, home: String,
+                            exists: (String) -> Bool) -> StartPick {
+        func usable(_ p: String?) -> String? {
+            guard let p else { return nil }
+            let e = expand(p, home: home)
+            return exists(e) ? e : nil
+        }
+        let session = focused.flatMap { $0.remote ? nil : usable($0.live) ?? usable($0.start) }
+        switch mode {
+        case .focused:
+            return StartPick(folder: session ?? usable(last) ?? home, note: nil)
+        case .last:
+            return StartPick(folder: usable(last) ?? session ?? home, note: nil)
+        case .fixed:
+            guard let f = fixed, !f.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return StartPick(folder: home, note: nil) }
+            if let ok = usable(f) { return StartPick(folder: ok, note: nil) }
+            return StartPick(folder: home, note: missingNote(f, home: home))
+        }
+    }
+
+    /// #2526: This folder is gone: the line on the form or the dir line.
+    static func missingNote(_ folder: String, home: String) -> String {
+        "\(abbreviate(expand(folder, home: home), home: home)) is missing: starting in ~"
+    }
+
     // MARK: #2063 Group
 
     static let groupLabel = "Group"

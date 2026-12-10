@@ -1,0 +1,222 @@
+{
+ "entry": 2526,
+ "filter": "AgentNewSessionStartFolderTests|AgentWindowD1Tests/testAgentWindowNewSessionStartFolder|AgentWindowD1Tests/testAgentWindowNewSessionHeldRowCwdIsNotTheDefaultFolder|AgentWindowD1Tests/testAgentWindowNewSessionOpenPrefillsFolderNameAndCommand",
+ "mutants": [
+  {
+   "name": "2526-live-before-start",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "usable($0.live) ?? usable($0.start)",
+   "new": "usable($0.start) ?? usable($0.live)",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testFocusedTakesTheLiveFolderOverTheStartFolder"
+  },
+  {
+   "name": "2526-no-start-folder",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "usable($0.live) ?? usable($0.start)",
+   "new": "usable($0.live)",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testFocusedTakesTheStartFolderWithoutALiveOne"
+  },
+  {
+   "name": "2526-remote-not-refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "$0.remote ? nil :",
+   "new": "false ? nil :",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testFocusedRemoteSessionFallsBack"
+  },
+  {
+   "name": "2526-focused-no-last",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "return StartPick(folder: session ?? usable(last) ?? home, note: nil)",
+   "new": "return StartPick(folder: session ?? home, note: nil)",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testNoFocusedSessionFallsBack"
+  },
+  {
+   "name": "2526-last-mode-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "return StartPick(folder: usable(last) ?? session ?? home, note: nil)",
+   "new": "return StartPick(folder: session ?? usable(last) ?? home, note: nil)",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testLastUsedWinsOverTheFocusedSession"
+  },
+  {
+   "name": "2526-last-mode-no-session",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "return StartPick(folder: usable(last) ?? session ?? home, note: nil)",
+   "new": "return StartPick(folder: usable(last) ?? home, note: nil)",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testLastUsedMissingFallsBackToTheSessionThenHome"
+  },
+  {
+   "name": "2526-fixed-blank-taken",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "guard let f = fixed, !f.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else",
+   "new": "guard let f = fixed else",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testFixedFolderNotChosenIsHome"
+  },
+  {
+   "name": "2526-fixed-not-taken",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "if let ok = usable(f) { return StartPick(folder: ok, note: nil) }",
+   "new": "if let ok = usable(f), ok.isEmpty { return StartPick(folder: ok, note: nil) }",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testFixedFolderWinsOverEverything"
+  },
+  {
+   "name": "2526-fixed-missing-silent",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "return StartPick(folder: home, note: missingNote(f, home: home))",
+   "new": "return StartPick(folder: home, note: nil)",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testFixedFolderMissingFallsBackToHomeAndSaysSo"
+  },
+  {
+   "name": "2526-no-exists-check",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "return exists(e) ? e : nil",
+   "new": "return e",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testFocusedMissingFoldersFallBackToHome"
+  },
+  {
+   "name": "2526-no-tilde-expand",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
+   "old": "let e = expand(p, home: home)",
+   "new": "let e = p",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testFixedFolderWinsOverEverything"
+  },
+  {
+   "name": "2526-pref-reads-last",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "?? \"\") ?? .focused }",
+   "new": "?? \"\") ?? .last }",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testStartChoiceRoundTrips"
+  },
+  {
+   "name": "2526-form-skips-picker",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "folder ?? pick?.folder ?? home, home: home)",
+   "new": "folder ?? home, home: home)",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderFollowsTheFocusedSession"
+  },
+  {
+   "name": "2526-form-no-note",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        newSession?.status = pick?.note   // #2526: This folder is missing: the form says so\n",
+   "new": "",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderFixedSettingAndMissingNote"
+  },
+  {
+   "name": "2526-given-folder-picks",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "let pick = folder == nil ? newSessionStart : nil",
+   "new": "let pick: AgentNewSession.StartPick? = newSessionStart",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderFixedSettingAndMissingNote"
+  },
+  {
+   "name": "2526-shell-no-dir-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if let note = pick.note { sayOnDirLine(note) }",
+   "new": "if let note = pick.note { _ = note }",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderFixedSettingAndMissingNote"
+  },
+  {
+   "name": "2526-shell-home",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "let pick = newSessionStart, folder = pick.folder",
+   "new": "let pick = newSessionStart, folder = home",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderFollowsTheFocusedSession"
+  },
+  {
+   "name": "2526-mode-not-wired",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "AgentNewSession.startFolder(mode: Preferences.agentWindowNewSessionStart,",
+   "new": "AgentNewSession.startFolder(mode: .focused,",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderLastUsedSetting"
+  },
+  {
+   "name": "2526-no-live-folder",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "return AgentNewSession.FocusedFolder(live: transcript.cwd, start: s.cwd)",
+   "new": "return AgentNewSession.FocusedFolder(live: nil, start: s.cwd)",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderFollowsTheFocusedSession"
+  },
+  {
+   "name": "2526-no-start-wired",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "return AgentNewSession.FocusedFolder(live: transcript.cwd, start: s.cwd)",
+   "new": "return AgentNewSession.FocusedFolder(live: transcript.cwd, start: nil)",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderFollowsTheFocusedSession"
+  },
+  {
+   "name": "2526-ended-counts",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard !focusedEnded, let s = selectedRow?.session else { return nil }",
+   "new": "guard let s = selectedRow?.session else { return nil }",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionHeldRowCwdIsNotTheDefaultFolder"
+  },
+  {
+   "name": "2526-focused-pane-skipped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "if focusedTarget != nil || selection != nil {",
+   "new": "if false {",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderFollowsTheFocusedSession"
+  },
+  {
+   "name": "2526-pane-not-remembered",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "                folderPane = oldValue.focused\n",
+   "new": "                _ = oldValue\n",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderNewPaneTakesThePaneFocusedBefore"
+  },
+  {
+   "name": "2526-empty-pane-remembered",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "oldValue.panes.contains(where: { $0.id == oldValue.focused && $0.target != nil })",
+   "new": "oldValue.panes.contains(where: { $0.id == oldValue.focused })",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderNewPaneTakesThePaneFocusedBefore"
+  },
+  {
+   "name": "2526-pane-no-live-folder",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "return AgentNewSession.FocusedFolder(live: runtimes[p]?.transcript.cwd, start: s.cwd)",
+   "new": "return AgentNewSession.FocusedFolder(live: nil, start: s.cwd)",
+   "expect": "killed",
+   "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderNewPaneTakesThePaneFocusedBefore"
+  },
+  {
+   "name": "2526-chooser-ignored",
+   "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+   "old": "static func chosen(_ url: URL?) -> String? { url.map(\\.path) }",
+   "new": "static func chosen(_ url: URL?) -> String? { nil }",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testSettingsRowLineAndChooserAnswer"
+  },
+  {
+   "name": "2526-hint-raw-path",
+   "file": "app/Sources/ProsperApp/SettingsWindow.swift",
+   "old": ": AgentNewSession.abbreviate(fixed, home: home)",
+   "new": ": fixed",
+   "expect": "killed",
+   "note": "row: AgentNewSessionStartFolderTests/testSettingsRowLineAndChooserAnswer"
+  }
+ ]
+}

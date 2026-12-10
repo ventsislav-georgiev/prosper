@@ -481,6 +481,10 @@ enum Preferences {
         static let agentWindowTerminalFontSize = "agentWindowTerminalFontSize"
         // #847: the folder the window's last new session started in (expanded path); per Mac, not in SyncedKeys.
         static let agentWindowNewSessionFolder = "agentWindowNewSessionFolder"
+        // #2526: Settings › Agent Sessions › "New sessions start in" (AgentNewSession.StartFolder) and This folder's path
+        // (expanded); per Mac, not in SyncedKeys.
+        static let agentWindowNewSessionStart = "agentWindowNewSessionStart"
+        static let agentWindowNewSessionFixedFolder = "agentWindowNewSessionFixedFolder"
         // #831 (spec 8.2): the window's pane layouts (PaneLayoutStore's blob); the bytes of a blob with a newer "v",
         // kept before this build writes; the bytes of a blob that did not decode, kept the same way in a key of its own
         // so neither case overwrites the other; the hidden sidebar (7.2). Per Mac (socket dirs and names are this
@@ -1268,6 +1272,18 @@ enum Preferences {
     static var agentWindowNewSessionFolder: String? {
         get { defaults.string(forKey: Keys.agentWindowNewSessionFolder) }
         set { defaults.set(newValue, forKey: Keys.agentWindowNewSessionFolder) }
+    }
+
+    /// #2526: where a new session or shell starts; unset or unknown reads as the focused session's folder.
+    static var agentWindowNewSessionStart: AgentNewSession.StartFolder {
+        get { AgentNewSession.StartFolder(rawValue: defaults.string(forKey: Keys.agentWindowNewSessionStart) ?? "") ?? .focused }
+        set { defaults.set(newValue.rawValue, forKey: Keys.agentWindowNewSessionStart) }
+    }
+
+    /// #2526: This folder's path (Choose…); unset reads as nil (home).
+    static var agentWindowNewSessionFixedFolder: String? {
+        get { defaults.string(forKey: Keys.agentWindowNewSessionFixedFolder) }
+        set { defaults.set(newValue, forKey: Keys.agentWindowNewSessionFixedFolder) }
     }
 
     /// #831 (8.2): the Agent Sessions window's layouts. The window neither loads nor saves them before phase B1.

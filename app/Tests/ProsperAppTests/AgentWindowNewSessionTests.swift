@@ -17,7 +17,8 @@ extension AgentWindowD1Tests {
     static let newSessionPrefs = ["agentWindowNewSessionFolder", "agentIslandNewSessionCommand", "agentIslandDefaultModel", modePref,
                                   "agentIslandSidekickSuffix", "agentIslandSidekickPrompt",   // #907
                                   "agentIslandDefaultEffort",   // #1454
-                                  "agentIslandCodexCommand"]   // #1997
+                                  "agentIslandCodexCommand",   // #1997
+                                  "agentWindowNewSessionStart", "agentWindowNewSessionFixedFolder"]   // #2526
 
     @MainActor
     func withNewSessionPrefs(_ body: () throws -> Void) rethrows {
@@ -117,8 +118,13 @@ extension AgentWindowD1Tests {
             XCTAssertEqual(m.newSession?.folder, "~/proj")
             XCTAssertEqual(m.newSessionName, "")
             m.cancelNewSession()
-            // The last folder wins while it exists.
+            // #2526: the focused session's folder wins over a last folder by default.
             Preferences.agentWindowNewSessionFolder = "/Users/example/last"
+            m.openNewSession()
+            XCTAssertEqual(m.newSession?.folder, "~/proj", "#2526: the focused session's folder")
+            m.cancelNewSession()
+            // Last used folder (Settings): the last folder wins while it exists.
+            Preferences.agentWindowNewSessionStart = .last
             m.openNewSession()
             XCTAssertEqual(m.newSession?.folder, "~/last")
             m.cancelNewSession()

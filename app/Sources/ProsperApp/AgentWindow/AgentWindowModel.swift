@@ -503,6 +503,11 @@ final class AgentWindowModel: ObservableObject {
         willSet { if dividerDrag != nil, !dragMoving { dragEnded() } }
         didSet {
             dragHints.verdicts.removeAll()   // #2282: a layout edit mid-drag never serves a stale verdict
+            // #2526: the pane the focus left, while it showed something: an empty pane focused now (Split, its card) takes
+            // a new session's folder from it (newSessionFocused).
+            if layout.focused != oldValue.focused, oldValue.panes.contains(where: { $0.id == oldValue.focused && $0.target != nil }) {
+                folderPane = oldValue.focused
+            }
             // #1645: the old focused pane's terminal view outlives a focus switch now (AgentPaneTerminalColumn), so it no
             // longer drops the keys by leaving the window: it gives them up here, before adopt's focusSelection asks the
             // new pane's (pending until that one is live). Read before syncRuntimes can drop a closed pane's runtime.
@@ -3338,7 +3343,7 @@ final class AgentWindowModel: ObservableObject {
     var home = NSHomeDirectory()
     var shell = ProcessInfo.processInfo.environment["SHELL"]
 
-    /// ⌘N, +, the empty state's pill: the form, prefilled (last folder > the selected session's cwd > ~,
+    /// ⌘N, +, the empty state's pill: the form, prefilled (#2526: newSessionStart's folder,
     /// no name: #1731 it is typed, the island's command setting, else its inference). Open already: its Name field.
     /// #2063: `group`, a group header's New session here: the form's Group picker opens on it (an open form takes it too).
     func openNewSession(folder: String? = nil, group: String? = nil) {
@@ -3356,10 +3361,12 @@ final class AgentWindowModel: ObservableObject {
         clearDirLine()   // #948 F2: the form says its own status
         let typed = Preferences.agentIslandNewSessionCommand
         newSessionTookKeys = sessionHasKeys
-        newSession = AgentNewSessionForm(folder: AgentNewSession.abbreviate(folder ?? newSessionDefaultFolder, home: home),
+        let pick = folder == nil ? newSessionStart : nil   // #2526: the one folder rule
+        newSession = AgentNewSessionForm(folder: AgentNewSession.abbreviate(folder ?? pick?.folder ?? home, home: home),
                                          command: typed.isEmpty ? "claude" : typed,
                                          prompt: lastPrompt)   // #847 D2.4
         newSession?.group = group
+        newSession?.status = pick?.note   // #2526: This folder is missing: the form says so
         follow()   // P1b: the form covers the pane, so the terminal detaches (its view leaves the window)
         guard typed.isEmpty else { return }
         island().newSessionCommand { [weak self] argv in
@@ -3387,11 +3394,36 @@ final class AgentWindowModel: ObservableObject {
         return views.contains { v in v.map { $0.window?.firstResponder === $0 } ?? false }
     }
 
-    var newSessionDefaultFolder: String {
-        if let last = Preferences.agentWindowNewSessionFolder, folderExists(last) { return last }
-        if !focusedEnded, selectedRow?.session != nil, let cwd = transcript.cwd, folderExists(cwd) { return cwd }
-        return home
+    var newSessionDefaultFolder: String { newSessionStart.folder }
+
+    /// #2526: the folder ⌘N's form, ⇧⌘N, [>_] and an empty pane's New shell start in: AgentNewSession.startFolder on the
+    /// Settings choice, the focused session (newSessionFocused), the last used folder and This folder.
+    var newSessionStart: AgentNewSession.StartPick {
+        AgentNewSession.startFolder(mode: Preferences.agentWindowNewSessionStart, focused: newSessionFocused,
+                                    last: Preferences.agentWindowNewSessionFolder,
+                                    fixed: Preferences.agentWindowNewSessionFixedFolder, home: home, exists: folderExists)
     }
+
+    /// #2526: the focused pane's live session (Ended or a History record: none); an empty focused pane (after Split, or
+    /// its card's New shell) reads the pane focused before it (`folderPane`) while that pane still shows a live session.
+    var newSessionFocused: AgentNewSession.FocusedFolder? {
+        if focusedTarget != nil || selection != nil {
+            // A remote row's folder is that Mac's: the picker never starts here in it (it falls back).
+            if let r = selectedRow?.remote { return AgentNewSession.FocusedFolder(start: r.cwd, remote: true) }
+            guard !focusedEnded, let s = selectedRow?.session else { return nil }
+            return AgentNewSession.FocusedFolder(live: transcript.cwd, start: s.cwd)
+        }
+        guard let p = folderPane, let target = layout.panes.first(where: { $0.id == p })?.target else { return nil }
+        switch target {
+        case .remote, .history: return nil   // another Mac's, or no live session: the fallback
+        case let .session(dir, name):
+            guard let s = store?.sessions.first(where: { $0.key == AgentSessionKey(dir: dir, name: name) }) else { return nil }
+            return AgentNewSession.FocusedFolder(live: runtimes[p]?.transcript.cwd, start: s.cwd)
+        }
+    }
+
+    /// #2526: the pane that had the focus before the focused one, kept while it showed something (layout's didSet).
+    private(set) var folderPane: UUID?
 
     func setNewSessionFolder(_ s: String) { newSession?.folder = s }
 
@@ -3659,7 +3691,8 @@ final class AgentWindowModel: ObservableObject {
             store?.verbGate("create").refusal.map { sayOnDirLine("Controls \($0)", until: .gate) }   // #887 (QA #747 INFO-3): Shift-Command-N says why
             return false
         }
-        let folder = newSessionDefaultFolder
+        let pick = newSessionStart, folder = pick.folder   // #2526: the one folder rule
+        if let note = pick.note { sayOnDirLine(note) }   // This folder is missing: the dir line says so (a failure replaces it)
         return spawn(folder, argv, name: AgentNewSession.shellName(folder: folder, taken: spawnTaken, dir: island().spawnDir()))
     }
 
