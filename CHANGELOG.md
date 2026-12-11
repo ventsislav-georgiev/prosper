@@ -26,7 +26,7 @@ tag from the now-released section and put it on the new top draft.
 - Remote Terminal: the bundled dch is 1.290.1: when a permission prompt comes up as an agent switch returns to the
   composer, the X-ray Agents tab now says so instead of reporting a timeout. (#2544)
 
-## v2.193.0 *(unreleased)*
+## v2.193.0
 
 - Marketplace: a kit can be published up to 512 KB packed and 2 MiB unpacked (extensions and themes keep 256 KB), so
   the agent kit is no longer close to the limit. (#2541)
