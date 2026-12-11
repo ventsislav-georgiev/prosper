@@ -23,6 +23,8 @@ tag from the now-released section and put it on the new top draft.
 - X-ray: with performance diagnostics on, the perf report now times what a slow first open of an X-ray tab waits on:
   the reader start, each first read from its request to its answer, Prosper's own decoding of it, and how long Tasks
   and Memory wait for the live update; repeat polls are not timed, so these lines are never dropped. (#2519)
+- Remote Terminal: the bundled dch is 1.290.1: when a permission prompt comes up as an agent switch returns to the
+  composer, the X-ray Agents tab now says so instead of reporting a timeout. (#2544)
 
 ## v2.193.0 *(unreleased)*
 
