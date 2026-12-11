@@ -79,9 +79,16 @@ enum MarketClient {
         case notSignedIn
         case http(Int, String?)
         case decode
+        /// #2542: a 413 "too_large" on publish: `kind` is what was being published ("kit", else extension wording),
+        /// `maxBytes` the server's own cap from the reply's `max` (nil when absent or not a positive whole number).
+        case tooLarge(kind: String, maxBytes: Int?)
 
         var errorDescription: String? {
             switch self {
+            case .tooLarge(let kind, let maxBytes):
+                let noun = kind == "kit" ? "kit" : "extension"
+                let cap = maxBytes.map { " (\($0 / 1024) KB max)" } ?? ""
+                return "The \(noun) is too large to publish\(cap)."
             case .notSignedIn: return "Sign in to publish extensions."
             case .http(let code, let msg):
                 if let msg, let friendly = MarketError.friendly[msg] { return friendly }
@@ -95,7 +102,6 @@ enum MarketClient {
             "rate_limited": "You're publishing too often. Try again in up to an hour.",
             "not_owner": "Another account already owns this extension id.",
             "version_exists": "That version is already published — bump the version and try again.",
-            "too_large": "The extension is too large to publish (256 KB max).",
             "preview_too_large": "The marketplace preview is too large to publish.",
             "kit_preview_missing": "A kit is published with its preview; this one had none.",
             "kind_change": "This id is already published as a different kind of package.",
@@ -191,7 +197,17 @@ enum MarketClient {
         struct Body: Codable { let manifest: PublishManifest; let blob: String; let kind: String; let preview: Preview? }
         let body = try JSONEncoder().encode(Body(manifest: manifest, blob: blobBase64, kind: kind, preview: preview))
         let (data, code) = try await send("POST", path: "/market/publish", session: session, body: body)
-        guard code < 300 else { throw MarketError.http(code, errorText(data)) }
+        guard code < 300 else { throw httpError(code, data, publishing: kind) }
+    }
+
+    /// The error for a failed reply. A publish "too_large" keeps the reply's `max` and the kind being published (#2542);
+    /// every other reply keeps only its `error` code, as before.
+    static func httpError(_ code: Int, _ data: Data, publishing kind: String? = nil) -> MarketError {
+        let text = errorText(data)
+        guard text == "too_large", let kind else { return .http(code, text) }
+        let reply = try? JSONDecoder().decode([String: String].self, from: data)
+        let bytes = reply?["max"].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
+        return .tooLarge(kind: kind, maxBytes: bytes)
     }
 
     static func yank(id: String) async throws {

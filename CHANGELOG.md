@@ -38,6 +38,8 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: the X-ray drawer has a fifth place, Quake, for Context and Activity: it drops down from the top of
   the session over the terminal (the terminal keeps its size, whatever the Dock setting says), remembers a dragged
   height, and hides on a click outside it or Esc; the X-ray button or key shows it again. (#2521)
+- Marketplace: publishing a package that is too large now shows the server's own size limit and says "kit" or
+  "extension" correctly, instead of always "256 KB". (#2542)
 
 ## v2.192.0
 

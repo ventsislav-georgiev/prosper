@@ -417,6 +417,26 @@ final class MarketKitRecheckTests: XCTestCase {
                        "This id is already published as a different kind of package.")
     }
 
+    /// #2542: a publish "too_large" reply reads the server's own max and the kind being published.
+    func testTooLargePublishErrorNamesTheKindAndTheServersMax() {
+        func text(_ json: String, _ kind: String) -> String? {
+            MarketClient.httpError(413, Data(json.utf8), publishing: kind).errorDescription
+        }
+        XCTAssertEqual(text(#"{"error":"too_large","max":"524288"}"#, "kit"),
+                       "The kit is too large to publish (512 KB max).")
+        XCTAssertEqual(text(#"{"error":"too_large","max":"262144"}"#, "extension"),
+                       "The extension is too large to publish (256 KB max).")
+        XCTAssertEqual(text(#"{"error":"too_large","max":"262144"}"#, "theme"),
+                       "The extension is too large to publish (256 KB max).")
+        XCTAssertEqual(text(#"{"error":"too_large"}"#, "kit"), "The kit is too large to publish.")
+        XCTAssertEqual(text(#"{"error":"too_large"}"#, "extension"), "The extension is too large to publish.")
+        XCTAssertEqual(text(#"{"error":"too_large","max":"abc"}"#, "kit"), "The kit is too large to publish.")
+        XCTAssertEqual(text(#"{"error":"too_large","max":"0"}"#, "kit"), "The kit is too large to publish.")
+        // Other replies keep the old path.
+        XCTAssertEqual(text(#"{"error":"kind_change"}"#, "kit"),
+                       "This id is already published as a different kind of package.")
+    }
+
     // MARK: - Helpers
 
     private let plainID = "com.example.plain"

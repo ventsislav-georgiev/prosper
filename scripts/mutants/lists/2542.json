@@ -1,0 +1,27 @@
+{
+ "entry": 2542,
+ "filter": "MarketKitRecheckTests/testTooLargePublishErrorNamesTheKindAndTheServersMax",
+ "mutants": [
+  {
+   "name": "M1_fixed_256",
+   "file": "app/Sources/ProsperApp/Extensions/MarketClient.swift",
+   "old": "return \"The \\(noun) is too large to publish\\(cap).\"",
+   "new": "return \"The \\(noun) is too large to publish (256 KB max).\"",
+   "expect": "killed"
+  },
+  {
+   "name": "M2_noun_always_extension",
+   "file": "app/Sources/ProsperApp/Extensions/MarketClient.swift",
+   "old": "let noun = kind == \"kit\" ? \"kit\" : \"extension\"",
+   "new": "let noun = \"extension\"",
+   "expect": "killed"
+  },
+  {
+   "name": "M3_max_ignored",
+   "file": "app/Sources/ProsperApp/Extensions/MarketClient.swift",
+   "old": "let cap = maxBytes.map { \" (\\($0 / 1024) KB max)\" } ?? \"\"",
+   "new": "let cap = \"\"",
+   "expect": "killed"
+  }
+ ]
+}
