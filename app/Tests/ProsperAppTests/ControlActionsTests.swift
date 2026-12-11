@@ -144,6 +144,34 @@ final class ControlActionsTests: XCTestCase {
         XCTAssertEqual(ids, ["extensionItem\u{1}fake.pick\u{1}Alpha"])
     }
 
+    private static let deadline: Duration = .seconds(5)
+
+    /// Wraps the stream iterator so a wait can race a deadline: on timeout the waiting Task is cancelled (which ends
+    /// the stream's next()), the test gets an XCTFail naming what it waited for, and the caller ends the test.
+    private final class ReachedWaiter: @unchecked Sendable {
+        private var iterator: AsyncStream<Void>.Iterator
+        init(_ iterator: AsyncStream<Void>.Iterator) { self.iterator = iterator }
+        private func advance() async -> Void? { await iterator.next() }
+
+        @MainActor func next(within limit: Duration, _ what: String, file: StaticString = #filePath, line: UInt = #line) async -> Bool {
+            let waiter = Task { await self.advance() }
+            var timedOut = false
+            let timer = Task { @MainActor in
+                try? await Task.sleep(for: limit)
+                guard !Task.isCancelled else { return }
+                timedOut = true
+                waiter.cancel()
+            }
+            let value = await waiter.value
+            timer.cancel()
+            if timedOut || value == nil {
+                XCTFail("timed out after \(limit) waiting for \(what)", file: file, line: line)
+                return false
+            }
+            return true
+        }
+    }
+
     /// One refresh at a time: a second list while the first refresh runs starts no other listing. The listing is
     /// counted through ControlActions.listing and held open until the test releases it, so nothing depends on timing.
     func testListRefreshIsCoalesced() async throws {
@@ -163,10 +191,15 @@ final class ControlActionsTests: XCTestCase {
             }
             return []
         }
-        var reached1 = reached.makeAsyncIterator()
+        let reached1 = ReachedWaiter(reached.makeAsyncIterator())
+        // A failed assert or a timeout mid-test must not leave a parked refresh pinning the slot for the next test.
+        addTeardownBlock { @MainActor in
+            held.forEach { $0.resume() }; held = []
+            await ControlActions.refresh?.value
+        }
 
         _ = await call(reg, "actions.list")
-        await reached1.next()              // the first refresh is inside its listing and holding
+        guard await reached1.next(within: Self.deadline, "the first listing to start and hold") else { return }
         XCTAssertEqual(starts, 1)
         let running = ControlActions.refresh
         XCTAssertTrue(running != nil)
@@ -181,7 +214,7 @@ final class ControlActionsTests: XCTestCase {
         XCTAssertTrue(ControlActions.refresh == nil, "the refresh ends and frees the slot")
 
         _ = await call(reg, "actions.list")
-        await reached1.next()              // a list after the refresh ended starts the next listing
+        guard await reached1.next(within: Self.deadline, "the second listing to start after the slot was freed") else { return }
         XCTAssertEqual(starts, 2)
         let second = ControlActions.refresh
         held.forEach { $0.resume() }; held = []

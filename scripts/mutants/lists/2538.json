@@ -1,0 +1,13 @@
+{
+ "entry": 2538,
+ "filter": "ControlActionsTests/testListRefreshIsCoalesced",
+ "mutants": [
+  {
+   "name": "M1_slot_never_freed",
+   "file": "app/Sources/ProsperApp/Control/ControlActions.swift",
+   "old": "            extensionActions = await listing(registry)\n            refresh = nil\n",
+   "new": "            extensionActions = await listing(registry)\n",
+   "expect": "killed"
+  }
+ ]
+}

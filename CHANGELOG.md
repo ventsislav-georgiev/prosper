@@ -24,6 +24,8 @@ tag from the now-released section and put it on the new top draft.
   the agent kit is no longer close to the limit. (#2541)
 - New session form: switching the host back to this Mac keeps the note that the fixed start folder is missing.
   (#2536)
+- Tests: the actions.list coalescing test fails on a deadline instead of hanging, and frees its held refresh on
+  teardown. (#2538)
 
 ## v2.192.0
 
