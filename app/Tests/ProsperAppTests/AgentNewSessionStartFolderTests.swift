@@ -270,6 +270,37 @@ extension AgentWindowD1Tests {
         }
     }
 
+    /// #2536: the host picker back to this Mac says the fixed folder is missing, as openNewSession does; a remote host
+    /// keeps no line; an existing fixed folder has none to say.
+    @MainActor
+    func testAgentWindowNewSessionHostBackToThisMacKeepsTheMissingFolderNote() throws {
+        try withNewSessionPrefs {
+            Preferences.agentWindowNewSessionStart = .fixed
+            Preferences.agentWindowNewSessionFixedFolder = "/Users/example/fixed-missing"
+            let note = "~/fixed-missing is missing: starting in ~"
+            let m = newSessionModel(store([]), SpawnCalls())
+            defer { m.close() }
+            m.openNewSession()
+            XCTAssertEqual(m.newSessionStatus, note, "the form opens with the note")
+            m.setNewSessionHost("example-host")
+            XCTAssertEqual(m.newSession?.host, "example-host")
+            XCTAssertTrue(m.newSession?.status == nil, "a remote host: no note")
+            m.setNewSessionHost(nil)
+            XCTAssertTrue(m.newSession?.host == nil)
+            XCTAssertEqual(m.newSession?.folder, "~")
+            XCTAssertEqual(m.newSessionStatus, note, "back on this Mac: the same note")
+            m.cancelNewSession()
+            // An existing fixed folder: no note, before or after.
+            Preferences.agentWindowNewSessionFixedFolder = "/Users/example/fixed"
+            m.openNewSession()
+            m.setNewSessionHost("example-host")
+            m.setNewSessionHost(nil)
+            XCTAssertEqual(m.newSession?.folder, "~/fixed")
+            XCTAssertTrue(m.newSession?.status == nil, "the folder exists: nothing to say")
+            m.cancelNewSession()
+        }
+    }
+
     /// A new pane (Split, then its card's New shell): the empty focused pane takes the folder of the pane the focus left.
     /// That pane's session gone, or no pane before it: the fallback (the last used folder).
     @MainActor

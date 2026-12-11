@@ -1,0 +1,20 @@
+{
+ "entry": 2536,
+ "filter": "AgentWindowD1Tests/testAgentWindowNewSessionHostBackToThisMacKeepsTheMissingFolderNote",
+ "mutants": [
+  {
+   "name": "2536-status-nil",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        f.status = host == nil ? newSessionStart.note : nil",
+   "new": "        f.status = nil",
+   "expect": "killed"
+  },
+  {
+   "name": "2536-always-note",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        f.status = host == nil ? newSessionStart.note : nil",
+   "new": "        f.status = newSessionStart.note",
+   "expect": "killed"
+  }
+ ]
+}

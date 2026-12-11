@@ -3562,7 +3562,7 @@ final class AgentWindowModel: ObservableObject {
         f.host = host
         f.folder = host.map { AgentNewSession.remoteRecents(host: $0, sessions: remoteSessions, history: remoteHistory).first ?? "" }
             ?? AgentNewSession.abbreviate(newSessionDefaultFolder, home: home)
-        f.status = nil
+        f.status = host == nil ? newSessionStart.note : nil   // #2536: back on this Mac the missing-fixed-folder note returns (as openNewSession)
         newSession = f
     }
 

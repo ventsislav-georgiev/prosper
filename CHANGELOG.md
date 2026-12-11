@@ -22,6 +22,8 @@ tag from the now-released section and put it on the new top draft.
 
 - Marketplace: a kit can be published up to 512 KB packed and 2 MiB unpacked (extensions and themes keep 256 KB), so
   the agent kit is no longer close to the limit. (#2541)
+- New session form: switching the host back to this Mac keeps the note that the fixed start folder is missing.
+  (#2536)
 
 ## v2.192.0
 
