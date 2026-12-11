@@ -215,7 +215,7 @@ timeout, 2 bad flags, 3 target not found or ambiguous, 4 server unreachable, 130
 | dch verb | rex | Notes |
 |---|---|---|
 | namespace | `rex server run --listen unix://PATH --state-dir DIR`, then `REX_SERVER=unix://PATH` and `--autostart=false` on every call | tested: a fresh server lists `{"sessions":[]}` and shares nothing with the user's own server. See "The server" below |
-| `list` | `rex ls --json` -> `{"sessions":[{"session_id","label"}]}` | tested: those two keys only. name = `label`. `cols`/`rows` from block method `size`, `cwd` from `process` (`foreground.cwd`). No `activity_epoch` (below) |
+| `list` | `rex ls --json` -> `{"sessions":[{"session_id","label"}]}` | tested: those two keys only. name = `label`. `cols`/`rows` from block method `size`, `cwd` from `process` (`foreground.cwd`), for every session in one `rex do` (Speed, below). No `activity_epoch` (below) |
 | `create` | `rex new NAME --shell=none [--cwd DIR] [--env K=V]... --json -- ARGV...` | tested: `--shell=none` execs ARGV word by word, so nothing to quote; `-- -kl` fails with `executable "-kl" not found` (exit 1) and touches no other session; `--cwd` and `--env` reach the program. Prints the `session_id` and the block id |
 | `attach` | none | **cannot offer yet** (below). Answer `unsupported` |
 | `kill` | `rex kill SESSION_ID` | tested: exit 0, and exit 3 (`no_session`) when the session is gone |
@@ -252,8 +252,17 @@ What the shim does itself (each point tested unless it says otherwise):
 - **activity_epoch.** rex reports no last-output time: not in `ls`, `session inspect`, or the terminal block's
   methods and events. The shim keeps its own, for example the time the screen last differed between two `list`
   calls (not tested).
-- **Speed.** One rex call took 44 to 54 ms (`ls`, `new`, `capture`). A `list` with size, cwd, status and the
-  ended-session check is one call plus up to four per session.
+- **Speed.** `list` and `read` are on the island's hot path and every call is killed at 4 s
+  ([Timing bounds](#timing-bounds)), so `list` must not cost a rex call per session. Started directly, one rex
+  call took 21 to 25 ms (`ls`, `capture`); through `zsh -c`, 52 ms. Three calls per session (`size`, `process`,
+  `program_status`) would by that figure be about 0.7 s at 10 sessions and reach the bound near 60. One call
+  covers them all: `rex do -e LUA --args JSON --json` runs a Lua script in the CLI on one connection, and each
+  `rex.call(METHOD, ARGS)` in it is one API call (`session.list`, `session.attach`, `block.method`,
+  `session.destroy`). A `rex do` that read `size`, `process` and `program_status` for every session, and checked
+  each for an ended program, took 26 ms with 1 session, 30 ms with 10, 33 ms with 20 and 45 ms with 40 (median
+  of 7 runs, every session a `sleep`). So `list` is one `rex do` with `cols`, `rows` and `cwd` in it, nothing
+  left out or cached, and `read`, `send`, `status` and `kill` can each resolve the name and act in one. What is
+  left is the shim's own start: `python3 -c pass` took 34 ms here.
 
 **attach.** `rex block stream BLOCK [DATA_REF]` is in the CLI and the docs but answers
 `command "rex block stream" is not implemented`. `rex send` with no TEXT reads stdin to EOF before it sends
