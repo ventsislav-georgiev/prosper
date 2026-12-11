@@ -776,7 +776,7 @@ A kit's hooks and status line run as the person, in every Claude Code session, o
 ### Checklist
 
 1. The manifest passes the rules above, and the README has the four headings.
-2. Every script is plain text, executable, inside the kit folder, and the whole kit is under 256 KB.
+2. Every script is plain text, executable, inside the kit folder, and the packed kit is under 256 KB (at most 2 MiB unpacked and 1,000 files; Prosper installs a Marketplace kit of up to 4 MiB).
 3. Nothing in the kit is personal or secret: it is public.
 4. Try it as a local install first (Settings > Extensions), then publish.
 
