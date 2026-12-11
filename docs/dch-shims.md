@@ -207,27 +207,74 @@ does not list). Needs tmux 3.2 or later on `PATH` (`new-session -e`). How each p
 ## Target: rex
 
 rex (Superlogical): a libghostty terminal with a built-in multiplexer server. Sources: its docs
-(superlogical.com/rex/docs/llms-full.txt). `--json` works on nearly every command. Targets: `-s SESSION` (id,
-label, index or a 4+ character hex suffix), `-b BLOCK` (a pane), `-w N` (a tab). Exit codes: 0 ok, 1 failed or
+(superlogical.com/rex/docs/llms-full.txt) and, for everything marked "tested", runs of rex 1.0.1 (API revision 31)
+on macOS against throwaway servers on a scratch socket. `--json` works on nearly every command. Targets:
+`-s SESSION` (id, label or an id suffix), `-b BLOCK` (a pane), `-w N` (a tab). Exit codes: 0 ok, 1 failed or
 timeout, 2 bad flags, 3 target not found or ambiguous, 4 server unreachable, 130 interrupted.
 
 | dch verb | rex | Notes |
 |---|---|---|
-| namespace | `rex server run --state-dir DIR` with `-S, --server ADDR` | no documented socket-path or namespace env var; derive a state dir from `DCH_SOCKET_DIR` and run one server per namespace (unverified: check `rex server run --help` for how to address it with `-S`) |
-| `list` | `rex ls --json` -> `{"sessions":[{"session_id","label",...}]}` | name = `label`; cwd, size and status are not documented: leave them out; `activity_epoch` unverified (check `rex ls --help`) |
-| `create` | `rex new NAME --cwd DIR --json -- COMMAND` (`.session_id`; also `--label TEXT`, `--keep-open`) | ARGV goes in as a command: [quote each word](#typed-input-the-quoting-caveat) unless `rex new --help` shows it execs argv |
-| `attach` | none | **cannot offer**: no `attach` subcommand; clients attach through the rex app. Answer `unsupported` |
-| `kill` | `rex api call ... block.close` | **cannot offer reliably**: no CLI verb and no documented session close; `block.close`'s args are not shown (unverified: check `rex api call --help`). Never `rex server stop --discard` (it wipes every session) |
-| `rename` | `rex api call -s S session.set_label '{"label":"ALIAS"}'` | if `rex new NAME` sets the label (unverified), set_label also changes the name `-s` resolves: keep the alias in the shim (a file in the namespace) instead |
-| `read` | `rex capture -s S -b B --trim` (`--format vt` for `--ansi`) | no cursor; full-screen programs give the visible screen |
-| `send` | `rex send -s S -b B 'TEXT'` | no Enter (`--submit` adds one) |
-| `keys` | `rex send-key -s S -b B KEY` | names: enter escape tab space backspace delete left right up down home end pageup pagedown f1-f12; modifiers `ctrl+`, `alt+`, `shift+`, `cmd+` |
-| `status` (optional) | `rex block call -s S -b B program_status` (JSON, from OSC 7501) | idle, working, done, blocked map 1:1; `error` -> `done` (or `""`) |
-| `list-follow` (optional) | `rex events -s S --json` | could back it; event shapes unverified |
-| errors | exit 3 -> `no_session`; exit 4 -> `failed`; exit 2 -> `unsupported` or `failed` | |
+| namespace | `rex server run --listen unix://PATH --state-dir DIR`, then `REX_SERVER=unix://PATH` and `--autostart=false` on every call | tested: a fresh server lists `{"sessions":[]}` and shares nothing with the user's own server. See "The server" below |
+| `list` | `rex ls --json` -> `{"sessions":[{"session_id","label"}]}` | tested: those two keys only. name = `label`. `cols`/`rows` from block method `size`, `cwd` from `process` (`foreground.cwd`), for every session in one `rex do` (Speed, below). No `activity_epoch` (below) |
+| `create` | `rex new NAME --shell=none [--cwd DIR] [--env K=V]... --json -- ARGV...` | tested: `--shell=none` execs ARGV word by word, so nothing to quote; `-- -kl` fails with `executable "-kl" not found` (exit 1) and touches no other session; `--cwd` and `--env` reach the program. Prints the `session_id` and the block id |
+| `attach` | none | **cannot offer yet** (below). Answer `unsupported` |
+| `kill` | `rex kill SESSION_ID` | tested: exit 0, and exit 3 (`no_session`) when the session is gone |
+| `rename` | keep the alias in the shim (a file in the namespace) | `rex session rename ID LABEL` works (tested) but it changes the label, which is the dch name |
+| `read` | plain: `rex capture -s ID --trim`. `--ansi` and the cursor: `rex block call -s ID format '{"format":"vt","trim":true,"extra_cursor":true}'` | tested: the vt `content` ends with the cursor as `ESC[row;colH`, 1-based (`ESC[2;3H` after `ab` on line 2) |
+| `send` | `rex send -s ID -- TEXT` | tested: no Enter; a leading `-` and double spaces arrive as typed. rex has no "not reading" signal, so never `not_reading` |
+| `keys` | `rex send-key -s ID KEY...` | tested: `enter`, `escape`, `shift+tab`, `up`, `ctrl+a`; an unknown name is exit 2 (answer `unsupported`). Names per the docs: enter escape tab space backspace delete left right up down home end pageup pagedown f1-f12; modifiers `ctrl+`, `alt+`, `shift+`, `cmd+` |
+| `status` (optional) | `rex block call -s ID program_status` -> `{"records":[...]}` (from OSC 7501) | tested: `{"records":[]}` for a program that reports nothing (`""`). Per the docs idle, working, done, blocked map 1:1; `error` -> `done` (or `""`) |
+| `list-follow` (optional) | `rex events --json` | tested shapes: `{"type":"session_created","payload":{"session":{"session_id","label"}}}` and `{"type":"session_destroyed","payload":{"session_id"}}` |
+| errors | exit 3 -> `no_session`; exit 4 -> `failed`; exit 2 -> `unsupported` or `failed` | tested: 3 for a missing or ambiguous target, 4 with no server and `--autostart=false`, 2 for an unknown key |
 
-**rex cannot offer:** attach (so no embedded terminal), a reliable kill, the cursor in `read`. `history`/`revive`
-map only loosely to `program_resume_records` (per block, no cross-restart list): leave them out.
+What the shim does itself (each point tested unless it says otherwise):
+
+- **The server.** One per namespace. `rex server start` has no `--listen`, so the shim starts
+  `rex server run --listen unix://PATH --state-dir DIR --config FILE` detached on the first create (the runs here
+  added `--restore=false --no-fs` and an empty config FILE, so the user's `init.lua` and saved sessions stay out).
+  No socket file means no server: answer `list` with `[]` without running rex (a client with `--autostart=false`
+  exits 4 and creates nothing). `--exit-empty` did not stop the server within 1.5 s of its last session's kill;
+  `rex server stop --if-idle` did, so run that after `kill`. Every call carries the namespace's `REX_SERVER`,
+  `server stop` above all: without it rex stops the user's own server. `--autostart` defaults to true; what it
+  starts for a custom `REX_SERVER` was not tested, so always pass `--autostart=false`.
+- **Socket path.** A 137-byte socket path failed with `bind: invalid argument` (macOS allows 104 bytes). When
+  `$DCH_SOCKET_DIR/rex.sock` is too long, derive a short path from a hash of `DCH_SOCKET_DIR`.
+- **Environment.** Remove `REX_BLOCK` and `REX_SESSION` (every rex terminal sets them, and commands default to
+  that pane) and set `REX_SERVER` yourself, so a call made from inside rex never lands in the caller's session.
+- **Exact targets.** rex allows two sessions with one label: a second `rex new api` succeeded, and `-s api` then
+  failed as ambiguous (exit 3). `-s` also matches an id suffix (the last 6 hex digits reached the session), so a
+  name such as `1cb5af` could reach another session. A label does not prefix-match (`-s ap` with `api` live: exit
+  3). So answer `name_taken` from your own `list` (case-folded) before `rex new`, resolve NAME to its full
+  `session_id` by exact label from `rex ls --json`, and target by that id only.
+- **Ended sessions.** A session outlives its program: 2.5 s after `sh -c 'exit 3'` it was still listed, with its
+  block, and `rex block call -s ID process` answered `{"last_exit":{"exit_code":3,...}}` with no `child`. Leave
+  such a session out of `list` and `rex kill` it, or Prosper shows a dead session as live.
+- **activity_epoch.** rex reports no last-output time: not in `ls`, `session inspect`, or the terminal block's
+  methods and events. The shim keeps its own, for example the time the screen last differed between two `list`
+  calls (not tested).
+- **Speed.** `list` and `read` are on the island's hot path and every call is killed at 4 s
+  ([Timing bounds](#timing-bounds)), so `list` must not cost a rex call per session. Started directly, one rex
+  call took 21 to 25 ms (`ls`, `capture`); through `zsh -c`, 52 ms. Three calls per session (`size`, `process`,
+  `program_status`) would by that figure be about 0.7 s at 10 sessions and reach the bound near 60. One call
+  covers them all: `rex do -e LUA --args JSON --json` runs a Lua script in the CLI on one connection, and each
+  `rex.call(METHOD, ARGS)` in it is one API call (`session.list`, `session.attach`, `block.method`,
+  `session.destroy`). A `rex do` that read `size`, `process` and `program_status` for every session, and checked
+  each for an ended program, took 26 ms with 1 session, 30 ms with 10, 33 ms with 20 and 45 ms with 40 (median
+  of 7 runs, every session a `sleep`). So `list` is one `rex do` with `cols`, `rows` and `cwd` in it, nothing
+  left out or cached, and `read`, `send`, `status` and `kill` can each resolve the name and act in one. What is
+  left is the shim's own start: `python3 -c pass` took 34 ms here.
+
+**attach.** `rex block stream BLOCK [DATA_REF]` is in the CLI and the docs but answers
+`command "rex block stream" is not implemented`. `rex send` with no TEXT reads stdin to EOF before it sends
+anything, so it cannot carry live typing. The documented way to stream a terminal is a data connection:
+`data.connect` gives a one-time ticket for a WebSocket to `/api/data` (subprotocol `rex.data.terminal.v1`), and
+that connection's HELLO and frame format are not in the public docs. Until `block stream` works or the format is
+published, answer `unsupported`: Prosper then has no embedded terminal for rex. The other pieces of a client are
+there: block method `write` types text, and `resize` set 100x30 at once on a block no client owns.
+
+**rex cannot offer:** attach (so no embedded terminal), `not_reading`, a native `activity_epoch`. `history`/`revive`
+map only loosely to `program_resume_records` (per block, no cross-restart list): leave them out. No rex shim has
+been run against the conformance kit yet.
 
 ## Target: herdr
 
@@ -285,10 +332,10 @@ processes started inside cmux terminals by default. Prosper is outside cmux, so 
 
 ## Typed input: the quoting caveat
 
-rex (unless `rex new` execs its argv), herdr (`pane run`) and cmux (`send` + `enter`) start the program by typing a
-command line into a shell, not by exec. The literal-argv rule then holds only if the shim quotes every ARGV word for
-that shell, for example Python's `" ".join(shlex.quote(w) for w in argv)`, and prefixes `exec ` so the session ends
-with the program. Unquoted, `-- /bin/sh -c 'echo a  b'` loses its spacing and `-- -kl` may become shell options.
-The quoting assumes a POSIX shell in the pane; a fish or nushell default shell needs its own quoting. Typed input
-also lands in the shell's history and can be lost if the shell is not yet ready: wait for the prompt (read the
-screen) before sending.
+herdr (`pane run`) and cmux (`send` + `enter`) start the program by typing a command line into a shell, not by exec
+(rex does not: `rex new --shell=none` execs its argv). The literal-argv rule then holds only if the shim quotes
+every ARGV word for that shell, for example Python's `" ".join(shlex.quote(w) for w in argv)`, and prefixes `exec `
+so the session ends with the program. Unquoted, `-- /bin/sh -c 'echo a  b'` loses its spacing and `-- -kl` may
+become shell options. The quoting assumes a POSIX shell in the pane; a fish or nushell default shell needs its own
+quoting. Typed input also lands in the shell's history and can be lost if the shell is not yet ready: wait for the
+prompt (read the screen) before sending.
