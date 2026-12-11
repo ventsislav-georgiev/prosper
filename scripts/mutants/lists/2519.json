@@ -1,0 +1,254 @@
+{
+ "entry": 2519,
+ "filter": "XrayReaderPerfTests",
+ "mutants": [
+  {
+   "name": "local-reader-start-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "        if first != nil { Perf.end(\"xray.reader.start\", start) }\n",
+   "new": "        _ = start\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "remote-line-start-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "        if first != nil { Perf.end(\"xray.reader.start\", sp) }   // #2519: the spawn to its first line (none: no op)\n",
+   "new": "        _ = sp\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "local-reader-start-without-first-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "        if first != nil { Perf.end(\"xray.reader.start\", start) }\n",
+   "new": "        Perf.end(\"xray.reader.start\", start)\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "remote-line-start-without-first-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "        if first != nil { Perf.end(\"xray.reader.start\", sp) }   // #2519: the spawn to its first line (none: no op)\n",
+   "new": "        Perf.end(\"xray.reader.start\", sp)\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "local-ask-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "            if let op = a.op { Perf.end(a.name, op) }   // #2519: its end line is in\n",
+   "new": "            _ = a.op\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "remote-ask-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "                if let op { Perf.end(name, op) }\n",
+   "new": "                _ = op\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "local-ask-kind-from-session",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "        let name = XrayRequests.askOp(argv.dropFirst().first), timed = XrayPanels.firstFill.get()   // #2519: the flag after the session\n",
+   "new": "        let name = XrayRequests.askOp(argv.first), timed = XrayPanels.firstFill.get()\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "local-ask-first-fill-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": ", timed = XrayPanels.firstFill.get()   // #2519: the flag after the session\n",
+   "new": ", timed = true\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "remote-ask-first-fill-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "        let sp = XrayPanels.firstFill.get() ? Perf.begin(op) : nil\n",
+   "new": "        let sp: PerfOp? = Perf.begin(op)\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "decode-first-fill-ignored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        let timed = XrayPanels.firstFill.get()\n",
+   "new": "        let timed = true\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "decode-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "            defer { Perf.end(op, &sp) }\n",
+   "new": "            _ = sp\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "poll-treated-as-first-fill",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard readyFrom[t] != nil, !fillTimed.contains(t) else { return false }\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "first-fill-floored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "        \"tap.key.hyper\", \"tap.key.front\", \"tap.key.rules\", \"tap.key.snippet\",\n",
+   "new": "        \"tap.key.hyper\", \"tap.key.front\", \"tap.key.rules\", \"tap.key.snippet\",\n        \"xray.ask.tasks\", \"xray.ask.memory\", \"xray.ask.questions\", \"xray.ask.chapters\",\n        \"xray.decode.tasks\", \"xray.decode.memory\", \"xray.decode.questions\", \"xray.decode.chapters\",\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "first-fill-ready-tab",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        guard readyFrom[t] != nil, !fillTimed.contains(t) else { return false }\n",
+   "new": "        guard !fillTimed.contains(t) else { return false }\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "first-fill-not-marked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        fillTimed.insert(t)\n        return true\n",
+   "new": "        return true\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "first-fill-mark-never-cleared",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        fillTimed.formIntersection(readyFrom.keys)   // #2519: ready or hidden: its next waiting show times a read again\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "open-not-marked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        fillTimed.formUnion(readyFrom.keys)\n",
+   "new": "",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "open-not-a-first-fill",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                g.addTask { await XrayPanelModel.filling { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }   // #2391\n",
+   "new": "                g.addTask { await XrayPanelModel.filling(false) { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "filling-flag-not-bound",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        await XrayPanels.firstFill.withValue(first) { await body() }\n",
+   "new": "        await body()\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "poll-read-flag-not-bound",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        await XrayPanels.firstFill.withValue(first) { () async",
+   "new": "        await XrayPanels.firstFill.withValue(false) { () async",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "tasks-poll-flag-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "            let (r, p) = await XrayPanelModel.pollRead(.tasks, run, dch, a, env, first: first)\n",
+   "new": "            let (r, p) = await XrayPanelModel.pollRead(.tasks, run, dch, a, env, first: false)\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "questions-poll-flag-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "            let (r, p) = await XrayPanelModel.pollRead(.questions, run, dch, a, env, first: first)",
+   "new": "            let (r, p) = await XrayPanelModel.pollRead(.questions, run, dch, a, env, first: false)",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "chapters-poll-flag-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "refs: refs, first: first)",
+   "new": "refs: refs, first: false)",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "memory-poll-flag-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPoller.swift",
+   "old": "fresh: true, first: first)",
+   "new": "fresh: true, first: false)",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "follow-ask-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
+   "old": "            XrayPanelModel.recordWall(\"xray.ask.follow\", Double(PerfRecorder.now() &- t0) / 1e9)\n",
+   "new": "            _ = t0\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "follow-ask-every-state",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayFollow.swift",
+   "old": "            startedAt = nil\n",
+   "new": "            _ = 0\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "hold-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        Self.recordWall(\"xray.hold\", now().timeIntervalSince(from))\n",
+   "new": "        _ = from\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "hold-recorded-before-it-ends",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if held, !fresh, holdFrom[t] == nil { holdFrom[t] = now() } else if held, fresh { holdEnded(t) }\n",
+   "new": "        if held, !fresh, holdFrom[t] == nil { Self.recordWall(\"xray.hold\", 0) } else if held, fresh { holdEnded(t) }\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "hold-end-not-observed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "    var awaitFollow: Set<XrayTab> = [] { didSet { for t in oldValue where !awaitFollow.contains(t) { holdEnded(t) } } }\n",
+   "new": "    var awaitFollow: Set<XrayTab> = []\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "hold-begun-by-a-fresh-answer",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if held, !fresh, holdFrom[t] == nil { holdFrom[t] = now() } else if held, fresh { holdEnded(t) }\n",
+   "new": "        if held, holdFrom[t] == nil { holdFrom[t] = now() } else if held, fresh { holdEnded(t) }\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  },
+  {
+   "name": "hold-not-ended-by-a-fresh-answer",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if held, !fresh, holdFrom[t] == nil { holdFrom[t] = now() } else if held, fresh { holdEnded(t) }\n",
+   "new": "        if held, !fresh, holdFrom[t] == nil { holdFrom[t] = now() }\n",
+   "expect": "killed",
+   "filter": "XrayReaderPerfTests"
+  }
+ ]
+}

@@ -115,9 +115,13 @@ final class XrayFollow: ObservableObject {
         withTasks = !tasksRefused && XrayPanels.followTasksOK()
         withSchedules = !schedulesRefused && XrayPanels.followSchedulesOK()
         offMain = Self.buildOffMain()
+        startedAt = PerfRecorder.now()   // #2519
         stopProcess = XrayPanels.follow(dch, target.followArgs(tasks: withTasks, schedules: withSchedules), target.env,
                                         Self.sink(builder, offMain, self), { [weak self] in self?.ended($0) })
     }
+
+    /// #2519: this run's start (uptime ns) until its first state lands: "xray.ask.follow" (wall time, XrayPanelModel.recordWall).
+    private var startedAt: UInt64?
 
     /// #1638: the follow's line sink, called on the reader's thread (the product) or on main (rows' fakes). With the hop
     /// on, lines wait in `pending` and one drain per wait runs on the queue (#1629: one take per wait, not per read; main
@@ -215,6 +219,10 @@ final class XrayFollow: ObservableObject {
         guard t.take == builder.sent.withLock({ $0 }), let s = held else { return }
         held = nil
         swapped += 1
+        if let t0 = startedAt {   // #2519: the run's first state
+            startedAt = nil
+            XrayPanelModel.recordWall("xray.ask.follow", Double(PerfRecorder.now() &- t0) / 1e9)
+        }
         state = s
     }
 

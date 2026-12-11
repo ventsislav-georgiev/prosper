@@ -5,8 +5,8 @@
   {
    "name": "parse_on_main",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "        await Task.detached(priority: .userInitiated) { XrayPanelModel.parse(kind, r, refs: refs) }.value",
-   "new": "        await MainActor.run { XrayPanelModel.parse(kind, r, refs: refs) }",
+   "old": "        return await Task.detached(priority: .userInitiated) {\n            let op = XrayPanelModel.decodeOp(kind)\n            var sp = timed ? Perf.begin(op) : nil\n            defer { Perf.end(op, &sp) }\n            return XrayPanelModel.parse(kind, r, refs: refs)\n        }.value",
+   "new": "        return await MainActor.run { XrayPanelModel.parse(kind, r, refs: refs) }",
    "expect": "killed"
   },
   {

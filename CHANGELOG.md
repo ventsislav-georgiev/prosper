@@ -18,6 +18,12 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.194.0 *(unreleased)*
+
+- X-ray: with performance diagnostics on, the perf report now times what a slow first open of an X-ray tab waits on:
+  the reader start, each first read from its request to its answer, Prosper's own decoding of it, and how long Tasks
+  and Memory wait for the live update; repeat polls are not timed, so these lines are never dropped. (#2519)
+
 ## v2.193.0 *(unreleased)*
 
 - Marketplace: a kit can be published up to 512 KB packed and 2 MiB unpacked (extensions and themes keep 256 KB), so

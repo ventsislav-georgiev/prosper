@@ -127,6 +127,27 @@ final class XrayRequests: NSObject {
         return rest
     }
 
+    /// #2519: an ask's perf op, "xray.ask.<kind>" (written to its end line routed back), by its form's flag: the one after
+    /// the session (local reader) or the first (a remote line). `--json` alone is the chapters snapshot (chaptersArgs);
+    /// the other kinds as the forms name them; anything else "xray.ask.other".
+    nonisolated static func askOp(_ flag: String?) -> StaticString {
+        switch flag {
+        case "--json": return "xray.ask.chapters"
+        case "--tasks": return "xray.ask.tasks"
+        case "--memory": return "xray.ask.memory"
+        case "--questions": return "xray.ask.questions"
+        case "--schedules": return "xray.ask.schedules"
+        case "--ref": return "xray.ask.ref"
+        case "--search": return "xray.ask.search"
+        case "--since": return "xray.ask.since"
+        case "--chapter": return "xray.ask.chapter"
+        case "--prompts": return "xray.ask.prompts"
+        case "--refs": return "xray.ask.refs"
+        case "--clear": return "xray.ask.clear"
+        default: return "xray.ask.other"
+        }
+    }
+
     /// Hide: every child gets stdin EOF (a running request ends cancelled); the next request dials again.
     /// #2388: the local readers too (their running asks answer, then dch exits).
     func closeAll() {
@@ -184,11 +205,13 @@ actor XrayRequestLine {
         n = n == Int32.max ? 1 : n + 1   // dch takes 1...2147483647
         let id = n
         guard let req = Self.line(["req": Int(id), "argv": argv]) else { return nil }
+        let op = XrayRequests.askOp(argv.first)   // #2519: written to its end line, a first fill's only
+        let sp = XrayPanels.firstFill.get() ? Perf.begin(op) : nil
         child.write(req)
         let ns = UInt64(max(0, timeout) * 1e9)
         let watchdog = Task { try? await Task.sleep(nanoseconds: ns); if !Task.isCancelled { child.write(Self.cancel(id)) } }
         defer { watchdog.cancel() }
-        return await withTaskCancellationHandler { await answer(child, id) } onCancel: { child.write(Self.cancel(id)) }
+        return await withTaskCancellationHandler { await answer(child, id, op, sp) } onCancel: { child.write(Self.cancel(id)) }
     }
 
     /// Stdin EOF: dch exits 0; the next request dials again.
@@ -199,6 +222,7 @@ actor XrayRequestLine {
 
     private func dial(_ path: String, _ env: [String: String]) async -> (any XrayRequestChild)? {
         if let child { return child }
+        let sp = Perf.begin("xray.reader.start")   // #2519
         guard let c = spawn(path, ["--xray", name, "--requests", "--json"], env) else {
             startFailures.append(-1)
             return nil
@@ -207,6 +231,7 @@ actor XrayRequestLine {
         let watchdog = Task { try? await Task.sleep(nanoseconds: ns); if !Task.isCancelled { c.terminate() } }
         let first = await withTaskCancellationHandler { await c.nextLine() } onCancel: { c.terminate() }
         watchdog.cancel()
+        if first != nil { Perf.end("xray.reader.start", sp) }   // #2519: the spawn to its first line (none: no op)
         let o = first.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         guard o?["ready"] is [String: Any] else {   // {"schema":1,"exit":E,...}: 6 no xray, 7 unreachable, 4 refused
             startFailures.append((o?["exit"] as? Int).map { Int32(clamping: $0) } ?? -1)
@@ -219,7 +244,9 @@ actor XrayRequestLine {
     }
 
     /// Request `id`'s lines up to its end line; other requests' lines (a late one, `"req":null`) are skipped.
-    private func answer(_ child: any XrayRequestChild, _ id: Int32) async -> (status: Int32, out: Data)? {
+    /// #2519: `op` (begun at a first fill's write; nil: not timed) ends at that end line; a request with none (dch went
+    /// away) records nothing.
+    private func answer(_ child: any XrayRequestChild, _ id: Int32, _ name: StaticString, _ op: PerfOp?) async -> (status: Int32, out: Data)? {
         var out = Data(), over = false
         while let raw = await child.nextLine() {
             guard let o = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
@@ -237,6 +264,7 @@ actor XrayRequestLine {
                 out.append(bytes)
                 out.append(0x0A)
             } else if o.keys.contains("exit") {
+                if let op { Perf.end(name, op) }
                 return Self.status(exit: o["exit"] as? Int ?? -1, why: o["why"] as? String, over: over, out: out)
             }
         }
@@ -300,6 +328,9 @@ actor XrayLocalReader {
         let child: ObjectIdentifier
         var out = Data(), over = false
         let done: CheckedContinuation<Answer?, Never>
+        /// #2519: "xray.ask.<kind>", begun at a first fill's write (nil: not timed), ended at its end line (route); a
+        /// timeout, cancel or loss: none.
+        let name: StaticString, op: PerfOp?
     }
     private var asks: [Int32: Ask] = [:]
     private var running = 0
@@ -329,9 +360,10 @@ actor XrayLocalReader {
             if !Task.isCancelled { await self?.finish(id, (-1, Data(), false)) }
         }
         defer { watchdog.cancel() }
+        let name = XrayRequests.askOp(argv.dropFirst().first), timed = XrayPanels.firstFill.get()   // #2519: the flag after the session
         return await withTaskCancellationHandler {
             await withCheckedContinuation { k in
-                asks[id] = Ask(child: ObjectIdentifier(c), done: k)
+                asks[id] = Ask(child: ObjectIdentifier(c), done: k, name: name, op: timed ? Perf.begin(name) : nil)
                 c.write(line)
             }
         } onCancel: { Task { [weak self] in await self?.finish(id, (-1, Data(), false)) } }
@@ -377,11 +409,13 @@ actor XrayLocalReader {
     /// The dial: dch's ready line must be {"schema":1,"ready":{"local":true}} (an older dch's ready or exit line: nil).
     nonisolated static func open(_ spawn: XrayRequests.Spawn, _ path: String, _ env: [String: String],
                                  _ timeout: TimeInterval) async -> (any XrayRequestChild)? {
+        let start = Perf.begin("xray.reader.start")   // #2519: the spawn to its first line (none: no op)
         guard let c = spawn(path, ["--xray", "--requests", "--json"], env) else { return nil }
         let ns = UInt64(max(0, timeout) * 1e9)   // a dial that hangs is ended, as a cold read's timeout
         let watchdog = Task { try? await Task.sleep(nanoseconds: ns); if !Task.isCancelled { c.terminate() } }
         let first = await c.nextLine()
         watchdog.cancel()
+        if first != nil { Perf.end("xray.reader.start", start) }
         let o = first.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         guard ((o?["ready"] as? [String: Any])?["local"] as? Bool) == true else {
             c.closeInput()
@@ -409,6 +443,7 @@ actor XrayLocalReader {
             }
             asks[id] = a
         } else if o.keys.contains("exit") {
+            if let op = a.op { Perf.end(a.name, op) }   // #2519: its end line is in
             finish(id, Self.status(exit: o["exit"] as? Int ?? -1, why: o["why"] as? String, kept: o.keys.contains("kept_ms"),
                                    over: a.over, out: a.out))
         }

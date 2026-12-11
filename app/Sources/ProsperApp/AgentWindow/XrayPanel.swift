@@ -871,6 +871,10 @@ final class XrayPanels: ObservableObject {
     /// #2391: bound around one Tasks or Memory read (XrayPanelModel.readFresh): the local reader sets it when its answer
     /// is fresh (no "kept_ms" on a dch at XrayRequests.keptDch or later); nil: nobody asks.
     nonisolated static let fresh = TaskLocal<OSAllocatedUnfairLock<Bool>?>(wrappedValue: nil)
+    /// #2519: bound true around a read that serves a tab's first fill (the open's reads; a shown tab's first read while it
+    /// is not ready: XrayPanelModel.firstFill): its ask ("xray.ask.<kind>", XrayRequests) and decode ("xray.decode.<kind>")
+    /// are timed, unfloored. Every other read (the steady polls, a person's search or ref) is not timed.
+    nonisolated static let firstFill = TaskLocal<Bool>(wrappedValue: false)
 
     /// The product's: the shared runCapturingBoth, bounded like a Remote Terminal call. Never under XCTest (rows put a
     /// fake here; no row runs a real dch).
@@ -1094,11 +1098,17 @@ final class XrayPanelModel: ObservableObject {
     private(set) var cut: Set<XrayTab> = []
     /// #2184, #2259: the tabs whose whole one-shot answer waits for the follow's block (land); the follow ending or
     /// failing settles them (keepShown).
-    var awaitFollow: Set<XrayTab> = []
+    /// #2519: a tab that leaves it (the follow's block, its end or failure, a failed block) ends its "xray.hold".
+    var awaitFollow: Set<XrayTab> = [] { didSet { for t in oldValue where !awaitFollow.contains(t) { holdEnded(t) } } }
+    /// #2519: each held tab's hold, from the land that held an answer that is not fresh (it shows under "Updating…").
+    private(set) var holdFrom: [XrayTab: Date] = [:]
     /// #2373: each shown tab's show, while it is not ready (ready(_:)): when it began; readyTick records the wait once.
     private(set) var readyFrom: [XrayTab: Date] = [:]
     /// #2373: the shown tabs whose ready op this show recorded; a tab leaves it when it is hidden (the next show records).
     private(set) var readyDone: Set<XrayTab> = []
+    /// #2519: the waiting tabs (readyFrom) whose first fill's read this show was already timed (the open's, or a poll's
+    /// via firstFill); a tab leaves it when it is ready or hidden (readyTick), so its next waiting show times one again.
+    private(set) var fillTimed: Set<XrayTab> = []
     @Published var tab: XrayTab {
         // #1972: another tab's list starts at its top; #2090: a kept list (keptTabs) is told so by listGen
         // #2373: the new tab's show begins (its ready op), the old one's ends
@@ -1316,23 +1326,30 @@ final class XrayPanelModel: ObservableObject {
         }
         // #1976: each read is taken as it answers (the chapters read, 1.5 s on a big session, gates no tab)
         // #2091: each answer is parsed off main (XrayPanelModel.parsed); this actor takes the parsed values only
+        // #2519: the open's reads are every tab's first fill: each one's ask and decode timed (filling), the shown
+        // waiting tabs marked so a poll of this show times none again (firstFill)
+        fillTimed.formUnion(readyFrom.keys)
         reading = Task { [weak self] in
             await withTaskGroup(of: XrayParsed?.self) { g in
-                g.addTask { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p }   // #2391
-                g.addTask { await XrayPanelModel.readFresh(.memory, run, dch, b, env).p }
+                g.addTask { await XrayPanelModel.filling { await XrayPanelModel.readFresh(.tasks, run, dch, a, env).p } }   // #2391
+                g.addTask { await XrayPanelModel.filling { await XrayPanelModel.readFresh(.memory, run, dch, b, env).p } }
                 g.addTask {
-                    guard let r = await chapters() else { return nil }
-                    var p = await XrayPanelModel.parsed(refsOnly ? .refs : .chapters, r, refs: refsRead)
-                    p.beforeFollow = c == nil
-                    return p
+                    await XrayPanelModel.filling {
+                        guard let r = await chapters() else { return nil }
+                        var p = await XrayPanelModel.parsed(refsOnly ? .refs : .chapters, r, refs: refsRead)
+                        p.beforeFollow = c == nil
+                        return p
+                    }
                 }
                 g.addTask {
-                    guard let r = await questions() else { return nil }
-                    return await XrayPanelModel.parsed(.questions, r)
+                    await XrayPanelModel.filling {
+                        guard let r = await questions() else { return nil }
+                        return await XrayPanelModel.parsed(.questions, r)
+                    }
                 }
                 g.addTask {
                     guard let sc else { return nil }
-                    return await XrayPanelModel.parsed(.schedules, await sc(dch, s, env))
+                    return await XrayPanelModel.filling { await XrayPanelModel.parsed(.schedules, await sc(dch, s, env)) }
                 }
                 for await p in g {
                     // #1368: closed or switched away: the SIGTERMed answer is not news; #1974: the reads still out end too
@@ -1455,8 +1472,53 @@ final class XrayPanelModel: ObservableObject {
     }
 
     /// #2091: parse, off the main actor (a detached task, as XrayRichBlock.parse); the caller takes the value on main.
+    /// #2519: a first fill's (XrayPanels.firstFill, read here: a detached task does not inherit it) is timed there as
+    /// "xray.decode.<kind>" (off main: never a stall's op); any other parse is not timed.
     nonisolated static func parsed(_ kind: XrayParsed.Kind, _ r: (status: Int32, out: Data), refs: Bool = false) async -> XrayParsed {
-        await Task.detached(priority: .userInitiated) { XrayPanelModel.parse(kind, r, refs: refs) }.value
+        let timed = XrayPanels.firstFill.get()
+        return await Task.detached(priority: .userInitiated) {
+            let op = XrayPanelModel.decodeOp(kind)
+            var sp = timed ? Perf.begin(op) : nil
+            defer { Perf.end(op, &sp) }
+            return XrayPanelModel.parse(kind, r, refs: refs)
+        }.value
+    }
+
+    /// #2519: `body` (a read and its parse) as a tab's first fill: its ask and decode are timed (XrayPanels.firstFill).
+    nonisolated static func filling(_ first: Bool = true, _ body: @Sendable () async -> XrayParsed?) async -> XrayParsed? {
+        await XrayPanels.firstFill.withValue(first) { await body() }
+    }
+
+    /// #2519: a poll's read and its parse off main (#2091; `fresh`: #2391's readFresh), timed as its tab's first fill
+    /// when `first` (firstFill, decided on main), else not timed.
+    nonisolated static func pollRead(_ kind: XrayParsed.Kind, _ run: XrayPanels.Run, _ dch: String, _ args: [String],
+                                     _ env: [String: String], refs: Bool = false, fresh: Bool = false,
+                                     first: Bool) async -> (r: (status: Int32, out: Data), p: XrayParsed) {
+        await XrayPanels.firstFill.withValue(first) { () async -> (r: (status: Int32, out: Data), p: XrayParsed) in
+            if fresh { return await readFresh(kind, run, dch, args, env) }
+            let r = await run(dch, args, env)
+            return (r, await parsed(kind, r, refs: refs))
+        }
+    }
+
+    /// #2519: a read's decode op by its kind, as XrayParsed names them.
+    nonisolated static func decodeOp(_ kind: XrayParsed.Kind) -> StaticString {
+        switch kind {
+        case .tasks: return "xray.decode.tasks"
+        case .memory: return "xray.decode.memory"
+        case .questions: return "xray.decode.questions"
+        case .chapters: return "xray.decode.chapters"
+        case .refs: return "xray.decode.refs"
+        case .schedules: return "xray.decode.schedules"
+        }
+    }
+
+    /// #2519: a wall-time op ("xray.hold", "xray.ask.follow") written to the sink directly, as recordReady: no main-thread
+    /// time, so it never names a stall's op (#2359). Nothing while diagnostics are off.
+    nonisolated static func recordWall(_ op: String, _ seconds: TimeInterval, at: TimeInterval = Date().timeIntervalSince1970) {
+        guard let sink = PerfRecorder.sink, seconds.isFinite else { return }
+        let ns = UInt64(min(max(seconds, 0), 86_400) * 1e9)   // checked before UInt64(): finite, 0...1 day
+        sink.append(PerfRecord(t: at, type: "op", ms: PerfRecord.ms(ns), op: op))
     }
 
     /// #2391: a Tasks or Memory read, parsed off main, `fresh` set when the local reader said so (XrayPanels.fresh).
@@ -1642,7 +1704,15 @@ final class XrayPanelModel: ObservableObject {
         // swaps in but stays "Updating…" until the follow's own block lands, or the follow ends or fails
         let held = ended && final && !failed && followed(t)
         if held { awaitFollow.insert(t) } else if !ended { awaitFollow.remove(t) }
+        // #2519: a held answer that is not fresh begins the tab's hold (the first such land); a fresh one shows: it ends
+        if held, !fresh, holdFrom[t] == nil { holdFrom[t] = now() } else if held, fresh { holdEnded(t) }
         mark(t, failed, final: final && (!held || fresh))
+    }
+
+    /// #2519: `t`'s hold is over: "xray.hold", the wall time since it began (none began: nothing).
+    func holdEnded(_ t: XrayTab) {
+        guard let from = holdFrom.removeValue(forKey: t) else { return }
+        Self.recordWall("xray.hold", now().timeIntervalSince(from))
     }
 
     /// #2184: a running follow carries `t`'s block (Tasks and Memory with --tasks, Schedules with --schedules).
@@ -1872,6 +1942,16 @@ final class XrayPanelModel: ObservableObject {
             readyDone.insert(t)
             Self.recordReady(t, at.timeIntervalSince(from))
         }
+        fillTimed.formIntersection(readyFrom.keys)   // #2519: ready or hidden: its next waiting show times a read again
+    }
+
+    /// #2519: the first-fill seam. A poll's read of `t` serves the fill xray.ready.<t> waits on when `t` is shown and not
+    /// ready (readyFrom, kept by readyTick) and no read of this show was timed yet: true once (it marks `t`), then false
+    /// until `t` is ready or hidden and waits again. Repeat polls of a ready tab: false (their asks are not timed).
+    func firstFill(_ t: XrayTab) -> Bool {
+        guard readyFrom[t] != nil, !fillTimed.contains(t) else { return false }
+        fillTimed.insert(t)
+        return true
     }
 
     /// #2373: "xray.ready.<tab>" with `seconds` of wall time, to the perf diagnostics (perf.report: count, p50/p95/max).

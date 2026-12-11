@@ -19,8 +19,8 @@
   {
    "name": "m3-no-cancel-write",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": "await withTaskCancellationHandler { await answer(child, id) } onCancel: { child.write(Self.cancel(id)) }",
-   "new": "await withTaskCancellationHandler { await answer(child, id) } onCancel: { }",
+   "old": "await withTaskCancellationHandler { await answer(child, id, op, sp) } onCancel: { child.write(Self.cancel(id)) }",
+   "new": "await withTaskCancellationHandler { await answer(child, id, op, sp) } onCancel: { }",
    "expect": "killed"
   },
   {
@@ -54,8 +54,8 @@
   {
    "name": "m8-dial-per-request",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": "        if let child { return child }\n        guard let c = spawn(path, [\"--xray\", name,",
-   "new": "\n        guard let c = spawn(path, [\"--xray\", name,",
+   "old": "        if let child { return child }\n        let sp = Perf.begin(\"xray.reader.start\")   // #2519\n        guard let c = spawn(path, [\"--xray\", name,",
+   "new": "\n        let sp = Perf.begin(\"xray.reader.start\")   // #2519\n        guard let c = spawn(path, [\"--xray\", name,",
    "expect": "killed"
   },
   {
