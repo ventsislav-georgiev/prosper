@@ -40,7 +40,7 @@
   {
    "name": "2509-cap-back-to-80",
    "file": "app/Sources/ProsperApp/PerfRecorder.swift",
-   "old": "    nonisolated static let flooredOpsPerHour = 75\n",
+   "old": "    nonisolated static let flooredOpsPerHour = 69\n",
    "new": "    nonisolated static let flooredOpsPerHour = 80\n",
    "expect": "killed"
   }

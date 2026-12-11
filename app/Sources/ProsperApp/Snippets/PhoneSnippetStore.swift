@@ -212,8 +212,14 @@ enum TextReplacements {
     /// #733: refresh() once the last one is `staleAfter` old, so an entry added in System Settings
     /// expands without an app activation. Called on every expander keystroke, before its token guard.
     @MainActor static func refreshIfStale() {
-        if let last = lastRefresh, now().timeIntervalSince(last) < staleAfter { return }
+        guard isStale else { return }
         refresh()
+    }
+
+    /// #2514: no read yet, or the last one is `staleAfter` old (the tap queues the re-read instead of making it).
+    @MainActor static var isStale: Bool {
+        guard let last = lastRefresh else { return true }
+        return now().timeIntervalSince(last) >= staleAfter
     }
 
     /// The last read, or none while Settings > Snippets "Include macOS Text Replacements" is off.

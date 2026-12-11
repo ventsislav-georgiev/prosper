@@ -138,9 +138,9 @@ final class SnippetExpander {
         if let bundleId, Preferences.snippetsIgnoredBundleIds.contains(bundleId) {
             Self.e2elog("bail: bundle ignored \(bundleId)"); return false
         }
-        guard !SecureInput.isActive else { Self.e2elog("bail: secure input"); return false }
+        guard !secureInputActive() else { Self.e2elog("bail: secure input"); return false }
 
-        refreshKeywordsIfNeeded()
+        refreshKeywordsInTap()
         guard !cachedKeywords.isEmpty else { Self.e2elog("bail: no keywords cached"); return false }
 
         // Match first so the live context can pre-resolve any custom placeholders
@@ -310,6 +310,20 @@ final class SnippetExpander {
 
     func refreshKeywordsIfNeeded() {
         TextReplacements.refreshIfStale()   // #733: a change bumps the token, so before the guard
+        rebuildKeywordsIfNeeded()
+    }
+
+    /// #2514: the tap callback's form. The 30 s Text Replacements re-read is an NSSpellChecker XPC round trip, so it
+    /// runs after the callback (`AutocompleteEngine.afterTap`, with the keyword rebuild a change asks for); this
+    /// keystroke matches against the keywords cached so far. A snippet edit (token bumped elsewhere) still rebuilds here.
+    func refreshKeywordsInTap() {
+        if TextReplacements.isStale {
+            AutocompleteEngine.afterTap { [weak self] in self?.refreshKeywordsIfNeeded() }
+        }
+        rebuildKeywordsIfNeeded()
+    }
+
+    private func rebuildKeywordsIfNeeded() {
         guard cachedToken != SnippetStore.changeToken else { return }
         TextReplacements.refresh()   // #732: re-read with every rebuild (a change bumps the token again)
         cachedKeywords = SnippetStore.effectiveKeywords()

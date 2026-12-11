@@ -1,0 +1,126 @@
+{
+ "entry": 2514,
+ "filter": "AutocompleteTapCallbackTests|PerfRecorderTests",
+ "mutants": [
+  {
+   "name": "snippet-refresh-inline",
+   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "old": "        refreshKeywordsInTap()\n",
+   "new": "        refreshKeywordsIfNeeded()\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "snippet-refresh-not-queued",
+   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "old": "            AutocompleteEngine.afterTap { [weak self] in self?.refreshKeywordsIfNeeded() }\n",
+   "new": "            _ = 0\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "stale-always",
+   "file": "app/Sources/ProsperApp/Snippets/PhoneSnippetStore.swift",
+   "old": "        return now().timeIntervalSince(last) >= staleAfter\n",
+   "new": "        return now().timeIntervalSince(last) >= 0\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "hide-never-deferred",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "        guard inTapCallback else { return hideOverlayPanelsNow(accessory: accessory) }\n",
+   "new": "        guard false else { return hideOverlayPanelsNow(accessory: accessory) }\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "hide-always-deferred",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "        guard inTapCallback else { return hideOverlayPanelsNow(accessory: accessory) }\n",
+   "new": "        guard true else { return hideOverlayPanelsNow(accessory: accessory) }\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "handle-not-in-tap",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "asks for runs after the callback returns.\n        inTapCallback = true\n",
+   "new": "asks for runs after the callback returns.\n        inTapCallback = false\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "click-not-in-tap",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "    func handleMouseDownInTap() {\n        inTapCallback = true\n",
+   "new": "    func handleMouseDownInTap() {\n        inTapCallback = false\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "launch-key-inline",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "                // #2514: the swallow is decided; opening the app (NSWorkspace) runs after the callback.\n                Self.afterTap { AutocompleteEngine.launchApp(app) }\n",
+   "new": "                AutocompleteEngine.launchApp(app)\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "launch-media-inline",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "            // #2514: decided; the open runs after the tap callback.\n            Self.afterTap { AutocompleteEngine.launchApp(app) }\n",
+   "new": "            AutocompleteEngine.launchApp(app)\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "step-hyper-dropped",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "        defer { Perf.end(\"tap.key.hyper\", op) }\n",
+   "new": "        _ = op\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "step-front-dropped",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "        Perf.end(\"tap.key.front\", frontOp)\n",
+   "new": "        _ = frontOp\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "step-rules-dropped",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "        Perf.end(\"tap.key.rules\", rulesOp)\n",
+   "new": "        _ = rulesOp\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "step-snippet-dropped",
+   "file": "app/Sources/ProsperApp/Autocomplete/AutocompleteEngine.swift",
+   "old": "        Perf.end(\"tap.key.snippet\", snippetOp)\n",
+   "new": "        _ = snippetOp\n",
+   "expect": "killed",
+   "filter": "AutocompleteTapCallbackTests"
+  },
+  {
+   "name": "step-rules-unfloored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "\"tap.key.hyper\", \"tap.key.front\", \"tap.key.rules\", \"tap.key.snippet\",",
+   "new": "\"tap.key.hyper\", \"tap.key.front\", \"tap.key.snippet\",",
+   "expect": "killed",
+   "filter": "PerfRecorderTests"
+  },
+  {
+   "name": "cap-75",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "    nonisolated static let flooredOpsPerHour = 69\n",
+   "new": "    nonisolated static let flooredOpsPerHour = 75\n",
+   "expect": "killed",
+   "filter": "PerfRecorderTests"
+  }
+ ]
+}

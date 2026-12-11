@@ -173,7 +173,8 @@ final class PerfRecorderTests: XCTestCase {
                                                  .union(AgentSidebarRefreshCostTests.steps)
                                                  .union(AgentTerminalTests.drainSteps)
                                                  .union(AgentSwitchStepTests.steps)
-                                                 .union(DchSessionServerIslandTests.steps))
+                                                 .union(DchSessionServerIslandTests.steps)
+                                                 .union(AutocompleteTapCallbackTests.tapSteps))
         let store = PerfStore(dir: try tempDir())
         let r = PerfRecorder(store: store)
         r.windowCensus = { PerfRecorder.WindowCensus(visible: 1, all: 1, top: [:]) }
@@ -203,10 +204,10 @@ final class PerfRecorderTests: XCTestCase {
         XCTAssertEqual(read.ops["xray.apply"], [1])
     }
 
-    /// #2359 r2: a floored op writes at most 75 op lines per clock hour (#2500: 100 before agents.switch's steps; #2509: 80
-    /// before island.sessions' steps), each floored op on its own count; the 76th still names its stall; the next hour writes again; an unfloored op is never capped.
+    /// #2359 r2: a floored op writes at most 69 op lines per clock hour (#2500: 100 before agents.switch's steps; #2509: 80
+    /// before island.sessions' steps; #2514: 75 before tap.key's steps, 69 with #2509's reage step), each floored op on its own count; the 70th still names its stall; the next hour writes again; an unfloored op is never capped.
     func testFlooredOpWritesAtMostAHundredLinesAnHour() throws {
-        XCTAssertEqual(PerfRecorder.flooredOpsPerHour, 75)
+        XCTAssertEqual(PerfRecorder.flooredOpsPerHour, 69)
         // #2500 (QA #2482): every capped floored op at its cap all day (term.drain.reveal aside: once per attach) at ~75 B a
         // line stays under the 5 MB day file
         XCTAssertLessThanOrEqual((PerfRecorder.flooredOps.count - 1) * PerfRecorder.flooredOpsPerHour * 24 * 75, 5_000_000)
@@ -221,13 +222,13 @@ final class PerfRecorderTests: XCTestCase {
         func count(_ name: String) throws -> Int {
             try lines(store).filter { $0["type"] as? String == "op" && $0["op"] as? String == name }.count
         }
-        for i in 0..<75 { PerfRecorder.recordOp("term.drain", ns: slow, now: h + Double(i)) }
-        XCTAssertEqual(try count("term.drain"), 75)
-        // The 76th slow call of the hour: no line, yet the stall it ran in names it.
+        for i in 0..<69 { PerfRecorder.recordOp("term.drain", ns: slow, now: h + Double(i)) }
+        XCTAssertEqual(try count("term.drain"), 69)
+        // The 70th slow call of the hour: no line, yet the stall it ran in names it.
         r.tick(.afterWaiting, now: 9_000_000_000, event: nil)
         PerfRecorder.recordOp("term.drain", ns: slow * 2, now: h + 3599)
         r.tick(.beforeWaiting, now: 9_000_000_000 + 30_000_000, event: nil)
-        XCTAssertEqual(try count("term.drain"), 75)
+        XCTAssertEqual(try count("term.drain"), 69)
         let stall = try lines(store).filter { $0["type"] as? String == "stall" }.last
         XCTAssertEqual(stall?["op"] as? String, "term.drain")
         XCTAssertEqual(stall?["opMs"] as? Double, 12)
@@ -236,7 +237,7 @@ final class PerfRecorderTests: XCTestCase {
         for i in 0..<150 { PerfRecorder.recordOp("xray.apply", ns: slow, now: h + Double(i)) }
         // The first call of the next hour writes again.
         PerfRecorder.recordOp("term.drain", ns: slow, now: h + 3600)
-        XCTAssertEqual(try count("term.drain"), 76)
+        XCTAssertEqual(try count("term.drain"), 71)
         XCTAssertEqual(try count("island.apply"), 1)
         XCTAssertEqual(try count("xray.apply"), 150)
     }

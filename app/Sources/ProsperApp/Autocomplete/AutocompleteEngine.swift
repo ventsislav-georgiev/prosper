@@ -82,6 +82,13 @@ final class AutocompleteEngine {
     static var afterTap: @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void = { work in
         DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
     }
+    /// #2514: the app a `launch` key rule opens, behind one seam so a test records it instead of launching.
+    static var appLauncher: @MainActor (String) -> Void = { AppControl.launchOrFocus($0) }
+    /// #2514: true while `handle` / `handleMouseDown` run inside the tap callback: overlay panel hides
+    /// (`NSPanel.orderOut`, a window-server round trip) are queued on `afterTap` instead of run there.
+    private var inTapCallback = false
+    /// #2514: overlay panel hide passes actually run (test probe; one increment per pass).
+    private(set) var panelHidePasses = 0
     /// #2361: a retrigger (Ctrl+` / ⌥.) is queued on `afterTap`; more presses before
     /// it runs coalesce into that one request.
     private var retriggerPending = false
@@ -385,7 +392,7 @@ final class AutocompleteEngine {
                 // the accessory indicator are stale — hide them NOW instead of
                 // letting them linger until the next keystroke. Never swallowed.
                 if type == .leftMouseDown {
-                    MainActor.assumeIsolated { engine.handleMouseDown() }
+                    MainActor.assumeIsolated { engine.handleMouseDownInTap() }
                     return Unmanaged.passUnretained(event)
                 }
                 // systemDefined (14): incoming media/aux key. Decode NX_KEYTYPE from
@@ -418,9 +425,9 @@ final class AutocompleteEngine {
                 // everything downstream (rule engine, hammerspoon shim, snippets, the
                 // app) sees one ordinary, already-hyper-flagged chord. A no-op read of
                 // one Bool when the feature is off.
+                let flagsIn = event.flags
                 let hyper = MainActor.assumeIsolated {
-                    HyperKey.shared.handleEvent(
-                        type: type, keyCode: keyCode, flags: event.flags, isRepeat: isRepeat)
+                    AutocompleteEngine.hyperPrePass(type: type, keyCode: keyCode, flags: flagsIn, isRepeat: isRepeat)
                 }
                 if hyper == .swallow { return nil }
                 if hyper == .addModifiers {
@@ -512,6 +519,21 @@ final class AutocompleteEngine {
         return true
     }
 
+    /// #2514: the tap callback's click entry: the same work, with the panel hides queued after the callback.
+    func handleMouseDownInTap() {
+        inTapCallback = true
+        defer { inTapCallback = false }
+        handleMouseDown()
+    }
+
+    /// #2514: the Caps-Lock hyper pre-pass, timed as its own floored step (the solo action and the mapping repair
+    /// run inside the callback on purpose, so the tick must be able to name them).
+    static func hyperPrePass(type: CGEventType, keyCode: Int64, flags: CGEventFlags, isRepeat: Bool) -> HyperKeyDecision {
+        let op = Perf.begin("tap.key.hyper")
+        defer { Perf.end("tap.key.hyper", op) }
+        return HyperKey.shared.handleEvent(type: type, keyCode: keyCode, flags: flags, isRepeat: isRepeat)
+    }
+
     /// Left mouse click anywhere on screen: the click is about to move focus or
     /// the caret, so the ghost and the accessory indicator are stale. Hide them
     /// immediately — the next keystroke in a text field re-creates both. Clicks
@@ -537,8 +559,23 @@ final class AutocompleteEngine {
         // as a rejected sample would poison the A/B accounting, so we deliberately
         // record only accepted pairs (at the accept sites) for now.
         clearSuggestion()
-        accessoryButton.hide()
+        hideOverlayPanels(accessory: true)
         ScreenContextCache.shared.invalidate()
+    }
+
+    /// #2514: hides the ghost and mirror panels (and the accessory button when asked). Inside the tap callback the
+    /// `orderOut` calls are queued on `afterTap` (FIFO: before any later keystroke's render), so the callback never
+    /// waits on the window server; the suggestion state itself was already cleared synchronously by the caller.
+    private func hideOverlayPanels(accessory: Bool = false) {
+        guard inTapCallback else { return hideOverlayPanelsNow(accessory: accessory) }
+        Self.afterTap { [weak self] in self?.hideOverlayPanelsNow(accessory: accessory) }
+    }
+
+    private func hideOverlayPanelsNow(accessory: Bool) {
+        panelHidePasses += 1
+        suggestionWindow.hide()
+        mirrorWindow.hide()
+        if accessory { accessoryButton.hide() }
     }
 
     func stop() {
@@ -591,7 +628,8 @@ final class AutocompleteEngine {
             KeyInjector.system(name)
             return true
         case .launchApp(let app):
-            AutocompleteEngine.launchApp(app)
+            // #2514: decided; the open runs after the tap callback.
+            Self.afterTap { AutocompleteEngine.launchApp(app) }
             return true
         case .invoke(let extID, let handler, let arg):
             ExtensionKeyRules.shared.invoke?(extID, handler, arg)
@@ -620,7 +658,7 @@ final class AutocompleteEngine {
     /// app — without them an ALREADY-RUNNING target was opened but never brought
     /// frontmost, so the mapping looked dead.
     static func launchApp(_ app: String) {
-        AppControl.launchOrFocus(app)
+        appLauncher(app)
     }
 
     // MARK: - Tap callback
@@ -649,9 +687,54 @@ final class AutocompleteEngine {
         guard type == .keyDown else {
             return false
         }
+        // #2514: every overlay panel hide this keystroke asks for runs after the callback returns.
+        inTapCallback = true
+        defer { inTapCallback = false }
 
         // Per-app rules: resolve the frontmost app's bundle id.
+        let frontOp = Perf.begin("tap.key.front")
         let bundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        Perf.end("tap.key.front", frontOp)
+
+        // #2514: key remaps, the Finder ⌘X/⌘V move and the resident eventtap decide the swallow, so they stay in the
+        // callback, timed as one floored step.
+        let rulesOp = Perf.begin("tap.key.rules")
+        let ruled = keyRulesSwallow(keyCode: keyCode, optionHeld: optionHeld, controlHeld: controlHeld,
+                                    commandHeld: commandHeld, shiftHeld: shiftHeld, fnHeld: fnHeld,
+                                    isRepeat: isRepeat, bundleId: bundleId)
+        Perf.end("tap.key.rules", rulesOp)
+        if ruled { return true }
+
+        // Inline snippet expansion shares this single tap. Forward the keystroke to
+        // the expander first; it maintains its own trigger buffer and performs its
+        // own backspace+inject (events tagged with the same magic this tap skips).
+        // It runs ahead of autocomplete's per-app denylist/accept logic — and ahead
+        // of the autocomplete-enabled gate below — so snippets expand even when
+        // inline autocomplete is switched off (the expander has its own
+        // snippetsEnabled/snippetsAutoExpand gating). When it fires we SWALLOW the
+        // trigger key (it is still in-flight to the app; the expander backspaces
+        // only the already-delivered keyword chars and injects the snippet),
+        // exactly like the accept-key path.
+        let snippetOp = Perf.begin("tap.key.snippet")
+        let expanded = SnippetExpander.shared.handle(
+            keyCode: keyCode, typed: typed, controlHeld: controlHeld,
+            optionHeld: optionHeld, commandHeld: commandHeld, bundleId: bundleId
+        )
+        Perf.end("tap.key.snippet", snippetOp)
+        if expanded {
+            // The field's text just changed under us; drop any live ghost so it
+            // doesn't linger against stale context.
+            dismissOverlays()
+            return true
+        }
+        return handleAutocompleteKey(keyCode: keyCode, optionHeld: optionHeld, controlHeld: controlHeld,
+                                     commandHeld: commandHeld, typed: typed, bundleId: bundleId)
+    }
+
+    /// #2514: the key-rule consumers ahead of snippets, in their old order. True = swallow the key. Side effects that
+    /// do not decide the swallow (opening an app) run after the callback.
+    private func keyRulesSwallow(keyCode: Int64, optionHeld: Bool, controlHeld: Bool, commandHeld: Bool,
+                                 shiftHeld: Bool, fnHeld: Bool, isRepeat: Bool, bundleId: String?) -> Bool {
 
         // §D extension key remaps run FIRST (ahead of snippets/autocomplete) so a
         // remapped chord is transformed at the source. Skipped instantly when no
@@ -677,7 +760,8 @@ final class AutocompleteEngine {
                 KeyInjector.system(name)
                 return true
             case .launchApp(let app):
-                AutocompleteEngine.launchApp(app)
+                // #2514: the swallow is decided; opening the app (NSWorkspace) runs after the callback.
+                Self.afterTap { AutocompleteEngine.launchApp(app) }
                 return true
             case .invoke(let extID, let handler, let arg):
                 // Swallow here (native, in the hot path); the handler runs off-main
@@ -708,27 +792,12 @@ final class AutocompleteEngine {
                 ctrl: controlHeld, shift: shiftHeld, fn: fnHeld) {
             return true
         }
+        return false
+    }
 
-        // Inline snippet expansion shares this single tap. Forward the keystroke to
-        // the expander first; it maintains its own trigger buffer and performs its
-        // own backspace+inject (events tagged with the same magic this tap skips).
-        // It runs ahead of autocomplete's per-app denylist/accept logic — and ahead
-        // of the autocomplete-enabled gate below — so snippets expand even when
-        // inline autocomplete is switched off (the expander has its own
-        // snippetsEnabled/snippetsAutoExpand gating). When it fires we SWALLOW the
-        // trigger key (it is still in-flight to the app; the expander backspaces
-        // only the already-delivered keyword chars and injects the snippet),
-        // exactly like the accept-key path.
-        if SnippetExpander.shared.handle(
-            keyCode: keyCode, typed: typed, controlHeld: controlHeld,
-            optionHeld: optionHeld, commandHeld: commandHeld, bundleId: bundleId
-        ) {
-            // The field's text just changed under us; drop any live ghost so it
-            // doesn't linger against stale context.
-            dismissOverlays()
-            return true
-        }
-
+    /// The autocomplete part of `handle` (#2514: split out unchanged). True = swallow the key.
+    private func handleAutocompleteKey(keyCode: Int64, optionHeld: Bool, controlHeld: Bool, commandHeld: Bool,
+                                       typed: String, bundleId: String?) -> Bool {
         // The tap may be running SOLELY for extension key rules / snippets (handled
         // above) while inline autocomplete is switched off. In that case do no
         // suggestion work — just pass the key through untouched.
@@ -1867,8 +1936,7 @@ final class AutocompleteEngine {
         abAcceptedForCurrent = false
         lastRenderedBefore = nil
         ghostExtensionPrompt = nil
-        suggestionWindow.hide()
-        mirrorWindow.hide()
+        hideOverlayPanels()
         // Ghost gone → drop a stale success/error badge back to the neutral
         // glyph. Leave .blocked/.thinking alone: blocked is set right before
         // some clears (Secure Input) and must survive them.

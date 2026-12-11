@@ -32,6 +32,9 @@ tag from the now-released section and put it on the new top draft.
   "Answered together with" line needs no full transcript read. (#2537)
 - Agents window: when a session's new output moves it up the sidebar, the sidebar re-sorts the rows it already has
   instead of rebuilding the whole list (History included), so the window stays smoother while agents work. (#2509)
+- Typing no longer waits on Prosper: the keystroke handler hides the suggestion overlays, opens apps for key rules
+  and re-reads your macOS Text Replacements after the key has gone through, and the performance log now names which
+  remaining step is slow. (#2514)
 
 ## v2.192.0
 
