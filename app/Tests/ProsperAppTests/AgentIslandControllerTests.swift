@@ -203,8 +203,8 @@ final class AgentIslandControllerTests: XCTestCase {
     }
 
     /// #2502: under the `.activity` sort an activity-only list can reorder the rows (an older working session printed):
-    /// that case builds as before, once, and its rows are a full build's (newest first).
-    func testAnActivityOnlyListThatReordersTheRowsBuildsOnce() throws {
+    /// #2509: that case re-sorts the re-aged rows and builds nothing; its rows are a full build's (newest first).
+    func testAnActivityOnlyListThatReordersTheRowsBuildsNothing() throws {
         let r = rig(), c = r.c
         let m = try watchingWindow(c)
         let hop = try XCTUnwrap(c.hop)
@@ -217,7 +217,7 @@ final class AgentIslandControllerTests: XCTestCase {
         hop.send([session("api", ago: 30), session("web", ago: 10)], [])
         waitUntil("applied") { r.applies > applies }
         settle()
-        XCTAssertEqual(m.sectionBuilds - builds, 1, "a reorder builds the sidebar once")
+        XCTAssertEqual(m.sectionBuilds - builds, 0, "a reorder re-sorts, it builds nothing (#2509)")
         XCTAssertEqual(m.rows.compactMap(\.session).map(\.key.name), ["web", "api"], "newest activity first")
     }
 }

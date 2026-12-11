@@ -11,7 +11,8 @@ final class AgentSidebarRefreshCostTests: XCTestCase {
     static let dir = AgentWindowRemoteRowsTests.dir
     static let now = AgentWindowD1Tests.now
     /// The steps refresh records as their own floored ops, in the order they run, then the whole op.
-    static let order = ["build", "settle", "follow", "land"].map { "sidebar.refresh.\($0)" } + ["sidebar.refresh"]
+    /// #2509: an activity-only refresh (the age tick) records the re-age step after build's checks; a full build does not.
+    static let order = ["build", "reage", "settle", "follow", "land"].map { "sidebar.refresh.\($0)" } + ["sidebar.refresh"]
     static let steps = Set(order.dropLast())
 
     static func pr(_ repo: String, _ num: Int) -> DchSessionMeta.PR {
@@ -106,6 +107,8 @@ final class AgentSidebarRefreshCostTests: XCTestCase {
         l[4] = Self.session(5, alias: "renamed"); publish("title", builds: true)
         l = l.enumerated().map { i, s in i == 0 ? s : Self.session(i + 1, state: s.state, ago: -1, alias: s.alias) }
         publish("activity", builds: false)
+        // #2509: an older session prints and moves ahead of its state's others: re-sorted, no build, a build's rows.
+        l[10] = Self.session(11, state: l[10].state, ago: -600, alias: l[10].alias); publish("reorder", builds: false)
         l[6] = Self.session(7, prs: 1); publish("pr", builds: true)
         l.append(Self.session(20)); publish("new session", builds: true)
         l.removeFirst(); publish("ended", builds: true)
@@ -143,23 +146,32 @@ final class AgentSidebarRefreshCostTests: XCTestCase {
         XCTAssertTrue(Self.steps.isSubset(of: PerfRecorder.flooredOps))
         XCTAssertEqual(PerfRecorder.flooredOps.filter { $0.hasPrefix("sidebar.refresh.") }, Self.steps)
         XCTAssertTrue(Self.order.allSatisfy(PerfDiagnostics.isOpName))
-        let (m, _) = model()
+        let (m, store) = model()
         defer { m.close() }
         let perf = PerfStore(dir: tempDir())
         PerfRecorder.sink = perf
         PerfRecorder.floorForTests = 0
         defer { PerfRecorder.sink = nil; PerfRecorder.floorForTests = nil }
-        m.refresh()
-        perf.flush()
-        let files = ((try? FileManager.default.contentsOfDirectory(atPath: perf.dir.path)) ?? []).filter { $0.hasSuffix(".jsonl") }.sorted()
-        let names = files.flatMap { f -> [String] in
-            let text = (try? String(contentsOf: perf.dir.appending(path: f), encoding: .utf8)) ?? ""
-            return text.split(separator: "\n").compactMap { line in
-                let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-                guard o?["type"] as? String == "op", let n = o?["op"] as? String, n.hasPrefix("sidebar.refresh") else { return nil }
-                return n
+        func names() -> [String] {
+            perf.flush()
+            let files = ((try? FileManager.default.contentsOfDirectory(atPath: perf.dir.path)) ?? []).filter { $0.hasSuffix(".jsonl") }.sorted()
+            return files.flatMap { f -> [String] in
+                let text = (try? String(contentsOf: perf.dir.appending(path: f), encoding: .utf8)) ?? ""
+                return text.split(separator: "\n").compactMap { line in
+                    let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+                    guard o?["type"] as? String == "op", let n = o?["op"] as? String, n.hasPrefix("sidebar.refresh") else { return nil }
+                    return n
+                }
             }
         }
-        XCTAssertEqual(names, Self.order)
+        m.refresh()
+        XCTAssertEqual(names(), Self.order, "the age tick: the re-age path")
+        // #2509: a state change builds: its refresh records every step but the re-age.
+        var l = Self.list()
+        l[2] = Self.session(3, state: .working)
+        let builds = m.sectionBuilds
+        store.sessions = l
+        XCTAssertEqual(m.sectionBuilds, builds + 1)
+        XCTAssertEqual(names(), Self.order + Self.order.filter { $0 != "sidebar.refresh.reage" }, "a build records no re-age step")
     }
 }

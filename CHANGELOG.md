@@ -30,6 +30,8 @@ tag from the now-released section and put it on the new top draft.
 - Bundles dch 1.290.0: when a permission prompt comes up while dch opens a subagent's panel, dch stops there and
   sends no further keys, and the X-ray Prompts list tells the iPhone app which prompt answered a folded one, so its
   "Answered together with" line needs no full transcript read. (#2537)
+- Agents window: when a session's new output moves it up the sidebar, the sidebar re-sorts the rows it already has
+  instead of rebuilding the whole list (History included), so the window stays smoother while agents work. (#2509)
 
 ## v2.192.0
 

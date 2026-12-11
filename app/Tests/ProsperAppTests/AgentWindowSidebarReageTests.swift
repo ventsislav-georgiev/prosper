@@ -69,9 +69,9 @@ final class AgentWindowSidebarReageTests: XCTestCase {
         let (m, store) = model()
         defer { m.close() }
         var builds = m.sectionBuilds
-        func step(_ list: [AgentSession], _ why: String) {
+        func step(_ list: [AgentSession], _ why: String, builds n: Int = 1) {
             store.sessions = list
-            XCTAssertEqual(m.sectionBuilds, builds + 1, why)
+            XCTAssertEqual(m.sectionBuilds, builds + n, why)
             builds = m.sectionBuilds
             let full = AgentSidebar.sections(sessions: list, history: [Self.record], sort: store.sort,
                                              groups: store.sessionGroups, details: store.details, now: Self.now)
@@ -86,9 +86,10 @@ final class AgentWindowSidebarReageTests: XCTestCase {
         // build (working) sorts ahead of the idle api and docs (state first, then activity).
         XCTAssertEqual(m.sections.first { $0.title == "Sessions" }?.rows.map(\.id),
                        [Self.key("build"), Self.key("api"), Self.key("docs")])
-        // docs' activity now newer than api's: under the activity sort the two swap places.
+        // docs' activity now newer than api's: under the activity sort the two swap places. #2509: only activity moved, so
+        // the rows are re-aged and re-sorted, no build; the rows are still a full build's.
         l[3] = Self.session("docs", .idle, ago: 10)
-        step(l, "an order")
+        step(l, "an order", builds: 0)
         XCTAssertEqual(m.sections.first { $0.title == "Sessions" }?.rows.map(\.id),
                        [Self.key("build"), Self.key("docs"), Self.key("api")])
         l.removeLast()
@@ -110,8 +111,10 @@ final class AgentWindowSidebarReageTests: XCTestCase {
         XCTAssertEqual(m.row(Self.key("api"))?.age, "1m")
     }
 
+    /// #2509: an order the activity turned is sorted again, as a build sorts it (Needs you always; Sessions and groups
+    /// under `.activity` only); a gone session still builds.
     @MainActor
-    func testReagedRefusesAMissingSessionOrAnOrderTheActivityTurned() throws {
+    func testReagedResortsAnOrderTheActivityTurnedAndRefusesAMissingSession() throws {
         let a = Self.session("a", .done, ago: 10), b = Self.session("b", .done, ago: 20)
         let built = AgentSidebar.sections(sessions: [a, b], history: [], sort: .activity, groups: SessionGroup.sidekicks(""),
                                           details: .all, now: Self.now)
@@ -119,15 +122,63 @@ final class AgentWindowSidebarReageTests: XCTestCase {
         XCTAssertTrue(AgentSidebar.reaged(built, sessions: [a, b], sort: .activity, now: Self.now) == built)
         XCTAssertTrue(AgentSidebar.reaged(built, sessions: [a], sort: .activity, now: Self.now) == nil, "a gone session")
         let turned = [Self.session("a", .done, ago: 30), b]
-        XCTAssertTrue(AgentSidebar.reaged(built, sessions: turned, sort: .activity, now: Self.now) == nil, "Needs you turned")
-        let x = Self.session("x", .idle, ago: 10), y = Self.session("y", .idle, ago: 20)
+        let full = AgentSidebar.sections(sessions: turned, history: [], sort: .activity, groups: SessionGroup.sidekicks(""),
+                                         details: .all, now: Self.now)
+        let r = AgentSidebar.reaged(built, sessions: turned, sort: .activity, now: Self.now)
+        XCTAssertTrue(r == full, "Needs you turned: re-sorted, a full build's rows")
+        XCTAssertEqual(r?.first?.rows.compactMap { $0.session?.key.name }, ["b", "a"])
+        // Groups and a History record under both sorts: the same rows a build gives (`.name` keeps its order).
+        let x = Self.session("x", .idle, ago: 10), y = Self.session("y", .idle, ago: 20), z = Self.session("x-qa", .idle, ago: 40)
+        let w = Self.session("x-qa2", .idle, ago: 50)
+        let groups = [SessionGroup(id: "g1", name: "QA", pattern: "qa")]
         for sort in [AgentIslandSort.activity, .name] {
-            let idle = AgentSidebar.sections(sessions: [x, y], history: [], sort: sort, groups: SessionGroup.sidekicks(""),
+            let idle = AgentSidebar.sections(sessions: [x, y, z, w], history: [Self.record], sort: sort, groups: groups,
                                              details: .all, now: Self.now)
-            let swapped = [Self.session("x", .idle, ago: 30), y]
-            let r = AgentSidebar.reaged(idle, sessions: swapped, sort: sort, now: Self.now)
-            XCTAssertEqual(r == nil, sort == .activity, "only the activity sort reads activity (\(sort))")
+            let swapped = [Self.session("x", .idle, ago: 30), y, z, Self.session("x-qa2", .idle, ago: 5)]
+            let want = AgentSidebar.sections(sessions: swapped, history: [Self.record], sort: sort, groups: groups,
+                                             details: .all, now: Self.now + 60)
+            let got = AgentSidebar.reaged(idle, sessions: swapped, sort: sort, now: Self.now + 60)
+            XCTAssertTrue(got == want, "a full build's rows (\(sort))")
+            XCTAssertEqual(got?.first { $0.title == "Sessions" }?.rows.compactMap { $0.session?.key.name },
+                           sort == .activity ? ["y", "x"] : ["x", "y"], "\(sort)")
+            XCTAssertEqual(got?.first { $0.title == "QA" }?.rows.compactMap { $0.session?.key.name },
+                           sort == .activity ? ["x-qa2", "x-qa"] : ["x-qa", "x-qa2"], "\(sort)")
         }
+    }
+
+    /// #2509: a turned section that holds a row with no session, or two rows of one key (they tie), is not re-sorted
+    /// there: nil, so the caller builds. Neither comes out of `sections`; the rows pin that no row is lost or misplaced.
+    @MainActor
+    func testReagedBuildsATurnedSectionItCannotSortAlone() {
+        let a = Self.session("a", .done, ago: 10), b = Self.session("b", .done, ago: 20)
+        let live = { (s: AgentSession) in AgentSidebar.row(s, details: .all, now: Self.now) }
+        let turned = [Self.session("a", .done, ago: 30), b]
+        let mixed = [AgentSidebar.Section(title: AgentSidebar.needsYouTitle, rows: [live(a), live(b), AgentSidebar.row(Self.record, now: Self.now)])]
+        XCTAssertTrue(AgentSidebar.reaged(mixed, sessions: turned, sort: .activity, now: Self.now) == nil, "a row with no session")
+        XCTAssertTrue(AgentSidebar.reaged(mixed, sessions: [a, b], sort: .activity, now: Self.now) != nil, "unturned: re-aged as before")
+        let twice = [AgentSidebar.Section(title: AgentSidebar.needsYouTitle, rows: [live(a), live(b), live(a)])]
+        XCTAssertTrue(AgentSidebar.reaged(twice, sessions: [a, b], sort: .activity, now: Self.now) == nil, "a key twice: a tie")
+    }
+
+    /// #2509: two working rows (a working row's age is "") swap places on activity alone: the same ages in the same
+    /// places, yet the rows moved, so the sidebar publishes the new order, with no build.
+    @MainActor
+    func testASwapOfTwoBlankAgedRowsPublishesTheNewOrder() {
+        let (m, store) = model()
+        defer { m.close() }
+        store.sort = .activity
+        var l = Self.list() + [Self.session("deploy", .working, ago: 5)]
+        store.sessions = l
+        XCTAssertEqual(m.sections.first { $0.title == "Sessions" }?.rows.map(\.id), [Self.key("build"), Self.key("deploy"), Self.key("api")])
+        XCTAssertEqual(m.row(Self.key("build"))?.age, "", "a working row shows no age")
+        let builds = m.sectionBuilds
+        l[3] = Self.session("deploy", .working, ago: -5)
+        store.sessions = l
+        XCTAssertEqual(m.sectionBuilds, builds, "activity only: no build")
+        XCTAssertEqual(m.sections.first { $0.title == "Sessions" }?.rows.map(\.id), [Self.key("deploy"), Self.key("build"), Self.key("api")])
+        let full = AgentSidebar.sections(sessions: l, history: [Self.record], sort: store.sort, groups: store.sessionGroups,
+                                         details: store.details, now: Self.now)
+        XCTAssertTrue(m.sections == full, "a full build's rows")
     }
 
     // MARK: pollRemote's idle backoff (dch < 1.62)

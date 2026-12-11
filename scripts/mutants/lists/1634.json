@@ -5,22 +5,22 @@
   {
    "name": "reage-off",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if let b = built, b.inputs == inputs, !sections.isEmpty,",
-   "new": "if false, let b = built, b.inputs == inputs, !sections.isEmpty,",
+   "old": "let reaging = built.map { $0.inputs == inputs && !sections.isEmpty && AgentIsland.onlyActivityMoved(sessions, $0.sessions) } ?? false",
+   "new": "let reaging = false",
    "expect": "killed"
   },
   {
    "name": "order-guard-off",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "if ordered, let p = rows.last?.session, !before(p, s) { return nil }",
+   "old": "if ordered, let p = rows.last?.session, !before(p, s) { turned = true }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "publish-always",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "== sections.map(\\.rows).map { $0.map(\\.age) } ? sections : aged",
-   "new": "== sections.map(\\.rows).map { $0.map(\\.age) } ? aged : aged",
+   "old": "new = same ? sections : aged",
+   "new": "new = aged",
    "expect": "killed"
   },
   {
@@ -33,8 +33,8 @@
   {
    "name": "empty-guard-off",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "b.inputs == inputs, !sections.isEmpty,",
-   "new": "b.inputs == inputs,",
+   "old": "$0.inputs == inputs && !sections.isEmpty &&",
+   "new": "$0.inputs == inputs &&",
    "expect": "killed"
   },
   {

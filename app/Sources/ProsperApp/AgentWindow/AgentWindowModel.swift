@@ -334,25 +334,34 @@ enum AgentSidebar {
 
     /// #1634: `sections` again for a list where only activity (or the clock) moved: each live row takes its session and
     /// age from `sessions`, a History row its age at `now`; nothing else is rebuilt. nil (build afresh): a live row's
-    /// session is not in `sessions`, or the new activity orders two neighbouring live rows the other way (Needs you, and
-    /// Sessions / Sidekicks under `.activity`; `.name` never reads activity).
+    /// session is not in `sessions`. #2509: where the new activity orders two neighbouring live rows the other way (Needs
+    /// you, and Sessions / Sidekicks / groups under `.activity`; `.name` never reads activity), that section's rows are
+    /// sorted again by `before`, the order `sections` gives them (membership never moves on activity: it is state, group
+    /// and pattern); nil (build) when such a section holds a row with no session or two rows that tie (a key twice).
     static func reaged(_ sections: [Section], sessions: [AgentSession], sort: AgentIslandSort,
                        now: TimeInterval) -> [Section]? {
         let live = Dictionary(sessions.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [Section] = []
         for section in sections {
             let ordered = section.id == needsYouTitle || sort == .activity
-            var rows: [Row] = []
+            var rows: [Row] = [], turned = false
             for var r in section.rows {
                 if let k = r.session?.key {
                     guard let s = live[k] else { return nil }
-                    if ordered, let p = rows.last?.session, !before(p, s) { return nil }
+                    if ordered, let p = rows.last?.session, !before(p, s) { turned = true }
                     r.session = s
                     r.age = AgentIsland.age(of: s, now: now)
                 } else if let rec = r.record {
                     r.age = rec.lastSeen > 0 ? AgentIsland.age(now - rec.lastSeen) : ""
                 }
                 rows.append(r)
+            }
+            if turned {
+                let rowSessions = rows.compactMap(\.session)
+                guard rowSessions.count == rows.count else { return nil }
+                let pairs = zip(rowSessions, rows).sorted { before($0.0, $1.0) }
+                guard zip(pairs, pairs.dropFirst()).allSatisfy({ before($0.0.0, $0.1.0) }) else { return nil }
+                rows = pairs.map { $0.1 }
             }
             out.append(Section(title: section.title, rows: rows, id: section.id, total: section.total))
         }
@@ -2588,12 +2597,18 @@ final class AgentWindowModel: ObservableObject {
                                    historyQuery: historyQuery)
         let t = now()
         let new: [AgentSidebar.Section]
-        // #1634: the same sessions, titles and order, only activity or the clock moved: the ages are read again, no build;
+        // #1634: the same sessions and titles, only activity or the clock moved (#2509: a reorder it made included): the
+        // ages are read again, no build;
         // and when no age changed either, nothing publishes (the rows keep their sessions of the last publish: nothing
         // drawn reads a row's activity, only its age and its place). Empty sections: bind(nil) cleared them, so build.
-        if let b = built, b.inputs == inputs, !sections.isEmpty, AgentIsland.onlyActivityMoved(sessions, b.sessions),
-           let aged = AgentSidebar.reaged(sections, sessions: sessions, sort: sort, now: t) {
-            new = aged.map(\.rows).map { $0.map(\.age) } == sections.map(\.rows).map { $0.map(\.age) } ? sections : aged
+        let reaging = built.map { $0.inputs == inputs && !sections.isEmpty && AgentIsland.onlyActivityMoved(sessions, $0.sessions) } ?? false
+        // #2509: the re-age (a reorder re-sorts there now, instead of building) is its own floored step, after the checks.
+        if reaging { step("sidebar.refresh.reage") }
+        if reaging, let aged = AgentSidebar.reaged(sections, sessions: sessions, sort: sort, now: t) {
+            // #2509: the same ages in the same places, and the same rows in those places (a re-sort can swap two "" ages).
+            let same = aged.map(\.rows).map { $0.map(\.age) } == sections.map(\.rows).map { $0.map(\.age) }
+                && aged.map(\.rows).map { $0.map(\.id) } == sections.map(\.rows).map { $0.map(\.id) }
+            new = same ? sections : aged
         } else {
             sectionBuilds += 1
             new = AgentSidebar.sections(sessions: sessions, history: history, sort: sort, groups: groups,

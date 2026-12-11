@@ -29,15 +29,15 @@
   {
    "name": "2502-window-never-reages",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "AgentIsland.onlyActivityMoved(sessions, b.sessions),",
-   "new": "false, AgentIsland.onlyActivityMoved(sessions, b.sessions),",
+   "old": "AgentIsland.onlyActivityMoved(sessions, $0.sessions) } ?? false",
+   "new": "false } ?? false",
    "note": "testADeferredApplyNeverRefreshesTheSidebarAndAnActivityOnlyListNeverBuildsIt: an activity-only list builds the sidebar (sectionBuilds +1)",
    "expect": "killed"
   },
   {
    "name": "2502-reage-ignores-order",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "                    if ordered, let p = rows.last?.session, !before(p, s) { return nil }\n",
+   "old": "                    if ordered, let p = rows.last?.session, !before(p, s) { turned = true }\n",
    "new": "",
    "note": "testAnActivityOnlyListThatReordersTheRowsBuildsOnce: a reorder is re-aged in the old order, no build (sectionBuilds +0, rows api, web)",
    "expect": "killed"

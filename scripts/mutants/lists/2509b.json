@@ -1,0 +1,69 @@
+{
+ "entry": "2509",
+ "filter": "AgentWindowSidebarReageTests|AgentSidebarRefreshCostTests|AgentIslandControllerTests/testAnActivityOnlyListThatReordersTheRowsBuildsNothing|PerfRecorderTests",
+ "mutants": [
+  {
+   "name": "2509b-reorder-builds",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "                    if ordered, let p = rows.last?.session, !before(p, s) { turned = true }\n",
+   "new": "                    if ordered, let p = rows.last?.session, !before(p, s) { return nil }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2509b-no-resort",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "                rows = pairs.map { $0.1 }\n",
+   "new": "                _ = pairs\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2509b-mixed-section-sorted",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "                guard rowSessions.count == rows.count else { return nil }\n",
+   "new": "                _ = rowSessions\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2509b-tie-kept",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "                guard zip(pairs, pairs.dropFirst()).allSatisfy({ before($0.0.0, $0.1.0) }) else { return nil }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2509b-same-ignores-rows",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "                && aged.map(\\.rows).map { $0.map(\\.id) } == sections.map(\\.rows).map { $0.map(\\.id) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2509b-reage-step-missing",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if reaging { step(\"sidebar.refresh.reage\") }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "2509b-reage-step-always",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        if reaging { step(\"sidebar.refresh.reage\") }\n",
+   "new": "        step(\"sidebar.refresh.reage\")\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2509b-reaging-ignores-inputs",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "$0.inputs == inputs && !sections.isEmpty",
+   "new": "!sections.isEmpty",
+   "expect": "killed"
+  },
+  {
+   "name": "2509b-reage-unfloored",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "        \"sidebar.refresh.reage\",\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}
