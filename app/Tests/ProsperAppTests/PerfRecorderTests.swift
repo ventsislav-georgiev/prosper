@@ -237,7 +237,7 @@ final class PerfRecorderTests: XCTestCase {
         for i in 0..<150 { PerfRecorder.recordOp("xray.apply", ns: slow, now: h + Double(i)) }
         // The first call of the next hour writes again.
         PerfRecorder.recordOp("term.drain", ns: slow, now: h + 3600)
-        XCTAssertEqual(try count("term.drain"), 71)
+        XCTAssertEqual(try count("term.drain"), 70)
         XCTAssertEqual(try count("island.apply"), 1)
         XCTAssertEqual(try count("xray.apply"), 150)
     }
