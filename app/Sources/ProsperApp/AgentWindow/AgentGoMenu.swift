@@ -91,7 +91,7 @@ final class AgentGoMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         e += (1...9).map { Entry("Jump to Session \($0 + 9)", "\($0)", oc, .key(.jump($0 + 9))) }   // #1470
         e += [
             nil,
-            // #2488: one item per band (each key toggles its band alone); the pane's "..." X-Ray item opens the drawer
+            // #2488: one item per band (each key toggles its band alone); the pane's "..." X-ray item opens the drawer
             // #2522: the keys as stored (Settings rebinds them), the third both bands at once; a cleared one shows no key
             drawerEntry("Show Context", .context),
             drawerEntry("Show Activity", .activity),

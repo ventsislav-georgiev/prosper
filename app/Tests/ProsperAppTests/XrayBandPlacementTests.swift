@@ -177,9 +177,9 @@ final class XrayBandPlacementTests: XCTestCase {
     func testXrayCloseButtonHelpNamesTheBandAndItsKey() {
         XCTAssertEqual(XrayCloseButton.help(.top, hidden: nil), "Hide Context (\u{21E7}\u{2318}X, \u{21E7}\u{2318}` for both bands)")
         XCTAssertEqual(XrayCloseButton.help(.bottom, hidden: nil), "Hide Activity (\u{21E7}\u{2318}Z, \u{21E7}\u{2318}` for both bands)", "Activity's key")
-        XCTAssertEqual(XrayCloseButton.help(.bottom, hidden: .top), "Close X-Ray (\u{21E7}\u{2318}Z, \u{21E7}\u{2318}` for both bands)", "the last band shown")
-        XCTAssertEqual(XrayCloseButton.help(.top, hidden: .bottom), "Close X-Ray (\u{21E7}\u{2318}X, \u{21E7}\u{2318}` for both bands)")
-        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-Ray (\u{21E7}\u{2318}`)", "#2533: the both-bands key, the default")
+        XCTAssertEqual(XrayCloseButton.help(.bottom, hidden: .top), "Close X-ray (\u{21E7}\u{2318}Z, \u{21E7}\u{2318}` for both bands)", "the last band shown")
+        XCTAssertEqual(XrayCloseButton.help(.top, hidden: .bottom), "Close X-ray (\u{21E7}\u{2318}X, \u{21E7}\u{2318}` for both bands)")
+        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-ray (\u{21E7}\u{2318}`)", "#2533: the both-bands key, the default")
     }
 
     /// #2524: the help names the STORED keys, read at render time: a rebind of each band's key and of the both-bands key
@@ -199,7 +199,7 @@ final class XrayBandPlacementTests: XCTestCase {
         // the Activity band's key rebound
         ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 38, carbonModifiers: mods, display: ""), for: .activity)
         XCTAssertEqual(XrayBand.bottom.shortcut, "\u{2303}\u{2318}J, \u{21E7}\u{2318}` for both bands", "stored label read: Activity")
-        XCTAssertEqual(XrayCloseButton.help(.bottom, hidden: .top), "Close X-Ray (\u{2303}\u{2318}J, \u{21E7}\u{2318}` for both bands)")
+        XCTAssertEqual(XrayCloseButton.help(.bottom, hidden: .top), "Close X-ray (\u{2303}\u{2318}J, \u{21E7}\u{2318}` for both bands)")
         // the both-bands key rebound: named in both bands' text
         ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 37, carbonModifiers: mods, display: ""), for: .both)
         XCTAssertEqual(XrayBand.top.shortcut, "\u{2303}\u{2318}K, \u{2303}\u{2318}L for both bands", "both-bands key named, stored")
@@ -216,24 +216,24 @@ final class XrayBandPlacementTests: XCTestCase {
         ShortcutStore.setDrawerCombo(unsetKeyCombo, for: .both)
         XCTAssertTrue(XrayBand.top.shortcut == nil, "nothing set: no text")
         XCTAssertEqual(XrayCloseButton.help(.top, hidden: nil), "Hide Context")
-        XCTAssertEqual(XrayCloseButton.help(.top, hidden: .bottom), "Close X-Ray")
+        XCTAssertEqual(XrayCloseButton.help(.top, hidden: .bottom), "Close X-ray")
     }
 
     /// #2533 (n2): the drawer's X with both bands shown names the STORED both-bands key (the chord that closes it from that
     /// state), read at render time; unset: no key, no parentheses. Mutant 2533-close-fixed (the nil-band help is the fixed
-    /// "Close X-Ray") fails the default and rebound rows. Mutants in scripts/mutants/lists/2533.json.
+    /// "Close X-ray") fails the default and rebound rows. Mutants in scripts/mutants/lists/2533.json.
     func testXrayCloseButtonBothBandsHelpNamesTheStoredBothKey() {
         let raw = AgentsDrawerChord.allCases.map { (ShortcutStore.drawerKey($0), Preferences.defaults.object(forKey: ShortcutStore.drawerKey($0))) }
         defer { for (k, v) in raw { if let v { Preferences.defaults.set(v, forKey: k) } else { Preferences.defaults.removeObject(forKey: k) } } }
         for c in AgentsDrawerChord.allCases { ShortcutStore.resetDrawerCombo(c) }
-        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-Ray (\u{21E7}\u{2318}`)", "the default both-bands key")
+        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-ray (\u{21E7}\u{2318}`)", "the default both-bands key")
         ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 37, carbonModifiers: UInt32(cmdKey | controlKey), display: ""), for: .both)
-        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-Ray (\u{2303}\u{2318}L)", "rebound: the stored key")
+        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-ray (\u{2303}\u{2318}L)", "rebound: the stored key")
         // the Context key rebound does not leak into the both-bands X
         ShortcutStore.setDrawerCombo(KeyCombo(keyCode: 40, carbonModifiers: UInt32(cmdKey | controlKey), display: ""), for: .context)
-        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-Ray (\u{2303}\u{2318}L)", "only the both-bands key")
+        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-ray (\u{2303}\u{2318}L)", "only the both-bands key")
         ShortcutStore.setDrawerCombo(unsetKeyCombo, for: .both)
-        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-Ray", "unset: no key, no parentheses")
+        XCTAssertEqual(XrayCloseButton.help(nil, hidden: nil), "Close X-ray", "unset: no key, no parentheses")
     }
 
     /// #2533 (n1): the pane X-ray button's tooltip names the STORED Context key, read at each call; unset: no key. Mutant

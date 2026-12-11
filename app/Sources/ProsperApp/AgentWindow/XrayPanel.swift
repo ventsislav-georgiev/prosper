@@ -496,8 +496,8 @@ struct XrayLayoutButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).fixedSize()
-        .help("X-Ray layout")
-        .accessibilityLabel("X-Ray layout")
+        .help("X-ray layout")
+        .accessibilityLabel("X-ray layout")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             XrayLayoutPopover(close: close, anchor: anchor, dismiss: { open = false })
                 .onDisappear { closedAt = ProcessInfo.processInfo.systemUptime }
@@ -3089,15 +3089,15 @@ struct XrayCloseButton: View {
         }
         .buttonStyle(.plain).fixedSize()
         .help(Self.help(band, hidden: XrayBottomPane.shared.hiddenBand))
-        .accessibilityLabel(closes ? "Close X-Ray" : "Hide \(band?.name ?? "")")
+        .accessibilityLabel(closes ? "Close X-ray" : "Hide \(band?.name ?? "")")
     }
 
     /// #2488: the X's help, with the band's key (which does what this X does: hides it, or closes the drawer as the last
     /// band shown). #2533: the drawer's X (both bands in it) names the both-bands key, which closes it from that state;
     /// none while that key is cleared.
     static func help(_ band: XrayBand?, hidden: XrayBand?) -> String {
-        guard let band else { return XrayBand.keyLabel(.both).map { "Close X-Ray (\($0))" } ?? "Close X-Ray" }
-        let what = closes(band, hidden: hidden) ? "Close X-Ray" : "Hide \(band.name)"
+        guard let band else { return XrayBand.keyLabel(.both).map { "Close X-ray (\($0))" } ?? "Close X-ray" }
+        let what = closes(band, hidden: hidden) ? "Close X-ray" : "Hide \(band.name)"
         return band.shortcut.map { "\(what) (\($0))" } ?? what
     }
 }
@@ -6107,7 +6107,7 @@ struct XrayTabStrip: View, Equatable {
         .overlay(Capsule().stroke(XrayInk.stroke, lineWidth: 1))
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("X-Ray tabs")
+        .accessibilityLabel("X-ray tabs")
     }
 }
 

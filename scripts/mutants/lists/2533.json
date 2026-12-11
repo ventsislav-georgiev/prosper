@@ -19,15 +19,15 @@
   {
    "name": "2533-close-fixed",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "guard let band else { return XrayBand.keyLabel(.both).map { \"Close X-Ray (\\($0))\" } ?? \"Close X-Ray\" }",
-   "new": "guard let band else { return \"Close X-Ray\" }",
+   "old": "guard let band else { return XrayBand.keyLabel(.both).map { \"Close X-ray (\\($0))\" } ?? \"Close X-ray\" }",
+   "new": "guard let band else { return \"Close X-ray\" }",
    "expect": "killed"
   },
   {
    "name": "2533-close-wrong-chord",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "return XrayBand.keyLabel(.both).map { \"Close X-Ray (\\($0))\" }",
-   "new": "return XrayBand.keyLabel(.context).map { \"Close X-Ray (\\($0))\" }",
+   "old": "return XrayBand.keyLabel(.both).map { \"Close X-ray (\\($0))\" }",
+   "new": "return XrayBand.keyLabel(.context).map { \"Close X-ray (\\($0))\" }",
    "expect": "killed"
   }
  ]

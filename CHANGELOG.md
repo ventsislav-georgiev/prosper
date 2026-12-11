@@ -25,6 +25,8 @@ tag from the now-released section and put it on the new top draft.
   and Memory wait for the live update; repeat polls are not timed, so these lines are never dropped. (#2519)
 - Remote Terminal: the bundled dch is 1.290.1: when a permission prompt comes up as an agent switch returns to the
   composer, the X-ray Agents tab now says so instead of reporting a timeout. (#2544)
+- Agent Sessions: "X-ray" is spelled one way everywhere: the drawer's close button, the X-ray layout and tabs menus
+  and the X-ray… menu item no longer say "X-Ray". (#2543)
 
 ## v2.193.0
 

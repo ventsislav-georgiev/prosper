@@ -98,7 +98,7 @@ final class AgentGoMenuTests: XCTestCase {
             XCTAssertFalse(go.menuHasKeyEquivalent(menu, for: e, target: &target, action: &action), "\(c.route)")
         }
         }
-        XCTAssertEqual(all.count, 43, "#2522: Show Context and Activity; #2488: Show Context and Show Activity for X-Ray; #1379: the 31 keyed items (#1471; #1820: #1111's two out) and the three sidebar modes; #1477: the 7 pane items, splits on; #1895: no Edit Layout (#1538's)")
+        XCTAssertEqual(all.count, 43, "#2522: Show Context and Activity; #2488: Show Context and Show Activity for X-ray; #1379: the 31 keyed items (#1471; #1820: #1111's two out) and the three sidebar modes; #1477: the 7 pane items, splits on; #1895: no Edit Layout (#1538's)")
         // #1586: the list itself, literal (no model: one pane, so #1367's Command-W item reads Close Window); #1726: as a set
         XCTAssertEqual(all.count, Set(all).count, "no item in two menus")
         XCTAssertEqual(Set(all), Set([

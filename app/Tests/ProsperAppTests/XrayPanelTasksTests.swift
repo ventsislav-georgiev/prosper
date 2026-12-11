@@ -616,7 +616,7 @@ final class XrayPanelTasksTests: XCTestCase {
         }
     }
 
-    /// R1 review: the Go menu's X-Ray item is off below the gate (as the "..." item is absent), on at 1.78.0.
+    /// R1 review: the Go menu's X-ray item is off below the gate (as the "..." item is absent), on at 1.78.0.
     func testGoMenuXrayItemIsOffBelowTheGate() async throws {
         for (version, on) in [([1, 77, 9], false), ([1, 78, 0], true)] {
             try await withSeams(version, FakeRun()) {

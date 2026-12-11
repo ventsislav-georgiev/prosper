@@ -890,7 +890,7 @@ final class AgentsNSWindow: NSWindow {
         return true
     }
 
-    /// The "..." item "X-Ray...": only at or above the gate and for a live or remote session.
+    /// The "..." item "X-ray...": only at or above the gate and for a live or remote session.
     @MainActor static func xrayItem(_ m: AgentWindowModel) -> AgentWindowMenuEntry? {
         XrayPanels.dch() != nil && XrayTarget.of(m.selectedRow) != nil ? .xray(pane: m.layout.focused) : nil
     }

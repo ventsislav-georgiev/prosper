@@ -43,7 +43,7 @@ final class AgentMenuKeyHintTests: XCTestCase {
         XCTAssertEqual(hint("Split Right", one, keyPanes: 1)?.key, "d")
     }
 
-    /// Another pane's menu: its items run on that pane, the keys on the focused one: no pane hint. #2488: X-Ray's item
+    /// Another pane's menu: its items run on that pane, the keys on the focused one: no pane hint. #2488: X-ray's item
     /// (the whole drawer) shows no key: each X-ray key toggles one band.
     func testUnfocusedPaneShowsNoPaneHint() {
         for e in two { XCTAssertTrue(AgentWindowControls.keyHint(e, keyPanes: nil) == nil, "\(e)") }
@@ -74,9 +74,9 @@ final class AgentMenuKeyHintTests: XCTestCase {
         }
     }
 
-    /// X-Ray's title loses the typed "⇧⌘X" (#2488: and the hint: the keys are the Go menu's band items).
+    /// X-ray's title loses the typed "⇧⌘X" (#2488: and the hint: the keys are the Go menu's band items).
     func testXrayTitleHasNoTypedKeys() {
-        XCTAssertEqual(AgentWindowControls.xrayLabel, "X-Ray\u{2026}")
+        XCTAssertEqual(AgentWindowControls.xrayLabel, "X-ray\u{2026}")
         XCTAssertFalse(AgentWindowControls.xrayLabel.contains("\u{2318}"))
     }
 
