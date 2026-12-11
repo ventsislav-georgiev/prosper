@@ -12,22 +12,22 @@
   {
    "name": "left-drawn-right",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "case .right, .left: stored",
-   "new": "case .right, .left: .right",
+   "old": "case .right, .left, .quake: stored",
+   "new": "case .right, .left, .quake: .right",
    "expect": "killed"
   },
   {
    "name": "bottom-default",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "fraction = Self.stored(key).map { CGFloat($0) } ?? XraySplit.standard",
-   "new": "fraction = Self.stored(key).map { CGFloat($0) } ?? (key == .bottom ? 0.5 : XraySplit.standard)",
+   "old": "fraction = Self.stored(key).map { CGFloat($0) } ?? Self.initial(key)",
+   "new": "fraction = Self.stored(key).map { CGFloat($0) } ?? (key == .bottom ? 0.5 : Self.initial(key))",
    "expect": "killed"
   },
   {
    "name": "bottom-key",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "key == .sidebar ? Preferences.xraySidebarFraction : Preferences.xrayDockBottomFraction",
-   "new": "Preferences.xraySidebarFraction",
+   "old": "case .bottom: Preferences.xrayDockBottomFraction\n        case let .quake(b): Preferences.xrayQuakeFraction(b)",
+   "new": "case .bottom: Preferences.xraySidebarFraction\n        case let .quake(b): Preferences.xrayQuakeFraction(b)",
    "expect": "killed"
   },
   {
@@ -61,7 +61,7 @@
   {
    "name": "bottom-row-height",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "let height = row ? XraySplit.height(split.fraction, in: g.size.height) : g.size.height",
+   "old": "let height = row ? XraySplit.height(rowSplit.fraction, in: g.size.height) : g.size.height",
    "new": "let height = g.size.height",
    "expect": "killed"
   },

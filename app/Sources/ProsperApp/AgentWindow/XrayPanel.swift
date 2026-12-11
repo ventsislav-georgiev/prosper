@@ -111,6 +111,10 @@ enum XrayPlacement: String, CaseIterable {
     case left
     /// At the bottom of the window's sidebar, under the session list (XraySidebarDock).
     case sidebar
+    /// #2521 (operator 2026-12-10, Warp's Quake mode): drops from the top of the focused session's pane, over it (the
+    /// terminal keeps its size: never docked, whatever XrayPanels.docked says), the pane's full width, XraySplit.quake's
+    /// height; a click outside it or Esc in it hides it (XrayQuake), the X-ray button or key shows it again.
+    case quake
 
     var title: String {
         switch self {
@@ -118,6 +122,7 @@ enum XrayPlacement: String, CaseIterable {
         case .bottom: "Dock at Bottom"
         case .left: "Dock Left"
         case .sidebar: "Dock in Sidebar"
+        case .quake: "Drop Down over the Terminal (Quake)"
         }
     }
 
@@ -128,6 +133,7 @@ enum XrayPlacement: String, CaseIterable {
         case .bottom: "Bottom"
         case .left: "Left"
         case .sidebar: "Sidebar"
+        case .quake: "Quake"
         }
     }
 
@@ -137,6 +143,7 @@ enum XrayPlacement: String, CaseIterable {
         case .right: .trailing
         case .bottom, .sidebar: .bottom
         case .left: .leading
+        case .quake: .top
         }
     }
 
@@ -148,7 +155,7 @@ enum XrayPlacement: String, CaseIterable {
         switch stored {
         case .sidebar: sidebarFull ? .sidebar : .right
         case .bottom: XraySplit.fits(height) ? .bottom : .right
-        case .right, .left: stored
+        case .right, .left, .quake: stored
         }
     }
 }
@@ -240,6 +247,49 @@ struct XrayBandSites: Equatable {
     /// bands drawn apart (the apart one, or the one left while the top is hidden); else the top's. QA F1: one stacked
     /// drawer (both bands on one site, either hidden) always the top's, so hiding a band never changes its width.
     func widthBand(at p: XrayPlacement) -> XrayBand { p == apart || topHiddenApart ? .bottom : .top }
+    /// #2521: whose Quake height (XraySplit.quake) the Quake drawer takes: the top band's while it is drawn there (both
+    /// bands there: one drawer, the top's), else the bottom's.
+    var quakeBand: XrayBand { top == .quake ? .top : .bottom }
+}
+
+/// #2521 (operator 2026-12-10: "hides on click away"): Quake's hide. A click outside the Quake drawer (in a terminal or
+/// anywhere else in the window) or Esc while it holds the keys hides it as the band's own off does (XrayDrawerMenuItem's
+/// toggle): every band shown is in Quake, the drawer closes (the window's X-ray toggle: the button or key shows it again);
+/// a band shown elsewhere stays, the Quake band is hidden (its band key or the layout popover's switch shows it again).
+enum XrayQuake: Equatable {
+    /// Nothing to hide.
+    case nothing
+    /// Close the drawer (the window's toggle).
+    case close
+    /// Hide this band, the other shown elsewhere.
+    case hide(XrayBand)
+
+    /// The hide for the drawn `sites`: none while no band is drawn in Quake.
+    static func step(_ sites: XrayBandSites) -> XrayQuake {
+        let inQuake = XrayBand.allCases.filter { sites.draws($0, at: .quake) }
+        guard let first = inQuake.first else { return .nothing }
+        let elsewhere = XrayBand.allCases.contains { !inQuake.contains($0) && ($0 == .top ? sites.top : sites.bottom) != nil }
+        return elsewhere ? .hide(first) : .close
+    }
+
+    /// The hide for a click at `p` (nil: Esc, no point) with the drawer `open` on the focused pane and Quake drawn at
+    /// `frame` (nil: not drawn: nothing to hide). A click inside the frame, or a point that is not finite, hides nothing.
+    @MainActor static func away(at p: CGPoint?, frame: CGRect?, open: Bool, panels: XrayPanels = .shared,
+                                bottom: XrayBottomPane = .shared) -> XrayQuake {
+        guard open, let frame else { return .nothing }
+        if let p, !p.x.isFinite || !p.y.isFinite || frame.contains(p) { return .nothing }
+        return step(XrayBandSites.of(top: panels.topPlacement, bottom: panels.bottomPlacement, hidden: bottom.hiddenBand,
+                                     sidebarFull: true))
+    }
+
+    /// Runs the hide: `close` (the window's toggle) for the whole drawer; one band through the menu's own toggle.
+    @MainActor func run(bottom: XrayBottomPane = .shared, close: @escaping () -> Void) {
+        switch self {
+        case .nothing: break
+        case .close: close()
+        case let .hide(b): XrayDrawerMenuItem.run(.toggle(b), bottom: bottom, close: close)
+        }
+    }
 }
 
 /// #2457: one item of the drawer header's menu (its right-click): built from the two placements and the hidden band
@@ -299,8 +349,8 @@ struct XrayLayoutRow: Equatable, Identifiable {
     let docks: [Dock]
     var id: XrayBand { band }
 
-    /// The dock buttons' order (operator: "Right / Left / Bottom / Sidebar").
-    static let order: [XrayPlacement] = [.right, .left, .bottom, .sidebar]
+    /// The dock buttons' order (operator: "Right / Left / Bottom / Sidebar"; #2521: Quake last).
+    static let order: [XrayPlacement] = [.right, .left, .bottom, .sidebar, .quake]
 
     /// Per band (top first): shown unless hidden, its four docks, the stored one checked.
     static func rows(top: XrayPlacement, bottom: XrayPlacement, hidden: XrayBand?) -> [XrayLayoutRow] {
@@ -471,6 +521,8 @@ final class XrayDockDrag: ObservableObject {
     var site: CGRect = .zero
     /// The sidebar column's frame as last laid out (nil: none drawn).
     var sidebarFrame: CGRect?
+    /// #2521: the Quake drawer's frame as last laid out (nil: none drawn): the window's click-away rule (XrayQuake.away).
+    var quakeFrame: CGRect?
     /// The window shows its Full sidebar (XrayPlacement.drawn's rule): the sidebar zone exists only then.
     let sidebarFull: @MainActor () -> Bool
     /// Esc during this drag: its later changes and its end do nothing.
@@ -506,6 +558,7 @@ final class XrayDockDrag: ObservableObject {
             guard let s = sidebar, s.width > 0, s.height > 0 else { return nil }
             let h = s.height * sidebarShare
             return CGRect(x: s.minX, y: s.maxY - h, width: s.width, height: h)
+        case .quake: return nil   // #2521: chosen in the layout popover or the menu, never by a drop
         }
     }
 
@@ -4771,10 +4824,14 @@ struct XrayDrawer: View {
     @ObservedObject var width: XrayDrawerWidth   // #2486: its band's (XrayBandSites.widthBand)
     @ObservedObject var bottom = XrayBottomPane.shared   // #2066
     @ObservedObject var split = XraySplit.bottom   // #2458: the bottom dock's height
+    @ObservedObject var quakeTop = XraySplit.quakeTop   // #2521: Quake's height, per band
+    @ObservedObject var quakeBottom = XraySplit.quakeBottom
     @ObservedObject private var slot: XrayPanels.Slot
     @Environment(\.xraySidebarFull) private var sidebarFull
     /// #2458: the sites the XrayDock around this drawer resolved (its site's height known); nil: none above.
     @Environment(\.xrayDrawn) private var dockDrawn
+    /// #2521: the window's drag model, which keeps Quake's frame for the window's click-away rule (nil: no window).
+    @Environment(\.xrayDockDrag) private var dockDrag
     let pane: UUID
     let target: XrayTarget?
     /// #2457: the sidebar's dock (XraySidebarDock) draws this one: the sidebar's width, no width handle, no shade.
@@ -4788,6 +4845,17 @@ struct XrayDrawer: View {
         _slot = ObservedObject(wrappedValue: XrayPanels.shared.slot(pane))
         _width = ObservedObject(wrappedValue: XrayDrawerWidth.of(widthBand))
     }
+
+    /// #2055, #2458, #2521: the drawer at `at` takes room beside the terminal (no shade over it): right and left as the
+    /// Settings toggle says (XrayPanels.docked), the sidebar's and the bottom always; Quake never, whatever the toggle says
+    /// (operator 2026-12-10: "it disregards this and always is overflowing").
+    static func docked(_ at: XrayPlacement, setting: Bool, sidebar: Bool) -> Bool {
+        if at == .quake { return false }
+        return setting || sidebar || at == .bottom   // #2458: the bottom never floats over the panes
+    }
+
+    /// #2521: Quake's shadow on the terminal under it.
+    static var quakeShade: LinearGradient { LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom) }
 
     /// #2483: the band the primary drawer at `at` does not draw (hidden, or drawn on another site); nil: both here.
     static func alone(_ sites: XrayBandSites, at: XrayPlacement, hidden: XrayBand?) -> XrayBand? {
@@ -4804,14 +4872,16 @@ struct XrayDrawer: View {
                                sidebarFull: sidebar || sidebarFull)
             : dockDrawn ?? XrayBandSites()
         if let at = apart ? sites.apart : sites.primary, sidebar == (at == .sidebar), let p = panels.open[pane], p.target == target {
-            let docked = panels.docked || sidebar || at == .bottom   // #2458: the bottom never floats over the panes
+            let docked = Self.docked(at, setting: panels.docked, sidebar: sidebar)
             // #2483: the primary slot's band left out (hidden, or apart); the apart slot draws the bottom band alone
             let alone: XrayBand? = apart ? .top : Self.alone(sites, at: at, hidden: bottom.hiddenBand)
             let hideTop = alone == .top
-            let row = at == .bottom   // #2458: the bands side by side
+            let quake = at == .quake   // #2521: wide and short, from the pane's top: the bands side by side as the bottom's
+            let row = at == .bottom || quake   // #2458: the bands side by side
             let edge = at.edge
+            let rowSplit = quake ? (sites.quakeBand == .top ? quakeTop : quakeBottom) : split
             GeometryReader { g in
-                let height = row ? XraySplit.height(split.fraction, in: g.size.height) : g.size.height
+                let height = row ? XraySplit.height(rowSplit.fraction, in: g.size.height) : g.size.height
                 let w = sidebar || row ? g.size.width : XrayDrawerWidth.width(stored: width.points, offered: g.size.width)
                 // #2458: side by side, the bottom band's share of the width (a hidden band: the other takes it all).
                 // #2472: a folded band keeps a narrow column, the other takes the rest
@@ -4856,16 +4926,23 @@ struct XrayDrawer: View {
                     }
                     // #2055: docked, nothing is under it: no shade
                     .overlay(alignment: XrayDock.alignment(edge.opposite)) {
-                        if !docked {
+                        if quake {   // #2521: over the terminal, the shadow falls below it
+                            XrayDrawer.quakeShade.frame(height: sz(8)).offset(y: sz(8)).allowsHitTesting(false)
+                        } else if !docked {
                             (at == .left ? XrayDrawer.leftShade : XrayDrawer.shade).frame(width: sz(8))
                                 .offset(x: at == .left ? sz(8) : -sz(8)).allowsHitTesting(false)
                         }
                     }
                     .overlay(alignment: XrayDock.alignment(edge.opposite)) {
-                        // #2457: the sidebar's own width; #2458: the bottom's height divider
-                        if row { XraySplitHandle(split: split, total: g.size.height, label: "X-ray height") }
+                        // #2457: the sidebar's own width; #2458: the bottom's height divider; #2521: Quake's, on its lower
+                        // edge (a drag down makes it taller)
+                        if row { XraySplitHandle(split: rowSplit, total: g.size.height, label: "X-ray height", down: quake) }
                         else if !sidebar { handle(offered: g.size.width, left: at == .left) }
                     }
+                    // #2521: the window's click-away rule reads Quake's frame (its own coordinates: the content's, top-left)
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { if quake { dockDrag?.quakeFrame = $0 } }
+                    .onChange(of: quake) { _, q in if !q { dockDrag?.quakeFrame = nil } }   // moved off Quake
+                    .onDisappear { if quake { dockDrag?.quakeFrame = nil } }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: XrayDock.alignment(edge))
             }
         }
@@ -4958,6 +5035,7 @@ struct XrayDock: ViewModifier {
             XrayRoom(edge: at.edge, length: inset(open: open, docked: docked, settled: settledWidth, offered: size.width))
         case .bottom: XrayRoom(edge: .bottom, length: bottomInset(open: open, settled: settledSplit, offered: size.height))
         case .sidebar: XrayRoom()
+        case .quake: XrayRoom()   // #2521: over the terminal, whatever `docked` says: no room
         }
     }
 
@@ -4977,7 +5055,7 @@ struct XrayDock: ViewModifier {
             case .left: r.leading = one.length
             case .right: r.trailing = one.length
             case .bottom: r.bottom = one.length
-            case .sidebar: break
+            case .sidebar, .quake: break
             }
         }
         return r
@@ -4993,6 +5071,8 @@ struct XrayDock: ViewModifier {
         case .right: return EdgeInsets(top: 0, leading: half, bottom: 0, trailing: 0)
         case .bottom: return EdgeInsets(top: 0, leading: room.leading, bottom: 0, trailing: room.trailing)
         case .sidebar: return EdgeInsets()
+        // #2521: the site's full width, less the side rooms (a docked side drawer stays uncovered)
+        case .quake: return EdgeInsets(top: 0, leading: room.leading, bottom: 0, trailing: room.trailing)
         }
     }
 
@@ -5090,7 +5170,7 @@ struct XrayRoom: Equatable {
         case .left: leading
         case .right: trailing
         case .bottom: bottom
-        case .sidebar: 0
+        case .sidebar, .quake: 0
         }
     }
 
@@ -5119,10 +5199,21 @@ extension Edge {
 /// (`bottom`, Preferences.xrayDockBottomFraction, a fraction of the pane area's height: the panes make room for `settled`).
 @MainActor
 final class XraySplit: ObservableObject {
-    enum Key { case sidebar, bottom }
+    /// #2521: `quake`, Quake's height per band (Preferences.xrayQuakeFraction), a fraction of the pane's height.
+    enum Key: Equatable { case sidebar, bottom, quake(XrayBand) }
     static let sidebar = XraySplit(.sidebar)
     static let bottom = XraySplit(.bottom)
+    static let quakeTop = XraySplit(.quake(.top))
+    static let quakeBottom = XraySplit(.quake(.bottom))
     static let standard: CGFloat = 1.0 / 3
+    /// #2521: Quake's height unless dragged (Warp's drop-down: about 40% of the pane).
+    static let quakeStandard: CGFloat = 0.4
+    /// The fraction unless dragged, and after a double-click: Quake's own, else `standard`.
+    static func initial(_ key: Key) -> CGFloat {
+        if case .quake = key { return quakeStandard }
+        return standard
+    }
+    var initial: CGFloat { Self.initial(key) }
     /// What the session list and the dock each keep at the least.
     static var minimum: CGFloat { sz(120) }
     let key: Key
@@ -5136,15 +5227,23 @@ final class XraySplit: ObservableObject {
 
     init(_ key: Key) {
         self.key = key
-        fraction = Self.stored(key).map { CGFloat($0) } ?? XraySplit.standard
+        fraction = Self.stored(key).map { CGFloat($0) } ?? Self.initial(key)
     }
 
     static func stored(_ key: Key) -> Double? {
-        key == .sidebar ? Preferences.xraySidebarFraction : Preferences.xrayDockBottomFraction
+        switch key {
+        case .sidebar: Preferences.xraySidebarFraction
+        case .bottom: Preferences.xrayDockBottomFraction
+        case let .quake(b): Preferences.xrayQuakeFraction(b)
+        }
     }
 
     private func store(_ v: Double?) {
-        if key == .sidebar { Preferences.xraySidebarFraction = v } else { Preferences.xrayDockBottomFraction = v }
+        switch key {
+        case .sidebar: Preferences.xraySidebarFraction = v
+        case .bottom: Preferences.xrayDockBottomFraction = v
+        case let .quake(b): Preferences.setXrayQuakeFraction(b, v)
+        }
     }
 
     /// #2458: a site `total` tall has room for the dock and what it splits from (each `minimum`); not finite: unknown, fits.
@@ -5176,10 +5275,10 @@ final class XraySplit: ObservableObject {
         store(Double(fraction))
     }
 
-    /// The double-click: 1/3 again, the key removed.
+    /// The double-click: 1/3 again (#2521: Quake's 40%), the key removed.
     func reset() {
         start = nil
-        fraction = Self.standard
+        fraction = initial
         store(nil)
     }
 }
@@ -5191,6 +5290,11 @@ struct XraySplitHandle: View {
     @ObservedObject var split: XraySplit
     let total: CGFloat
     let label: String
+    /// #2521: the divider is the split's lower edge (Quake's): a drag down makes it taller.
+    var down = false
+
+    /// The split's `dragged(by:)` for a drag `dy` points down: an upper edge's as is, a lower edge's (`down`) negated.
+    static func dy(_ translation: CGFloat, down: Bool) -> CGFloat { down ? -translation : translation }
 
     var body: some View {
         Color.clear.frame(height: sz(5)).contentShape(Rectangle())
@@ -5198,7 +5302,7 @@ struct XraySplitHandle: View {
                 if case .active = phase { NSCursor.resizeUpDown.set() } else if !split.dragging { NSCursor.arrow.set() }
             }
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { split.dragged(by: $0.translation.height, in: total) }
+                .onChanged { split.dragged(by: Self.dy($0.translation.height, down: down), in: total) }
                 .onEnded { _ in
                     split.ended()
                     NSCursor.arrow.set()   // a drag can end off the handle: no later hover end to restore it

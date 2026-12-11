@@ -214,6 +214,9 @@ final class XrayCardPanelPresenter: XrayCardPresenter {
         if let d = drawer, edge == .bottom {
             return clamp(CGRect(x: anchor.midX - w / 2, y: d.maxY + m, width: w, height: h))
         }
+        if let d = drawer, edge == .top {   // #2521: Quake, from the pane's top: the card below it, centred on the anchor
+            return clamp(CGRect(x: anchor.midX - w / 2, y: d.minY - m - h, width: w, height: h))
+        }
         if let d = drawer {
             let left = CGRect(x: d.minX - m - w, y: top - h, width: w, height: h)
             let right = CGRect(x: d.maxX + m, y: top - h, width: w, height: h)

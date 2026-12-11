@@ -1,0 +1,174 @@
+{
+ "entry": 2521,
+ "filter": "XrayQuakeTests",
+ "mutants": [
+  {
+   "name": "2521-order",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static let order: [XrayPlacement] = [.right, .left, .bottom, .sidebar, .quake]",
+   "new": "static let order: [XrayPlacement] = [.right, .left, .bottom, .sidebar]",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-drawn",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .right, .left, .quake: stored\n",
+   "new": "        case .right, .left: stored\n        case .quake: .right\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-rect-nil",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .quake: return nil   // #2521",
+   "new": "case .quake: return site   // #2521",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-docked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if at == .quake { return false }\n",
+   "new": "        if at == .quake { return setting }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-room",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .quake: XrayRoom()   // #2521",
+   "new": "case .quake: XrayRoom(edge: .trailing, length: inset(open: open, docked: docked, settled: settledWidth, offered: size.width))   // #2521",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-insets",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .quake: return EdgeInsets(top: 0, leading: room.leading, bottom: 0, trailing: room.trailing)",
+   "new": "case .quake: return EdgeInsets()",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-step-elsewhere",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return elsewhere ? .hide(first) : .close",
+   "new": "return .close",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-step-none",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard let first = inQuake.first else { return .nothing }",
+   "new": "guard let first = inQuake.first ?? XrayBand.allCases.first else { return .nothing }",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-quake-band",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "var quakeBand: XrayBand { top == .quake ? .top : .bottom }",
+   "new": "var quakeBand: XrayBand { .bottom }",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-away-open",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard open, let frame else { return .nothing }",
+   "new": "guard let frame else { return .nothing }",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-away-inside",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let p, !p.x.isFinite || !p.y.isFinite || frame.contains(p) { return .nothing }",
+   "new": "if let p, !p.x.isFinite || !p.y.isFinite { return .nothing }",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-away-finite",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "if let p, !p.x.isFinite || !p.y.isFinite || frame.contains(p) { return .nothing }",
+   "new": "if let p, frame.contains(p) { return .nothing }",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-run-hide",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case let .hide(b): XrayDrawerMenuItem.run(.toggle(b), bottom: bottom, close: close)",
+   "new": "case .hide: close()",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-run-close",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        case .close: close()\n        case let .hide(b)",
+   "new": "        case .close: break\n        case let .hide(b)",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-initial",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "        if case .quake = key { return quakeStandard }\n",
+   "new": "        if case .quake = key { return standard }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-stored",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case let .quake(b): Preferences.xrayQuakeFraction(b)",
+   "new": "case .quake: Preferences.xrayDockBottomFraction",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-store",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case let .quake(b): Preferences.setXrayQuakeFraction(b, v)",
+   "new": "case .quake: Preferences.xrayDockBottomFraction = v",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-handle-down",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static func dy(_ translation: CGFloat, down: Bool) -> CGFloat { down ? -translation : translation }",
+   "new": "static func dy(_ translation: CGFloat, down: Bool) -> CGFloat { translation }",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-pref-key",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "splitFraction(band == .top ? Keys.xrayQuakeFractionTop : Keys.xrayQuakeFractionBottom)",
+   "new": "splitFraction(Keys.xrayQuakeFractionTop)",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-click-arm",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            armed = outside()\n",
+   "new": "            armed = false\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-click-up",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            defer { armed = false }\n            return armed\n",
+   "new": "            armed = false\n            return false\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-escape-keys",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        drawerKeys && event.type == .keyDown && event.keyCode == 53\n",
+   "new": "        event.type == .keyDown && event.keyCode == 53\n",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-point-flip",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return CGPoint(x: q.x, y: view.isFlipped ? q.y : view.bounds.height - q.y)",
+   "new": "return CGPoint(x: q.x, y: q.y)",
+   "expect": "killed"
+  },
+  {
+   "name": "2521-card-top",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayCardPresenter.swift",
+   "old": "if let d = drawer, edge == .top {",
+   "new": "if let d = drawer, edge == .leading {",
+   "expect": "killed"
+  }
+ ]
+}

@@ -130,10 +130,10 @@ final class XrayBandPlacementTests: XCTestCase {
     /// placement) fails the checks; mutant 2488-menu-show-checked (Show ticked while hidden) fails them too.
     func testXrayBandPlacementMenuItemsPerBand() {
         let items = XrayDrawerMenuItem.items(top: .left, bottom: .sidebar, hidden: .top)
-        XCTAssertEqual(items.map(\.title), ["Context", "Show", "Right", "Bottom", "Left", "Sidebar",
-                                            "Activity", "Show", "Right", "Bottom", "Left", "Sidebar"])
-        XCTAssertEqual(items.map(\.checked), [false, false, false, false, true, false, false, true, false, false, false, true])
-        XCTAssertEqual(items.map(\.enabled), [false, true, true, true, true, true, false, true, true, true, true, true],
+        XCTAssertEqual(items.map(\.title), ["Context", "Show", "Right", "Bottom", "Left", "Sidebar", "Quake",
+                                            "Activity", "Show", "Right", "Bottom", "Left", "Sidebar", "Quake"])
+        XCTAssertEqual(items.map(\.checked), [false, false, false, false, true, false, false, false, true, false, false, false, true, false])
+        XCTAssertEqual(items.map(\.enabled), [false, true, true, true, true, true, true, false, true, true, true, true, true, true],
                        "every item enabled but the headers: the last band's hide closes the drawer")
         XCTAssertEqual(items.filter { $0.verb == nil }.map(\.band), [.top, .bottom], "one header per band")
         XCTAssertEqual(items.compactMap(\.help), ["Tasks \u{00B7} Memory \u{00B7} Prompts \u{00B7} Search \u{00B7} Refs",
@@ -141,7 +141,7 @@ final class XrayBandPlacementTests: XCTestCase {
                        "the tabs on the headers alone")
         XCTAssertEqual(items.first { $0.title == "Right" }?.verb, .placeBand(.top, .right))
         XCTAssertEqual(items.first { $0.band == .bottom && $0.title == "Show" }?.verb, .toggle(.bottom))
-        XCTAssertEqual(items.last?.verb, .placeBand(.bottom, .sidebar))
+        XCTAssertEqual(items.last?.verb, .placeBand(.bottom, .quake))   // #2521: Quake last
         XCTAssertEqual(Set(items.map(\.id)).count, items.count, "ids unique")
         XCTAssertFalse(items.contains { $0.verb != nil && ($0.title.contains("Context") || $0.title.contains("Activity")
                                                           || $0.title.contains("band") || $0.title.contains("Dock")) },
@@ -317,11 +317,11 @@ final class XrayBandPlacementTests: XCTestCase {
         let rows = XrayLayoutRow.rows(top: .left, bottom: .sidebar, hidden: .top)
         XCTAssertEqual(rows.map(\.band), [.top, .bottom])
         XCTAssertEqual(rows.map(\.shown), [false, true], "the hidden band's switch is off")
-        XCTAssertEqual(rows.first?.docks.map(\.placement), [.right, .left, .bottom, .sidebar])
-        XCTAssertEqual(rows.first?.docks.map(\.checked), [false, true, false, false], "Tasks: Left checked")
-        XCTAssertEqual(rows.last?.docks.map(\.checked), [false, false, false, true], "PRs: Sidebar checked")
+        XCTAssertEqual(rows.first?.docks.map(\.placement), [.right, .left, .bottom, .sidebar, .quake])   // #2521
+        XCTAssertEqual(rows.first?.docks.map(\.checked), [false, true, false, false, false], "Tasks: Left checked")
+        XCTAssertEqual(rows.last?.docks.map(\.checked), [false, false, false, true, false], "PRs: Sidebar checked")
         XCTAssertEqual(XrayLayoutRow.rows(top: .right, bottom: .right, hidden: nil).map(\.shown), [true, true])
-        XCTAssertEqual(XrayPlacement.allCases.map(\.short), ["Right", "Bottom", "Left", "Sidebar"])
+        XCTAssertEqual(XrayPlacement.allCases.map(\.short), ["Right", "Bottom", "Left", "Sidebar", "Quake"])
     }
 
     /// A pick in the popover applies at once through the menu's path and keeps it open (a dock, a band's hide or show);

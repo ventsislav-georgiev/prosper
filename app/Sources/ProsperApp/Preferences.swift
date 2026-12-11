@@ -513,7 +513,7 @@ enum Preferences {
         static let xrayTopCollapsed = "xrayTopCollapsed"
         // #2055: whether the X-ray drawer docks beside the terminal (the terminal makes room); on unless set off; per Mac, not in SyncedKeys.
         static let xrayDocked = "xrayDocked"
-        // #2457: where the X-ray drawer sits (XrayPlacement raw value: right, bottom, left, sidebar), the band hidden (XrayBand raw value:
+        // #2457: where the X-ray drawer sits (XrayPlacement raw value: right, bottom, left, sidebar, quake), the band hidden (XrayBand raw value:
         // top, bottom; unset: both shown) and the sidebar dock's height as a fraction of the sidebar; per Mac, not in SyncedKeys.
         static let xrayPlacement = "xrayPlacement"
         static let xrayHiddenBand = "xrayHiddenBand"
@@ -523,6 +523,9 @@ enum Preferences {
         static let xraySidebarFraction = "xraySidebarFraction"
         // #2458: the pane area's bottom dock's height as a fraction of the pane area; per Mac, not in SyncedKeys.
         static let xrayDockBottomFraction = "xrayDockBottomFraction"
+        // #2521: each band's Quake height as a fraction of the pane's height; per Mac, not in SyncedKeys.
+        static let xrayQuakeFractionTop = "xrayQuakeFractionTop"
+        static let xrayQuakeFractionBottom = "xrayQuakeFractionBottom"
         // #2263: whether the Agent Sessions window's X-ray drawer is open, one value for every session; per Mac, not in SyncedKeys.
         static let xrayDrawerOpen = "xrayDrawerOpen"
         // #2263: gone (#2055's "open with new sessions" setting, #2239's per-session choices); read once by xrayDrawerOpen's seed, then removed.
@@ -1702,6 +1705,16 @@ enum Preferences {
     static var xrayDockBottomFraction: Double? {
         get { splitFraction(Keys.xrayDockBottomFraction) }
         set { setSplitFraction(newValue, Keys.xrayDockBottomFraction) }
+    }
+
+    /// #2521: a band's Quake height as a fraction of the pane's height, nil when unset (the default 40%); read and clamped
+    /// as xraySidebarFraction (XraySplit.height). nil removes the key.
+    static func xrayQuakeFraction(_ band: XrayBand) -> Double? {
+        splitFraction(band == .top ? Keys.xrayQuakeFractionTop : Keys.xrayQuakeFractionBottom)
+    }
+
+    static func setXrayQuakeFraction(_ band: XrayBand, _ v: Double?) {
+        setSplitFraction(v, band == .top ? Keys.xrayQuakeFractionTop : Keys.xrayQuakeFractionBottom)
     }
 
     /// #2458: an XraySplit's stored fraction: anything but a finite number (a Bool, a string) reads as unset.

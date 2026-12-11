@@ -1007,6 +1007,55 @@ final class AgentsNSWindow: NSWindow {
             && drag?.cancel() == true
     }
 
+    /// #2521: a left down outside the Quake drawer armed its hide; the up that ends that click runs it (sendEvent).
+    private var quakeArmed = false
+
+    /// #2521: the Quake hide a click at `p` (nil: Esc, no point) asks for in this window (XrayQuake.away on the focused
+    /// pane's drawer and the frame the drawer last laid out).
+    func quakeStep(at p: CGPoint?) -> XrayQuake {
+        guard let model else { return .nothing }
+        return XrayQuake.away(at: p, frame: model.xrayDrag.quakeFrame, open: XrayPanels.shared.open[model.layout.focused] != nil)
+    }
+
+    /// #2521: the click-away's two halves. A left down arms the hide when `outside` (the down is outside a drawn Quake);
+    /// the next left up disarms and returns whether it was armed, so the window runs the hide after that up is delivered:
+    /// the X-ray button's own toggle (on the up) goes first, and the hide then finds the drawer closed. Every other event:
+    /// false, nothing changed.
+    static func quakeClick(_ type: NSEvent.EventType, armed: inout Bool, outside: () -> Bool) -> Bool {
+        switch type {
+        case .leftMouseDown:
+            armed = outside()
+            return false
+        case .leftMouseUp:
+            defer { armed = false }
+            return armed
+        default:
+            return false
+        }
+    }
+
+    /// #2521: Esc with no modifier while the drawer holds the keys (its focusable body: the root view first responder,
+    /// as dropDrawerKeys reads it) hides Quake.
+    static func quakeEscape(_ event: NSEvent, drawerKeys: Bool) -> Bool {
+        drawerKeys && event.type == .keyDown && event.keyCode == 53
+            && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+    }
+
+    /// #2521: a window point (bottom-left origin) in the content view's top-left coordinates (SwiftUI's .global there).
+    static func quakePoint(_ inWindow: NSPoint, in view: NSView?) -> CGPoint? {
+        guard let view else { return nil }
+        let q = view.convert(inWindow, from: nil)
+        return CGPoint(x: q.x, y: view.isFlipped ? q.y : view.bounds.height - q.y)
+    }
+
+    /// #2521: runs the hide `quakeStep` finds now: the drawer's own close (its X: the window's toggle off) or one band's.
+    private func hideQuake() {
+        quakeStep(at: nil).run { [weak self] in
+            guard let pane = self?.model?.layout.focused else { return }
+            XrayPanels.shared.open[pane]?.close()
+        }
+    }
+
     static let dvorakQwertyCommandID = "com.apple.keylayout.DVORAK-QWERTYCMD"
     /// #948 F1 seam: the current keyboard input source's id, read only (never selected). Under XCTest "" unless a test
     /// sets it, so no test reads the machine's layout.
@@ -1024,6 +1073,14 @@ final class AgentsNSWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if let model, takesConfirmKey(event, model) { return }   // #1930: before the dividers, the routes and the responder
         if Self.cancelsXrayDrag(event, model?.xrayDrag) { return }   // #2459: Esc drops a drawer header drag (nothing placed)
+        // #2521: Esc in Quake hides it; a click outside it hides it once that click is delivered (the defer)
+        if Self.quakeEscape(event, drawerKeys: firstResponder === contentView && !sidebarFocused), quakeStep(at: nil) != .nothing {
+            return hideQuake()
+        }
+        let quakeUp = Self.quakeClick(event.type, armed: &quakeArmed) {
+            quakeStep(at: Self.quakePoint(event.locationInWindow, in: contentView)) != .nothing
+        }
+        defer { if quakeUp { hideQuake() } }
         // #2303: Stats covers everything: its keys, and no divider, first-click, drag or sidebar rule under it. A plain key
         // it does not use is dropped, so nothing types into a hidden terminal. #2326: Tab, Shift-Tab and Space (focus and
         // press) reach a Stats control, never a hidden pane's responder; a Tab that lands focus in a hidden pane is undone.

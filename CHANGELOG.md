@@ -35,6 +35,9 @@ tag from the now-released section and put it on the new top draft.
 - Typing no longer waits on Prosper: the keystroke handler hides the suggestion overlays, opens apps for key rules
   and re-reads your macOS Text Replacements after the key has gone through, and the performance log now names which
   remaining step is slow. (#2514)
+- Agent Sessions: the X-ray drawer has a fifth place, Quake, for Context and Activity: it drops down from the top of
+  the session over the terminal (the terminal keeps its size, whatever the Dock setting says), remembers a dragged
+  height, and hides on a click outside it or Esc; the X-ray button or key shows it again. (#2521)
 
 ## v2.192.0
 

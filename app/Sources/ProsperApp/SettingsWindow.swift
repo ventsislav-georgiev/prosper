@@ -1139,7 +1139,8 @@ struct AgentSessionsSection: View {
     /// #2526: the chooser's answer as stored: the folder's path; nil (cancelled) keeps the one there.
     static func chosen(_ url: URL?) -> String? { url.map(\.path) }
     static let dockedLabel = "Dock the X-ray drawer (the terminal makes room)"   // #2055
-    static let dockedHint = "Off: the drawer opens over the terminal."
+    /// #2521: says which placements it applies to (Right and Left; Quake always opens over the terminal).
+    static let dockedHint = "Off: the drawer opens over the terminal. Applies to Right and Left; Quake always opens over the terminal."
     static let roundedLabel = "Rounded corners"
     static let githubLabel = "Look up issues and pull requests on GitHub"   // #1623
     static let githubHint = "Read-only, through gh; a remote host uses its own gh login. Off covers this Mac and hosts with dch 1.113.0 or later."
