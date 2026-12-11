@@ -27,6 +27,9 @@ tag from the now-released section and put it on the new top draft.
 - Tests: the actions.list coalescing test fails on a deadline instead of hanging, and frees its held refresh on
   teardown. (#2538)
 - Agent Sessions: the pane X-ray button and the drawer close button name the X-ray keys as you set them. (#2533)
+- Bundles dch 1.290.0: when a permission prompt comes up while dch opens a subagent's panel, dch stops there and
+  sends no further keys, and the X-ray Prompts list tells the iPhone app which prompt answered a folded one, so its
+  "Answered together with" line needs no full transcript read. (#2537)
 
 ## v2.192.0
 
