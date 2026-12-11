@@ -3467,7 +3467,9 @@ struct AgentXrayButton: View {
     }
 
     static let label = "X-ray"
-    static let help = "X-ray (\u{21E7}\u{2318}X)"
+    /// #2533: the tooltip names the Context key as the person stored it (read at each call, so a rebind shows with no
+    /// relaunch; ShortcutStore.drawerCombo via XrayBand.keyLabel, as the drawer band tooltips do); none while it is cleared.
+    static var help: String { XrayBand.keyLabel(.context).map { "X-ray (\($0))" } ?? "X-ray" }
     static let noDch = "X-ray needs dch 1.78 or later"
     static let noSession = "No session to X-ray in this pane"
     /// #2496: a dch shim whose `info` does not list `xray`.

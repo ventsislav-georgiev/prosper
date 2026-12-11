@@ -26,6 +26,7 @@ tag from the now-released section and put it on the new top draft.
   (#2536)
 - Tests: the actions.list coalescing test fails on a deadline instead of hanging, and frees its held refresh on
   teardown. (#2538)
+- Agent Sessions: the pane X-ray button and the drawer close button name the X-ray keys as you set them. (#2533)
 
 ## v2.192.0
 

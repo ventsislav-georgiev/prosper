@@ -1,0 +1,34 @@
+{
+ "entry": 2533,
+ "filter": "XrayBandPlacementTests",
+ "mutants": [
+  {
+   "name": "2533-pane-fixed",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "static var help: String { XrayBand.keyLabel(.context).map { \"X-ray (\\($0))\" } ?? \"X-ray\" }",
+   "new": "static var help: String { \"X-ray (\\u{21E7}\\u{2318}X)\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "2533-pane-wrong-chord",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "XrayBand.keyLabel(.context).map { \"X-ray (\\($0))\" }",
+   "new": "XrayBand.keyLabel(.activity).map { \"X-ray (\\($0))\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "2533-close-fixed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "guard let band else { return XrayBand.keyLabel(.both).map { \"Close X-Ray (\\($0))\" } ?? \"Close X-Ray\" }",
+   "new": "guard let band else { return \"Close X-Ray\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "2533-close-wrong-chord",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "return XrayBand.keyLabel(.both).map { \"Close X-Ray (\\($0))\" }",
+   "new": "return XrayBand.keyLabel(.context).map { \"Close X-Ray (\\($0))\" }",
+   "expect": "killed"
+  }
+ ]
+}

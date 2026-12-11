@@ -2960,9 +2960,10 @@ struct XrayCloseButton: View {
     }
 
     /// #2488: the X's help, with the band's key (which does what this X does: hides it, or closes the drawer as the last
-    /// band shown). The drawer's X (both bands in it): no key closes both.
+    /// band shown). #2533: the drawer's X (both bands in it) names the both-bands key, which closes it from that state;
+    /// none while that key is cleared.
     static func help(_ band: XrayBand?, hidden: XrayBand?) -> String {
-        guard let band else { return "Close X-Ray" }
+        guard let band else { return XrayBand.keyLabel(.both).map { "Close X-Ray (\($0))" } ?? "Close X-Ray" }
         let what = closes(band, hidden: hidden) ? "Close X-Ray" : "Hide \(band.name)"
         return band.shortcut.map { "\(what) (\($0))" } ?? what
     }
