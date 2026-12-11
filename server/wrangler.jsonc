@@ -18,6 +18,7 @@
 		"DEVICE_LIMIT": "5",
 		"SYNC_MAX_BYTES": "1048576",
 		"MARKET_MAX_BYTES": "262144",
+		"MARKET_KIT_MAX_BYTES": "524288",
 		"APNS_TOPIC": "eu.illegible.prosperios"
 	},
 	"kv_namespaces": [

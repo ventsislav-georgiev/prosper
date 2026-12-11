@@ -23,6 +23,7 @@ export type Bindings = {
   DEVICE_LIMIT?: string;
   SYNC_MAX_BYTES?: string;
   MARKET_MAX_BYTES?: string;
+  MARKET_KIT_MAX_BYTES?: string; // packed cap for kind "kit"; default 524288
   APNS_TOPIC?: string; // bundle id; falls back to "eu.illegible.prosperios"
   PUSH_CRON_BUDGET?: string; // subrequests (APNs + D1) per live-status cron run; default 44
 };

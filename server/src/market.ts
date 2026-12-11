@@ -98,16 +98,22 @@ const BODY_FRAMING_BYTES = 4096;
 // POST /market/publish — create a package or push a new version.
 async function publish(c: Ctx) {
   const email = c.get("email");
-  const max = intEnv(c.env.MARKET_MAX_BYTES, 262_144); // 256 KB — extensions are tiny
+  // #2541: packed caps per kind. Extensions and themes stay at 256 KB; a kit (the agent kit packs to ~237 KB)
+  // gets its own, default 512 KB (CPU-bound choice, see KIT_UNPACKED_MAX).
+  const extMax = intEnv(c.env.MARKET_MAX_BYTES, 262_144);
+  const kitMax = intEnv(c.env.MARKET_KIT_MAX_BYTES, 524_288);
+  // The kind is a body field, known only once the body is parsed: the body read is bounded by the larger cap,
+  // and a refusal here names that one. The kind's own cap applies below, before the blob is decoded or inflated.
+  const readMax = Math.max(extMax, kitMax);
   // R1248-7: bound the whole body before it is parsed; a refusal costs no D1, KV or rate-limit unit.
-  const bound = Math.ceil(max * 4 / 3) + 16 + BODY_TEXT_BYTES + BODY_FRAMING_BYTES;
+  const bound = Math.ceil(readMax * 4 / 3) + 16 + BODY_TEXT_BYTES + BODY_FRAMING_BYTES;
   const declared = c.req.header("content-length");
   // A Content-Length that is not plain digits counts as absent; the capped read below decides.
   if (declared !== undefined && /^\d{1,15}$/.test(declared) && Number(declared) > bound) {
-    return c.json({ error: "too_large", max: String(max) }, 413);
+    return c.json({ error: "too_large", max: String(readMax) }, 413);
   }
   const text = await readCapped(c.req.raw.body, bound);
-  if (text === "too_large") return c.json({ error: "too_large", max: String(max) }, 413);
+  if (text === "too_large") return c.json({ error: "too_large", max: String(readMax) }, 413);
   let body: { manifest?: ManifestInput; blob?: string; kind?: string; preview?: unknown } | null;
   try {
     body = JSON.parse(text);
@@ -125,6 +131,12 @@ async function publish(c: Ctx) {
   if (kind === "kit" && (typeof body.preview !== "object" || body.preview === null || Array.isArray(body.preview))) {
     return c.json({ error: "kit_preview_missing" }, 400);
   }
+  const isKit = kind === "kit";
+  const max = isKit ? kitMax : extMax;
+  // A kit inflates up to the app's Marketplace kit cap (KitStore.marketByteCap, #2534): a larger tree could never
+  // install. Everything else keeps 8x its packed cap.
+  const unpackedMax = isKit ? KIT_UNPACKED_MAX : max * UNPACK_FACTOR;
+  const noun = isKit ? "kit" : "extension";
   const preview = body.preview != null ? JSON.stringify(body.preview) : null;
   // Preview is shown to every browser pre-install — cap it so a publish can't
   // bloat the row / browse payload. 16 KB fits many themes' flat color maps.
@@ -174,15 +186,15 @@ async function publish(c: Ctx) {
   // (.DS_Store, AppleDouble "._x", tool state folders) and the account's user and
   // group name; refuse before any D1 or KV access. Bodies carry strings only: the
   // app decodes them as [String: String] and shows "error" as is.
-  const un = await gunzipPadded(bytes, max * UNPACK_FACTOR);
+  const un = await gunzipPadded(bytes, unpackedMax);
   const tar = typeof un === "string" ? un : un.tar;
   if (typeof un !== "string") bytes = un.gz; // stored, hashed and served: exactly the gzip stream
   if (tar === "too_large") {
-    return c.json({ error: `The extension is too large to publish once unpacked (${Math.floor((max * UNPACK_FACTOR) / 1024)} KB max).` }, 413);
+    return c.json({ error: `The ${noun} is too large to publish once unpacked (${Math.floor(unpackedMax / 1024)} KB max).` }, 413);
   }
   const members = tar === "bad" ? null : tarMembers(tar);
   if (members === "too_many") {
-    return c.json({ error: `The extension has too many files to publish (${MAX_MEMBERS} max).` }, 400);
+    return c.json({ error: `The ${noun} has too many files to publish (${MAX_MEMBERS} max).` }, 400);
   }
   if (!members) return c.json({ error: "not_gzip" }, 400); // the app shows "wasn't a valid .tar.gz"
   const hidden = members.names.filter(isHiddenPath);
@@ -418,9 +430,14 @@ async function yank(c: Ctx) {
 
 // --- helpers ---
 
-/** #1140: publish inflates at most MARKET_MAX_BYTES * 8 (2 MiB at the default 256 KB);
- *  the largest bundled extension unpacks to ~115 KB. */
+/** #1140: an extension or theme publish inflates at most MARKET_MAX_BYTES * 8 (2 MiB at the default 256 KB);
+ *  the largest bundled extension unpacks to ~115 KB. A kit uses KIT_UNPACKED_MAX instead. */
 const UNPACK_FACTOR = 8;
+/** #2541: a kit publish inflates at most 2 MiB. The app installs a Marketplace kit up to 4 MiB
+ *  (KitStore.marketByteCap, #2534), so this must never exceed 4_194_304. It is lower for CPU on the Free
+ *  plan's 10 ms: in node, inflate + walk + hash measured ~6.5 ms for the agent kit (~810 KB, 86 files) and
+ *  ~27 ms at 4 MiB / 1000 members; 2 MiB is the same worst-case inflate an extension already gets (256 KB * 8). */
+const KIT_UNPACKED_MAX = 2_097_152;
 /** R1140-1: the walk refuses past this many members, so its CPU stays far under the Free plan's
  *  10 ms (QA: 3,900 empty members walked in 5-10 ms in node). The largest bundled extension
  *  (ccpool) packs 4 files. pax ('x', 'g') and GNU long-name ('L', 'K') headers are not members. */

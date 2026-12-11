@@ -18,7 +18,12 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.192.0 *(unreleased)*
+## v2.193.0 *(unreleased)*
+
+- Marketplace: a kit can be published up to 512 KB packed and 2 MiB unpacked (extensions and themes keep 256 KB), so
+  the agent kit is no longer close to the limit. (#2541)
+
+## v2.192.0
 
 - Marketplace: kits published by the Prosper team read "Reviewed — published by the Prosper team" instead of the
   magenta Unreviewed warning, and their KIT badge drops the magenta warning colour, in the kit row and its install

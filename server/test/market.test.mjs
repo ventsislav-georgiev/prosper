@@ -400,7 +400,7 @@ test("a gzip stream past the unpacked cap is refused without inflating it all", 
   try {
     const r = await t.publish(PUB, "com.example.one", "1.0.0", gz);
     assert.equal(r.status, 413, r.text);
-    assert.match(r.json.error, /once unpacked \(2048 KB max\)/);
+    assert.equal(r.json.error, "The extension is too large to publish once unpacked (2048 KB max).");
   } finally {
     globalThis.DecompressionStream = Real;
   }
@@ -726,9 +726,10 @@ test("publish: a manifest of exactly 16384 characters is accepted, one more is r
   assert.equal(over.kv.size, 0, "no KV write, rate-limit key untouched");
 });
 
-// #1248 round 5 (R1248-7): the publish body is bounded before it is parsed. Default MARKET_MAX_BYTES 262144:
-// blob text ceil(262144*4/3)+16 = 349542, manifest and preview 2*6*16384 = 196608, framing 4096: bound 550246.
-const BOUND = 550_246;
+// #1248 round 5 (R1248-7): the publish body is bounded before it is parsed. The kind is a body field, so the
+// bound follows the larger packed cap (#2541): MARKET_KIT_MAX_BYTES 524288 over MARKET_MAX_BYTES 262144. Blob text
+// ceil(524288*4/3)+16 = 699067, manifest and preview 2*6*16384 = 196608, framing 4096: bound 899771.
+const BOUND = 899_771;
 const okBody = (pad = 0) => JSON.stringify({ manifest: baseManifest, blob: goodBlob }) + " ".repeat(pad);
 const sized = (n) => okBody(n - Buffer.byteLength(okBody())); // valid JSON of exactly n bytes
 const post = (t, body, headers = {}, extra = {}) =>
@@ -740,7 +741,7 @@ const post = (t, body, headers = {}, extra = {}) =>
   });
 const noSpend = (t, r) => {
   assert.equal(r.status, 413, r.text);
-  assert.deepEqual(r.json, { error: "too_large", max: "262144" });
+  assert.deepEqual(r.json, { error: "too_large", max: "524288" }); // the larger cap: the kind is not known yet
   assert.deepEqual(marketSql(t), [], "no market D1 statement");
   assert.equal(t.kv.size, 0, "no KV write, no rate-limit unit");
 };
@@ -760,7 +761,7 @@ const chunked = (str, size, pulled) => {
 
 test("publish body: a declared Content-Length over the bound is a 413 too_large at once", async () => {
   const t = setup();
-  noSpend(t, await post(t, "{}", { "Content-Length": "550247" }));
+  noSpend(t, await post(t, "{}", { "Content-Length": "899772" }));
 });
 
 test("publish body: a stream with no Content-Length over the bound is a 413 and the read stops early", async () => {
@@ -770,9 +771,9 @@ test("publish body: a stream with no Content-Length over the bound is a 413 and 
   noSpend(t, r);
   assert.ok(pulled.n <= BOUND + 1024 + 65_536, `pulled ${pulled.n}`); // bound plus one chunk (plus the stream's queue read-ahead)
   const big = { n: 0 };
-  const r2 = await post(setup(), chunked("x".repeat(900_000), 1024, big), {}, { duplex: "half" });
+  const r2 = await post(setup(), chunked("x".repeat(1_500_000), 1024, big), {}, { duplex: "half" });
   assert.equal(r2.status, 413);
-  assert.ok(big.n < 900_000, `stopped early, pulled ${big.n}`);
+  assert.ok(big.n < 1_500_000, `stopped early, pulled ${big.n}`);
 });
 
 test("publish body: a Content-Length that lies low over a larger body is the same 413", async () => {
@@ -804,7 +805,7 @@ test("publish body: a malformed Content-Length reads as absent and a small valid
 
 test("publish body: a declared Content-Length of exactly the bound is not refused by the header check", async () => {
   const t = setup();
-  const r = await post(t, okBody(), { "Content-Length": "550246" });
+  const r = await post(t, okBody(), { "Content-Length": "899771" });
   assert.equal(r.status, 200, r.text);
 });
 
@@ -977,4 +978,100 @@ test("gunzipPadded: a lenient inflater cannot make it accept a stream cut inside
     assert.ok(typeof r !== "string", `pad ${pad}`);
     assert.equal(r.gz.length, gz.length, `pad ${pad}: the full stream, trailer included`);
   }
+});
+
+// #2541: a kit has its own caps: packed MARKET_KIT_MAX_BYTES (default 524288), unpacked 2 MiB (the app installs
+// Marketplace kits up to 4 MiB, KitStore.marketByteCap). Extensions keep 262144 packed, 8x that unpacked.
+const KIT_MAX = 524_288;
+const EXT_MAX = 262_144;
+// One member of incompressible bytes: the gzip is about `n` bytes and the tar about `n` too.
+const noiseGz = (n) => {
+  let s = 7;
+  const data = Buffer.alloc(n);
+  for (let i = 0; i < n; i++) data[i] = (s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) >>> 23;
+  return gzipSync(tar([{ name: "./", type: "5" }, { name: "./kit.toml", data: 'id = "com.example.kit"\n' }, { name: "./big.bin", data }]));
+};
+const spentNothing = (t, what) => {
+  assert.deepEqual(marketSql(t), [], `${what}: no market D1 statement`);
+  assert.equal(t.kv.size, 0, `${what}: no KV write`);
+};
+
+test("kit caps: a kit packed between 256 KB and the kit cap publishes; the same bytes as an extension are 413 with the extension max", async () => {
+  const gz = noiseGz(300_000);
+  assert.ok(gz.length > EXT_MAX && gz.length < KIT_MAX, `fixture packs to ${gz.length}`);
+  const t = setup();
+  const r = await t.publish(PUB, "com.example.kit", "1.0.0", gz, KIT);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.kind, "kit");
+  assert.equal(t.kv.get("pkg:com.example.kit:1.0.0").length, gz.length, "stored whole");
+  for (const extra of [{}, { kind: "theme", preview: { t: 1 } }]) {
+    const e = setup();
+    const x = await e.publish(PUB, "com.example.ext", "1.0.0", gz, extra);
+    assert.equal(x.status, 413, x.text);
+    assert.deepEqual(x.json, { error: "too_large", max: String(EXT_MAX) }, JSON.stringify(extra));
+    spentNothing(e, JSON.stringify(extra));
+  }
+});
+
+test("kit caps: a kit over the kit packed cap is 413 naming the kit max, at the encoded and the decoded check", async () => {
+  const gzipish = (n) => Buffer.concat([Buffer.from([0x1f, 0x8b]), Buffer.alloc(n - 2)]);
+  // KIT_MAX + 1 decoded bytes pass the base64 length bound (ceil(KIT_MAX*4/3)+16) and meet the byte check;
+  // a real gzip well over the cap meets the base64 length bound first.
+  for (const [what, blob] of [["decoded", gzipish(KIT_MAX + 1)], ["encoded", noiseGz(KIT_MAX + 20_000)]]) {
+    assert.ok(blob.length > KIT_MAX, what);
+    const t = setup();
+    const r = await t.publish(PUB, "com.example.kit", "1.0.0", blob, KIT);
+    assert.equal(r.status, 413, `${what}: ${r.text}`);
+    assert.deepEqual(r.json, { error: "too_large", max: String(KIT_MAX) }, what);
+    spentNothing(t, what);
+  }
+  // Exactly the cap is not refused by the packed checks (it is not a gzip, so it ends at not_gzip).
+  const t = setup();
+  const r = await t.publish(PUB, "com.example.kit", "1.0.0", gzipish(KIT_MAX).fill(0, 0, 1), KIT);
+  assert.equal(r.status, 400, r.text);
+  assert.deepEqual(r.json, { error: "not_gzip" });
+});
+
+test("kit caps: a kit that inflates past 2 MiB is 413 with the kit's own text; just under it publishes", async () => {
+  // 3 MiB unpacked: over the kit cap but under 8x the kit packed cap (4 MiB), so the kit cap is what refuses it.
+  for (const [n, ok] of [[3 << 20, false], [(2 << 20) - 64 * 1024, true]]) {
+    const gz = gzipSync(tar([{ name: "./", type: "5" }, { name: "./big.lua", data: Buffer.alloc(n) }]), { level: 9 });
+    assert.ok(gz.length < EXT_MAX, `fixture packs to ${gz.length}`);
+    const t = setup();
+    const r = await t.publish(PUB, "com.example.kit", "1.0.0", gz, KIT);
+    if (ok) {
+      assert.equal(r.status, 200, `${n}: ${r.text}`);
+      continue;
+    }
+    assert.equal(r.status, 413, r.text);
+    assert.deepEqual(r.json, { error: "The kit is too large to publish once unpacked (2048 KB max)." });
+    spentNothing(t, "unpacked");
+  }
+});
+
+test("kit caps: a kit with too many files names the kit in the refusal", async () => {
+  const t = setup();
+  const r = await t.publish(PUB, "com.example.kit", "1.0.0", gzipSync(tar(files(CAP + 1))), KIT);
+  assert.equal(r.status, 400, r.text);
+  assert.deepEqual(r.json, { error: "The kit has too many files to publish (1000 max)." });
+  spentNothing(t, "too many");
+});
+
+test("kit caps: MARKET_KIT_MAX_BYTES sets the kit cap and the body bound; MARKET_MAX_BYTES still sets the extension one", async () => {
+  const gz = noiseGz(300_000);
+  const t = setup();
+  t.env.MARKET_KIT_MAX_BYTES = "280000";
+  const r = await t.publish(PUB, "com.example.kit", "1.0.0", gz, KIT);
+  assert.equal(r.status, 413, r.text);
+  assert.deepEqual(r.json, { error: "too_large", max: "280000" });
+  const big = setup();
+  big.env.MARKET_MAX_BYTES = "400000";
+  big.env.MARKET_KIT_MAX_BYTES = "100000";
+  assert.equal((await big.publish(PUB, "com.example.ext", "1.0.0", gz)).status, 200, "the extension cap reads its own variable");
+  // The body bound follows the larger of the two: a declared length past the default bound reads 413 with that max.
+  const b = setup();
+  b.env.MARKET_MAX_BYTES = "100000";
+  const h = await post(b, "{}", { "Content-Length": String(BOUND + 1) });
+  assert.equal(h.status, 413, h.text);
+  assert.deepEqual(h.json, { error: "too_large", max: String(KIT_MAX) });
 });
