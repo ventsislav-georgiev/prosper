@@ -19,14 +19,14 @@
   {
    "name": "gate_ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "enabled: model.store?.verbGate(\"create\").isOK == true) { model.focusPane(pane); model.startShell() }",
-   "new": "enabled: true) { model.focusPane(pane); model.startShell() }",
+   "old": "enabled: model.store?.verbGate(\"create\").isOK == true, key: key) { model.focusPane(pane); model.startShell() }",
+   "new": "enabled: true, key: key) { model.focusPane(pane); model.startShell() }",
    "expect": "killed"
   },
   {
    "name": "no_pill",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "                newShellPill(model, pane: pane)   // #1920\n",
+   "old": "                newShellPill(model, pane: pane, key: keyed ? \"↩\" : nil)   // #1920\n",
    "new": "",
    "expect": "killed"
   }

@@ -18,6 +18,11 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.195.0 *(unreleased)*
+
+- Agent Sessions: in an empty pane Return opens a new shell and Shift+Return a new session, and its buttons show
+  their keys. (#2545)
+
 ## v2.194.0
 
 - X-ray: with performance diagnostics on, the perf report now times what a slow first open of an X-ray tab waits on:

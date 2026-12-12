@@ -472,7 +472,8 @@ final class AgentsNSWindow: NSWindow {
         /// #1289 (#829 G2/G8): Cmd-Backspace on the selected row: Stop (live) or Remove from History, asked in the strip.
         case stopOrRemove
         /// #2264: a key on the focused pane's History card, with nothing that types: its pill's verb. Backspace or Forward
-        /// Delete Remove (unasked), Return Resume, Shift-Return Resume (no message).
+        /// Delete Remove (unasked), Return Resume, Shift-Return Resume (no message). #2545: on the empty pane's card Return
+        /// is New shell and Shift-Return New session (AgentWindowModel.runEmptyPaneKey).
         case card(AgentWindowVerb)
         /// #1110: Command-1...9, the numbered row at that position (1-based). #1470: Option-Command-1...9 are rows 10...18.
         case jump(Int)
@@ -680,7 +681,8 @@ final class AgentsNSWindow: NSWindow {
         case .newSession: model.openNewSession()
         case .newShell: model.startShell()
         case .stopOrRemove: model.askStopOrRemove()
-        case .card(let v): return model.runShownRecordPill(v)   // not a History card: false, the key goes on
+        // not a History card: #2545 the empty pane's card; neither: false, the key goes on
+        case .card(let v): return model.runShownRecordPill(v) || model.runEmptyPaneKey(v)
         case .xray(let band): return toggleXray(band)   // below the gate: false, so the key goes on (passes through)
         case .xrayBoth: return toggleXrayBoth()   // #2522: the same gate and shell-pane pass-through
         case .swallow: break
@@ -5394,10 +5396,11 @@ struct AgentPanePlaceholder: View {
     /// #1920: New shell on an empty pane's card: the quick login shell at once (⇧⌘N's, no form). `pane` is captured at
     /// draw (as close): it takes the focus first, so the shell's row lands in it (#1895 rule 2: an empty focused pane
     /// takes the next pick). Gate and help as the sidebar's [>_].
-    @MainActor @ViewBuilder static func newShellPill(_ model: AgentWindowModel, pane: UUID) -> some View {
+    /// #2545: `key`, the shortcut it shows (the focused pane's card: Return, AgentWindowModel.runEmptyPaneKey).
+    @MainActor @ViewBuilder static func newShellPill(_ model: AgentWindowModel, pane: UUID, key: String? = nil) -> some View {
         AgentPillButton(title: "New shell", icon: "apple.terminal", tint: Neon.terminal,
-                        enabled: model.store?.verbGate("create").isOK == true) { model.focusPane(pane); model.startShell() }
-            .help(AgentNewSessionButtons.help("New shell (⇧⌘N)", refusal: model.store?.verbGate("create").refusal))
+                        enabled: model.store?.verbGate("create").isOK == true, key: key) { model.focusPane(pane); model.startShell() }
+            .help(AgentNewSessionButtons.help("New shell (↩ or ⇧⌘N)", refusal: model.store?.verbGate("create").refusal))
             .accessibilityLabel("New shell")
     }
 
@@ -5415,24 +5418,28 @@ struct AgentPanePlaceholder: View {
         }
     }
 
+    /// #2545: the focused pane's pills show their keys (Return, Shift-Return, ⌘W act on the focused pane only); an
+    /// unfocused pane's card shows none.
     @MainActor @ViewBuilder static func card(_ model: AgentWindowModel, pane: UUID) -> some View {
+        let keyed = pane == model.layout.focused
         AgentEmptyState(icon: "sidebar.left", title: "Select a session", detail: emptyDetail) {
             HStack(spacing: sz(8)) {
-                closePill(close(model, pane: pane))   // #1658
-                newShellPill(model, pane: pane)   // #1920
+                closePill(close(model, pane: pane), key: keyed ? "⌘W" : nil)   // #1658
+                newShellPill(model, pane: pane, key: keyed ? "↩" : nil)   // #1920
                 AgentPillButton(title: "New session", icon: "plus", tint: Neon.blue,
-                                enabled: model.store?.verbGate("create").isOK == true) { model.focusPane(pane); model.openNewSession() }
-                    .help(AgentNewSessionButtons.help("New session… (⌘N)", refusal: model.store?.verbGate("create").refusal))
+                                enabled: model.store?.verbGate("create").isOK == true,
+                                key: keyed ? "⇧↩" : nil) { model.focusPane(pane); model.openNewSession() }
+                    .help(AgentNewSessionButtons.help("New session… (⇧↩ or ⌘N)", refusal: model.store?.verbGate("create").refusal))
                     .accessibilityLabel("New session")
             }
             .padding(.top, sz(4))
         }
     }
 
-    /// The Close Pane pill (nil: none), the placeholder's and #1658's empty pane's alike.
-    @ViewBuilder static func closePill(_ close: (() -> Void)?) -> some View {
+    /// The Close Pane pill (nil: none), the placeholder's and #1658's empty pane's alike. #2545: `key`, the shortcut it shows.
+    @ViewBuilder static func closePill(_ close: (() -> Void)?, key: String? = nil) -> some View {
         if let close {
-            AgentPillButton(title: "Close Pane", icon: "xmark", tint: Neon.textSecondary, action: close)
+            AgentPillButton(title: "Close Pane", icon: "xmark", tint: Neon.textSecondary, key: key, action: close)
                 .help("Close this pane (⌘W)")
         }
     }
@@ -6239,10 +6246,18 @@ struct AgentPillButton: View {
     var enabled = true
     /// #828: stretch to the width its container offers (equal-width button columns).
     var fill = false
+    /// #2545: the shortcut shown after the title in a quieter ink, on the same line (nil: none). VoiceOver keeps the title.
+    var key: String?
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: icon).font(Neon.font(11, weight: .semibold)).foregroundStyle(tint)
+            HStack(spacing: sz(5)) {
+                Label(title, systemImage: icon).font(Neon.font(11, weight: .semibold)).foregroundStyle(tint)
+                if let key {
+                    Text(verbatim: key).font(Neon.font(10, weight: .medium)).foregroundStyle(Neon.faded(tint, 0.7))
+                        .accessibilityHidden(true)
+                }
+            }
                 .fixedSize()
                 .padding(.horizontal, sz(10)).padding(.vertical, sz(5))
                 .frame(maxWidth: fill ? .infinity : nil)

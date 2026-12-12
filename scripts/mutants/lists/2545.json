@@ -1,0 +1,119 @@
+{
+ "entry": 2545,
+ "filter": "AgentWindowD1Tests/testEmptyPaneKey",
+ "mutants": [
+  {
+   "name": "M1_card_route_unwired",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "return model.runShownRecordPill(v) || model.runEmptyPaneKey(v)",
+   "new": "return model.runShownRecordPill(v)",
+   "expect": "killed"
+  },
+  {
+   "name": "M2_return_case_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "case .resume: shell = true",
+   "new": "case .resume: return false",
+   "expect": "killed"
+  },
+  {
+   "name": "M3_shift_split_lost",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "case .resumeNoMessage: shell = false",
+   "new": "case .resumeNoMessage: shell = true",
+   "expect": "killed"
+  },
+  {
+   "name": "M4_gate_check_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard shellLoading?.pane != layout.focused, store?.verbGate(\"create\").isOK == true else { return true }",
+   "new": "guard shellLoading?.pane != layout.focused else { return true }",
+   "expect": "killed"
+  },
+  {
+   "name": "M5_loader_check_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard shellLoading?.pane != layout.focused, store?.verbGate(\"create\").isOK == true else { return true }",
+   "new": "guard store?.verbGate(\"create\").isOK == true else { return true }",
+   "expect": "killed"
+  },
+  {
+   "name": "M6_session_pane_not_refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard newSession == nil, selectedRow == nil, AgentPanePlaceholder.title(content) == nil else { return false }",
+   "new": "guard newSession == nil, AgentPanePlaceholder.title(content) == nil else { return false }",
+   "expect": "killed"
+  },
+  {
+   "name": "M7_placeholder_not_refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard newSession == nil, selectedRow == nil, AgentPanePlaceholder.title(content) == nil else { return false }",
+   "new": "guard newSession == nil, selectedRow == nil else { return false }",
+   "expect": "killed"
+  },
+  {
+   "name": "M8_form_not_refused",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "guard newSession == nil, selectedRow == nil, AgentPanePlaceholder.title(content) == nil else { return false }",
+   "new": "guard selectedRow == nil, AgentPanePlaceholder.title(content) == nil else { return false }",
+   "expect": "killed"
+  },
+  {
+   "name": "M9_sidebar_precedence_card_branch",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if mods.intersection([.command, .option, .control]).isEmpty, !sidebarFocused, responder == .other {",
+   "new": "if mods.intersection([.command, .option, .control]).isEmpty, responder == .other {",
+   "expect": "killed"
+  },
+  {
+   "name": "M10_sidebar_return_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if mods.isEmpty, sidebarFocused, responder == .other, [126, 125, 123, 124, 36, 76].contains(event.keyCode) {",
+   "new": "if mods.isEmpty, sidebarFocused, responder == .other, [126, 125, 123, 124].contains(event.keyCode) {",
+   "expect": "killed"
+  },
+  {
+   "name": "M11_keys_on_every_card",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let keyed = pane == model.layout.focused",
+   "new": "let keyed = true",
+   "expect": "killed"
+  },
+  {
+   "name": "M12_close_key_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "closePill(close(model, pane: pane), key: keyed ? \"⌘W\" : nil)",
+   "new": "closePill(close(model, pane: pane), key: nil)",
+   "expect": "killed"
+  },
+  {
+   "name": "M13_shell_key_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "newShellPill(model, pane: pane, key: keyed ? \"↩\" : nil)",
+   "new": "newShellPill(model, pane: pane, key: nil)",
+   "expect": "killed"
+  },
+  {
+   "name": "M14_session_key_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "key: keyed ? \"⇧↩\" : nil) { model.focusPane(pane); model.openNewSession() }",
+   "new": "key: nil) { model.focusPane(pane); model.openNewSession() }",
+   "expect": "killed"
+  },
+  {
+   "name": "M15_pill_key_not_drawn",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "if let key {",
+   "new": "if let key, key.isEmpty {",
+   "expect": "killed"
+  },
+  {
+   "name": "M16_focus_pane_call_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
+   "old": "        focusPane(layout.focused)\n        if shell {",
+   "new": "        if shell {",
+   "expect": "survives",
+   "note": "equivalent on every reachable path: the card route needs !sidebarFocused, and every path that hides the sidebar sets keyFocus .pane (AgentWindowModel.swift:773, 875, 890, 1911), so focusPane(layout.focused) changes nothing; kept to match the pill's path"
+  }
+ ]
+}

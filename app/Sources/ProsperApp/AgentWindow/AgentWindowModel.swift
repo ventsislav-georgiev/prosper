@@ -3936,6 +3936,26 @@ final class AgentWindowModel: ObservableObject {
         return true
     }
 
+    /// #2545: the card keys on the focused EMPTY pane (AgentDetailView's last branch, AgentPanePlaceholder.emptyCard):
+    /// Return (keypad Enter) is its New shell pill, Shift-Return its New session pill, the pill's own path (focusPane, then
+    /// startShell or openNewSession). Its pills off (the create gate closed) or hidden under the #2142 loader: nothing
+    /// starts, the key taken (as a click on an off pill). Another card key (Backspace), the form, a session, a record or
+    /// a 4.2 placeholder in the pane: false, the key goes on. The route (paneRoute) already left the sidebar's Return, a
+    /// text field's and the terminal's, a repeat and any Command, Option or Control chord out; the confirm card's comes first.
+    @discardableResult func runEmptyPaneKey(_ verb: AgentWindowVerb) -> Bool {
+        let shell: Bool
+        switch verb {
+        case .resume: shell = true
+        case .resumeNoMessage: shell = false
+        default: return false
+        }
+        guard newSession == nil, selectedRow == nil, AgentPanePlaceholder.title(content) == nil else { return false }
+        guard shellLoading?.pane != layout.focused, store?.verbGate("create").isOK == true else { return true }
+        focusPane(layout.focused)
+        if shell { startShell() } else { openNewSession() }
+        return true
+    }
+
     /// #1469: a Model or Effort item, on the store's row for `s` now (gone: nothing); every notice on that row's line.
     func switchSession(_ c: AgentModelSwitch.Command, _ s: AgentSession) {
         guard let live = store?.sessions.first(where: { $0.key == s.key }) else { return }
