@@ -1117,6 +1117,7 @@ struct AgentSessionsSection: View {
     @State private var clipboard = Preferences.agentWindowClipboardWrites
     @State private var style = Preferences.agentWindowStyle
     @State private var rounded = Preferences.agentWindowRoundedCorners
+    @State private var lastScreen = Preferences.agentWindowKeepsLastScreen   // #2546
     @State private var sidebar = Preferences.agentSidebarMode
     @State private var colours = Preferences.agentTerminalColours
     @State private var github = Preferences.xrayGithubLookups
@@ -1142,6 +1143,9 @@ struct AgentSessionsSection: View {
     /// #2521: says which placements it applies to (Right and Left; Quake always opens over the terminal).
     static let dockedHint = "Off: the drawer opens over the terminal. Applies to Right and Left; Quake always opens over the terminal."
     static let roundedLabel = "Rounded corners"
+    /// #2546: off (the default) opens the window on the screen under the pointer.
+    static let lastScreenLabel = "Reopen on the screen it was last on"
+    static let lastScreenHint = "Off: the window opens on the screen with the pointer."
     static let githubLabel = "Look up issues and pull requests on GitHub"   // #1623
     static let githubHint = "Read-only, through gh; a remote host uses its own gh login. Off covers this Mac and hosts with dch 1.113.0 or later."
     /// #1456 (OQ-153): the "Terminal colours" choices, stored value first.
@@ -1180,6 +1184,9 @@ struct AgentSessionsSection: View {
             NeonRow(Self.roundedLabel, subtitle: Self.roundedHint(style)) {
                 Toggle("", isOn: Binding(get: { Self.roundedShown(style: style, stored: rounded) }, set: { rounded = $0 })).labelsHidden().accessibilityLabel(Self.roundedLabel).disabled(style != .borderless)
             }
+            NeonDivider()
+            // #2546: read at each open (AgentsWindow.followPointer), so a change applies at the next one.
+            NeonRow(Self.lastScreenLabel, subtitle: Self.lastScreenHint) { Toggle("", isOn: $lastScreen).labelsHidden().accessibilityLabel(Self.lastScreenLabel) }
             NeonDivider()
             // #1379: applied to an open window at once (its model); the Go menu sets the same.
             NeonRow("Sidebar", subtitle: sidebar.hint) {
@@ -1230,6 +1237,7 @@ struct AgentSessionsSection: View {
         .onChange(of: colours) { _, v in Preferences.agentTerminalColours = v; AgentTerminalLook.refresh(AgentTerminalLook.controller) }
         .onChange(of: style) { _, v in Preferences.agentWindowStyle = v; AgentsWindow.shared.restyle() }
         .onChange(of: rounded) { _, v in Preferences.agentWindowRoundedCorners = v; AgentsWindow.shared.restyle() }
+        .onChange(of: lastScreen) { _, v in Preferences.agentWindowKeepsLastScreen = v }
         .onChange(of: sidebar) { _, v in AgentsWindow.shared.setSidebarMode(v) }
     }
 }

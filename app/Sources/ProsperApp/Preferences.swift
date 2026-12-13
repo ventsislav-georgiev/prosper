@@ -496,6 +496,8 @@ enum Preferences {
         // #1378: the Agent Sessions window's style (AgentWindowStyle) and Borderless's rounded corners; per Mac, not in SyncedKeys.
         static let agentWindowStyle = "agentWindowStyle"
         static let agentWindowRoundedCorners = "agentWindowRoundedCorners"
+        // #2546: the Agent Sessions window reopens on the screen it was last on (off: the pointer's); per Mac, not in SyncedKeys.
+        static let agentWindowKeepsLastScreen = "agentWindowKeepsLastScreen"
         // #1379: the Agent Sessions sidebar's mode (AgentSidebarMode); per Mac, not in SyncedKeys.
         static let agentSidebarMode = "agentSidebarMode"
         // #1456 (OQ-153): the Agent Sessions terminal's colours, "prosper" or "ghostty" (the user's own); per Mac, not in SyncedKeys.
@@ -1326,6 +1328,13 @@ enum Preferences {
     static var agentWindowStyle: AgentWindowStyle {
         get { AgentWindowStyle(rawValue: defaults.string(forKey: Keys.agentWindowStyle) ?? "") ?? .borderless }
         set { defaults.set(newValue.rawValue, forKey: Keys.agentWindowStyle) }
+    }
+
+    /// #2546: the Agent Sessions window reopens on the screen it was last on (the autosave frame as it is); off when unset:
+    /// it opens on the screen under the pointer (AgentsWindow.followPointer).
+    static var agentWindowKeepsLastScreen: Bool {
+        get { defaults.object(forKey: Keys.agentWindowKeepsLastScreen) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Keys.agentWindowKeepsLastScreen) }
     }
 
     /// #1379: the Agent Sessions sidebar's mode; unset or unknown reads as Full.

@@ -1,0 +1,83 @@
+{
+ "entry": "2546",
+ "filter": "AgentWindowPointerScreenTests",
+ "mutants": [
+  {
+   "name": "setting_check_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard !Preferences.agentWindowKeepsLastScreen else { return }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "visible_window_guard_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard !onScreen(win), !win.isMiniaturized,",
+   "new": "        guard !win.isMiniaturized,",
+   "expect": "killed"
+  },
+  {
+   "name": "same_screen_noop_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        guard home != target else { return nil }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "size_clamp_dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        let size = CGSize(width: min(frame.width, to.width), height: min(frame.height, to.height))\n",
+   "new": "        let size = frame.size\n",
+   "expect": "killed"
+  },
+  {
+   "name": "relative_x_centred",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        let fx = place(frame.minX, frame.width, from?.minX, from?.width)\n",
+   "new": "        let fx: CGFloat = 0.5\n",
+   "expect": "killed"
+  },
+  {
+   "name": "relative_y_centred",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        let fy = place(frame.minY, frame.height, from?.minY, from?.height)\n",
+   "new": "        let fy: CGFloat = 0.5\n",
+   "expect": "killed"
+  },
+  {
+   "name": "relative_place_unclamped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            return min(max((pos - lo) / (len - extent), 0), 1)\n",
+   "new": "            return (pos - lo) / (len - extent)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "home_screen_first_overlap",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            guard !r.isNull, r.width * r.height > most else { continue }\n",
+   "new": "            guard !r.isNull, best == nil else { continue }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "fresh_build_not_followed",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        followPointer(win)   // #2546: after the autosave restore in makeWindow, before it goes on screen\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "kept_window_not_followed",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "            followPointer(window)   // #2546: a kept hidden window (the grace, the app hidden) moves; a shown one stays\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "frame_never_set",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "        win.setFrame(frame, display: false)\n    }\n\n    /// #2546: one screen's frame",
+   "new": "    }\n\n    /// #2546: one screen's frame",
+   "expect": "killed"
+  }
+ ]
+}

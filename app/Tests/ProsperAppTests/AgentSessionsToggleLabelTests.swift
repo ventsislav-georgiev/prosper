@@ -9,13 +9,14 @@ import XCTest
 @MainActor
 final class AgentSessionsToggleLabelTests: XCTestCase {
     static let wanted = [AgentSessionsSection.clipboardLabel, AgentSessionsSection.roundedLabel, AgentSessionsSection.githubLabel,
-                         AgentSessionsSection.dockedLabel]   // #2055: the X-ray drawer's (#2263: its "open with new sessions" switch is gone)
+                         AgentSessionsSection.dockedLabel,   // #2055: the X-ray drawer's (#2263: its "open with new sessions" switch is gone)
+                         AgentSessionsSection.lastScreenLabel]   // #2546
 
     /// Switches only: the row title Text carries the same string, so a label on a text node must not count.
     private static func switches(_ t: [AXTreeNode]) -> [AXTreeNode] { t.filter { $0.role == "AXCheckBox" || $0.role == "AXSwitch" } }
 
     func testTheThreeTogglesCarryTheirRowLabel() {
-        let nodes = AXTreeSupport.tree(AgentSessionsSection().frame(width: 520), CGSize(width: 520, height: 900)) { t in
+        let nodes = AXTreeSupport.tree(AgentSessionsSection().frame(width: 520), CGSize(width: 520, height: 1100)) { t in
             let s = Self.switches(t)
             return Self.wanted.allSatisfy { w in s.contains { $0.label == w } }
         }

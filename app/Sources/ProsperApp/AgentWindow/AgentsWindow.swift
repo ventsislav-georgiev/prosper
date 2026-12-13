@@ -68,13 +68,23 @@ final class AgentsWindow {
     /// #1846 n133: an agent's show (ControlSessions.showWindow): never activates an inactive Prosper.
     var presentQuietly: (NSWindow) -> Void = { DockPolicy.presentQuietly($0) }
     var dismissed: (NSWindow) -> Void = { DockPolicy.windowDidHide($0) }
+    /// #2546: the pointer and every screen's frame and visibleFrame, read at an open. Nil under XCTest (no real screen is
+    /// read; a test sets this) and with no screen attached.
+    var pointerScreens: () -> (pointer: NSPoint, screens: [ScreenFrames])? = {
+        guard NSClassFromString("XCTestCase") == nil, !NSScreen.screens.isEmpty else { return nil }
+        return (NSEvent.mouseLocation, NSScreen.screens.map { ScreenFrames(frame: $0.frame, visible: $0.visibleFrame) })
+    }
+    /// #2546: the window on screen for the person (a test cannot put one there). A hidden app's windows are not visible.
+    var onScreen: (NSWindow) -> Bool = { $0.isVisible }
 
     /// `quietly`: an agent's show (#1846 n133), through `presentQuietly`; else the person's, through `present`.
+    /// #2546: both first move a window the person cannot see to the pointer's screen (followPointer).
     func show(quietly: Bool = false) {
         let present = quietly ? presentQuietly : self.present
         if let window {
             grace?.invalidate()   // #1784: the kept window comes back as it was, no rebuild
             grace = nil
+            followPointer(window)   // #2546: a kept hidden window (the grace, the app hidden) moves; a shown one stays
             present(window)
             model?.setVisible(window.occlusionState.contains(.visible))
             return
@@ -90,8 +100,62 @@ final class AgentsWindow {
         XrayPanels.warm()   // #1351: the gate's dch probe, off main (none under XCTest)
         self.model = model
         observe(win, model)
+        followPointer(win)   // #2546: after the autosave restore in makeWindow, before it goes on screen
         present(win)
         model.setVisible(win.occlusionState.contains(.visible))
+    }
+
+    /// #2546 (operator 2026-12-13): a window the person cannot see (just built from the autosave frame, kept hidden under
+    /// the #1784 grace, or the app hidden) opens on the screen under the pointer (frameOnPointerScreen). Nothing with
+    /// "Reopen on the screen it was last on" on (today's path), while on screen (the toggle's focus never jumps),
+    /// minimized or in full screen (AppKit owns those frames), or with no pointer or screen read.
+    private func followPointer(_ win: NSWindow) {
+        guard !Preferences.agentWindowKeepsLastScreen else { return }
+        guard !onScreen(win), !win.isMiniaturized, !win.styleMask.contains(.fullScreen) else { return }
+        guard let read = pointerScreens(),
+              let frame = Self.frameOnPointerScreen(win.frame, screens: read.screens, pointer: read.pointer) else { return }
+        win.setFrame(frame, display: false)
+    }
+
+    /// #2546: one screen's frame and visibleFrame (the menu bar and Dock taken out), plain values so tests inject them.
+    struct ScreenFrames: Equatable {
+        var frame: CGRect
+        var visible: CGRect
+    }
+
+    /// #2546: the window's frame on the pointer's screen, or nil to leave it: the pointer on no screen (between
+    /// mismatched displays; NSScreen.underCursor would fall back to the main screen, an arbitrary move), or the window on
+    /// that screen already. The window's screen is the one its frame overlaps most (none: off every screen, centred on the
+    /// target). The size is kept, clamped to the target's visibleFrame; the position keeps its place inside the
+    /// visibleFrame as a fraction of the room left on each axis (flush left stays flush left, centred stays centred), so
+    /// the frame always lies inside the target's visibleFrame.
+    static func frameOnPointerScreen(_ frame: CGRect, screens: [ScreenFrames], pointer: NSPoint) -> CGRect? {
+        guard let target = PanelGeometry.screenIndex(for: pointer, frames: screens.map(\.frame)) else { return nil }
+        let home = screenIndex(of: frame, in: screens)
+        guard home != target else { return nil }
+        let to = screens[target].visible
+        let size = CGSize(width: min(frame.width, to.width), height: min(frame.height, to.height))
+        let from = home.map { screens[$0].visible }
+        /// Where `pos` sits in the room `len - extent` from `lo`, 0...1; centred when there is no room or no screen.
+        func place(_ pos: CGFloat, _ extent: CGFloat, _ lo: CGFloat?, _ len: CGFloat?) -> CGFloat {
+            guard let lo, let len, len - extent > 0 else { return 0.5 }
+            return min(max((pos - lo) / (len - extent), 0), 1)
+        }
+        let fx = place(frame.minX, frame.width, from?.minX, from?.width)
+        let fy = place(frame.minY, frame.height, from?.minY, from?.height)
+        return CGRect(x: to.minX + fx * (to.width - size.width), y: to.minY + fy * (to.height - size.height),
+                      width: size.width, height: size.height)
+    }
+
+    /// #2546: the screen `frame` overlaps most (the first on a tie); nil when it overlaps none.
+    static func screenIndex(of frame: CGRect, in screens: [ScreenFrames]) -> Int? {
+        var best: Int?, most: CGFloat = 0
+        for (i, s) in screens.enumerated() {
+            let r = frame.intersection(s.frame)
+            guard !r.isNull, r.width * r.height > most else { continue }
+            (best, most) = (i, r.width * r.height)
+        }
+        return best
     }
 
     /// The open window's own observers: show's, and a style rebuild's for its new window (#2045).
