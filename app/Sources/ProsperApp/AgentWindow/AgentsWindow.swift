@@ -112,8 +112,11 @@ final class AgentsWindow {
     private func followPointer(_ win: NSWindow) {
         guard !Preferences.agentWindowKeepsLastScreen else { return }
         guard !onScreen(win), !win.isMiniaturized, !win.styleMask.contains(.fullScreen) else { return }
+        // #2547: the same minimum clampToContentMinSize keeps (contentMinSize), as a frame size
+        let minimum = win.frameRect(forContentRect: NSRect(origin: .zero, size: win.contentMinSize)).size
         guard let read = pointerScreens(),
-              let frame = Self.frameOnPointerScreen(win.frame, screens: read.screens, pointer: read.pointer) else { return }
+              let frame = Self.frameOnPointerScreen(win.frame, screens: read.screens, pointer: read.pointer,
+                                                    minimum: minimum) else { return }
         win.setFrame(frame, display: false)
     }
 
@@ -129,12 +132,16 @@ final class AgentsWindow {
     /// target). The size is kept, clamped to the target's visibleFrame; the position keeps its place inside the
     /// visibleFrame as a fraction of the room left on each axis (flush left stays flush left, centred stays centred), so
     /// the frame always lies inside the target's visibleFrame.
-    static func frameOnPointerScreen(_ frame: CGRect, screens: [ScreenFrames], pointer: NSPoint) -> CGRect? {
+    /// #2547: the size never goes under `minimum` (the window's least frame size; setFrame does not enforce minSize); on a
+    /// target smaller than that, the frame is pinned to the visibleFrame's top-left so the title row stays reachable.
+    static func frameOnPointerScreen(_ frame: CGRect, screens: [ScreenFrames], pointer: NSPoint,
+                                     minimum: CGSize = .zero) -> CGRect? {
         guard let target = PanelGeometry.screenIndex(for: pointer, frames: screens.map(\.frame)) else { return nil }
         let home = screenIndex(of: frame, in: screens)
         guard home != target else { return nil }
         let to = screens[target].visible
-        let size = CGSize(width: min(frame.width, to.width), height: min(frame.height, to.height))
+        let size = CGSize(width: max(min(frame.width, to.width), minimum.width),
+                          height: max(min(frame.height, to.height), minimum.height))
         let from = home.map { screens[$0].visible }
         /// Where `pos` sits in the room `len - extent` from `lo`, 0...1; centred when there is no room or no screen.
         func place(_ pos: CGFloat, _ extent: CGFloat, _ lo: CGFloat?, _ len: CGFloat?) -> CGFloat {
@@ -143,8 +150,9 @@ final class AgentsWindow {
         }
         let fx = place(frame.minX, frame.width, from?.minX, from?.width)
         let fy = place(frame.minY, frame.height, from?.minY, from?.height)
-        return CGRect(x: to.minX + fx * (to.width - size.width), y: to.minY + fy * (to.height - size.height),
-                      width: size.width, height: size.height)
+        let x = size.width > to.width ? to.minX : to.minX + fx * (to.width - size.width)
+        let y = size.height > to.height ? to.maxY - size.height : to.minY + fy * (to.height - size.height)
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
     /// #2546: the screen `frame` overlaps most (the first on a tie); nil when it overlaps none.

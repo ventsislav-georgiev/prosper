@@ -1,0 +1,48 @@
+{
+ "entry": 2547,
+ "filter": "PanelGeometryTests|AgentWindowPointerScreenTests",
+ "mutants": [
+  {
+   "name": "maxY-excluded",
+   "file": "app/Sources/ProsperApp/PanelPlacement.swift",
+   "old": "loc.y > $0.minY && loc.y <= $0.maxY }",
+   "new": "loc.y > $0.minY && loc.y < $0.maxY }",
+   "expect": "killed"
+  },
+  {
+   "name": "minY-included",
+   "file": "app/Sources/ProsperApp/PanelPlacement.swift",
+   "old": "loc.y > $0.minY && loc.y <= $0.maxY }",
+   "new": "loc.y >= $0.minY && loc.y <= $0.maxY }",
+   "expect": "killed"
+  },
+  {
+   "name": "height-minimum-floor-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "height: max(min(frame.height, to.height), minimum.height))",
+   "new": "height: min(frame.height, to.height))",
+   "expect": "killed"
+  },
+  {
+   "name": "width-minimum-floor-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let size = CGSize(width: max(min(frame.width, to.width), minimum.width),",
+   "new": "let size = CGSize(width: min(frame.width, to.width),",
+   "expect": "killed"
+  },
+  {
+   "name": "top-pin-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let y = size.height > to.height ? to.maxY - size.height : to.minY + fy",
+   "new": "let y = to.minY + fy",
+   "expect": "killed"
+  },
+  {
+   "name": "left-pin-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "let x = size.width > to.width ? to.minX : to.minX + fx",
+   "new": "let x = to.minX + fx",
+   "expect": "killed"
+  }
+ ]
+}

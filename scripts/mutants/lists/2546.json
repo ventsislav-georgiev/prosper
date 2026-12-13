@@ -26,7 +26,7 @@
   {
    "name": "size_clamp_dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        let size = CGSize(width: min(frame.width, to.width), height: min(frame.height, to.height))\n",
+   "old": "        let size = CGSize(width: max(min(frame.width, to.width), minimum.width),\n                          height: max(min(frame.height, to.height), minimum.height))\n",
    "new": "        let size = frame.size\n",
    "expect": "killed"
   },

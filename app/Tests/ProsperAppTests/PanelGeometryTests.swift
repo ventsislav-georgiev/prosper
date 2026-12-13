@@ -21,6 +21,26 @@ final class PanelGeometryTests: XCTestCase {
         XCTAssertNil(PanelGeometry.screenIndex(for: NSPoint(x: 500, y: 5000), frames: [main, right]))
     }
 
+    /// #2547: AppKit's NSMouseInRect(p, frame, false) in the unflipped space: minX <= x < maxX, minY < y <= maxY.
+    func testTheTopPixelRowBelongsToItsOwnScreen() {
+        // Single screen: the top row (y == maxY) is on it; the bottom edge (y == minY) and the right edge are not.
+        XCTAssertEqual(PanelGeometry.screenIndex(for: NSPoint(x: 500, y: 1000), frames: [main]), 0)
+        XCTAssertTrue(PanelGeometry.screenIndex(for: NSPoint(x: 500, y: 0), frames: [main]) == nil)
+        XCTAssertTrue(PanelGeometry.screenIndex(for: NSPoint(x: 1000, y: 500), frames: [main]) == nil)
+        // A screen stacked on another: the shared line y == 1000 is the lower screen's top row, not the upper's bottom.
+        let upper = CGRect(x: 0, y: 1000, width: 1000, height: 1000)
+        XCTAssertEqual(PanelGeometry.screenIndex(for: NSPoint(x: 500, y: 1000), frames: [main, upper]), 0)
+        XCTAssertEqual(PanelGeometry.screenIndex(for: NSPoint(x: 500, y: 1000), frames: [upper, main]), 1)
+        XCTAssertEqual(PanelGeometry.screenIndex(for: NSPoint(x: 500, y: 1001), frames: [main, upper]), 1)
+        XCTAssertEqual(PanelGeometry.screenIndex(for: NSPoint(x: 500, y: 2000), frames: [main, upper]), 1, "the upper's own top row")
+    }
+
+    func testTheSharedVerticalEdgeGoesToTheRightNeighbour() {
+        XCTAssertEqual(PanelGeometry.screenIndex(for: NSPoint(x: 1000, y: 500), frames: [main, right]), 1)
+        XCTAssertEqual(PanelGeometry.screenIndex(for: NSPoint(x: 999.5, y: 500), frames: [main, right]), 0)
+        XCTAssertEqual(PanelGeometry.screenIndex(for: NSPoint(x: 1000, y: 1000), frames: [main, right]), 1, "top-right corner of main: x decides")
+    }
+
     func testCenteredOriginCentersOnTheGivenScreen() {
         let size = NSSize(width: 200, height: 100)
         let o = PanelGeometry.centeredOrigin(size: size, in: right)

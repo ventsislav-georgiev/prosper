@@ -126,6 +126,46 @@ final class AgentWindowPointerScreenTests: XCTestCase {
                                                         pointer: NSPoint(x: 0, y: 0)) == nil)
     }
 
+    // MARK: - #2547: the window's minimum
+
+    func testAMinimumLargerThanTheTargetKeepsItAndPinsToTheTopLeft() {
+        let small = Screen(frame: CGRect(x: 2000, y: 0, width: 700, height: 500), visible: CGRect(x: 2000, y: 0, width: 700, height: 475))
+        let screens = [Self.main, small]
+        let win = CGRect(x: 460, y: 200, width: 1000, height: 680)
+        // Without a minimum: clamped to the whole visibleFrame, as before.
+        assertRect(AgentsWindow.frameOnPointerScreen(win, screens: screens, pointer: NSPoint(x: 2300, y: 300)),
+                   small.visible, "no minimum: the target's visibleFrame")
+        // Minimum 800 x 520 beats the room (700 x 475): kept, the top-left corner on the visibleFrame's top-left.
+        assertRect(AgentsWindow.frameOnPointerScreen(win, screens: screens, pointer: NSPoint(x: 2300, y: 300),
+                                                     minimum: CGSize(width: 800, height: 520)),
+                   CGRect(x: 2000, y: 475 - 520, width: 800, height: 520), "the minimum, pinned top-left")
+        // One axis only: the width fits (floor below the room), the height does not.
+        assertRect(AgentsWindow.frameOnPointerScreen(win, screens: screens, pointer: NSPoint(x: 2300, y: 300),
+                                                     minimum: CGSize(width: 400, height: 520)),
+                   CGRect(x: 2000, y: 475 - 520, width: 700, height: 520), "width clamped, height at its minimum")
+        // A minimum the room holds changes nothing.
+        assertRect(AgentsWindow.frameOnPointerScreen(win, screens: screens, pointer: NSPoint(x: 2300, y: 300),
+                                                     minimum: CGSize(width: 300, height: 300)),
+                   small.visible, "a minimum under the room")
+    }
+
+    func testTheMinimumFloorsASmallWindowToo() {
+        let screens = [Self.main, Self.right]
+        let win = CGRect(x: 100, y: 100, width: 300, height: 200)
+        assertRect(AgentsWindow.frameOnPointerScreen(win, screens: screens, pointer: NSPoint(x: 2500, y: 700),
+                                                     minimum: CGSize(width: 500, height: 420)).map { CGRect(origin: .zero, size: $0.size) },
+                   CGRect(x: 0, y: 0, width: 500, height: 420), "never smaller than the minimum")
+    }
+
+    func testThePointerOnTheTopPixelRowMovesTheWindowThere() {
+        let win = CGRect(x: 100, y: 100, width: 1000, height: 680)
+        // Nothing above: y == 1440 is the right screen's top row.
+        XCTAssertNotNil(AgentsWindow.frameOnPointerScreen(win, screens: [Self.main, Self.right], pointer: NSPoint(x: 2500, y: 1440)))
+        // A screen above main: y == 1080 is main's top row, the window (on main) stays; y == 2160 is the upper's.
+        XCTAssertTrue(AgentsWindow.frameOnPointerScreen(win, screens: [Self.main, Self.above], pointer: NSPoint(x: 500, y: 1080)) == nil)
+        XCTAssertNotNil(AgentsWindow.frameOnPointerScreen(win, screens: [Self.main, Self.above], pointer: NSPoint(x: 500, y: 2160)))
+    }
+
     // MARK: - The setting
 
     func testTheSettingIsOffWhenUnsetAndRoundTrips() {

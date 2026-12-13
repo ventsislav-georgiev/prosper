@@ -22,9 +22,13 @@ enum PanelGeometry {
     static let edgeInset: CGFloat = 8
 
     /// Index of the first frame containing `loc`, or nil if the point is off every
-    /// display (e.g. in the dead space between mismatched screens).
+    /// display (e.g. in the dead space between mismatched screens). #2547: AppKit's
+    /// NSMouseInRect(p, frame, false) in the unflipped space (minX <= x < maxX, minY < y <= maxY),
+    /// not CGRect.contains: NSEvent.mouseLocation's y runs (0, height] per screen, so the pointer on
+    /// a screen's top pixel row reads y == maxY and still belongs to that screen (and y == minY to
+    /// the screen below).
     static func screenIndex(for loc: NSPoint, frames: [CGRect]) -> Int? {
-        frames.firstIndex { $0.contains(loc) }
+        frames.firstIndex { loc.x >= $0.minX && loc.x < $0.maxX && loc.y > $0.minY && loc.y <= $0.maxY }
     }
 
     /// Clamps `value` to `[lo, hi]`. If the range is inverted (panel larger than the

@@ -22,6 +22,8 @@ tag from the now-released section and put it on the new top draft.
 
 - Agent Sessions: the window opens on the screen with the pointer; Settings can keep it on the screen it was last
   on. (#2546)
+- Agent Sessions and the runner: the pointer on a screen's top pixel row counts as that screen, and a window moved to
+  a small screen keeps its minimum size. (#2547)
 
 ## v2.195.0
 
