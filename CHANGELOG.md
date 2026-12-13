@@ -18,7 +18,7 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.196.0 *(unreleased)*
+## v2.196.0
 
 - Agent Sessions: the window opens on the screen with the pointer; Settings can keep it on the screen it was last
   on. (#2546)
