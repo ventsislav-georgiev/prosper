@@ -43,6 +43,13 @@
    "old": "let x = size.width > to.width ? to.minX : to.minX + fx",
    "new": "let x = to.minX + fx",
    "expect": "killed"
+  },
+  {
+   "name": "followpointer-minimum-argument-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
+   "old": "pointer: read.pointer,\n                                                    minimum: minimum) else { return }",
+   "new": "pointer: read.pointer) else { return }",
+   "expect": "killed"
   }
  ]
 }

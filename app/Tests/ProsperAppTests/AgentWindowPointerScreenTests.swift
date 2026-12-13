@@ -194,7 +194,8 @@ final class AgentWindowPointerScreenTests: XCTestCase {
 
     /// An AgentsWindow whose island, build, present and dismiss are fakes, the screens main and right, the pointer
     /// `pointer()`; the built windows land in `built`. Torn down (window closed, grace fired) and the setting put back after.
-    private func fakeOwner(pointer: @escaping () -> NSPoint, shown: @escaping (NSWindow) -> Bool = { _ in false })
+    private func fakeOwner(pointer: @escaping () -> NSPoint, shown: @escaping (NSWindow) -> Bool = { _ in false },
+                           contentMinimum: NSSize = .zero)
         -> (AgentsWindow, Box) {
         nonisolated(unsafe) let saved = Preferences.defaults.object(forKey: Self.key)
         let w = AgentsWindow(), box = Box()
@@ -216,6 +217,7 @@ final class AgentWindowPointerScreenTests: XCTestCase {
                                      backing: .buffered, defer: true)
             win.isReleasedWhenClosed = false
             win.model = m
+            win.minimum = contentMinimum   // #2548: the window's content minimum (zero by default)
             win.setFrame(Self.onMain, display: false)   // the autosave restore's stand-in
             box.built.append(win)
             return win
@@ -293,5 +295,25 @@ final class AgentWindowPointerScreenTests: XCTestCase {
         w.show()
         let win = try XCTUnwrap(box.built.last)
         assertRect(win.frame, Self.onMain, "no screen read: no move")
+    }
+
+    /// #2548 (QA q1479 n1 on #2547): followPointer hands frameOnPointerScreen the window's own minimum (its content
+    /// minimum as a frame size), so a target smaller than the minimum cannot shrink the window under it.
+    func testFollowPointerPassesTheWindowMinimumToTheFrameMath() throws {
+        Preferences.defaults.removeObject(forKey: Self.key)
+        let small = Screen(frame: CGRect(x: 2000, y: 0, width: 700, height: 500), visible: CGRect(x: 2000, y: 0, width: 700, height: 475))
+        let content = NSSize(width: 800, height: 520)   // larger than the small screen's room on both axes
+        let (w, box) = fakeOwner(pointer: { NSPoint(x: 2300, y: 300) }, contentMinimum: content)
+        w.pointerScreens = { (NSPoint(x: 2300, y: 300), [Self.main, small]) }   // the window is on main, the pointer on small
+        w.show()
+        let win = try XCTUnwrap(box.built.last)
+        XCTAssertEqual(win.contentMinSize, content, "the window carries the content minimum")
+        let floor = win.frameRect(forContentRect: NSRect(origin: .zero, size: content)).size
+        XCTAssertGreaterThanOrEqual(floor.width, 800)
+        XCTAssertGreaterThanOrEqual(floor.height, 520)
+        XCTAssertGreaterThanOrEqual(win.frame.width, floor.width, "not narrower than the minimum: \(win.frame)")
+        XCTAssertGreaterThanOrEqual(win.frame.height, floor.height, "not shorter than the minimum: \(win.frame)")
+        XCTAssertEqual(win.frame.minX, small.visible.minX, accuracy: 0.001, "pinned to the visibleFrame's left")
+        XCTAssertEqual(win.frame.maxY, small.visible.maxY, accuracy: 0.001, "pinned to the visibleFrame's top")
     }
 }
