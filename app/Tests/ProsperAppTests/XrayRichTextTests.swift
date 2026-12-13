@@ -156,8 +156,12 @@ final class XrayRichTextTests: XCTestCase {
         XCTAssertEqual(XrayRefPopover.Tab.allCases.first, .mentions)
         XCTAssertEqual(XrayRefPopover.Tab.allCases, [.mentions, .definition, .tasks, .memory])
         let e = try XrayRefPopoverTests().entry("#12")
-        XCTAssertEqual(XrayRefPopover(panel: p, entry: e, complete: true).tab, .mentions)
-        XCTAssertEqual(XrayRefPopover(panel: p, entry: e, complete: true, tab: .memory).tab, .memory, "an opener's tab is honoured")
+        // #2549: no item for "#12" (no Questions, no task with that id): the default shown chip is Mentions
+        let opened = XrayRefPopover(panel: p, entry: e, complete: true)
+        XCTAssertTrue(XrayRefPopover.item(e.text, p) == nil)
+        XCTAssertEqual(XrayRefPopover.shown(opened.picked, item: XrayRefPopover.item(e.text, p)), .list(.mentions))
+        let memory = XrayRefPopover(panel: p, entry: e, complete: true, picked: .list(.memory))
+        XCTAssertEqual(XrayRefPopover.shown(memory.picked, item: nil), .list(.memory), "an opener's tab is honoured")
         XCTAssertTrue(XrayRefPopover.selectable, "the snippet text is selectable (Command-C copies its plain text)")
     }
 }

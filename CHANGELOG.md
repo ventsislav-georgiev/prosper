@@ -18,6 +18,11 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.197.0 *(unreleased)*
+
+- X-ray: Cmd-clicking a question's or task's id opens its ref card on the item itself (title, status, description,
+  Copy), with the mentions and the rest in the next tabs. (#2549)
+
 ## v2.196.0
 
 - Agent Sessions: the window opens on the screen with the pointer; Settings can keep it on the screen it was last

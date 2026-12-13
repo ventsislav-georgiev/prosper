@@ -19,8 +19,8 @@
   {
    "name": "refcard_tab_unrouted",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
-   "old": "t == tab ? XrayInk.accentRing.opacity(0.2) : .clear",
-   "new": "t == tab ? Neon.blue.opacity(0.2) : .clear",
+   "old": "t == shown ? XrayInk.accentRing.opacity(0.2) : .clear",
+   "new": "t == shown ? Neon.blue.opacity(0.2) : .clear",
    "expect": "killed"
   },
   {

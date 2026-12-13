@@ -6628,27 +6628,8 @@ struct XrayTaskCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: sz(8)) {
             ScrollView {
-                VStack(alignment: .leading, spacing: sz(6)) {
-                    ForEach(Array(Self.fields(task, now: now).enumerated()), id: \.offset) { _, f in
-                        if Self.structured(f.label) {
-                            // #2350 S4: the description as blocks (options, updates, inline styles), read block by block
-                            VStack(alignment: .leading, spacing: sz(2)) {
-                                Text(verbatim: f.label).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                                    .accessibilityAddTraits(.isHeader)
-                                XrayQuestionBodyView(text: f.value, size: 11.5)
-                            }
-                        } else {
-                            VStack(alignment: .leading, spacing: sz(1)) {
-                                Text(verbatim: f.label).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
-                                Text(verbatim: f.value).font(Neon.font(11.5)).foregroundStyle(XrayInk.textPrimary)
-                                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel("\(f.label): \(f.value)")
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                XrayTaskFields(task: task, now: now)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let note { Text(verbatim: note).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary) }
             HStack(spacing: sz(8)) {
@@ -6659,5 +6640,35 @@ struct XrayTaskCard: View {
             }
         }
         .padding(sz(12))
+    }
+}
+
+/// #2549: the task card's fields as it draws them (XrayTaskCard.fields; the Description as XrayQuestionBody's blocks),
+/// shared by the task card and the ref card's first tab (XrayRefPopover), so the two never list different fields.
+struct XrayTaskFields: View {
+    let task: XrayTasks.Task
+    let now: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sz(6)) {
+            ForEach(Array(XrayTaskCard.fields(task, now: now).enumerated()), id: \.offset) { _, f in
+                if XrayTaskCard.structured(f.label) {
+                    // #2350 S4: the description as blocks (options, updates, inline styles), read block by block
+                    VStack(alignment: .leading, spacing: sz(2)) {
+                        Text(verbatim: f.label).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                            .accessibilityAddTraits(.isHeader)
+                        XrayQuestionBodyView(text: f.value, size: 11.5)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: sz(1)) {
+                        Text(verbatim: f.label).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary)
+                        Text(verbatim: f.value).font(Neon.font(11.5)).foregroundStyle(XrayInk.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(f.label): \(f.value)")
+                }
+            }
+        }
     }
 }

@@ -23,7 +23,7 @@ final class XrayCardOpenTimingTests: XCTestCase {
             p.refContext = XrayRefContext(s, ref: "#12", tasks: nil, memory: nil)
             let t1 = Date()
             let size = XrayRefPopover.size
-            let (win, host) = AXTreeSupport.hosted(XrayRefPopover(panel: p, entry: e, complete: true, tab: .mentions), size)
+            let (win, host) = AXTreeSupport.hosted(XrayRefPopover(panel: p, entry: e, complete: true, picked: .list(.mentions)), size)
             host.layoutSubtreeIfNeeded()
             if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) { host.cacheDisplay(in: host.bounds, to: rep) }
             opens.append(Date().timeIntervalSince(t0) * 1000)

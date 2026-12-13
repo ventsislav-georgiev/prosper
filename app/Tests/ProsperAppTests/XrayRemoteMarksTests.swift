@@ -245,7 +245,7 @@ final class XrayRemoteMarksTests: XCTestCase {
         XCTAssertTrue(p.refContext?.turns == nil, "no sentence: the flat per-session list")
         let refs = try XCTUnwrap(XrayRefs.parse(XrayRefsParseTests.object(refs: XrayRefPopoverTests.refs)))
         let e = try XCTUnwrap(refs.entries.first { $0.text == "#12" })
-        let v = XrayRefPopover(panel: p, entry: e, complete: true, tab: .mentions)
+        let v = XrayRefPopover(panel: p, entry: e, complete: true, picked: .list(.mentions))
         let tree = AXTreeSupport.tree(v, XrayRefPopover.size) { t in t.contains { $0.reads("example-host:api-qa") } }
         XCTAssertTrue(tree.contains { $0.reads("example-host:api-qa") }, "the other session's header names its host")
     }

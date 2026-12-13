@@ -47,8 +47,8 @@
   {
    "name": "M7-definition-first",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
-   "old": "@State var tab: Tab = .mentions",
-   "new": "@State var tab: Tab = .definition",
+   "old": "item == nil ? .list(.mentions) : .item",
+   "new": "item == nil ? .list(.definition) : .item",
    "expect": "killed"
   },
   {

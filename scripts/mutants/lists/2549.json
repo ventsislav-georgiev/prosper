@@ -1,0 +1,111 @@
+{
+ "entry": 2549,
+ "filter": "XrayRefItemTabTests",
+ "mutants": [
+  {
+   "name": "question-exact-id",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "questions.first(where: { $0.id == ref })",
+   "new": "questions.first(where: { $0.id.lowercased().contains(ref.lowercased()) })",
+   "expect": "killed"
+  },
+  {
+   "name": "task-exact-id",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "tasks.first(where: { $0.id == ref })",
+   "new": "tasks.first(where: { $0.id.hasPrefix(ref) })",
+   "expect": "killed"
+  },
+  {
+   "name": "first-tab-default",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "item == nil ? .list(.mentions) : .item",
+   "new": ".list(.mentions)",
+   "expect": "killed"
+  },
+  {
+   "name": "no-match-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "item == nil ? .list(.mentions) : .item",
+   "new": ".item",
+   "expect": "killed"
+  },
+  {
+   "name": "item-gone-fallback",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "picked != .item || item != nil",
+   "new": "true",
+   "expect": "killed"
+  },
+  {
+   "name": "item-chip-first",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "(item == nil ? [] : [.item]) + Tab.allCases.map { .list($0) }",
+   "new": "Tab.allCases.map { .list($0) } + (item == nil ? [] : [.item])",
+   "expect": "killed"
+  },
+  {
+   "name": "loaded-first",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "tasks: (p.tasks?.tasks ?? []) + (p.refContext?.tasks ?? [])",
+   "new": "tasks: (p.refContext?.tasks ?? []) + (p.tasks?.tasks ?? [])",
+   "expect": "killed"
+  },
+  {
+   "name": "read-tasks-source",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "tasks: (p.tasks?.tasks ?? []) + (p.refContext?.tasks ?? [])",
+   "new": "tasks: (p.tasks?.tasks ?? [])",
+   "expect": "killed"
+  },
+  {
+   "name": "kind-title",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "question ? Self.questionTitle : Self.taskTitle",
+   "new": "question ? Self.taskTitle : Self.questionTitle",
+   "expect": "killed"
+  },
+  {
+   "name": "question-kind",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "XrayRefItem(task: q, question: true)",
+   "new": "XrayRefItem(task: q, question: false)",
+   "expect": "killed"
+  },
+  {
+   "name": "filter-on-item-tab",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "            strip(item, shown)\n",
+   "new": "            strip(item, shown)\n            filterField\n",
+   "expect": "killed"
+  },
+  {
+   "name": "copy-text",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "XrayTaskCard.copyText(item.task, now: now)",
+   "new": "XrayTaskCard.fields(item.task, now: now).map(\\.value).joined(separator: \"\\n\")",
+   "expect": "killed"
+  },
+  {
+   "name": "copy-call",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "Self.copyText(item, now: panel.now())",
+   "new": "item.task.title",
+   "expect": "killed"
+  },
+  {
+   "name": "copy-item-tab-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "if shown == .item, let item {",
+   "new": "if let item {",
+   "expect": "killed"
+  },
+  {
+   "name": "pin-keeps-picked",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "{ picked ?? shown }",
+   "new": "{ shown }",
+   "expect": "killed"
+  }
+ ]
+}

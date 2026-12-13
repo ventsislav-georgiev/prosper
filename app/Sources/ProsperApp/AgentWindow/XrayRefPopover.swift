@@ -6,17 +6,25 @@ import SwiftUI
 /// #1760: snippets as inline Markdown (XrayRich: parsed once with the data, cleaned after the parse), selectable (drag,
 /// Command-C copies the plain text); Mentions first; an inline filter under the tabs (Esc clears it, a second Esc closes
 /// the card; the card's close cancels the read, XrayPanelModel.openRef). No Copy or Search button.
+/// #2549: a ref whose text is the id of a ledger item the X-ray holds (an OQ question; a task) gets a first tab, shown
+/// at open, drawing that item as the task card does (XrayTaskFields) with the task card's Copy; Mentions and the rest
+/// follow, unchanged. No such item: the card as before.
 struct XrayRefPopover: View {
     @ObservedObject var liveTheme = ThemeStore.shared   // #891: re-themes in place (Themed keepsViews)
     enum Tab: String, CaseIterable { case mentions = "Mentions", definition = "Definition", tasks = "Tasks", memory = "Memory" }
 
+    /// #2549: a strip chip: the ledger item the ref names (first, only when the X-ray holds it), or a list tab.
+    enum Chip: Hashable { case item, list(Tab) }
+
     @ObservedObject var panel: XrayPanelModel
     let entry: XrayRefs.Entry
     let complete: Bool
-    /// The pasteboard an extension card's Copy writes (Pasteboard.swift's; rows hand a scratch one).
+    /// The pasteboard an extension card's Copy writes, and (#2549) the item tab's Copy (Pasteboard.swift's; rows hand a scratch one).
     var pasteboard: NSPasteboard = Pasteboard.general
-    /// #1760: Mentions first (it holds the most); an opener may pass another.
-    @State var tab: Tab = .mentions
+    /// #2549: the chip the person picked (a click, or typing in the filter pins the shown one); nil until then, so the
+    /// shown chip is the default (`shown`): the item when the X-ray holds it, else Mentions (#1760: it holds the most).
+    /// An opener may pass one.
+    @State var picked: Chip? = nil
     /// #1760: the inline filter over the shown tab's rows (cached folds: nothing parsed per keystroke).
     @State var filter = ""
     @FocusState var filterFocused: Bool
@@ -41,6 +49,58 @@ struct XrayRefPopover: View {
 
     /// The Tasks tab's rows: the context's, which match the ref (XrayRefContext), never the panel's whole list.
     static func tasks(_ p: XrayPanelModel) -> [XrayTasks.Task] { p.refContext?.tasks ?? [] }
+
+    /// #2549: the ledger item whose id is the ref's text exactly: the drawer's loaded Questions first (a question), then
+    /// its loaded Tasks, then the --ref read's tasks (a task). The panel's lists come first so the item shows at once,
+    /// before any read lands; the read's tasks are a copy of an earlier Tasks list, so a loaded row wins over them.
+    /// Several rows with the id (a list holding it twice): the first; a row carries no project to choose by.
+    static func item(_ ref: String, _ p: XrayPanelModel) -> XrayRefItem? {
+        item(ref, questions: p.questions?.tasks ?? [], tasks: (p.tasks?.tasks ?? []) + (p.refContext?.tasks ?? []))
+    }
+
+    static func item(_ ref: String, questions: [XrayTasks.Task], tasks: [XrayTasks.Task]) -> XrayRefItem? {
+        if let q = questions.first(where: { $0.id == ref }) { return XrayRefItem(task: q, question: true) }
+        return tasks.first(where: { $0.id == ref }).map { XrayRefItem(task: $0, question: false) }
+    }
+
+    /// #2549: the strip, in order: the item's chip first when there is one, then the four list tabs as before.
+    static func chips(_ item: XrayRefItem?) -> [Chip] { (item == nil ? [] : [.item]) + Tab.allCases.map { .list($0) } }
+
+    /// #2549: the shown chip: the picked one; nothing picked yet (or the picked item gone from the X-ray): the item when
+    /// there is one, else Mentions. So an item that lands after the card opened is shown only while the person has not
+    /// clicked a tab or typed a filter; once they have, they stay where they are.
+    static func shown(_ picked: Chip?, item: XrayRefItem?) -> Chip {
+        if let picked, picked != .item || item != nil { return picked }
+        return item == nil ? .list(.mentions) : .item
+    }
+
+    /// #2549: what typing in the filter leaves picked: a chip already picked stays; none yet: the shown one, so a later
+    /// item does not move a person who has started filtering.
+    static func pin(_ picked: Chip?, shown: Chip) -> Chip { picked ?? shown }
+
+    /// #2549: a chip's title: the item's kind ("Question", "Task"; no count: it is one item), a list tab's as before.
+    static func title(_ c: Chip, item: XrayRefItem?, _ p: XrayPanelModel, _ q: String = "") -> String {
+        guard case .list(let t) = c else { return item?.title ?? XrayRefItem.taskTitle }
+        return title(t, p, q)
+    }
+    static func spoken(_ c: Chip, item: XrayRefItem?, _ p: XrayPanelModel, _ q: String = "") -> String {
+        guard case .list(let t) = c else { return item?.title ?? XrayRefItem.taskTitle }
+        return spoken(t, p, q)
+    }
+
+    /// #2549: the item tab's Copy: the task card's text for the same item (XrayTaskCard.copyText).
+    static func copyText(_ item: XrayRefItem, now: Date) -> String { XrayTaskCard.copyText(item.task, now: now) }
+
+    func copyItem(_ item: XrayRefItem) {
+        pasteboard.clearContents()
+        pasteboard.setString(Self.copyText(item, now: panel.now()), forType: .string)
+    }
+
+    /// #2549: a click on a chip picks it; a list tab takes the filter's focus back (the item tab has no filter).
+    func pick(_ c: Chip) {
+        picked = c
+        if c != .item { filterFocused = true }
+    }
 
     /// A tab's count; nil before the read lands. #1760: `q` (a folded filter, query()): the rows that match it.
     static func count(_ t: Tab, _ p: XrayPanelModel, _ q: String = "") -> Int? {
@@ -142,6 +202,8 @@ struct XrayRefPopover: View {
     @ViewBuilder var refBody: some View {
         let lines = Self.header(entry, complete: complete, home: panel.home, cwd: panel.cwd())
         let q = Self.query(filter)
+        let item = Self.item(entry.text, panel)   // #2549: re-read as the panel's lists or the read land
+        let shown = Self.shown(picked, item: item)
         VStack(alignment: .leading, spacing: sz(10)) {
             HStack(alignment: .top, spacing: sz(4)) {
                 XrayCardBackButton()   // #1944: opened from another card
@@ -154,22 +216,32 @@ struct XrayRefPopover: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(XrayRefRow(entry, complete: complete, home: panel.home, cwd: panel.cwd()).spoken)
             }
-            strip
-            filterField
-            if context == nil && panel.refNote == nil {
-                ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)   // #2205: the body still reading: the loader centred where the rows go
-            } else {
-                ScrollView {
-                    // #1760: lazy, so opening builds the rows on screen only (120 mentions: 150 ms eager at the first build)
-                    LazyVStack(alignment: .leading, spacing: sz(8)) { tabBody(q) }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            strip(item, shown)
+            if case .list(let t) = shown {
+                filterField   // #2549: the filter narrows a list; the item tab has none (Esc is the card panel's then)
+                if context == nil && panel.refNote == nil {
+                    ProsperLoadingPane(text: XrayPanelModel.reading, xray: true)   // #2205: the body still reading: the loader centred where the rows go
+                } else {
+                    ScrollView {
+                        // #1760: lazy, so opening builds the rows on screen only (120 mentions: 150 ms eager at the first build)
+                        LazyVStack(alignment: .leading, spacing: sz(8)) { tabBody(t, q) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .modifier(AgentPaneProbe(kind: "xrayRefScroll"))   // tests only (#1816: the visible rect)
                 }
-                .modifier(AgentPaneProbe(kind: "xrayRefScroll"))   // tests only (#1816: the visible rect)
+            } else if let item {
+                // #2549: the item as the task card draws it, scrolling inside the card's size
+                ScrollView {
+                    XrayTaskFields(task: item.task, now: panel.now()).frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             hairline
             HStack(spacing: sz(8)) {
                 if let c = context { footerRow(c) }
                 Spacer(minLength: 0)
+                if shown == .item, let item {
+                    Button("Copy") { copyItem(item) }.buttonStyle(.neon).accessibilityLabel("Copy the " + item.title.lowercased())
+                }
                 if Self.openURL(entry) != nil {
                     Button("Open", action: openLink).buttonStyle(.neon).accessibilityLabel("Open \(entry.text)")
                 }
@@ -180,6 +252,7 @@ struct XrayRefPopover: View {
         .frame(maxWidth: Self.size.width, maxHeight: Self.size.height, alignment: .topLeading)
         .onExitCommand(perform: escape)
         .onAppear { filterFocused = true }   // #1760: opened by a click or Return: type to filter
+        .onChange(of: filter) { picked = Self.pin(picked, shown: shown) }   // #2549: typing pins the shown tab
     }
 
     /// #1760: the inline filter; typing narrows the shown tab and never closes the card; Esc clears it first.
@@ -228,23 +301,23 @@ struct XrayRefPopover: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The #821 capsule strip, as the panel's: a tab group for VoiceOver, the shown tab selected.
-    var strip: some View {
+    /// The #821 capsule strip, as the panel's: a tab group for VoiceOver, the shown tab selected; #2549: the item's chip first.
+    func strip(_ item: XrayRefItem?, _ shown: Chip) -> some View {
         let q = Self.query(filter)
         return HStack(spacing: 0) {
-            ForEach(Tab.allCases, id: \.self) { t in
-                Button { tab = t } label: {
-                    Text(verbatim: Self.title(t, panel, q))
+            ForEach(Self.chips(item), id: \.self) { t in
+                Button { pick(t) } label: {
+                    Text(verbatim: Self.title(t, item: item, panel, q))
                         .font(Neon.font(11, weight: .medium))
-                        .foregroundStyle(t == tab ? XrayInk.textPrimary : XrayInk.textSecondary)
+                        .foregroundStyle(t == shown ? XrayInk.textPrimary : XrayInk.textSecondary)
                         .padding(.horizontal, sz(9)).padding(.vertical, sz(4))
-                        .background(Capsule().fill(t == tab ? XrayInk.accentRing.opacity(0.2) : .clear))   // #2049: the card panel's XrayInk.surface
+                        .background(Capsule().fill(t == shown ? XrayInk.accentRing.opacity(0.2) : .clear))   // #2049: the card panel's XrayInk.surface
                         .contentShape(Capsule())
                         .fixedSize()
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Self.spoken(t, panel, q))
-                .accessibilityAddTraits(t == tab ? .isSelected : [])
+                .accessibilityLabel(Self.spoken(t, item: item, panel, q))
+                .accessibilityAddTraits(t == shown ? .isSelected : [])
             }
         }
         .padding(sz(2))
@@ -255,7 +328,7 @@ struct XrayRefPopover: View {
         .accessibilityLabel("Ref tabs")
     }
 
-    @ViewBuilder func tabBody(_ q: String) -> some View {
+    @ViewBuilder func tabBody(_ tab: Tab, _ q: String) -> some View {
         if let c = context {
             switch tab {
             case .definition: definition(c, q)
@@ -506,6 +579,17 @@ struct XrayRefPopover: View {
     func faint(_ s: String) -> some View {
         Text(verbatim: s).font(Neon.font(10, weight: .medium)).foregroundStyle(XrayInk.textSecondary).lineLimit(2)
     }
+}
+
+/// #2549: the ledger item a ref names (its id is the ref's text exactly), drawn on the ref card's first tab as the task
+/// card draws it: a question from the drawer's Questions, else a task (its Tasks, or the --ref read's tasks).
+struct XrayRefItem: Equatable {
+    static let questionTitle = "Question"
+    static let taskTitle = "Task"
+    let task: XrayTasks.Task
+    let question: Bool
+    /// The chip's name, by kind.
+    var title: String { question ? Self.questionTitle : Self.taskTitle }
 }
 
 /// #1569 (X7 c, spec 5.6): an extension ref's card: the rule's label and the text, "Extension ref · not indexed" where a
