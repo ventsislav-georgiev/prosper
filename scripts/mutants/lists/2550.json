@@ -1,0 +1,55 @@
+{
+ "entry": 2550,
+ "filter": "XrayPillLoaderTests",
+ "mutants": [
+  {
+   "name": "loader-not-shown-while-loading",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "                        case .loader: Self.loader\n",
+   "new": "                        case .loader: EmptyView()\n",
+   "expect": "killed"
+  },
+  {
+   "name": "loader-ink-fixed-grey",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".stroke(.foreground, style:",
+   "new": ".stroke(Color.gray, style:",
+   "expect": "killed"
+  },
+  {
+   "name": "loader-faded",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "XrayPillSpinner().frame(width: loaderSide, height: loaderSide)",
+   "new": "XrayPillSpinner().frame(width: loaderSide, height: loaderSide).opacity(0.5)",
+   "expect": "killed"
+  },
+  {
+   "name": "loader-too-big-for-slot",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static var loaderSide: CGFloat { sz(8) }",
+   "new": "static var loaderSide: CGFloat { sz(30) }",
+   "expect": "killed"
+  },
+  {
+   "name": "loader-a-speck",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "static var loaderSide: CGFloat { sz(8) }",
+   "new": "static var loaderSide: CGFloat { sz(3) }",
+   "expect": "killed"
+  },
+  {
+   "name": "spinner-onappear-repeatforever",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "struct XrayPillSpinner: View {\n    var body: some View {",
+   "new": "struct XrayPillSpinner: View {\n    @State private var turning = false\n    var body: some View {",
+   "expect": "killed"
+  },
+  {
+   "name": "spinner-keyframes-not-repeating",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": ".keyframeAnimator(initialValue: 0.0, repeating: true)",
+   "new": ".keyframeAnimator(initialValue: 0.0, repeating: false)",
+   "expect": "killed"
+  }
+ ]
+}

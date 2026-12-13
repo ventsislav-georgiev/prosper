@@ -22,6 +22,8 @@ tag from the now-released section and put it on the new top draft.
 
 - X-ray: Cmd-clicking a question's or task's id opens its ref card on the item itself (title, status, description,
   Copy), with the mentions and the rest in the next tabs. (#2549)
+- X-ray: a count still loading shows a turning spinner in its pill, in the pill's own colour, so it no longer reads
+  as empty on the selected pill. (#2550)
 
 ## v2.196.0
 

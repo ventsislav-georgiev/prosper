@@ -6152,9 +6152,14 @@ struct XrayPillText: View {
         return loading ? .loader : .blank
     }
 
-    /// #2520: XrayLoadingLine's mini spinner at a digit's size, a little faded; hidden from VoiceOver (the pill says "loading").
+    /// #2550: the loader's side, a digit's height in the slot (the 10.5 pt digits are about 8 pt tall at scale 1).
+    static var loaderSide: CGFloat { sz(8) }
+
+    /// #2550 (operator 2026-12-13, the loader read as empty on the selected pill): a spinning arc in the pill's own text ink
+    /// (it inherits the foreground style the pill's label gives: dark on the selected capsule, secondary text on the others),
+    /// at full strength; hidden from VoiceOver (the pill says "loading").
     static var loader: some View {
-        ProgressView().controlSize(.mini).scaleEffect(0.6).frame(width: sz(7), height: sz(7)).opacity(0.7).accessibilityHidden(true)
+        XrayPillSpinner().frame(width: loaderSide, height: loaderSide).accessibilityHidden(true)
     }
 
     /// Search's pill has no count to show (its hits are the person's query, read on Return): no slot.
@@ -6640,6 +6645,23 @@ struct XrayTaskCard: View {
             }
         }
         .padding(sz(12))
+    }
+}
+
+/// #2550: a three-quarter ring in the inherited foreground style, turning once a second. The turn is a repeating
+/// keyframeAnimator (Core Animation-driven, no timer of ours, no @State flip): unlike a one-shot repeatForever started in
+/// onAppear, a re-host or hide/show cannot strand it still (ChatWindow's WorkingBar notes the same trap). It exists only
+/// while the pill's slot holds the loader, so the animation stops when the count lands.
+struct XrayPillSpinner: View {
+    var body: some View {
+        Circle().trim(from: 0, to: 0.75)
+            .stroke(.foreground, style: StrokeStyle(lineWidth: max(1, sz(1.5)), lineCap: .round))
+            .padding(sz(1))
+            .keyframeAnimator(initialValue: 0.0, repeating: true) { ring, angle in
+                ring.rotationEffect(.degrees(angle))
+            } keyframes: { _ in
+                LinearKeyframe(360.0, duration: 1)
+            }
     }
 }
 
