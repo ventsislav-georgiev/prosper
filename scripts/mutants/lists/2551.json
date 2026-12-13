@@ -1,0 +1,118 @@
+{
+ "entry": 2551,
+ "filter": "XrayRefItemTabTests",
+ "mutants": [
+  {
+   "name": "seam-picks-item-not-mentions",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "return (.list(.mentions), chars)",
+   "new": "return (.item, chars)",
+   "expect": "killed"
+  },
+  {
+   "name": "seam-drops-the-char",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "return (.list(.mentions), chars)",
+   "new": "return (.list(.mentions), \"\")",
+   "expect": "killed"
+  },
+  {
+   "name": "seam-accepts-command-control",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "!modifiers.contains(.command), !modifiers.contains(.control), ",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "seam-accepts-command-only",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "!modifiers.contains(.command), ",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "seam-takes-list-tabs",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "guard shown == .item, ",
+   "new": "guard ",
+   "expect": "killed"
+  },
+  {
+   "name": "printable-accepts-controls",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "case .control, .privateUse, .surrogate, .unassigned: return false",
+   "new": "case .surrogate, .unassigned: return false",
+   "expect": "killed"
+  },
+  {
+   "name": "printable-accepts-arrows",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "case .control, .privateUse, .surrogate, .unassigned: return false",
+   "new": "case .control, .surrogate, .unassigned: return false",
+   "expect": "killed"
+  },
+  {
+   "name": "printable-accepts-blanks",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "contains(where: { !$0.properties.isWhitespace })",
+   "new": "contains(where: { _ in true })",
+   "expect": "killed"
+  },
+  {
+   "name": "view-drops-the-pick",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "        picked = t.chip\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "view-drops-the-filter",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "        filter = t.filter\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "view-ignores-typed",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "        return .handled\n    }\n\n    /// A tab's count",
+   "new": "        return .ignored\n    }\n\n    /// A tab's count",
+   "expect": "killed"
+  },
+  {
+   "name": "view-wires-nothing",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": ".onKeyPress(phases: .down) { typeOnItem($0, shown: shown) }",
+   "new": ".onKeyPress(phases: .down) { _ in .ignored }",
+   "expect": "killed"
+  },
+  {
+   "name": "view-item-not-focusable",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": ".focusable().focused($itemFocused).focusEffectDisabled()",
+   "new": ".focused($itemFocused)",
+   "expect": "killed"
+  },
+  {
+   "name": "selection-set-async",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "        filterSelection = TextSelection(insertionPoint: t.filter.endIndex)\n        DispatchQueue.main.async { filterFocused = true }",
+   "new": "        DispatchQueue.main.async { filterSelection = TextSelection(insertionPoint: t.filter.endIndex); filterFocused = true }",
+   "expect": "killed"
+  },
+  {
+   "name": "selection-from-old-filter",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": "TextSelection(insertionPoint: t.filter.endIndex)",
+   "new": "TextSelection(insertionPoint: filter.endIndex)",
+   "expect": "killed"
+  },
+  {
+   "name": "body-focus-unconditional",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefPopover.swift",
+   "old": ".onAppear { if Self.shown(picked, item: Self.item(entry.text, panel)) != .item { filterFocused = true } }",
+   "new": ".onAppear { filterFocused = true }",
+   "expect": "killed"
+  }
+ ]
+}

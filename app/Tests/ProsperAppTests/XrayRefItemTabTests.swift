@@ -254,4 +254,63 @@ final class XrayRefItemTabTests: XCTestCase {
             XCTAssertLessThanOrEqual(f.maxX, Card.size.width - sz(12) + pixel, "not clipped at the right at \(scale)")
         }
     }
+
+    // MARK: #2551 typing on the item tab
+
+    /// A printable character on the item tab picks Mentions and starts the filter with it (the field is drawn next, focused).
+    func testPrintableCharacterOnTheItemTabPicksMentionsWithTheFilter() {
+        for c in ["a", "A", "7", "#", "\u{E9}", "ab"] {
+            let r = Card.typed(c, modifiers: [], shown: .item)
+            XCTAssertTrue(r?.chip == .list(.mentions), "\(c) picks Mentions")
+            XCTAssertEqual(r?.filter, c, "the filter holds \(c)")
+        }
+        let shift = Card.typed("A", modifiers: .shift, shown: .item), option = Card.typed("\u{E5}", modifiers: .option, shown: .item)
+        XCTAssertEqual(shift?.filter, "A", "Shift makes characters")
+        XCTAssertEqual(option?.filter, "\u{E5}", "Option makes characters")
+    }
+
+    /// On a list tab the filter field takes the key itself, so the seam answers nil for every tab.
+    func testTheSeamIgnoresAListTab() {
+        for t in Card.Tab.allCases { XCTAssertTrue(Card.typed("a", modifiers: [], shown: .list(t)) == nil, "\(t)") }
+    }
+
+    /// Command or Control chords, control characters, Esc, Return, Tab, arrows' private-use characters, blanks: nil.
+    func testNoCharacterForChordsControlsAndBlanks() {
+        XCTAssertTrue(Card.typed("c", modifiers: .command, shown: .item) == nil, "Command-C is the copy")
+        XCTAssertTrue(Card.typed("a", modifiers: [.command, .shift], shown: .item) == nil)
+        XCTAssertTrue(Card.typed("a", modifiers: .control, shown: .item) == nil)
+        for c in ["", "\u{1B}", "\r", "\n", "\t", "\u{7F}", "\u{3}", " ", "  ", "\u{F700}", "\u{F701}", "\u{F703}", "a\u{1B}"] {
+            XCTAssertTrue(Card.typed(c, modifiers: [], shown: .item) == nil, "\(c.unicodeScalars.map { $0.value })")
+        }
+    }
+
+    /// The view wires the seam on the item tab (a real key cannot be sent offscreen): a focusable content with
+    /// onKeyPress calling typeOnItem, which uses the seam and sets the pick and the filter; no filter field and no
+    /// field-editor focus on the item tab (Esc stays XrayCardPanel's).
+    func testItemTabViewWiresTheSeam() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/AgentWindow/XrayRefPopover.swift")
+        let src = try String(contentsOf: url, encoding: .utf8)
+        let branch = try XCTUnwrap(src.components(separatedBy: "} else if let item {").last?.components(separatedBy: "hairline").first)
+        XCTAssertTrue(branch.contains(".onKeyPress(phases: .down) { typeOnItem($0, shown: shown) }"), "the item tab takes key presses")
+        XCTAssertTrue(branch.contains(".focusable().focused($itemFocused)"), "and is focusable")
+        XCTAssertFalse(branch.contains("TextField") || branch.contains("filterField") || branch.contains("filterFocused = true"),
+                       "no field editor on the item tab")
+        let fn = try XCTUnwrap(src.components(separatedBy: "func typeOnItem(").last?.components(separatedBy: "/// A tab's count").first)
+        XCTAssertTrue(fn.contains("Self.typed(press.characters, modifiers: press.modifiers, shown: shown)"), "through the seam")
+        XCTAssertTrue(fn.contains("picked = t.chip") && fn.contains("filter = t.filter"), "picks the chip, fills the filter")
+        XCTAssertTrue(fn.contains("filterFocused = true") && fn.contains("return .handled") && fn.contains("return .ignored"))
+        // QA q1489 f1: the caret is set in the same update as the text and from the typed string: set later (async) or
+        // from the old filter, the next render draws the new text with an index into the old string (a trap)
+        let async = try XCTUnwrap(fn.components(separatedBy: "DispatchQueue.main.async").last)
+        let sync = try XCTUnwrap(fn.components(separatedBy: "DispatchQueue.main.async").first)
+        XCTAssertTrue(sync.contains("filterSelection = TextSelection(insertionPoint: t.filter.endIndex)"),
+                      "the caret is set synchronously, from the typed filter")
+        XCTAssertFalse(async.contains("filterSelection"), "never inside the async closure")
+        XCTAssertTrue(async.contains("filterFocused = true"), "only the focus waits for the field to be drawn")
+        // QA n1: the card's open focus goes to the filter only when a list chip is shown (the item content takes it)
+        let appear = try XCTUnwrap(src.components(separatedBy: "\n        .onAppear {").last?.components(separatedBy: "\n").first)
+        XCTAssertTrue(appear.contains("if Self.shown(picked, item: Self.item(entry.text, panel)) != .item { filterFocused = true }"),
+                      "the body's open focus is conditioned on a non-item chip: \(appear)")
+    }
 }

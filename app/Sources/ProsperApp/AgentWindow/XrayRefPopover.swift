@@ -28,6 +28,10 @@ struct XrayRefPopover: View {
     /// #1760: the inline filter over the shown tab's rows (cached folds: nothing parsed per keystroke).
     @State var filter = ""
     @FocusState var filterFocused: Bool
+    /// #2551: the item tab's focus (it has no field): its content takes the typed character.
+    @FocusState var itemFocused: Bool
+    /// #2551: the filter's caret, so a character typed on the item tab lands in the field with the caret after it.
+    @State var filterSelection: TextSelection? = nil
     /// #1560: the Mentions tab's Other projects row, collapsed until clicked.
     @State var othersOpen = false
     /// #1569 (X7 c): an extension ref's card: the handler block in place of the tabs; nil: a dch ref's card.
@@ -100,6 +104,41 @@ struct XrayRefPopover: View {
     func pick(_ c: Chip) {
         picked = c
         if c != .item { filterFocused = true }
+    }
+
+    /// #2551: a key typed while the item tab is shown (it has no filter field, so nothing would take it): a printable
+    /// character (no Command or Control; Option and Shift make characters) picks Mentions and starts the filter with it.
+    /// Nil: not on the item tab (a list tab's own field takes the key), or not a printable character (Esc, Return, Tab,
+    /// the arrows' private-use characters, blanks), or a Command/Control chord. The filter starts fresh: the old one was
+    /// out of sight on the item tab, so it is not extended.
+    static func typed(_ chars: String, modifiers: EventModifiers, shown: Chip) -> (chip: Chip, filter: String)? {
+        guard shown == .item, !modifiers.contains(.command), !modifiers.contains(.control), printable(chars) else { return nil }
+        return (.list(.mentions), chars)
+    }
+
+    /// #2551: at least one non-blank character and no control, private-use (arrow and function keys) or unassigned scalar.
+    static func printable(_ s: String) -> Bool {
+        guard s.unicodeScalars.contains(where: { !$0.properties.isWhitespace }) else { return false }
+        return s.unicodeScalars.allSatisfy {
+            switch $0.properties.generalCategory {
+            case .control, .privateUse, .surrogate, .unassigned: return false
+            default: return true
+            }
+        }
+    }
+
+    /// #2551: the item tab's key handler: `.handled` for a typed character (Mentions picked, the filter holding it, the
+    /// field focused with the caret after it so the next keys extend it), else `.ignored`: Esc, Return, Tab, the arrows and
+    /// Command shortcuts go on as before.
+    func typeOnItem(_ press: KeyPress, shown: Chip) -> KeyPress.Result {
+        guard let t = Self.typed(press.characters, modifiers: press.modifiers, shown: shown) else { return .ignored }
+        picked = t.chip
+        filter = t.filter
+        // the caret with the text, in the same update: an index from the old filter would not belong to the new string
+        // (String indices do not carry across strings), so the next render never draws the field with a stale selection
+        filterSelection = TextSelection(insertionPoint: t.filter.endIndex)
+        DispatchQueue.main.async { filterFocused = true }   // the field is drawn by the next render: focus it then
+        return .handled
     }
 
     /// A tab's count; nil before the read lands. #1760: `q` (a folded filter, query()): the rows that match it.
@@ -234,6 +273,11 @@ struct XrayRefPopover: View {
                 ScrollView {
                     XrayTaskFields(task: item.task, now: panel.now()).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                // #2551: no filter field here, so the content takes the keys (a focusable view, not a field editor: Esc
+                // still reaches XrayCardPanel.takesEscape); a typed character moves to Mentions and its filter
+                .focusable().focused($itemFocused).focusEffectDisabled()
+                .onKeyPress(phases: .down) { typeOnItem($0, shown: shown) }
+                .onAppear { itemFocused = true }
             }
             hairline
             HStack(spacing: sz(8)) {
@@ -251,7 +295,9 @@ struct XrayRefPopover: View {
         .padding(sz(14))
         .frame(maxWidth: Self.size.width, maxHeight: Self.size.height, alignment: .topLeading)
         .onExitCommand(perform: escape)
-        .onAppear { filterFocused = true }   // #1760: opened by a click or Return: type to filter
+        // #1760: opened by a click or Return: type to filter. #2551: not when the item tab is shown (no field there; its
+        // content takes the focus itself at open)
+        .onAppear { if Self.shown(picked, item: Self.item(entry.text, panel)) != .item { filterFocused = true } }
         .onChange(of: filter) { picked = Self.pin(picked, shown: shown) }   // #2549: typing pins the shown tab
     }
 
@@ -260,7 +306,7 @@ struct XrayRefPopover: View {
         HStack(spacing: sz(6)) {
             Image(systemName: "line.3.horizontal.decrease").font(Neon.font(10.5)).foregroundStyle(XrayInk.textSecondary)
                 .accessibilityHidden(true)
-            TextField("Filter", text: $filter).textFieldStyle(.plain).font(Neon.font(12)).foregroundStyle(XrayInk.textPrimary)
+            TextField("Filter", text: $filter, selection: $filterSelection).textFieldStyle(.plain).font(Neon.font(12)).foregroundStyle(XrayInk.textPrimary)
                 .focused($filterFocused)
                 .onKeyPress(.escape) { escape(); return .handled }
                 .accessibilityLabel("Filter this card")

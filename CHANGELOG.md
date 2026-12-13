@@ -24,6 +24,7 @@ tag from the now-released section and put it on the new top draft.
   Copy), with the mentions and the rest in the next tabs. (#2549)
 - X-ray: a count still loading shows a turning spinner in its pill, in the pill's own colour, so it no longer reads
   as empty on the selected pill. (#2550)
+- X-ray: typing on a ref card's Question or Task tab moves to Mentions and filters by what you type. (#2551)
 
 ## v2.196.0
 
