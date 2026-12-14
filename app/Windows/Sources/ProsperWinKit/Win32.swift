@@ -20,13 +20,15 @@ public enum Win32 {
     public static let errorClassAlreadyExists: DWORD = 1410
 
     public static let wmNull: UINT = 0x0000
+    public static let wmClose: UINT = 0x0010
+    public static let wmQueryEndSession: UINT = 0x0011
     public static let wmQuit: UINT = 0x0012
+    public static let wmEndSession: UINT = 0x0016
     public static let wmContextMenu: UINT = 0x007B
     public static let wmCommand: UINT = 0x0111
     public static let wmTimer: UINT = 0x0113
     public static let wmRButtonUp: UINT = 0x0205
     public static let wmApp: UINT = 0x8000
-
     /// HWND_MESSAGE, `((HWND)-3)`: the parent that makes a window message-only.
     public static var hwndMessage: HWND? { HWND(bitPattern: -3) }
 

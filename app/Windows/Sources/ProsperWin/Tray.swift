@@ -82,23 +82,44 @@ final class Tray {
         _ = DestroyWindow(hwnd)
     }
 
-    fileprivate func handle(_ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM) -> Bool {
+    /// The procedure's result for a message the tray handles; nil sends it on to DefWindowProcW.
+    ///
+    /// #2591: the installer closes a running Prosper through Restart Manager (prosper.iss, CloseApplications=yes), which
+    /// sends this window, the process's one top-level window, WM_QUERYENDSESSION and WM_ENDSESSION with lParam
+    /// ENDSESSION_CLOSEAPP, and may send WM_CLOSE. Each ends the loop through onQuit, as the menu's Quit does, so the
+    /// process exits and releases Prosper.exe and its DLLs. Left to DefWindowProcW, WM_CLOSE only destroyed this
+    /// window and the loop ran on, holding the files, and the update failed with "file in use".
+    fileprivate func handle(_ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM) -> LRESULT? {
         if message == Tray.callbackMessage {
             let event = UINT(truncatingIfNeeded: lParam & 0xFFFF)
             if event == (versionFour ? Win32.wmContextMenu : Win32.wmRButtonUp) { showMenu() }
-            return true
+            return 0
         }
         if message == Win32.wmCommand {
             if UINT(truncatingIfNeeded: wParam & 0xFFFF) == Tray.quitCommand { onQuit() }
-            return true
+            return 0
+        }
+        if message == Win32.wmQueryEndSession {
+            // TRUE: Prosper agrees to close (nothing unsaved to ask about). The close itself comes with WM_ENDSESSION.
+            return 1
+        }
+        if message == Win32.wmEndSession {
+            // wParam FALSE: the session end or the close was cancelled, keep running.
+            if wParam != 0 { onQuit() }
+            return 0
+        }
+        if message == Win32.wmClose {
+            // Not DestroyWindow: remove() does that after the loop ends, together with the icon.
+            onQuit()
+            return 0
         }
         if message == taskbarCreated, taskbarCreated != 0 {
             // Explorer restarted: the old icon is gone with it.
             added = false
             if !addIcon() { Console.error("prosper: tray re-add after an Explorer restart failed, error \(GetLastError())") }
-            return true
+            return 0
         }
-        return false
+        return nil
     }
 
     /// The right-click menu. SetForegroundWindow first and a WM_NULL after are the documented pair that lets the menu
@@ -122,7 +143,7 @@ final class Tray {
 }
 
 func trayWindowProc(_ hwnd: HWND?, _ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM) -> LRESULT {
-    if let tray = Tray.current, tray.owns(hwnd), tray.handle(message, wParam, lParam) { return 0 }
+    if let tray = Tray.current, tray.owns(hwnd), let result = tray.handle(message, wParam, lParam) { return result }
     return DefWindowProcW(hwnd, message, wParam, lParam)
 }
 

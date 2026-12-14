@@ -5,13 +5,18 @@
 ; history, snippets or the device key.
 ;
 ; Everything that varies comes from the command line, so the script carries no version and no build path:
-;   ISCC.exe /DAppVersion=<version> /DStageDir=<staged folder> [/DOutputDir=<folder>] prosper.iss
+;   ISCC.exe /DAppVersion=<version> /DAppVersionNumeric=<X.Y.Z.0> /DStageDir=<staged folder> [/DOutputDir=<folder>] prosper.iss
 ; AppVersion is the version without the leading "v" (the v* tag is the version's one source, scripts/release.sh).
+; AppVersionNumeric is its X.Y.Z with a fourth part 0 and any suffix (-ci.N, ...) dropped, for VersionInfoVersion,
+; which Windows reads as four numbers of at most 65535 each (#2591; windows-core.yml derives it from the same version).
 ; StageDir is the staged folder: Prosper.exe and the runtime DLLs it needs (windows-core.yml derives that set with
 ; dumpbin /dependents). The output is Prosper-Setup-<version>.exe in OutputDir (default: next to this script).
 
 #ifndef AppVersion
   #error AppVersion is not defined: run ISCC with /DAppVersion=<version>
+#endif
+#ifndef AppVersionNumeric
+  #error AppVersionNumeric is not defined: run ISCC with /DAppVersionNumeric=<X.Y.Z.0>
 #endif
 #ifndef StageDir
   #error StageDir is not defined: run ISCC with /DStageDir=<staged folder holding Prosper.exe>
@@ -26,6 +31,11 @@ AppId={{8E343018-698C-4A74-A74D-1AE1CDC887B8}
 AppName=Prosper
 AppVersion={#AppVersion}
 AppVerName=Prosper {#AppVersion}
+; Setup.exe's file version (#2591): the numeric one in its properties, the full version as text. Unset, ISCC
+; stamped 0.0.0.0.
+VersionInfoVersion={#AppVersionNumeric}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
 AppPublisher=Prosper
 AppPublisherURL=https://github.com/ventsislav-georgiev/prosper
 ; Per user: no UAC prompt, the install mode is always "current user". PrivilegesRequiredOverridesAllowed is left

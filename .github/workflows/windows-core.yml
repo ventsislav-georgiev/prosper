@@ -228,6 +228,9 @@ jobs:
             }
           }
           if (-not $taken.Contains('swiftcore.dll')) { throw "swiftCore.dll is not among Prosper.exe's dependencies: $($taken.Keys -join ', ')" }
+          # #2591: the CRT is shipped app-locally (section 5). A missing redist folder above only warns, and the install
+          # self-test cannot catch it, since System32's own vcruntime140.dll satisfies the load there.
+          if (-not $taken.Contains('vcruntime140.dll')) { throw "vcruntime140.dll is not among the staged DLLs: $($taken.Keys -join ', ')" }
 
           $stage = Join-Path $env:RUNNER_TEMP 'prosper-stage'
           if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
@@ -251,15 +254,24 @@ jobs:
           if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
             throw "Inno Setup 6 is not installed at '$iscc'. windows-2022 images ship it; this workflow does not install it at run time."
           }
-          Write-Host "ISCC $((Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion)"
+          # #2591: Setup.exe's numeric file version is X.Y.Z.0 of the package version, any -ci.N or other suffix dropped
+          # (VersionInfoVersion takes four numbers of at most 65535 each).
+          if ($env:PROSPER_VERSION -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "no X.Y.Z at the start of '$env:PROSPER_VERSION'" }
+          $parts = @($Matches[1], $Matches[2], $Matches[3])
+          foreach ($part in $parts) { if ($part.Length -gt 5 -or [int]$part -gt 65535) { throw "'$part' in '$env:PROSPER_VERSION' is over 65535" } }
+          $numeric = "$($parts -join '.').0"
+          Write-Host "Setup.exe file version: $numeric"
           $stage = Join-Path $env:RUNNER_TEMP 'prosper-stage'
           $pkg =Join-Path $env:RUNNER_TEMP 'prosper-package'
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
           $iss = Join-Path $env:GITHUB_WORKSPACE 'app\Windows\Installer\prosper.iss'
-          & $iscc /Qp "/DAppVersion=$env:PROSPER_VERSION" "/DStageDir=$stage" "/DOutputDir=$pkg" $iss
+          & $iscc /Qp "/DAppVersion=$env:PROSPER_VERSION" "/DAppVersionNumeric=$numeric" "/DStageDir=$stage" "/DOutputDir=$pkg" $iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC exited $LASTEXITCODE" }
           $setup = Join-Path $pkg "Prosper-Setup-$env:PROSPER_VERSION.exe"
           if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "ISCC wrote no '$setup'" }
+          $info = (Get-Item -LiteralPath $setup).VersionInfo
+          $stamped = "$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart).$($info.FilePrivatePart)"
+          if ($stamped -ne $numeric) { throw "Setup.exe carries file version $stamped, expected $numeric" }
 
           # The portable zip holds the same staged files at its root.
           $zip = Join-Path $pkg "Prosper-$env:PROSPER_VERSION-portable.zip"
@@ -321,6 +333,180 @@ jobs:
           if (Test-Path -LiteralPath $lnk) { throw "the Start-menu entry '$lnk' is still there after the uninstall" }
           if (Test-Path -LiteralPath $key) { throw "the Uninstall key '$key' is still there after the uninstall" }
           Write-Host "installed, self-tested and uninstalled: $dir"
+          exit 0
+
+      # #2591 (QA q1575 n1, binding before any shipped installer): an update replaces a running Prosper. Reinstall,
+      # then start the installed Prosper.exe normally (no --selftest) and find its tray window, the process's one
+      # top-level window (class ProsperTrayWindow, FindWindowExW plus the owner pid; Get-Process cannot see it, a hidden
+      # window is never a MainWindowHandle). Three runs: WM_CLOSE must end it with exit 0; WM_ENDSESSION with wParam
+      # FALSE must not, then WM_QUERYENDSESSION must answer TRUE and WM_ENDSESSION (ENDSESSION_CLOSEAPP) must end it
+      # with exit 0; last, the same Setup.exe run silently over it with /CLOSEAPPLICATIONS (Restart Manager) must exit 0
+      # and the running Prosper must have exited, with code 0, so it quit on its own rather than being killed. Then
+      # uninstall. A run whose tray window never appears fails here: that check is not skipped on a runner without a
+      # notification area. Every process this step starts is waited on with a deadline and killed by its own pid on a
+      # failure.
+      - name: Update over a running Prosper, uninstall
+        timeout-minutes: 6
+        env:
+          PROSPER_VERSION: ${{ steps.winver.outputs.version }}
+        run: |
+          Add-Type -Namespace ProsperCi -Name Win -MemberDefinition @'
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+          public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string windowName);
+          [DllImport("user32.dll")]
+          public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+          [DllImport("user32.dll", SetLastError = true)]
+          public static extern bool PostMessageW(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
+          [DllImport("user32.dll", SetLastError = true)]
+          public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+          '@
+          $WM_CLOSE = [uint32]0x0010; $WM_QUERYENDSESSION = [uint32]0x0011; $WM_ENDSESSION = [uint32]0x0016
+          $ENDSESSION_CLOSEAPP = [IntPtr]1; $SMTO_ABORTIFHUNG = [uint32]0x0002
+
+          $setup = Join-Path (Join-Path $env:RUNNER_TEMP 'prosper-package') "Prosper-Setup-$env:PROSPER_VERSION.exe"
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Prosper'
+          $exe = Join-Path $dir 'Prosper.exe'
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Prosper.lnk'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E343018-698C-4A74-A74D-1AE1CDC887B8}_is1'
+          $env:PROSPER_DATA_ROOT = Join-Path $env:RUNNER_TEMP 'prosper-update-data'
+          if (Test-Path -LiteralPath $dir) { throw "'$dir' exists before the install" }
+
+          # Runs Setup.exe silently with $extra; exit 0 within 3 minutes, else the log is printed and the step fails.
+          function Invoke-Setup([string]$log, [string[]]$extra) {
+            $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', '/NORESTART') + $extra + @("/LOG=$log")
+            $p = Start-Process -FilePath $setup -ArgumentList $arguments -PassThru
+            $null = $p.Handle  # keeps ExitCode readable after the exit
+            if (-not $p.WaitForExit(180000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              Get-Content -LiteralPath $log -ErrorAction SilentlyContinue
+              throw "setup ($($extra -join ' ')) did not exit within 3 minutes"
+            }
+            if ($p.ExitCode -ne 0) { Get-Content -LiteralPath $log -ErrorAction SilentlyContinue; throw "setup ($($extra -join ' ')) exited $($p.ExitCode)" }
+          }
+
+          # The top-level ProsperTrayWindow owned by process $id, or IntPtr.Zero.
+          function Find-TrayWindow([int]$id) {
+            $window = [IntPtr]::Zero
+            while ($true) {
+              $window = [ProsperCi.Win]::FindWindowExW([IntPtr]::Zero, $window, 'ProsperTrayWindow', [NullString]::Value)
+              if ($window -eq [IntPtr]::Zero) { return [IntPtr]::Zero }
+              $owner = [uint32]0
+              [void][ProsperCi.Win]::GetWindowThreadProcessId($window, [ref]$owner)
+              if ($owner -eq $id) { return $window }
+            }
+          }
+
+          # Starts the installed Prosper.exe with PATH cut to System32 and waits up to 10 s, polling Get-Process, for its
+          # tray window, seen on two polls in a row (Tray.add destroys the window again when the icon cannot be added).
+          function Start-Prosper([string]$tag) {
+            $err = Join-Path $env:RUNNER_TEMP "prosper-$tag.err"
+            $savedPath = $env:Path
+            $env:Path = 'C:\Windows\System32'
+            $p = Start-Process -FilePath $exe -WorkingDirectory $dir -NoNewWindow -PassThru `
+              -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "prosper-$tag.out") -RedirectStandardError $err
+            $env:Path = $savedPath
+            $null = $p.Handle
+            $deadline = (Get-Date).AddSeconds(10)
+            $seen = 0
+            $window = [IntPtr]::Zero
+            while ($seen -lt 2) {
+              if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) {
+                [void]$p.WaitForExit(5000)
+                throw "Prosper.exe ($tag) exited $($p.ExitCode) before its tray window appeared; stderr: $(Get-Content -Raw -LiteralPath $err -ErrorAction SilentlyContinue)"
+              }
+              if ((Get-Date) -gt $deadline) {
+                Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+                throw "Prosper.exe ($tag) showed no tray window within 10 s (a runner session without a notification area?); stderr: $(Get-Content -Raw -LiteralPath $err -ErrorAction SilentlyContinue)"
+              }
+              $found = Find-TrayWindow $p.Id
+              if ($found -ne [IntPtr]::Zero -and ($seen -eq 0 -or $found -eq $window)) { $seen++; $window = $found } else { $seen = 0 }
+              Start-Sleep -Milliseconds 250
+            }
+            Write-Host "Prosper.exe ($tag) pid $($p.Id), tray window 0x$($window.ToString('X'))"
+            return [pscustomobject]@{ Process = $p; Window = $window; Err = $err; Tag = $tag }
+          }
+
+          # Waits up to $seconds for $run's process to exit, then checks the exit code is 0.
+          function Assert-Exited($run, [int]$seconds, [string]$cause) {
+            if (-not $run.Process.WaitForExit($seconds * 1000)) {
+              Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue
+              throw "Prosper.exe ($($run.Tag)) was still running $seconds s after $cause"
+            }
+            $stderr = "$(Get-Content -Raw -LiteralPath $run.Err -ErrorAction SilentlyContinue)".Trim()
+            if ($run.Process.ExitCode -ne 0) { throw "Prosper.exe ($($run.Tag)) exited $($run.Process.ExitCode) after $cause, expected 0; stderr: $stderr" }
+            Write-Host "Prosper.exe ($($run.Tag)) exited 0 after $cause"
+          }
+
+          # Sends $message and returns the window procedure's result; fails when the send fails or times out.
+          function Send-TrayMessage($run, [uint32]$message, [uint64]$wParam, [IntPtr]$lParam) {
+            $result = [UIntPtr]::Zero
+            $sent = [ProsperCi.Win]::SendMessageTimeoutW($run.Window, $message, [UIntPtr]$wParam, $lParam, $SMTO_ABORTIFHUNG, 5000, [ref]$result)
+            if ($sent -eq [IntPtr]::Zero) {
+              $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+              Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue
+              throw "SendMessageTimeoutW(0x$($message.ToString('X4'))) to Prosper.exe ($($run.Tag)) failed, error $code"
+            }
+            return $result.ToUInt64()
+          }
+
+          Invoke-Setup (Join-Path $env:RUNNER_TEMP 'prosper-update-install.log') @()
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "setup left no '$exe'" }
+
+          # WM_CLOSE, as Restart Manager may send it.
+          $run = Start-Prosper 'close'
+          if (-not [ProsperCi.Win]::PostMessageW($run.Window, $WM_CLOSE, [UIntPtr]::Zero, [IntPtr]::Zero)) {
+            $code = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+            Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue
+            throw "PostMessageW(WM_CLOSE) failed, error $code"
+          }
+          Assert-Exited $run 10 'WM_CLOSE'
+
+          # WM_ENDSESSION FALSE (the close was cancelled) keeps it running; QUERYENDSESSION, then ENDSESSION TRUE ends it.
+          $run = Start-Prosper 'endsession'
+          [void](Send-TrayMessage $run $WM_ENDSESSION 0 $ENDSESSION_CLOSEAPP)
+          Start-Sleep -Seconds 1
+          if ($run.Process.HasExited) { throw "Prosper.exe exited $($run.Process.ExitCode) on WM_ENDSESSION with wParam FALSE" }
+          $answer = Send-TrayMessage $run $WM_QUERYENDSESSION 0 $ENDSESSION_CLOSEAPP
+          if ($answer -ne 1) {
+            Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue
+            throw "WM_QUERYENDSESSION returned $answer, expected 1 (TRUE)"
+          }
+          [void](Send-TrayMessage $run $WM_ENDSESSION 1 $ENDSESSION_CLOSEAPP)
+          Assert-Exited $run 10 'WM_ENDSESSION'
+
+          # The update itself: Restart Manager closes the running Prosper so its files can be replaced.
+          $run = Start-Prosper 'update'
+          $log = Join-Path $env:RUNNER_TEMP 'prosper-update.log'
+          try {
+            Invoke-Setup $log @('/CLOSEAPPLICATIONS')
+          } finally {
+            if (-not $run.Process.HasExited) { Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue }
+          }
+          if (-not $run.Process.WaitForExit(0) -or $run.Process.ExitCode -ne 0) {
+            Get-Content -LiteralPath $log -ErrorAction SilentlyContinue
+            throw "Prosper.exe was still running when the update finished, or did not quit on its own (killed here; exit code $($run.Process.ExitCode))"
+          }
+          Write-Host "Restart Manager closed Prosper.exe (exit 0); setup log lines about it:"
+          Select-String -LiteralPath $log -Pattern 'application|Restart Manager|in use' | ForEach-Object Line
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Get-Content -LiteralPath $log; throw "the update left no '$exe'" }
+          $left = @(Get-Process -Name 'Prosper' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })
+          if ($left.Count -gt 0) {
+            $left | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+            throw "a Prosper.exe from '$dir' is running after a silent update (pid $($left.Id -join ', ')); RestartApplications is no"
+          }
+
+          $uninst = Join-Path $dir 'unins000.exe'
+          if (-not (Test-Path -LiteralPath $uninst -PathType Leaf)) { throw "no uninstaller at '$uninst'" }
+          $p = Start-Process -FilePath $uninst -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; throw 'the uninstaller did not exit within 2 minutes' }
+          if ($p.ExitCode -ne 0) { throw "the uninstaller exited $($p.ExitCode)" }
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path -LiteralPath $dir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path -LiteralPath $dir) { Get-ChildItem -LiteralPath $dir -Recurse | ForEach-Object FullName; throw "'$dir' is still there after the uninstall" }
+          if (Test-Path -LiteralPath $lnk) { throw "the Start-menu entry '$lnk' is still there after the uninstall" }
+          if (Test-Path -LiteralPath $key) { throw "the Uninstall key '$key' is still there after the uninstall" }
+          Write-Host "updated over a running Prosper and uninstalled: $dir"
           exit 0
 
       # Prosper-Setup-<version>.exe and Prosper-<version>-portable.zip, one artifact.
