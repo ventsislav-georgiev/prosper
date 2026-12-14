@@ -113,6 +113,10 @@ public final class LauncherModel {
     public nonisolated static let maxRows = 8
     /// #2575: a popup show rescans the Start menu when the last scan is this old (seconds) or older.
     public nonisolated static let rescanAge: TimeInterval = 60
+    /// #2601 (QA q1592 n3): a scan still running this long after it started (seconds; an offline redirected folder can
+    /// hang the walk) is given up: the next show starts a new one, and the given-up scan's entries are dropped if they
+    /// ever arrive.
+    public nonisolated static let scanDeadline: TimeInterval = 30
 
     private let preferences: any LauncherPreferences
     /// Nil: no currency step (the self-test and the tests; the shell passes one).
@@ -129,14 +133,23 @@ public final class LauncherModel {
     private var apps: (apps: [AppEntry], lower: [String])?
     /// #2575: when the last scan started, by `clock`.
     private var scannedAt: Date?
-    /// #2598 (QA q1585 n1): the scan in flight, nil when none; never two at once.
+    /// #2598 (QA q1585 n1): the scan in flight, nil when none; never two at once. #2601: a scan past `scanDeadline` is
+    /// given up (this is cleared and `scanID` moves on), so only the newest scan's entries are ever installed.
     private var scanTask: Task<Void, Never>?
+    /// #2601 (QA q1592 n3): the id of the scan whose entries are installed when they arrive; bumped per scan started.
+    private var scanID = 0
+    /// #2601: entries of a given-up scan that arrived late and were dropped (the log and the tests).
+    public private(set) var droppedScans = 0
     /// #2598: bumped each time a scan's entries arrive.
     public private(set) var scanGeneration = 0
     /// #2598: an `update` is computing its answer; arriving scan entries leave the rows to it.
     private var answerPending = false
-    /// #2598: a launch is in flight (off the loop thread); Enter does nothing until it ends.
+    /// #2598: a launch is in flight (off the loop thread); Enter does nothing until it ends. #2601 (QA q1592 n1):
+    /// cleared by `reset()` too, so a hung launch does not leave Enter dead in later shows.
     public private(set) var launching = false
+    /// #2601 (QA q1592 n1): bumped by every `reset()` (the popup hid). A launch's result that arrives under a newer
+    /// show neither hides nor shows anything in it, and leaves its `launching` alone.
+    private var showGeneration = 0
     private let clock: () -> Date
     /// #2575: opens a shortcut and returns its result (#2598: StartMenuLaunch.openOffLoop; tests pass a recorder).
     private let open: @MainActor (URL) async -> Int
@@ -162,19 +175,31 @@ public final class LauncherModel {
     /// detached task) on the first show, and again when the last scan started `rescanAge` ago or more or in the future
     /// (the clock was set back), unless one is already running; it never waits for it. The popup shows at once with
     /// the last scan's rows (none before the first scan ends), and the new entries arrive through `onChange`. Returns
-    /// true when it started a scan.
+    /// true when it started a scan. #2601 (QA q1592 n3): a scan still running `scanDeadline` after it started (or
+    /// with the clock set back since) is given up and a new one starts; the given-up scan's entries are dropped when
+    /// they arrive (`scanFinished`), so two scans may run but only the newest one installs.
     @discardableResult
     public func willShow() -> Bool {
-        guard let source, scanTask == nil else { return false }
+        guard let source else { return false }
         let now = clock()
-        if let scannedAt {
+        if scanTask != nil {
+            if let scannedAt {
+                let age = now.timeIntervalSince(scannedAt)
+                if age >= 0, age < Self.scanDeadline { return false }
+            }
+            // Given up: its Task runs on, its entries no longer match `scanID`. The rescan age does not apply, as
+            // that scan never ended.
+            scanTask = nil
+        } else if let scannedAt {
             let age = now.timeIntervalSince(scannedAt)
             if age >= 0, age < Self.rescanAge { return false }
         }
         scannedAt = now
+        scanID &+= 1
+        let mine = scanID
         scanTask = Task { [weak self] in
             let entries = await Task.detached(priority: .utility) { source.scan() }.value
-            self?.scanFinished(entries)
+            self?.scanFinished(entries, scan: mine)
         }
         return true
     }
@@ -189,8 +214,13 @@ public final class LauncherModel {
     }
 
     /// #2598: a scan's entries, on the main actor: kept in the catalog, and the rows for the current query filled in
-    /// when no answer is shown or being computed for it.
-    private func scanFinished(_ entries: [AppEntry]) {
+    /// when no answer is shown or being computed for it. #2601: the entries of a scan given up at its deadline
+    /// (`scan` is not the current `scanID`) are dropped, and the newer scan's `scanTask` is left in place.
+    private func scanFinished(_ entries: [AppEntry], scan: Int) {
+        guard scan == scanID else {
+            droppedScans &+= 1
+            return
+        }
         scanTask = nil
         guard let catalog else { return }
         catalog.install(apps: entries)
@@ -270,22 +300,31 @@ public final class LauncherModel {
     /// open runs off the loop thread (`StartMenuLaunch.openOffLoop`) and this suspends meanwhile, with `launching` set
     /// (Enter does nothing until it ends); a failure that ends after the popup was hidden or the query changed shows
     /// no error line (the popup still reports it). The Mac records no frecency for an app launch (FrecencyStore is
-    /// file engagements only), so neither does this.
-    public func launch(_ shortcut: URL) async -> Bool {
+    /// file engagements only), so neither does this. #2601 (QA q1592 n1): the show is captured too: a result that
+    /// arrives after the popup hid (`reset()`, which also cleared `launching`) is `.stale`, whatever it was: no error
+    /// line, `launching` left to the newer show (it may hold a newer launch), and the popup only logs it
+    /// (`LauncherLaunchEnd`), so an old launch never hides the popup being typed in.
+    public func launch(_ shortcut: URL) async -> LauncherLaunchResult {
         launching = true
         let mine = generation
+        let show = showGeneration
         let code = await open(shortcut)
-        launching = false
-        guard let failure = StartMenuLaunch.failure(code: code, shortcut: shortcut) else {
-            if mine == generation { error = nil }
-            return true
+        let failure = StartMenuLaunch.failure(code: code, shortcut: shortcut)
+        if let failure { lastLaunchFailure = failure }
+        guard show == showGeneration else {
+            return .stale("launcher: a launch from an earlier show ended after the popup was hidden: "
+                + (failure ?? "opened \(shortcut.lastPathComponent)"))
         }
-        lastLaunchFailure = failure
+        launching = false
+        guard let failure else {
+            if mine == generation { error = nil }
+            return .opened
+        }
         if mine == generation {
             error = failure
             onChange()
         }
-        return false
+        return .failed(failure)
     }
 
     /// #2598: the last failed launch's line, kept after the popup hid (for the report).
@@ -304,8 +343,12 @@ public final class LauncherModel {
     }
 
     /// The popup was hidden: the next show starts empty. An answer still being computed is dropped. The scan is kept.
+    /// #2601 (QA q1592 n1): a launch still in flight now belongs to an earlier show: its result will be `.stale`, and
+    /// Enter works again in the next show.
     public func reset() {
         generation &+= 1
+        showGeneration &+= 1
+        launching = false
         answerPending = false
         query = ""
         answer = nil
@@ -379,6 +422,32 @@ public enum LauncherActivation {
             return false
         }
         return true
+    }
+}
+
+/// #2601 (QA q1592 n1): how a launch ended, for the popup that started it.
+public enum LauncherLaunchResult: Equatable, Sendable {
+    /// The shortcut opened, in the show it was started from: the popup hides.
+    case opened
+    /// It failed in the show it was started from: the line (also the model's `error`) is reported, the popup stays.
+    case failed(String)
+    /// It ended (either way) after that show was hidden: this log line only; the popup shown now is left alone.
+    case stale(String)
+}
+
+/// #2601 (QA q1592 n1): the popup's part of a launch's end, with no window: `.opened` hides, `.failed` reports the
+/// failure, `.stale` only logs (through `report`, the shell's log) and never hides the popup being typed in.
+@MainActor
+public enum LauncherLaunchEnd {
+    public static func apply(_ result: LauncherLaunchResult, hide: () -> Void, report: (String) -> Void) {
+        switch result {
+        case .opened:
+            hide()
+        case .failed(let line):
+            report("launcher: " + line)
+        case .stale(let line):
+            report(line)
+        }
     }
 }
 
@@ -617,16 +686,13 @@ public final class LauncherPopup {
             }
         case .launch(let shortcut):
             // #2575: hidden only on success; a failure stays open with the model's error line shown, and is reported.
-            // #2598: the open runs off the loop thread; the popup acts when it ends.
+            // #2598: the open runs off the loop thread; the popup acts when it ends. #2601 (QA q1592 n1): a result
+            // that arrives after this show was hidden is only logged (LauncherLaunchEnd), never a hide of a newer show.
             let model = self.model
             Task { @MainActor [weak self] in
-                let opened = await model.launch(shortcut)
+                let result = await model.launch(shortcut)
                 guard let self else { return }
-                if opened {
-                    self.hide()
-                } else {
-                    self.report("launcher: \(model.lastLaunchFailure ?? "opening \(shortcut.lastPathComponent) failed")")
-                }
+                LauncherLaunchEnd.apply(result, hide: { self.hide() }, report: self.report)
             }
         }
     }

@@ -331,6 +331,30 @@ final class LauncherActivationTests: XCTestCase {
     }
 }
 
+/// #2601 (QA q1592 n1): the popup's part of a launch's end, with no window: an open hides, a failure is reported
+/// and the popup stays, a stale result (its show was hidden) is only logged and never hides the popup shown now.
+@MainActor
+final class LauncherLaunchEndTests: XCTestCase {
+    private func events(for result: LauncherLaunchResult) -> [String] {
+        var events: [String] = []
+        LauncherLaunchEnd.apply(result, hide: { events.append("hide") }, report: { events.append("report: " + $0) })
+        return events
+    }
+
+    func testOpenedHides() {
+        XCTAssertEqual(events(for: .opened), ["hide"])
+    }
+
+    func testFailedReportsAndStays() {
+        XCTAssertEqual(events(for: .failed("Could not open Example")), ["report: launcher: Could not open Example"])
+    }
+
+    func testStaleOnlyLogs() {
+        XCTAssertEqual(events(for: .stale("launcher: a launch from an earlier show ended")),
+                       ["report: launcher: a launch from an earlier show ended"])
+    }
+}
+
 /// #2574: the popup's geometry, plain arithmetic.
 final class LauncherLayoutTests: XCTestCase {
     func testLayoutAt96And192Dpi() {

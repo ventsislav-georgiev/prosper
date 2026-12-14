@@ -125,6 +125,22 @@ final class StartMenuCatalogTests: XCTestCase {
         #endif
     }
 
+    #if os(Windows)
+    /// #2601 (QA q1592 n2): the reparse check itself on a real junction. The not-followed row above passes on the runner
+    /// without it (corelibs does not walk a junction either way), so this row is what pins `isReparsePoint`: a
+    /// `mklink /J` junction carries FILE_ATTRIBUTE_REPARSE_POINT, a plain folder does not.
+    func testIsReparsePointSeesARealJunctionAndNotAPlainFolder() throws {
+        let root = try tempFolder()
+        let target = try tempFolder("target")
+        let plainFolder = root.appendingPathComponent("Plain", isDirectory: true)
+        try FileManager.default.createDirectory(at: plainFolder, withIntermediateDirectories: true)
+        let junction = root.appendingPathComponent("Junction", isDirectory: true)
+        try folderLink(at: junction, to: target)
+        XCTAssertTrue(StartMenuCatalog.isReparsePoint(junction) == true, "a junction is a reparse point")
+        XCTAssertTrue(StartMenuCatalog.isReparsePoint(plainFolder) == false, "a plain folder is not")
+    }
+    #endif
+
     /// A walk that cannot read a root (missing) gives nothing, not a failure.
     func testMissingRootGivesNothing() throws {
         let missing = try tempFolder().appendingPathComponent("absent", isDirectory: true)
@@ -164,10 +180,36 @@ final class LauncherAppTests: XCTestCase {
         private var _scanThreadWasMain: Bool?
         private let gate = DispatchSemaphore(value: 0)
         private var holding = false
+        /// #2601: `gatedEach`: scan n (1-based, in call order) waits for `release(scan: n)`, so a test picks which of
+        /// two running scans ends first. `script`: scan n returns `script[n - 1]` when there is one (else `entries`).
+        private let gatedEach: Bool
+        private var gates: [Int: DispatchSemaphore] = [:]
+        private let script: [[AppEntry]]
+        private var _finished = 0
 
-        init(_ names: [String], hold: Bool = false) {
+        init(_ names: [String], hold: Bool = false, gatedEach: Bool = false, script: [[String]] = []) {
             _entries = names.map { AppEntry(name: $0, url: LauncherAppTests.shortcut($0), bundleId: nil) }
             holding = hold
+            self.gatedEach = gatedEach
+            self.script = script.map { $0.map { AppEntry(name: $0, url: LauncherAppTests.shortcut($0), bundleId: nil) } }
+        }
+
+        var finished: Int { lock.lock(); defer { lock.unlock() }; return _finished }
+
+        /// Called with `lock` held.
+        private func gateLocked(_ scan: Int) -> DispatchSemaphore {
+            if let gate = gates[scan] { return gate }
+            let made = DispatchSemaphore(value: 0)
+            gates[scan] = made
+            return made
+        }
+
+        /// #2601: lets scan n (1-based) finish, now or when it starts.
+        func release(scan: Int) {
+            lock.lock()
+            let gate = gateLocked(scan)
+            lock.unlock()
+            gate.signal()
         }
 
         var entries: [AppEntry] {
@@ -190,18 +232,23 @@ final class LauncherAppTests: XCTestCase {
         func scan() -> [AppEntry] {
             lock.lock()
             _scans += 1
+            let index = _scans
             running += 1
             _maxConcurrent = max(_maxConcurrent, running)
             _scanThreadWasMain = Thread.isMainThread
             let wait = holding
+            let own = gatedEach ? gateLocked(index) : nil
+            let scripted = index <= script.count ? script[index - 1] : nil
             lock.unlock()
             if wait {
                 _ = gate.wait(timeout: .now() + 10)
                 gate.signal()  // the next held scan, if any, passes too
             }
+            if let own { _ = own.wait(timeout: .now() + 10) }
             lock.lock()
             running -= 1
-            let result = _entries
+            _finished += 1
+            let result = scripted ?? _entries
             lock.unlock()
             return result
         }
@@ -284,7 +331,7 @@ final class LauncherAppTests: XCTestCase {
         XCTAssertEqual(action, .launch(Self.shortcut("Cool Old Device")))
         guard case .launch(let shortcut) = action else { return XCTFail("not a launch: \(action)") }
         let launched = await model.launch(shortcut)
-        XCTAssertTrue(launched)
+        XCTAssertEqual(launched, .opened)
         XCTAssertEqual(recorder.calls, [Self.shortcut("Cool Old Device")])
         XCTAssertTrue(model.error == nil)
         model.moveSelection(by: -1)
@@ -304,7 +351,7 @@ final class LauncherAppTests: XCTestCase {
         var changes = 0
         model.onChange = { changes += 1 }
         let launched = await model.launch(Self.shortcut("Code"))
-        XCTAssertFalse(launched)
+        XCTAssertEqual(launched, .failed(model.error ?? "no error line"))
         XCTAssertEqual(recorder.calls.count, 1)
         let error = model.error ?? ""
         XCTAssertTrue(error.contains("Code") && error.contains("returned 2"), error)
@@ -364,21 +411,23 @@ final class LauncherAppTests: XCTestCase {
         XCTAssertEqual(source.scanThreadWasMain, false, "the scan ran off the main thread")
     }
 
-    /// #2598 (QA q1585 n1): never two scans at once: a show while a scan runs (even a stale one) starts none, the
-    /// startup warm counts as the first scan, and after it ends a stale show scans again.
+    /// #2598 (QA q1585 n1): never two scans at once: a show while a scan runs (even a stale one, short of #2601's
+    /// scan deadline) starts none, the startup warm counts as the first scan, and after it ends a stale show scans
+    /// again.
     func testNoTwoScansRunAtOnce() async {
         let source = FakeSource(["Code"], hold: true)
         let clock = Clock()
         let model = makeModel(source, clock: clock)
         XCTAssertTrue(model.warm(), "startup warms the scan")
-        clock.now += 120
+        clock.now += LauncherModel.scanDeadline - 1
         XCTAssertFalse(model.willShow(), "a second scan started while the first ran")
         XCTAssertFalse(model.warm())
         source.release()
         await model.waitForScan()
         XCTAssertEqual(source.scans, 1)
         XCTAssertEqual(source.maxConcurrent, 1)
-        // The age counts from a scan's start: the warm scan started 120 s ago, so this show scans again.
+        // The age counts from a scan's start: the warm scan started rescanAge ago, so this show scans again.
+        clock.now += LauncherModel.rescanAge - (LauncherModel.scanDeadline - 1)
         XCTAssertTrue(model.willShow(), "a show after the warm scan ended and went stale scans again")
         await model.waitForScan()
         XCTAssertEqual(source.scans, 2)
@@ -413,7 +462,7 @@ final class LauncherAppTests: XCTestCase {
         await model.update(query: "code")
         guard case .launch(let shortcut) = model.action(for: .enter) else { return XCTFail("no app row") }
         let launched = await model.launch(shortcut)
-        XCTAssertFalse(launched)
+        XCTAssertEqual(launched, .failed(model.lastLaunchFailure ?? "no failure line"))
         let report = model.lastLaunchFailure ?? ""
         XCTAssertTrue(report.contains("Code") && report.contains("Windows error 1155"), report)
         XCTAssertEqual(model.lines.first, report, "the popup shows the failure above its rows")
@@ -441,7 +490,7 @@ final class LauncherAppTests: XCTestCase {
         XCTAssertEqual(model.action(for: .enter), LauncherAction.none)
         await gate.open()
         let launched = await launch.value
-        XCTAssertTrue(launched)
+        XCTAssertEqual(launched, .opened)
         XCTAssertFalse(model.launching)
         XCTAssertEqual(model.action(for: .enter), .launch(shortcut))
     }
@@ -461,6 +510,204 @@ final class LauncherAppTests: XCTestCase {
             waiters.forEach { $0.resume() }
             waiters = []
         }
+    }
+
+    /// #2601: a fake ShellExecuteEx whose every call (0-based, in call order) ends only when the test completes it
+    /// with a code. `finishAll` ends whatever is left, so no continuation outlives the test.
+    @MainActor
+    final class ControlledLauncher {
+        private(set) var calls: [URL] = []
+        private var pending: [Int: CheckedContinuation<Int, Never>] = [:]
+
+        func open(_ shortcut: URL) async -> Int {
+            let index = calls.count
+            calls.append(shortcut)
+            return await withCheckedContinuation { pending[index] = $0 }
+        }
+
+        func complete(_ index: Int, code: Int) {
+            pending.removeValue(forKey: index)?.resume(returning: code)
+        }
+
+        func finishAll() {
+            for index in Array(pending.keys) { complete(index, code: 42) }
+        }
+    }
+
+    /// Spins (bounded: 10 000 yields) until `condition` holds; false when it never did.
+    private func settle(_ condition: () -> Bool) async -> Bool {
+        var spins = 0
+        while !condition(), spins < 10_000 {
+            spins += 1
+            await Task.yield()
+        }
+        return condition()
+    }
+
+    /// Waits (bounded: 10 s of 5 ms sleeps) for work on another thread, then checks `condition`; false when it never
+    /// held.
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(10)
+        while !condition(), Date() < deadline {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        return condition()
+    }
+
+    /// A model over `source` whose launches go through `launcher`, shown with `query` typed and its app rows in.
+    private func typed(_ query: String, source: FakeSource, launcher: ControlledLauncher) async -> LauncherModel {
+        let model = LauncherModel(currency: nil, apps: source, open: { await launcher.open($0) })
+        await shown(model)
+        await model.update(query: query)
+        return model
+    }
+
+    /// #2601 (QA q1592 n1): Enter on a slow shortcut, Esc (the popup hides), the hotkey again and typing; then the old
+    /// ShellExecuteEx returns success. The result is `.stale`: the new show keeps its query, rows and lines with no
+    /// error line, and the popup only logs it (no hide).
+    func testLateLaunchSuccessFromAHiddenShowLeavesTheNewShowAlone() async {
+        let source = FakeSource(["Code", "Example Editor"])
+        let launcher = ControlledLauncher()
+        let model = await typed("code", source: source, launcher: launcher)
+        guard case .launch(let shortcut) = model.action(for: .enter) else { return XCTFail("no app row") }
+        let launch = Task { await model.launch(shortcut) }
+        let started = await settle { launcher.calls.count == 1 }
+        XCTAssertTrue(started, "the launch did not start")
+        model.reset()  // Esc: the popup hid
+        model.willShow()  // the hotkey again
+        await model.update(query: "example")
+        var changes = 0
+        model.onChange = { changes += 1 }
+        let linesBefore = model.lines
+        XCTAssertEqual(linesBefore, ["> Example Editor"])
+        launcher.complete(0, code: 42)
+        let result = await launch.value
+        guard case .stale(let line) = result else {
+            launcher.finishAll()
+            return XCTFail("a late success was not stale: \(result)")
+        }
+        XCTAssertTrue(line.contains("earlier show") && line.contains("Code.lnk"), line)
+        XCTAssertEqual(model.lines, linesBefore, "the new show's lines are untouched")
+        XCTAssertEqual(model.query, "example")
+        XCTAssertTrue(model.error == nil)
+        XCTAssertEqual(changes, 0, "no redraw of the new show")
+        var events: [String] = []
+        LauncherLaunchEnd.apply(result, hide: { events.append("hide") }, report: { events.append("log: " + $0) })
+        XCTAssertEqual(events, ["log: " + line], "logged, never a hide of the popup being typed in")
+        launcher.finishAll()
+    }
+
+    /// #2601 (QA q1592 n1): a failure that ends after the hide is stale too: no error line in the new show (it would
+    /// read as a failure of something the user did not just do); the failure is still kept for the log.
+    func testLateLaunchFailureFromAHiddenShowShowsNoErrorInTheNewShow() async {
+        let source = FakeSource(["Code"])
+        let launcher = ControlledLauncher()
+        let model = await typed("code", source: source, launcher: launcher)
+        guard case .launch(let shortcut) = model.action(for: .enter) else { return XCTFail("no app row") }
+        let launch = Task { await model.launch(shortcut) }
+        let started = await settle { launcher.calls.count == 1 }
+        XCTAssertTrue(started, "the launch did not start")
+        model.reset()
+        model.willShow()
+        await model.update(query: "code")
+        launcher.complete(0, code: 2)
+        let result = await launch.value
+        guard case .stale(let line) = result else {
+            launcher.finishAll()
+            return XCTFail("a late failure was not stale: \(result)")
+        }
+        XCTAssertTrue(line.contains("returned 2"), line)
+        XCTAssertTrue(model.error == nil, "no error line in the new show")
+        XCTAssertEqual(model.lines, ["> Code"])
+        XCTAssertTrue((model.lastLaunchFailure ?? "").contains("returned 2"))
+        launcher.finishAll()
+    }
+
+    /// #2601 (QA q1592 n1): a launch that hangs does not leave Enter dead after the popup hid: reset clears
+    /// `launching`, Enter launches again in the next show, and the hung launch's late result does not clear the newer
+    /// launch's flag (Enter stays blocked until the newer one ends).
+    func testResetClearsLaunchingAndALateResultKeepsTheNewerLaunchsFlag() async {
+        let source = FakeSource(["Code"])
+        let launcher = ControlledLauncher()
+        let model = await typed("code", source: source, launcher: launcher)
+        guard case .launch(let shortcut) = model.action(for: .enter) else { return XCTFail("no app row") }
+        let hung = Task { await model.launch(shortcut) }
+        let firstStarted = await settle { launcher.calls.count == 1 }
+        XCTAssertTrue(firstStarted && model.launching, "the first launch did not start")
+        model.reset()
+        XCTAssertFalse(model.launching, "reset cleared the launching flag")
+        model.willShow()
+        await model.update(query: "code")
+        XCTAssertEqual(model.action(for: .enter), .launch(shortcut), "Enter works in the next show")
+        let newer = Task { await model.launch(shortcut) }
+        let secondStarted = await settle { launcher.calls.count == 2 }
+        XCTAssertTrue(secondStarted && model.launching, "the second launch did not start")
+        launcher.complete(0, code: 42)
+        let hungResult = await hung.value
+        XCTAssertTrue(hungResult != .opened, "the hung launch's result is stale")
+        XCTAssertTrue(model.launching, "the late result left the newer launch's flag set")
+        XCTAssertEqual(model.action(for: .enter), LauncherAction.none)
+        launcher.complete(1, code: 42)
+        let newerResult = await newer.value
+        XCTAssertEqual(newerResult, .opened)
+        XCTAssertFalse(model.launching)
+        launcher.finishAll()
+    }
+
+    /// #2601 (QA q1592 n3): a scan that never returns (an offline redirected folder) is given up at `scanDeadline`:
+    /// a show before it starts nothing, a show at it starts a new scan; the given-up scan's late entries are dropped
+    /// (even when they arrive before the newer scan's), and only the newer scan installs.
+    func testHungScanIsGivenUpAtTheDeadlineAndItsLateEntriesAreDropped() async {
+        let source = FakeSource([], gatedEach: true, script: [["Code"], ["Code", "Code Example"]])
+        let clock = Clock()
+        let model = makeModel(source, clock: clock)
+        XCTAssertTrue(model.willShow(), "the first show scans")
+        // The first scan must have called the source before the second starts, so the script's order holds.
+        let firstStarted = await eventually { source.scans == 1 }
+        XCTAssertTrue(firstStarted, "the first scan did not start")
+        await model.update(query: "code")
+        clock.now += LauncherModel.scanDeadline - 1
+        XCTAssertFalse(model.willShow(), "a show before the deadline waits for the scan in flight")
+        clock.now += 1
+        XCTAssertTrue(model.willShow(), "a show at the deadline gives the hung scan up and scans again")
+        let secondStarted = await eventually { source.scans == 2 }
+        XCTAssertTrue(secondStarted, "the second scan did not start")
+        XCTAssertFalse(model.willShow(), "the new scan is in flight and inside its own deadline")
+        // The given-up scan ends first: dropped, and the newer scan is still the one in flight.
+        source.release(scan: 1)
+        let handled = await eventually { model.droppedScans + model.scanGeneration >= 1 }
+        XCTAssertTrue(handled, "the first scan's entries never arrived")
+        XCTAssertEqual(model.droppedScans, 1)
+        XCTAssertEqual(model.scanGeneration, 0, "the given-up scan's entries were installed")
+        XCTAssertEqual(model.rows.count, 0)
+        source.release(scan: 2)
+        await model.waitForScan()
+        XCTAssertEqual(model.scanGeneration, 1)
+        XCTAssertEqual(model.rows.map(\.title), ["Code", "Code Example"], "the newer scan's entries are the rows")
+        XCTAssertEqual(source.scans, 2)
+    }
+
+    /// #2601 (QA q1592 n3): with the clock set back while a scan runs, its age cannot be told, so a show gives it up
+    /// and scans again (as a stale scan's age rescans); the given-up scan's entries are dropped when they arrive.
+    func testClockSetBackGivesUpAScanInFlight() async {
+        let source = FakeSource([], gatedEach: true, script: [["Code"], ["Code", "Code Example"]])
+        let clock = Clock()
+        let model = makeModel(source, clock: clock)
+        XCTAssertTrue(model.willShow())
+        let firstStarted = await eventually { source.scans == 1 }
+        XCTAssertTrue(firstStarted, "the first scan did not start")
+        clock.now -= 1
+        XCTAssertTrue(model.willShow(), "a set-back clock gives the scan in flight up")
+        let secondStarted = await eventually { source.scans == 2 }
+        XCTAssertTrue(secondStarted, "the second scan did not start")
+        source.release(scan: 2)
+        await model.waitForScan()
+        source.release(scan: 1)
+        let dropped = await eventually { model.droppedScans == 1 }
+        XCTAssertTrue(dropped, "the given-up scan's late entries were not dropped")
+        XCTAssertEqual(model.scanGeneration, 1)
+        await model.update(query: "code")
+        XCTAssertEqual(model.rows.map(\.title), ["Code", "Code Example"], "the late older entries did not replace them")
     }
 
     /// Hiding empties the rows and the error but keeps the scan.
@@ -487,7 +734,7 @@ final class LauncherAppTests: XCTestCase {
         await model.update(query: "example ed")
         guard case .launch(let shortcut) = model.action(for: .enter) else { return XCTFail("no app row") }
         let launched = await model.launch(shortcut)
-        XCTAssertTrue(launched)
+        XCTAssertEqual(launched, .opened)
         XCTAssertEqual(recorder.calls.map(\.lastPathComponent), ["Example Editor.lnk"])
     }
 

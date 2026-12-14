@@ -239,15 +239,19 @@ public enum StartMenuLaunch {
         info.cbSize = DWORD(MemoryLayout<SHELLEXECUTEINFOW>.size)
         info.fMask = Win32.seeMaskFlagNoUI | Win32.seeMaskNoAsync
         info.nShow = Win32.swShowNormal
+        // #2601 (QA q1592 n4): GetLastError is read right after ShellExecuteExW, inside the closures, before the
+        // path and verb buffers are freed (freeing them may call into the heap, which can set the thread's last error).
+        var lastError: DWORD = 0
         let opened = path.withCString(encodedAs: UTF16.self) { file in
             "open".withCString(encodedAs: UTF16.self) { verb -> Bool in
                 info.lpFile = file
                 info.lpVerb = verb
-                return ShellExecuteExW(&info)
+                let succeeded = ShellExecuteExW(&info)
+                if !succeeded { lastError = GetLastError() }
+                return succeeded
             }
         }
         if opened { return maxErrorCode + 1 }
-        let lastError = GetLastError()
         let instance = Int(bitPattern: info.hInstApp)
         if (1...maxErrorCode).contains(instance) { return instance }
         return lastError == 0 ? 0 : -Int(lastError)
