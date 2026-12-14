@@ -236,7 +236,7 @@ final class CommandRouterRoutingTests: XCTestCase {
             for _ in 0..<iterations { sink += registry.commandSearchEntries().count }
             XCTAssertEqual(sink, 300 * iterations)
         }
-        let usPerCall = Double(elapsed.components.attoseconds) / 1e12 / Double(iterations)
+        let usPerCall = (Double(elapsed.components.seconds) * 1e6 + Double(elapsed.components.attoseconds) / 1e12) / Double(iterations)
         print("⏱  commandSearchEntries (300 cmds): \(String(format: "%.1f", usPerCall)) µs/call")
         // Memoized: ~0.1µs/call (cache hit). An unmemoized rebuild is ~300µs/call in
         // debug — a 10µs ceiling catches a regression that drops the cache without

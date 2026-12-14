@@ -114,7 +114,7 @@ final class SearchScoreTests: XCTestCase {
             }
             XCTAssertEqual(hits, 4000) // every bookmark matches "pods", no app does
         }
-        let ms = Double(elapsed.components.attoseconds) / 1e15
+        let ms = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
         print("⏱  scored 4800 candidates in \(String(format: "%.3f", ms)) ms")
         // The 50 ms budget is the Mac app's (under the launcher debounce). The Windows CI job runs a debug build on a
         // shared runner with no shipped app to hold it to (40-58 ms seen, #2559 QA q1539): a looser bound there still
