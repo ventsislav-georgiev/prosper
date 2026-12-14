@@ -2,11 +2,13 @@
 // exe (no console window) with one UI thread: a message-only window, the message loop that also drains Swift's main
 // queue (MessageLoop.swift), and a tray icon whose menu quits (Tray.swift).
 //
-//   Prosper.exe              runs the loop with the tray icon until "Quit Prosper"
+//   Prosper.exe              runs the loop with the tray icon and (#2577) the snippet keyboard hook until "Quit Prosper"
 //   Prosper.exe --selftest   posts a WM_APP message to the loop's window, schedules a `Task { @MainActor in }` and a
 //                            `DispatchQueue.main.async` block and checks all three ran on the loop thread; then
-//                            (#2568) creates the data folder and fetches the device key twice (dataKeySelfTest). When
-//                            all of it passed it prints "selftest ok: message, mainactor, mainqueue, datakey" and exits
+//                            (#2568) creates the data folder and fetches the device key twice (dataKeySelfTest), and
+//                            (#2577) drives one snippet expansion through the hook's router onto a recorder, with no
+//                            hook and no SendInput (snippetSelfTest). When all of it passed it prints "selftest ok:
+//                            message, mainactor, mainqueue, datakey, snippets" and exits
 //                            0, else (or after 10 s) it prints what did not, and exits 1. Output goes to the inherited
 //                            stdout (Console in MessageLoop.swift); windows-core.yml redirects it to a file and checks
 //                            the line.
@@ -23,7 +25,7 @@ import WinSDK
 /// another thread is reported, not a data race.
 final class SelfTestRecord: @unchecked Sendable {
     static let names = ["message", "mainactor", "mainqueue"]
-    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey"
+    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets"
     private let lock = NSLock()
     private var threads: [String: DWORD] = [:]
 
@@ -98,6 +100,7 @@ func runSelfTest() -> Int32 {
         }
     }
     if let problem = dataKeySelfTest() { problems.append(problem) }
+    if let problem = MainActor.assumeIsolated({ snippetSelfTest() }) { problems.append(problem) }
     if code == 0, problems.isEmpty {
         Console.out(SelfTestRecord.okLine)
         return 0
@@ -129,11 +132,71 @@ func dataKeySelfTest() -> String? {
     }
 }
 
-/// The app: the loop with the tray icon until "Quit Prosper". Returns the exit code.
+/// #2577, the self-test's snippet part, with no hook and no SendInput: a one-snippet library in memory (";st" -> "ok"),
+/// the keyboard on a recorder, a focus that reads as a plain edit field in notepad.exe. The three keys go through the
+/// router; the last must be swallowed, and the one batch the recorder holds must erase 2 characters (the field holds
+/// ";s", the "t" was swallowed), type "ok", carry the own-event tag on every event; a tagged key must be passed through.
+/// Nil when it passed, else what failed.
+@MainActor
+func snippetSelfTest() -> String? {
+    let json = #"{"snippets":[{"name":"selftest","keyword":";st","text":"ok"}]}"#
+    let library = WindowsSnippetLibrary(read: { Data(json.utf8) })
+    let field = FocusReading(focusWindow: 1, exeName: "notepad.exe", windowClass: "notepad", security: .notSecure)
+    let recorder = SyntheticKeyRecorder()
+    let keyboard = WindowsSnippetKeyboard(send: { recorder.send($0) }, schedule: { recorder.schedule($0) },
+                                          focus: { field })
+    let router = WindowsSnippets.router(library: library, preferences: WindowsSnippetPreferences(autoExpandActive: true),
+                                        keyboard: keyboard, focus: { field })
+    // VK_OEM_1 (';' on a US layout), 'S', 'T'.
+    let swallowed = [(UInt32(0xBA), ";"), (0x53, "s"), (0x54, "t")].map { key, typed in
+        router.handle(SnippetKeyEvent(virtualKey: key, typed: typed))
+    }
+    recorder.runPending()
+    if swallowed != [false, false, true] { return "snippets: swallowed \(swallowed), expected only the last key" }
+    guard recorder.batches.count == 1, let batch = recorder.batches.last else {
+        return "snippets: \(recorder.batches.count) batches recorded, expected 1"
+    }
+    let summary = SyntheticBatchSummary(batch)
+    if summary.backspaces != 2 || summary.text != "ok" || summary.leftArrows != 0 {
+        return "snippets: batch erased \(summary.backspaces), typed \(summary.text.count) characters, expected 2 and \"ok\""
+    }
+    if !summary.allTagged || !summary.pairsBalanced { return "snippets: the batch is not all tagged press-release pairs" }
+    let own = SnippetKeyEvent(virtualKey: 0x54, extraInfo: WindowsSnippetKeyboard.ownEventTag, typed: "t")
+    if router.handle(own) { return "snippets: a tagged own event was swallowed" }
+    return nil
+}
+
+/// #2577: the snippet expander on the real hook, keyboard and focus, over the data folder's snippets.json. Nil (logged)
+/// when the data folder does not resolve or the hook is refused; the shell runs on without snippets.
+@MainActor
+func startSnippets() -> KeyboardHookRouter? {
+    guard let keyboard = WindowsSnippetKeyboard.live() else { return nil }
+    let folder: DataFolder
+    do {
+        folder = try DataFolder.standard().create()
+    } catch {
+        Console.error("prosper: snippets off, the data folder failed: \(error)")
+        return nil
+    }
+    keyboard.report = { Console.error("prosper: \($0)") }
+    let router = WindowsSnippets.router(library: WindowsSnippetLibrary(file: folder.snippetsFile),
+                                        preferences: WindowsSnippetPreferences(), keyboard: keyboard,
+                                        focus: { Win32Focus.read() })
+    let result = KeyboardHook.install(router)
+    guard result.installed else {
+        Console.error("prosper: snippets off, SetWindowsHookExW failed, error \(result.error)")
+        return nil
+    }
+    return router
+}
+
+/// The app: the loop with the tray icon and the snippet hook until "Quit Prosper". Returns the exit code.
 func runShell() -> Int32 {
     guard let loop = MessageLoop() else { return 1 }
     let tray = Tray.add(onQuit: { loop.quit(0) })
+    let snippets = MainActor.assumeIsolated { startSnippets() }
     let code = loop.run()
+    if snippets != nil { MainActor.assumeIsolated { KeyboardHook.uninstall() } }
     tray?.remove()
     return code
 }
