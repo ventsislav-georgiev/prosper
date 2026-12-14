@@ -64,10 +64,10 @@ final class Tray {
     /// NIM_ADD, then NIM_SETVERSION 4 (right click arrives as WM_CONTEXTMENU). A failed version call keeps the old
     /// callback style (right click as WM_RBUTTONUP); both carry the event in the low word of lParam.
     private func addIcon() -> Bool {
-        guard Shell_NotifyIconW(0x0, &data).boolValue else { return false }  // NIM_ADD
+        guard Shell_NotifyIconW(0x0, &data) else { return false }  // NIM_ADD
         added = true
         data.uVersion = 4  // NOTIFYICON_VERSION_4
-        versionFour = Shell_NotifyIconW(0x4, &data).boolValue  // NIM_SETVERSION
+        versionFour = Shell_NotifyIconW(0x4, &data)  // NIM_SETVERSION
         return true
     }
 
@@ -111,7 +111,7 @@ final class Tray {
         let appended = "Quit Prosper".withCString(encodedAs: UTF16.self) {
             AppendMenuW(menu, 0x0, UINT_PTR(Tray.quitCommand), $0)  // MF_STRING
         }
-        guard appended.boolValue else { return }
+        guard appended else { return }
         var point = POINT()
         _ = GetCursorPos(&point)
         _ = SetForegroundWindow(hwnd)

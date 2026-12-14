@@ -54,7 +54,7 @@ enum Console {
             if !triedConsole {
                 triedConsole = true
                 // ATTACH_PARENT_PROCESS = (DWORD)-1; GENERIC_WRITE, FILE_SHARE_WRITE, OPEN_EXISTING.
-                if AttachConsole(DWORD(bitPattern: -1)).boolValue {
+                if AttachConsole(DWORD(bitPattern: -1)) {
                     consoleOut = "CONOUT$".withCString(encodedAs: UTF16.self) {
                         CreateFileW($0, DWORD(0x4000_0000), DWORD(0x0000_0002), nil, DWORD(3), 0, nil)
                     }
@@ -197,7 +197,7 @@ final class MessageLoop {
     /// gone).
     @discardableResult
     func post(_ message: UINT, wParam: WPARAM = 0, lParam: LPARAM = 0) -> Bool {
-        PostMessageW(hwnd, message, wParam, lParam).boolValue
+        PostMessageW(hwnd, message, wParam, lParam)
     }
 
     /// Ends `run()` with `code` once the current turn finishes. Call on the loop thread.
@@ -211,7 +211,7 @@ final class MessageLoop {
     func run() -> Int32 {
         var msg = MSG()
         while true {
-            while PeekMessageW(&msg, nil, 0, 0, Win32.pmRemove).boolValue {
+            while PeekMessageW(&msg, nil, 0, 0, Win32.pmRemove) {
                 if msg.message == Win32.wmQuit {
                     return quitCode ?? Int32(truncatingIfNeeded: msg.wParam)
                 }
