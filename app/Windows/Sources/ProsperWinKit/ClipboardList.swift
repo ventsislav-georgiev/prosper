@@ -293,10 +293,26 @@ public final class ClipboardListModel {
     }
 
     /// A row's title on one line: the display title with line breaks and tabs as spaces, cut to `maxTitleLength`.
+    /// #2572: an image row the user did not rename reads "Image, W x H, about N KB" (`imageTitle`).
     static func title(of item: ClipboardItem) -> String {
+        if item.title?.isEmpty != false, let image = imageTitle(of: item) { return image }
         let flat = item.displayTitle.map { $0.isNewline || $0 == "\t" ? " " : String($0) }.joined()
         guard flat.count > maxTitleLength else { return flat }
         return String(flat.prefix(maxTitleLength - 1)) + "…"
+    }
+
+    /// #2572: a stored image's row: "Image, W x H, about N KB", W and H from the store's "Image W×H" preview and N the
+    /// PNG's size in KB, rounded, at least 1. "about" (QA q1590 n7): sizes shown for clipboard rows are estimates.
+    /// Nil for any other row or a preview not in that form (an oversize image's "Image W×H — too large to store",
+    /// which has no bytes stored, keeps its preview).
+    static func imageTitle(of item: ClipboardItem) -> String? {
+        guard item.kind == .image, item.preview.hasPrefix("Image ") else { return nil }
+        let sides = item.preview.dropFirst("Image ".count).split(separator: "×", omittingEmptySubsequences: false)
+        guard sides.count == 2, let width = Int(sides[0]), let height = Int(sides[1]), width > 0, height > 0 else {
+            return nil
+        }
+        let kilobytes = max(1, item.byteCount / 1024 + (item.byteCount % 1024 >= 512 ? 1 : 0))
+        return "Image, \(width) x \(height), about \(kilobytes) KB"
     }
 
     /// The filter row's name for a kind.
@@ -416,7 +432,7 @@ public final class ClipboardListSession {
     @discardableResult
     public func copyAndPaste(_ item: ClipboardItem) -> ClipboardPasteOutcome {
         guard copy(item) else {
-            report("clipboard list: copying the row failed" + (item.kind == .image ? " (images are not copied back yet)" : ""))
+            report("clipboard list: copying the row failed")
             return .copyFailed
         }
         model.movePastedToTop(item)

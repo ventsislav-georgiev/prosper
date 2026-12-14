@@ -22,9 +22,11 @@
 //                            remembered window; no real copy, restore or paste), then registers and unregisters
 //                            Alt+Shift+V (taken by another app, error 1409: logged, passes) (historySelfTest), and
 //                            (#2598) reads both Start-menu Programs folders through SHGetKnownFolderPath and scans
-//                            them, capped (StartMenuCatalog.selfTest).
-//                            When all of it passed it prints "selftest ok:
-//                            message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps" and exits
+//                            them, capped (StartMenuCatalog.selfTest), and (#2572) puts a 4x3 DIB on the real
+//                            clipboard, records it as a PNG image row through WIC and copies it back as PNG and
+//                            CF_DIB (ClipboardImages.selfTest).
+//                            When all of it passed it prints "selftest ok: message, mainactor, mainqueue, datakey,
+//                            snippets, clipboard, launcher, history, apps, images" and exits
 //                            0, else (or after 10 s) it prints what did not, and exits 1. Output goes to the inherited
 //                            stdout (Console in MessageLoop.swift); windows-core.yml redirects it to a file and checks
 //                            the line.
@@ -46,7 +48,7 @@ import WinSDK
 /// another thread is reported, not a data race. #2574: "launcher" is the LauncherModel's answer, awaited on the loop.
 final class SelfTestRecord: @unchecked Sendable {
     static let names = ["message", "mainactor", "mainqueue", "launcher"]
-    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps"
+    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps, images"
     private let lock = NSLock()
     private var threads: [String: DWORD] = [:]
 
@@ -142,6 +144,9 @@ func runSelfTest() -> Int32 {
     if let problem = MainActor.assumeIsolated({ popupSelfTest() }) { problems.append(problem) }
     if let problem = MainActor.assumeIsolated({ historySelfTest(owner: owner) }) { problems.append(problem) }
     if let problem = StartMenuCatalog.selfTest(log: { Console.error("prosper: \($0)") }) { problems.append(problem) }
+    if let problem = MainActor.assumeIsolated({ ClipboardImages.selfTest(owner: owner, log: { Console.error("prosper: " + $0) }) }) {
+        problems.append(problem)
+    }
     if code == 0, problems.isEmpty {
         Console.out(SelfTestRecord.okLine)
         return 0

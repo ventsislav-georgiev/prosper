@@ -38,12 +38,33 @@ final class ClipboardListenerTests: XCTestCase {
         /// #2594: the calls in order ("seq", "open", "close", "write", "set:<name>").
         var calls: [String] = []
 
+        /// #2572: the image formats on the clip, their GlobalSize when set (else their byte count), and every image
+        /// call: "has:<format>", "size:<format>", "bytes:<format>:<maxBytes>".
+        var images: [ClipboardImageFormat: [UInt8]] = [:]
+        var imageSizeOverride: Int?
+        var imageCalls: [String] = []
+
         /// Another application's copy.
-        func put(text: String? = nil, files: [String] = [], formats: [String: UInt32?] = [:]) {
+        func put(text: String? = nil, files: [String] = [], formats: [String: UInt32?] = [:],
+                 images: [ClipboardImageFormat: [UInt8]] = [:]) {
             clipText = text
             clipFiles = files
             self.formats = formats
+            self.images = images
             sequence += 1
+        }
+
+        func hasImage(_ format: ClipboardImageFormat) -> Bool {
+            imageCalls.append("has:" + format.rawValue)
+            return images[format] != nil
+        }
+        func imageByteCount(_ format: ClipboardImageFormat) -> Int? {
+            imageCalls.append("size:" + format.rawValue)
+            return images[format].map { imageSizeOverride ?? $0.count }
+        }
+        func imageBytes(_ format: ClipboardImageFormat, maxBytes: Int) -> [UInt8]? {
+            imageCalls.append("bytes:\(format.rawValue):\(maxBytes)")
+            return images[format].map { Array($0.prefix(maxBytes)) }
         }
 
         func sequenceNumber() -> Int { calls.append("seq"); return sequence }
@@ -86,6 +107,7 @@ final class ClipboardListenerTests: XCTestCase {
             switch content {
             case .text(let string): put(text: string)
             case .files(let paths): put(files: paths)
+            case .image(let png, let dib): put(images: [.png: [UInt8](png), .dib: dib])
             }
             return true
         }

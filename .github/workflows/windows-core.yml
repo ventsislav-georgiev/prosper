@@ -169,7 +169,7 @@ jobs:
           Write-Host "stdout: $stdout"
           Write-Host "stderr: $stderr"
           if ($p.ExitCode -ne 0) { throw "Prosper.exe --selftest exited $($p.ExitCode)" }
-          if ($stdout -ne 'selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps') { throw "Prosper.exe --selftest printed '$stdout'" }
+          if ($stdout -ne 'selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps, images') { throw "Prosper.exe --selftest printed '$stdout'" }
           # The pump must wait on libdispatch's main-queue handle; the 16 ms RunLoop fallback passing here would hide a
           # lost hook (#2567).
           if ($stderr -notmatch 'main-queue pump: dispatch handle') { throw "Prosper.exe --selftest used the fallback pump: '$stderr'" }

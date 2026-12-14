@@ -12,6 +12,10 @@ extension Win32 {
     /// CF_UNICODETEXT and CF_HDROP, the standard clipboard formats.
     public static let cfUnicodeText: UINT = 13
     public static let cfHDrop: UINT = 15
+    /// #2572: CF_DIB and CF_DIBV5, the standard bitmap formats (a BITMAPINFOHEADER or BITMAPV5HEADER, then the
+    /// colour table or masks, then the pixels). Windows synthesizes each from the other and from CF_BITMAP.
+    public static let cfDib: UINT = 8
+    public static let cfDibV5: UINT = 17
     /// GMEM_MOVEABLE: the clipboard takes only movable global memory.
     public static let gmemMoveable: UINT = 0x0002
     /// #2594 round 2 (QA q1588 n1): the delayed-rendering messages sent to the clipboard owner. WM_RENDERFORMAT

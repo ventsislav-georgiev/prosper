@@ -4,9 +4,8 @@
 //   - AddClipboardFormatListener on the loop's message-only window; each WM_CLIPBOARDUPDATE calls
 //     `clipboardDidUpdate()`. GetClipboardSequenceNumber is the snapshot's changeCount (the Mac's changeCount).
 //   - The clipboard is opened with OpenClipboard, retried `openRetries` times with a short backoff, because another
-//     process can hold it open. Read in C2's order: the privacy formats, then CF_HDROP (files, by path), then
-//     CF_UNICODETEXT. Images are W8: no image format is read, so an image-only clip classifies as nothing, as an
-//     image whose PNG did not encode does in C2.
+//     process can hold it open. Read in C2's order: the privacy formats, then CF_HDROP (files, by path), then (#2572,
+//     W8) the image (the registered "PNG", else CF_DIBV5, else CF_DIB; ClipboardImages.swift), then CF_UNICODETEXT.
 //   - The privacy formats are the Windows equivalents of C2's concealed markers. Any one present puts
 //     `concealedMarker` into the snapshot's markers, so ProsperCore's `ClipboardCapture.decide` skips the clip; the
 //     policy is never re-implemented here.
@@ -36,6 +35,8 @@ public enum ClipboardContent: Sendable, Equatable {
     case text(String)
     /// CF_HDROP: native file paths (`C:\Users\example\a.txt`).
     case files([String])
+    /// #2572: an image, as the registered "PNG" format and CF_DIB (converted from the PNG by the codec).
+    case image(png: Data, dib: [UInt8])
 }
 
 /// #2569: the seam around every Win32 clipboard call. The read calls are made only between a successful `open()` and
@@ -73,6 +74,35 @@ public protocol ClipboardSource: AnyObject {
     func setData(named name: String, bytes: [UInt8]) -> Bool
     /// The backoff between two OpenClipboard attempts (Sleep).
     func pause(milliseconds: Int)
+    /// #2572: IsClipboardFormatAvailable for an image format (the registered "PNG", CF_DIBV5, CF_DIB).
+    func hasImage(_ format: ClipboardImageFormat) -> Bool
+    /// #2572: the image format's size in bytes (GetClipboardData, then GlobalSize; no lock, no copy); nil when there
+    /// is none.
+    func imageByteCount(_ format: ClipboardImageFormat) -> Int?
+    /// #2572: the image format's first `maxBytes` bytes (fewer when its GlobalSize is smaller); nil when there is
+    /// none or it does not lock.
+    func imageBytes(_ format: ClipboardImageFormat, maxBytes: Int) -> [UInt8]?
+}
+
+/// #2572: a source with no image formats (a clipboard that only takes text, as the launcher's copy fakes are).
+extension ClipboardSource {
+    public func hasImage(_ format: ClipboardImageFormat) -> Bool { false }
+    public func imageByteCount(_ format: ClipboardImageFormat) -> Int? { nil }
+    public func imageBytes(_ format: ClipboardImageFormat, maxBytes: Int) -> [UInt8]? { nil }
+}
+
+/// #2572: one image read inside the open section, converted after CloseClipboard.
+struct PendingImage {
+    var format: ClipboardImageFormat
+    var bytes: [UInt8]
+}
+
+/// One read inside one open section: C2's snapshot, the CF_UNICODETEXT length in units when it was over
+/// `maxTextUnits` (the snapshot's text is then only the preview), and (#2572) the image bytes still to convert.
+struct ClipboardRead {
+    var snapshot: ClipboardSnapshot
+    var oversizeUnits: Int?
+    var image: PendingImage?
 }
 
 /// #2569: WM_CLIPBOARDUPDATE to ClipboardStore rows, through ProsperCore's ClipboardCapture (C2).
@@ -132,6 +162,8 @@ public final class ClipboardListener {
     /// self-test reports it).
     public private(set) var rereads = 0
     private let source: any ClipboardSource
+    /// #2572: the image conversion (WIC on Windows).
+    private let codec: any ClipboardImageCodec
     /// C2's policy: the concealed markers, the caps, skipHistoryChange (Prosper's own writes).
     private var policy = ClipboardCapture()
     /// The sequence number last read; an update with the same number reads nothing.
@@ -139,9 +171,11 @@ public final class ClipboardListener {
     /// Where failures are told (main.swift: stderr).
     public var report: (String) -> Void = { _ in }
 
-    public init(source: any ClipboardSource, store: ClipboardStore) {
+    public init(source: any ClipboardSource, store: ClipboardStore,
+                codec: any ClipboardImageCodec = ClipboardImages.platformCodec()) {
         self.source = source
         self.store = store
+        self.codec = codec
     }
 
     /// Starts listening. The clip already on the clipboard is not captured (the Mac's `start` does the same). False
@@ -169,11 +203,24 @@ public final class ClipboardListener {
             report("clipboard busy after \(Self.openRetries + 1) attempts; change not read")
             return nil
         }
-        guard let read = outcome else {
+        guard var read = outcome else {
             report("clipboard changed during the read; dropped, the next update reads it")
             return nil
         }
         lastSequence = read.snapshot.changeCount
+        // #2572: the image's PNG, converted now that the clipboard is closed. A failed conversion records no image:
+        // the snapshot loses it and C2 decides on what is left (the text beside it, as the Mac's failed encode falls
+        // through to the text, ClipboardMonitor.read), and it is reported.
+        if let pending = read.image {
+            if let converted = codec.png(from: pending.bytes, format: pending.format) {
+                read.snapshot.image = ClipboardSnapshot.Image(pixelWidth: converted.width, pixelHeight: converted.height,
+                                                              width: converted.width, height: converted.height,
+                                                              png: converted.png)
+            } else {
+                report("clipboard image (\(pending.format.rawValue), \(pending.bytes.count) bytes) did not convert "
+                       + "to PNG; not recorded")
+            }
+        }
         var decision = policy.decide(read.snapshot)
         // q1579 n2: an oversize CF_UNICODETEXT, decided by C2 on its preview, is recorded as C2's oversize text row
         // (byteCount and preview, no blob), never as the preview's text.
@@ -224,17 +271,27 @@ public final class ClipboardListener {
         return (true, failed)
     }
 
-    /// Copy-back of a history row: a textual row's text, a file row's path. Images are W8: false.
+    /// Copy-back of a history row: a textual row's text, a file row's path, (#2572) an image row's PNG and its CF_DIB.
+    /// False when there is nothing to put (an oversize row, a blob that is gone, a PNG that does not convert to a DIB:
+    /// reported) or the copy failed.
     @discardableResult
     public func copy(_ item: ClipboardItem) -> Bool {
-        guard let content = Self.content(of: item, in: store) else { return false }
+        guard let content = Self.content(of: item, in: store, codec: codec) else {
+            if item.kind == .image { report("clipboard copy-back: the image row has no PNG that converts to a DIB") }
+            return false
+        }
         return copy(content)
     }
 
-    /// What copying `item` back puts on the clipboard; nil for an image or a row whose text is gone.
-    static func content(of item: ClipboardItem, in store: ClipboardStore) -> ClipboardContent? {
+    /// What copying `item` back puts on the clipboard; nil for a row whose text or image is gone (an oversize row has
+    /// none) or (#2572) whose PNG the codec does not convert to CF_DIB.
+    static func content(of item: ClipboardItem, in store: ClipboardStore,
+                        codec: any ClipboardImageCodec) -> ClipboardContent? {
         if item.kind.isTextual { return store.text(for: item).map(ClipboardContent.text) }
         if item.kind == .file, let path = item.sourcePath { return .files([nativePath(path)]) }
+        if item.kind == .image, let png = store.imageData(for: item), let dib = codec.dib(fromPNG: png) {
+            return .image(png: png, dib: dib)
+        }
         return nil
     }
 
@@ -247,6 +304,14 @@ public final class ClipboardListener {
 
     /// Runs `body` with the clipboard open, closing it after. OpenClipboard is tried once and then `openRetries` more
     /// times, waiting n x `backoffMilliseconds` before retry n. Nil when every attempt failed.
+    ///
+    /// shortcut: (#2572, QA q1590 n6) the wait stays a plain Sleep. A clipboard monitor (cbdhsvc, rdpclip) that reads a
+    /// format Prosper promised sends this thread WM_RENDERFORMAT while it holds the clipboard, and a Sleep does not
+    /// serve it, so the retries can run out (seen only as a self-test flake). MsgWaitForMultipleObjectsEx with
+    /// QS_SENDMESSAGE plus PeekMessageW(PM_QS_SENDMESSAGE) would serve it, but it runs any sent message's window
+    /// procedure inside `copy` and `clipboardDidUpdate`, which are not written to be re-entered (a sent message that
+    /// reaches the listener would open a nested read mid-copy); not cheap and not safe here. Prosper writes no
+    /// delayed format today (every copy-back sets its data at once), so nothing of its own can be asked for.
     private func withOpenClipboard<T>(_ body: () -> T) -> T? {
         var attempt = 0
         while !source.open() {
@@ -270,7 +335,7 @@ public final class ClipboardListener {
     /// never opens or closes the clipboard, so no second WM_CLIPBOARDUPDATE comes. The re-read finds the formats
     /// rendered and fetches without a render. Another writer cannot change the clipboard while it is open here, so a
     /// move inside one section is a render; two renders in a row are not expected, and then the read is dropped.
-    private func readChecked() -> (snapshot: ClipboardSnapshot, oversizeUnits: Int?)? {
+    private func readChecked() -> ClipboardRead? {
         for attempt in 1...Self.readAttempts {
             let before = source.sequenceNumber()
             let read = read(sequence: before)
@@ -280,15 +345,29 @@ public final class ClipboardListener {
         return nil
     }
 
-    /// The clipboard as C2's snapshot, read only as far as the decision reaches (markers, then files, then text), so a
-    /// concealed clip's text is never read. CF_UNICODETEXT is measured by GlobalSize first (q1579 n2): over
-    /// `maxTextUnits` only `previewUnits` are decoded.
-    private func read(sequence: Int) -> (snapshot: ClipboardSnapshot, oversizeUnits: Int?) {
+    /// The clipboard as C2's snapshot, read only as far as the decision reaches (markers, then files, then the image,
+    /// then text), so a concealed clip's image and text are never read. CF_UNICODETEXT is measured by GlobalSize first
+    /// (q1579 n2): over `maxTextUnits` only `previewUnits` are decoded.
+    ///
+    /// #2572: the image step (`readImage`) either ends the read (an image over C2's pixel cap, or one this change does
+    /// not record) or hands its bytes over to be converted after CloseClipboard; the text is then read too, as the
+    /// row a failed conversion falls back to (the Mac reads it for the same reason when it encodes later, #2363).
+    private func read(sequence: Int) -> ClipboardRead {
         var snapshot = ClipboardSnapshot(changeCount: sequence, markers: privacyMarkers())
-        if ClipboardCapture.isConcealed(snapshot.markers) { return (snapshot, nil) }
+        if ClipboardCapture.isConcealed(snapshot.markers) { return ClipboardRead(snapshot: snapshot) }
         snapshot.fileURLs = source.files().map { URL(fileURLWithPath: $0) }
-        if !snapshot.fileURLs.isEmpty { return (snapshot, nil) }
-        guard let bytes = source.textByteCount(), bytes > 0 else { return (snapshot, nil) }
+        if !snapshot.fileURLs.isEmpty { return ClipboardRead(snapshot: snapshot) }
+        var pending: PendingImage?
+        switch readImage(record: policy.records(changeCount: sequence)) {
+        case .decided(let image):
+            snapshot.image = image
+            return ClipboardRead(snapshot: snapshot)
+        case .convert(let image):
+            pending = image
+        case .nothing:
+            break
+        }
+        guard let bytes = source.textByteCount(), bytes > 0 else { return ClipboardRead(snapshot: snapshot, image: pending) }
         let units = bytes / 2
         if units > Self.maxTextUnits {
             let preview = source.text(maxUnits: Self.previewUnits)
@@ -296,11 +375,49 @@ public final class ClipboardListener {
             // QA q1588 n3: GlobalSize is the allocation, not the string. A preview shorter than `previewUnits` stopped
             // at the string's NUL (the decode keeps one UTF-16 unit per unit read: a lone surrogate becomes one
             // U+FFFD), so it is the whole string: plain text, decided by C2 as any other, not an oversize row.
-            if let preview, preview.utf16.count < Self.previewUnits { return (snapshot, nil) }
-            return (snapshot, units)
+            if let preview, preview.utf16.count < Self.previewUnits {
+                return ClipboardRead(snapshot: snapshot, image: pending)
+            }
+            return ClipboardRead(snapshot: snapshot, oversizeUnits: units, image: pending)
         }
         snapshot.text = source.text(maxUnits: units)
-        return (snapshot, nil)
+        return ClipboardRead(snapshot: snapshot, image: pending)
+    }
+
+    /// #2572: what the image step found.
+    enum ImageRead {
+        /// No image to record: none on the clipboard, none whose header reads, or one over `maxImageBytes` (reported).
+        case nothing
+        /// C2 decides on this image as it stands, with no bytes read past its header: over C2's pixel cap (C2's
+        /// metadata-only row, as the Mac's oversize image), or a change history does not record (Prosper's own
+        /// copy-back: `encodeLater`, so C2 answers "image" and nothing is converted).
+        case decided(ClipboardSnapshot.Image)
+        /// The image's bytes, converted after CloseClipboard.
+        case convert(PendingImage)
+    }
+
+    /// #2572: the first image format present whose header gives a pixel size, in `ClipboardImageFormat`'s order
+    /// ("PNG", CF_DIBV5, CF_DIB): a format whose data or header does not read is passed over for the next. Its
+    /// GlobalSize is capped by `ClipboardImages.maxImageBytes` before its bytes are copied: over it, no format is
+    /// read further (the next one would be no smaller) and the skip is reported.
+    func readImage(record: Bool) -> ImageRead {
+        for format in ClipboardImageFormat.allCases where source.hasImage(format) {
+            guard let byteCount = source.imageByteCount(format), byteCount > 0,
+                  let header = source.imageBytes(format, maxBytes: ClipboardImages.headerBytes),
+                  let size = ClipboardImages.dimensions(of: header, format: format) else { continue }
+            if ClipboardCapture.isOversizeImage(width: size.width, height: size.height) || !record {
+                return .decided(ClipboardSnapshot.Image(pixelWidth: size.width, pixelHeight: size.height,
+                                                        width: size.width, height: size.height, encodeLater: !record))
+            }
+            guard byteCount <= ClipboardImages.maxImageBytes else {
+                report("clipboard image (\(format.rawValue), \(byteCount) bytes) is over the \(ClipboardImages.maxImageBytes)"
+                       + "-byte cap; not read")
+                return .nothing
+            }
+            guard let bytes = source.imageBytes(format, maxBytes: byteCount) else { continue }
+            return .convert(PendingImage(format: format, bytes: bytes))
+        }
+        return .nothing
     }
 
     /// The Windows privacy formats present, each with `concealedMarker`: ExcludeClipboardContentFromMonitorProcessing
@@ -491,6 +608,38 @@ public final class Win32ClipboardSource: ClipboardSource {
             return Self.set(Win32.cfUnicodeText, bytes)
         case .files(let paths):
             return Self.set(Win32.cfHDrop, DropFiles.encode(paths))
+        case .image(let png, let dib):
+            let pngFormat = format(ClipboardImages.pngFormatName)
+            return pngFormat != 0 && Self.set(pngFormat, [UInt8](png)) && Self.set(Win32.cfDib, dib)
+        }
+    }
+
+    /// #2572: the clipboard format number of an image format; 0 when "PNG" did not register.
+    private func formatID(_ image: ClipboardImageFormat) -> UINT {
+        switch image {
+        case .png: return format(ClipboardImages.pngFormatName)
+        case .dibV5: return Win32.cfDibV5
+        case .dib: return Win32.cfDib
+        }
+    }
+
+    public func hasImage(_ image: ClipboardImageFormat) -> Bool {
+        let id = formatID(image)
+        return id != 0 && IsClipboardFormatAvailable(id)
+    }
+
+    /// GetClipboardData (which renders a delayed or synthesized format) and GlobalSize; no lock, no copy.
+    public func imageByteCount(_ image: ClipboardImageFormat) -> Int? {
+        let id = formatID(image)
+        guard id != 0, let handle = GetClipboardData(id) else { return nil }
+        return Int(clamping: GlobalSize(handle))
+    }
+
+    public func imageBytes(_ image: ClipboardImageFormat, maxBytes: Int) -> [UInt8]? {
+        let id = formatID(image)
+        guard id != 0 else { return nil }
+        return withLocked(GetClipboardData(id)) { raw, size -> [UInt8] in
+            [UInt8](UnsafeRawBufferPointer(start: raw, count: min(size, max(maxBytes, 0))))
         }
     }
 
