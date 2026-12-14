@@ -24,7 +24,10 @@ concurrency:
 jobs:
   core:
     name: ProsperCore (Windows)
-    runs-on: windows-latest
+    # windows-2022 keeps Visual Studio 2022: windows-latest moved to VS 18, whose MSVC STL rejects Swift 6.4.3's
+    # Clang 21 ("STL1000: expected Clang 22 or newer"), and swift-crypto's BoringSSL (#2560) compiles C++ against it.
+    # Move back once the Swift toolchain ships Clang 22.
+    runs-on: windows-2022
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -37,10 +40,11 @@ jobs:
           swift-build: 6.4.3-RELEASE
 
       - name: Toolchain
-        run: swift --version
+        # The MSVC version too, so a runner image roll that changes the STL is visible in the log.
+        run: |
+          swift --version
+          Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC" -Directory | ForEach-Object FullName
 
       - name: Build and test
         working-directory: app/Core
-        # swift-crypto's BoringSSL (#2560) includes the MSVC STL, whose VS 18 headers reject Swift 6.4.3's Clang
-        # ("STL1000: expected Clang 22 or newer"); Microsoft's documented escape hatch lets the older Clang through.
-        run: swift test -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+        run: swift test
