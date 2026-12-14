@@ -25,6 +25,8 @@ tag from the now-released section and put it on the new top draft.
 - Keystrokes: typing a snippet keyword no longer stalls the keyboard while Prosper reads and decrypts your whole
   clipboard history, and the first key after a snippet or Text Replacements change no longer waits on macOS to
   re-read the replacements. (#2554)
+- Remote Terminal: the bundled dch is 1.290.2: a subagent that was stopped, or whose transcript holds very long
+  lines, no longer shows as Running for hours in the phone's Agents sheet and the X-ray Agents tab. (#2555)
 
 ## v2.197.0
 
