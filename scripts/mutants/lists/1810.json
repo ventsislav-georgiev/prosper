@@ -54,8 +54,8 @@
   {
    "name": "default-drift",
    "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
-   "old": "SettingsKeys.emojiGender, \"Emoji gender\", \"Completions\", SettingsKeys.Defaults.emojiGender,",
-   "new": "SettingsKeys.emojiGender, \"Emoji gender\", \"Completions\", EmojiGender.neutral,",
+   "old": "\"suppressOnTypo\", \"Don't complete when a typo is suspected\", \"Completions\", false,",
+   "new": "\"suppressOnTypo\", \"Don't complete when a typo is suspected\", \"Completions\", true,",
    "expect": "killed"
   },
   {
