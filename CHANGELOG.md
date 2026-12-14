@@ -22,6 +22,9 @@ tag from the now-released section and put it on the new top draft.
 
 - X-ray: tabs fill in about a second after opening instead of waiting about 10 seconds, and their reads stay on the
   fast connection instead of falling back to slow one-off reads. (#2552)
+- Keystrokes: typing a snippet keyword no longer stalls the keyboard while Prosper reads and decrypts your whole
+  clipboard history, and the first key after a snippet or Text Replacements change no longer waits on macOS to
+  re-read the replacements. (#2554)
 
 ## v2.197.0
 

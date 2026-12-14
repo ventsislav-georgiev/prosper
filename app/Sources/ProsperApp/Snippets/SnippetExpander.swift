@@ -82,6 +82,15 @@ final class SnippetExpander {
     }
     var frontmostPID: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     var secureInputActive: () -> Bool = { SecureInput.isActive }
+    /// #2554: the live placeholder context's reads, made only when a template asks (`LiveReads`). Seams so a test
+    /// counts them and never reads the clipboard store or the snippet files.
+    var readClipboard: () -> String? = { Pasteboard.general.string(forType: .string) }
+    var readHistoryEntry: (Int) -> String? = { n in
+        SnippetExpander.historyEntry(n, items: ClipboardStore.shared.items, text: { ClipboardStore.shared.text(for: $0) })
+    }
+    var readSnippetBodies: () -> (String) -> String? = {
+        SnippetExpander.snippetLookup(SnippetStore.all(), PhoneSnippetStore.live.sets())
+    }
     /// Wait between asking the target app forward and checking it came forward.
     var focusSettle: TimeInterval = 0.15
     /// Performs a decision (backspaces, typing or paste, caret). `arguments` feed a rich body.
@@ -284,12 +293,11 @@ final class SnippetExpander {
     /// pre-resolved custom placeholders for `template`) into plain values so the
     /// resulting context's closures stay pure — safe to call from the `nonisolated`
     /// planner without touching actor state.
+    /// #2554: the clipboard, clipboard history and snippet bodies are read the first time the template asks for them
+    /// (once per context, `LiveReads`), no longer up front: an expansion inside the key tap used to read the clipboard,
+    /// decrypt every clipboard-history entry from disk and load every snippet body for a template that used none.
     private func liveContext(template: String) -> PlaceholderContext {
-        let clip = Pasteboard.general.string(forType: .string)
-        let history: [String] = ClipboardStore.shared.items
-            .filter { $0.kind.isTextual }
-            .compactMap { ClipboardStore.shared.text(for: $0) ?? $0.preview }
-        let snippets = SnippetStore.all(), phone = PhoneSnippetStore.live.sets()
+        let reads = LiveReads(self)
         // Pre-resolve extension-contributed placeholders this template uses, keyed
         // by raw token body (what PlaceholderEngine passes to `custom`).
         var customs: [String: String] = [:]
@@ -301,11 +309,22 @@ final class SnippetExpander {
             }
         }
         var ctx = PlaceholderContext()
-        ctx.clipboard = { clip }
-        ctx.clipboardHistory = { n in (n >= 0 && n < history.count) ? history[n] : nil }
-        ctx.snippetByKeyword = Self.snippetLookup(snippets, phone)
+        ctx.clipboard = { MainActor.assumeIsolated { reads.clipboard() } }
+        ctx.clipboardHistory = { n in MainActor.assumeIsolated { reads.historyEntry(n) } }
+        ctx.snippetByKeyword = { key in MainActor.assumeIsolated { reads.snippet(key) } }
         ctx.custom = { _, raw in customs[raw] }
         return ctx
+    }
+
+    /// #2554: the `n`th textual clipboard-history entry (0 = newest), decrypted, else its preview: element `n` of the
+    /// list the context used to build in full. Decrypts that one entry only (`text`: the store's decrypting read).
+    static func historyEntry(_ n: Int, items: [ClipboardItem], text: (ClipboardItem) -> String?) -> String? {
+        var seen = 0   // a negative n matches no entry
+        for item in items where item.kind.isTextual {
+            if seen == n { return text(item) ?? item.preview }
+            seen += 1
+        }
+        return nil
     }
 
     func refreshKeywordsIfNeeded() {
@@ -315,17 +334,31 @@ final class SnippetExpander {
 
     /// #2514: the tap callback's form. The 30 s Text Replacements re-read is an NSSpellChecker XPC round trip, so it
     /// runs after the callback (`AutocompleteEngine.afterTap`, with the keyword rebuild a change asks for); this
-    /// keystroke matches against the keywords cached so far. A snippet edit (token bumped elsewhere) still rebuilds here.
+    /// keystroke matches against the keywords cached so far.
+    /// #2554: a token change (a snippet edit, a phone set sync, the first typed key after launch) rebuilds here from
+    /// the Text Replacements read so far; the re-read that rebuild used to make in the callback is queued with it.
     func refreshKeywordsInTap() {
-        if TextReplacements.isStale {
-            AutocompleteEngine.afterTap { [weak self] in self?.refreshKeywordsIfNeeded() }
+        let changed = cachedToken != SnippetStore.changeToken
+        if changed || TextReplacements.isStale {
+            AutocompleteEngine.afterTap { [weak self] in self?.rereadTextReplacements() }
         }
-        rebuildKeywordsIfNeeded()
+        if changed { rebuildKeywords() }
+    }
+
+    /// #2554: the queued re-read: a change bumps the token, and the keywords follow it here, not on the next key.
+    func rereadTextReplacements() {
+        TextReplacements.refresh()
+        if cachedToken != SnippetStore.changeToken { rebuildKeywords() }
     }
 
     private func rebuildKeywordsIfNeeded() {
         guard cachedToken != SnippetStore.changeToken else { return }
         TextReplacements.refresh()   // #732: re-read with every rebuild (a change bumps the token again)
+        rebuildKeywords()
+    }
+
+    /// The keyword list from the stores and the Text Replacements read so far (no re-read).
+    private func rebuildKeywords() {
         cachedKeywords = SnippetStore.effectiveKeywords()
         cachedToken = SnippetStore.changeToken
     }
@@ -544,5 +577,36 @@ final class SnippetExpander {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             Pasteboard.restore(previous, to: Pasteboard.general, ifChangeCount: written)
         }
+    }
+}
+
+/// #2554: one live context's reads, each made the first time the template asks for it and then kept, so a context
+/// reads the clipboard, a history entry or the snippet bodies at most once, and not at all when nothing asks.
+@MainActor
+private final class LiveReads {
+    private let expander: SnippetExpander
+    private var clip: String??
+    private var history: [Int: String?] = [:]
+    private var bodies: ((String) -> String?)?
+
+    init(_ expander: SnippetExpander) { self.expander = expander }
+
+    func clipboard() -> String? {
+        if let clip { return clip }
+        let value = expander.readClipboard()
+        clip = .some(value)
+        return value
+    }
+
+    func historyEntry(_ n: Int) -> String? {
+        if let kept = history[n] { return kept }
+        let value = expander.readHistoryEntry(n)
+        history[n] = .some(value)
+        return value
+    }
+
+    func snippet(_ key: String) -> String? {
+        if bodies == nil { bodies = expander.readSnippetBodies() }
+        return bodies?(key)
     }
 }

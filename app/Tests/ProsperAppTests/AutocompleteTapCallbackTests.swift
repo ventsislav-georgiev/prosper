@@ -295,4 +295,69 @@ final class AutocompleteTapCallbackTests: XCTestCase {
         XCTAssertGreaterThan(s.reads, 0)
         XCTAssertTrue(triggers().contains("zq2514b"), "the queued read rebuilt the keywords")
     }
+
+    /// #2554: the first key after a snippet change (here a Text Replacements change another path read, which bumps
+    /// the token like a snippet edit or a phone sync does) rebuilds the keywords inside the callback from what was
+    /// read so far, without the NSSpellChecker re-read it used to make there; that re-read is queued after it, and a
+    /// change it finds is live once the queued work ran.
+    func testSnippetChangeRebuildsInTheCallbackAndQueuesTheTextReplacementsRead() {
+        final class State: @unchecked Sendable {
+            var clock = Date(timeIntervalSince1970: 3_000_000)
+            var dict = ["zq2554a": "A"]
+            var reads = 0
+        }
+        let s = State()
+        let savedRead = TextReplacements.read, savedNow = TextReplacements.now
+        let keys = ["snippetsEnabled", "snippetsAutoExpand", "snippetsTextReplacements"]
+        let savedPrefs = keys.map { Preferences.defaults.object(forKey: $0) }
+        let expander = SnippetExpander.shared
+        let savedExecute = expander.execute, savedPrompt = expander.prompt, savedSecure = expander.secureInputActive
+        TextReplacements.now = { s.clock }
+        TextReplacements.read = { s.reads += 1; return s.dict }
+        Preferences.snippetsEnabled = true
+        Preferences.snippetsAutoExpand = true
+        Preferences.snippetsTextReplacements = true
+        expander.execute = { _, _, _ in }          // never posts a key event
+        expander.prompt = { _, _, _ in }           // never shows a panel
+        expander.secureInputActive = { false }     // never reads the Mac's secure input state
+        defer {
+            TextReplacements.read = { [:] }
+            TextReplacements.refresh()
+            TextReplacements.read = savedRead
+            TextReplacements.now = savedNow
+            for (k, v) in zip(keys, savedPrefs) { Preferences.defaults.set(v, forKey: k) }
+            expander.execute = savedExecute
+            expander.prompt = savedPrompt
+            expander.secureInputActive = savedSecure
+        }
+        func triggers() -> Set<String> { Set(expander.cachedKeywords.map(\.trigger)) }
+        func type(_ keyCode: Int64, _ typed: String) -> Bool {
+            expander.handle(keyCode: keyCode, typed: typed, controlHeld: false, optionHeld: false,
+                            commandHeld: false, bundleId: nil)
+        }
+        TextReplacements.refresh()
+        expander.refreshKeywordsIfNeeded()
+        XCTAssertTrue(triggers().contains("zq2554a"))
+        _ = type(123, "")                          // ← clears the trigger buffer
+        XCTAssertEqual(hops.count, 0, "in sync: nothing is queued")
+
+        // Another path (an app activation) reads a new replacement: the token moves, the keywords have not.
+        s.dict["zq2554b"] = "B"
+        TextReplacements.refresh()
+        XCTAssertFalse(triggers().contains("zq2554b"))
+        s.reads = 0
+        XCTAssertFalse(type(12, "q"))
+        XCTAssertEqual(s.reads, 0, "the token-change rebuild re-read Text Replacements inside the callback")
+        XCTAssertTrue(triggers().contains("zq2554b"), "this key matches against the rebuilt keywords")
+        XCTAssertEqual(hops.count, 1, "the re-read is queued after the callback")
+        XCTAssertFalse(type(12, "q"))
+        XCTAssertEqual(hops.count, 1, "rebuilt and fresh: the next key queues nothing")
+
+        s.dict["zq2554c"] = "C"
+        runHops()
+        XCTAssertEqual(s.reads, 1, "the queued work read Text Replacements once")
+        XCTAssertTrue(triggers().contains("zq2554c"), "a change the queued read found is live at once")
+        XCTAssertFalse(type(12, "q"))
+        XCTAssertEqual(hops.count, 0, "the queued read left the keywords in sync")
+    }
 }

@@ -13,7 +13,7 @@
   {
    "name": "snippet-refresh-not-queued",
    "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
-   "old": "            AutocompleteEngine.afterTap { [weak self] in self?.refreshKeywordsIfNeeded() }\n",
+   "old": "            AutocompleteEngine.afterTap { [weak self] in self?.rereadTextReplacements() }\n",
    "new": "            _ = 0\n",
    "expect": "killed",
    "filter": "AutocompleteTapCallbackTests"
