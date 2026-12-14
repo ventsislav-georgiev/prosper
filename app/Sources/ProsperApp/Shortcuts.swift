@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Foundation
+import ProsperCore
 
 /// A rebindable key combination: a virtual key code plus a Carbon modifier mask
 /// (kVK_* / cmdKey|optionKey|controlKey|shiftKey), with a cached display string.
@@ -8,6 +9,13 @@ struct KeyCombo: Codable, Equatable, Hashable, Sendable {
     var keyCode: UInt32
     var carbonModifiers: UInt32
     var display: String
+}
+
+extension KeyCombo {
+    /// #2578: a default from ProsperCore's `SettingsKeys.Defaults` (the same three fields).
+    init(_ stored: SettingsKeys.HotKey) {
+        self.init(keyCode: stored.keyCode, carbonModifiers: stored.carbonModifiers, display: stored.display)
+    }
 }
 
 /// A user-defined global shortcut that opens the command runner pre-seeded with
@@ -560,9 +568,9 @@ enum ShortcutAction: String, CaseIterable, Sendable {
     var defaultCombo: KeyCombo {
         switch self {
         case .runner:
-            return KeyCombo(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(cmdKey), display: "⌘Space")
+            return KeyCombo(SettingsKeys.Defaults.launcherHotKey)   // #2578: ⌘Space
         case .runnerSpace:
-            return KeyCombo(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(optionKey), display: "⌥Space")
+            return KeyCombo(SettingsKeys.Defaults.launcherAltHotKey)   // #2578: ⌥Space
         case .runnerBackslash:
             // No default — a spare alt slot the user can bind if they want a third.
             return unsetKeyCombo
@@ -571,7 +579,7 @@ enum ShortcutAction: String, CaseIterable, Sendable {
         case .settings:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_Backslash), carbonModifiers: UInt32(optionKey), display: "⌥\\")
         case .clipboard:
-            return KeyCombo(keyCode: UInt32(kVK_ANSI_A), carbonModifiers: UInt32(optionKey | shiftKey), display: "⇧⌥A")
+            return KeyCombo(SettingsKeys.Defaults.clipboardHotKey)   // #2578: ⇧⌥A
         case .agent:
             return KeyCombo(keyCode: UInt32(kVK_ANSI_G), carbonModifiers: UInt32(optionKey), display: "⌥G")
         case .toggleAutocomplete:
@@ -633,7 +641,7 @@ extension ShortcutAction {
 /// built-in defaults. Pure value layer — registration lives in AppDelegate.
 enum ShortcutStore {
     private static var defaults: UserDefaults { Preferences.defaults }
-    private static func key(_ action: ShortcutAction) -> String { "shortcut.\(action.rawValue)" }
+    private static func key(_ action: ShortcutAction) -> String { SettingsKeys.shortcut(action.rawValue) }
 
     /// #2531: the built-in actions `registerHotKeys` actually registered on its last run. The status menu shows a
     /// key glyph for an action whose chord can stand down (Open Agent Sessions) only while it is in here, so a glyph

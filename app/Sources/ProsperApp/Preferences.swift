@@ -331,13 +331,13 @@ enum Preferences {
         static let disabledBundleIds = "disabledBundleIds"
         static let disableTabBundleIds = "disableTabBundleIds"
         static let quickSelectModifier = "quickSelectModifier"
-        static let clipboardHistoryEnabled = "clipboardHistoryEnabled"
-        static let clipboardHistoryMaxItems = "clipboardHistoryMaxItems"
+        static let clipboardHistoryEnabled = SettingsKeys.clipboardHistoryEnabled
+        static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryMaxItems
         static let completionsEnabledByDefault = "completionsEnabledByDefault"
         static let enabledBundleIds = "enabledBundleIds"
         static let useClipboardContext = "useClipboardContext"
         static let midlineCompletionsEnabled = "midlineCompletionsEnabled"
-        static let emojiSuggestionsEnabled = "emojiSuggestionsEnabled"
+        static let emojiSuggestionsEnabled = SettingsKeys.emojiSuggestionsEnabled
         static let suppressOnTypo = "suppressOnTypo"
         static let collectTypingHistory = "collectTypingHistory"
         static let personalizeWordChoice = "personalizeWordChoice"
@@ -355,8 +355,8 @@ enum Preferences {
         static let dismissOverlaysOnClick = "dismissOverlaysOnClick"
         static let trailingSpaceAfterWordAccept = "trailingSpaceAfterWordAccept"
         static let showSuggestedFixes = "showSuggestedFixes"
-        static let emojiSkinTone = "emojiSkinTone"
-        static let emojiGender = "emojiGender"
+        static let emojiSkinTone = SettingsKeys.emojiSkinTone
+        static let emojiGender = SettingsKeys.emojiGender
         static let improveCompatBundleIds = "improveCompatBundleIds"
         static let perAppCustomInstructions = "perAppCustomInstructions"
         static let modelDirMigrated = "modelDirMigrated"
@@ -539,26 +539,20 @@ enum Preferences {
         // Opt-out usage analytics (Aptabase). On by default; see Analytics/.
         static let analyticsEnabled = "analyticsEnabled"
         // Snippets (text-expansion library + inline auto-expansion). See Snippets/.
-        static let snippetsEnabled = "snippetsEnabled"
-        static let snippetsAutoExpand = "snippetsAutoExpand"
-        static let snippetsExpandOnWordBoundary = "snippetsExpandOnWordBoundary"
-        static let snippetsRestoreClipboard = "snippetsRestoreClipboard"
+        static let snippetsEnabled = SettingsKeys.snippetsEnabled
+        static let snippetsAutoExpand = SettingsKeys.snippetsAutoExpand
+        static let snippetsExpandOnWordBoundary = SettingsKeys.snippetsExpandOnWordBoundary
+        static let snippetsRestoreClipboard = SettingsKeys.snippetsRestoreClipboard
         static let snippetsTextReplacements = "snippetsTextReplacements"
-        static let snippetsIgnoredBundleIds = "snippetsIgnoredBundleIds"
+        static let snippetsIgnoredBundleIds = SettingsKeys.snippetsIgnoredBundleIds
     }
 
     /// Bundle ids where inline snippet auto-expansion is suppressed by default.
     /// Prosper's own surfaces + password managers + launchers, mirroring the
     /// autocomplete denylist intent (text expansion in a password field or a
     /// command palette is unwanted / unsafe).
-    static let defaultSnippetsIgnoredBundleIds: Set<String> = [
-        "com.bitwarden.desktop",
-        "com.apple.Passwords",
-        "org.keepassxc.keepassxc",
-        "com.raycast.macos",
-        "com.runningwithcrows.alfred",
-        "com.apple.Spotlight",
-    ]
+    /// #2578: the list lives in ProsperCore's `SettingsKeys.Defaults`.
+    static let defaultSnippetsIgnoredBundleIds: Set<String> = SettingsKeys.Defaults.snippetsIgnoredBundleIds
 
     /// Gemma 4 E2B instruct, uniform 6-bit (~4.7 GB). NOT in the picker (QAT-only
     /// menu); retained as a revert fallback for installs that already downloaded it.
@@ -2351,7 +2345,7 @@ enum Preferences {
     /// Whether typing `:name` offers an emoji completion. Default true.
     static var emojiSuggestionsEnabled: Bool {
         get {
-            if defaults.object(forKey: Keys.emojiSuggestionsEnabled) == nil { return true }
+            if defaults.object(forKey: Keys.emojiSuggestionsEnabled) == nil { return SettingsKeys.Defaults.emojiSuggestionsEnabled }
             return defaults.bool(forKey: Keys.emojiSuggestionsEnabled)
         }
         set { defaults.set(newValue, forKey: Keys.emojiSuggestionsEnabled) }
@@ -2453,7 +2447,7 @@ enum Preferences {
     /// always skipped; disable in Settings → General).
     static var clipboardHistoryEnabled: Bool {
         get {
-            if defaults.object(forKey: Keys.clipboardHistoryEnabled) == nil { return true }
+            if defaults.object(forKey: Keys.clipboardHistoryEnabled) == nil { return SettingsKeys.Defaults.clipboardHistoryEnabled }
             return defaults.bool(forKey: Keys.clipboardHistoryEnabled)
         }
         set { defaults.set(newValue, forKey: Keys.clipboardHistoryEnabled) }
@@ -2462,10 +2456,10 @@ enum Preferences {
     /// Max retained *unpinned* clipboard entries; oldest evicted beyond this.
     /// **Defaults to 500.** Clamped to a sane range so a stray value can't make
     /// the store unbounded or empty. Pinned entries are exempt from the cap.
-    static let clipboardHistoryMaxRange = 10...5000
+    static let clipboardHistoryMaxRange = SettingsKeys.Defaults.clipboardHistoryMaxRange
     static var clipboardHistoryMaxItems: Int {
         get {
-            if defaults.object(forKey: Keys.clipboardHistoryMaxItems) == nil { return 500 }
+            if defaults.object(forKey: Keys.clipboardHistoryMaxItems) == nil { return SettingsKeys.Defaults.clipboardHistoryMaxItems }
             let v = defaults.integer(forKey: Keys.clipboardHistoryMaxItems)
             return min(max(v, clipboardHistoryMaxRange.lowerBound), clipboardHistoryMaxRange.upperBound)
         }
@@ -2483,7 +2477,7 @@ enum Preferences {
     /// additionally gated by `snippetsAutoExpand` (off by default).
     static var snippetsEnabled: Bool {
         get {
-            if defaults.object(forKey: Keys.snippetsEnabled) == nil { return true }
+            if defaults.object(forKey: Keys.snippetsEnabled) == nil { return SettingsKeys.Defaults.snippetsEnabled }
             return defaults.bool(forKey: Keys.snippetsEnabled)
         }
         set { defaults.set(newValue, forKey: Keys.snippetsEnabled) }
@@ -2492,14 +2486,22 @@ enum Preferences {
     /// Whether typing a snippet keyword auto-expands it in place, system-wide.
     /// **Off by default** (Alfred parity — opt-in).
     static var snippetsAutoExpand: Bool {
-        get { defaults.bool(forKey: Keys.snippetsAutoExpand) }   // absent → false
+        get {
+            if defaults.object(forKey: Keys.snippetsAutoExpand) == nil { return SettingsKeys.Defaults.snippetsAutoExpand }
+            return defaults.bool(forKey: Keys.snippetsAutoExpand)
+        }
         set { defaults.set(newValue, forKey: Keys.snippetsAutoExpand) }
     }
 
     /// When true a keyword fires only after a trailing word-boundary delimiter
     /// (Alfred bare-keyword style). **Off by default** (immediate, Raycast style).
     static var snippetsExpandOnWordBoundary: Bool {
-        get { defaults.bool(forKey: Keys.snippetsExpandOnWordBoundary) } // absent → false
+        get {
+            if defaults.object(forKey: Keys.snippetsExpandOnWordBoundary) == nil {
+                return SettingsKeys.Defaults.snippetsExpandOnWordBoundary
+            }
+            return defaults.bool(forKey: Keys.snippetsExpandOnWordBoundary)
+        }
         set { defaults.set(newValue, forKey: Keys.snippetsExpandOnWordBoundary) }
     }
 
@@ -2507,7 +2509,7 @@ enum Preferences {
     /// **On by default.**
     static var snippetsRestoreClipboard: Bool {
         get {
-            if defaults.object(forKey: Keys.snippetsRestoreClipboard) == nil { return true }
+            if defaults.object(forKey: Keys.snippetsRestoreClipboard) == nil { return SettingsKeys.Defaults.snippetsRestoreClipboard }
             return defaults.bool(forKey: Keys.snippetsRestoreClipboard)
         }
         set { defaults.set(newValue, forKey: Keys.snippetsRestoreClipboard) }
@@ -2636,7 +2638,7 @@ enum Preferences {
     static var emojiSkinTone: EmojiSkinTone {
         get {
             guard let raw = defaults.string(forKey: Keys.emojiSkinTone),
-                  let v = EmojiSkinTone(rawValue: raw) else { return .none }
+                  let v = EmojiSkinTone(rawValue: raw) else { return SettingsKeys.Defaults.emojiSkinTone }
             return v
         }
         set { defaults.set(newValue.rawValue, forKey: Keys.emojiSkinTone) }
@@ -2646,7 +2648,7 @@ enum Preferences {
     static var emojiGender: EmojiGender {
         get {
             guard let raw = defaults.string(forKey: Keys.emojiGender),
-                  let v = EmojiGender(rawValue: raw) else { return .male }
+                  let v = EmojiGender(rawValue: raw) else { return SettingsKeys.Defaults.emojiGender }
             return v
         }
         set { defaults.set(newValue.rawValue, forKey: Keys.emojiGender) }

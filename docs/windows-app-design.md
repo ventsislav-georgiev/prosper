@@ -67,7 +67,7 @@ named.
 | Device key | `ClipboardServices.swift:15`, `DatabaseKey.swift:63` | `ClipboardCrypto.KeySource` (exists); Windows: DPAPI |
 | Snippet keywords | `SnippetKeywords.swift` `SnippetKeywords.effectiveKeywords` merge (store, collections, phone, Text Replacements; moved from `SnippetServices.swift` by #2576) | C4 (done): pure merge in core, phones as `PhoneKeywordSet`; Windows passes no phone sets, no replacements |
 | Snippet keyboard | `SnippetServices.swift:89` `MacSnippetKeyboard` (CGEvent, pasteboard, RTF) | `SnippetKeyboard` (exists); Windows implements it |
-| Settings keys | `Preferences.swift` (Mac defaults keys and default values) | C5: the v1 subset's keys and defaults in core |
+| Settings keys | `Preferences.swift` (Mac defaults keys and default values) and `Shortcuts.swift` `ShortcutStore` (hotkey keys and default combos) (#2578: the v1 subset moved to `ProsperCore/Settings/SettingsKeys.swift`) | C5 (done): `SettingsKeys` (key strings, `SettingsKeys.Defaults`, `SettingsKeys.HotKey` = the Mac `KeyCombo` JSON); Mac `Preferences` and `ShortcutStore` read them; the rest stays Mac-only |
 
 Core-move entries (each one worker, about 60 tool calls, same pattern as #2559-#2562: move, keep the Mac behaviour
 byte-for-byte, Mac wrapper calls the core, core tests run on Windows CI):
@@ -90,7 +90,19 @@ byte-for-byte, Mac wrapper calls the core, core tests run on Windows CI):
   into core with the phone set as a plain value type (PhoneSnippetStore stays Mac). Small; can pair with C5.
 - **C5 Settings key catalog.** A core `SettingsKeys` enum with the v1 subset (launcher and clipboard hotkeys,
   `clipboardHistoryMaxItems`, snippet switches and ignored apps, emoji prefs) and their defaults; Mac `Preferences`
-  reads its keys from it. Both shells then read the same names from their own `UserDefaults`.
+  reads its keys from it. Both shells then read the same names from their own `UserDefaults`. Done in #2578
+  (`ProsperCore/Settings/SettingsKeys.swift`): `clipboardHistoryEnabled`, `clipboardHistoryMaxItems` (500, clamped
+  10...5000), `snippetsEnabled`, `snippetsAutoExpand`, `snippetsExpandOnWordBoundary`, `snippetsRestoreClipboard`,
+  `snippetsIgnoredBundleIds` (the Mac's list; Windows seeds its own exe names), `emojiSuggestionsEnabled`,
+  `emojiSkinTone`, `emojiGender`, and the hotkeys `shortcut.runner` (Cmd+Space), `shortcut.runnerSpace`
+  (Option+Space), `shortcut.clipboard` (Shift+Option+A), each stored as the Mac's `KeyCombo` JSON (macOS kVK key code
+  plus Carbon modifier mask, `SettingsKeys.HotKey`). Windows keeps them in its settings file, not `UserDefaults`
+  (section 4, Data folder), and W5/W10 map a stored combo to Win32 codes: Carbon option to `MOD_ALT`, shift to
+  `MOD_SHIFT`, control to `MOD_CONTROL`, command to `MOD_WIN`, and the kVK code through a kVK-to-VK table (kVK_Space
+  0x31 to `VK_SPACE`, kVK_ANSI_A 0x00 to 'A' 0x41, letters and digits by their ANSI position). Mapped, the Mac
+  defaults read Win+Space (Windows' own input-language switch, so W5 does not register `shortcut.runner` by default),
+  Alt+Space (section 4's launcher default) and Alt+Shift+A; section 4 named Alt+Shift+V for the clipboard list, an
+  open choice for W5/W7 (open question in the #2578 report).
 
 C1-C5 touch disjoint files and can run in parallel (C2 and C3 both touch the Clipboard folder of the app but not the
 same files; run them one after the other if the supervisor prefers one Clipboard writer at a time).
@@ -175,6 +187,11 @@ the Mac implements where one exists.
   `device.key`, `logs\`. `UserDefaults` for the core stores that take one (FrecencyStore, CurrencyService,
   SnippetStore): keep it, so the shared code is unchanged; where corelibs Foundation persists it on Windows is to be
   shown in W1's output (check).
+- **Settings (#2578, QA q1562).** Windows settings are local, not roaming: they live in
+  `%LOCALAPPDATA%\Prosper\settings.json` (W10 builds the reader and writer), named by C5's `SettingsKeys` with its
+  defaults for anything absent. Never a loose `<suite>.plist` at the root of `%LOCALAPPDATA%`: W1 showed corelibs
+  `UserDefaults` writes `C:\Users\<u>\AppData\Local\<suite>.plist`, so any `UserDefaults` a core store still takes on
+  Windows is pointed under the `Prosper` folder too.
 - **Device key.** 32 bytes from `BCryptGenRandom`, sealed with DPAPI `CryptProtectData` (user scope,
   `CRYPTPROTECT_UI_FORBIDDEN`) into `device.key`; read with `CryptUnprotectData`; fed to
   `ClipboardCrypto.key(secret:)` like the Mac's file secret. Same rule as `DatabaseKey.fetchOrCreate`
