@@ -120,46 +120,88 @@ public final class LauncherModel {
     private let host: CommandRouterCore.HostProvider
     /// Bumped by every `update`; an answer computed for an older query is dropped.
     private var generation = 0
-    /// #2575: ProsperCore's catalog over the Start menu (nil: no app rows). Built on the first show, never in init.
+    /// #2575: where the app rows come from (nil: no app rows). #2598: Sendable, scanned off the loop thread.
+    private let source: (any AppCatalogSource & Sendable)?
+    /// #2575: ProsperCore's catalog over the Start menu (nil: no app rows). #2598: it holds the last scan's entries
+    /// (`AppCatalog.install`); it never scans itself, so nothing walks the Start menu on the loop thread.
     private let catalog: AppCatalog?
-    /// #2575: the catalog's entries and lowercased names as of the last scan; nil until the first show.
+    /// #2575: the catalog's entries and lowercased names as of the last finished scan; nil until the first one ends.
     private var apps: (apps: [AppEntry], lower: [String])?
-    /// #2575: when the last scan ran, by `clock`.
+    /// #2575: when the last scan started, by `clock`.
     private var scannedAt: Date?
+    /// #2598 (QA q1585 n1): the scan in flight, nil when none; never two at once.
+    private var scanTask: Task<Void, Never>?
+    /// #2598: bumped each time a scan's entries arrive.
+    public private(set) var scanGeneration = 0
+    /// #2598: an `update` is computing its answer; arriving scan entries leave the rows to it.
+    private var answerPending = false
+    /// #2598: a launch is in flight (off the loop thread); Enter does nothing until it ends.
+    public private(set) var launching = false
     private let clock: () -> Date
-    /// #2575: opens a shortcut and returns ShellExecuteW's value (StartMenuLaunch.open; tests pass a recorder).
-    private let open: (URL) -> Int
+    /// #2575: opens a shortcut and returns its result (#2598: StartMenuLaunch.openOffLoop; tests pass a recorder).
+    private let open: @MainActor (URL) async -> Int
 
     /// `apps` is where the app rows come from (the real Start menu by default; tests pass a temp folder or a fake),
-    /// scanned on the first `willShow`, never before. `open` and `clock` are the launch and time seams.
+    /// scanned off the loop thread from the first `willShow` or `warm`, never in init. `open` and `clock` are the
+    /// launch and time seams.
     public init(preferences: any LauncherPreferences = WindowsLauncherPreferences(), currency: CurrencyService?,
                 host: @escaping CommandRouterCore.HostProvider = { nil },
-                apps: (any AppCatalogSource)? = StartMenuCatalogSource.live,
-                open: @escaping (URL) -> Int = StartMenuLaunch.open,
+                apps: (any AppCatalogSource & Sendable)? = StartMenuCatalogSource.live,
+                open: @escaping @MainActor (URL) async -> Int = StartMenuLaunch.openOffLoop,
                 clock: @escaping () -> Date = { Date() }) {
         self.preferences = preferences
         self.currency = currency
         self.host = host
+        self.source = apps
         self.catalog = apps.map { AppCatalog(source: $0) }
         self.open = open
         self.clock = clock
     }
 
-    /// #2575: the popup is about to show. Scans the Start menu on the first show, and again when the last scan is
-    /// `rescanAge` old or older or in the future (the clock was set back), as the Mac runner rebuilds AppIndex on show.
-    /// Returns true when it scanned.
+    /// #2575: the popup is about to show. #2598 (QA q1585 n1): starts a scan of the Start menu OFF the loop thread (a
+    /// detached task) on the first show, and again when the last scan started `rescanAge` ago or more or in the future
+    /// (the clock was set back), unless one is already running; it never waits for it. The popup shows at once with
+    /// the last scan's rows (none before the first scan ends), and the new entries arrive through `onChange`. Returns
+    /// true when it started a scan.
     @discardableResult
     public func willShow() -> Bool {
-        guard let catalog else { return false }
+        guard let source, scanTask == nil else { return false }
         let now = clock()
         if let scannedAt {
             let age = now.timeIntervalSince(scannedAt)
             if age >= 0, age < Self.rescanAge { return false }
         }
-        catalog.ensureBuilt(maxAge: 0)
-        apps = catalog.entriesWithLower()
         scannedAt = now
+        scanTask = Task { [weak self] in
+            let entries = await Task.detached(priority: .utility) { source.scan() }.value
+            self?.scanFinished(entries)
+        }
         return true
+    }
+
+    /// #2598 (QA q1585 n1): the scan at startup (runShell), so the first show already has rows. `willShow`'s rules.
+    @discardableResult
+    public func warm() -> Bool { willShow() }
+
+    /// #2598: waits for the scan in flight, if any (the tests).
+    public func waitForScan() async {
+        await scanTask?.value
+    }
+
+    /// #2598: a scan's entries, on the main actor: kept in the catalog, and the rows for the current query filled in
+    /// when no answer is shown or being computed for it.
+    private func scanFinished(_ entries: [AppEntry]) {
+        scanTask = nil
+        guard let catalog else { return }
+        catalog.install(apps: entries)
+        apps = catalog.entriesWithLower()
+        scanGeneration &+= 1
+        guard !answerPending, answer == nil, let apps else { return }
+        let fresh = Self.appRows(for: query, apps: apps)
+        guard fresh != rows else { return }
+        rows = fresh
+        selection = min(selection, max(rows.count - 1, 0))
+        onChange()
     }
 
     /// The text changed: clears the answer and the rows, computes the new answer, and keeps it only if no newer
@@ -170,6 +212,7 @@ public final class LauncherModel {
         generation &+= 1
         let mine = generation
         self.query = query
+        answerPending = true
         if answer != nil || !rows.isEmpty || error != nil {
             answer = nil
             rows = []
@@ -179,6 +222,7 @@ public final class LauncherModel {
         }
         let result = await Self.answer(for: query, preferences: preferences, currency: currency, host: host)
         guard mine == generation else { return nil }
+        answerPending = false
         answer = result
         if let result {
             rows = [LauncherRow(kind: .answer, title: result.line)]
@@ -203,6 +247,7 @@ public final class LauncherModel {
     public func action(for key: LauncherKey) -> LauncherAction {
         switch key {
         case .enter:
+            if launching { return LauncherAction.none }
             if let answer { return .copy(answer.value) }
             if rows.indices.contains(selection), let shortcut = rows[selection].shortcut { return .launch(shortcut) }
             return LauncherAction.none
@@ -220,19 +265,31 @@ public final class LauncherModel {
         onChange()
     }
 
-    /// #2575: opens `shortcut` through the launch seam. True on success (the popup hides); false when ShellExecuteW
-    /// returned 32 or less, with `error` set to the failure's line and the query and rows kept, so the popup stays
-    /// open showing it. The Mac records no frecency for an app launch (FrecencyStore is file engagements only), so
-    /// neither does this.
-    public func launch(_ shortcut: URL) -> Bool {
-        if let failure = StartMenuLaunch.failure(code: open(shortcut), shortcut: shortcut) {
+    /// #2575: opens `shortcut` through the launch seam. True on success (the popup hides); false on a failure, with
+    /// `error` set to the failure's line and the query and rows kept, so the popup stays open showing it. #2598: the
+    /// open runs off the loop thread (`StartMenuLaunch.openOffLoop`) and this suspends meanwhile, with `launching` set
+    /// (Enter does nothing until it ends); a failure that ends after the popup was hidden or the query changed shows
+    /// no error line (the popup still reports it). The Mac records no frecency for an app launch (FrecencyStore is
+    /// file engagements only), so neither does this.
+    public func launch(_ shortcut: URL) async -> Bool {
+        launching = true
+        let mine = generation
+        let code = await open(shortcut)
+        launching = false
+        guard let failure = StartMenuLaunch.failure(code: code, shortcut: shortcut) else {
+            if mine == generation { error = nil }
+            return true
+        }
+        lastLaunchFailure = failure
+        if mine == generation {
             error = failure
             onChange()
-            return false
         }
-        error = nil
-        return true
+        return false
     }
+
+    /// #2598: the last failed launch's line, kept after the popup hid (for the report).
+    public private(set) var lastLaunchFailure: String?
 
     /// #2575: the popup's lines: the error first when there is one, then the rows; with more than one row, or app
     /// rows, the selected row is marked "> " and the others indented.
@@ -249,6 +306,7 @@ public final class LauncherModel {
     /// The popup was hidden: the next show starts empty. An answer still being computed is dropped. The scan is kept.
     public func reset() {
         generation &+= 1
+        answerPending = false
         query = ""
         answer = nil
         rows = []
@@ -285,12 +343,42 @@ public final class LauncherModel {
 @MainActor
 public enum LauncherCopy {
     /// Through `listener`'s copy-back when there is one (its own WM_CLIPBOARDUPDATE then records nothing), else one
-    /// OpenClipboard, write and CloseClipboard on `plain`. False when the clipboard was busy or a write failed.
-    public static func copy(_ text: String, listener: ClipboardListener?, plain: any ClipboardSource) -> Bool {
+    /// OpenClipboard, write and CloseClipboard on `plain`. False when the clipboard was busy or the text's write
+    /// failed. #2598 (q1556 own writes): the plain write is `ClipboardListener.writeOwn`, so the own-write formats
+    /// keep a launcher copy out of Win+V history, the cloud clipboard and other monitors as the copy-back does; an
+    /// own-write format that did not set is reported by name (q1588 n4) and the copy still counts (the text is on the
+    /// clipboard).
+    public static func copy(_ text: String, listener: ClipboardListener?, plain: any ClipboardSource,
+                            report: (String) -> Void = { _ in }) -> Bool {
         if let listener { return listener.copy(.text(text)) }
         guard plain.open() else { return false }
         defer { plain.close() }
-        return plain.write(.text(text))
+        let written = ClipboardListener.writeOwn(.text(text), to: plain)
+        if written.wrote, !written.failedFormats.isEmpty {
+            report("launcher: copy: own-write format not set: " + written.failedFormats.joined(separator: ", "))
+        }
+        return written.wrote
+    }
+}
+
+/// #2598 (QA q1583 n2): the end of the popup's show, with no window. A popup shown TOPMOST that Windows refused to
+/// activate never gets WA_INACTIVE (it was never active), so it would stay up while Esc and every key go to the other
+/// app; it hides again, reported, as the history list does (`ClipboardListSession.activationRefused`).
+@MainActor
+public enum LauncherActivation {
+    public static let refusedReport = "launcher: SetForegroundWindow refused (another app holds the foreground lock); "
+        + "the popup was hidden again, press the hotkey again"
+
+    /// `setForeground` (SetForegroundWindow on the popup); when it is refused, `report` and then `hide`. True when
+    /// the popup was activated.
+    @discardableResult
+    public static func activate(_ setForeground: () -> Bool, hide: () -> Void, report: (String) -> Void) -> Bool {
+        guard setForeground() else {
+            report(refusedReport)
+            hide()
+            return false
+        }
+        return true
     }
 }
 
@@ -455,8 +543,9 @@ public final class LauncherPopup {
     }
 
     /// Places the popup on the monitor under the cursor, sized for its DPI, shows it topmost and activates it. #2575:
-    /// first the Start menu is scanned when the model's scan is missing or stale (synchronously, on the loop thread, as
-    /// the Mac runner's show builds AppIndex on main).
+    /// first a scan of the Start menu is started when the model's scan is missing or stale (#2598, QA q1585 n1: off
+    /// the loop thread; the popup shows at once with the last scan's rows and the new ones arrive through onChange).
+    /// #2598 (QA q1583 n2): a refused activation hides it again, reported (`LauncherActivation`).
     public func show() {
         model.willShow()
         var point = POINT()
@@ -478,9 +567,9 @@ public final class LauncherPopup {
         let frame = layout.window
         visible = true
         _ = SetWindowPos(window, Win32.hwndTopmost, frame.x, frame.y, frame.width, frame.height, Win32.swpShowWindow)
-        if !SetForegroundWindow(window) {
-            report("launcher: SetForegroundWindow refused (another app holds the foreground lock); the popup shows "
-                + "without focus")
+        let window = self.window
+        guard LauncherActivation.activate({ SetForegroundWindow(window) }, hide: { hide() }, report: report) else {
+            return
         }
         _ = SetFocus(edit)
         _ = SendMessageW(edit, Win32.emSetSel, 0, -1)
@@ -521,17 +610,23 @@ public final class LauncherPopup {
         case .hide:
             hide()
         case .copy(let text):
-            if LauncherCopy.copy(text, listener: listener, plain: Win32ClipboardSource(owner: window)) {
+            if LauncherCopy.copy(text, listener: listener, plain: Win32ClipboardSource(owner: window), report: report) {
                 hide()
             } else {
                 report("launcher: copying the answer failed, error \(GetLastError())")
             }
         case .launch(let shortcut):
             // #2575: hidden only on success; a failure stays open with the model's error line shown, and is reported.
-            if model.launch(shortcut) {
-                hide()
-            } else {
-                report("launcher: \(model.error ?? "opening \(shortcut.lastPathComponent) failed")")
+            // #2598: the open runs off the loop thread; the popup acts when it ends.
+            let model = self.model
+            Task { @MainActor [weak self] in
+                let opened = await model.launch(shortcut)
+                guard let self else { return }
+                if opened {
+                    self.hide()
+                } else {
+                    self.report("launcher: \(model.lastLaunchFailure ?? "opening \(shortcut.lastPathComponent) failed")")
+                }
             }
         }
     }

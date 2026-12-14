@@ -249,6 +249,86 @@ final class LauncherCopyTests: XCTestCase {
         XCTAssertFalse(LauncherCopy.copy("6", listener: nil, plain: plain), "a busy clipboard is a failed copy")
         XCTAssertEqual(plain.written.count, 1)
     }
+
+    /// #2598 (q1556 own writes): the plain copy sets every own-write format in the same open section, after the text,
+    /// so a launcher copy stays out of Win+V history and the cloud clipboard.
+    func testPlainCopySetsTheOwnWriteFormats() {
+        let plain = ClipboardListenerTests.FakeSource()
+        var reports: [String] = []
+        XCTAssertTrue(LauncherCopy.copy("5", listener: nil, plain: plain, report: { reports.append($0) }))
+        XCTAssertEqual(plain.written, [.text("5")])
+        XCTAssertEqual(plain.dataSets.map(\.name), ClipboardListener.ownWriteFormats.map(\.name))
+        XCTAssertEqual(plain.dataSets.map(\.bytes), ClipboardListener.ownWriteFormats.map(\.bytes))
+        let ownSets = ClipboardListener.ownWriteFormats.map { "set:" + $0.name }
+        XCTAssertEqual(plain.calls.filter { $0 != "seq" }, ["open", "write"] + ownSets + ["close"])
+        XCTAssertEqual(reports, [])
+    }
+
+    /// #2598 (q1588 n4): an own-write format that does not set is reported by name; the copy still counts.
+    func testFailedOwnWriteFormatIsReportedByName() {
+        let plain = FormatRefusingSource(refusing: [ClipboardListener.canUploadToCloudFormat])
+        var reports: [String] = []
+        XCTAssertTrue(LauncherCopy.copy("5", listener: nil, plain: plain, report: { reports.append($0) }))
+        XCTAssertEqual(plain.written, [.text("5")])
+        XCTAssertEqual(reports.count, 1)
+        let line = reports.last ?? ""
+        XCTAssertTrue(line.contains(ClipboardListener.canUploadToCloudFormat), line)
+        XCTAssertFalse(line.contains(ClipboardListener.excludeFormat), line)
+        XCTAssertEqual(plain.closes, 1)
+    }
+
+    /// A clipboard that writes and refuses the named formats; nothing else of it is read by the copy.
+    final class FormatRefusingSource: ClipboardSource {
+        let refusing: Set<String>
+        var written: [ClipboardContent] = []
+        var closes = 0
+
+        init(refusing: Set<String>) {
+            self.refusing = refusing
+        }
+
+        func sequenceNumber() -> Int { 1 }
+        func addListener() -> Bool { true }
+        func removeListener() {}
+        func open() -> Bool { true }
+        func close() { closes += 1 }
+        func hasFormat(named name: String) -> Bool { false }
+        func dword(named name: String) -> UInt32? { nil }
+        func ownerExeName() -> String? { nil }
+        func files() -> [String] { [] }
+        func textByteCount() -> Int? { nil }
+        func text(maxUnits: Int) -> String? { nil }
+        func write(_ content: ClipboardContent) -> Bool {
+            written.append(content)
+            return true
+        }
+        func setData(named name: String, bytes: [UInt8]) -> Bool { !refusing.contains(name) }
+        func pause(milliseconds: Int) {}
+    }
+}
+
+/// #2598 (QA q1583 n2): the popup's activation at show, with no window: a refused SetForegroundWindow reports and
+/// then hides the popup; an accepted one does neither.
+@MainActor
+final class LauncherActivationTests: XCTestCase {
+    func testRefusedForegroundAtShowHidesAndReports() {
+        var events: [String] = []
+        let activated = LauncherActivation.activate({ events.append("foreground"); return false },
+                                                    hide: { events.append("hide") },
+                                                    report: { events.append("report: " + $0) })
+        XCTAssertFalse(activated)
+        XCTAssertEqual(events, ["foreground", "report: " + LauncherActivation.refusedReport, "hide"])
+        XCTAssertTrue(LauncherActivation.refusedReport.contains("SetForegroundWindow refused"))
+    }
+
+    func testAcceptedForegroundKeepsThePopup() {
+        var events: [String] = []
+        let activated = LauncherActivation.activate({ events.append("foreground"); return true },
+                                                    hide: { events.append("hide") },
+                                                    report: { events.append("report: " + $0) })
+        XCTAssertTrue(activated)
+        XCTAssertEqual(events, ["foreground"])
+    }
 }
 
 /// #2574: the popup's geometry, plain arithmetic.

@@ -77,8 +77,11 @@ public struct FocusReading: Equatable, Sendable {
 }
 
 public enum SecureFocus {
-    /// The shipped ignore list (QA q1558 n1): the foreground exes of Windows Terminal and of a classic console.
-    public static let defaultIgnoredExes: [String] = ["windowsterminal.exe", "conhost.exe", "openconsole.exe"]
+    /// The shipped ignore list (QA q1558 n1): the foreground exes of Windows Terminal and of a classic console, and
+    /// (#2598, QA q1583 n5) Prosper's own, so a keyword typed into the launcher popup's or the history list's search
+    /// edit (query fields) is never expanded there.
+    public static let defaultIgnoredExes: [String] = ["windowsterminal.exe", "conhost.exe", "openconsole.exe",
+                                                      "prosper.exe"]
 
     /// Foreground window classes that are terminals whatever process they report: the classic console, Windows
     /// Terminal's top-level window, and the pseudo console's window. Lowercased.

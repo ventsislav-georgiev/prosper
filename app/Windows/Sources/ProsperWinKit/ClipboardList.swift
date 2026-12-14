@@ -2,8 +2,10 @@
 // borderless topmost window with a search line, a kind-filter row and up to 12 history rows drawn as plain text lines.
 // The rows are ProsperCore's C3 list (ClipboardHistoryModel: the query and kind filter, pinned first, then the day
 // sections). Up/Down select; Enter copies the selected row through W4's ClipboardListener copy-back and pastes it into
-// the window that was in front before the list opened; Ctrl+P pins or unpins; Delete removes; Tab steps the kind
-// filter; Esc and losing focus hide.
+// the window that was in front before the list opened (#2598: and moves it to the top, as the Mac's re-record does;
+// Shift+Enter and Alt+Enter are ignored); Ctrl+P pins or unpins; Shift+Delete or Ctrl+Delete removes, and so does a
+// plain Delete with the search empty or the caret at its end (#2598, QA q1589 n1; elsewhere it edits the search); Tab
+// steps the kind filter; Esc and losing focus hide.
 //
 //   ClipboardListStore     the store seam: the rows, pin, delete (ClipboardStore conforms; tests pass a fake).
 //   ClipboardListModel     the list's logic, with no window: query, filter, groups, rows, selection, keys to actions.
@@ -28,9 +30,21 @@ public protocol ClipboardListStore: AnyObject {
     var items: [ClipboardItem] { get }
     func togglePin(_ item: ClipboardItem)
     func delete(_ item: ClipboardItem)
+    /// #2598 (W7 ordering): `item` was copied back from the list; it moves to `date` (the top of its section).
+    func movePastedToTop(_ item: ClipboardItem, at date: Date)
 }
 
-extension ClipboardStore: ClipboardListStore {}
+extension ClipboardStore: ClipboardListStore {
+    /// #2598 (W7 ordering): the Mac re-records a pasted row (its monitor reads the copy-back), so the row moves to the
+    /// top there; Windows skips its own write by sequence number, so the row is moved here instead, through the
+    /// store's existing content dedupe, `dedupe(sha256:kind:date:)`: the row holding this sha256 (of a matching kind)
+    /// gets `date` when that is newer, and the store re-sorts and persists. A row with no sha256 (a file row, an
+    /// oversize clip) has nothing to match by and stays where it is.
+    public func movePastedToTop(_ item: ClipboardItem, at date: Date) {
+        guard let sha256 = item.sha256 else { return }
+        dedupe(sha256: sha256, kind: item.kind, date: date)
+    }
+}
 
 /// #2571: the keys the list window forwards.
 public enum ClipboardListKey: Sendable, Equatable {
@@ -41,6 +55,63 @@ public enum ClipboardListKey: Sendable, Equatable {
     case delete
     /// Tab: the next kind in C3's filter cycle.
     case nextFilter
+}
+
+/// #2598 (QA q1589): what a WM_KEYDOWN in the list's search edit is, with no window: the virtual key, the modifiers
+/// held (GetKeyState) and where the edit's caret is (EM_GETSEL).
+public struct ClipboardListKeyContext: Equatable, Sendable {
+    public var control: Bool
+    public var shift: Bool
+    public var alt: Bool
+    /// The search edit holds no text.
+    public var queryEmpty: Bool
+    /// The caret is at the end of the search text with nothing selected.
+    public var caretAtEnd: Bool
+
+    public init(control: Bool = false, shift: Bool = false, alt: Bool = false, queryEmpty: Bool = true,
+                caretAtEnd: Bool = true) {
+        self.control = control
+        self.shift = shift
+        self.alt = alt
+        self.queryEmpty = queryEmpty
+        self.caretAtEnd = caretAtEnd
+    }
+}
+
+/// #2571: the list keys from the search edit's WM_KEYDOWN; #2598 (QA q1589 n1, n5) moved here from the window so the
+/// rules run on the Mac too.
+public enum ClipboardListKeys {
+    /// VK_RETURN, VK_ESCAPE, VK_UP, VK_DOWN, VK_TAB, VK_DELETE and 'P' (WinUser.h), as WM_KEYDOWN's wParam.
+    public static let returnKey: UInt = 0x0D
+    public static let escapeKey: UInt = 0x1B
+    public static let upKey: UInt = 0x26
+    public static let downKey: UInt = 0x28
+    public static let tabKey: UInt = 0x09
+    public static let deleteKey: UInt = 0x2E
+    public static let letterP: UInt = 0x50
+
+    /// The list key for `virtualKey`; nil for a key the edit control keeps.
+    /// - q1589 n1: Delete removes the selected row only with Shift or Ctrl held, or when the search is empty or the
+    ///   caret is at its end (nothing there to forward-delete); in the middle of the search text it forward-deletes a
+    ///   character, as in any edit field (the Mac removes a row only with Cmd+Backspace).
+    /// - q1589 n5: Enter with Shift or Alt held is the edit's: the paste's Ctrl+V would reach the target window with
+    ///   that modifier still physically down (Ctrl+Shift+V pastes as plain text or not at all). Ignoring it was chosen
+    ///   over releasing the held modifiers in the batch: a synthetic Shift-up while the key is still down leaves the
+    ///   target app's key state out of step with the keyboard, and the user presses plain Enter again.
+    public static func key(virtualKey: UInt, context: ClipboardListKeyContext) -> ClipboardListKey? {
+        switch virtualKey {
+        case returnKey: return context.shift || context.alt ? nil : .enter
+        case escapeKey: return .escape
+        case upKey: return .up
+        case downKey: return .down
+        case tabKey: return .nextFilter
+        case deleteKey:
+            if context.shift || context.control { return .delete }
+            return context.queryEmpty || context.caretAtEnd ? .delete : nil
+        case letterP where context.control: return .togglePin
+        default: return nil
+        }
+    }
 }
 
 /// #2571: what a key asks of the window.
@@ -188,6 +259,11 @@ public final class ClipboardListModel {
             onChange()
             return .deleted(item)
         }
+    }
+
+    /// #2598 (W7 ordering): a row copied back from the list moves to the top of the store, as the Mac's re-record does.
+    public func movePastedToTop(_ item: ClipboardItem) {
+        store.movePastedToTop(item, at: now())
     }
 
     /// The kind-filter row: every kind of C3's cycle, the current one in brackets.
@@ -343,6 +419,7 @@ public final class ClipboardListSession {
             report("clipboard list: copying the row failed" + (item.kind == .image ? " (images are not copied back yet)" : ""))
             return .copyFailed
         }
+        model.movePastedToTop(item)
         let target = pasteTarget
         pasteTarget = nil
         hideWindow()
@@ -445,6 +522,13 @@ public struct ClipboardListLayout: Equatable, Sendable {
 }
 
 #if os(Windows)
+extension Win32 {
+    /// #2598 (QA q1589): VK_SHIFT and VK_MENU (Alt), as GetKeyState's argument; EM_GETSEL (WinUser.h).
+    public static let vkShiftState: Int32 = 0x10
+    public static let vkAltState: Int32 = 0x12
+    public static let emGetSel: UINT = 0x00B0
+}
+
 /// #2571: the real paste calls.
 @MainActor
 public final class Win32ClipboardPasteSystem: ClipboardPasteSystem {
@@ -671,7 +755,7 @@ public final class ClipboardListWindow {
 
     /// The list's keys, taken from the edit control; nil passes a message on to the control.
     fileprivate func handleEdit(_ message: UINT, _ wParam: WPARAM) -> LRESULT? {
-        if message == Win32.wmKeyDownMsg, let key = Self.listKey(wParam, controlHeld: GetKeyState(Win32.vkControlState) < 0) {
+        if message == Win32.wmKeyDownMsg, let key = Self.listKey(wParam, context: keyContext()) {
             session.key(key)
             return 0
         }
@@ -683,18 +767,28 @@ public final class ClipboardListWindow {
         return nil
     }
 
-    /// The list key for a WM_KEYDOWN's virtual key; nil for a key the edit control keeps.
-    static func listKey(_ wParam: WPARAM, controlHeld: Bool) -> ClipboardListKey? {
-        switch wParam {
-        case Win32.vkReturn: return .enter
-        case Win32.vkEscape: return .escape
-        case Win32.vkUpArrow: return .up
-        case Win32.vkDownArrow: return .down
-        case Win32.vkTabKey: return .nextFilter
-        case Win32.vkDeleteKey: return .delete
-        case Win32.vkLetterP where controlHeld: return .togglePin
-        default: return nil
+    /// The list key for a WM_KEYDOWN's virtual key; nil for a key the edit control keeps (`ClipboardListKeys`).
+    static func listKey(_ wParam: WPARAM, context: ClipboardListKeyContext) -> ClipboardListKey? {
+        ClipboardListKeys.key(virtualKey: UInt(wParam), context: context)
+    }
+
+    /// #2598 (QA q1589): the modifiers held (GetKeyState: the high bit is "down") and the search edit's caret
+    /// (EM_GETSEL's start and end against GetWindowTextLengthW).
+    private func keyContext() -> ClipboardListKeyContext {
+        var start: DWORD = 0
+        var end: DWORD = 0
+        withUnsafeMutablePointer(to: &start) { startPointer in
+            withUnsafeMutablePointer(to: &end) { endPointer in
+                _ = SendMessageW(edit, Win32.emGetSel, WPARAM(UInt(bitPattern: startPointer)),
+                                 LPARAM(Int(bitPattern: endPointer)))
+            }
         }
+        let length = GetWindowTextLengthW(edit)
+        return ClipboardListKeyContext(control: GetKeyState(Win32.vkControlState) < 0,
+                                       shift: GetKeyState(Win32.vkShiftState) < 0,
+                                       alt: GetKeyState(Win32.vkAltState) < 0,
+                                       queryEmpty: length <= 0,
+                                       caretAtEnd: start == end && Int64(end) >= Int64(length))
     }
 
     fileprivate func callEdit(_ hwnd: HWND?, _ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM) -> LRESULT {

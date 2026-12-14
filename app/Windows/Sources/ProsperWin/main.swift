@@ -20,9 +20,11 @@
 //                            and (#2571) builds the history list's model over a temp store of two rows, narrows it to
 //                            one by search and presses Enter onto recorders (one copy, one tagged Ctrl+V batch to the
 //                            remembered window; no real copy, restore or paste), then registers and unregisters
-//                            Alt+Shift+V (taken by another app, error 1409: logged, passes) (historySelfTest).
+//                            Alt+Shift+V (taken by another app, error 1409: logged, passes) (historySelfTest), and
+//                            (#2598) reads both Start-menu Programs folders through SHGetKnownFolderPath and scans
+//                            them, capped (StartMenuCatalog.selfTest).
 //                            When all of it passed it prints "selftest ok:
-//                            message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history" and exits
+//                            message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps" and exits
 //                            0, else (or after 10 s) it prints what did not, and exits 1. Output goes to the inherited
 //                            stdout (Console in MessageLoop.swift); windows-core.yml redirects it to a file and checks
 //                            the line.
@@ -44,7 +46,7 @@ import WinSDK
 /// another thread is reported, not a data race. #2574: "launcher" is the LauncherModel's answer, awaited on the loop.
 final class SelfTestRecord: @unchecked Sendable {
     static let names = ["message", "mainactor", "mainqueue", "launcher"]
-    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history"
+    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps"
     private let lock = NSLock()
     private var threads: [String: DWORD] = [:]
 
@@ -139,6 +141,7 @@ func runSelfTest() -> Int32 {
     if let problem = MainActor.assumeIsolated({ hotKeySelfTest(owner: owner) }) { problems.append(problem) }
     if let problem = MainActor.assumeIsolated({ popupSelfTest() }) { problems.append(problem) }
     if let problem = MainActor.assumeIsolated({ historySelfTest(owner: owner) }) { problems.append(problem) }
+    if let problem = StartMenuCatalog.selfTest(log: { Console.error("prosper: \($0)") }) { problems.append(problem) }
     if code == 0, problems.isEmpty {
         Console.out(SelfTestRecord.okLine)
         return 0
@@ -535,6 +538,10 @@ func startClipboardList(hotKeys: HotKeyRegistry, clipboard: ClipboardListener?) 
 /// The app: the loop with the tray icon, the clipboard listener, the snippet hook and the launcher until "Quit
 /// Prosper". Returns the exit code.
 func runShell() -> Int32 {
+    // #2598 (W6 decision a): COM once on the loop thread (apartment-threaded), released at exit. The launcher's opens
+    // run on threads of their own with their own COM; the FocusWatchThread has its own.
+    let loopCOM = StartMenuLaunch.initializeLoopCOM(report: { Console.error("prosper: \($0)") })
+    defer { if loopCOM { StartMenuLaunch.uninitializeLoopCOM() } }
     guard let loop = MessageLoop() else { return 1 }
     let owner = Int(bitPattern: loop.hwnd)
     let clipboard = MainActor.assumeIsolated { startClipboard(owner: owner) }
@@ -559,6 +566,8 @@ func runShell() -> Int32 {
     var openLauncher: (() -> Void)?
     if let launcher {
         openLauncher = { MainActor.assumeIsolated { launcher.popup.show() } }
+        // #2598 (QA q1585 n1): the Start-menu scan warmed at startup, off the loop thread.
+        MainActor.assumeIsolated { _ = launcher.popup.model.warm() }
     }
     // #2571: the history list. Pin and delete go through the store; a pending pin is written by `flush` (QA q1578).
     let history = MainActor.assumeIsolated { startClipboardList(hotKeys: hotKeys, clipboard: clipboard) }

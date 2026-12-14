@@ -26,6 +26,14 @@ final class ClipboardListTests: XCTestCase {
             deleteCalls.append(item.id)
             items.removeAll { $0.id == item.id }
         }
+
+        /// #2598: recorded only (the real store's move is `testRealStorePastedRowMovesToTheTop`).
+        private(set) var pastedCalls: [UUID] = []
+        private(set) var pastedDates: [Date] = []
+        func movePastedToTop(_ item: ClipboardItem, at date: Date) {
+            pastedCalls.append(item.id)
+            pastedDates.append(date)
+        }
     }
 
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -289,6 +297,87 @@ final class ClipboardListTests: XCTestCase {
         _ = list.action(for: .delete)
         XCTAssertEqual(store.items.count, 1)
         XCTAssertFalse(store.items.contains { $0.id == older.id })
+    }
+
+    /// #2598 (W7 ordering): Enter on a row moves it to the top of the store (at the model's now) once its copy
+    /// succeeded; a failed copy moves nothing.
+    func testHistoryPasteMovesTheItemToTheTop() {
+        let store = FakeStore([row("first"), row("second", minutesAgo: 2)])
+        let harness = Harness()
+        let (session, _) = makeSession(store, harness: harness)
+        session.willShow()
+        session.key(.down)
+        let second = session.model.selectedItem ?? row("missing")
+        XCTAssertEqual(second.preview, "second")
+        harness.copyResult = false
+        session.key(.enter)
+        XCTAssertEqual(store.pastedCalls, [], "a failed copy moved the row")
+        harness.copyResult = true
+        session.key(.enter)
+        XCTAssertEqual(store.pastedCalls, [second.id])
+        XCTAssertEqual(store.pastedDates, [Self.now])
+    }
+
+    /// #2598 (W7 ordering): on a real (temp) ClipboardStore the pasted older row is the newest afterwards, through the
+    /// store's `dedupe(sha256:kind:date:)`, and the list shows it first on its next show.
+    func testRealStorePastedRowMovesToTheTop() throws {
+        let store = ClipboardStore(dir: try tempFolder(), keySource: { ClipboardCrypto.key(secret: "fake-test-secret") },
+                                   maxItems: { 50 })
+        store.addText("older text")
+        store.addText("newer text")
+        let list = ClipboardListModel(store: store)
+        let session = ClipboardListSession(model: list, system: ClipboardPasteRecorder(foreground: 0x1234)) { _ in true }
+        session.willShow()
+        session.key(.down)
+        let older = list.selectedItem ?? row("missing")
+        XCTAssertEqual(store.text(for: older), "older text")
+        XCTAssertEqual(session.key(.enter), .copyAndPaste(older))
+        XCTAssertEqual(store.items.first?.id, older.id, "the pasted row is the store's newest")
+        XCTAssertEqual(store.items.count, 2, "moved, not added")
+        session.willShow()
+        XCTAssertEqual(list.rows.first?.id, older.id)
+    }
+
+    /// #2598 (QA q1589 n1): a plain Delete in the middle of the search text is the edit's (a forward delete of a
+    /// character), never a row removal; with the search empty or the caret at its end, or with Shift or Ctrl held,
+    /// it removes the selected row.
+    func testDeleteRemovesARowOnlyWhenTheSearchHasNothingToDelete() {
+        let delete = ClipboardListKeys.deleteKey
+        let midQuery = ClipboardListKeyContext(queryEmpty: false, caretAtEnd: false)
+        XCTAssertTrue(ClipboardListKeys.key(virtualKey: delete, context: midQuery) == nil,
+                      "a plain Delete inside the query removed a row")
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: delete, context: ClipboardListKeyContext()), .delete,
+                       "empty search")
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: delete,
+                                             context: ClipboardListKeyContext(queryEmpty: false, caretAtEnd: true)),
+                       .delete, "caret at the end")
+        var shifted = midQuery
+        shifted.shift = true
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: delete, context: shifted), .delete, "Shift+Delete")
+        var controlled = midQuery
+        controlled.control = true
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: delete, context: controlled), .delete, "Ctrl+Delete")
+    }
+
+    /// #2598 (QA q1589 n5): Enter with Shift or Alt held is not the list's Enter (no copy and paste); plain Enter and
+    /// the other keys map as before.
+    func testShiftOrAltEnterIsNotAPaste() {
+        let enter = ClipboardListKeys.returnKey
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: enter, context: ClipboardListKeyContext()), .enter)
+        XCTAssertTrue(ClipboardListKeys.key(virtualKey: enter, context: ClipboardListKeyContext(shift: true)) == nil,
+                      "Shift+Enter pasted")
+        XCTAssertTrue(ClipboardListKeys.key(virtualKey: enter, context: ClipboardListKeyContext(alt: true)) == nil,
+                      "Alt+Enter pasted")
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: enter, context: ClipboardListKeyContext(control: true)), .enter)
+        let plain = ClipboardListKeyContext(queryEmpty: false, caretAtEnd: false)
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: ClipboardListKeys.escapeKey, context: plain), .escape)
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: ClipboardListKeys.upKey, context: plain), .up)
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: ClipboardListKeys.downKey, context: plain), .down)
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: ClipboardListKeys.tabKey, context: plain), .nextFilter)
+        XCTAssertTrue(ClipboardListKeys.key(virtualKey: ClipboardListKeys.letterP, context: plain) == nil)
+        var control = plain
+        control.control = true
+        XCTAssertEqual(ClipboardListKeys.key(virtualKey: ClipboardListKeys.letterP, context: control), .togglePin)
     }
 
     /// The window at 96 DPI on a 1920x1080 work area: 720 wide, centred, the search, the kind row and 12 row lines;

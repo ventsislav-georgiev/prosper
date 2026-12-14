@@ -7,8 +7,12 @@
 //   StartMenuCatalogSource  the AppCatalogSource ProsperCore's AppCatalog is built over, as the Mac AppIndex builds
 //                           its AppCatalog over MacAppCatalogSource. `live` reads the two Programs folders with
 //                           SHGetKnownFolderPath on Windows (per-user first); on the Mac it has no roots.
-//   StartMenuLaunch         Enter's open: ShellExecuteW(nil, "open", <the shortcut>, nil, nil, SW_SHOWNORMAL) on the
-//                           shortcut itself, no target resolution, and the reading of its return (<= 32 a failure).
+//   StartMenuLaunch         Enter's open: (#2598) ShellExecuteExW on the shortcut itself ("open", SW_SHOWNORMAL,
+//                           SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC) on a thread of its own with its own COM, never the
+//                           loop thread; no target resolution; the reading of its result (<= 32 a failure).
+//
+// #2598 (QA q1585 n1): the scan is plain Foundation and runs off the loop thread (LauncherModel.willShow, a detached
+// task); the popup shows at once with the last scan's rows.
 import Foundation
 import ProsperCore
 
@@ -32,6 +36,8 @@ public enum StartMenuCatalog {
         guard let ext = extensions.first(where: { lower.hasSuffix("." + $0) }) else { return nil }
         let name = String(fileName.dropLast(ext.count + 1)).trimmingCharacters(in: .whitespaces)
         if name.isEmpty { return nil }
+        // shortcut (QA q1585 n3): the "Uninstall " prefix is English only; a localized Start menu's uninstallers
+        // ("Deinstallieren ...", "Désinstaller ...") are listed. A later pass may skip by the shortcut's target.
         if name.lowercased().hasPrefix("uninstall ") { return nil }
         return name
     }
@@ -44,10 +50,15 @@ public enum StartMenuCatalog {
 
     /// Every listed shortcut under `roots`, walked recursively (sub-folders sorted by name, so the result does not
     /// depend on the file system's order), deduped by lowercased display name with the earlier root winning, sorted by
-    /// name. A root or folder that cannot be read is skipped; a symbolic link to a folder is not followed. Folders
-    /// deeper than `maxDepth` and items past `maxItems` are not looked at (the caps are parameters for the tests).
+    /// name. A root or folder that cannot be read is skipped; a symbolic link to a folder, and (#2598, QA q1585 n2) on
+    /// Windows any folder that is a reparse point (a junction: FILE_ATTRIBUTE_REPARSE_POINT, whatever Foundation's
+    /// isSymbolicLink says of it), is not followed. Folders deeper than `maxDepth` and items past `maxItems` are not
+    /// looked at (the caps are parameters for the tests). `followLinks` is the tests' seam: it walks links too, so a
+    /// test can show the caps bound a looping junction.
+    /// shortcut (QA q1585 n5): bare .exe files in a Programs folder are not listed (Explorer's Start menu shows them);
+    /// installers put shortcuts there, so a bare exe is rare.
     public static func scan(roots: [URL], maxDepth: Int = StartMenuCatalog.maxDepth,
-                            maxItems: Int = StartMenuCatalog.maxItems) -> [AppEntry] {
+                            maxItems: Int = StartMenuCatalog.maxItems, followLinks: Bool = false) -> [AppEntry] {
         let fileManager = FileManager.default
         var byName: [String: AppEntry] = [:]
         var visited = 0
@@ -62,8 +73,15 @@ public enum StartMenuCatalog {
                 guard visited < maxItems else { return }
                 visited += 1
                 let values = try? item.resourceValues(forKeys: Set(keys))
-                if values?.isDirectory == true {
-                    if values?.isSymbolicLink != true { walk(item, depth: depth + 1) }
+                let link = values?.isSymbolicLink == true || isReparsePoint(item)
+                var isDirectory = values?.isDirectory == true
+                if link, !isDirectory {
+                    // A link's own resource values may not say "directory" for a folder target; ask the target.
+                    var flag: ObjCBool = false
+                    isDirectory = fileManager.fileExists(atPath: item.path, isDirectory: &flag) && flag.boolValue
+                }
+                if isDirectory {
+                    if !link || followLinks { walk(item, depth: depth + 1) }
                     continue
                 }
                 guard let name = displayName(forFileName: item.lastPathComponent) else { continue }
@@ -80,6 +98,13 @@ public enum StartMenuCatalog {
     }
 
     #if os(Windows)
+    /// #2598 (QA q1585 n2): whether `url` carries FILE_ATTRIBUTE_REPARSE_POINT (a junction, a symbolic link, a mount
+    /// point). Attributes that cannot be read count as a reparse point: such a folder is not walked.
+    static func isReparsePoint(_ url: URL) -> Bool {
+        let attributes = StartMenuLaunch.windowsPath(url).withCString(encodedAs: UTF16.self) { GetFileAttributesW($0) }
+        return attributes == Win32.invalidFileAttributes || attributes & Win32.fileAttributeReparsePoint != 0
+    }
+
     /// A known folder's path from SHGetKnownFolderPath(KF_FLAG_DEFAULT), the PWSTR freed with CoTaskMemFree on every
     /// path (as DataFolder.localAppData does). Nil when the shell has no such folder for this user.
     static func knownFolder(_ id: GUID) -> URL? {
@@ -96,11 +121,34 @@ public enum StartMenuCatalog {
     public static func liveRoots() -> [URL] {
         orderedRoots(perUser: knownFolder(Win32.folderIdPrograms), allUsers: knownFolder(Win32.folderIdCommonPrograms))
     }
+
+    /// The items the self-test's scan looks at, at most.
+    public static let selfTestMaxItems = 2_000
+
+    /// #2598 (QA q1585 n4), the self-test's apps part: `liveRoots()` (SHGetKnownFolderPath for both Programs folders)
+    /// must give both roots, then a scan capped at `selfTestMaxItems` runs over them; the counts are logged, the
+    /// shortcuts found are not judged (a runner's Start menu is whatever its image holds). Nil when it passed.
+    public static func selfTest(log: (String) -> Void) -> String? {
+        let roots = liveRoots()
+        guard roots.count == 2 else {
+            return "apps: SHGetKnownFolderPath gave \(roots.count) of the 2 Start-menu Programs folders"
+        }
+        let started = Date()
+        let entries = scan(roots: roots, maxItems: selfTestMaxItems)
+        let milliseconds = Int(Date().timeIntervalSince(started) * 1000)
+        log("apps: \(entries.count) shortcuts under \(roots.count) roots in \(milliseconds) ms (at most "
+            + "\(selfTestMaxItems) items looked at)")
+        return nil
+    }
+    #else
+    /// The Mac: no reparse points; symbolic links are told by isSymbolicLink.
+    static func isReparsePoint(_ url: URL) -> Bool { false }
     #endif
 }
 
-/// #2575: the Start menu as ProsperCore's `AppCatalogSource`.
-public struct StartMenuCatalogSource: AppCatalogSource {
+/// #2575: the Start menu as ProsperCore's `AppCatalogSource`. #2598: Sendable, as the launcher scans it off the loop
+/// thread.
+public struct StartMenuCatalogSource: AppCatalogSource, Sendable {
     private let roots: @Sendable () -> [URL]
 
     /// `roots` is asked on every scan (tests: a temp folder; the app: the known folders).
@@ -126,15 +174,18 @@ public enum StartMenuLaunch {
     /// error code.
     public static let maxErrorCode = 32
 
-    /// Nil when `code` (ShellExecuteW's return as an integer) is a success, else the line the popup shows.
+    /// Nil when `code` (the open's result: above 32 a success, 0 to 32 ShellExecuteExW's SE_ERR_* hInstApp, negative a
+    /// Win32 error from GetLastError when hInstApp held none) is a success, else the line the popup shows.
     public static func failure(code: Int, shortcut: URL) -> String? {
         guard code <= maxErrorCode else { return nil }
         let name = StartMenuCatalog.displayName(forFileName: shortcut.lastPathComponent) ?? shortcut.lastPathComponent
-        return "Could not open \(name): \(reason(code: code)) (ShellExecuteW returned \(code))"
+        return "Could not open \(name): \(reason(code: code)) (ShellExecuteExW returned \(code))"
     }
 
-    /// The documented ShellExecute error codes in words (shellapi.h SE_ERR_*, winerror.h).
+    /// The documented ShellExecute error codes in words (shellapi.h SE_ERR_*, winerror.h); a negative code is a Win32
+    /// error number.
     static func reason(code: Int) -> String {
+        if code < 0 { return "Windows error \(code.magnitude)" }
         switch code {
         case 0, 8: return "out of memory or resources"
         case 2: return "the shortcut was not found"
@@ -161,20 +212,63 @@ public enum StartMenuLaunch {
         return path.replacingOccurrences(of: "/", with: "\\")
     }
 
-    #if os(Windows)
-    /// ShellExecuteW(nil, "open", <the shortcut>, nil, nil, SW_SHOWNORMAL), its return as an integer. The shortcut is
-    /// opened as Explorer opens it; its target is never resolved here.
-    public static func open(_ shortcut: URL) -> Int {
+    /// #2598 (W6 decision b, QA q1585 n1): opens `shortcut` OFF the loop thread and returns `open`'s result. A thread
+    /// of its own is started for the one call (ShellExecuteEx can block on DDE, a slow shell handler or a network
+    /// target, which the loop thread must never do while the snippet hook waits on it); the caller suspends, the loop
+    /// keeps running. Chosen over SEE_MASK_ASYNCOK because ASYNCOK is ignored in some cases (ShellExecuteEx then waits
+    /// anyway) and a failure on its background thread is not reported back, while the popup must show it.
+    public static func openOffLoop(_ shortcut: URL) async -> Int {
         let path = windowsPath(shortcut)
-        let result = path.withCString(encodedAs: UTF16.self) { file in
-            "open".withCString(encodedAs: UTF16.self) { verb in
-                ShellExecuteW(nil, verb, file, nil, nil, Win32.swShowNormal)
+        return await withCheckedContinuation { continuation in
+            Thread { continuation.resume(returning: open(windowsPath: path)) }.start()
+        }
+    }
+
+    #if os(Windows)
+    /// On the calling (non-loop) thread: CoInitializeEx(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE), as the
+    /// ShellExecuteEx documentation asks, then ShellExecuteExW("open", <the shortcut>, SW_SHOWNORMAL) with
+    /// SEE_MASK_FLAG_NO_UI (a failure shows no shell error box, which would take the focus and hide the popup; the
+    /// popup shows the failure instead) and SEE_MASK_NOASYNC (the thread ends right after the call, so the call waits
+    /// for a DDE conversation to finish), then CoUninitialize. The shortcut is opened as Explorer opens it; its target
+    /// is never resolved here. Returns `maxErrorCode + 1` on success; on failure hInstApp's SE_ERR_* code when it holds
+    /// one (1...32), else GetLastError negated.
+    static func open(windowsPath path: String) -> Int {
+        let com = CoInitializeEx(nil, Win32.coinitApartmentThreaded | Win32.coinitDisableOle1Dde)
+        defer { if com >= 0 { CoUninitialize() } }
+        var info = SHELLEXECUTEINFOW()
+        info.cbSize = DWORD(MemoryLayout<SHELLEXECUTEINFOW>.size)
+        info.fMask = Win32.seeMaskFlagNoUI | Win32.seeMaskNoAsync
+        info.nShow = Win32.swShowNormal
+        let opened = path.withCString(encodedAs: UTF16.self) { file in
+            "open".withCString(encodedAs: UTF16.self) { verb -> Bool in
+                info.lpFile = file
+                info.lpVerb = verb
+                return ShellExecuteExW(&info)
             }
         }
-        return Int(bitPattern: result)
+        if opened { return maxErrorCode + 1 }
+        let lastError = GetLastError()
+        let instance = Int(bitPattern: info.hInstApp)
+        if (1...maxErrorCode).contains(instance) { return instance }
+        return lastError == 0 ? 0 : -Int(lastError)
+    }
+
+    /// #2598 (W6 decision a): COM for the loop thread, called once at the start of runShell: CoInitializeEx(nil,
+    /// COINIT_APARTMENTTHREADED). True when it must be balanced with `uninitializeLoopCOM()` at exit (S_OK or S_FALSE);
+    /// a failure is reported and the shell runs on (the launch thread has its own COM). The FocusWatchThread
+    /// initializes its own.
+    public static func initializeLoopCOM(report: (String) -> Void) -> Bool {
+        let result = CoInitializeEx(nil, Win32.coinitApartmentThreaded)
+        if result < 0 { report("CoInitializeEx on the loop thread failed, 0x" + String(UInt32(bitPattern: result), radix: 16)) }
+        return result >= 0
+    }
+
+    /// CoUninitialize on the loop thread, at exit.
+    public static func uninitializeLoopCOM() {
+        CoUninitialize()
     }
     #else
     /// The Mac stub: nothing is opened; 0 reads as a failure.
-    public static func open(_ shortcut: URL) -> Int { 0 }
+    static func open(windowsPath path: String) -> Int { 0 }
     #endif
 }

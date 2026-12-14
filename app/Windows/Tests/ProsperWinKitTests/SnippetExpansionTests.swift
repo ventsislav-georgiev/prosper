@@ -678,7 +678,8 @@ final class SnippetExpansionTests: XCTestCase {
     // MARK: - Ignored apps: the foreground window's exe
 
     func testTerminalDefaultsAreTheForegroundExesNotTheShells() {
-        XCTAssertEqual(SecureFocus.defaultIgnoredExes, ["windowsterminal.exe", "conhost.exe", "openconsole.exe"])
+        XCTAssertEqual(SecureFocus.defaultIgnoredExes, ["windowsterminal.exe", "conhost.exe", "openconsole.exe",
+                                                        "prosper.exe"])
         let prefs = WindowsSnippetPreferences()
         for exe in ["WindowsTerminal.exe", "conhost.exe", "OpenConsole.exe",
                     #"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.0_x64\WindowsTerminal.exe"#] {
@@ -700,6 +701,17 @@ final class SnippetExpansionTests: XCTestCase {
         // A shell exe is not the foreground window's exe of a console; when it is (an edit field in it), it expands.
         rig.reading.exeName = "powershell.exe"
         XCTAssertEqual(rig.type(";st").last, true)
+    }
+
+    /// #2598 (QA q1583 n5): a keyword typed into Prosper's own popup edit (Prosper.exe in front, a plain edit field)
+    /// is not expanded, by the shipped list, whatever the path's case.
+    func testKeywordInProsperExeDoesNotExpand() {
+        let rig = Rig()
+        rig.reading.exeName = "notepad.exe"
+        XCTAssertEqual(rig.type(";st").last, true, "the rig expands in a plain field")
+        rig.reading.exeName = "prosper.exe"
+        XCTAssertEqual(rig.type(";st").last, false, "expanded in Prosper's own popup")
+        XCTAssertTrue(WindowsSnippetPreferences().ignoresApp(#"C:\Program Files\Prosper\Prosper.exe"#))
     }
 
     func testConsoleWindowClassIsATerminalWhateverExeItReports() {

@@ -22,5 +22,15 @@ extension Win32 {
     /// VK_UP and VK_DOWN as WM_KEYDOWN's wParam: the launcher's row selection.
     public static let vkUpArrow: WPARAM = 0x26
     public static let vkDownArrow: WPARAM = 0x28
+    /// #2598: SEE_MASK_FLAG_NO_UI (no error box on a failed ShellExecuteExW) and SEE_MASK_NOASYNC (wait for a DDE
+    /// conversation before returning), SHELLEXECUTEINFOW's fMask (shellapi.h).
+    public static let seeMaskFlagNoUI: ULONG = 0x0000_0400
+    public static let seeMaskNoAsync: ULONG = 0x0000_0100
+    /// #2598: COINIT_DISABLE_OLE1DDE (objbase.h), with COINIT_APARTMENTTHREADED (`coinitApartmentThreaded`) for the
+    /// launch thread's COM, as the ShellExecuteEx documentation asks.
+    public static let coinitDisableOle1Dde: DWORD = 0x4
+    /// #2598: FILE_ATTRIBUTE_REPARSE_POINT (winnt.h) and INVALID_FILE_ATTRIBUTES (fileapi.h), GetFileAttributesW's.
+    public static let fileAttributeReparsePoint: DWORD = 0x0000_0400
+    public static let invalidFileAttributes: DWORD = 0xFFFF_FFFF
 }
 #endif
