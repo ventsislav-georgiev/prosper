@@ -1,0 +1,177 @@
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+import Foundation
+import XCTest
+@testable import ProsperCore
+
+/// #2562: ClipboardStore in ProsperCore, run on every platform the core builds for: the files on disk and the index
+/// format (sealed JSON of ClipboardItem, one sealed blob per clip), dedupe, the retention cap read through the app's
+/// closure, the persist measurement, the debounced write and its flush (the app's quit hook calls it), the launch
+/// sweep and the Clear All marker (the POSIX calls on the Mac, Foundation elsewhere). Every store lives in its own
+/// dir under $TMPDIR/prosper-tests, removed at teardown; keys are random per test. The Mac's half (device key,
+/// Settings cap, Perf op, willTerminate, NSImage, pasteboard) is the app's ClipboardStoreSeamTests.
+@MainActor
+final class ClipboardStoreTests: XCTestCase {
+
+    private func storeDir(_ label: String = #function) -> URL {
+        let name = label.filter { $0.isLetter || $0.isNumber }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("prosper-tests", isDirectory: true)
+            .appendingPathComponent("\(name)-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    private func store(_ dir: URL, key: SymmetricKey, cap: @escaping () -> Int = { 500 },
+                       persistDelay: TimeInterval = 0,
+                       measure: (() -> () -> Void)? = nil) -> ClipboardStore {
+        ClipboardStore(dir: dir, keySource: { key }, maxItems: cap, persistDelay: persistDelay, measurePersist: measure)
+    }
+
+    private func files(_ dir: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
+    }
+
+    /// index.json is the sealed JSON array of the rows; a text clip is one sealed "<UUID>.txt" blob beside it.
+    func testIndexAndBlobAreSealedInTheMacFormat() throws {
+        let d = storeDir(), key = SymmetricKey(size: .bits256)
+        let s = store(d, key: key)
+        s.addText("a fake clip https://example.com")
+        let item = try XCTUnwrap(s.items.first)
+        let blob = try XCTUnwrap(item.blobFile)
+        XCTAssertTrue(ClipboardStore.isBlobName(blob) && blob.hasSuffix(".txt"), blob)
+        XCTAssertEqual(files(d), [blob, "index.json"].sorted())
+        let index = try Data(contentsOf: d.appending(path: "index.json"))
+        let rows = try JSONDecoder().decode([ClipboardItem].self, from: try ClipboardCrypto.decrypt(index, key: key))
+        XCTAssertEqual(rows.map(\.id), [item.id])
+        XCTAssertEqual(rows.first?.sha256, ClipboardStore.sha256(Data("a fake clip https://example.com".utf8)))
+        let sealed = try Data(contentsOf: d.appending(path: blob))
+        XCTAssertEqual(try ClipboardCrypto.decrypt(sealed, key: key), Data("a fake clip https://example.com".utf8))
+        XCTAssertEqual(s.text(for: item), "a fake clip https://example.com")
+        // A relaunch on the same dir reads the same history back.
+        XCTAssertEqual(store(d, key: key).items.map(\.id), [item.id])
+    }
+
+    /// An image is its PNG bytes, sealed unless the caller says not to, titled with the width and height given.
+    func testImageIsStoredAsItsPNGAtTheSizeGiven() throws {
+        let d = storeDir(), key = SymmetricKey(size: .bits256)
+        let s = store(d, key: key)
+        let png = Data("fake png".utf8)
+        s.addImage(pngData: png, width: 40, height: 30)
+        let item = try XCTUnwrap(s.items.first)
+        XCTAssertEqual(item.kind, .image)
+        XCTAssertEqual(item.preview, "Image 40×30")
+        XCTAssertEqual(s.imageData(for: item), png)
+        let blob = try XCTUnwrap(item.blobFile)
+        XCTAssertTrue(blob.hasSuffix(".png"))
+        XCTAssertEqual(try ClipboardCrypto.decrypt(try Data(contentsOf: d.appending(path: blob)), key: key), png)
+        s.addImage(pngData: Data("big png".utf8), width: 1, height: 1, encrypt: false)
+        let plain = try XCTUnwrap(s.items.first?.blobFile)
+        XCTAssertEqual(try Data(contentsOf: d.appending(path: plain)), Data("big png".utf8), "encrypt: false writes the bytes as-is")
+    }
+
+    /// The same text twice is one row and one blob (the second blob is removed).
+    func testEqualTextIsDedupedAndItsBlobRemoved() {
+        let d = storeDir()
+        let s = store(d, key: SymmetricKey(size: .bits256))
+        s.addText("same")
+        s.addText("same")
+        XCTAssertEqual(s.items.count, 1)
+        XCTAssertEqual(files(d).filter { $0.hasSuffix(".txt") }.count, 1)
+    }
+
+    /// The cap is the app's closure, read on every use: unpinned rows beyond it go (their blobs too), pinned ones stay;
+    /// a lowered cap applied later drops the excess at once.
+    func testRetentionCapIsReadThroughTheAppsClosure() {
+        let d = storeDir()
+        var cap = 2
+        let s = store(d, key: SymmetricKey(size: .bits256), cap: { cap })
+        s.addText("one")
+        if let first = s.items.first { s.togglePin(first) }
+        s.addText("two"); s.addText("three"); s.addText("four")
+        XCTAssertEqual(s.items.filter { !$0.pinned }.map { s.text(for: $0) }, ["four", "three"])
+        XCTAssertEqual(s.items.filter(\.pinned).count, 1, "pinned rows never count toward the cap")
+        XCTAssertEqual(files(d).filter { $0.hasSuffix(".txt") }.count, 3, "the evicted row's blob is gone")
+        cap = 1
+        s.applyMaxItemsChange()
+        XCTAssertEqual(s.items.filter { !$0.pinned }.map { s.text(for: $0) }, ["four"])
+    }
+
+    /// The app's measurement opens and closes around each persist that has the key; with no key nothing is measured.
+    func testPersistMeasurementBracketsEachPersistWithTheKey() {
+        var begun = 0, ended = 0
+        let measure: () -> () -> Void = { begun += 1; return { ended += 1 } }
+        let s = store(storeDir(), key: SymmetricKey(size: .bits256), measure: measure)
+        s.addText("x"); s.addText("y")
+        XCTAssertEqual(begun, 2)
+        XCTAssertEqual(ended, 2)
+        struct NoKey: Error {}
+        let refused = ClipboardStore(dir: storeDir("refused"), keySource: { throw NoKey() }, maxItems: { 500 },
+                                     measurePersist: { begun += 1; return { ended += 1 } })
+        refused.addText("z")
+        XCTAssertEqual(begun, 2, "no key, no persist, no op")
+        XCTAssertTrue(refused.notice == ClipboardStore.keyNotice)
+    }
+
+    /// A debounced store writes nothing until its delay or a flush; `flush()` (the app's quit hook) writes the pending
+    /// index now, once.
+    func testFlushWritesThePendingDebouncedIndexOnce() {
+        let d = storeDir(), key = SymmetricKey(size: .bits256)
+        let s = store(d, key: key, persistDelay: 60)
+        s.addText("held for the burst")
+        XCTAssertEqual(s.indexWrites, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: d.appending(path: "index.json").path))
+        s.flush()
+        XCTAssertEqual(s.indexWrites, 1)
+        s.flush()
+        XCTAssertEqual(s.indexWrites, 1, "nothing pending: no second write")
+        XCTAssertEqual(store(d, key: key).items.count, 1)
+    }
+
+    /// The launch sweep removes an unreferenced blob-named regular file once it is older than sweepMinAge; a fresh one,
+    /// a referenced one and a name of another pattern stay.
+    func testLaunchSweepRemovesOnlyAgedUnreferencedBlobs() throws {
+        let d = storeDir(), key = SymmetricKey(size: .bits256)
+        let s = store(d, key: key)
+        s.addText("kept")
+        let kept = try XCTUnwrap(s.items.first?.blobFile)
+        let aged = "\(UUID().uuidString).png", fresh = "\(UUID().uuidString).txt", other = "notes.txt"
+        for name in [aged, fresh, other] { try Data("x".utf8).write(to: d.appending(path: name)) }
+        let old = Date().addingTimeInterval(-Double(ClipboardStore.sweepMinAge) - 120)
+        for name in [aged, other, kept] {
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: d.appending(path: name).path)
+        }
+        _ = store(d, key: key)
+        XCTAssertEqual(files(d), [fresh, kept, "index.json", other].sorted())
+    }
+
+    /// Clear All while the index could not be read (no key) leaves the marker; the next launch with the key keeps
+    /// only the pinned rows, and the next persist removes the marker.
+    func testClearAllWithoutTheKeySurvivesARelaunch() throws {
+        let d = storeDir(), key = SymmetricKey(size: .bits256)
+        let first = store(d, key: key)
+        first.addText("pinned one")
+        if let row = first.items.first { first.togglePin(row) }
+        first.addText("loose one")
+        struct NoKey: Error {}
+        let locked = ClipboardStore(dir: d, keySource: { throw NoKey() }, maxItems: { 500 })
+        locked.clearAll()
+        let marker = d.appending(path: "index.cleared")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "the clear is on disk without the key")
+        let again = store(d, key: key)
+        XCTAssertEqual(again.items.map { again.text(for: $0) }, ["pinned one"])
+        again.addText("after")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "a persist removes the marker")
+    }
+
+    /// The core's lock: one value, read and written under it from many threads.
+    func testClipboardLockSerialisesItsState() {
+        let lock = ClipboardLock(initialState: 0)
+        // @Sendable: not main-actor isolated, so running it on the pool's threads cannot trap.
+        DispatchQueue.concurrentPerform(iterations: 1000) { @Sendable _ in lock.withLock { $0 += 1 } }
+        XCTAssertEqual(lock.withLock { $0 }, 1000)
+    }
+}

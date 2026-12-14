@@ -1,0 +1,69 @@
+{
+ "entry": 2562,
+ "filter": "ClipboardStoreSeamTests|ClipboardKeyTests/testDefaultStoreSealsUnderTheAppsDeviceKey|ClipboardOffMainCaptureTests/testQuitWithAPendingIndexWriteFlushesIt",
+ "mutants": [
+  {
+   "name": "2562-quit-flush-not-registered",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "        if persistDelay > 0 {\n            _ = terminateCenter.addObserver(",
+   "new": "        if persistDelay < 0 {\n            _ = terminateCenter.addObserver(",
+   "expect": "killed",
+   "filter": "ClipboardOffMainCaptureTests/testQuitWithAPendingIndexWriteFlushesIt",
+   "note": "#2562 the app registers the debounced store's quit flush"
+  },
+  {
+   "name": "2562-quit-flush-not-called",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "                MainActor.assumeIsolated { self?.flush() }\n",
+   "new": "                MainActor.assumeIsolated { _ = self }\n",
+   "expect": "killed",
+   "filter": "ClipboardOffMainCaptureTests/testQuitWithAPendingIndexWriteFlushesIt",
+   "note": "#2562 the quit observer calls the core's flush"
+  },
+  {
+   "name": "2562-key-source-not-passed",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "        self.init(dir: base, onBlobRead: onBlobRead, onSeal: onSeal, keySource: keySource,\n",
+   "new": "        self.init(dir: base, onBlobRead: onBlobRead, onSeal: onSeal, keySource: { SymmetricKey(size: .bits256) },\n",
+   "expect": "killed",
+   "filter": "ClipboardKeyTests/testDefaultStoreSealsUnderTheAppsDeviceKey",
+   "note": "#2562 the app's store seals under the key source it was given (default deviceKey)"
+  },
+  {
+   "name": "2562-image-size-swapped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "        addImage(pngData: pngData, width: Int(size.width), height: Int(size.height), encrypt: encrypt)\n",
+   "new": "        addImage(pngData: pngData, width: Int(size.height), height: Int(size.width), encrypt: encrypt)\n",
+   "expect": "killed",
+   "filter": "ClipboardStoreSeamTests/testNSImageIsAddedAtItsPointSizeWithThePNGBytes",
+   "note": "#2562 the NSImage add passes its point size"
+  },
+  {
+   "name": "2562-image-encrypt-flag-dropped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "        addImage(pngData: pngData, width: Int(size.width), height: Int(size.height), encrypt: encrypt)\n",
+   "new": "        addImage(pngData: pngData, width: Int(size.width), height: Int(size.height), encrypt: true)\n",
+   "expect": "killed",
+   "filter": "ClipboardStoreSeamTests/testNSImageIsAddedAtItsPointSizeWithThePNGBytes",
+   "note": "#2562 the NSImage add passes the caller's encrypt flag"
+  },
+  {
+   "name": "2562-cap-not-the-setting",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "                  maxItems: { Preferences.clipboardHistoryMaxItems }, persistDelay: persistDelay,\n",
+   "new": "                  maxItems: { 500 }, persistDelay: persistDelay,\n",
+   "expect": "killed",
+   "filter": "ClipboardStoreSeamTests/testAppStoresReadTheSettingsCap",
+   "note": "#2562 app stores read Preferences.clipboardHistoryMaxItems"
+  },
+  {
+   "name": "2562-persist-op-not-ended",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "                      return { Perf.end(\"clip.persist\", perfOp) }\n",
+   "new": "                      return { _ = perfOp }\n",
+   "expect": "killed",
+   "filter": "ClipboardStoreSeamTests/testPersistIsTimedAsTheClipPersistOp",
+   "note": "#2562 the app's measurePersist ends the clip.persist op"
+  }
+ ]
+}

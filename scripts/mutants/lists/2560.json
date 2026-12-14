@@ -20,7 +20,7 @@
   },
   {
    "name": "app-store-default-not-the-device-key",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
    "old": "keySource: @escaping ClipboardCrypto.KeySource = ClipboardCrypto.deviceKey,\n",
    "new": "keySource: @escaping ClipboardCrypto.KeySource = { SymmetricKey(size: .bits256) },\n",
    "expect": "killed",

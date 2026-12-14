@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #713: the borderless runner and clipboard-history panels move by their bars.
 ///

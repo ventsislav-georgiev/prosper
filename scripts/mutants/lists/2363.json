@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2363-debounce-off",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "        guard persistDelay > 0 else { return writeIndex(items, key) }\n",
    "new": "        return writeIndex(items, key)\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2363-flush-skips-pending",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "        writePendingIndex()\n        writeQueue.sync {}\n",
    "new": "        writeQueue.sync {}\n",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2363-dedupe-inverted",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "if let a = first.sha256, let b = item.sha256 { duplicate = a == b }",
    "new": "if let a = first.sha256, let b = item.sha256 { duplicate = a != b }",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2363-dup-blob-kept",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "                if let blob = item.blobFile { removeBlobFile(blob) }\n                return\n",
    "new": "                return\n",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "2363-delete-debounced",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "items.removeAll { $0.id == item.id }\n        persist(now: true)",
    "new": "items.removeAll { $0.id == item.id }\n        persist()",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "2363-clearall-debounced",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "if unreadIndex { clearedWhileUnread = true; markCleared() }\n        persist(now: true)",
    "new": "if unreadIndex { clearedWhileUnread = true; markCleared() }\n        persist()",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "2363-cap-debounced",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "persist(now: evictIfNeeded())",
    "new": "evictIfNeeded(); persist()",
    "expect": "killed",
@@ -76,7 +76,7 @@
   },
   {
    "name": "2363-cap-always-now",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "persist(now: evictIfNeeded())",
    "new": "evictIfNeeded(); persist(now: true)",
    "expect": "killed",

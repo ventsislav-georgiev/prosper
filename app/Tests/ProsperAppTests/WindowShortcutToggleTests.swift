@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1102: every global shortcut that opens a Prosper window or panel follows one rule. Closed:
 /// open and focus. Open but not focused: focus, never close. Focused: close, through the close

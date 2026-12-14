@@ -82,3 +82,9 @@ public protocol SnippetKeyboard {
 // The clipboard's one platform seam is its sealing key: `ClipboardCrypto.KeySource`, a throwing closure the app
 // supplies (Mac: `ClipboardCrypto.deviceKey`, the DatabaseKey file's secret through `ClipboardCrypto.key(secret:)`,
 // a random per-process key under XCTest). No protocol: the moved code calls nothing else of the platform's.
+//
+// #2562: ClipboardStore takes the rest as init closures, still no protocol: `keySource` (no default: the app passes
+// its device key), `maxItems` (the retention cap, read on every use; Mac: `Preferences.clipboardHistoryMaxItems`) and
+// `measurePersist` (Mac: the Perf op "clip.persist"). An image arrives as PNG bytes and its point size
+// (`addImage(pngData:width:height:)`); a debounced store's quit flush is the app's call to `flush()` (Mac: on
+// `NSApplication.willTerminateNotification`). The pasteboard copy, the store's folder and `shared` stay in the app.

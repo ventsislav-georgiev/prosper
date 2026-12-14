@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1150: the runner and Clipboard History send Command-V only into a live target that was activated and is
 /// the frontmost app when the key goes; otherwise nothing is sent, the text stays on the clipboard and the
