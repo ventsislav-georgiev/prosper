@@ -1,0 +1,54 @@
+{
+ "entry": 2576,
+ "filter": "PhoneSnippetsTests|TextReplacementsTests",
+ "mutants": [
+  {
+   "name": "phone-sets-reversed",
+   "file": "app/Sources/ProsperApp/Snippets/PhoneSnippetStore.swift",
+   "old": "        sets.map { device, set in\n",
+   "new": "        sets.reversed().map { device, set in\n",
+   "expect": "killed",
+   "note": "the conversion keeps newest-first, so the most recently put set wins a keyword (testMacKeywordWinsAndTheNewestPhoneWinsBetweenPhones: bb expands to new b)"
+  },
+  {
+   "name": "phone-id-bare-name",
+   "file": "app/Sources/ProsperApp/Snippets/PhoneSnippetStore.swift",
+   "old": "            PhoneKeywordSet(entries: set.snippets.map { PhoneKeywordSet.Entry(id: id(device: device, name: $0.name),\n",
+   "new": "            PhoneKeywordSet(entries: set.snippets.map { PhoneKeywordSet.Entry(id: $0.name,\n",
+   "expect": "killed",
+   "note": "a phone trigger carries the namespaced id, never the bare name a Mac snippet uses (testPhoneNameNeverShadowsTheMacSnippet)"
+  },
+  {
+   "name": "phone-keyword-dropped",
+   "file": "app/Sources/ProsperApp/Snippets/PhoneSnippetStore.swift",
+   "old": "                                                                              keyword: $0.keyword) })\n",
+   "new": "                                                                              keyword: nil) })\n",
+   "expect": "killed",
+   "note": "the phone's keyword reaches the merge (testPhoneTextExpandsThroughThePlaceholderEngine: gr fires)"
+  },
+  {
+   "name": "mac-merge-phone-dropped",
+   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "old": "        SnippetKeywords.effectiveKeywords(hits, collections: collections, phone: PhoneSnippetStore.keywordSets(phone),\n",
+   "new": "        SnippetKeywords.effectiveKeywords(hits, collections: collections, phone: [],\n",
+   "expect": "killed",
+   "note": "the Mac merge passes the phones' sets to the core (testMacKeywordWinsAndTheNewestPhoneWinsBetweenPhones, testMacThenPhoneThenReplacement: bb)"
+  },
+  {
+   "name": "mac-merge-replacements-dropped",
+   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "old": "                                          replacements: replacements)\n    }\n}\n",
+   "new": "                                          replacements: [:])\n    }\n}\n",
+   "expect": "killed",
+   "note": "the Mac merge passes the Text Replacements to the core (testMacThenPhoneThenReplacement: omw; testToggleDefaultsOnAndOffRemovesTheSource)"
+  },
+  {
+   "name": "mac-live-replacements-dropped",
+   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "old": "                          replacements: TextReplacements.items())\n",
+   "new": "                          replacements: [:])\n",
+   "expect": "killed",
+   "note": "the expander's live keyword list holds the Text Replacements (testExpanderPicksUpAChangeAfterTheThrottleWindowAndNotBefore: zq733a)"
+  }
+ ]
+}

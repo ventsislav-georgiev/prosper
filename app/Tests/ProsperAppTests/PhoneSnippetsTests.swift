@@ -234,7 +234,8 @@ final class PhoneSnippetsTests: XCTestCase {
         let mac = SnippetHit(name: "Sig", keyword: "msig", text: "mac sig")
         let macLookup: (String) -> SnippetHit? = { $0 == mac.name ? mac : nil }
         XCTAssertEqual(PhoneSnippetStore.lookup("Sig", phone: s, mac: macLookup)?.text, "mac sig")
-        let keywords = PhoneSnippetStore.triggers(mac: [("msig", "Sig")], macKeywords: ["msig"], sets: s.sets())
+        let keywords = SnippetKeywords.triggers(mac: [("msig", "Sig")], macKeywords: ["msig"],
+                                                phone: PhoneSnippetStore.keywordSets(s.sets()))
         let phoneID = keywords.first { $0.trigger == "psig" }?.id
         XCTAssertEqual(phoneID, PhoneSnippetStore.id(device: "dev", name: "Sig"))
         XCTAssertNotEqual(phoneID, "Sig")
@@ -254,7 +255,7 @@ final class PhoneSnippetsTests: XCTestCase {
         var ctx = PlaceholderContext()
         let sets = s.sets()
         ctx.snippetByKeyword = { PhoneSnippetStore.text(forKey: $0, in: sets) }
-        let keywords = PhoneSnippetStore.triggers(mac: [], macKeywords: [], sets: sets)
+        let keywords = SnippetKeywords.triggers(mac: [], macKeywords: [], phone: PhoneSnippetStore.keywordSets(sets))
         let d = SnippetExpander.plan(buffer: "gr", keywords: keywords, lookup: { s.hit(id: $0) },
                                      context: ctx, wordBoundaryMode: false)
         XCTAssertEqual(d, .insertPlain(name: PhoneSnippetStore.id(device: "dev", name: "Greet"), backspaces: 1,

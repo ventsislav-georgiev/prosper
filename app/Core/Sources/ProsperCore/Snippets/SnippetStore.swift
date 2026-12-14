@@ -17,7 +17,7 @@ import Foundation
 ///
 /// #2559: the store takes its UserDefaults and its file injected (as `FrecencyStore` does). The Mac app declares
 /// `SnippetStore.live` (Preferences.defaults, or the e2e suite; ~/.config/prosper/snippets.json) and the static
-/// calls the app makes on it; the merged keyword list (phone sets, Text Replacements) is the app's too.
+/// calls the app makes on it. The merged keyword list (phone sets, Text Replacements) is `SnippetKeywords` (#2576).
 ///
 /// `@unchecked Sendable`: the only state is the injected `UserDefaults` (thread-safe) and a constant URL.
 public struct SnippetStore: @unchecked Sendable {
@@ -297,7 +297,7 @@ public struct SnippetStore: @unchecked Sendable {
             agentMade: hit.agentMade ? true : nil)     // default false; persist only the on case
     }
 
-    /// Collection name → affixes, for trigger composition (the app's merged keyword list too).
+    /// Collection name → affixes, for trigger composition (the merged keyword list, `SnippetKeywords`, too).
     public func collectionAffixes() -> [String: (prefix: String, suffix: String)] {
         var out: [String: (prefix: String, suffix: String)] = [:]
         for c in loadCollections() {

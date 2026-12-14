@@ -41,7 +41,7 @@ final class TextReplacementsTests: XCTestCase {
     // MARK: - Literal insert (the double-fire analysis' unit check)
 
     func testReplacementInsertsLiterallyWithThePlainSnippetShape() {
-        let keywords = PhoneSnippetStore.triggers(mac: [], macKeywords: [], sets: [], replacements: Self.reps)
+        let keywords = SnippetKeywords.triggers(mac: [], macKeywords: [], phone: [], replacements: Self.reps)
         let lookup: (String) -> SnippetHit? = { PhoneSnippetStore.lookup($0, mac: { _ in nil }, replacements: Self.reps) }
         let phrase = Self.reps["omw"]!
         for wordBoundary in [false, true] {
@@ -95,7 +95,7 @@ final class TextReplacementsTests: XCTestCase {
 
     func testReplacementsFireOnlyAtAWordBoundary() {
         let reps = ["em": "E. M.", "ty": "Thank you"]
-        let keywords = PhoneSnippetStore.triggers(mac: [(";;a", "A")], macKeywords: [";;a"], sets: [], replacements: reps)
+        let keywords = SnippetKeywords.triggers(mac: [(";;a", "A")], macKeywords: [";;a"], phone: [], replacements: reps)
         let match = { (b: String) in SnippetMatcher.match(buffer: b, keywords: keywords, wordBoundaryMode: false) }
         for buffer in ["them", "them ", "pretty", "pretty ", "x em", "emx "] {
             XCTAssertNil(match(buffer), "\(buffer) must not fire")

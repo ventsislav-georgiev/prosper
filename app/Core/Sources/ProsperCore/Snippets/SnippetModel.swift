@@ -5,7 +5,7 @@ import Foundation
 /// `keyword` is the bare trigger as the user typed it in the editor (no spaces /
 /// quotes — see `SnippetStore.sanitizeKeyword`). The *effective* trigger that
 /// fires an expansion is `collection.prefix + keyword + collection.suffix`
-/// (Alfred-style collection affixes); see `SnippetStore.effectiveKeywords()`.
+/// (Alfred-style collection affixes); see `SnippetKeywords.effectiveKeywords`.
 ///
 /// `text` holds the snippet body. For a plain snippet it is the literal template
 /// (with `{placeholder}` tokens resolved at insert time by `PlaceholderEngine`).

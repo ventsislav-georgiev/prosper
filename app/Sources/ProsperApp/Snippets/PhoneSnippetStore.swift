@@ -133,27 +133,13 @@ struct PhoneSnippetStore: Sendable {
         return id.hasPrefix(idPrefix) ? phone.hit(id: id) : mac(id)
     }
 
-    /// Mac triggers as given, then each phone keyword that no Mac keyword (auto-expanding or not)
-    /// and no newer phone set already holds, then (#732) each Text Replacement shortcut nothing
-    /// above holds. `macKeywords` is every Mac effective trigger.
-    static func triggers(mac: [(trigger: String, id: String)], macKeywords: Set<String>,
-                         sets: [(device: String, set: DeviceSet)],
-                         replacements: [String: String] = [:]) -> [(trigger: String, id: String)] {
-        var taken = macKeywords, out = mac
-        for (device, set) in sets {
-            for s in set.snippets {
-                let kw = SnippetStore.sanitizeKeyword(s.keyword ?? "")
-                guard !kw.isEmpty, taken.insert(kw).inserted else { continue }
-                out.append((kw, id(device: device, name: s.name)))
-            }
+    /// #2576: the sets as ProsperCore's keyword merge (`SnippetKeywords.triggers`) reads them: order kept (newest
+    /// first wins a clash), each snippet's namespaced id, its keyword as sent (the merge sanitizes it).
+    static func keywordSets(_ sets: [(device: String, set: DeviceSet)]) -> [PhoneKeywordSet] {
+        sets.map { device, set in
+            PhoneKeywordSet(entries: set.snippets.map { PhoneKeywordSet.Entry(id: id(device: device, name: $0.name),
+                                                                              keyword: $0.keyword) })
         }
-        // A shortcut with a space or quote is not typeable as a keyword: search only, never sanitized
-        // into a different trigger.
-        for shortcut in replacements.keys.sorted()
-        where !shortcut.isEmpty && SnippetStore.sanitizeKeyword(shortcut) == shortcut && taken.insert(shortcut).inserted {
-            out.append((shortcut, TextReplacements.id(shortcut)))
-        }
-        return out
     }
 
     // MARK: - Internals

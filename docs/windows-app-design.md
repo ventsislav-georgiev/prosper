@@ -65,7 +65,7 @@ named.
 | Clipboard list model | `ClipboardPanel.swift:454` query + kind filter, `:404` day sections, `:278` filter cycle, `:257`/`:267` reselect | C3: `ClipboardHistoryModel` |
 | Clipboard copy-back and paste | `ClipboardServices.swift:80` (NSPasteboard), `ClipboardPanel.swift:211` (synthetic Cmd-V) | per-OS shell code, no move |
 | Device key | `ClipboardServices.swift:15`, `DatabaseKey.swift:63` | `ClipboardCrypto.KeySource` (exists); Windows: DPAPI |
-| Snippet keywords | `SnippetServices.swift:50-70` `effectiveKeywords` merge (store, collections, phone, Text Replacements) | C4: pure merge to core; Windows passes no phone sets, no replacements |
+| Snippet keywords | `SnippetKeywords.swift` `SnippetKeywords.effectiveKeywords` merge (store, collections, phone, Text Replacements; moved from `SnippetServices.swift` by #2576) | C4 (done): pure merge in core, phones as `PhoneKeywordSet`; Windows passes no phone sets, no replacements |
 | Snippet keyboard | `SnippetServices.swift:89` `MacSnippetKeyboard` (CGEvent, pasteboard, RTF) | `SnippetKeyboard` (exists); Windows implements it |
 | Settings keys | `Preferences.swift` (Mac defaults keys and default values) | C5: the v1 subset's keys and defaults in core |
 

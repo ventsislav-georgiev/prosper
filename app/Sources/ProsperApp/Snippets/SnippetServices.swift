@@ -4,7 +4,7 @@ import ProsperCore
 import os
 
 // The Mac side of ProsperCore's snippet seams (#2559): the store on `Preferences.defaults` and
-// ~/.config/prosper/snippets.json, the merged keyword list (phone sets, Text Replacements), the
+// ~/.config/prosper/snippets.json, the keyword merge's Mac sources (phone sets, Text Replacements), the
 // expander's switches, library and keyboard (the shared CGEvent tap's key codes, posted key events,
 // the pasteboard, rich RTF), and the Mac expander itself. The core never reads any of them itself.
 
@@ -43,25 +43,18 @@ extension SnippetStore {
     static func bootstrap() { live.bootstrap() }
     static func touch() { live.touch() }
 
-    /// Effective triggers for every snippet that has a keyword AND opts into
-    /// auto-expansion, paired with the snippet name. Feeds `SnippetMatcher`.
-    /// #731: then the phones' read-only keywords (PhoneSnippetStore.triggers): the Mac's own wins.
-    /// #732: then the macOS Text Replacements, behind both.
+    /// The Mac's merged keywords (`SnippetKeywords.effectiveKeywords`, ProsperCore, #2576): the store's, then the
+    /// phones' sets, then the macOS Text Replacements.
     static func effectiveKeywords() -> [(trigger: String, id: String)] {
         effectiveKeywords(all(), collections: live.collectionAffixes(), phone: PhoneSnippetStore.live.sets(),
                           replacements: TextReplacements.items())
     }
 
+    /// The phones' sets converted to the core's value (`PhoneSnippetStore.keywordSets`), then the core merge.
     static func effectiveKeywords(_ hits: [SnippetHit], collections: [String: (prefix: String, suffix: String)],
                                   phone: [(device: String, set: PhoneSnippetStore.DeviceSet)],
                                   replacements: [String: String] = [:]) -> [(trigger: String, id: String)] {
-        let keyed = hits.filter { !$0.keyword.isEmpty }.map {
-            (hit: $0, trigger: effectiveTrigger(keyword: $0.keyword, collection: $0.collection, collections: collections))
-        }
-        let mac = keyed.compactMap { k -> (trigger: String, id: String)? in
-            k.hit.autoExpand && !k.trigger.isEmpty ? (k.trigger, k.hit.name) : nil
-        }
-        return PhoneSnippetStore.triggers(mac: mac, macKeywords: Set(keyed.map(\.trigger)), sets: phone,
+        SnippetKeywords.effectiveKeywords(hits, collections: collections, phone: PhoneSnippetStore.keywordSets(phone),
                                           replacements: replacements)
     }
 }
