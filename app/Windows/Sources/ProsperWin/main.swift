@@ -2,8 +2,8 @@
 // exe (no console window) with one UI thread: a message-only window, the message loop that also drains Swift's main
 // queue (MessageLoop.swift), and a tray icon whose menu quits (Tray.swift).
 //
-//   Prosper.exe              runs the loop with the tray icon, (#2569) the clipboard listener and (#2577) the snippet
-//                            keyboard hook until "Quit Prosper"
+//   Prosper.exe              runs the loop with the tray icon, (#2569) the clipboard listener, (#2577) the snippet
+//                            keyboard hook and (#2574) the launcher hotkey and popup until "Quit Prosper"
 //   Prosper.exe --selftest   posts a WM_APP message to the loop's window, schedules a `Task { @MainActor in }` and a
 //                            `DispatchQueue.main.async` block and checks all three ran on the loop thread; then
 //                            (#2569) drains the main queue inside a simulated menu loop through the tray's pump
@@ -11,8 +11,11 @@
 //                            device key twice (dataKeySelfTest), (#2577) drives one snippet expansion through the
 //                            hook's router onto a recorder, with no hook and no SendInput (snippetSelfTest), and (#2569)
 //                            captures a text from the real clipboard into a store and skips its own copy-back
-//                            (clipboardSelfTest). When all of it passed it prints "selftest ok:
-//                            message, mainactor, mainqueue, datakey, snippets, clipboard" and exits
+//                            (clipboardSelfTest), and (#2574) answers "2+3" through the LauncherModel on the loop
+//                            (no window), registers and unregisters Ctrl+Alt+Shift+F12 on the loop's window
+//                            (hotKeySelfTest) and creates the launcher popup hidden and destroys it (popupSelfTest).
+//                            When all of it passed it prints "selftest ok:
+//                            message, mainactor, mainqueue, datakey, snippets, clipboard, launcher" and exits
 //                            0, else (or after 10 s) it prints what did not, and exits 1. Output goes to the inherited
 //                            stdout (Console in MessageLoop.swift); windows-core.yml redirects it to a file and checks
 //                            the line.
@@ -22,14 +25,15 @@
 import Foundation
 
 #if os(Windows)
+import ProsperCore
 import ProsperWinKit
 import WinSDK
 
-/// What ran, and on which thread. Written from the three paths under test; locked so that a path that wrongly runs on
-/// another thread is reported, not a data race.
+/// What ran, and on which thread. Written from the paths under test; locked so that a path that wrongly runs on
+/// another thread is reported, not a data race. #2574: "launcher" is the LauncherModel's answer, awaited on the loop.
 final class SelfTestRecord: @unchecked Sendable {
-    static let names = ["message", "mainactor", "mainqueue"]
-    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard"
+    static let names = ["message", "mainactor", "mainqueue", "launcher"]
+    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher"
     private let lock = NSLock()
     private var threads: [String: DWORD] = [:]
 
@@ -78,6 +82,12 @@ func runSelfTest() -> Int32 {
 
     Task { @MainActor in record.mark("mainactor") }
     DispatchQueue.main.async { record.mark("mainqueue") }
+    // #2574: the launcher's logic with no window and no currency step (no network): "2+3" must answer 5.
+    let launcherAnswer = SelfTestText()
+    Task { @MainActor in
+        launcherAnswer.value = await LauncherModel(currency: nil).update(query: "2+3")?.value
+        record.mark("launcher")
+    }
     guard loop.post(selfTestMessage) else {
         Console.error("selftest failed: PostMessageW failed, error \(GetLastError())")
         tray?.remove()
@@ -109,6 +119,11 @@ func runSelfTest() -> Int32 {
     if let menuProblem { problems.append(menuProblem) }
     let owner = Int(bitPattern: loop.hwnd)
     if let problem = MainActor.assumeIsolated({ clipboardSelfTest(owner: owner) }) { problems.append(problem) }
+    if ran["launcher"] != nil, launcherAnswer.value != "5" {
+        problems.append("launcher: \"2+3\" answered \(launcherAnswer.value ?? "nothing"), expected 5")
+    }
+    if let problem = MainActor.assumeIsolated({ hotKeySelfTest(owner: owner) }) { problems.append(problem) }
+    if let problem = MainActor.assumeIsolated({ popupSelfTest() }) { problems.append(problem) }
     if code == 0, problems.isEmpty {
         Console.out(SelfTestRecord.okLine)
         return 0
@@ -137,6 +152,48 @@ func dataKeySelfTest() -> String? {
 /// Set from a main-queue block, read by the self-test; both on the loop thread.
 final class SelfTestFlag: @unchecked Sendable {
     var isSet = false
+}
+
+/// #2574: the launcher model's answer, set from a main-actor Task, read by the self-test; both on the loop thread.
+final class SelfTestText: @unchecked Sendable {
+    var value: String?
+}
+
+/// #2574, the self-test's hotkey part, on the loop's window (`owner`, its HWND's bits): Ctrl+Alt+Shift+F12, a combo
+/// no runner app holds, registered (with MOD_NOREPEAT, through the registry) under the highest application id and
+/// unregistered; both calls must succeed, and a second UnregisterHotKey must then fail, which shows the first freed it.
+/// Nil when it passed, else what failed.
+@MainActor
+func hotKeySelfTest(owner: Int) -> String? {
+    let system = Win32HotKeySystem(window: HWND(bitPattern: owner))
+    let registry = HotKeyRegistry(system: system)
+    var reports: [String] = []
+    registry.report = { reports.append($0) }
+    let combo = WindowsHotKey(modifiers: WindowsHotKey.Modifier.control | WindowsHotKey.Modifier.alt
+                                  | WindowsHotKey.Modifier.shift, virtualKey: 0x7B)  // VK_F12
+    let id = HotKeyRegistry.maxId
+    guard registry.bind(id: id, hotKey: combo, label: "selftest", action: {}) else {
+        return "launcher: RegisterHotKey(\(combo.display)) failed (\(reports.joined(separator: ", ")))"
+    }
+    registry.unbind(id: id)
+    if !reports.isEmpty { return "launcher: UnregisterHotKey failed (\(reports.joined(separator: ", ")))" }
+    if system.unregister(id: id) == nil { return "launcher: \(combo.display) was still registered after UnregisterHotKey" }
+    return nil
+}
+
+/// #2574, the self-test's popup part: the popup's window class registers and its window is created, hidden (never
+/// shown), then destroyed. Nil when it passed, else what failed.
+@MainActor
+func popupSelfTest() -> String? {
+    var reports: [String] = []
+    guard let popup = LauncherPopup.create(model: LauncherModel(currency: nil), listener: nil,
+                                           report: { reports.append($0) }) else {
+        return "launcher: the popup was not created (\(reports.joined(separator: ", ")))"
+    }
+    let shown = IsWindowVisible(popup.window)
+    popup.destroy()
+    if shown { return "launcher: the popup was visible on creation" }
+    return nil
 }
 
 /// Runs a Win32 message loop that, like TrackPopupMenu's modal loop, dispatches messages but never drains the main
@@ -326,8 +383,49 @@ func startClipboard(owner: Int) -> ClipboardListener? {
     return listener
 }
 
-/// The app: the loop with the tray icon, the clipboard listener and the snippet hook until "Quit Prosper". Returns the
-/// exit code.
+/// #2574: the launcher's hotkey registry and popup.
+@MainActor
+final class Launcher {
+    let hotKeys: HotKeyRegistry
+    let popup: LauncherPopup
+
+    init(hotKeys: HotKeyRegistry, popup: LauncherPopup) {
+        self.hotKeys = hotKeys
+        self.popup = popup
+    }
+
+    /// At quit: UnregisterHotKey for every id, then the popup window.
+    func stop() {
+        hotKeys.unbindAll()
+        popup.destroy()
+    }
+}
+
+/// #2574: the launcher popup (Enter copies through `clipboard`'s copy-back, a plain copy when it is nil) and its hotkey
+/// on the loop's window (`owner`, its HWND's bits). Nil (logged) when the popup cannot be created. A refused hotkey
+/// is reported by the registry and the launcher stays reachable from the tray's "Launcher" item.
+@MainActor
+func startLauncher(owner: Int, clipboard: ClipboardListener?) -> Launcher? {
+    let report: (String) -> Void = { Console.error("prosper: \($0)") }
+    // The rate cache goes to Foundation's UserDefaults, as the Mac's CurrencyService.shared does: a cache that a lost
+    // write only refetches, so nothing here needs a flush at WM_ENDSESSION (QA q1578).
+    let model = LauncherModel(currency: CurrencyService(defaults: .standard))
+    guard let popup = LauncherPopup.create(model: model, listener: clipboard, report: report) else { return nil }
+    let hotKeys = HotKeyRegistry(system: Win32HotKeySystem(window: HWND(bitPattern: owner)))
+    hotKeys.report = report
+    // shortcut: settings.json is not read on Windows yet (W10), so nothing is stored and the launcher gets Windows'
+    // default, Alt+Space. When W10 reads it, pass the decoded `SettingsKeys.launcherHotKey` value as `stored`.
+    let resolved = WindowsHotKey.resolve(stored: nil, macDefault: SettingsKeys.Defaults.launcherHotKey,
+                                         windowsDefault: .launcherDefault, label: "Launcher")
+    if let problem = resolved.problem { report(problem) }
+    hotKeys.bind(id: HotKeyRegistry.launcherId, hotKey: resolved.hotKey, label: "Launcher") { [weak popup] in
+        popup?.toggle()
+    }
+    return Launcher(hotKeys: hotKeys, popup: popup)
+}
+
+/// The app: the loop with the tray icon, the clipboard listener, the snippet hook and the launcher until "Quit
+/// Prosper". Returns the exit code.
 func runShell() -> Int32 {
     guard let loop = MessageLoop() else { return 1 }
     let owner = Int(bitPattern: loop.hwnd)
@@ -340,10 +438,20 @@ func runShell() -> Int32 {
     // QA q1578: the store's pending index.json is written inside WM_ENDSESSION (and WM_CLOSE), before the loop ends;
     // Windows may end the process once WM_ENDSESSION returns. The flush after loop.run covers the menu's Quit.
     let flush: () -> Void = { MainActor.assumeIsolated { if let clipboard { clipboard.store.flush() } } }
-    let tray = Tray.add(onQuit: { loop.quit(0) }, onEndSession: flush, drainMainQueue: { loop.pump.drain() })
+    let launcher = MainActor.assumeIsolated { startLauncher(owner: owner, clipboard: clipboard) }
+    var openLauncher: (() -> Void)?
+    if let launcher {
+        loop.handlers[Win32.wmHotKey] = { wParam, _ in
+            MainActor.assumeIsolated { _ = launcher.hotKeys.handleHotKey(wParam: UInt64(wParam)) }
+        }
+        openLauncher = { MainActor.assumeIsolated { launcher.popup.show() } }
+    }
+    let tray = Tray.add(onQuit: { loop.quit(0) }, onEndSession: flush, onLauncher: openLauncher,
+                        drainMainQueue: { loop.pump.drain() })
     let snippets = MainActor.assumeIsolated { startSnippets() }
     let code = loop.run()
     flush()
+    if let launcher { MainActor.assumeIsolated { launcher.stop() } }
     if let clipboard { MainActor.assumeIsolated { clipboard.stop() } }
     if snippets != nil { MainActor.assumeIsolated { KeyboardHook.uninstall() } }
     tray?.remove()

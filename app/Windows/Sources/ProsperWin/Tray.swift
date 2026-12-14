@@ -1,5 +1,6 @@
 // The notification-area (tray) icon (#2567, docs/windows-app-design.md section 4 "Tray icon"): the default
-// application icon with a right-click menu of one item, "Quit Prosper". Later slices add the other items.
+// application icon with a right-click menu: "Launcher" (#2574, when the shell wires it) and "Quit Prosper". Later
+// slices add the other items.
 //
 // The icon is owned by a hidden top-level window of its own, not the loop's message-only window: a message-only window
 // cannot become the foreground window, which TrackPopupMenu needs to dismiss the menu on an outside click, and it does
@@ -17,6 +18,8 @@ final class Tray {
     static let iconId: UINT = 1
     static let callbackMessage: UINT = Win32.wmApp + 1
     static let quitCommand: UINT = 1001
+    /// #2574: the "Launcher" item, shown when `onLauncher` is set.
+    static let launcherCommand: UINT = 1002
 
     private let hwnd: HWND
     private var data: NOTIFYICONDATAW
@@ -24,6 +27,8 @@ final class Tray {
     private var versionFour = false
     private var added = false
     private let onQuit: () -> Void
+    /// #2574: opens the launcher popup; nil leaves the "Launcher" item out of the menu (the self-test).
+    private let onLauncher: (() -> Void)?
     /// #2569 (QA q1578): what must reach disk before the process may end (the clipboard store's pending index.json).
     /// Called synchronously inside WM_ENDSESSION (wParam TRUE), before onQuit: Windows may end the process as soon as
     /// that message returns, so nothing after loop.run is relied on there.
@@ -36,12 +41,13 @@ final class Tray {
 
     /// Adds the icon. Nil, with the reason on stderr, when the window or the icon cannot be created.
     static func add(onQuit: @escaping () -> Void, onEndSession: @escaping () -> Void = {},
-                    drainMainQueue: @escaping () -> Void) -> Tray? {
+                    onLauncher: (() -> Void)? = nil, drainMainQueue: @escaping () -> Void) -> Tray? {
         guard let hwnd = makeWindow(className: "ProsperTrayWindow", messageOnly: false, proc: trayWindowProc) else {
             Console.error("prosper: tray unavailable (no window)")
             return nil
         }
-        let tray = Tray(hwnd: hwnd, onQuit: onQuit, onEndSession: onEndSession, drainMainQueue: drainMainQueue)
+        let tray = Tray(hwnd: hwnd, onQuit: onQuit, onEndSession: onEndSession, onLauncher: onLauncher,
+                        drainMainQueue: drainMainQueue)
         Tray.current = tray
         guard tray.addIcon() else {
             Console.error("prosper: tray unavailable (Shell_NotifyIconW NIM_ADD failed, error \(GetLastError()))")
@@ -53,9 +59,10 @@ final class Tray {
     }
 
     private init(hwnd: HWND, onQuit: @escaping () -> Void, onEndSession: @escaping () -> Void,
-                 drainMainQueue: @escaping () -> Void) {
+                 onLauncher: (() -> Void)?, drainMainQueue: @escaping () -> Void) {
         self.hwnd = hwnd
         self.onQuit = onQuit
+        self.onLauncher = onLauncher
         self.onEndSession = onEndSession
         menuPump = MenuLoopPump(drain: drainMainQueue)
         taskbarCreated = "TaskbarCreated".withCString(encodedAs: UTF16.self) { RegisterWindowMessageW($0) }
@@ -110,7 +117,9 @@ final class Tray {
             return 0
         }
         if message == Win32.wmCommand {
-            if UINT(truncatingIfNeeded: wParam & 0xFFFF) == Tray.quitCommand { onQuit() }
+            let command = UINT(truncatingIfNeeded: wParam & 0xFFFF)
+            if command == Tray.quitCommand { onQuit() }
+            if command == Tray.launcherCommand, let onLauncher { onLauncher() }
             return 0
         }
         if message == Win32.wmQueryEndSession {
@@ -149,6 +158,13 @@ final class Tray {
             return
         }
         defer { _ = DestroyMenu(menu) }
+        // #2574: "Launcher" above the existing item, only when the shell wired it.
+        if onLauncher != nil {
+            let added = "Launcher".withCString(encodedAs: UTF16.self) {
+                AppendMenuW(menu, 0x0, UINT_PTR(Tray.launcherCommand), $0)  // MF_STRING
+            }
+            if !added { Console.error("prosper: AppendMenuW(Launcher) failed, error \(GetLastError())") }
+        }
         let appended = "Quit Prosper".withCString(encodedAs: UTF16.self) {
             AppendMenuW(menu, 0x0, UINT_PTR(Tray.quitCommand), $0)  // MF_STRING
         }
