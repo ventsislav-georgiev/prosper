@@ -116,6 +116,14 @@ final class SearchScoreTests: XCTestCase {
         }
         let ms = Double(elapsed.components.attoseconds) / 1e15
         print("⏱  scored 4800 candidates in \(String(format: "%.3f", ms)) ms")
-        XCTAssertLessThan(ms, 50, "scoring 4800 candidates should be well under the debounce")
+        // The 50 ms budget is the Mac app's (under the launcher debounce). The Windows CI job runs a debug build on a
+        // shared runner with no shipped app to hold it to (40-58 ms seen, #2559 QA q1539): a looser bound there still
+        // catches a complexity regression without flaking.
+        #if os(Windows)
+        let budget = 150.0
+        #else
+        let budget = 50.0
+        #endif
+        XCTAssertLessThan(ms, budget, "scoring 4800 candidates should be well under the debounce")
     }
 }
