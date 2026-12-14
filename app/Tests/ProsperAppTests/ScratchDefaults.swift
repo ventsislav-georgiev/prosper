@@ -320,7 +320,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
     func testNoSourceCallsADefaultsDomainAPI() throws {
         let allowed = [
             // e2e-only throwaway suite (PROSPER_HOME set), cleared before use; never Preferences.defaults.
-            "SnippetStore.swift: suite.removePersistentDomain(forName: suiteName)",
+            "SnippetServices.swift: suite.removePersistentDomain(forName: suiteName)",
         ]
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -353,7 +353,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
             // Reads Safari's domain for search-engine import, never writes.
             "BrowserSearchImporter.swift: let suite = UserDefaults(suiteName: \"com.apple.Safari\")": "system-domain read",
             // e2e-only throwaway suite (PROSPER_HOME set); otherwise Preferences.defaults.
-            "SnippetStore.swift: if E2EConfig.isolated, let suite = UserDefaults(suiteName: suiteName) {": "e2e isolation suite",
+            "SnippetServices.swift: if E2EConfig.isolated, let suite = UserDefaults(suiteName: suiteName) {": "e2e isolation suite",
             // #344: menu-bar item spacing is a system-wide (AnyApplication) setting the user opts into.
             "MenuBarSpacing.swift: CFPreferencesCopyValue(key as CFString, kCFPreferencesAnyApplication,": "global menu-bar spacing read",
             "MenuBarSpacing.swift: CFPreferencesSetValue(key as CFString, value as CFNumber, kCFPreferencesAnyApplication,": "global menu-bar spacing write",

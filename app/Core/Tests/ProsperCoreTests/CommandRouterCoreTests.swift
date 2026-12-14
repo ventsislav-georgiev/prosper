@@ -21,6 +21,7 @@ private final class FakeHost: CommandExtensionHost {
         asked.append("async \(commandID) \(query)")
         return asyncAnswers[commandID]
     }
+    func resolvePlaceholder(name: String, raw: String) -> String? { nil }   // #2559: the router never asks
 }
 
 /// Where a provider reads its host from, like the app's `CommandRouter.registry`.

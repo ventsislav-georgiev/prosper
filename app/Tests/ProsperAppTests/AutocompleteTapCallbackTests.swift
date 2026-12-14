@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 
 @testable import ProsperApp
+import ProsperCore
 
 /// #2361: the key tap's callback returns its swallow decision without waiting on a
 /// cross-process AX read. Drives `handle` (what the tap callback calls) with a slow

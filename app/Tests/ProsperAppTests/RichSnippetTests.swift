@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 @testable import ProsperApp
+import ProsperCore
 
 /// Covers `RichSnippet` placeholder resolution in RTF: caret positioning when a
 /// preceding placeholder changes length, and the plain-text fallback for a body

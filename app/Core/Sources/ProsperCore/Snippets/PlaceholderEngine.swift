@@ -1,32 +1,37 @@
 import Foundation
 
 /// One `{argument …}` input slot discovered in a template.
-struct ArgumentSpec: Equatable {
-    let name: String
-    let defaultValue: String?
+public struct ArgumentSpec: Equatable, Sendable {
+    public let name: String
+    public let defaultValue: String?
     /// An argument with no default value is required (the palette must collect it
     /// before insertion).
-    var required: Bool { defaultValue == nil }
+    public var required: Bool { defaultValue == nil }
+
+    public init(name: String, defaultValue: String?) {
+        self.name = name
+        self.defaultValue = defaultValue
+    }
 }
 
 /// Everything the resolver needs from the outside world, injected so the engine
 /// stays pure and unit-testable (deterministic clock, no global pasteboard).
-struct PlaceholderContext {
-    var clipboard: () -> String? = { nil }
+public struct PlaceholderContext {
+    public var clipboard: () -> String? = { nil }
     /// 0-based clipboard history accessor for `{clipboard:N}` (0 == most recent).
-    var clipboardHistory: (Int) -> String? = { _ in nil }
-    var now: () -> Date = { Date() }
-    var locale: Locale = .current
-    var timeZone: TimeZone = .current
+    public var clipboardHistory: (Int) -> String? = { _ in nil }
+    public var now: () -> Date = { Date() }
+    public var locale: Locale = .current
+    public var timeZone: TimeZone = .current
     /// Resolved `{argument name=…}` values, keyed by argument name.
-    var arguments: [String: String] = [:]
+    public var arguments: [String: String] = [:]
     /// `{snippet:keyword}` lookup → the embedded snippet's raw template, or nil.
-    var snippetByKeyword: (String) -> String? = { _ in nil }
+    public var snippetByKeyword: (String) -> String? = { _ in nil }
     /// Resolver for placeholders the engine doesn't know natively
     /// (extension-contributed). Returns nil to leave the token literal.
-    var custom: (_ name: String, _ raw: String) -> String? = { _, _ in nil }
+    public var custom: (_ name: String, _ raw: String) -> String? = { _, _ in nil }
 
-    init() {}
+    public init() {}
 }
 
 /// Resolves Alfred/Raycast-style dynamic placeholders in a snippet template.
@@ -34,14 +39,14 @@ struct PlaceholderContext {
 /// Syntax: `{name[:spec]}` with optional ` | modifier | …` pipes. `{{` / `}}`
 /// emit literal braces. Unknown tokens are routed to `context.custom`; if that
 /// also declines, the token is left verbatim.
-enum PlaceholderEngine {
+public enum PlaceholderEngine {
 
-    static let maxRecursionDepth = 8
+    public static let maxRecursionDepth = 8
 
     /// Resolves `template`, returning the expanded text and the caret offset for
     /// the first `{cursor}` token (a UTF-16-agnostic Character offset into the
     /// returned string), or nil when there is no `{cursor}`.
-    static func render(_ template: String, _ context: PlaceholderContext)
+    public static func render(_ template: String, _ context: PlaceholderContext)
         -> (text: String, cursorOffset: Int?) {
         var ctx = context
         var cursor: Int?
@@ -53,7 +58,7 @@ enum PlaceholderEngine {
     /// first-seen order (the first occurrence's default wins). Slots inside an
     /// embedded `{snippet:keyword}` (looked up through `snippetByKeyword`, as
     /// `render` does) are collected where the embed sits. Drives the fill-in panel.
-    static func arguments(in template: String,
+    public static func arguments(in template: String,
                           snippetByKeyword: (String) -> String? = { _ in nil }) -> [ArgumentSpec] {
         var seen = Set<String>()
         var specs: [ArgumentSpec] = []
@@ -83,7 +88,7 @@ enum PlaceholderEngine {
 
     /// Set of built-in placeholder names (everything else is a candidate for an
     /// extension-contributed custom placeholder).
-    static let builtinNames: Set<String> = [
+    public static let builtinNames: Set<String> = [
         "cursor", "clipboard", "date", "time", "datetime", "uuid", "argument", "snippet",
     ]
 
@@ -91,7 +96,7 @@ enum PlaceholderEngine {
     /// their raw body in first-seen order. The caller pre-resolves these (e.g. via
     /// the extension registry) and feeds the results back through `context.custom`.
     /// Each entry's `raw` matches what `render` passes to `context.custom`.
-    static func customTokens(in template: String) -> [(name: String, raw: String)] {
+    public static func customTokens(in template: String) -> [(name: String, raw: String)] {
         var out: [(name: String, raw: String)] = []
         var seen = Set<String>()
         forEachToken(template) { raw in
@@ -104,7 +109,7 @@ enum PlaceholderEngine {
     }
 
     /// Every token's name, lowercased, as `resolve` reads it (#1858: the agent text allow-list).
-    static func tokenNames(in template: String) -> [String] {
+    public static func tokenNames(in template: String) -> [String] {
         var out: [String] = []
         forEachToken(template) { out.append(split($0).name.lowercased()) }
         return out
@@ -112,7 +117,7 @@ enum PlaceholderEngine {
 
     /// Every `{snippet:key}` embed's key, as `embeddedSnippet` hands it to `snippetByKeyword` (#1858: names a person's
     /// embed still points at, the target deleted or not).
-    static func snippetKeys(in template: String) -> [String] {
+    public static func snippetKeys(in template: String) -> [String] {
         var out: [String] = []
         forEachToken(template) { raw in
             let (name, spec, _) = split(raw)

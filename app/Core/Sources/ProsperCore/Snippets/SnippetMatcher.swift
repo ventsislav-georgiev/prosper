@@ -1,20 +1,26 @@
 import Foundation
 
 /// The outcome of testing the current trigger buffer against the known keywords.
-struct SnippetMatchResult: Equatable {
+public struct SnippetMatchResult: Equatable, Sendable {
     /// The snippet name (`SnippetHit.id`) whose trigger fired.
-    let id: String
+    public let id: String
     /// Number of trailing characters of the buffer that form the keyword itself
     /// (the count the expander must backspace, excluding any consumed delimiter).
-    let keywordLength: Int
+    public let keywordLength: Int
     /// True when a trailing delimiter character was also consumed (word-boundary
     /// mode): the expander backspaces `keywordLength + 1`.
-    let consumedDelimiter: Bool
+    public let consumedDelimiter: Bool
+
+    public init(id: String, keywordLength: Int, consumedDelimiter: Bool) {
+        self.id = id
+        self.keywordLength = keywordLength
+        self.consumedDelimiter = consumedDelimiter
+    }
 }
 
 /// Pure abbreviation matcher. Decides whether the tail of the typed buffer
 /// completes a known snippet trigger.
-enum SnippetMatcher {
+public enum SnippetMatcher {
 
     /// Returns the longest eligible keyword that fired at the end of `buffer`.
     ///
@@ -24,7 +30,7 @@ enum SnippetMatcher {
     ///   trailing whitespace delimiter, and only when preceded by a word boundary
     ///   (Alfred bare-keyword style). When false (default), a keyword fires the
     ///   instant the buffer ends with it (Raycast symbol-keyword style).
-    static func match(buffer: String,
+    public static func match(buffer: String,
                       keywords: [(trigger: String, id: String)],
                       wordBoundaryMode: Bool) -> SnippetMatchResult? {
         guard !buffer.isEmpty, !keywords.isEmpty else { return nil }

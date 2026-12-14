@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 
 /// Resolves dynamic placeholders inside a rich-text (RTF) snippet while keeping
 /// its formatting, and produces the pasteboard payloads the expander injects.

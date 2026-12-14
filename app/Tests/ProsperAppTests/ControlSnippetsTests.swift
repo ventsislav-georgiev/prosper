@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1858: snippets.list/get/set/remove on an in-memory store seam (the real SnippetStore writes the person's snippets.json).
 final class ControlSnippetsTests: XCTestCase {

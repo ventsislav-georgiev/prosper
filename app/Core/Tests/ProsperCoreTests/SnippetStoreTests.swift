@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperApp
+@testable import ProsperCore
 
 /// Covers `SnippetStore`'s pure helpers (no UserDefaults side effects): keyword
 /// sanitation (delimiter rules) and collection-affix trigger composition.

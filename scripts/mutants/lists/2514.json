@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "snippet-refresh-inline",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
    "old": "        refreshKeywordsInTap()\n",
    "new": "        refreshKeywordsIfNeeded()\n",
    "expect": "killed",
@@ -12,8 +12,8 @@
   },
   {
    "name": "snippet-refresh-not-queued",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
-   "old": "            AutocompleteEngine.afterTap { [weak self] in self?.rereadTextReplacements() }\n",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
+   "old": "            keyboard.afterKey { [weak self] in self?.rereadTextReplacements() }\n",
    "new": "            _ = 0\n",
    "expect": "killed",
    "filter": "AutocompleteTapCallbackTests"

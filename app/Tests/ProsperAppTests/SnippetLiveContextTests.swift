@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #2554: a typed keyword's live placeholder context reads the clipboard, a clipboard-history entry and the snippet
 /// bodies only when the template asks, once each. Every read goes through the expander's seams (counted here): no

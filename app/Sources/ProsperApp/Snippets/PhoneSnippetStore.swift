@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 
 /// #731: the snippets each phone owns and pushes with 0x2c putPhoneSnippets, shown on this
 /// Mac read-only (palette, keyword expansion, Settings). Stored in phone-snippets.json beside
@@ -177,12 +178,8 @@ struct PhoneSnippetStore: Sendable {
 /// palette search, keyword expansion after the Mac snippets and the phone sets, inserted literally.
 /// Read through NSSpellChecker's public [shortcut: phrase] dictionary, never the KeyboardServices db;
 /// nothing here writes. Never in SnippetStore, so never in snippets.json, the export or the 0x0f payload.
-enum TextReplacements {
-    static let idPrefix = "\u{1}textreplacement\u{1}"
-    static let label = "Text Replacements"
-    static func id(_ shortcut: String) -> String { idPrefix + shortcut }
-    static func isID(_ id: String) -> Bool { id.hasPrefix(idPrefix) }
-
+/// The id namespace (`idPrefix`, `id`, `isID`, `hit`) is ProsperCore's (#2559); the read is the Mac's, here.
+extension TextReplacements {
     /// The read seam. Never the real NSSpellChecker under XCTest: a test swaps this.
     nonisolated(unsafe) static var read: @MainActor () -> [String: String] = {
         NSClassFromString("XCTestCase") == nil ? NSSpellChecker.shared.userReplacementsDictionary : [:]
@@ -209,13 +206,6 @@ enum TextReplacements {
         if changed { SnippetStore.touch() }
     }
 
-    /// #733: refresh() once the last one is `staleAfter` old, so an entry added in System Settings
-    /// expands without an app activation. Called on every expander keystroke, before its token guard.
-    @MainActor static func refreshIfStale() {
-        guard isStale else { return }
-        refresh()
-    }
-
     /// #2514: no read yet, or the last one is `staleAfter` old (the tap queues the re-read instead of making it).
     @MainActor static var isStale: Bool {
         guard let last = lastRefresh else { return true }
@@ -225,13 +215,5 @@ enum TextReplacements {
     /// The last read, or none while Settings > Snippets "Include macOS Text Replacements" is off.
     static func items() -> [String: String] {
         Preferences.snippetsTextReplacements ? lock.withLock { cached } : [:]
-    }
-
-    /// The replacement behind an id: name = phrase, keyword = shortcut, text = the phrase, literal.
-    static func hit(id: String, in items: [String: String]) -> SnippetHit? {
-        guard isID(id) else { return nil }
-        let shortcut = String(id.dropFirst(idPrefix.count))
-        guard let phrase = items[shortcut] else { return nil }
-        return SnippetHit(name: phrase, keyword: shortcut, text: phrase, collection: label, literal: true)
     }
 }

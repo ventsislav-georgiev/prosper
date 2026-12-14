@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ProsperCore
 
 /// "Extension › Command", collapsed to just the shared title when both halves
 /// are identical (pasteplain: extension title and its one command are both

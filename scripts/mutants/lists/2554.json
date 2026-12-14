@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "tap-rebuild-rereads",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
    "old": "        if changed { rebuildKeywords() }\n",
    "new": "        if changed { rebuildKeywordsIfNeeded() }\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "tap-no-rebuild",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
    "old": "        if changed { rebuildKeywords() }\n",
    "new": "        _ = changed\n",
    "expect": "killed",
@@ -20,31 +20,31 @@
   },
   {
    "name": "tap-change-not-queued",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
-   "old": "        if changed || TextReplacements.isStale {\n",
-   "new": "        if TextReplacements.isStale {\n",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
+   "old": "        if changed || library.sourcesStale {\n",
+   "new": "        if library.sourcesStale {\n",
    "expect": "killed",
    "filter": "AutocompleteTapCallbackTests"
   },
   {
    "name": "reread-no-read",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
-   "old": "        TextReplacements.refresh()\n",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
+   "old": "        library.rereadSources()\n",
    "new": "        _ = 0\n",
    "expect": "killed",
    "filter": "AutocompleteTapCallbackTests"
   },
   {
    "name": "reread-no-rebuild",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
-   "old": "        if cachedToken != SnippetStore.changeToken { rebuildKeywords() }\n",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
+   "old": "        if cachedToken != library.changeToken { rebuildKeywords() }\n",
    "new": "        _ = 0\n",
    "expect": "killed",
    "filter": "AutocompleteTapCallbackTests"
   },
   {
    "name": "context-clipboard-eager",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
    "old": "        ctx.clipboard = { MainActor.assumeIsolated { reads.clipboard() } }\n",
    "new": "        let eager = reads.clipboard(); ctx.clipboard = { eager }\n",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "clipboard-not-kept",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
    "old": "        if let clip { return clip }\n",
    "new": "        _ = clip\n",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "history-not-kept",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
    "old": "        if let kept = history[n] { return kept }\n",
    "new": "        _ = history[n]\n",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "bodies-not-kept",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Core/Sources/ProsperCore/Snippets/SnippetExpander.swift",
    "old": "        if bodies == nil { bodies = expander.readSnippetBodies() }\n",
    "new": "        bodies = expander.readSnippetBodies()\n",
    "expect": "killed",
@@ -76,7 +76,7 @@
   },
   {
    "name": "history-no-decrypt",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
    "old": "            if seen == n { return text(item) ?? item.preview }\n",
    "new": "            if seen == n { return item.preview }\n",
    "expect": "killed",
@@ -84,7 +84,7 @@
   },
   {
    "name": "history-not-textual-only",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetExpander.swift",
+   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
    "old": "        for item in items where item.kind.isTextual {\n",
    "new": "        for item in items {\n",
    "expect": "killed",

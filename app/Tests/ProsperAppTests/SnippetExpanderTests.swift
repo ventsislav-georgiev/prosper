@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// Covers the pure expansion planner `SnippetExpander.plan` — backspace counts,
 /// `{cursor}` left-arrow math, word-boundary delimiter re-append, rich routing,

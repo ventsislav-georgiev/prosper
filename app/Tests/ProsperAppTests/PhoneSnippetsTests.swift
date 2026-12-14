@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #731: 0x2c putPhoneSnippets and the phones' read-only sets on the Mac. Every file lives
 /// under a tempDir() through DchLibraryOps.dir / PhoneSnippetStore.url; no test reads or

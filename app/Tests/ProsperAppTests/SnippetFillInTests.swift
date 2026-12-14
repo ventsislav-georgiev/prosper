@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #842: the `{argument}` fill-in. Argument collection, the decision on each path
 /// (typed keyword, `sn` palette, bound hotkey), and the collect-then-insert flow,

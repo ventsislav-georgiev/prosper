@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 import SwiftUI
 
 /// #842: the `{argument}` fill-in form's state: one value per field, prefilled with

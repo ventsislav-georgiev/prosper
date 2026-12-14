@@ -7,6 +7,7 @@ import SystemConfiguration
 import UniformTypeIdentifiers
 import UserNotifications
 import os
+import ProsperCore
 
 /// Production implementation of `ExtensionHostServices`, bridging the extension
 /// host API to Prosper's native subsystems (system pasteboard, clipboard store,

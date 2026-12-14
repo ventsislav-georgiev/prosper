@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperApp
+@testable import ProsperCore
 
 /// Covers `PlaceholderEngine`: token resolution, modifiers, dates with offsets
 /// (deterministic injected clock), `{cursor}` offset, recursion, and arguments.

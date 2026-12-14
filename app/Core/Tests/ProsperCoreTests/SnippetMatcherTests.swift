@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperApp
+@testable import ProsperCore
 
 /// Covers `SnippetMatcher`: immediate suffix matching, longest-match on overlap,
 /// and word-boundary mode (trailing delimiter + preceding boundary).

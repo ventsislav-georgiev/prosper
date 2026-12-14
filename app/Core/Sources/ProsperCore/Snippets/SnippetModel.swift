@@ -11,23 +11,23 @@ import Foundation
 /// (with `{placeholder}` tokens resolved at insert time by `PlaceholderEngine`).
 /// For a rich snippet (`richText == true`) it holds an RTF document string; the
 /// placeholder tokens still apply to its plain-text runs.
-struct SnippetHit: Sendable, Equatable, Identifiable {
-    let name: String
-    let keyword: String
-    let text: String
-    let collection: String
-    let description: String
-    let autoExpand: Bool
-    let richText: Bool
+public struct SnippetHit: Sendable, Equatable, Identifiable {
+    public let name: String
+    public let keyword: String
+    public let text: String
+    public let collection: String
+    public let description: String
+    public let autoExpand: Bool
+    public let richText: Bool
     /// #732: inserted exactly as stored, never through `PlaceholderEngine` (macOS Text Replacements).
-    let literal: Bool
+    public let literal: Bool
     /// #1858: saved by an agent over the control channel (snippets.set); the only snippets an agent may replace or remove.
-    let agentMade: Bool
+    public let agentMade: Bool
 
     /// Identity is the (unique) name — the same convention `QuicklinkHit` uses.
-    var id: String { name }
+    public var id: String { name }
 
-    init(name: String, keyword: String = "", text: String, collection: String = "",
+    public init(name: String, keyword: String = "", text: String, collection: String = "",
          description: String = "", autoExpand: Bool = true, richText: Bool = false, literal: Bool = false,
          agentMade: Bool = false) {
         self.name = name
@@ -46,14 +46,14 @@ struct SnippetHit: Sendable, Equatable, Identifiable {
 /// `affix`: a `prefix` prepended and/or `suffix` appended to *every* member
 /// keyword to form its effective trigger (Alfred parity — e.g. a `;;` prefix
 /// turns keyword `addr` into the trigger `;;addr`).
-struct SnippetCollection: Sendable, Equatable, Identifiable {
-    let name: String
-    let prefix: String
-    let suffix: String
+public struct SnippetCollection: Sendable, Equatable, Identifiable {
+    public let name: String
+    public let prefix: String
+    public let suffix: String
 
-    var id: String { name }
+    public var id: String { name }
 
-    init(name: String, prefix: String = "", suffix: String = "") {
+    public init(name: String, prefix: String = "", suffix: String = "") {
         self.name = name
         self.prefix = prefix
         self.suffix = suffix

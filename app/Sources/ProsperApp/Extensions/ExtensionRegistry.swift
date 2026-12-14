@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import LuaRuntime
 import os
+import ProsperCore
 
 /// One installed extension's live state: its validated manifest, its disk
 /// location, whether it is enabled, and a lazily-created Lua runtime.

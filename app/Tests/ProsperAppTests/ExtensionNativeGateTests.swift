@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// No-op host services: setEnabled's teardown reaches `resetResources`, which must
 /// touch nothing real.

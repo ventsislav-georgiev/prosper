@@ -1,6 +1,7 @@
 import LuaRuntime
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #732: the macOS Text Replacements as a read-only snippet source. The dictionary always comes
 /// through the `TextReplacements.read` seam or as a value: no test calls the real NSSpellChecker.
