@@ -64,11 +64,16 @@ final class ClipboardCaptureReadTests: XCTestCase {
     }
 
     /// A 1-bit grey PNG of 7072 x 7072 pixels (50,013,184, over ClipboardCapture.maxImagePixels): about 6 MB of
-    /// zeroed bitmap, never a full-colour image of that size.
-    private func oversizePNG() -> Data {
+    /// bitmap that is zeroed explicitly below (the allocation is not documented as zeroed), never a full-colour
+    /// image of that size. `dpi` sets the point size (side * 72 / dpi) while the pixel count stays the same: at 72
+    /// points equal pixels, at 144 the image is 3536 x 3536 points, under the cap if it were measured in points.
+    private func oversizePNG(dpi: Int = 72) -> Data {
         let side = 7072
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 1, samplesPerPixel: 1,
                                    hasAlpha: false, isPlanar: false, colorSpaceName: .deviceWhite, bytesPerRow: side / 8, bitsPerPixel: 1)!
+        if let data = rep.bitmapData { memset(data, 0, rep.bytesPerRow * side) }
+        let points = side * 72 / dpi
+        rep.size = NSSize(width: points, height: points)
         return rep.representation(using: .png, properties: [:])!
     }
 
@@ -135,6 +140,23 @@ final class ClipboardCaptureReadTests: XCTestCase {
         var events: [String] = []
         m.emitChange = { events.append($0) }
         let provider = write(pb, text: "caption", extra: [.png: oversizePNG()])
+        m.poll(pb)
+        m.flushCaptures()
+        XCTAssertEqual(provider.asked, 0, "the string beside an oversize image was read")
+        XCTAssertEqual(s.items.map(\.kind), [.image])
+        XCTAssertTrue(s.items.first?.blobFile == nil && s.items.first?.byteCount == 0, "an oversize row holds no blob")
+        XCTAssertTrue(s.items.first?.preview.contains("too large") ?? false, "\(s.items.map(\.preview))")
+        XCTAssertTrue(events.count == 1 && (events.first?.contains("\"image\"") ?? false), "\(events)")
+    }
+
+    /// The cap is on pixels, not points: the same 7072 px PNG at 144 dpi is 3536 x 3536 points (under the cap if the
+    /// monitor measured points) and is still one oversize row with no string read.
+    func testAnOversizeImageAt144DpiStaysOversizeSoTheCapIsOnPixels() {
+        let s = store(), m = monitor(s, offMain: true), pb = pasteboard()
+        m.captureHistory = true
+        var events: [String] = []
+        m.emitChange = { events.append($0) }
+        let provider = write(pb, text: "caption", extra: [.png: oversizePNG(dpi: 144)])
         m.poll(pb)
         m.flushCaptures()
         XCTAssertEqual(provider.asked, 0, "the string beside an oversize image was read")

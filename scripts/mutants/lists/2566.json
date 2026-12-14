@@ -105,6 +105,14 @@
    "new": "if !denied { }",
    "expect": "killed",
    "note": "#2566: access returning drops a suppress armed while denied; killed by ClipboardMonitorSuppressTests/testSuppressArmedWhileDeniedDoesNotSkipTheNextCopyAfterAccessReturns"
+  },
+  {
+   "name": "2587-pixel-size-uses-points",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "if w == 0 || h == 0 {",
+   "new": "if w == 0 || h == 0 || true {",
+   "expect": "killed",
+   "note": "#2587: the monitor measures points (image.size) instead of the rep's pixel counts; only the 144 dpi row (3536 x 3536 points, 7072 px) is under the cap then; killed by ClipboardCaptureReadTests/testAnOversizeImageAt144DpiStaysOversizeSoTheCapIsOnPixels"
   }
  ]
 }
