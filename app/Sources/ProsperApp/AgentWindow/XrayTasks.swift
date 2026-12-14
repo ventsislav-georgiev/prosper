@@ -163,25 +163,28 @@ struct XrayTasks: Equatable {
     struct Cache {
         var rows: [Data: Task] = [:]
         var parses = 0
+        /// #2553: the rows' cleaning cost so far (OutsideText.Work), for the rows that prove the cut.
+        var work = OutsideText.Work()
     }
 
     /// #2296: a question's title shows whole in the answer box (rows draw one line and cut it themselves).
     static let titleMax = 500
 
-    private static func task(_ t: Row.T) -> Task {
-        let label = OutsideText.shown(t.label ?? "", max: 40)
+    private static func task(_ t: Row.T, _ w: inout OutsideText.Work) -> Task {
+        func shown(_ s: String, _ max: Int) -> String { OutsideText.shown(s, max: max, work: &w) }   // #2553: its cost counted
+        let label = shown(t.label ?? "", 40)
         // a blank description (spaces, newlines only) is none: the card shows the note
-        let desc = t.description.map(XrayMemory.cleanBody).flatMap { $0.text.allSatisfy(\.isWhitespace) ? nil : $0 }
-        return Task(id: OutsideText.shown(t.id ?? "", max: 32), title: OutsideText.shown(t.title ?? "", max: titleMax),
+        let desc = t.description.map { XrayMemory.cleanBody($0, work: &w) }.flatMap { $0.text.allSatisfy(\.isWhitespace) ? nil : $0 }
+        return Task(id: shown(t.id ?? "", 32), title: shown(t.title ?? "", titleMax),
                     status: Status(rawValue: t.status ?? "") ?? .pending, label: label,
-                    active: t.active.map { OutsideText.shown($0, max: 120) }, note: t.note.map { OutsideText.shown($0, max: 120) },
+                    active: t.active.map { shown($0, 120) }, note: t.note.map { shown($0, 120) },
                     description: desc?.text, descriptionCut: (t.cut ?? false) || (desc?.cut ?? false),
                     created: date(t.created), updated: date(t.updated), chapter: t.chapter, createdChapter: t.created_chapter,
-                    blockedBy: (t.blocked_by ?? []).map { OutsideText.shown($0, max: 32) },
-                    url: t.url.map { OutsideText.shown($0, max: 2048) }, rawURL: t.url, group: t.group.map { OutsideText.shown($0, max: 120) },
+                    blockedBy: (t.blocked_by ?? []).map { shown($0, 32) },
+                    url: t.url.map { shown($0, 2048) }, rawURL: t.url, group: t.group.map { shown($0, 120) },
                     // #2024: dch cuts each at 300 bytes; the same cap here (an older or other source may not)
-                    options: (t.options ?? []).prefix(8).map { OutsideText.shown($0, max: 300) }.filter { !$0.isEmpty },
-                    recommended: t.recommended.map { OutsideText.shown($0, max: 300) }.flatMap { $0.isEmpty ? nil : $0 },
+                    options: (t.options ?? []).prefix(8).map { shown($0, 300) }.filter { !$0.isEmpty },
+                    recommended: t.recommended.map { shown($0, 300) }.flatMap { $0.isEmpty ? nil : $0 },
                     asker: t.asker.flatMap { $0.utf8.count <= 64 ? $0 : nil })
     }
 
@@ -202,7 +205,7 @@ struct XrayTasks: Equatable {
         func add(_ row: Row.T, _ line: Data) {
             rows += 1
             if rows > maxRows { r.skippedLines += 1 } else {
-                let t = task(row)
+                let t = task(row, &cache.work)
                 cache.parses &+= 1   // a counter only: wrapping is harmless
                 r.tasks.append(t); kept[line] = t
             }

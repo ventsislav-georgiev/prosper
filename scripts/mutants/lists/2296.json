@@ -298,8 +298,8 @@
   {
    "name": "title-parse-uses-120",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
-   "old": "OutsideText.shown(t.title ?? \"\", max: titleMax)",
-   "new": "OutsideText.shown(t.title ?? \"\", max: 120)",
+   "old": "title: shown(t.title ?? \"\", titleMax)",
+   "new": "title: shown(t.title ?? \"\", 120)",
    "expect": "killed"
   },
   {

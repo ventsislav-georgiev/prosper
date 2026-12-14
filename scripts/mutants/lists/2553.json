@@ -1,0 +1,78 @@
+{
+ "entry": 2553,
+ "filter": "XrayDecodeCostTests",
+ "mutants": [
+  {
+   "name": "ascii-string-shortcut",
+   "file": "app/Sources/ProsperApp/OutsideText.swift",
+   "old": "if s.utf8.allSatisfy({ ($0 >= 0x20 && $0 < 0x7F) || (newlines && $0 == 0x0A) }) { return s }",
+   "new": "if s.isEmpty && s.utf8.allSatisfy({ ($0 >= 0x20 && $0 < 0x7F) || (newlines && $0 == 0x0A) }) { return s }",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  },
+  {
+   "name": "ascii-shortcut-no-newline",
+   "file": "app/Sources/ProsperApp/OutsideText.swift",
+   "old": "|| (newlines && $0 == 0x0A) })",
+   "new": "|| (false && $0 == 0x0A) })",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  },
+  {
+   "name": "ascii-scalar-path",
+   "file": "app/Sources/ProsperApp/OutsideText.swift",
+   "old": "if (u.value >= 0x20 && u.value < 0x7F) || (newlines && u.value == 0x0A) {",
+   "new": "if newlines && u.value == 0x0A {",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  },
+  {
+   "name": "walk-drops-newline",
+   "file": "app/Sources/ProsperApp/OutsideText.swift",
+   "old": "if (u.value >= 0x20 && u.value < 0x7F) || (newlines && u.value == 0x0A) {",
+   "new": "if (u.value >= 0x20 && u.value < 0x7F) {",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  },
+  {
+   "name": "ascii-keeps-mark-count",
+   "file": "app/Sources/ProsperApp/OutsideText.swift",
+   "old": "                marks = 0\n                continue\n",
+   "new": "                continue\n",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  },
+  {
+   "name": "cap-counts-always",
+   "file": "app/Sources/ProsperApp/OutsideText.swift",
+   "old": "if s.utf8.count <= max { return s }",
+   "new": "if s.utf8.count < 0 { return s }",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  },
+  {
+   "name": "body-per-line",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayMemory.swift",
+   "old": "let text = OutsideText.clean(raw, newlines: true, work: &work)",
+   "new": "let text = raw.components(separatedBy: \"\\n\").map { OutsideText.shown($0, max: Int.max, work: &work) }.joined(separator: \"\\n\")",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  },
+  {
+   "name": "memory-work-unwired",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayMemory.swift",
+   "old": "r.items.append(item(row.memory, &w))",
+   "new": "var x = OutsideText.Work(); r.items.append(item(row.memory, &x))",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  },
+  {
+   "name": "tasks-work-unwired",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
+   "old": "let t = task(row, &cache.work)",
+   "new": "var x = OutsideText.Work(); let t = task(row, &x)",
+   "expect": "killed",
+   "filter": "XrayDecodeCostTests"
+  }
+ ]
+}

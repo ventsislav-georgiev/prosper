@@ -104,12 +104,19 @@ struct XrayMemory: Equatable {
         let warn: String?
     }
 
-    /// OutsideText.shown drops every control scalar, newline included, so it is applied per line (split on U+000A) and the
-    /// lines are joined again: a CR, tab or bidi scalar goes, the line breaks stay. Then at most 16 KB of UTF-8, cut on a
+    /// OutsideText.shown's rule with the line breaks kept: every other control scalar (a CR, a tab), a bidi or unseen
+    /// scalar goes, each line's marks capped on their own (one walk since #2553, below). Then at most 16 KB of UTF-8, cut on a
     /// Character (#1381, QA r1297: a flag or a letter with its marks is kept whole or dropped whole).
     static func cleanBody(_ raw: String) -> (text: String, cut: Bool) {
-        let text = raw.components(separatedBy: "\n")   // not split(separator:): a CR LF is one Character
-            .map { OutsideText.shown($0, max: Int.max) }.joined(separator: "\n")
+        var w = OutsideText.Work()
+        return cleanBody(raw, work: &w)
+    }
+
+    /// #2553: cleanBody, its cost added to `work`. One walk of the body (OutsideText.clean, newlines kept), not a shown
+    /// per line: the same text (the old split was on every U+000A, the CR of a CR LF included, each line's marks counted
+    /// on their own) without a string per line, a join or a Character count of each line.
+    static func cleanBody(_ raw: String, work: inout OutsideText.Work) -> (text: String, cut: Bool) {
+        let text = OutsideText.clean(raw, newlines: true, work: &work)
         guard text.utf8.count > maxBody else { return (text, false) }
         var out = "", bytes = 0
         for c in text {
@@ -120,19 +127,26 @@ struct XrayMemory: Equatable {
         return (out, true)
     }
 
-    private static func item(_ m: Row.M) -> Item {
-        let body = m.body.map(cleanBody)
-        return Item(id: OutsideText.shown(m.id ?? "", max: 64), title: OutsideText.shown(m.title ?? "", max: 120),
-                    note: m.note.map { OutsideText.shown($0, max: 120) },
-                    kind: m.kind.flatMap(Kind.init(rawValue:)), kindWord: m.kind.map { OutsideText.shown($0, max: 40) },
-                    scope: m.scope.flatMap(Scope.init(rawValue:)), scopeWord: m.scope.map { OutsideText.shown($0, max: 40) },
+    private static func item(_ m: Row.M, _ w: inout OutsideText.Work) -> Item {
+        func shown(_ s: String, _ max: Int) -> String { OutsideText.shown(s, max: max, work: &w) }
+        let body = m.body.map { cleanBody($0, work: &w) }
+        return Item(id: shown(m.id ?? "", 64), title: shown(m.title ?? "", 120),
+                    note: m.note.map { shown($0, 120) },
+                    kind: m.kind.flatMap(Kind.init(rawValue:)), kindWord: m.kind.map { shown($0, 40) },
+                    scope: m.scope.flatMap(Scope.init(rawValue:)), scopeWord: m.scope.map { shown($0, 40) },
                     updated: XrayTasks.date(m.updated), path: m.path ?? "",
-                    session: m.session.flatMap(Session.init(rawValue:)), sessionWord: m.session.map { OutsideText.shown($0, max: 40) },
+                    session: m.session.flatMap(Session.init(rawValue:)), sessionWord: m.session.map { shown($0, 40) },
                     chapter: m.chapter, body: body?.text, cut: (m.cut ?? false) || (body?.cut ?? false))
     }
 
     /// The parse: bytes in, never throws; a bad line is counted and skipped.
     static func parse(_ data: Data) -> XrayMemory {
+        var w = OutsideText.Work()
+        return parse(data, work: &w)
+    }
+
+    /// #2553: the parse, its cleaning cost added to `work` (the rows that prove the cut).
+    static func parse(_ data: Data, work w: inout OutsideText.Work) -> XrayMemory {
         var r = XrayMemory(source: nil, title: nil, partial: true, headerWarn: nil, doneWarn: nil, droppedCount: 0,
                            skippedLines: 0, items: [])
         var sawDone = false, headerPartial = false, rows = 0
@@ -141,7 +155,7 @@ struct XrayMemory: Equatable {
             if line.count > XrayTasks.maxLine { r.skippedLines += 1; continue }
             if let row = try? dec.decode(Row.self, from: line) {
                 rows += 1
-                if rows > XrayTasks.maxRows { r.skippedLines += 1 } else { r.items.append(item(row.memory)) }
+                if rows > XrayTasks.maxRows { r.skippedLines += 1 } else { r.items.append(item(row.memory, &w)) }
             } else if let d = try? dec.decode(DoneLine.self, from: line), d.done {
                 sawDone = true
                 r.droppedCount = max(0, d.dropped ?? 0)

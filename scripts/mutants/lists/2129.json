@@ -33,7 +33,7 @@
   {
    "name": "description-uncleaned",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
-   "old": "t.description.map(XrayMemory.cleanBody)",
+   "old": "t.description.map { XrayMemory.cleanBody($0, work: &w) }",
    "new": "t.description.map { (text: $0, cut: false) }",
    "expect": "killed"
   },

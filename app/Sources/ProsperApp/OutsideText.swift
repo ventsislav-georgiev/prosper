@@ -16,11 +16,47 @@ enum OutsideText {
     /// Review INFO 2: an outside string (a symbolic link's target) as the pane may show it: every
     /// scalar the label rule refuses dropped, each base's combining marks capped at three (#1251), then at most `max` characters.
     static func shown(_ outside: String, max: Int = 160) -> String {
-        var view = String.UnicodeScalarView()
-        view.append(contentsOf: outside.unicodeScalars.lazy.filter { !isUnseen($0) })
-        // capped after the drop: a dropped scalar between two groups of marks joins them on one character
-        let s = capMarks(String(view))
+        var w = Work()
+        return shown(outside, max: max, work: &w)
+    }
+
+    /// #2553: what a clean cost, for the rows that prove the cut: `lookups`, scalars that took Unicode's property tables
+    /// (any but printable ASCII); `passes`, strings walked scalar by scalar; `counts`, Character counts taken for a cap.
+    struct Work: Equatable {
+        var lookups = 0, passes = 0, counts = 0
+    }
+
+    /// #2553: shown, its cost added to `work`. The same text as before (isUnseen's drop, then capMarks, then the cap).
+    static func shown(_ outside: String, max: Int, work: inout Work) -> String {
+        let s = clean(outside, newlines: false, work: &work)
+        // a Character holds at least one UTF-8 byte: bytes that fit are Characters that fit, without a grapheme walk
+        if s.utf8.count <= max { return s }
+        work.counts &+= 1
         return s.count <= max ? s : String(s.prefix(Swift.max(0, max - 1))) + "…"
+    }
+
+    /// #2553: isUnseen's drop and capMarks' cap (maxMarks) in one walk: a dropped scalar never counts as a mark, so the
+    /// result is capMarks(the kept scalars), as shown built it in two. Printable ASCII (U+0020...U+007E) is never unseen
+    /// and never a mark: kept with no table lookup, and a string of nothing else is returned as it is. `newlines`
+    /// (XrayMemory.cleanBody): U+000A is kept too and starts a new base, as cleaning each line on its own and joining
+    /// them on "\n" did.
+    static func clean(_ s: String, newlines: Bool, work: inout Work) -> String {
+        if s.utf8.allSatisfy({ ($0 >= 0x20 && $0 < 0x7F) || (newlines && $0 == 0x0A) }) { return s }
+        work.passes &+= 1
+        var out = String.UnicodeScalarView(), marks = 0
+        for u in s.unicodeScalars {
+            if (u.value >= 0x20 && u.value < 0x7F) || (newlines && u.value == 0x0A) {
+                out.append(u)
+                marks = 0
+                continue
+            }
+            work.lookups &+= 1
+            if isUnseen(u) { continue }
+            let c = u.properties.generalCategory
+            marks = c == .nonspacingMark || c == .enclosingMark ? marks + 1 : 0
+            if marks <= maxMarks { out.append(u) }
+        }
+        return String(out)
     }
 
     /// #1251 R1251-s1a (OQ-150): the marks one base may carry and still be drawn as marks: three, so ordinary Hindi,

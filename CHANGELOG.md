@@ -27,6 +27,8 @@ tag from the now-released section and put it on the new top draft.
   re-read the replacements. (#2554)
 - Remote Terminal: the bundled dch is 1.290.2: a subagent that was stopped, or whose transcript holds very long
   lines, no longer shows as Running for hours in the phone's Agents sheet and the X-ray Agents tab. (#2555)
+- X-ray: the Memory and Tasks tabs fill much faster on a session with many long memory files or task descriptions.
+  (#2553)
 
 ## v2.197.0
 
