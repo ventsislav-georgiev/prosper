@@ -18,7 +18,7 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.198.0 *(unreleased)*
+## v2.198.0
 
 - X-ray: tabs fill in about a second after opening instead of waiting about 10 seconds, and their reads stay on the
   fast connection instead of falling back to slow one-off reads. (#2552)
