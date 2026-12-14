@@ -35,11 +35,13 @@ demo/
 *.pem
 eddsa_priv*
 app/*.log
-# docs/ is local notes, except the specs others build against: remote-frames (#776) and the dch shim interface (#2494).
+# docs/ is local notes, except the specs others build against: remote-frames (#776), the dch shim interface (#2494) and
+# the Windows app design every Windows slice builds from (#2561).
 docs/*
 !docs/protocol/
 !docs/session-backend.md
 !docs/dch-shims.md
+!docs/windows-app-design.md
 app/docs/
 scripts/AppIcon-1024.png
 
