@@ -167,6 +167,77 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "a persist removes the marker")
     }
 
+    /// #2564: the off-Darwin marker write (run here on every platform): a regular 0600 file with the bytes, and no
+    /// temp file left beside it; a second write replaces the first.
+    func testMarkerNoFollowWritesARegular0600File() throws {
+        let d = storeDir(), marker = d.appending(path: "index.cleared")
+        XCTAssertTrue(ClipboardStore.writeMarkerNoFollow(Data("first".utf8), to: marker))
+        XCTAssertTrue(ClipboardStore.writeMarkerNoFollow(Data("abc123".utf8), to: marker))
+        let attrs = try FileManager.default.attributesOfItem(atPath: marker.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeRegular)
+        #if !os(Windows)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        #endif
+        XCTAssertEqual(try Data(contentsOf: marker), Data("abc123".utf8))
+        XCTAssertEqual(files(d), ["index.cleared"], "no temp file is left beside the marker")
+    }
+
+    /// #2564: a link planted at the marker's name is never written through: its target keeps its bytes, and the
+    /// name is a regular file holding the marker afterwards.
+    func testMarkerNoFollowNeverWritesThroughALink() throws {
+        let d = storeDir(), marker = d.appending(path: "index.cleared")
+        let outside = storeDir("outside"), target = outside.appending(path: "target.txt")
+        try Data("keep me".utf8).write(to: target)
+        do {
+            try FileManager.default.createSymbolicLink(at: marker, withDestinationURL: target)
+        } catch {
+            #if os(Windows)
+            throw XCTSkip("this Windows account may not create symbolic links: \(error)")
+            #else
+            throw error
+            #endif
+        }
+        XCTAssertTrue(ClipboardStore.writeMarkerNoFollow(Data("abc123".utf8), to: marker))
+        XCTAssertEqual(try Data(contentsOf: target), Data("keep me".utf8), "the link's target is untouched")
+        let attrs = try FileManager.default.attributesOfItem(atPath: marker.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeRegular, "the name is a regular file now, not the link")
+        XCTAssertEqual(try Data(contentsOf: marker), Data("abc123".utf8))
+        XCTAssertEqual(files(d), ["index.cleared"])
+    }
+
+    /// #2564: a folder at the marker's name is left alone: false, the folder and what it holds stay, no temp file.
+    /// #2564 review: a link at the marker's name that points at a FOLDER is removed as a link; the folder and what is in
+    /// it survive (Foundation's removeItem must not recurse through the link, on Windows least of all).
+    func testMarkerNoFollowRemovesALinkToAFolderNotTheFolder() throws {
+        let d = storeDir(), marker = d.appending(path: "index.cleared")
+        let outside = storeDir("outsideFolder"), inner = outside.appending(path: "keep.txt")
+        try Data("keep me".utf8).write(to: inner)
+        do {
+            try FileManager.default.createSymbolicLink(at: marker, withDestinationURL: outside)
+        } catch {
+            #if os(Windows)
+            throw XCTSkip("this Windows account may not create symbolic links: \(error)")
+            #else
+            throw error
+            #endif
+        }
+        XCTAssertTrue(ClipboardStore.writeMarkerNoFollow(Data("abc123".utf8), to: marker))
+        XCTAssertEqual(try Data(contentsOf: inner), Data("keep me".utf8), "the linked folder's contents are untouched")
+        XCTAssertEqual(try Data(contentsOf: marker), Data("abc123".utf8))
+        XCTAssertEqual(files(d), ["index.cleared"])
+    }
+
+    func testMarkerNoFollowLeavesAFolderAlone() throws {
+        let d = storeDir(), marker = d.appending(path: "index.cleared")
+        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+        try Data("inside".utf8).write(to: marker.appending(path: "inner.txt"))
+        XCTAssertFalse(ClipboardStore.writeMarkerNoFollow(Data("abc123".utf8), to: marker))
+        let attrs = try FileManager.default.attributesOfItem(atPath: marker.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeDirectory)
+        XCTAssertEqual(try Data(contentsOf: marker.appending(path: "inner.txt")), Data("inside".utf8))
+        XCTAssertEqual(files(d), ["index.cleared"])
+    }
+
     /// The core's lock: one value, read and written under it from many threads.
     func testClipboardLockSerialisesItsState() {
         let lock = ClipboardLock(initialState: 0)

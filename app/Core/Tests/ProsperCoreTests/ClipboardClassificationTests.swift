@@ -59,4 +59,20 @@ final class ClipboardClassificationTests: XCTestCase {
             XCTAssertTrue(ClipboardStore.plainLinkKind(s) == nil, s)
         }
     }
+
+    /// #2564: a bare dotted word ending in a file extension is a file name, not a host: plain text. A `www.` prefix
+    /// or a path after the host still makes it a link (example.sh is a real ccTLD that the extension list holds);
+    /// scheme URLs, multi-label hosts and emails are unchanged.
+    func testPlainLinkKindReadsFileNamesAsText() {
+        for s in ["file.txt", "readme.md", "Package.swift", "NOTES.TXT", "config.yaml", "photo.jpeg", "app.exe"] {
+            XCTAssertTrue(ClipboardStore.plainLinkKind(s) == nil, s)
+        }
+        for s in ["https://example.com", "www.example.com", "example.com/path", "example.co.uk",
+                  "www.example.sh", "example.sh/install", "example.sh?x=1", "https://example.sh"] {
+            XCTAssertEqual(ClipboardStore.plainLinkKind(s), .link, s)
+        }
+        for s in ["user@example.com", "first.last@sub.example.co.uk"] {
+            XCTAssertEqual(ClipboardStore.plainLinkKind(s), .email, s)
+        }
+    }
 }

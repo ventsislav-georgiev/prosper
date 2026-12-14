@@ -540,13 +540,34 @@ public final class ClipboardStore {
         let wrote = hex.withCString { write(fd, $0, strlen($0)) } == hex.utf8.count
         if close(fd) != 0 || !wrote { NSLog("prosper: clipboard clear marker not written (errno \(errno))") }
         #else
-        // #2562: no POSIX open here: an existing name that is not a regular file is left alone, else Foundation writes it.
+        // #2564: no POSIX open here: written beside the name and moved into place, so a link there is never followed.
         let hex = (try? Data(contentsOf: indexURL)).map(Self.sha256Hex) ?? ""
-        if Self.fileInfo(clearedURL.path).map({ !$0.regular }) ?? false
-            || !FileManager.default.createFile(atPath: clearedURL.path, contents: Data(hex.utf8), attributes: [.posixPermissions: 0o600]) {
-            NSLog("prosper: clipboard clear marker not written")
-        }
+        if !Self.writeMarkerNoFollow(Data(hex.utf8), to: clearedURL) { NSLog("prosper: clipboard clear marker not written") }
         #endif
+    }
+
+    /// #2564: the off-Darwin marker write, compiled everywhere so the Mac tests it (the Mac's markCleared keeps its
+    /// O_NOFOLLOW open). The bytes go to a fresh 0600 file beside `url` (`.withoutOverwriting`: an exclusive create),
+    /// then a rename puts it at `url`. A link already at `url` is taken away itself (removeItem never follows a link)
+    /// and its target is never opened; a regular file there is replaced. A folder, FIFO or socket of that name is
+    /// left alone: false. Any failure: false and the temp file removed; the caller logs it, never fatal. The move
+    /// refuses a name taken again between the two steps (false), so nothing is ever written through a link.
+    nonisolated static func writeMarkerNoFollow(_ data: Data, to url: URL) -> Bool {
+        let fm = FileManager.default
+        // attributesOfItem is lstat: it reports a link as a link. Nil: nothing has that name.
+        let type = (try? fm.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
+        if let type, type != .typeRegular, type != .typeSymbolicLink { return false }
+        let tmp = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent)-\(UUID().uuidString)")
+        do {
+            try data.write(to: tmp, options: .withoutOverwriting)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmp.path)
+            if type != nil { try fm.removeItem(at: url) }
+            try fm.moveItem(at: tmp, to: url)
+            return true
+        } catch {
+            try? fm.removeItem(at: tmp)
+            return false
+        }
     }
 
     private static func sha256Hex(_ d: Data) -> String { SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }
@@ -747,14 +768,27 @@ public final class ClipboardStore {
     /// platforms): the whole trimmed string, no whitespace, is an email address (or a mailto: URL), a URL with a
     /// scheme and a host, or a bare dotted host name with an optional path. Nil otherwise. Compiled everywhere,
     /// used only off Darwin; the Mac keeps the detector.
+    /// #2564: a bare host is a link only with a `www.` prefix, a path after it, or a last label (letters only) that
+    /// is not a common file extension: "file.txt", "readme.md" and "Package.swift" are text, "example.co.uk" a link.
     nonisolated static func plainLinkKind(_ s: String) -> ClipboardKind? {
         guard !s.isEmpty, !s.contains(where: \.isWhitespace) else { return nil }
         if s.lowercased().hasPrefix("mailto:") { return s.count > 7 ? .email : nil }
         if s.wholeMatch(of: #/[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}/#) != nil { return .email }
         if s.wholeMatch(of: #/[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]+.*/#) != nil { return .link }
-        if s.wholeMatch(of: #/([A-Za-z0-9\-]+\.)+[A-Za-z]{2,}([\/?#].*)?/#) != nil { return .link }
+        if let m = s.wholeMatch(of: #/([Ww]{3}\.)?(?:[A-Za-z0-9\-]+\.)+([A-Za-z]{2,})([\/?#].*)?/#) {
+            let www = m.1 != nil, path = m.3 != nil
+            if www || path || !fileExtensions.contains(m.2.lowercased()) { return .link }
+        }
         return nil
     }
+
+    /// #2564: last labels that name a file, not a host, in a bare dotted word with no `www.` and no path.
+    /// shortcut: a short list of common extensions, not the IANA TLD list, so a bare "example.sh" or "example.py"
+    /// (real ccTLDs) reads as text; upgrade to a TLD list when the Windows app shows link previews or users report it.
+    nonisolated private static let fileExtensions: Set<String> = [
+        "txt", "md", "swift", "json", "yml", "yaml", "toml", "png", "jpg", "jpeg", "gif", "pdf", "zip", "log",
+        "csv", "sh", "py", "js", "ts", "html", "css", "xml", "exe", "dll",
+    ]
 
     /// Recognizes CSS-style colors: `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa`
     /// hex, and `rgb()/rgba()/hsl()/hsla()` functional forms.
