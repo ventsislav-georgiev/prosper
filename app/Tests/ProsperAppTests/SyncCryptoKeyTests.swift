@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1287: SyncCrypto never seals under a key anyone could compute. Keys come from the
 /// SyncCrypto seams (never the real Keychain, iCloud key store or the operator's device key);

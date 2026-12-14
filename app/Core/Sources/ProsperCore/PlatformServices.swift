@@ -76,3 +76,9 @@ public protocol SnippetKeyboard {
     /// A rich body's plain text, where its placeholders and `{argument}` fields are read.
     nonisolated func plainText(rich body: String) -> String
 }
+
+// MARK: - Clipboard (#2560)
+
+// The clipboard's one platform seam is its sealing key: `ClipboardCrypto.KeySource`, a throwing closure the app
+// supplies (Mac: `ClipboardCrypto.deviceKey`, the DatabaseKey file's secret through `ClipboardCrypto.key(secret:)`,
+// a random per-process key under XCTest). No protocol: the moved code calls nothing else of the platform's.

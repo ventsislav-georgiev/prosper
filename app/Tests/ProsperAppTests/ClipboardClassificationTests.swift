@@ -1,8 +1,9 @@
 import XCTest
 @testable import ProsperApp
 
-/// Content typing + backward-compatible decode for the clipboard store
-/// (Raycast-parity: link / email / color detection, pin/title fields).
+/// Content typing for the clipboard store (Raycast-parity: link / email / color detection).
+/// #2560: the record's backward-compatible decode and title rows moved with ClipboardItem to
+/// ProsperCore (ClipboardItemTests).
 @MainActor
 final class ClipboardClassificationTests: XCTestCase {
 
@@ -41,37 +42,5 @@ final class ClipboardClassificationTests: XCTestCase {
         XCTAssertFalse(ClipboardStore.isColor("#1234567"))
         XCTAssertFalse(ClipboardStore.isColor("rgb(1,2,3"))   // unclosed
         XCTAssertFalse(ClipboardStore.isColor("notacolor"))
-    }
-
-    /// Old `index.json` records predate `pinned`/`title`; decoding must default
-    /// them rather than dropping the whole history.
-    func testBackwardCompatibleDecode() throws {
-        let json = """
-        {"id":"\(UUID().uuidString)","kind":"text","createdAt":0,
-         "preview":"hi","byteCount":2,"blobFile":"x.txt"}
-        """.data(using: .utf8)!
-        let item = try JSONDecoder().decode(ClipboardItem.self, from: json)
-        XCTAssertEqual(item.kind, .text)
-        XCTAssertFalse(item.pinned)
-        XCTAssertNil(item.title)
-        XCTAssertEqual(item.displayTitle, "hi")
-    }
-
-    func testDisplayTitlePrefersUserTitle() {
-        var item = ClipboardItem(id: UUID(), kind: .text, createdAt: Date(), preview: "raw",
-                                 byteCount: 3, blobFile: nil, sourcePath: nil, fileName: nil)
-        XCTAssertEqual(item.displayTitle, "raw")
-        item.title = "My title"
-        XCTAssertEqual(item.displayTitle, "My title")
-    }
-
-    /// New text sub-kinds must round-trip and report as textual.
-    func testTextualKinds() {
-        XCTAssertTrue(ClipboardKind.link.isTextual)
-        XCTAssertTrue(ClipboardKind.email.isTextual)
-        XCTAssertTrue(ClipboardKind.color.isTextual)
-        XCTAssertTrue(ClipboardKind.text.isTextual)
-        XCTAssertFalse(ClipboardKind.image.isTextual)
-        XCTAssertFalse(ClipboardKind.file.isTextual)
     }
 }

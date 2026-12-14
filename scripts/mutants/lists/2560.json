@@ -1,0 +1,30 @@
+{
+ "entry": 2560,
+ "filter": "ClipboardKeyTests",
+ "mutants": [
+  {
+   "name": "app-file-key-not-the-file-secret",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "        key(secret: try DatabaseKey.fetchOrCreate(at: url))\n",
+   "new": "        key(secret: try DatabaseKey.fetchOrCreate(at: url) + \"x\")\n",
+   "expect": "killed",
+   "filter": "ClipboardKeyTests/testFileKeyIsTheSHA256OfTheDeviceSecretFile"
+  },
+  {
+   "name": "app-xctest-key-per-call",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "old": "        if NSClassFromString(\"XCTestCase\") != nil { return ClipboardCrypto.testKey }\n",
+   "new": "        if NSClassFromString(\"XCTestCase\") != nil { return SymmetricKey(size: .bits256) }\n",
+   "expect": "killed",
+   "filter": "ClipboardKeyTests/testDeviceKeyUnderXCTestIsOneProcessKey|ClipboardKeyTests/testDefaultStoreSealsUnderTheAppsDeviceKey"
+  },
+  {
+   "name": "app-store-default-not-the-device-key",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardStore.swift",
+   "old": "keySource: @escaping ClipboardCrypto.KeySource = ClipboardCrypto.deviceKey,\n",
+   "new": "keySource: @escaping ClipboardCrypto.KeySource = { SymmetricKey(size: .bits256) },\n",
+   "expect": "killed",
+   "filter": "ClipboardKeyTests/testDefaultStoreSealsUnderTheAppsDeviceKey"
+  }
+ ]
+}

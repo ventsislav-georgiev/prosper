@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 import os
 
 /// Watches the general pasteboard and feeds new entries into `ClipboardStore`.

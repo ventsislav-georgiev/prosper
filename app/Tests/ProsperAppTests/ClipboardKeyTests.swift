@@ -3,6 +3,7 @@ import Foundation
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1285: the clipboard store's key source and the device key file. Every store and key file
 /// lives in a tempDir(); keys come from the keySource seam or DatabaseKey.fetchOrCreate(at:) on a
@@ -383,5 +384,44 @@ final class ClipboardKeyTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         XCTAssertTrue(try Data(contentsOf: url) == bytes, "the file is byte-identical")
         XCTAssertTrue(try DatabaseKey.fetchOrCreate(at: url) == original, "the same key once readable")
+    }
+
+    // MARK: - #2560: the app's key source and ProsperCore's sealing
+
+    private func keyBytes(_ key: SymmetricKey) -> Data { key.withUnsafeBytes { Data($0) } }
+
+    /// The app's file key is SHA-256 of the DatabaseKey file's secret (the key every history so far was sealed
+    /// under), and a box the core seals with it opens with that key built here, outside the core.
+    func testFileKeyIsTheSHA256OfTheDeviceSecretFile() throws {
+        let url = tempDir().appending(path: "prosper/device.key")
+        let secret = try DatabaseKey.fetchOrCreate(at: url)
+        let expected = SymmetricKey(data: SHA256.hash(data: Data(secret.utf8)))
+        let key = try ClipboardCrypto.fileKey(url)
+        XCTAssertTrue(keyBytes(key) == keyBytes(expected), "the key is derived from this file's secret")
+        let sealed = try ClipboardCrypto.encrypt(Data("clip".utf8), key: key)
+        let opened = try AES.GCM.open(AES.GCM.SealedBox(combined: sealed), using: expected)
+        XCTAssertTrue(opened == Data("clip".utf8))
+    }
+
+    /// Under XCTest the default source is one random key for the process: asked twice it answers the same key, and
+    /// never the key of a device secret file.
+    func testDeviceKeyUnderXCTestIsOneProcessKey() throws {
+        let first = try ClipboardCrypto.deviceKey()
+        XCTAssertTrue(keyBytes(first) == keyBytes(try ClipboardCrypto.deviceKey()), "the same key on every ask")
+        XCTAssertEqual(first.bitCount, 256)
+        let fileKey = try ClipboardCrypto.fileKey(tempDir().appending(path: "prosper/device.key"))
+        XCTAssertFalse(keyBytes(first) == keyBytes(fileKey))
+    }
+
+    /// A store built without a key source seals under the app's default source (`ClipboardCrypto.deviceKey`).
+    func testDefaultStoreSealsUnderTheAppsDeviceKey() throws {
+        let d = tempDir()
+        let s = ClipboardStore(dir: d)
+        s.addText("alpha")
+        let index = try Data(contentsOf: d.appending(path: "index.json"))
+        let opened = try ClipboardCrypto.decrypt(index, key: try ClipboardCrypto.deviceKey())
+        let items = try JSONDecoder().decode([ClipboardItem].self, from: opened)
+        XCTAssertEqual(items.count, 1)
+        XCTAssertTrue(items.first.flatMap { s.text(for: $0) } == "alpha")
     }
 }

@@ -3,6 +3,7 @@ import os
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1000: the clipboard panel says when history is not being saved (ClipboardStore.notice), and Cmd-Delete on the
 /// last row selects the row above. Offscreen: every store lives in a tempDir() with an injected key source, the

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ProsperCore
 
 /// At-rest encryption for account credentials and the settings-sync blob.
 ///

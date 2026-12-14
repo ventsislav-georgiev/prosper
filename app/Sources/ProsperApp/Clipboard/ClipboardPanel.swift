@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ProsperCore
 import SwiftUI
 
 /// Floating clipboard-history panel (⇧⌥A), Raycast-style: searchable list on

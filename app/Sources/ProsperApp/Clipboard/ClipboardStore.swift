@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import ProsperCore
 import os
 
 /// Persistent store for clipboard history. Index records live in `index.json`;

@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1653: Esc, Command-C or the hotkey closing Clipboard History or the runner gives the keyboard back to the app
 /// the panel opened over, not to Prosper's next window (Agent Sessions). Only while Prosper is still the frontmost
