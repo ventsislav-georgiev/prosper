@@ -4,34 +4,8 @@
 // thread under AppKit.
 #if os(Windows)
 import Foundation
+import ProsperWinKit  // Win32 (the spelled-out constants; #2568 moved them to ProsperWinKit/Win32.swift)
 import WinSDK
-
-/// Win32 values used by the shell, spelled out. Several are macros the Clang importer does not bring into Swift:
-/// QS_ALLINPUT is an OR of version-conditional macros, HWND_MESSAGE and STD_OUTPUT_HANDLE are casts. Values are from
-/// the Windows SDK headers (WinUser.h, WinBase.h, shellapi.h, Windows 8+ for QS_ALLINPUT's touch and pointer bits).
-enum Win32 {
-    static let infinite: DWORD = 0xFFFF_FFFF
-    static let waitObject0: DWORD = 0
-    static let waitTimeout: DWORD = 258
-    static let waitFailed: DWORD = 0xFFFF_FFFF
-    /// QS_KEY | QS_MOUSE | QS_RAWINPUT | QS_TOUCH | QS_POINTER | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_HOTKEY |
-    /// QS_SENDMESSAGE.
-    static let qsAllInput: DWORD = 0x1CFF
-    static let mwmoInputAvailable: DWORD = 0x0004
-    static let pmRemove: UINT = 0x0001
-    static let errorClassAlreadyExists: DWORD = 1410
-
-    static let wmNull: UINT = 0x0000
-    static let wmQuit: UINT = 0x0012
-    static let wmContextMenu: UINT = 0x007B
-    static let wmCommand: UINT = 0x0111
-    static let wmTimer: UINT = 0x0113
-    static let wmRButtonUp: UINT = 0x0205
-    static let wmApp: UINT = 0x8000
-
-    /// HWND_MESSAGE, `((HWND)-3)`: the parent that makes a window message-only.
-    static var hwndMessage: HWND? { HWND(bitPattern: -3) }
-}
 
 /// Writes to the standard handles with WriteFile. A GUI-subsystem exe has no console: when its parent redirected
 /// stdout or stderr (CI's Start-Process, a pipe) the inherited handle is used; when it has none, the parent's console

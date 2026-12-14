@@ -7,6 +7,7 @@
 //
 // A tray failure is never fatal: CI runners and some sessions have no shell. `Tray.add` logs and returns nil.
 #if os(Windows)
+import ProsperWinKit
 import WinSDK
 
 final class Tray {

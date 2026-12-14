@@ -28,7 +28,8 @@ jobs:
     # Clang 21 ("STL1000: expected Clang 22 or newer"), and swift-crypto's BoringSSL (#2560) compiles C++ against it.
     # Move back once the Swift toolchain ships Clang 22.
     runs-on: windows-2022
-    timeout-minutes: 30
+    # 40: #2568 added a debug `swift test` build of app/Windows to the release builds.
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -112,8 +113,16 @@ jobs:
           Copy-Item -LiteralPath (Join-Path $bin 'Prosper.exe') -Destination $dist
           Get-ChildItem -LiteralPath $dist -Filter 'Prosper.exe' | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
 
+      # #2568 (W3): ProsperWinKit's rows (app/Windows/Tests/ProsperWinKitTests) with real Win32: the DPAPI device key
+      # and the data folder, in temp folders only (never the real %LOCALAPPDATA%). Same toolchain as the steps above.
+      - name: Test app/Windows
+        working-directory: app/Windows
+        run: swift test
+
       # The self-test posts a message to the loop's window, runs a @MainActor Task and a DispatchQueue.main.async block,
-      # and passes only when all three ran on the loop thread. PowerShell does not wait for a GUI-subsystem exe started
+      # and passes only when all three ran on the loop thread; then (#2568) it creates the data folder under
+      # PROSPER_DATA_ROOT (the runner's temp folder, so the real %LOCALAPPDATA% is not touched) and fetches the DPAPI
+      # device key twice. PowerShell does not wait for a GUI-subsystem exe started
       # with `&` unless its output is captured, so Start-Process -Wait runs it, with stdout and stderr redirected to
       # files (the exe writes to the inherited handles) for the exit code and the result line. PATH is cut to System32
       # as in the smoke step.
@@ -121,6 +130,7 @@ jobs:
         timeout-minutes: 1
         run: |
           $env:Path = 'C:\Windows\System32'
+          $env:PROSPER_DATA_ROOT = Join-Path $env:RUNNER_TEMP 'prosper-selftest-data'
           $dist = Join-Path $env:RUNNER_TEMP 'prosper-smoke'
           $exe = Join-Path $dist 'Prosper.exe'
           $out = Join-Path $env:RUNNER_TEMP 'prosper-selftest.out'
@@ -132,7 +142,7 @@ jobs:
           Write-Host "stdout: $stdout"
           Write-Host "stderr: $stderr"
           if ($p.ExitCode -ne 0) { throw "Prosper.exe --selftest exited $($p.ExitCode)" }
-          if ($stdout -ne 'selftest ok: message, mainactor, mainqueue') { throw "Prosper.exe --selftest printed '$stdout'" }
+          if ($stdout -ne 'selftest ok: message, mainactor, mainqueue, datakey') { throw "Prosper.exe --selftest printed '$stdout'" }
           # The pump must wait on libdispatch's main-queue handle; the 16 ms RunLoop fallback passing here would hide a
           # lost hook (#2567).
           if ($stderr -notmatch 'main-queue pump: dispatch handle') { throw "Prosper.exe --selftest used the fallback pump: '$stderr'" }
