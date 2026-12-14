@@ -205,7 +205,6 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(files(d), ["index.cleared"])
     }
 
-    /// #2564: a folder at the marker's name is left alone: false, the folder and what it holds stay, no temp file.
     /// #2564 review: a link at the marker's name that points at a FOLDER is removed as a link; the folder and what is in
     /// it survive (Foundation's removeItem must not recurse through the link, on Windows least of all).
     func testMarkerNoFollowRemovesALinkToAFolderNotTheFolder() throws {
@@ -227,6 +226,7 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(files(d), ["index.cleared"])
     }
 
+    /// #2564: a folder at the marker's name is left alone: false, the folder and what it holds stay, no temp file.
     func testMarkerNoFollowLeavesAFolderAlone() throws {
         let d = storeDir(), marker = d.appending(path: "index.cleared")
         try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
