@@ -1,9 +1,11 @@
 // The launcher popup (#2574, W5; docs/windows-app-design.md section 4 and section 6 row W5): a borderless topmost
-// window with one edit line and one answer line. Typing runs the query through ProsperCore's CommandRouterCore (emoji,
-// calc, units, time, currency, in the Mac's order, CommandRouter.swift runUniversal) with no extension host; Enter
-// copies the answer and hides; Esc and losing focus hide.
+// window with one edit line and its result lines. Typing runs the query through ProsperCore's CommandRouterCore
+// (emoji, calc, units, time, currency, in the Mac's order, CommandRouter.swift runUniversal) with no extension host.
+// #2575 (W6): with no answer, the Start-menu apps (StartMenuCatalog.swift) are ranked through ProsperCore's
+// UnifiedRanker, as the Mac's unified search runs after those steps, and shown as up to 8 rows. Enter copies the
+// answer, or opens the selected app's shortcut, and hides; Up/Down move the selection; Esc and losing focus hide.
 //
-//   LauncherModel    the logic, with no window: query in, answer and action out. The tests drive it.
+//   LauncherModel    the logic, with no window: query in, answer, rows and action out. The tests drive it.
 //   LauncherLayout   the popup's frame on a monitor's work area at a DPI, plain arithmetic, tested.
 //   LauncherCopy     Enter's copy: W4's ClipboardListener copy-back (so Prosper's own write is skipped by sequence
 //                    number), or a plain copy through a ClipboardSource when there is no listener.
@@ -64,11 +66,32 @@ public enum LauncherKey: Sendable {
 
 /// What the popup does after a key.
 public enum LauncherAction: Equatable, Sendable {
-    /// Enter with no answer: stay open.
+    /// Enter with no answer and no app row: stay open.
     case none
     /// Enter with an answer: copy this text, then hide.
     case copy(String)
     case hide
+    /// #2575: Enter on an app row: open this shortcut (`LauncherModel.launch`), then hide; a failure stays open.
+    case launch(URL)
+}
+
+/// #2575: one line of the launcher's list: the answer, or a Start-menu app.
+public struct LauncherRow: Equatable, Sendable {
+    public enum Kind: Sendable {
+        case answer, app
+    }
+
+    public let kind: Kind
+    /// The text shown: the answer's line, or the app's name.
+    public let title: String
+    /// App rows: the shortcut Enter opens.
+    public let shortcut: URL?
+
+    public init(kind: Kind, title: String, shortcut: URL? = nil) {
+        self.kind = kind
+        self.title = title
+        self.shortcut = shortcut
+    }
 }
 
 /// #2574: the launcher's logic, with no window.
@@ -77,8 +100,19 @@ public final class LauncherModel {
     public private(set) var query = ""
     /// The current query's answer; nil while it is computed and when there is none.
     public private(set) var answer: LauncherAnswer?
-    /// Called when `answer` changes (the popup redraws its answer line).
+    /// #2575: the list: the answer's one row, or (no answer) the ranked app rows, at most `maxRows`.
+    public private(set) var rows: [LauncherRow] = []
+    /// #2575: the selected row's index in `rows` (0 when there are none); Up/Down move it.
+    public private(set) var selection = 0
+    /// #2575: the last failed launch's line, shown above the rows until the query changes or the popup hides.
+    public private(set) var error: String?
+    /// Called when `answer`, `rows`, `selection` or `error` change (the popup redraws its lines).
     public var onChange: @MainActor () -> Void = {}
+
+    /// #2575: the most app rows shown (the Mac shows 12; the Windows popup is kept to 8 plain lines).
+    public nonisolated static let maxRows = 8
+    /// #2575: a popup show rescans the Start menu when the last scan is this old (seconds) or older.
+    public nonisolated static let rescanAge: TimeInterval = 60
 
     private let preferences: any LauncherPreferences
     /// Nil: no currency step (the self-test and the tests; the shell passes one).
@@ -86,45 +120,140 @@ public final class LauncherModel {
     private let host: CommandRouterCore.HostProvider
     /// Bumped by every `update`; an answer computed for an older query is dropped.
     private var generation = 0
+    /// #2575: ProsperCore's catalog over the Start menu (nil: no app rows). Built on the first show, never in init.
+    private let catalog: AppCatalog?
+    /// #2575: the catalog's entries and lowercased names as of the last scan; nil until the first show.
+    private var apps: (apps: [AppEntry], lower: [String])?
+    /// #2575: when the last scan ran, by `clock`.
+    private var scannedAt: Date?
+    private let clock: () -> Date
+    /// #2575: opens a shortcut and returns ShellExecuteW's value (StartMenuLaunch.open; tests pass a recorder).
+    private let open: (URL) -> Int
 
+    /// `apps` is where the app rows come from (the real Start menu by default; tests pass a temp folder or a fake),
+    /// scanned on the first `willShow`, never before. `open` and `clock` are the launch and time seams.
     public init(preferences: any LauncherPreferences = WindowsLauncherPreferences(), currency: CurrencyService?,
-                host: @escaping CommandRouterCore.HostProvider = { nil }) {
+                host: @escaping CommandRouterCore.HostProvider = { nil },
+                apps: (any AppCatalogSource)? = StartMenuCatalogSource.live,
+                open: @escaping (URL) -> Int = StartMenuLaunch.open,
+                clock: @escaping () -> Date = { Date() }) {
         self.preferences = preferences
         self.currency = currency
         self.host = host
+        self.catalog = apps.map { AppCatalog(source: $0) }
+        self.open = open
+        self.clock = clock
     }
 
-    /// The text changed: clears the answer, computes the new one, and keeps it only if no newer `update` started
-    /// meanwhile. Returns the answer kept (nil when there is none or it was superseded).
+    /// #2575: the popup is about to show. Scans the Start menu on the first show, and again when the last scan is
+    /// `rescanAge` old or older or in the future (the clock was set back), as the Mac runner rebuilds AppIndex on show.
+    /// Returns true when it scanned.
+    @discardableResult
+    public func willShow() -> Bool {
+        guard let catalog else { return false }
+        let now = clock()
+        if let scannedAt {
+            let age = now.timeIntervalSince(scannedAt)
+            if age >= 0, age < Self.rescanAge { return false }
+        }
+        catalog.ensureBuilt(maxAge: 0)
+        apps = catalog.entriesWithLower()
+        scannedAt = now
+        return true
+    }
+
+    /// The text changed: clears the answer and the rows, computes the new answer, and keeps it only if no newer
+    /// `update` started meanwhile; with no answer, the rows are the ranked apps. Returns the answer kept (nil when there
+    /// is none or it was superseded).
     @discardableResult
     public func update(query: String) async -> LauncherAnswer? {
         generation &+= 1
         let mine = generation
         self.query = query
-        if answer != nil {
+        if answer != nil || !rows.isEmpty || error != nil {
             answer = nil
+            rows = []
+            selection = 0
+            error = nil
             onChange()
         }
         let result = await Self.answer(for: query, preferences: preferences, currency: currency, host: host)
         guard mine == generation else { return nil }
         answer = result
-        if result != nil { onChange() }
+        if let result {
+            rows = [LauncherRow(kind: .answer, title: result.line)]
+        } else if let apps {
+            rows = Self.appRows(for: query, apps: apps)
+        }
+        if !rows.isEmpty { onChange() }
         return result
     }
 
-    /// Enter copies the answer (nothing without one); Esc hides.
-    public func action(for key: LauncherKey) -> LauncherAction {
-        switch key {
-        case .enter: return answer.map { .copy($0.value) } ?? LauncherAction.none
-        case .escape: return .hide
+    /// #2575: the app rows for `query`: ProsperCore's UnifiedRanker over the catalog (no quicklinks on Windows yet),
+    /// best first, at most `maxRows`.
+    static func appRows(for query: String, apps: (apps: [AppEntry], lower: [String])) -> [LauncherRow] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hits = UnifiedRanker.rank(query: trimmed, apps: apps, links: [])
+        return hits.filter { $0.kind == .app }.prefix(maxRows).map {
+            LauncherRow(kind: .app, title: $0.title, shortcut: $0.appURL)
         }
     }
 
-    /// The popup was hidden: the next show starts empty. An answer still being computed is dropped.
+    /// Enter copies the answer, or opens the selected app row's shortcut (nothing with neither); Esc hides.
+    public func action(for key: LauncherKey) -> LauncherAction {
+        switch key {
+        case .enter:
+            if let answer { return .copy(answer.value) }
+            if rows.indices.contains(selection), let shortcut = rows[selection].shortcut { return .launch(shortcut) }
+            return LauncherAction.none
+        case .escape:
+            return .hide
+        }
+    }
+
+    /// #2575: Up (negative) or Down (positive) moves the selection one row, kept inside the rows.
+    public func moveSelection(by delta: Int) {
+        guard !rows.isEmpty, delta != 0 else { return }
+        let next = delta < 0 ? max(selection - 1, 0) : min(selection + 1, rows.count - 1)
+        guard next != selection else { return }
+        selection = next
+        onChange()
+    }
+
+    /// #2575: opens `shortcut` through the launch seam. True on success (the popup hides); false when ShellExecuteW
+    /// returned 32 or less, with `error` set to the failure's line and the query and rows kept, so the popup stays
+    /// open showing it. The Mac records no frecency for an app launch (FrecencyStore is file engagements only), so
+    /// neither does this.
+    public func launch(_ shortcut: URL) -> Bool {
+        if let failure = StartMenuLaunch.failure(code: open(shortcut), shortcut: shortcut) {
+            error = failure
+            onChange()
+            return false
+        }
+        error = nil
+        return true
+    }
+
+    /// #2575: the popup's lines: the error first when there is one, then the rows; with more than one row, or app
+    /// rows, the selected row is marked "> " and the others indented.
+    public var lines: [String] {
+        var out: [String] = []
+        if let error { out.append(error) }
+        let marked = rows.count > 1 || rows.first?.kind == .app
+        for (index, row) in rows.enumerated() {
+            out.append(marked ? (index == selection ? "> " : "   ") + row.title : row.title)
+        }
+        return out
+    }
+
+    /// The popup was hidden: the next show starts empty. An answer still being computed is dropped. The scan is kept.
     public func reset() {
         generation &+= 1
         query = ""
         answer = nil
+        rows = []
+        selection = 0
+        error = nil
     }
 
     /// CommandRouterCore's answer steps in the Mac's order: emoji, calc, unit, time, currency. Nil for an empty query
@@ -185,37 +314,51 @@ public struct LauncherRect: Equatable, Sendable {
 public struct LauncherLayout: Equatable, Sendable {
     public let window: LauncherRect
     public let edit: LauncherRect
+    /// The first result line (the answer line of #2574).
     public let answer: LauncherRect
+    /// #2575: every result line, top to bottom, one 36-pixel line each; `answer` is the first.
+    public let lines: [LauncherRect]
     /// CreateFontW's cHeight: negative, a character height in pixels.
     public let fontHeight: Int32
 
     /// The DPI range used: a value outside it (0 when GetDpiForWindow failed) is clamped, 0 to 96.
     public static let dpiRange: ClosedRange<UInt32> = 48...960
+    /// #2575: the most result lines: the rows plus the error line above them.
+    public static let maxLines = LauncherModel.maxRows + 1
 
-    public static func make(workArea: LauncherRect, dpi: UInt32) -> LauncherLayout {
+    /// `lines` result lines (clamped to 1...maxLines). The top stays where the one-line popup's top is, so the popup
+    /// grows downward as rows arrive.
+    public static func make(workArea: LauncherRect, dpi: UInt32, lines: Int = 1) -> LauncherLayout {
         let usedDpi = Int64(dpi == 0 ? 96 : min(max(dpi, dpiRange.lowerBound), dpiRange.upperBound))
         func scaled(_ value: Int64) -> Int64 { value * usedDpi / 96 }
         let padding = scaled(12), line = scaled(36), margin = scaled(16)
+        let count = Int64(min(max(lines, 1), maxLines))
         let workWidth = max(Int64(workArea.width), 0), workHeight = max(Int64(workArea.height), 0)
         let width = max(min(scaled(680), workWidth - 2 * margin), 4 * padding)
-        let height = 3 * padding + 2 * line
+        let oneLineHeight = 3 * padding + 2 * line
+        let height = 3 * padding + (1 + count) * line
         let x = Int64(workArea.x) + (workWidth - width) / 2
-        let y = Int64(workArea.y) + max(workHeight / 4 - height / 2, 0)
+        let y = Int64(workArea.y) + max(workHeight / 4 - oneLineHeight / 2, 0)
         func clamp(_ value: Int64) -> Int32 { Int32(clamping: value) }
         let inner = width - 2 * padding
+        let rects = (0..<count).map {
+            LauncherRect(x: clamp(padding), y: clamp(2 * padding + (1 + $0) * line), width: clamp(inner),
+                         height: clamp(line))
+        }
         return LauncherLayout(
             window: LauncherRect(x: clamp(x), y: clamp(y), width: clamp(width), height: clamp(height)),
             edit: LauncherRect(x: clamp(padding), y: clamp(padding), width: clamp(inner), height: clamp(line)),
-            answer: LauncherRect(x: clamp(padding), y: clamp(2 * padding + line), width: clamp(inner),
-                                 height: clamp(line)),
+            answer: rects.first ?? LauncherRect(x: 0, y: 0, width: 0, height: 0),
+            lines: rects,
             fontHeight: clamp(-scaled(20)))
     }
 }
 
 #if os(Windows)
 /// #2574: the popup window. WS_POPUP (no frame, no caption), WS_EX_TOPMOST, WS_EX_TOOLWINDOW (no taskbar button), an
-/// EDIT child for the query and a STATIC child for the answer. Created hidden; `show()` places it on the monitor under
-/// the cursor and activates it; Esc, losing activation and Enter (after the copy) hide it.
+/// EDIT child for the query and #2575's STATIC children, one per result line (`LauncherLayout.maxLines`), the first the
+/// answer line of #2574. Created hidden; `show()` scans the Start menu when stale (`LauncherModel.willShow`), places it on
+/// the monitor under the cursor and activates it; Esc, losing activation and Enter (after the copy or a launch) hide it.
 @MainActor
 public final class LauncherPopup {
     /// The popup the window procedures serve. Written and read on the loop thread.
@@ -225,12 +368,18 @@ public final class LauncherPopup {
     public let model: LauncherModel
     public let window: HWND
     private let edit: HWND
-    private let answerLine: HWND
+    /// #2575: the result lines, top to bottom (`LauncherLayout.maxLines` of them); the first is #2574's answer line.
+    private let resultLines: [HWND]
     private let listener: ClipboardListener?
     /// The edit control's own procedure, called for everything the subclass does not take.
     private let editProc: WNDPROC?
     private var font: HFONT?
     private var fontDpi: UINT = 0
+    /// #2575: the monitor work area and DPI of the last show, for the resize as the line count changes.
+    private var workArea = LauncherRect(x: 0, y: 0, width: 1024, height: 768)
+    private var shownDpi: UINT = 0
+    /// #2575: the line count the window is sized for.
+    private var laidOutLines = 1
     /// Shown and not yet hidden.
     public private(set) var visible = false
     /// Where failures are told (main.swift: stderr), SetForegroundWindow's refusal included.
@@ -268,16 +417,19 @@ public final class LauncherPopup {
             return nil
         }
         let edit = child("EDIT", style: Win32.esAutoHScroll, parent: window, id: 1)
-        let answer = child("STATIC", style: Win32.ssLeftNoWordWrap | Win32.ssNoPrefix | Win32.ssEndEllipsis,
-                           parent: window, id: 2)
-        guard let edit, let answer else {
+        // #2575: one single-line STATIC per result line (ids 2, 3, ...), each with its own end ellipsis.
+        let lines = (0..<LauncherLayout.maxLines).compactMap {
+            child("STATIC", style: Win32.ssLeftNoWordWrap | Win32.ssNoPrefix | Win32.ssEndEllipsis, parent: window,
+                  id: 2 + $0)
+        }
+        guard let edit, lines.count == LauncherLayout.maxLines else {
             report("launcher: creating the popup's controls failed, error \(GetLastError())")
             _ = DestroyWindow(window)
             return nil
         }
         // Subclass the edit: a single-line edit control does not tell its parent about Enter or Esc.
         let old = SetWindowLongPtrW(edit, Win32.gwlpWndProc, unsafeBitCast(launcherEditProc as WNDPROC, to: LONG_PTR.self))
-        let popup = LauncherPopup(model: model, window: window, edit: edit, answerLine: answer, listener: listener,
+        let popup = LauncherPopup(model: model, window: window, edit: edit, resultLines: lines, listener: listener,
                                   editProc: old == 0 ? nil : unsafeBitCast(old, to: WNDPROC.self), report: report)
         current = popup
         model.onChange = { [weak popup] in popup?.showAnswer() }
@@ -291,19 +443,22 @@ public final class LauncherPopup {
         }
     }
 
-    private init(model: LauncherModel, window: HWND, edit: HWND, answerLine: HWND, listener: ClipboardListener?,
+    private init(model: LauncherModel, window: HWND, edit: HWND, resultLines: [HWND], listener: ClipboardListener?,
                  editProc: WNDPROC?, report: @escaping (String) -> Void) {
         self.model = model
         self.window = window
         self.edit = edit
-        self.answerLine = answerLine
+        self.resultLines = resultLines
         self.listener = listener
         self.editProc = editProc
         self.report = report
     }
 
-    /// Places the popup on the monitor under the cursor, sized for its DPI, shows it topmost and activates it.
+    /// Places the popup on the monitor under the cursor, sized for its DPI, shows it topmost and activates it. #2575:
+    /// first the Start menu is scanned when the model's scan is missing or stale (synchronously, on the loop thread, as
+    /// the Mac runner's show builds AppIndex on main).
     public func show() {
+        model.willShow()
         var point = POINT()
         _ = GetCursorPos(&point)
         var info = MONITORINFO()
@@ -316,11 +471,10 @@ public final class LauncherPopup {
         // Onto that monitor first, so GetDpiForWindow reads its DPI.
         _ = SetWindowPos(window, Win32.hwndTopmost, work.x, work.y, 1, 1, Win32.swpNoActivate)
         let dpi = GetDpiForWindow(window)
-        let layout = LauncherLayout.make(workArea: work, dpi: dpi)
+        workArea = work
+        shownDpi = dpi
+        let layout = placeControls()
         applyFont(dpi: dpi, height: layout.fontHeight)
-        for (control, rect) in [(edit, layout.edit), (answerLine, layout.answer)] {
-            _ = MoveWindow(control, rect.x, rect.y, rect.width, rect.height, true)
-        }
         let frame = layout.window
         visible = true
         _ = SetWindowPos(window, Win32.hwndTopmost, frame.x, frame.y, frame.width, frame.height, Win32.swpShowWindow)
@@ -372,6 +526,13 @@ public final class LauncherPopup {
             } else {
                 report("launcher: copying the answer failed, error \(GetLastError())")
             }
+        case .launch(let shortcut):
+            // #2575: hidden only on success; a failure stays open with the model's error line shown, and is reported.
+            if model.launch(shortcut) {
+                hide()
+            } else {
+                report("launcher: \(model.error ?? "opening \(shortcut.lastPathComponent) failed")")
+            }
         }
     }
 
@@ -388,9 +549,34 @@ public final class LauncherPopup {
         Task { @MainActor in await model.update(query: text) }
     }
 
+    /// #2575: the model's lines into the result controls (the rest emptied), and the window resized when the line count
+    /// changed while it is shown.
     func showAnswer() {
-        let line = model.answer?.line ?? ""
-        _ = line.withCString(encodedAs: UTF16.self) { SetWindowTextW(answerLine, $0) }
+        let lines = model.lines
+        for (index, control) in resultLines.enumerated() {
+            let text = index < lines.count ? lines[index] : ""
+            _ = text.withCString(encodedAs: UTF16.self) { SetWindowTextW(control, $0) }
+        }
+        let wanted = min(max(lines.count, 1), LauncherLayout.maxLines)
+        guard visible, wanted != laidOutLines else { return }
+        let frame = placeControls().window
+        _ = SetWindowPos(window, nil, frame.x, frame.y, frame.width, frame.height,
+                         Win32.swpNoActivate | Win32.swpNoZOrder)
+    }
+
+    /// #2575: the layout for the model's line count on the last show's work area and DPI, with the edit and every
+    /// result line moved into it (lines past the count get a zero size). Returns the layout.
+    @discardableResult
+    private func placeControls() -> LauncherLayout {
+        let count = min(max(model.lines.count, 1), LauncherLayout.maxLines)
+        let layout = LauncherLayout.make(workArea: workArea, dpi: shownDpi, lines: count)
+        laidOutLines = count
+        _ = MoveWindow(edit, layout.edit.x, layout.edit.y, layout.edit.width, layout.edit.height, true)
+        for (index, control) in resultLines.enumerated() {
+            let rect = index < layout.lines.count ? layout.lines[index] : LauncherRect(x: 0, y: 0, width: 0, height: 0)
+            _ = MoveWindow(control, rect.x, rect.y, rect.width, rect.height, true)
+        }
+        return layout
     }
 
     /// A font for `dpi`, made again only when the DPI changed, set on both controls.
@@ -404,7 +590,7 @@ public final class LauncherPopup {
             report("launcher: CreateFontW failed; the controls keep the system font")
             return
         }
-        for control in [edit, answerLine] {
+        for control in [edit] + resultLines {
             _ = SendMessageW(control, Win32.wmSetFont, WPARAM(UInt(bitPattern: made)), 1)
         }
         if let font { _ = DeleteObject(HGDIOBJ(font)) }
@@ -441,6 +627,11 @@ public final class LauncherPopup {
         }
         if message == Win32.wmKeyDownMsg, wParam == Win32.vkEscape {
             key(.escape)
+            return 0
+        }
+        // #2575: Up/Down move the row selection; the single-line edit has no use for them.
+        if message == Win32.wmKeyDownMsg, wParam == Win32.vkUpArrow || wParam == Win32.vkDownArrow {
+            model.moveSelection(by: wParam == Win32.vkUpArrow ? -1 : 1)
             return 0
         }
         // The WM_CHAR that follows Enter or Esc: swallowed, or the control beeps.
