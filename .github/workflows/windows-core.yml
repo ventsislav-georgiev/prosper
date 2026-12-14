@@ -41,4 +41,6 @@ jobs:
 
       - name: Build and test
         working-directory: app/Core
-        run: swift test
+        # swift-crypto's BoringSSL (#2560) includes the MSVC STL, whose VS 18 headers reject Swift 6.4.3's Clang
+        # ("STL1000: expected Clang 22 or newer"); Microsoft's documented escape hatch lets the older Clang through.
+        run: swift test -Xcc -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
