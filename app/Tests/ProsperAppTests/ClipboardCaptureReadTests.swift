@@ -77,6 +77,20 @@ final class ClipboardCaptureReadTests: XCTestCase {
         return rep.representation(using: .png, properties: [:])!
     }
 
+
+    /// #2589: a one-page PDF built in memory (no file) whose page is `side` x `side` points. A vector rep reports no
+    /// pixel counts (NSPDFImageRep: pixelsWide 0), so the monitor measures it in points; nothing is drawn on the page.
+    private func pdf(side: Int) -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: side, height: side)
+        let consumer = CGDataConsumer(data: data as CFMutableData)!
+        let ctx = CGContext(consumer: consumer, mediaBox: &box, nil)!
+        ctx.beginPDFPage(nil)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        return data as Data
+    }
+
     /// A concealed clip: the marker is tested before any read, so its string is never asked for, inline or off main.
     func testAConcealedClipsTextIsNeverRead() {
         for offMain in [false, true] {
@@ -163,6 +177,40 @@ final class ClipboardCaptureReadTests: XCTestCase {
         XCTAssertEqual(s.items.map(\.kind), [.image])
         XCTAssertTrue(s.items.first?.blobFile == nil && s.items.first?.byteCount == 0, "an oversize row holds no blob")
         XCTAssertTrue(s.items.first?.preview.contains("too large") ?? false, "\(s.items.map(\.preview))")
+        XCTAssertTrue(events.count == 1 && (events.first?.contains("\"image\"") ?? false), "\(events)")
+    }
+
+    /// #2589: the monitor reads com.adobe.pdf as an NSImage (NSImage.imageTypes holds it), so a PDF clip goes through
+    /// pixelSize. Its rep has no pixel counts, the size falls back to points, and a 7072 x 7072 pt page (over the cap)
+    /// is one oversize row with no string read; a bitmap row cannot reach that branch.
+    func testAnOversizePdfPageFallsBackToPointsAndStaysOversize() {
+        let s = store(), m = monitor(s, offMain: true), pb = pasteboard()
+        m.captureHistory = true
+        var events: [String] = []
+        m.emitChange = { events.append($0) }
+        let provider = write(pb, text: "caption", extra: [.pdf: pdf(side: 7072)])
+        m.poll(pb)
+        m.flushCaptures()
+        XCTAssertEqual(provider.asked, 0, "the string beside an oversize PDF was read")
+        XCTAssertEqual(s.items.map(\.kind), [.image])
+        XCTAssertTrue(s.items.first?.blobFile == nil && s.items.first?.byteCount == 0, "an oversize row holds no blob")
+        XCTAssertTrue(s.items.first?.preview.contains("too large") ?? false, "\(s.items.map(\.preview))")
+        XCTAssertTrue(events.count == 1 && (events.first?.contains("\"image\"") ?? false), "\(events)")
+    }
+
+    /// #2589: a small PDF page is captured normally: one image row with a blob, the text beside it read once.
+    func testASmallPdfPageIsCapturedNormally() {
+        let s = store(), m = monitor(s, offMain: true), pb = pasteboard()
+        m.captureHistory = true
+        var events: [String] = []
+        m.emitChange = { events.append($0) }
+        let provider = write(pb, text: "caption", extra: [.pdf: pdf(side: 64)])
+        m.poll(pb)
+        m.flushCaptures()
+        XCTAssertEqual(provider.asked, 1)
+        XCTAssertEqual(s.items.map(\.kind), [.image])
+        XCTAssertTrue(s.items.first?.blobFile != nil, "a small PDF page holds a blob")
+        XCTAssertFalse(s.items.first?.preview.contains("too large") ?? true, "\(s.items.map(\.preview))")
         XCTAssertTrue(events.count == 1 && (events.first?.contains("\"image\"") ?? false), "\(events)")
     }
 

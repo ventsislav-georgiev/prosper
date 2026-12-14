@@ -113,6 +113,14 @@
    "new": "if w == 0 || h == 0 || true {",
    "expect": "killed",
    "note": "#2587: the monitor measures points (image.size) instead of the rep's pixel counts; only the 144 dpi row (3536 x 3536 points, 7072 px) is under the cap then; killed by ClipboardCaptureReadTests/testAnOversizeImageAt144DpiStaysOversizeSoTheCapIsOnPixels"
+  },
+  {
+   "name": "2589-pixel-size-no-point-fallback",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "if w == 0 || h == 0 {",
+   "new": "if false {",
+   "expect": "killed",
+   "note": "#2589: a rep with no pixel counts (a PDF page) is measured as 0 x 0 and never oversize; killed by ClipboardCaptureReadTests/testAnOversizePdfPageFallsBackToPointsAndStaysOversize (the small-PDF row and the bitmap rows still pass)"
   }
  ]
 }
