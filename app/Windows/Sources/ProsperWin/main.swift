@@ -3,7 +3,8 @@
 // queue (MessageLoop.swift), and a tray icon whose menu quits (Tray.swift).
 //
 //   Prosper.exe              runs the loop with the tray icon, (#2569) the clipboard listener, (#2577) the snippet
-//                            keyboard hook and (#2574) the launcher hotkey and popup until "Quit Prosper"
+//                            keyboard hook, (#2574) the launcher hotkey and popup and (#2571) the clipboard history
+//                            list on Alt+Shift+V until "Quit Prosper"
 //   Prosper.exe --selftest   posts a WM_APP message to the loop's window, schedules a `Task { @MainActor in }` and a
 //                            `DispatchQueue.main.async` block and checks all three ran on the loop thread; then
 //                            (#2569) drains the main queue inside a simulated menu loop through the tray's pump
@@ -15,12 +16,20 @@
 //                            captures a text from the real clipboard into a store and skips its own copy-back
 //                            (clipboardSelfTest), and (#2574) answers "2+3" through the LauncherModel on the loop
 //                            (no window), registers and unregisters Ctrl+Alt+Shift+F12 on the loop's window
-//                            (hotKeySelfTest) and creates the launcher popup hidden and destroys it (popupSelfTest).
+//                            (hotKeySelfTest) and creates the launcher popup hidden and destroys it (popupSelfTest),
+//                            and (#2571) builds the history list's model over a temp store of two rows, narrows it to
+//                            one by search and presses Enter onto recorders (one copy, one tagged Ctrl+V batch to the
+//                            remembered window; no real copy, restore or paste), then registers and unregisters
+//                            Alt+Shift+V (taken by another app, error 1409: logged, passes) (historySelfTest).
 //                            When all of it passed it prints "selftest ok:
-//                            message, mainactor, mainqueue, datakey, snippets, clipboard, launcher" and exits
+//                            message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history" and exits
 //                            0, else (or after 10 s) it prints what did not, and exits 1. Output goes to the inherited
 //                            stdout (Console in MessageLoop.swift); windows-core.yml redirects it to a file and checks
 //                            the line.
+//                            QA q1579 n5: --selftest is not side-effect free on the machine it runs on: its clipboard
+//                            part (clipboardSelfTest) overwrites the real clipboard twice (the test text, then the
+//                            copy-back), so whatever was on the clipboard before is gone. Run it on a CI runner or
+//                            expect to lose the current clip.
 //
 // Anything else prints the usage to stderr and exits 64. Nothing at top level awaits: an `await` here would make this
 // an async main, whose thread parks in dispatch_main() and would never run the loop.
@@ -35,7 +44,7 @@ import WinSDK
 /// another thread is reported, not a data race. #2574: "launcher" is the LauncherModel's answer, awaited on the loop.
 final class SelfTestRecord: @unchecked Sendable {
     static let names = ["message", "mainactor", "mainqueue", "launcher"]
-    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher"
+    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history"
     private let lock = NSLock()
     private var threads: [String: DWORD] = [:]
 
@@ -126,6 +135,7 @@ func runSelfTest() -> Int32 {
     }
     if let problem = MainActor.assumeIsolated({ hotKeySelfTest(owner: owner) }) { problems.append(problem) }
     if let problem = MainActor.assumeIsolated({ popupSelfTest() }) { problems.append(problem) }
+    if let problem = MainActor.assumeIsolated({ historySelfTest(owner: owner) }) { problems.append(problem) }
     if code == 0, problems.isEmpty {
         Console.out(SelfTestRecord.okLine)
         return 0
@@ -195,6 +205,73 @@ func popupSelfTest() -> String? {
     let shown = IsWindowVisible(popup.window)
     popup.destroy()
     if shown { return "launcher: the popup was visible on creation" }
+    return nil
+}
+
+/// #2571, the self-test's history part. (1) A ClipboardStore in a temp folder (removed after; a fixed test secret, not
+/// the device key) with two text rows; the list model over it shows both, the search "beta" narrows it to one, and
+/// Enter through the session gives exactly one copy (a recorder, not the clipboard) of that row and one tagged Ctrl+V
+/// batch sent to the remembered window (a recorder: no SetForegroundWindow, no SendInput). (2) The list window is
+/// created hidden and destroyed. (3) Alt+Shift+V is registered under the history id on the loop's window (`owner`) and
+/// unregistered; a second UnregisterHotKey must then fail. ERROR_HOTKEY_ALREADY_REGISTERED (1409: another app holds
+/// the combo on this machine) is logged and passes. Nil when it passed, else what failed.
+@MainActor
+func historySelfTest(owner: Int) -> String? {
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("prosper-selftest-history-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = ClipboardStore(dir: dir, keySource: { ClipboardCrypto.key(secret: "prosper-selftest-history") },
+                               maxItems: { 50 })
+    store.addText("selftest alpha one")
+    store.addText("selftest beta two")
+    guard store.items.count == 2 else { return "history: the temp store holds \(store.items.count) rows, expected 2" }
+    let model = ClipboardListModel(store: store)
+    let recorder = ClipboardPasteRecorder(foreground: 0x5150)
+    var copies: [ClipboardItem] = []
+    var reports: [String] = []
+    let session = ClipboardListSession(model: model, system: recorder, copy: { copies.append($0); return true })
+    session.report = { reports.append($0) }
+    session.willShow()
+    guard model.rows.count == 2 else { return "history: the list shows \(model.rows.count) rows, expected 2" }
+    model.setQuery("beta")
+    guard model.rows.count == 1, let beta = model.rows.first, store.text(for: beta) == "selftest beta two" else {
+        return "history: the search \"beta\" kept \(model.rows.count) rows, expected the one beta row"
+    }
+    let action = session.key(.enter)
+    guard action == .copyAndPaste(beta), copies.count == 1, copies.first?.id == beta.id else {
+        return "history: Enter gave \(action) and \(copies.count) copies, expected one copy of the beta row"
+    }
+    guard recorder.restored == [0x5150], recorder.batches.count == 1, let batch = recorder.batches.last,
+          batch == ClipboardListSession.pasteKeys,
+          batch.allSatisfy({ $0.extraInfo == WindowsSnippetKeyboard.ownEventTag }) else {
+        return "history: Enter restored \(recorder.restored) and sent \(recorder.batches.count) batches, expected one "
+            + "tagged Ctrl+V to the remembered window (\(reports.joined(separator: ", ")))"
+    }
+
+    var windowReports: [String] = []
+    let windowSession = ClipboardListSession(model: ClipboardListModel(store: store),
+                                             system: ClipboardPasteRecorder(foreground: 0), copy: { _ in false })
+    guard let list = ClipboardListWindow.create(session: windowSession, report: { windowReports.append($0) }) else {
+        return "history: the list window was not created (\(windowReports.joined(separator: ", ")))"
+    }
+    let shown = IsWindowVisible(list.window)
+    list.destroy()
+    if shown { return "history: the list window was visible on creation" }
+
+    let system = Win32HotKeySystem(window: HWND(bitPattern: owner))
+    let combo = WindowsHotKey.clipboardHistoryDefault
+    let id = HotKeyRegistry.clipboardHistoryId
+    if let error = system.register(id: id, modifiers: combo.modifiers | WindowsHotKey.Modifier.noRepeat,
+                                   virtualKey: combo.virtualKey) {
+        if error == HotKeyRegistry.errorAlreadyRegistered {
+            Console.error("prosper: history hotkey \(combo.display) is taken on this machine (error 1409); logged, "
+                + "not judged")
+            return nil
+        }
+        return "history: RegisterHotKey(\(combo.display)) failed, error \(error)"
+    }
+    if let error = system.unregister(id: id) { return "history: UnregisterHotKey(\(combo.display)) failed, error \(error)" }
+    if system.unregister(id: id) == nil { return "history: \(combo.display) was still registered after UnregisterHotKey" }
     return nil
 }
 
@@ -389,36 +466,31 @@ func startClipboard(owner: Int) -> ClipboardListener? {
     return listener
 }
 
-/// #2574: the launcher's hotkey registry and popup.
+/// #2574: the launcher's popup. #2571: the hotkey registry is the shell's (runShell), shared with the history list.
 @MainActor
 final class Launcher {
-    let hotKeys: HotKeyRegistry
     let popup: LauncherPopup
 
-    init(hotKeys: HotKeyRegistry, popup: LauncherPopup) {
-        self.hotKeys = hotKeys
+    init(popup: LauncherPopup) {
         self.popup = popup
     }
 
-    /// At quit: UnregisterHotKey for every id, then the popup window.
+    /// At quit: the popup window (runShell unbinds every hotkey).
     func stop() {
-        hotKeys.unbindAll()
         popup.destroy()
     }
 }
 
 /// #2574: the launcher popup (Enter copies through `clipboard`'s copy-back, a plain copy when it is nil) and its hotkey
-/// on the loop's window (`owner`, its HWND's bits). Nil (logged) when the popup cannot be created. A refused hotkey
-/// is reported by the registry and the launcher stays reachable from the tray's "Launcher" item.
+/// in `hotKeys` (the shell's registry on the loop's window). Nil (logged) when the popup cannot be created. A refused
+/// hotkey is reported by the registry and the launcher stays reachable from the tray's "Launcher" item.
 @MainActor
-func startLauncher(owner: Int, clipboard: ClipboardListener?) -> Launcher? {
+func startLauncher(hotKeys: HotKeyRegistry, clipboard: ClipboardListener?) -> Launcher? {
     let report: (String) -> Void = { Console.error("prosper: \($0)") }
     // The rate cache goes to Foundation's UserDefaults, as the Mac's CurrencyService.shared does: a cache that a lost
     // write only refetches, so nothing here needs a flush at WM_ENDSESSION (QA q1578).
     let model = LauncherModel(currency: CurrencyService(defaults: .standard))
     guard let popup = LauncherPopup.create(model: model, listener: clipboard, report: report) else { return nil }
-    let hotKeys = HotKeyRegistry(system: Win32HotKeySystem(window: HWND(bitPattern: owner)))
-    hotKeys.report = report
     // shortcut: settings.json is not read on Windows yet (W10), so nothing is stored and the launcher gets Windows'
     // default, Alt+Space. When W10 reads it, pass the decoded `SettingsKeys.launcherHotKey` value as `stored`.
     let resolved = WindowsHotKey.resolve(stored: nil, macDefault: SettingsKeys.Defaults.launcherHotKey,
@@ -427,7 +499,34 @@ func startLauncher(owner: Int, clipboard: ClipboardListener?) -> Launcher? {
     hotKeys.bind(id: HotKeyRegistry.launcherId, hotKey: resolved.hotKey, label: "Launcher") { [weak popup] in
         popup?.toggle()
     }
-    return Launcher(hotKeys: hotKeys, popup: popup)
+    return Launcher(popup: popup)
+}
+
+/// #2571: the clipboard history list over `clipboard`'s store (Enter copies through its copy-back and pastes into the
+/// window that was in front) and its hotkey, Alt+Shift+V, in `hotKeys` under `HotKeyRegistry.clipboardHistoryId`. Nil
+/// (logged) when there is no clipboard listener (history is off) or the window cannot be created. A refused hotkey is
+/// reported by the registry, as the launcher's is, and the list stays reachable from the tray's "Clipboard history".
+@MainActor
+func startClipboardList(hotKeys: HotKeyRegistry, clipboard: ClipboardListener?) -> ClipboardListWindow? {
+    let report: (String) -> Void = { Console.error("prosper: \($0)") }
+    guard let clipboard else {
+        report("clipboard history list off: clipboard history is off")
+        return nil
+    }
+    let session = ClipboardListSession(model: ClipboardListModel(store: clipboard.store),
+                                       system: Win32ClipboardPasteSystem(), copy: { clipboard.copy($0) })
+    session.report = report
+    guard let list = ClipboardListWindow.create(session: session, report: report) else { return nil }
+    // shortcut: as the launcher's, nothing is stored until W10 reads settings.json; `SettingsKeys.clipboardHotKey`
+    // is the stored value then.
+    let resolved = WindowsHotKey.resolve(stored: nil, macDefault: SettingsKeys.Defaults.clipboardHotKey,
+                                         windowsDefault: .clipboardHistoryDefault, label: "Clipboard history")
+    if let problem = resolved.problem { report(problem) }
+    hotKeys.bind(id: HotKeyRegistry.clipboardHistoryId, hotKey: resolved.hotKey, label: "Clipboard history") {
+        [weak list] in
+        list?.toggle()
+    }
+    return list
 }
 
 /// The app: the loop with the tray icon, the clipboard listener, the snippet hook and the launcher until "Quit
@@ -444,20 +543,34 @@ func runShell() -> Int32 {
     // QA q1578: the store's pending index.json is written inside WM_ENDSESSION (and WM_CLOSE), before the loop ends;
     // Windows may end the process once WM_ENDSESSION returns. The flush after loop.run covers the menu's Quit.
     let flush: () -> Void = { MainActor.assumeIsolated { if let clipboard { clipboard.store.flush() } } }
-    let launcher = MainActor.assumeIsolated { startLauncher(owner: owner, clipboard: clipboard) }
+    // #2571: one hotkey registry on the loop's window for the launcher (id 1) and the history list (id 2).
+    let hotKeys = MainActor.assumeIsolated { () -> HotKeyRegistry in
+        let registry = HotKeyRegistry(system: Win32HotKeySystem(window: HWND(bitPattern: owner)))
+        registry.report = { Console.error("prosper: \($0)") }
+        return registry
+    }
+    loop.handlers[Win32.wmHotKey] = { wParam, _ in
+        MainActor.assumeIsolated { _ = hotKeys.handleHotKey(wParam: UInt64(wParam)) }
+    }
+    let launcher = MainActor.assumeIsolated { startLauncher(hotKeys: hotKeys, clipboard: clipboard) }
     var openLauncher: (() -> Void)?
     if let launcher {
-        loop.handlers[Win32.wmHotKey] = { wParam, _ in
-            MainActor.assumeIsolated { _ = launcher.hotKeys.handleHotKey(wParam: UInt64(wParam)) }
-        }
         openLauncher = { MainActor.assumeIsolated { launcher.popup.show() } }
     }
+    // #2571: the history list. Pin and delete go through the store; a pending pin is written by `flush` (QA q1578).
+    let history = MainActor.assumeIsolated { startClipboardList(hotKeys: hotKeys, clipboard: clipboard) }
+    var openHistory: (() -> Void)?
+    if let history {
+        openHistory = { MainActor.assumeIsolated { history.show() } }
+    }
     let tray = Tray.add(onQuit: { loop.quit(0) }, onEndSession: flush, onLauncher: openLauncher,
-                        drainMainQueue: { loop.pump.drain() })
+                        onClipboardHistory: openHistory, drainMainQueue: { loop.pump.drain() })
     let snippets = MainActor.assumeIsolated { startSnippets() }
     let code = loop.run()
     flush()
+    MainActor.assumeIsolated { hotKeys.unbindAll() }
     if let launcher { MainActor.assumeIsolated { launcher.stop() } }
+    if let history { MainActor.assumeIsolated { history.destroy() } }
     if let clipboard { MainActor.assumeIsolated { clipboard.stop() } }
     if snippets != nil { MainActor.assumeIsolated { KeyboardHook.uninstall() } }
     tray?.remove()

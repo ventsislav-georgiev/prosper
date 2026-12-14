@@ -46,7 +46,7 @@ public struct WindowsHotKey: Equatable, Hashable, Sendable {
     /// Windows' launcher default, Alt+Space (PowerToys Run's; it pre-empts the window system menu).
     public static let launcherDefault = WindowsHotKey(modifiers: Modifier.alt, virtualKey: 0x20)  // VK_SPACE
     /// Windows' clipboard-history default, Alt+Shift+V (Ctrl+Shift+V is paste-as-plain in many apps, Win+V is
-    /// Windows' own history). Not registered here: the history list is W7.
+    /// Windows' own history). #2571: registered by the shell under `HotKeyRegistry.clipboardHistoryId`.
     public static let clipboardHistoryDefault = WindowsHotKey(modifiers: Modifier.alt | Modifier.shift,
                                                               virtualKey: 0x56)  // 'V'
 
@@ -157,6 +157,8 @@ public final class HotKeyRegistry {
     public static let maxId: Int32 = 0xBFFF
     /// The launcher's id.
     public static let launcherId: Int32 = 1
+    /// #2571: the clipboard history list's id.
+    public static let clipboardHistoryId: Int32 = 2
 
     private struct Binding {
         let hotKey: WindowsHotKey
