@@ -155,3 +155,178 @@ jobs:
           name: prosper-smoke-windows-x64
           path: ${{ runner.temp }}/prosper-smoke
           if-no-files-found: error
+
+      # #2580 (W11, docs/windows-app-design.md section 5): the per-user installer and the portable zip. The version is
+      # the v* tag, the one source scripts/release.sh and release.yml use: a tag build takes its own tag; any other
+      # build takes the latest stable vX.Y.Z tag (release.sh's rule, v0.0.0 when there is none) plus -ci.<run number>,
+      # so a CI package never claims to be a release. `git ls-remote` reads the tags without deepening the shallow
+      # checkout.
+      - name: Resolve package version
+        id: winver
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -like 'v*') {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $refs = git ls-remote --tags --refs origin 'refs/tags/v*'
+            if ($LASTEXITCODE -ne 0) { throw "git ls-remote --tags exited $LASTEXITCODE" }
+            $stable = @($refs | ForEach-Object { ($_ -split "`t")[-1] -replace '^refs/tags/', '' } |
+              Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+              Sort-Object { [version]$_.Substring(1) } | Select-Object -Last 1)
+            $base = if ($stable.Count -gt 0 -and $stable[0]) { $stable[0].Substring(1) } else { '0.0.0' }
+            $version = "$base-ci.$($env:GITHUB_RUN_NUMBER)"
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$') { throw "unusable package version '$version'" }
+          Write-Host "Package version: $version"
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      # The staged folder is Prosper.exe plus only the DLLs it loads (QA, binding for W11), not all of Swift\Runtimes.
+      # The set is derived here: dumpbin /dependents on Prosper.exe, then on every DLL taken, until nothing new turns
+      # up. A name is taken from the first of: the Swift runtime folder (where swiftCore.dll is on PATH, as in the
+      # smoke step), the SwiftPM bin folder (a DLL built for the product), the MSVC CRT redist folder (vcruntime and
+      # msvcp, which the Swift runtime links and section 5 ships app-locally). A name in none of them is a Windows
+      # system DLL (KERNEL32, USER32, api-ms-win-crt-*, ...) and is skipped. A DLL loaded only with LoadLibrary is not
+      # seen here; the self-test from the install folder below, with PATH cut to System32, is what proves the set.
+      - name: Stage Prosper for packaging
+        working-directory: app/Windows
+        run: |
+          $bin = (swift build -c release --show-bin-path | Select-Object -Last 1).Trim()
+          $exe = Join-Path $bin 'Prosper.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "no Prosper.exe at '$exe'" }
+          $core = where.exe swiftCore.dll | Select-Object -First 1
+          if (-not $core) { throw 'swiftCore.dll is not on PATH' }
+          $runtime = Split-Path -Parent $core
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+          if (-not $vs) { throw 'vswhere found no Visual Studio with the VC tools' }
+          $dumpbin = Get-ChildItem -Path (Join-Path $vs 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe') |
+            Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw "no dumpbin.exe under '$vs\VC\Tools\MSVC'" }
+          $crt = Get-ChildItem -Path (Join-Path $vs 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT') -Directory |
+            Where-Object { $_.Parent.Parent.Name -match '^\d' } | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+          if (-not $crt) { Write-Host "::warning::no MSVC CRT redist folder under '$vs\VC\Redist\MSVC'; vcruntime/msvcp are not shipped" }
+          $search = @($runtime, $bin) + @($crt | Where-Object { $_ })
+          Write-Host "dumpbin: $dumpbin"
+          Write-Host "search: $($search -join '; ')"
+
+          $taken = [ordered]@{}
+          $system = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          $queue = [System.Collections.Generic.Queue[string]]::new()
+          $queue.Enqueue($exe)
+          while ($queue.Count -gt 0) {
+            $file = $queue.Dequeue()
+            $lines = & $dumpbin /NOLOGO /DEPENDENTS $file
+            if ($LASTEXITCODE -ne 0) { throw "dumpbin /dependents '$file' exited $LASTEXITCODE" }
+            $names = @($lines | ForEach-Object { if ($_ -match '^\s+([^\s\\/:]+\.dll)\s*$') { $Matches[1] } })
+            if ($file -eq $exe -and $names.Count -eq 0) { throw "dumpbin listed no dependencies of Prosper.exe:`n$($lines -join "`n")" }
+            foreach ($name in $names) {
+              $key = $name.ToLowerInvariant()
+              if ($taken.Contains($key) -or $system.Contains($key)) { continue }
+              $src = $search | ForEach-Object { Join-Path $_ $name } |
+                Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+              if ($src) { $taken[$key] = $src; $queue.Enqueue($src) } else { [void]$system.Add($name) }
+            }
+          }
+          if (-not $taken.Contains('swiftcore.dll')) { throw "swiftCore.dll is not among Prosper.exe's dependencies: $($taken.Keys -join ', ')" }
+
+          $stage = Join-Path $env:RUNNER_TEMP 'prosper-stage'
+          if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath $exe -Destination $stage
+          foreach ($src in $taken.Values) { Copy-Item -LiteralPath $src -Destination $stage }
+          $all = @(Get-ChildItem -LiteralPath $runtime -Filter '*.dll').Count
+          $fromRuntime = @($taken.Values | Where-Object { (Split-Path -Parent $_) -eq $runtime }).Count
+          Write-Host "Staged $($taken.Count) DLLs, $fromRuntime of the $all in the Swift runtime folder; skipped as system: $($system -join ', ')"
+          # The point of the step: a set that grew to the whole runtime folder means the trim stopped working.
+          if ($fromRuntime -ge $all) { throw "all $all runtime DLLs were staged; the dependency walk did not trim the set" }
+          Get-ChildItem -LiteralPath $stage | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
+
+      # ISCC is preinstalled on windows-2022; it is never installed at run time, so a runner image without it fails
+      # here with that cause instead of a missing-command error.
+      - name: Build the installer and the portable zip
+        env:
+          PROSPER_VERSION: ${{ steps.winver.outputs.version }}
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            throw "Inno Setup 6 is not installed at '$iscc'. windows-2022 images ship it; this workflow does not install it at run time."
+          }
+          Write-Host "ISCC $((Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion)"
+          $stage = Join-Path $env:RUNNER_TEMP 'prosper-stage'
+          $pkg =Join-Path $env:RUNNER_TEMP 'prosper-package'
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          $iss = Join-Path $env:GITHUB_WORKSPACE 'app\Windows\Installer\prosper.iss'
+          & $iscc /Qp "/DAppVersion=$env:PROSPER_VERSION" "/DStageDir=$stage" "/DOutputDir=$pkg" $iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC exited $LASTEXITCODE" }
+          $setup = Join-Path $pkg "Prosper-Setup-$env:PROSPER_VERSION.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "ISCC wrote no '$setup'" }
+
+          # The portable zip holds the same staged files at its root.
+          $zip = Join-Path $pkg "Prosper-$env:PROSPER_VERSION-portable.zip"
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try { $entries = @($archive.Entries | ForEach-Object FullName | Sort-Object) } finally { $archive.Dispose() }
+          $staged = @(Get-ChildItem -LiteralPath $stage -File | ForEach-Object Name | Sort-Object)
+          if (Compare-Object $staged $entries) { throw "the zip holds '$($entries -join ', ')', the stage '$($staged -join ', ')'" }
+          Get-ChildItem -LiteralPath $pkg | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
+
+      # Install silently into the runner's own profile (%LOCALAPPDATA%\Programs\Prosper, the per-user default), run the
+      # self-test from there with PATH cut to System32 so only the staged DLLs can satisfy it, then uninstall and check
+      # that the folder, the Start-menu entry and the Uninstall registry key are gone. The self-test check takes any
+      # line starting 'selftest ok:' (W9 adds a word to it). Setup and the uninstaller each hand off to a child
+      # process, so the folder's removal is polled rather than assumed when the first process exits.
+      - name: Install, self-test from the install folder, uninstall
+        timeout-minutes: 5
+        env:
+          PROSPER_VERSION: ${{ steps.winver.outputs.version }}
+        run: |
+          $setup = Join-Path (Join-Path $env:RUNNER_TEMP 'prosper-package') "Prosper-Setup-$env:PROSPER_VERSION.exe"
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Prosper'
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Prosper.lnk'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E343018-698C-4A74-A74D-1AE1CDC887B8}_is1'
+          if (Test-Path -LiteralPath $dir) { throw "'$dir' exists before the install" }
+
+          $log = Join-Path $env:RUNNER_TEMP 'prosper-setup.log'
+          $p = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', '/NORESTART', "/LOG=$log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content -LiteralPath $log -ErrorAction SilentlyContinue; throw "setup exited $($p.ExitCode)" }
+          $exe = Join-Path $dir 'Prosper.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Get-Content -LiteralPath $log -ErrorAction SilentlyContinue; throw "setup left no '$exe'" }
+          if (-not (Test-Path -LiteralPath $lnk -PathType Leaf)) { throw "setup left no Start-menu entry at '$lnk'" }
+          if (-not (Test-Path -LiteralPath $key)) { throw "setup left no Uninstall key '$key'" }
+          Get-ChildItem -LiteralPath $dir | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
+
+          $savedPath = $env:Path
+          $env:Path = 'C:\Windows\System32'
+          $env:PROSPER_DATA_ROOT = Join-Path $env:RUNNER_TEMP 'prosper-installed-data'
+          $out = Join-Path $env:RUNNER_TEMP 'prosper-installed.out'
+          $err = Join-Path $env:RUNNER_TEMP 'prosper-installed.err'
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -WorkingDirectory $dir -NoNewWindow -Wait -PassThru `
+            -RedirectStandardOutput $out -RedirectStandardError $err
+          $env:Path = $savedPath
+          $stdout = "$(Get-Content -Raw -LiteralPath $out)".Trim()
+          $stderr = "$(Get-Content -Raw -LiteralPath $err)".Trim()
+          Write-Host "stdout: $stdout"
+          Write-Host "stderr: $stderr"
+          if ($p.ExitCode -ne 0) { throw "installed Prosper.exe --selftest exited $($p.ExitCode)" }
+          if (-not $stdout.StartsWith('selftest ok:')) { throw "installed Prosper.exe --selftest printed '$stdout'" }
+
+          $uninst = Join-Path $dir 'unins000.exe'
+          if (-not (Test-Path -LiteralPath $uninst -PathType Leaf)) { throw "no uninstaller at '$uninst'" }
+          $p = Start-Process -FilePath $uninst -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the uninstaller exited $($p.ExitCode)" }
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path -LiteralPath $dir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path -LiteralPath $dir) { Get-ChildItem -LiteralPath $dir -Recurse | ForEach-Object FullName; throw "'$dir' is still there after the uninstall" }
+          if (Test-Path -LiteralPath $lnk) { throw "the Start-menu entry '$lnk' is still there after the uninstall" }
+          if (Test-Path -LiteralPath $key) { throw "the Uninstall key '$key' is still there after the uninstall" }
+          Write-Host "installed, self-tested and uninstalled: $dir"
+          exit 0
+
+      # Prosper-Setup-<version>.exe and Prosper-<version>-portable.zip, one artifact.
+      - name: Upload the installer and the portable zip
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: prosper-windows-x64-${{ steps.winver.outputs.version }}
+          path: ${{ runner.temp }}/prosper-package
+          if-no-files-found: error

@@ -1,0 +1,59 @@
+; Prosper for Windows: per-user installer (#2580, W11; docs/windows-app-design.md section 5, "Installer" and
+; "What ships"). Inno Setup 6. Installs into %LOCALAPPDATA%\Programs\Prosper with no admin prompt, adds a Start-menu
+; entry and an uninstaller (Settings > Apps, and unins000.exe in the install folder). User data lives in
+; %LOCALAPPDATA%\Prosper (DataFolder.swift), outside the install folder, so uninstalling never deletes clipboard
+; history, snippets or the device key.
+;
+; Everything that varies comes from the command line, so the script carries no version and no build path:
+;   ISCC.exe /DAppVersion=<version> /DStageDir=<staged folder> [/DOutputDir=<folder>] prosper.iss
+; AppVersion is the version without the leading "v" (the v* tag is the version's one source, scripts/release.sh).
+; StageDir is the staged folder: Prosper.exe and the runtime DLLs it needs (windows-core.yml derives that set with
+; dumpbin /dependents). The output is Prosper-Setup-<version>.exe in OutputDir (default: next to this script).
+
+#ifndef AppVersion
+  #error AppVersion is not defined: run ISCC with /DAppVersion=<version>
+#endif
+#ifndef StageDir
+  #error StageDir is not defined: run ISCC with /DStageDir=<staged folder holding Prosper.exe>
+#endif
+#ifndef OutputDir
+  #define OutputDir "."
+#endif
+
+[Setup]
+; AppId names the install in the Uninstall registry key; it never changes, or an update installs a second copy.
+AppId={{8E343018-698C-4A74-A74D-1AE1CDC887B8}
+AppName=Prosper
+AppVersion={#AppVersion}
+AppVerName=Prosper {#AppVersion}
+AppPublisher=Prosper
+AppPublisherURL=https://github.com/ventsislav-georgiev/prosper
+; Per user: no UAC prompt, the install mode is always "current user". PrivilegesRequiredOverridesAllowed is left
+; unset so /ALLUSERS cannot turn it into a machine-wide install with a per-user folder.
+PrivilegesRequired=lowest
+DefaultDirName={localappdata}\Programs\Prosper
+DisableProgramGroupPage=yes
+UninstallDisplayIcon={app}\Prosper.exe
+UninstallDisplayName=Prosper
+; Prosper.exe is x64 only (the runner builds x86_64-unknown-windows-msvc).
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Close a running Prosper.exe before replacing it (Restart Manager), and do not restart it afterwards.
+CloseApplications=yes
+RestartApplications=no
+OutputDir={#OutputDir}
+OutputBaseFilename=Prosper-Setup-{#AppVersion}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+
+[Files]
+Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+; {autoprograms} is the user's Start-menu Programs folder in a per-user install.
+Name: "{autoprograms}\Prosper"; Filename: "{app}\Prosper.exe"; WorkingDir: "{app}"
+
+[Run]
+; Offered on the last page of an interactive install; a silent install (CI, /VERYSILENT) never starts the app.
+Filename: "{app}\Prosper.exe"; Description: "Start Prosper"; Flags: nowait postinstall skipifsilent
