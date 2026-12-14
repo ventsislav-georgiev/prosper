@@ -1,0 +1,55 @@
+{
+ "entry": 2552,
+ "filter": "XrayReaderPipeTests",
+ "mutants": [
+  {
+   "name": "M1-read-whole-count",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "case let d = Self.chunk(output.fileHandleForReading.fileDescriptor), !d.isEmpty else { return nil }",
+   "new": "let d = try? output.fileHandleForReading.read(upToCount: 1 << 16), !d.isEmpty else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "M2-chunk-waits-for-count",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "            if k > 0 { return Data(b.prefix(k)) }\n",
+   "new": "            return (try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: chunkSize)) ?? Data()\n",
+   "expect": "killed"
+  },
+  {
+   "name": "M3-line-keeps-newline",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "let l = Data(buf[..<i])",
+   "new": "let l = Data(buf[...i])",
+   "expect": "killed"
+  },
+  {
+   "name": "M4-rest-of-read-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "buf = Data(buf[(i + 1)...])",
+   "new": "buf = Data()",
+   "expect": "killed"
+  },
+  {
+   "name": "M5-pipe-child-terminate-noop",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "guard let p else { ended?(); return }",
+   "new": "guard let p else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "M6-local-watchdog-no-terminate",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "if !Task.isCancelled { c.terminate() } }\n        let first = await c.nextLine()",
+   "new": "}\n        let first = await c.nextLine()",
+   "expect": "killed"
+  },
+  {
+   "name": "M7-session-watchdog-no-terminate",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "old": "if !Task.isCancelled { c.terminate() } }\n        let first = await withTaskCancellationHandler",
+   "new": "}\n        let first = await withTaskCancellationHandler",
+   "expect": "killed"
+  }
+ ]
+}

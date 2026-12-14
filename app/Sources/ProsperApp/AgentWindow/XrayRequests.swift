@@ -485,22 +485,32 @@ actor XrayLocalReader {
 
 /// The product's child: dch with stdin and stdout pipes, stderr dropped (each request's stderr comes in its lines).
 final class XrayRequestProcess: XrayRequestChild, @unchecked Sendable {
-    private let p = Process(), input = Pipe(), output = Pipe(), lock = NSLock()
+    private let p: Process?, input: Pipe, output: Pipe, lock = NSLock()
+    /// #2552: what terminate does when there is no process (rows: the fake dch's stdout ends, as dch's would).
+    private let ended: (@Sendable () -> Void)?
     private var closed = false
     private var buf = Data(), scanned = 0
     /// One wrapped line at most: dch's 8 MiB line cap, or a 2.67 MiB string line escaped (6 bytes a byte at worst).
     static let maxLine = 20 << 20
+    /// #2552: one read of dch's stdout at most.
+    static let chunkSize = 1 << 16
+
+    /// #2552: the child over its pipes (`input`: dch's stdin, `output`: its stdout). The product's has its process; rows
+    /// build one over two Pipes with no process, the test playing dch on the other ends.
+    init(input: Pipe, output: Pipe, process: Process? = nil, ended: (@Sendable () -> Void)? = nil) {
+        (self.input, self.output, self.p, self.ended) = (input, output, process, ended)
+    }
 
     static func start(_ path: String, _ args: [String], _ env: [String: String]) -> XrayRequestProcess? {
-        let c = XrayRequestProcess()
-        c.p.executableURL = URL(fileURLWithPath: path)
-        c.p.arguments = args
-        c.p.environment = env
-        c.p.standardInput = c.input
-        c.p.standardOutput = c.output
-        c.p.standardError = FileHandle.nullDevice
-        do { try c.p.run() } catch { return nil }
-        return c
+        let p = Process(), input = Pipe(), output = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.environment = env
+        p.standardInput = input
+        p.standardOutput = output
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        return XrayRequestProcess(input: input, output: output, process: p)
     }
 
     func write(_ line: Data) {
@@ -518,7 +528,10 @@ final class XrayRequestProcess: XrayRequestChild, @unchecked Sendable {
         }
     }
 
-    func terminate() { if p.isRunning { p.terminate() } }
+    func terminate() {
+        guard let p else { ended?(); return }
+        if p.isRunning { p.terminate() }
+    }
 
     func nextLine() async -> Data? {
         await withCheckedContinuation { c in
@@ -537,8 +550,21 @@ final class XrayRequestProcess: XrayRequestChild, @unchecked Sendable {
             }
             scanned = buf.count
             guard buf.count <= Self.maxLine,
-                  let d = try? output.fileHandleForReading.read(upToCount: 1 << 16), !d.isEmpty else { return nil }
+                  case let d = Self.chunk(output.fileHandleForReading.fileDescriptor), !d.isEmpty else { return nil }
             buf.append(d)
+        }
+    }
+
+    /// #2552: what the pipe holds now, up to chunkSize, waiting only while it is empty; empty at its end or on an error.
+    /// Not FileHandle.read(upToCount:): on a pipe that one returns only with the whole count or at EOF, so dch's ready
+    /// line (36 bytes, written at once: dch.c xr_requests_local, remote.c rq_ready) sat unread until the dial's
+    /// watchdog ended dch, DchCommand.remoteTimeout (10 s) later, and every reader then ran cold.
+    static func chunk(_ fd: Int32) -> Data {
+        var b = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            let k = b.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+            if k > 0 { return Data(b.prefix(k)) }
+            guard k < 0, errno == EINTR else { return Data() }
         }
     }
 }
