@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import ProsperCore
 
 extension Notification.Name {
     /// Posted on the main actor after a pulled snapshot has been written locally,
@@ -343,19 +344,19 @@ enum SyncedKeys {
         // General / completions
         "autocompleteEnabled", "coreModel", "launchAtLogin", "completionLength",
         "completionsEnabledByDefault", "useClipboardContext", "midlineCompletionsEnabled",
-        "emojiSuggestionsEnabled", "suppressOnTypo", "trailingSpaceAfterWordAccept",
+        SettingsKeys.emojiSuggestionsEnabled, "suppressOnTypo", "trailingSpaceAfterWordAccept",
         "showSuggestedFixes", "dismissOverlaysOnClick", "inlineKVBits",
         "speculativeDecodingEnabled", "draftModelId", "numDraftTokens",
         // Personalization
         "customInstructions", "userName", "userLanguages", "voiceStyle",
-        "collectTypingHistory", "personalizeWordChoice", "emojiSkinTone", "emojiGender",
+        "collectTypingHistory", "personalizeWordChoice", SettingsKeys.emojiSkinTone, SettingsKeys.emojiGender,
         // Apps / per-app
         "disabledBundleIds", "disableTabBundleIds", "enabledBundleIds",
         "improveCompatBundleIds", "perAppCustomInstructions", "disabledDomains",
         // Context / vision
         "useScreenshotContext", "improveAppearanceFromScreenshot", "useOCRContext",
         // Clipboard
-        "clipboardHistoryEnabled", "clipboardHistoryMaxItems",
+        SettingsKeys.clipboardHistoryEnabled, SettingsKeys.clipboardHistoryMaxItems,
         // UI
         "showMenuBarIcon", "showDockIcon", "showAccessoryButton",
         // Updates / analytics
@@ -374,7 +375,7 @@ enum SyncedKeys {
     /// - `ext.` — every extension's settings (`ext.<id>.<key>`), so an extension
     ///   installed from the marketplace carries its config across devices with no
     ///   per-extension allowlist to maintain.
-    static let prefixes: [String] = ["shortcut.", "ext."]
+    static let prefixes: [String] = [SettingsKeys.shortcut(""), "ext."]
 
     /// `ext.`-namespaced keys that are machine-local runtime/UI state, NOT user
     /// settings — excluded so the wholesale `ext.` prefix doesn't sync them.

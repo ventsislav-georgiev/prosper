@@ -112,6 +112,49 @@ final class SettingsKeysWiringTests: XCTestCase {
         }
     }
 
+    /// #2586: the sync allowlist holds each v1 key `SettingsKeys` names (and the literal the Mac has always stored
+    /// under), and the "shortcut." prefix is the one `SettingsKeys.shortcut` builds.
+    func testSyncAllowlistMatchesSettingsKeys() {
+        let core = [SettingsKeys.clipboardHistoryEnabled, SettingsKeys.clipboardHistoryMaxItems,
+                    SettingsKeys.emojiSuggestionsEnabled, SettingsKeys.emojiSkinTone, SettingsKeys.emojiGender]
+        XCTAssertEqual(core, ["clipboardHistoryEnabled", "clipboardHistoryMaxItems", "emojiSuggestionsEnabled",
+                              "emojiSkinTone", "emojiGender"])
+        for key in core { XCTAssertTrue(SyncedKeys.keys.contains(key), "\(key) is synced") }
+        XCTAssertTrue(SyncedKeys.prefixes.contains(SettingsKeys.shortcut("")), "the shortcut prefix")
+        XCTAssertTrue(SyncedKeys.prefixes.contains("shortcut."))
+        XCTAssertTrue(SyncedKeys.prefixes.contains("ext."))
+        XCTAssertEqual(SyncedKeys.prefixes.count, 2)
+        XCTAssertEqual(SettingsKeys.shortcut("") + "runner", SettingsKeys.launcherHotKey)
+    }
+
+    /// #2586: the ctl rows for the same keys carry `SettingsKeys`' key, default and range.
+    func testControlSettingsRowsMatchSettingsKeys() throws {
+        let rows = ControlSettings.all()
+        func row(_ key: String) throws -> ControlSetting {
+            XCTAssertEqual(rows.filter { $0.key == key }.count, 1, key)
+            return try XCTUnwrap(rows.first { $0.key == key }, key)
+        }
+        XCTAssertEqual(try row(SettingsKeys.clipboardHistoryEnabled).defaultValue,
+                       .bool(SettingsKeys.Defaults.clipboardHistoryEnabled))
+        XCTAssertEqual(try row("clipboardHistoryEnabled").defaultValue, .bool(true))
+        XCTAssertEqual(try row(SettingsKeys.emojiSuggestionsEnabled).defaultValue,
+                       .bool(SettingsKeys.Defaults.emojiSuggestionsEnabled))
+        XCTAssertEqual(try row("emojiSuggestionsEnabled").defaultValue, .bool(true))
+        let size = try row(SettingsKeys.clipboardHistoryMaxItems)
+        XCTAssertEqual(size.defaultValue, .number(Double(SettingsKeys.Defaults.clipboardHistoryMaxItems)))
+        XCTAssertEqual(size.defaultValue, .number(500))
+        guard case .number(let range, let integer) = size.kind else { return XCTFail("History size is a number") }
+        XCTAssertEqual(range, Double(SettingsKeys.Defaults.clipboardHistoryMaxRange.lowerBound)...Double(SettingsKeys.Defaults.clipboardHistoryMaxRange.upperBound))
+        XCTAssertEqual(range, 10...5000)
+        XCTAssertTrue(integer)
+        XCTAssertEqual(try row(SettingsKeys.emojiSkinTone).defaultValue,
+                       .string(SettingsKeys.Defaults.emojiSkinTone.rawValue))
+        XCTAssertEqual(try row("emojiSkinTone").defaultValue, .string("none"))
+        XCTAssertEqual(try row(SettingsKeys.emojiGender).defaultValue,
+                       .string(SettingsKeys.Defaults.emojiGender.rawValue))
+        XCTAssertEqual(try row("emojiGender").defaultValue, .string("male"))
+    }
+
     /// The core's Carbon bits are Carbon's own.
     func testCoreCarbonModifiersMatchCarbon() {
         XCTAssertEqual(SettingsKeys.CarbonModifier.command, UInt32(cmdKey))

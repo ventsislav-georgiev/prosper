@@ -1,0 +1,90 @@
+{
+ "entry": 2586,
+ "filter": "SettingsKeysWiringTests|ControlSettingsTests",
+ "mutants": [
+  {
+   "name": "S1_skin_tone_not_synced",
+   "file": "app/Sources/ProsperApp/Licensing/SyncCoordinator.swift",
+   "old": "SettingsKeys.emojiSkinTone, SettingsKeys.emojiGender,",
+   "new": "SettingsKeys.emojiGender,",
+   "expect": "killed"
+  },
+  {
+   "name": "S2_max_items_key_typo",
+   "file": "app/Sources/ProsperApp/Licensing/SyncCoordinator.swift",
+   "old": "SettingsKeys.clipboardHistoryEnabled, SettingsKeys.clipboardHistoryMaxItems,",
+   "new": "SettingsKeys.clipboardHistoryEnabled, \"clipboardHistoryMaxItem\",",
+   "expect": "killed"
+  },
+  {
+   "name": "S3_shortcut_prefix_drift",
+   "file": "app/Sources/ProsperApp/Licensing/SyncCoordinator.swift",
+   "old": "SettingsKeys.shortcut(\"\"), \"ext.\"",
+   "new": "\"shortcuts.\", \"ext.\"",
+   "expect": "killed"
+  },
+  {
+   "name": "C1_ctl_suggestions_key_typo",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": ".bool(SettingsKeys.emojiSuggestionsEnabled,",
+   "new": ".bool(\"emojiSuggestionsEnable\",",
+   "expect": "killed"
+  },
+  {
+   "name": "C2_ctl_gender_key_typo",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": ".choice(SettingsKeys.emojiGender,",
+   "new": ".choice(\"emojiGendr\",",
+   "expect": "killed"
+  },
+  {
+   "name": "C3_ctl_max_items_key_typo",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": ".number(SettingsKeys.clipboardHistoryMaxItems,",
+   "new": ".number(\"clipboardHistoryMaxItem\",",
+   "expect": "killed"
+  },
+  {
+   "name": "C4_ctl_max_items_default_drift",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": ".clipboardHistoryMaxItems),\n",
+   "new": ".clipboardHistoryMaxItems + 1),\n",
+   "expect": "killed"
+  },
+  {
+   "name": "C5_ctl_range_upper_drift",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "clipboardHistoryMaxRange.upperBound),",
+   "new": "clipboardHistoryMaxRange.upperBound - 1),",
+   "expect": "killed"
+  },
+  {
+   "name": "C6_ctl_history_enabled_default_drift",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": ".clipboardHistoryEnabled,\n                  get: { Preferences.clipboardHistoryEnabled }",
+   "new": ".clipboardHistoryEnabled == false,\n                  get: { Preferences.clipboardHistoryEnabled }",
+   "expect": "killed"
+  },
+  {
+   "name": "C7_ctl_suggestions_default_drift",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": ".emojiSuggestionsEnabled,\n                  get: { Preferences.emojiSuggestionsEnabled }",
+   "new": ".emojiSuggestionsEnabled == false,\n                  get: { Preferences.emojiSuggestionsEnabled }",
+   "expect": "killed"
+  },
+  {
+   "name": "C8_ctl_skin_tone_default_drift",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": ".emojiSkinTone,\n                    get:",
+   "new": ".emojiSkinTone == .none ? EmojiSkinTone.light : EmojiSkinTone.none,\n                    get:",
+   "expect": "killed"
+  },
+  {
+   "name": "C9_ctl_gender_default_drift",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": ".emojiGender,\n                    get:",
+   "new": ".emojiGender == .male ? EmojiGender.female : EmojiGender.male,\n                    get:",
+   "expect": "killed"
+  }
+ ]
+}

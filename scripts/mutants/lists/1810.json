@@ -54,8 +54,8 @@
   {
    "name": "default-drift",
    "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
-   "old": "\"emojiGender\", \"Emoji gender\", \"Completions\", EmojiGender.male,",
-   "new": "\"emojiGender\", \"Emoji gender\", \"Completions\", EmojiGender.neutral,",
+   "old": "SettingsKeys.emojiGender, \"Emoji gender\", \"Completions\", SettingsKeys.Defaults.emojiGender,",
+   "new": "SettingsKeys.emojiGender, \"Emoji gender\", \"Completions\", EmojiGender.neutral,",
    "expect": "killed"
   },
   {
