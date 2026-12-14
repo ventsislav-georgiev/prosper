@@ -153,4 +153,44 @@ final class SnippetSeamWiringTests: XCTestCase {
         XCTAssertEqual(bodies(";zq2559"), "Regards", "a {snippet:key} embed reads the store by keyword")
         XCTAssertEqual(bodies("zq2559 sig"), "Regards", "or by name")
     }
+
+    /// #2563: the core default fails closed, so the Mac init must wire the real secure-input read, read at every
+    /// call (swapped through its seam here: Secure Event Input is never engaged).
+    func testMacExpanderReadsTheSecureInputSeamAtEveryCall() {
+        let saved = SnippetExpander.secureInputRead
+        defer { SnippetExpander.secureInputRead = saved }
+        var on = true
+        SnippetExpander.secureInputRead = { on }
+        let e = SnippetExpander()
+        XCTAssertTrue(e.secureInputActive(), "on: the Mac read says secure input")
+        on = false
+        XCTAssertFalse(e.secureInputActive(), "off: the same expander follows the read")
+        SnippetExpander.secureInputRead = { true }
+        XCTAssertTrue(e.secureInputActive(), "a swapped source is read at the call, not captured at init")
+    }
+
+    /// #2563: the Mac's e2e "snippets disabled" line names the extension switch and the user's two toggles.
+    func testMacBailDetailNamesTheSwitchAndTheToggles() throws {
+        noRegistry()
+        let e = SnippetExpander()
+        setPref(true, "snippetsEnabled")
+        setPref(false, "snippetsAutoExpand")
+        XCTAssertEqual(e.disabledBailLine(), "bail: snippets disabled (ext=true enabled=true auto=false)")
+        setPref(false, "snippetsEnabled")
+        setPref(true, "snippetsAutoExpand")
+        XCTAssertEqual(e.disabledBailLine(), "bail: snippets disabled (ext=true enabled=false auto=true)")
+        CommandRouter.registry = try gateFixture([(CommandRouter.calcID, [])]).registry()   // no Snippets extension
+        XCTAssertEqual(e.disabledBailLine(), "bail: snippets disabled (ext=false enabled=false auto=true)",
+                       "the registry read at the call")
+    }
+
+    /// #2563: the seam's own default is the real Secure Event Input read. No unit test can engage Secure Event
+    /// Input, so the source line is pinned: a constant there would let snippets expand inside password fields.
+    func testTheMacSecureInputSeamDefaultsToTheRealRead() throws {
+        let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/Snippets/SnippetServices.swift")
+        let text = try String(contentsOf: src, encoding: .utf8)
+        XCTAssertTrue(text.contains("static var secureInputRead: () -> Bool = { SecureInput.isActive }"),
+                      "the Mac secure-input seam must default to SecureInput.isActive")
+    }
 }

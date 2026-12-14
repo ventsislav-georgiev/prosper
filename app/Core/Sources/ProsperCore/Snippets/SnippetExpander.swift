@@ -72,7 +72,12 @@ public final class SnippetExpander {
     /// Brings app `pid` forward; false when it could not.
     public var activateApp: (Int32) -> Bool = { _ in false }
     public var frontmostPID: () -> Int32? = { nil }
-    public var secureInputActive: () -> Bool = { false }
+    /// #2563: fails closed. A platform that does not wire its secure-input read never expands (a password field
+    /// would otherwise take a snippet silently); the Mac convenience init sets the real read, tests set `{ false }`.
+    public var secureInputActive: () -> Bool = { true }
+    /// #2563: the detail appended to the e2e "bail: snippets disabled" line (Mac: the extension switch and the
+    /// user's two toggles). Read only when PROSPER_E2E traces.
+    public var bailDetail: () -> String = { "" }
     /// #2554: the live placeholder context's reads, made only when a template asks (`LiveReads`). Seams so a test
     /// counts them and never reads the clipboard store or the snippet files.
     public var readClipboard: () -> String? = { nil }
@@ -85,6 +90,12 @@ public final class SnippetExpander {
     /// Performs a decision (backspaces, typing or paste, caret). `arguments` feed a rich body.
     public lazy var execute: (SnippetExpansionDecision, [String: String], String?) -> Void = { [unowned self] in
         self.perform($0, arguments: $1, bundleId: $2)
+    }
+
+    /// The e2e trace line for the auto-expand switch being off, with the platform's `bailDetail` when it gives one.
+    public func disabledBailLine() -> String {
+        let detail = bailDetail()
+        return detail.isEmpty ? "bail: snippets disabled" : "bail: snippets disabled \(detail)"
     }
 
     // MARK: - Tap hook
@@ -121,7 +132,7 @@ public final class SnippetExpander {
 
         // Gating — independent of autocomplete's per-app denylist.
         guard preferences.autoExpandActive else {
-            Self.e2elog("bail: snippets disabled")
+            Self.e2elog(disabledBailLine())
             return false
         }
         if let bundleId, preferences.ignoresApp(bundleId) {

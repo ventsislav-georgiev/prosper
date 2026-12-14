@@ -1,0 +1,46 @@
+{
+  "entry": 2563,
+  "filter": "SnippetSeamWiringTests",
+  "mutants": [
+    {
+      "name": "mac-secure-input-constant",
+      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+      "old": "        secureInputActive = { SnippetExpander.secureInputRead() }\n",
+      "new": "        secureInputActive = { false }\n",
+      "expect": "killed",
+      "note": "the Mac expander must read secure input, not a constant (testMacExpanderReadsTheSecureInputSeamAtEveryCall)"
+    },
+    {
+      "name": "mac-secure-input-captured",
+      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+      "old": "        secureInputActive = { SnippetExpander.secureInputRead() }\n",
+      "new": "        let read = SnippetExpander.secureInputRead; secureInputActive = { read() }\n",
+      "expect": "killed",
+      "note": "the read source is looked up at every call"
+    },
+    {
+      "name": "mac-bail-detail-unset",
+      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+      "old": "        bailDetail = {\n",
+      "new": "        _ = {\n",
+      "expect": "killed",
+      "note": "the e2e bail line carries the Mac detail (testMacBailDetailNamesTheSwitchAndTheToggles)"
+    },
+    {
+      "name": "mac-bail-detail-ext-constant",
+      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+      "old": "            \"(ext=\\(CommandRouter.registry?.snippetsLive ?? true) enabled=\\(Preferences.snippetsEnabled) auto=\\(Preferences.snippetsAutoExpand))\"\n",
+      "new": "            \"(ext=\\(true) enabled=\\(Preferences.snippetsEnabled) auto=\\(Preferences.snippetsAutoExpand))\"\n",
+      "expect": "killed",
+      "note": "ext= reads the registry switch"
+    },
+    {
+      "name": "mac-secure-read-default-constant",
+      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+      "old": "    static var secureInputRead: () -> Bool = { SecureInput.isActive }\n",
+      "new": "    static var secureInputRead: () -> Bool = { false }\n",
+      "expect": "killed",
+      "note": "testTheMacSecureInputSeamDefaultsToTheRealRead pins the seam's default to the real read; a constant lets snippets expand in password fields"
+    }
+  ]
+}

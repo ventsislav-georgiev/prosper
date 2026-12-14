@@ -76,7 +76,9 @@ final class SnippetExpanderCoreTests: XCTestCase {
         prefs = FakeSnippetPrefs()
         library = FakeSnippetLibrary()
         keyboard = FakeSnippetKeyboard()
-        return SnippetExpander(preferences: prefs, library: library, keyboard: keyboard)
+        let e = SnippetExpander(preferences: prefs, library: library, keyboard: keyboard)
+        e.secureInputActive = { false }   // #2563: the core default fails closed; these tests expand
+        return e
     }
 
     /// Types `text` one character per key; true when the last key fired.
@@ -242,5 +244,26 @@ final class SnippetExpanderCoreTests: XCTestCase {
         XCTAssertEqual(keyboard.plain, ["0|abc|0|com.example.ed"])
         e.insertByName("gone", bundleId: nil)
         XCTAssertEqual(keyboard.plain.count, 1, "an unknown name inserts nothing")
+    }
+
+    /// #2563: a platform that never wires its secure-input read gets the fail-closed default: no expansion.
+    func testTheSecureInputDefaultFailsClosed() {
+        let library = FakeSnippetLibrary(), keyboard = FakeSnippetKeyboard()
+        let unwired = SnippetExpander(preferences: FakeSnippetPrefs(), library: library, keyboard: keyboard)
+        library.triggers = [(";hi", "greet")]
+        library.hits["greet"] = SnippetHit(name: "greet", keyword: ";hi", text: "Hello")
+        XCTAssertTrue(unwired.secureInputActive(), "the default reads as secure input on")
+        XCTAssertFalse(type(unwired, "x;hi"), "the default secure input stops the expansion")
+        XCTAssertTrue(keyboard.plain.isEmpty, "nothing erased or typed")
+        unwired.secureInputActive = { false }
+        XCTAssertTrue(type(unwired, "x;hi"), "the same expander expands once its read says off")
+    }
+
+    /// #2563: the e2e "snippets disabled" line carries the platform's detail, and is bare without one.
+    func testTheDisabledBailLineCarriesThePlatformDetail() {
+        let e = expander()
+        XCTAssertEqual(e.disabledBailLine(), "bail: snippets disabled")
+        e.bailDetail = { "(ext=true enabled=false auto=true)" }
+        XCTAssertEqual(e.disabledBailLine(), "bail: snippets disabled (ext=true enabled=false auto=true)")
     }
 }

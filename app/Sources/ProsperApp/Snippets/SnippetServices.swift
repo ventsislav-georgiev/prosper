@@ -238,6 +238,10 @@ extension SnippetExpander {
 
     nonisolated private static let log = Logger(subsystem: "eu.illegible.prosper", category: "snippets")
 
+    /// #2563: the Mac's secure-input read, behind a seam so a test proves the convenience init wires it (and not a
+    /// constant) without engaging Secure Event Input. Read at every call.
+    static var secureInputRead: () -> Bool = { SecureInput.isActive }
+
     /// The Mac expander: its switches, keywords and keyboard, the fill-in panel, focus by pid, secure input, and
     /// the live reads (the pasteboard, the clipboard history, the snippet bodies). A test swaps the closures.
     convenience init() {
@@ -253,7 +257,10 @@ extension SnippetExpander {
             NSRunningApplication(processIdentifier: pid)?.activate(options: []) ?? false
         }
         frontmostPID = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
-        secureInputActive = { SecureInput.isActive }
+        secureInputActive = { SnippetExpander.secureInputRead() }
+        bailDetail = {
+            "(ext=\(CommandRouter.registry?.snippetsLive ?? true) enabled=\(Preferences.snippetsEnabled) auto=\(Preferences.snippetsAutoExpand))"
+        }
         readClipboard = { Pasteboard.general.string(forType: .string) }
         readHistoryEntry = { n in
             SnippetExpander.historyEntry(n, items: ClipboardStore.shared.items, text: { ClipboardStore.shared.text(for: $0) })
