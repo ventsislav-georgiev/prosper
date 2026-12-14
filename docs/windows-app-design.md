@@ -172,10 +172,12 @@ the Mac implements where one exists.
   UIA error, timeout, a focus change not yet evaluated, an elevated foreground window (UIPI blocks both hook and
   injection), or the secure desktop: all read as secure. Expansion then simply does not fire.
 - **App index.** Scan `%ProgramData%\Microsoft\Windows\Start Menu\Programs` and `%APPDATA%\Microsoft\Windows\Start
-  Menu\Programs` recursively for `.lnk` (and `.url`, `.appref-ms`); the display name is the file name, launch is
-  `ShellExecuteW` on the shortcut itself (no target resolution, so admin-installed and per-user shortcuts behave as in
-  Explorer). Store/UWP apps (`shell:AppsFolder`) are LATER. Rescan on `ReadDirectoryChangesW` or on popup show older
-  than a minute, as `AppIndex` rebuilds today.
+  Menu\Programs` recursively for `.lnk` (and `.url`, `.appref-ms`), skipping links and reparse points; the display
+  name is the file name, launch is `ShellExecuteExW` (`SEE_MASK_FLAG_NO_UI`) on the shortcut itself, on a thread of
+  its own with its own COM, so a slow handler never blocks the loop and a failure shows in the popup (no target
+  resolution, so admin-installed and per-user shortcuts behave as in Explorer). Store/UWP apps (`shell:AppsFolder`)
+  are LATER. The scan runs off the loop thread: warmed at startup, again on a popup show when the last scan started a
+  minute ago or more, never two at once; the popup shows at once with the last scan's rows (#2598).
 - **Tray icon.** `Shell_NotifyIconW(NIM_ADD)` with `NOTIFYICON_VERSION_4` and a callback message; right click shows
   `TrackPopupMenu` (after `SetForegroundWindow`, the documented requirement) with Launcher, Clipboard history,
   Start at login, Open settings file, Check for updates, Quit. Re-add on the `TaskbarCreated` message (Explorer
