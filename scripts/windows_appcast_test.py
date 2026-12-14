@@ -202,6 +202,47 @@ class MainTests(Base):
         self.assertFalse(os.path.exists(out))
         self.assertIn("does not verify against SUPublicEDKey", err.text)
 
+    def run_public_key(self, secret, public_key, plist_pub=PUB2):
+        setup = self.file("Prosper-Setup.exe", b"MZ fake installer bytes")
+        out = os.path.join(self.dir, "appcast-windows.xml")
+        os.environ["SPARKLE_PRIVATE_KEY"] = secret
+        self.addCleanup(os.environ.pop, "SPARKLE_PRIVATE_KEY", None)
+        rc = wa.main(["--installer", setup, "--version", "2.90.0-ci.7", "--url", URL, "--out", out,
+                      "--plist", self.plist(plist_pub), "--public-key", public_key])
+        return rc, setup, out
+
+    def test_public_key_option_verifies_with_a_matching_key_and_ignores_the_plist(self):
+        # The plist pins PUB2; the key pair given on the command line is SEED1/PUB1.
+        rc, setup, out = self.run_public_key(b64(SEED1), b64(PUB1))
+        self.assertEqual(rc, 0)
+        enc = ET.parse(out).getroot().find("channel/item/enclosure")
+        self.assertTrue(wa.verify(PUB1, setup, base64.b64decode(enc.get(SP + "edSignature"))))
+
+    def test_public_key_option_refuses_a_mismatched_key(self):
+        with _Stderr() as err:
+            rc, _, out = self.run_public_key(b64(SEED1), b64(PUB2), plist_pub=PUB1)
+        self.assertEqual(rc, 1)
+        self.assertFalse(os.path.exists(out))
+        self.assertIn("is not the key pair of --public-key", err.text)
+
+    def test_public_key_option_refuses_a_malformed_key(self):
+        for bad in ["", "not base64!", b64(PUB1[:31])]:
+            with self.subTest(bad=bad), _Stderr() as err:
+                rc, _, out = self.run_public_key(b64(SEED1), bad, plist_pub=PUB1)
+            self.assertEqual(rc, 1)
+            self.assertFalse(os.path.exists(out))
+            self.assertIn("--public-key is not a 32-byte base64", err.text)
+
+    def test_public_key_option_failed_verification_writes_nothing(self):
+        real = wa.verify
+        wa.verify = lambda *a: False
+        self.addCleanup(setattr, wa, "verify", real)
+        with _Stderr() as err:
+            rc, _, out = self.run_public_key(b64(SEED1), b64(PUB1))
+        self.assertEqual(rc, 1)
+        self.assertFalse(os.path.exists(out))
+        self.assertIn("does not verify against --public-key", err.text)
+
     def test_a_bad_version_writes_nothing(self):
         with _Stderr():
             rc, _, out = self.run_main(b64(SEED1), PUB1, version="2.90.0-beta.999")

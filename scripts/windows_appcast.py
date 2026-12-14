@@ -13,10 +13,14 @@ The 96-byte legacy form (Sparkle 1's expanded private key plus public key) holds
 Before the appcast is written the signature is verified against SUPublicEDKey from scripts/Info.plist (the key the
 apps pin); any mismatch exits non-zero and writes nothing.
 
+--public-key B64 replaces that pinned key with the given 32-byte base64 public key, for the release job's dry run only:
+the dry run signs with a throwaway key it generates itself (never SPARKLE_PRIVATE_KEY) and verifies against that key's
+own public half. Releases never pass it. The plist is not read when it is given.
+
 Usage:
     SPARKLE_PRIVATE_KEY=... windows_appcast.py --installer SETUP.exe --version 2.90.0-beta.1 \
         --url https://github.com/OWNER/REPO/releases/download/v2.90.0-beta.1/Prosper-Setup-2.90.0-beta.1.exe \
-        --out appcast-windows.xml [--plist scripts/Info.plist]
+        --out appcast-windows.xml [--plist scripts/Info.plist | --public-key B64]
 
 OPENSSL overrides the openssl binary (default: openssl on PATH).
 """
@@ -170,6 +174,17 @@ def pinned_public_key(plist_path):
     return key
 
 
+def decode_public_key(text):
+    """The 32-byte key from --public-key's base64 text."""
+    try:
+        key = base64.b64decode("".join((text or "").split()), validate=True)
+    except (binascii.Error, ValueError):
+        key = b""
+    if len(key) != 32:
+        raise AppcastError("--public-key is not a 32-byte base64 Ed25519 public key")
+    return key
+
+
 def appcast_xml(version, url, length, signature_b64):
     """A one-item feed. A pre-release (any '-' suffix, release.yml's rule) is on the beta channel, as on the Mac."""
     rss = ET.Element("rss", {"version": "2.0"})
@@ -198,16 +213,21 @@ def main(argv=None):
     ap.add_argument("--url", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--plist", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "Info.plist"))
+    ap.add_argument("--public-key", help="dry run only: verify against this base64 public key, not SUPublicEDKey")
     args = ap.parse_args(argv)
     try:
         build = build_number(args.version)
-        pinned = pinned_public_key(args.plist)
+        if args.public_key is not None:
+            pinned, what = decode_public_key(args.public_key), "--public-key"
+        else:
+            pinned, what = pinned_public_key(args.plist), "SUPublicEDKey"
         seed = decode_seed(os.environ.get("SPARKLE_PRIVATE_KEY", ""))
         if public_key_of(seed) != pinned:
-            raise AppcastError("SPARKLE_PRIVATE_KEY is not the key pair of SUPublicEDKey in " + args.plist)
+            raise AppcastError("SPARKLE_PRIVATE_KEY is not the key pair of " + (
+                "--public-key" if what == "--public-key" else "SUPublicEDKey in " + args.plist))
         signature = sign(seed, args.installer)
         if not verify(pinned, args.installer, signature):
-            raise AppcastError("the installer's signature does not verify against SUPublicEDKey")
+            raise AppcastError("the installer's signature does not verify against " + what)
         data = appcast_xml(args.version, args.url, os.path.getsize(args.installer),
                            base64.b64encode(signature).decode())
     except (AppcastError, OSError) as e:
@@ -215,7 +235,7 @@ def main(argv=None):
         return 1
     with open(args.out, "wb") as fh:
         fh.write(data)
-    print(f"wrote {args.out}: {args.version} (build {build}), signature verified against SUPublicEDKey")
+    print(f"wrote {args.out}: {args.version} (build {build}), signature verified against {what}")
     return 0
 
 

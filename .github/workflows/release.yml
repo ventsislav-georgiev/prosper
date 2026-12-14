@@ -43,7 +43,7 @@ name: Build & Release
 #                     the installer with SPARKLE_PRIVATE_KEY (Ed25519 through
 #                     scripts/windows_appcast.py, verified against SUPublicEDKey in
 #                     scripts/Info.plist before anything is published), merges the
-#                     item into releases/latest/download/appcast-windows.xml with
+#                     item into the canonical Windows feed with
 #                     scripts/merge_appcast.py, and attaches the installer, the zip
 #                     and appcast-windows.xml to this tag's Release (Windows asset
 #                     names only; the Mac assets are never replaced). A beta's
@@ -51,6 +51,14 @@ name: Build & Release
 #                     release, as the Mac appcast.xml is. Without
 #                     SPARKLE_PRIVATE_KEY: installer and zip only, no appcast, a
 #                     warning.
+#                     The canonical feed: for a beta, releases/latest/download/
+#                     appcast-windows.xml (latest is still the stable release). For
+#                     a stable tag, latest is already THIS run's new Release (the
+#                     Mac job published first) and has no Windows feed yet, so the
+#                     feed is fetched from the newest earlier stable release
+#                     (gh release list --exclude-pre-releases, skipping this tag);
+#                     none, or none with a feed (the first Windows release) →
+#                     start fresh, logged (#2597).
 #   The Windows jobs never hold the Mac release: "release" needs neither of them,
 #   and on a release both are continue-on-error, so a Windows failure leaves the
 #   Mac job and the run green (the failed job is still shown).
@@ -61,7 +69,15 @@ name: Build & Release
 # windows-publish signs, verifies and writes appcast-windows.xml as on a release
 # but uploads everything as the workflow artifact
 # prosper-windows-dry-run-<version> and touches no GitHub Release. In a dry run
-# both Windows jobs are blocking, so a failure turns the run red.
+# both Windows jobs are blocking, so a failure turns the run red. The dry run
+# never signs with SPARKLE_PRIVATE_KEY (the secret is not passed to its step): it
+# generates a throwaway Ed25519 key with OpenSSL, signs with it and verifies
+# against that key's own public half (windows_appcast.py --public-key). Releases
+# keep the production key and the pinned SUPublicEDKey check (#2597).
+#
+# windows-build runs only for a tag push, a dispatch with a tag, or the dry run,
+# the same condition as the Mac job's guard; a dispatch with none of them skips
+# it (no 20-minute build) and the Mac job's guard fails the run red (#2597).
 
 on:
   push:
@@ -577,6 +593,9 @@ jobs:
 
   # #2581 (W12): the Windows package, windows-core.yml's own steps (header above).
   windows-build:
+    # The Mac job's guard (Resolve version) fails a dispatch without a tag; do not
+    # spend a Windows build on it.
+    if: ${{ inputs.windows_dry_run || github.event_name == 'push' || inputs.tag != '' }}
     uses: ./.github/workflows/windows-core.yml
     permissions:
       contents: read
@@ -667,11 +686,27 @@ jobs:
       - name: Sign the installer + write appcast-windows.xml
         id: appcast
         env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          # Never the production key in a dry run (it generates its own below).
+          GH_TOKEN: ${{ github.token }}
+          SPARKLE_PRIVATE_KEY: ${{ steps.wver.outputs.dry_run != 'true' && secrets.SPARKLE_PRIVATE_KEY || '' }}
+          DRY_RUN: ${{ steps.wver.outputs.dry_run }}
           VERSION: ${{ steps.wver.outputs.version }}
           TAG: ${{ steps.wver.outputs.tag }}
+          PRERELEASE: ${{ steps.wver.outputs.is_prerelease }}
           SETUP: ${{ steps.wver.outputs.setup }}
         run: |
+          PUBKEY_ARGS=()
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            # Throwaway Ed25519 key: PKCS#8 DER is a 16-byte prefix + the 32-byte
+            # seed; SPKI DER is a 12-byte prefix + the 32-byte public key.
+            openssl genpkey -algorithm ed25519 -outform DER -out dry-key.der
+            [[ "$(wc -c < dry-key.der)" -eq 48 ]] || { echo "::error::unexpected Ed25519 key encoding"; exit 1; }
+            SPARKLE_PRIVATE_KEY=$(tail -c 32 dry-key.der | base64 | tr -d '\n')
+            DRY_PUB=$(openssl pkey -inform DER -in dry-key.der -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')
+            rm -f dry-key.der
+            PUBKEY_ARGS=(--public-key "${DRY_PUB}")
+            echo "Dry run: signing with a job-generated key, verifying against its own public half."
+          fi
           if [[ -z "${SPARKLE_PRIVATE_KEY}" ]]; then
             echo "::warning::SPARKLE_PRIVATE_KEY not set — publishing the Windows installer and zip without appcast-windows.xml (no update feed)."
             echo "written=false" >> "$GITHUB_OUTPUT"
@@ -682,11 +717,32 @@ jobs:
           python3 -I -B scripts/windows_appcast.py \
             --installer "dist-windows/${SETUP}" --version "${VERSION}" \
             --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${SETUP}" \
-            --out dist-windows/appcast-windows.xml
-          # Fold the item into the canonical Windows feed (the one GitHub serves as
-          # "latest"), as the Mac job does for appcast.xml. A first release has none.
-          curl -fsSL -o canonical-windows.xml \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows.xml" || true
+            --out dist-windows/appcast-windows.xml "${PUBKEY_ARGS[@]}"
+          # Fold the item into the canonical Windows feed. A first release has none.
+          rm -f canonical-windows.xml
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            # A beta (and the dry run, -ci): latest is still the stable release.
+            curl -fsSL -o canonical-windows.xml \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows.xml" || true
+          else
+            # A stable tag: the Mac job already published, so "latest" is THIS
+            # Release, which has no Windows feed. Take the previous stable's.
+            PREV=$(gh release list -R "${GITHUB_REPOSITORY}" --exclude-pre-releases -L 10 --json tagName |
+              jq -r --arg t "${TAG}" '[.[] | select(.tagName != $t)][0].tagName // empty')
+            if [[ -z "${PREV}" ]]; then
+              echo "No previous stable release: starting a fresh Windows feed."
+            elif ASSETS=$(gh release view "${PREV}" -R "${GITHUB_REPOSITORY}" --json assets -q '.assets[].name') &&
+                grep -qx 'appcast-windows.xml' <<< "${ASSETS}"; then
+              gh release download "${PREV}" -R "${GITHUB_REPOSITORY}" -p appcast-windows.xml -O canonical-windows.xml
+              echo "Merging into the Windows feed of ${PREV}."
+            else
+              echo "Previous stable ${PREV} has no appcast-windows.xml (first Windows release): starting a fresh Windows feed."
+            fi
+          fi
+          if [[ ! -s canonical-windows.xml ]]; then
+            echo "No canonical Windows feed fetched: the feed starts with this item only."
+            rm -f canonical-windows.xml
+          fi
           python3 -I -B scripts/merge_appcast.py canonical-windows.xml dist-windows/appcast-windows.xml dist-windows/appcast-windows.xml
           echo "Final appcast-windows.xml:"; cat dist-windows/appcast-windows.xml
           echo "written=true" >> "$GITHUB_OUTPUT"
