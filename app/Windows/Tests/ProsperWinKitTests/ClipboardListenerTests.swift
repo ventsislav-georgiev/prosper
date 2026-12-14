@@ -22,6 +22,20 @@ final class ClipboardListenerTests: XCTestCase {
         var pauses: [Int] = []
         var written: [ClipboardContent] = []
         var listening = false
+        /// #2594: the owner's exe path (GetClipboardOwner and its process); nil is no owner or an unopened process.
+        var ownerExe: String?
+        var ownerReads = 0
+        /// #2594: CF_UNICODETEXT's GlobalSize when set; else the clip text's UTF-16 size with its NUL.
+        var textBytesOverride: Int?
+        /// #2594: the `maxUnits` of every decode (each call is one decode).
+        var decodeRequests: [Int] = []
+        /// #2594: the own-write formats set, in order.
+        var dataSets: [(name: String, bytes: [UInt8])] = []
+        /// #2594: runs inside the text decode (another writer changing the clipboard mid-read) and after CloseClipboard.
+        var duringTextRead: (() -> Void)?
+        var afterClose: (() -> Void)?
+        /// #2594: the calls in order ("seq", "open", "close", "write", "set:<name>").
+        var calls: [String] = []
 
         /// Another application's copy.
         func put(text: String? = nil, files: [String] = [], formats: [String: UInt32?] = [:]) {
@@ -31,28 +45,59 @@ final class ClipboardListenerTests: XCTestCase {
             sequence += 1
         }
 
-        func sequenceNumber() -> Int { sequence }
+        func sequenceNumber() -> Int { calls.append("seq"); return sequence }
         func addListener() -> Bool { listening = true; return true }
         func removeListener() { listening = false }
         func open() -> Bool {
             opens += 1
+            calls.append("open")
             if busyOpens > 0 {
                 busyOpens -= 1
                 return false
             }
             return true
         }
-        func close() { closes += 1 }
+        func close() {
+            closes += 1
+            calls.append("close")
+            if let afterClose {
+                self.afterClose = nil
+                afterClose()
+            }
+        }
         func hasFormat(named name: String) -> Bool { formats.keys.contains(name) }
         func dword(named name: String) -> UInt32? { formats[name] ?? nil }
+        func ownerExeName() -> String? { ownerReads += 1; return ownerExe }
         func files() -> [String] { fileReads += 1; return clipFiles }
-        func text() -> String? { textReads += 1; return clipText }
+        func textByteCount() -> Int? {
+            if let textBytesOverride { return textBytesOverride }
+            return clipText.map { ($0.utf16.count + 1) * 2 }
+        }
+        func text(maxUnits: Int) -> String? {
+            textReads += 1
+            decodeRequests.append(maxUnits)
+            if let duringTextRead {
+                self.duringTextRead = nil
+                duringTextRead()
+            }
+            return clipText.map { String(decoding: Array($0.utf16.prefix(maxUnits)), as: UTF16.self) }
+        }
         func write(_ content: ClipboardContent) -> Bool {
+            calls.append("write")
             written.append(content)
             switch content {
             case .text(let string): put(text: string)
             case .files(let paths): put(files: paths)
             }
+            return true
+        }
+        /// Adds the format to the clip without moving the sequence number (the fake's write already moved it).
+        func setData(named name: String, bytes: [UInt8]) -> Bool {
+            calls.append("set:" + name)
+            dataSets.append((name, bytes))
+            formats[name] = bytes.count >= 4
+                ? UInt32(bytes[0]) | UInt32(bytes[1]) << 8 | UInt32(bytes[2]) << 16 | UInt32(bytes[3]) << 24
+                : nil
             return true
         }
         func pause(milliseconds: Int) { pauses.append(milliseconds) }
@@ -113,6 +158,9 @@ final class ClipboardListenerTests: XCTestCase {
             [ClipboardListener.canIncludeInHistoryFormat: 0],
             // Present but not readable as a DWORD (fewer than 4 bytes): fail closed.
             [ClipboardListener.canIncludeInHistoryFormat: nil],
+            // #2594 (q1556 W4 c): CanUploadToCloudClipboard follows the same rule.
+            [ClipboardListener.canUploadToCloudFormat: 0],
+            [ClipboardListener.canUploadToCloudFormat: nil],
         ]
         for format in formats {
             let source = FakeSource()
@@ -136,8 +184,136 @@ final class ClipboardListenerTests: XCTestCase {
         XCTAssertEqual(listener.store.items.count, 1)
     }
 
-    /// Prosper's own copy-back (an older row) is read but records no row, by its sequence number; the next copy by
-    /// another app is recorded again.
+    /// #2594 (q1556 W4 c): CanUploadToCloudClipboard holding a non-zero DWORD allows history, alone and beside a
+    /// non-zero CanIncludeInClipboardHistory.
+    func testCanUploadToCloudNonZeroDoesNotSkip() throws {
+        let source = FakeSource()
+        let listener = try makeListener(source)
+        source.put(text: "cloud allowed clip", formats: [ClipboardListener.canUploadToCloudFormat: 1])
+        XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil, "a non-zero CanUploadToCloudClipboard skipped")
+        source.put(text: "both allowed clip", formats: [ClipboardListener.canUploadToCloudFormat: 7,
+                                                         ClipboardListener.canIncludeInHistoryFormat: 1])
+        XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil, "two non-zero Can* formats skipped")
+        XCTAssertEqual(listener.store.items.count, 2)
+    }
+
+    /// #2594 (q1556 W4 d): a clip whose owner exe is on the ignore list (any case, any folder) is concealed and its
+    /// text never read; an unknown owner exe, no owner, and an owner whose process did not open (nil) are read.
+    func testIgnoredOwnerExeSkipsAndAnUnknownOwnerDoesNot() throws {
+        XCTAssertTrue(ClipboardListener.ignoredOwnerExes.isSuperset(of: ["1password.exe", "bitwarden.exe", "keepass.exe",
+                                                                       "keepassxc.exe"]))
+        for exe in ["C:\\Program Files\\Bitwarden\\Bitwarden.exe", "C:\\Users\\example\\AppData\\Local\\1Password\\app\\8\\1Password.exe",
+                    "KeePassXC.exe"] {
+            let source = FakeSource()
+            let listener = try makeListener(source, "ignored\(exe)")
+            source.ownerExe = exe
+            source.put(text: "fake-password-456")
+            let decision = listener.clipboardDidUpdate()
+            XCTAssertTrue(decision != nil && decision?.kind == nil && decision?.record == nil, "\(exe) did not skip")
+            XCTAssertEqual(listener.store.items.count, 0, "\(exe) was recorded")
+            XCTAssertEqual(source.textReads + source.fileReads, 0, "\(exe): the ignored owner's clip was read")
+        }
+        for exe in ["C:\\Windows\\System32\\notepad.exe", nil] as [String?] {
+            let source = FakeSource()
+            let listener = try makeListener(source, "owner\(exe ?? "none")")
+            source.ownerExe = exe
+            source.put(text: "ordinary clip")
+            XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil, "\(exe ?? "no owner") skipped")
+            XCTAssertEqual(listener.store.items.count, 1)
+            XCTAssertEqual(source.ownerReads, 1)
+        }
+    }
+
+    /// #2594 (q1556 W4 b): another writer changes the clipboard while the listener reads it (inside the decode): the
+    /// read is dropped (nothing recorded, reported once, the clipboard closed), and the next update reads the newer
+    /// clip once.
+    func testSequenceChangingMidReadDropsTheRead() throws {
+        let source = FakeSource()
+        let listener = try makeListener(source)
+        var reports: [String] = []
+        listener.report = { reports.append($0) }
+        source.put(text: "older clip")
+        source.duringTextRead = { source.put(text: "newer clip") }
+        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "a read the sequence number moved under was not dropped")
+        XCTAssertEqual(listener.store.items.count, 0, "the mixed read was recorded")
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(source.opens, source.closes)
+
+        let next = listener.clipboardDidUpdate()
+        XCTAssertTrue(next?.record != nil, "the newer clip was not read on the next update")
+        XCTAssertEqual(listener.store.items.count, 1)
+        XCTAssertTrue(listener.store.items.first.map { listener.store.text(for: $0) } == "newer clip")
+        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "the newer clip was read twice")
+    }
+
+    /// #2594 (q1579 n2): a CF_UNICODETEXT over `maxTextUnits` by GlobalSize is never decoded past the preview: one
+    /// decode of `previewUnits`, and C2's oversize row (byteCount, no blob). At the cap exactly the clip is decoded in
+    /// full and C2 records it as text.
+    func testOversizeTextIsNeverDecodedAndRecordsTheOversizeRow() throws {
+        let source = FakeSource()
+        let listener = try makeListener(source)
+        let units = ClipboardListener.maxTextUnits + 1
+        source.put(text: "fake large clip preview")
+        source.textBytesOverride = units * 2
+        let decision = listener.clipboardDidUpdate()
+        XCTAssertEqual(source.decodeRequests, [ClipboardListener.previewUnits], "the oversize clip was decoded past its preview")
+        XCTAssertTrue(decision?.kind == .text, "the oversize clip did not decide .text")
+        XCTAssertTrue(decision?.record == .payloads([.oversizeText(byteCount: units, preview: "fake large clip preview")]),
+                      "the oversize clip was not C2's oversize row")
+        XCTAssertEqual(listener.store.items.count, 1)
+        XCTAssertTrue(listener.store.items.first?.blobFile == nil, "the oversize row has a blob")
+        XCTAssertEqual(listener.store.items.first?.byteCount, units)
+
+        source.put(text: "clip at the cap")
+        source.textBytesOverride = ClipboardListener.maxTextUnits * 2
+        let atCap = listener.clipboardDidUpdate()
+        XCTAssertEqual(source.decodeRequests.last, ClipboardListener.maxTextUnits)
+        XCTAssertTrue(atCap?.record == .payloads([.text("clip at the cap", encrypt: true)]), "the clip at the cap was not text")
+    }
+
+    /// #2594 (q1556 own writes): a copy-back writes the content, then the three own-write formats in the same open
+    /// section: the exclude format empty, both Can* formats DWORD 0; its own update is then concealed.
+    func testCopyBackSetsTheThreeOwnWriteFormats() throws {
+        let source = FakeSource()
+        let listener = try makeListener(source)
+        source.calls.removeAll()
+        XCTAssertTrue(listener.copy(.text("copied back")))
+        XCTAssertEqual(source.dataSets.map(\.name), [ClipboardListener.excludeFormat,
+                                                     ClipboardListener.canIncludeInHistoryFormat,
+                                                     ClipboardListener.canUploadToCloudFormat])
+        XCTAssertEqual(source.dataSets.map(\.bytes), [[], [0, 0, 0, 0], [0, 0, 0, 0]])
+        let open = source.calls.firstIndex(of: "open") ?? .max, write = source.calls.firstIndex(of: "write") ?? .max
+        let lastSet = source.calls.lastIndex { $0.hasPrefix("set:") } ?? .max
+        let close = source.calls.lastIndex(of: "close") ?? -1
+        XCTAssertTrue(open < write && write < lastSet && lastSet < close, "not one open section: \(source.calls)")
+        XCTAssertEqual(source.calls.filter { $0 == "open" }.count, 1)
+        let own = listener.clipboardDidUpdate()
+        XCTAssertTrue(own != nil && own?.kind == nil && own?.record == nil, "Prosper's own write was not concealed")
+        XCTAssertEqual(source.textReads, 0)
+    }
+
+    /// #2594 (q1579 n3): copy-back reads its sequence number after the last SetClipboardData and before
+    /// CloseClipboard. Another writer right after the close is then recorded (were the number read after the close,
+    /// that writer's number would be the skipped one).
+    func testCopyReadsTheSequenceNumberBeforeClose() throws {
+        let source = FakeSource()
+        let listener = try makeListener(source)
+        source.calls.removeAll()
+        source.afterClose = { source.put(text: "another writer right after the copy-back") }
+        XCTAssertTrue(listener.copy(.text("copied back")))
+        let lastSet = source.calls.lastIndex { $0.hasPrefix("set:") } ?? .max
+        let close = source.calls.lastIndex(of: "close") ?? -1
+        let sequenceRead = source.calls.indices.last { source.calls[$0] == "seq" && $0 < close }
+        XCTAssertTrue(sequenceRead.map { $0 > lastSet } == true, "no sequence read between the sets and close: \(source.calls)")
+        XCTAssertTrue(source.calls.last == "close", "the sequence number was read after close: \(source.calls)")
+
+        let other = listener.clipboardDidUpdate()
+        XCTAssertTrue(other?.record != nil, "the writer after the close was skipped as Prosper's own")
+        XCTAssertEqual(listener.store.items.count, 1)
+    }
+
+    /// Prosper's own copy-back (an older row) is read but records no row (#2594: its own-write formats conceal it, and
+    /// its sequence number is skipped besides); the next copy by another app is recorded again.
     func testOwnCopyBackSequenceNumberIsSkipped() throws {
         let source = FakeSource()
         let listener = try makeListener(source)
@@ -247,6 +423,30 @@ final class ClipboardListenerTests: XCTestCase {
         outside[1] = 0xFF
         XCTAssertTrue(DropFiles.decode(outside) == nil, "pFiles past the end decoded")
         XCTAssertTrue(DropFiles.decode(Array(bytes.prefix(12))) == nil, "a short header decoded")
+    }
+}
+
+/// #2594 (q1579 n1): MainQueuePump.drain's re-entry guard. A drain started inside a drain returns at once without
+/// running its body; the guard is free again after the outer one.
+final class ReentryGuardTests: XCTestCase {
+    func testReentrantRunReturnsAtOnce() {
+        let guarding = ReentryGuard()
+        var outer = 0, inner = 0
+        var innerRan: Bool?
+        var runningInside = false
+        let outerRan = guarding.run {
+            outer += 1
+            runningInside = guarding.isRunning
+            innerRan = guarding.run { inner += 1 }
+        }
+        XCTAssertTrue(outerRan)
+        XCTAssertTrue(runningInside)
+        XCTAssertEqual(outer, 1)
+        XCTAssertEqual(inner, 0, "the re-entrant drain ran its body")
+        XCTAssertTrue(innerRan == false, "the re-entrant drain did not report that it returned at once")
+        XCTAssertFalse(guarding.isRunning)
+        XCTAssertTrue(guarding.run { inner += 1 }, "the guard stayed shut after the outer drain")
+        XCTAssertEqual(inner, 1)
     }
 }
 

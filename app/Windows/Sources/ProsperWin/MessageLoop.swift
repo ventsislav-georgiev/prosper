@@ -121,12 +121,19 @@ struct MainQueuePump {
         drainFunction = unsafeBitCast(drainProc, to: Drain.self)
     }
 
+    /// #2594 (QA q1579 n1): shared by every copy of the pump (the tray's menu-loop pump holds a closure over it).
+    private let draining = ReentryGuard()
+
     /// Runs every block and job queued on the main queue so far (and those they queue, via the event on the next turn).
+    /// A drain called while one is running (a block that runs a nested modal loop whose WM_TIMER reaches the menu-loop
+    /// pump) returns at once: the outer drain goes on with the queue when the block returns.
     func drain() {
-        if let drainFunction, handle != nil {
-            drainFunction(nil)
-        } else {
-            _ = RunLoop.main.run(mode: .default, before: Date())
+        draining.run {
+            if let drainFunction, handle != nil {
+                drainFunction(nil)
+            } else {
+                _ = RunLoop.main.run(mode: .default, before: Date())
+            }
         }
     }
 

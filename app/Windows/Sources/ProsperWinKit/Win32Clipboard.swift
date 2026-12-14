@@ -16,3 +16,27 @@ extension Win32 {
     public static let gmemMoveable: UINT = 0x0002
 }
 #endif
+
+/// #2594 (QA q1579 n1): the main-queue drain's re-entry guard. MainQueuePump.drain (ProsperWin/MessageLoop.swift)
+/// runs through it, so a drain started from inside a drain (a main-queue block that runs a nested modal loop whose
+/// WM_TIMER reaches the menu-loop pump) returns at once instead of re-entering libdispatch's main-queue callback.
+/// Plain Swift, here beside the pump's other values so ProsperWinKitTests can drive it on the Mac too. One thread
+/// only (the loop thread), so no lock.
+public final class ReentryGuard {
+    private var running = false
+
+    public init() {}
+
+    /// True while `run`'s body runs.
+    public var isRunning: Bool { running }
+
+    /// Runs `body` unless a `run` of this guard is already under way; false when it did not run.
+    @discardableResult
+    public func run(_ body: () -> Void) -> Bool {
+        guard !running else { return false }
+        running = true
+        defer { running = false }
+        body()
+        return true
+    }
+}

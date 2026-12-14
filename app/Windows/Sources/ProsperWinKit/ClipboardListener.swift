@@ -13,6 +13,11 @@
 //   - Copy-back (`copy`): EmptyClipboard plus SetClipboardData (CF_UNICODETEXT, or CF_HDROP built as DROPFILES), then
 //     the new sequence number is C2's `skipHistoryChange`, so the WM_CLIPBOARDUPDATE of Prosper's own write records
 //     no history row.
+//   - #2594 (QA q1556 and q1579, binding before ship): the sequence number is read before and after each read inside
+//     one open section and a read it moved under is dropped; CanUploadToCloudClipboard = 0 and an ignored owner exe
+//     conceal like the formats above; CF_UNICODETEXT is capped by GlobalSize before decoding; every copy-back also
+//     sets ExcludeClipboardContentFromMonitorProcessing and both Can* formats as DWORD 0, and reads its sequence
+//     number before CloseClipboard.
 //
 // Every Win32 call sits behind `ClipboardSource` (Win32ClipboardSource below); the tests drive the listener with a fake
 // source and never touch the real clipboard. The listener, the DROPFILES codec and the privacy mapping are plain Swift
@@ -50,12 +55,21 @@ public protocol ClipboardSource: AnyObject {
     /// The first 4 bytes of the registered format `name` as a little-endian DWORD; nil when the format is absent or
     /// holds fewer than 4 bytes.
     func dword(named name: String) -> UInt32?
+    /// #2594 (q1556 W4 d): the exe file name of the process that owns the clipboard (GetClipboardOwner,
+    /// GetWindowThreadProcessId, OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW),
+    /// lowercased; nil when there is no owner window or its process does not open or name itself.
+    func ownerExeName() -> String?
     /// CF_HDROP's paths (DragQueryFileW); empty when there is none.
     func files() -> [String]
-    /// CF_UNICODETEXT, up to its first NUL; nil when there is none.
-    func text() -> String?
+    /// #2594 (q1579 n2): CF_UNICODETEXT's size in bytes (GlobalSize), read without decoding; nil when there is none.
+    func textByteCount() -> Int?
+    /// CF_UNICODETEXT, up to its first NUL and decoding at most `maxUnits` UTF-16 units; nil when there is none.
+    func text(maxUnits: Int) -> String?
     /// EmptyClipboard plus SetClipboardData for `content`. False when a call failed.
     func write(_ content: ClipboardContent) -> Bool
+    /// #2594: SetClipboardData of `bytes` under the registered format `name`, inside the open section after `write`.
+    /// False when a call failed.
+    func setData(named name: String, bytes: [UInt8]) -> Bool
     /// The backoff between two OpenClipboard attempts (Sleep).
     func pause(milliseconds: Int)
 }
@@ -74,8 +88,40 @@ public final class ClipboardListener {
     public static let viewerIgnoreFormat = "Clipboard Viewer Ignore"
     /// Skips only when it holds a zero DWORD; a non-zero DWORD allows history.
     public static let canIncludeInHistoryFormat = "CanIncludeInClipboardHistory"
+    /// #2594 (q1556 W4 c): the same rule as CanIncludeInClipboardHistory: a zero DWORD skips.
+    public static let canUploadToCloudFormat = "CanUploadToCloudClipboard"
     /// The C2 marker a privacy format maps onto (one of `ClipboardCapture.concealedMarkers`).
     public static let concealedMarker = "org.nspasteboard.ConcealedType"
+    /// #2594 (q1556 W4 d): the marker an ignored clipboard owner puts into the snapshot (with `concealedMarker`).
+    public static let ignoredOwnerMarker = "Prosper.IgnoredClipboardOwner"
+
+    /// #2594 (q1556 W4 d): the exe names whose clips are never read, compared lowercased and by file name only. Web and
+    /// Electron password managers set no privacy format, so their process is the only sign. Names as their Windows
+    /// desktop apps install them; "lastpass.exe" and "dashlane.exe" are the least certain (Dashlane retired its
+    /// desktop app; LastPass ships one through the Microsoft Store), kept because a name that never matches costs
+    /// nothing. A browser extension's copy is owned by the browser and is not covered (an accepted limit).
+    /// shortcut: one constant until Settings (W10) lets the user edit it; W10 reads it as the default.
+    public static let ignoredOwnerExes: Set<String> = [
+        "1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe", "dashlane.exe", "lastpass.exe",
+    ]
+
+    /// #2594 (Q1556 "W7 and W9, own writes"): what every Prosper write adds in the same open section, so its clip
+    /// stays out of Win+V history, the cloud clipboard and other monitors: the exclude format with no data, and both
+    /// Can* formats holding DWORD 0 (little-endian).
+    public static let ownWriteFormats: [(name: String, bytes: [UInt8])] = [
+        (excludeFormat, []),
+        (canIncludeInHistoryFormat, [0, 0, 0, 0]),
+        (canUploadToCloudFormat, [0, 0, 0, 0]),
+    ]
+
+    /// #2594 (q1579 n2): the CF_UNICODETEXT cap, in UTF-16 units (GlobalSize / 2), checked before any decoding. A
+    /// unit is at least one UTF-8 byte, so a clip over it is over C2's `maxTextBytes` for certain and gets C2's
+    /// oversize row; a clip at or under it is decoded and C2's own UTF-8 cap decides (a CJK clip between the two is
+    /// oversize there too). No clip the Mac would keep is cut to metadata here.
+    public static let maxTextUnits = ClipboardCapture.maxTextBytes
+    /// The units an oversize clip's preview decodes: room for the 140 characters the Mac's oversize row keeps
+    /// (`ClipboardCapture.textPayload`), surrogate pairs included.
+    public static let previewUnits = 280
 
     public let store: ClipboardStore
     private let source: any ClipboardSource
@@ -105,17 +151,28 @@ public final class ClipboardListener {
 
     /// WM_CLIPBOARDUPDATE: reads the clipboard into a snapshot, has C2 decide, and adds the decided rows to the store.
     /// Returns the decision; nil when nothing was read: the sequence number did not move, or the clipboard stayed
-    /// busy through every retry (the number is then left unseen, so the next update reads this clip).
+    /// busy through every retry (the number is then left unseen, so the next update reads this clip), or (#2594,
+    /// q1556 W4 b) the sequence number moved during the read, so what was read may mix two clips: it is dropped and
+    /// the number left unseen, and the WM_CLIPBOARDUPDATE the newer clip sends reads it once more.
     @discardableResult
     public func clipboardDidUpdate() -> CaptureDecision? {
-        let sequence = source.sequenceNumber()
-        guard sequence != lastSequence else { return nil }
-        guard let snapshot = withOpenClipboard({ read(sequence: sequence) }) else {
-            report("clipboard busy after \(Self.openRetries + 1) attempts; change \(sequence) not read")
+        guard source.sequenceNumber() != lastSequence else { return nil }
+        guard let outcome = withOpenClipboard({ readChecked() }) else {
+            report("clipboard busy after \(Self.openRetries + 1) attempts; change not read")
             return nil
         }
-        lastSequence = sequence
-        let decision = policy.decide(snapshot)
+        guard let read = outcome else {
+            report("clipboard changed during the read; dropped, the next update reads it")
+            return nil
+        }
+        lastSequence = read.snapshot.changeCount
+        var decision = policy.decide(read.snapshot)
+        // q1579 n2: an oversize CF_UNICODETEXT, decided by C2 on its preview, is recorded as C2's oversize text row
+        // (byteCount and preview, no blob), never as the preview's text.
+        if let oversize = read.oversizeUnits, decision.kind == .text, decision.record != nil {
+            let preview = read.snapshot.text ?? ""
+            decision.record = .payloads([.oversizeText(byteCount: oversize, preview: String(preview.prefix(140)))])
+        }
         if case .payloads(let payloads)? = decision.record {
             let date = Date()
             for payload in payloads { store.insertCaptured(store.sealCapture(payload, date: date)) }
@@ -123,18 +180,37 @@ public final class ClipboardListener {
         return decision
     }
 
-    /// Copy-back: puts `content` on the clipboard and records the new sequence number as Prosper's own, so its
-    /// update adds no history row. False when the clipboard stayed busy or a write call failed.
+    /// Copy-back: puts `content` on the clipboard with the own-write formats (`writeOwn`) and records the sequence
+    /// number as Prosper's own, so its update adds no history row. False when the clipboard stayed busy or the
+    /// content's write failed; a failed own-write format is reported and the copy still counts (the content is on
+    /// the clipboard, and its number must still be skipped).
     @discardableResult
     public func copy(_ content: ClipboardContent) -> Bool {
-        let wrote = withOpenClipboard { source.write(content) }
-        guard wrote == true else {
-            report("clipboard copy-back failed" + (wrote == nil ? " (busy)" : ""))
+        let outcome = withOpenClipboard { () -> (wrote: Bool, sequence: Int, failed: [String]) in
+            let written = Self.writeOwn(content, to: source)
+            // q1579 n3: read inside the open section, right after the last SetClipboardData: no other writer can
+            // run before CloseClipboard, so this is the number of Prosper's own write.
+            return (written.wrote, source.sequenceNumber(), written.failedFormats)
+        }
+        guard let outcome, outcome.wrote else {
+            report("clipboard copy-back failed" + (outcome == nil ? " (busy)" : ""))
             return false
         }
-        // Read after CloseClipboard: the number the WM_CLIPBOARDUPDATE for this write carries.
-        policy.skipHistoryChange = source.sequenceNumber()
+        if !outcome.failed.isEmpty {
+            report("clipboard copy-back: own-write format not set: " + outcome.failed.joined(separator: ", "))
+        }
+        policy.skipHistoryChange = outcome.sequence
         return true
+    }
+
+    /// #2594 (q1556 "own writes"): `content` and then every `ownWriteFormats` entry, on a clipboard the caller has
+    /// open. `wrote` is the content's write; `failedFormats` names the own-write formats that did not set (none are
+    /// tried when the content failed).
+    public static func writeOwn(_ content: ClipboardContent, to source: any ClipboardSource)
+        -> (wrote: Bool, failedFormats: [String]) {
+        guard source.write(content) else { return (false, []) }
+        let failed = ownWriteFormats.filter { !source.setData(named: $0.name, bytes: $0.bytes) }.map(\.name)
+        return (true, failed)
     }
 
     /// Copy-back of a history row: a textual row's text, a file row's path. Images are W8: false.
@@ -171,31 +247,62 @@ public final class ClipboardListener {
         return body()
     }
 
+    /// One read inside one open section (#2594, q1556 W4 b): the sequence number before and after it. Nil when the
+    /// two differ (the read is dropped). `oversizeUnits` is the CF_UNICODETEXT length in units when it was over
+    /// `maxTextUnits` (the snapshot's text is then only the preview).
+    private func readChecked() -> (snapshot: ClipboardSnapshot, oversizeUnits: Int?)? {
+        let before = source.sequenceNumber()
+        let read = read(sequence: before)
+        guard source.sequenceNumber() == before else { return nil }
+        return read
+    }
+
     /// The clipboard as C2's snapshot, read only as far as the decision reaches (markers, then files, then text), so a
-    /// concealed clip's text is never read.
-    private func read(sequence: Int) -> ClipboardSnapshot {
+    /// concealed clip's text is never read. CF_UNICODETEXT is measured by GlobalSize first (q1579 n2): over
+    /// `maxTextUnits` only `previewUnits` are decoded.
+    private func read(sequence: Int) -> (snapshot: ClipboardSnapshot, oversizeUnits: Int?) {
         var snapshot = ClipboardSnapshot(changeCount: sequence, markers: privacyMarkers())
-        if ClipboardCapture.isConcealed(snapshot.markers) { return snapshot }
+        if ClipboardCapture.isConcealed(snapshot.markers) { return (snapshot, nil) }
         snapshot.fileURLs = source.files().map { URL(fileURLWithPath: $0) }
-        if !snapshot.fileURLs.isEmpty { return snapshot }
-        snapshot.text = source.text()
-        return snapshot
+        if !snapshot.fileURLs.isEmpty { return (snapshot, nil) }
+        guard let bytes = source.textByteCount(), bytes > 0 else { return (snapshot, nil) }
+        let units = bytes / 2
+        if units > Self.maxTextUnits {
+            snapshot.text = source.text(maxUnits: Self.previewUnits)
+            return (snapshot, units)
+        }
+        snapshot.text = source.text(maxUnits: units)
+        return (snapshot, nil)
     }
 
     /// The Windows privacy formats present, each with `concealedMarker`: ExcludeClipboardContentFromMonitorProcessing
-    /// or "Clipboard Viewer Ignore" present, or CanIncludeInClipboardHistory present and not a non-zero DWORD (a
-    /// value that does not read as a DWORD is treated as zero: fail closed).
+    /// or "Clipboard Viewer Ignore" present, or CanIncludeInClipboardHistory or (#2594) CanUploadToCloudClipboard
+    /// present and not a non-zero DWORD (a value that does not read as a DWORD is treated as zero: fail closed). Then
+    /// (#2594, q1556 W4 d) the owner's exe on `ignoredOwnerExes`. Every check is a format test, a marker format's own
+    /// data or the owner window: no content format is fetched before the decision (q1556 W4 a).
     func privacyMarkers() -> Set<String> {
         var markers = Set<String>()
         for name in [Self.excludeFormat, Self.viewerIgnoreFormat] where source.hasFormat(named: name) {
             markers.insert(name)
         }
-        if source.hasFormat(named: Self.canIncludeInHistoryFormat),
-           (source.dword(named: Self.canIncludeInHistoryFormat) ?? 0) == 0 {
-            markers.insert(Self.canIncludeInHistoryFormat)
+        for name in [Self.canIncludeInHistoryFormat, Self.canUploadToCloudFormat]
+        where source.hasFormat(named: name) && (source.dword(named: name) ?? 0) == 0 {
+            markers.insert(name)
+        }
+        // Only asked when no format concealed the clip already: OpenProcess is the costliest check.
+        if markers.isEmpty, Self.ignoresOwner(source.ownerExeName()) {
+            markers.insert(Self.ignoredOwnerMarker)
         }
         if !markers.isEmpty { markers.insert(Self.concealedMarker) }
         return markers
+    }
+
+    /// Whether the clipboard owner's exe is on `ignoredOwnerExes`. No owner, or a process that does not open, is not
+    /// ignored (the clip is read): the ignore list is a second line after the privacy formats, and an unnamed owner
+    /// is the common case for clips whose owner window has closed, which would otherwise all be lost.
+    static func ignoresOwner(_ exe: String?) -> Bool {
+        guard let exe, let name = SecureFocus.exeName(fromImagePath: exe) else { return false }
+        return ignoredOwnerExes.contains(name)
     }
 
     /// #2569: the store in the data folder's clipboard folder, sealed with the DPAPI device key. The key is held in
@@ -316,13 +423,34 @@ public final class Win32ClipboardSource: ClipboardSource {
         return paths
     }
 
-    public func text() -> String? {
+    /// GetClipboardOwner's window, its process id, then the exe name through Win32Focus.processFacts (OpenProcess with
+    /// PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW; SecureFocus.swift, shared with W9).
+    public func ownerExeName() -> String? {
+        guard let owner = GetClipboardOwner() else { return nil }
+        var pid: DWORD = 0
+        guard GetWindowThreadProcessId(owner, &pid) != 0, pid != 0 else { return nil }
+        return Win32Focus.processFacts(pid).exe
+    }
+
+    /// GlobalSize of CF_UNICODETEXT's handle; no lock, no decoding.
+    public func textByteCount() -> Int? {
+        guard let handle = GetClipboardData(Win32.cfUnicodeText) else { return nil }
+        return Int(clamping: GlobalSize(handle))
+    }
+
+    public func text(maxUnits: Int) -> String? {
         withLocked(GetClipboardData(Win32.cfUnicodeText)) { raw, size -> String in
-            let units = raw.bindMemory(to: UInt16.self, capacity: size / 2)
-            let buffer = UnsafeBufferPointer(start: units, count: size / 2)
+            let count = min(size / 2, max(maxUnits, 0))
+            let units = raw.bindMemory(to: UInt16.self, capacity: count)
+            let buffer = UnsafeBufferPointer(start: units, count: count)
             let end = buffer.firstIndex(of: 0) ?? buffer.count
             return String(decoding: buffer.prefix(end), as: UTF16.self)
         }
+    }
+
+    public func setData(named name: String, bytes: [UInt8]) -> Bool {
+        let id = format(name)
+        return id != 0 && set(id, bytes)
     }
 
     public func write(_ content: ClipboardContent) -> Bool {
@@ -341,8 +469,10 @@ public final class Win32ClipboardSource: ClipboardSource {
     public func pause(milliseconds: Int) { Sleep(DWORD(clamping: milliseconds)) }
 
     /// GlobalAlloc(GMEM_MOVEABLE) with `bytes`, then SetClipboardData. On success the clipboard owns the memory; on
-    /// failure it is freed here.
+    /// failure it is freed here. Empty `bytes` (#2594: the exclude format, whose presence is all it says) become one
+    /// zero byte: a zero-size GMEM_MOVEABLE block is allocated discarded, and GlobalLock fails on it.
     private func set(_ format: UINT, _ bytes: [UInt8]) -> Bool {
+        let bytes = bytes.isEmpty ? [0] : bytes
         guard let memory = GlobalAlloc(Win32.gmemMoveable, SIZE_T(bytes.count)) else { return false }
         guard let target = GlobalLock(memory) else {
             _ = GlobalFree(memory)
