@@ -1,0 +1,43 @@
+name: windows-core
+
+# #2558: ProsperCore (app/Core, the platform-neutral package, #2557) builds and passes its tests with Swift for
+# Windows, the same toolchain line as the Mac build (Swift 6.4). It proves Foundation, Swift concurrency and the
+# shared logic on Windows before any Windows UI work (#2561). The package has no dependencies, so nothing of the Mac
+# app (MLX, Sparkle, libghostty) is resolved here. Runs only when the core or this file changes.
+
+on:
+  push:
+    branches: [main, 'ci/**']
+    paths: ['app/Core/**', '.github/workflows/windows-core.yml']
+  pull_request:
+    paths: ['app/Core/**', '.github/workflows/windows-core.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: ProsperCore (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Install Swift 6.4.3
+        uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+
+      - name: Toolchain
+        run: swift --version
+
+      - name: Build and test
+        working-directory: app/Core
+        run: swift test
