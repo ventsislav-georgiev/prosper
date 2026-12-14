@@ -51,6 +51,14 @@
    "note": "#2566: the decided off-main encode reaches the queue; killed by ClipboardCaptureReadTests/testAnOffMainImageReadsItsTextOnlyWhenRecorded"
   },
   {
+   "name": "2566-oversize-offmain-reads-text",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "            if ClipboardCapture.isOversizeImage(width: w, height: h) {\n                snap.image = shot\n                return (snap, nil)\n            }",
+   "new": "            if ClipboardCapture.isOversizeImage(width: w, height: h), captureQueue == nil {\n                snap.image = shot\n                return (snap, nil)\n            }",
+   "expect": "killed",
+   "note": "#2584: an oversize image on a queue monitor answers before any string read; killed by ClipboardCaptureReadTests/testAnOffMainOversizeImageReadsNoTextAndRecordsOneOversizeRow"
+  },
+  {
    "name": "2566-inline-row-dropped",
    "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
    "old": "else { store.insertCaptured(store.sealCapture(payload, date: Date())) }",

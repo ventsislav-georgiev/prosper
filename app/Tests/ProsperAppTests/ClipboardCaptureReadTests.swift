@@ -63,6 +63,15 @@ final class ClipboardCaptureReadTests: XCTestCase {
         return rep.representation(using: .png, properties: [:])!
     }
 
+    /// A 1-bit grey PNG of 7072 x 7072 pixels (50,013,184, over ClipboardCapture.maxImagePixels): about 6 MB of
+    /// zeroed bitmap, never a full-colour image of that size.
+    private func oversizePNG() -> Data {
+        let side = 7072
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 1, samplesPerPixel: 1,
+                                   hasAlpha: false, isPlanar: false, colorSpaceName: .deviceWhite, bytesPerRow: side / 8, bitsPerPixel: 1)!
+        return rep.representation(using: .png, properties: [:])!
+    }
+
     /// A concealed clip: the marker is tested before any read, so its string is never asked for, inline or off main.
     func testAConcealedClipsTextIsNeverRead() {
         for offMain in [false, true] {
@@ -116,6 +125,23 @@ final class ClipboardCaptureReadTests: XCTestCase {
             XCTAssertEqual(s.items.map(\.kind), record ? [.image] : [], "record \(record)")
             XCTAssertTrue(events.count == 1 && (events.first?.contains("\"image\"") ?? false), "record \(record): \(events)")
         }
+    }
+
+    /// An oversize image on an off-main monitor, history on: the monitor answers "image" from its pixel size and
+    /// never reads the string beside it (no fallback row is built for it); one metadata-only row is recorded.
+    func testAnOffMainOversizeImageReadsNoTextAndRecordsOneOversizeRow() {
+        let s = store(), m = monitor(s, offMain: true), pb = pasteboard()
+        m.captureHistory = true
+        var events: [String] = []
+        m.emitChange = { events.append($0) }
+        let provider = write(pb, text: "caption", extra: [.png: oversizePNG()])
+        m.poll(pb)
+        m.flushCaptures()
+        XCTAssertEqual(provider.asked, 0, "the string beside an oversize image was read")
+        XCTAssertEqual(s.items.map(\.kind), [.image])
+        XCTAssertTrue(s.items.first?.blobFile == nil && s.items.first?.byteCount == 0, "an oversize row holds no blob")
+        XCTAssertTrue(s.items.first?.preview.contains("too large") ?? false, "\(s.items.map(\.preview))")
+        XCTAssertTrue(events.count == 1 && (events.first?.contains("\"image\"") ?? false), "\(events)")
     }
 
     /// The switches reach the policy: history off records nothing but still emits; a suppress drops one event and
