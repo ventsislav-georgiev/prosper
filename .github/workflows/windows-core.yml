@@ -13,17 +13,41 @@ on:
   pull_request:
     paths: ['app/Core/**', 'app/Windows/**', '.github/workflows/windows-core.yml']
   workflow_dispatch:
+  # #2581 (W12): release.yml calls this workflow as its Windows build, so a release runs exactly these steps, the
+  # install, self-test and update checks included: an installer that fails them is never uploaded, and release.yml
+  # publishes only what this uploads. `tag` is the v* tag to build (checkout and package version); empty means the
+  # caller's ref and the non-tag version (latest stable tag plus -ci.<run>), which release.yml's dry run uses.
+  # `non_blocking` sets continue-on-error on the job, so a failed Windows build never fails the Mac release's run.
+  workflow_call:
+    inputs:
+      tag:
+        description: "v* tag to build and version the package from; empty: the caller's ref, version <latest stable>-ci.<run>"
+        type: string
+        default: ''
+      non_blocking:
+        description: "continue-on-error for the job (release.yml: true on a release, false on its dry run)"
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: "package version; the installer artifact is prosper-windows-x64-<version>"
+        value: ${{ jobs.core.outputs.version }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-core-${{ github.ref }}
+  # A call runs inside release.yml's run, where github.workflow is the caller's name and github.ref its ref: a group
+  # of its own per run, so a release never cancels, or is cancelled by, another run's Windows build.
+  group: ${{ github.workflow == 'windows-core' && format('windows-core-{0}', github.ref) || format('windows-core-call-{0}', github.run_id) }}
   cancel-in-progress: true
 
 jobs:
   core:
     name: ProsperCore (Windows)
+    continue-on-error: ${{ inputs.non_blocking == true }}
+    outputs:
+      version: ${{ steps.winver.outputs.version }}
     # windows-2022 keeps Visual Studio 2022: windows-latest moved to VS 18, whose MSVC STL rejects Swift 6.4.3's
     # Clang 21 ("STL1000: expected Clang 22 or newer"), and swift-crypto's BoringSSL (#2560) compiles C++ against it.
     # Move back once the Swift toolchain ships Clang 22.
@@ -33,6 +57,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          # Empty (every direct run, and release.yml's dry run): the event's own ref, as before #2581.
+          ref: ${{ inputs.tag }}
 
       - name: Install Swift 6.4.3
         uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
@@ -160,11 +187,17 @@ jobs:
       # the v* tag, the one source scripts/release.sh and release.yml use: a tag build takes its own tag; any other
       # build takes the latest stable vX.Y.Z tag (release.sh's rule, v0.0.0 when there is none) plus -ci.<run number>,
       # so a CI package never claims to be a release. `git ls-remote` reads the tags without deepening the shallow
-      # checkout.
+      # checkout. #2581: a call from release.yml with a tag input takes that tag first (a workflow_dispatch re-run of a
+      # release runs on a branch ref, so GITHUB_REF_NAME is not the tag there); a tag input that is not v* fails.
       - name: Resolve package version
         id: winver
+        env:
+          CALL_TAG: ${{ inputs.tag }}
         run: |
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -like 'v*') {
+          if ($env:CALL_TAG) {
+            if ($env:CALL_TAG -notlike 'v*') { throw "the tag input '$env:CALL_TAG' is not a v* tag" }
+            $version = $env:CALL_TAG.Substring(1)
+          } elseif ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -like 'v*') {
             $version = $env:GITHUB_REF_NAME.Substring(1)
           } else {
             $refs = git ls-remote --tags --refs origin 'refs/tags/v*'

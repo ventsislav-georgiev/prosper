@@ -30,6 +30,38 @@ name: Build & Release
 #   reset each update; first launch shows the Gatekeeper dialog).
 # Optional:
 #   HOMEBREW_TAP_TOKEN   — PAT with repo write on the Homebrew tap (cask auto-bump).
+#
+# Windows (#2581, W12; docs/windows-app-design.md sections 5 and 7). Beta, unsigned
+# code for now (operator ruling OQ-244), shipped through the same GitHub Release:
+#   windows-build   — calls windows-core.yml (workflow_call) with the tag, in
+#                     parallel with "release": build, test, stage, the Inno Setup
+#                     installer and the portable zip, install + self-test +
+#                     update + uninstall, then the artifact
+#                     prosper-windows-x64-<version>. A package that fails a check
+#                     is never uploaded, so never published.
+#   windows-publish — ubuntu-latest, after both: downloads that artifact, signs
+#                     the installer with SPARKLE_PRIVATE_KEY (Ed25519 through
+#                     scripts/windows_appcast.py, verified against SUPublicEDKey in
+#                     scripts/Info.plist before anything is published), merges the
+#                     item into releases/latest/download/appcast-windows.xml with
+#                     scripts/merge_appcast.py, and attaches the installer, the zip
+#                     and appcast-windows.xml to this tag's Release (Windows asset
+#                     names only; the Mac assets are never replaced). A beta's
+#                     appcast-windows.xml is also re-attached to the latest stable
+#                     release, as the Mac appcast.xml is. Without
+#                     SPARKLE_PRIVATE_KEY: installer and zip only, no appcast, a
+#                     warning.
+#   The Windows jobs never hold the Mac release: "release" needs neither of them,
+#   and on a release both are continue-on-error, so a Windows failure leaves the
+#   Mac job and the run green (the failed job is still shown).
+#
+# Windows dry run: workflow_dispatch on any ref with windows_dry_run = true (tag
+# not needed). The Mac job is skipped; windows-build builds the dispatched ref
+# with windows-core's non-tag version (latest stable tag plus -ci.<run>), and
+# windows-publish signs, verifies and writes appcast-windows.xml as on a release
+# but uploads everything as the workflow artifact
+# prosper-windows-dry-run-<version> and touches no GitHub Release. In a dry run
+# both Windows jobs are blocking, so a failure turns the run red.
 
 on:
   push:
@@ -38,8 +70,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "existing v* tag to (re)build (e.g. v2.90.0)"
-        required: true
+        description: "existing v* tag to (re)build (e.g. v2.90.0); required unless windows_dry_run"
+        required: false
+        default: ""
+      windows_dry_run:
+        description: "Windows dry run: build and sign the dispatched ref's Windows package, upload artifacts only, no Mac job, no Release"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -49,6 +86,8 @@ jobs:
     # xcode-27 (arm64, preview image) ships Xcode 27.0 = Swift 6.4, so the
     # `#if compiler(>=6.4)` macOS 27 paths (menu-bar sessions) are in the build;
     # the GA macos-26 image tops out at Xcode 26.6 and compiles them out.
+    # Skipped only by the Windows dry run; it never needs the Windows jobs.
+    if: ${{ !inputs.windows_dry_run }}
     runs-on: xcode-27
     steps:
       - name: Resolve version
@@ -57,6 +96,11 @@ jobs:
           REF_IN: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
         run: |
+          # The tag input became optional with the Windows dry run (#2581); a
+          # dispatch that is not a dry run still needs it.
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && -z "${REF_IN}" ]]; then
+            echo "::error::workflow_dispatch needs the tag input (or windows_dry_run)"; exit 1
+          fi
           # Tag push → github.ref_name is the tag; manual dispatch → inputs.tag.
           TAG="${REF_IN:-$REF_NAME}"
           if [[ -z "${TAG}" || "${TAG}" != v* ]]; then echo "::error::no v* tag to build (got '${TAG}')"; exit 1; fi
@@ -529,4 +573,164 @@ jobs:
           else
             git commit -m "prosper ${VERSION}"
             git push
+          fi
+
+  # #2581 (W12): the Windows package, windows-core.yml's own steps (header above).
+  windows-build:
+    uses: ./.github/workflows/windows-core.yml
+    permissions:
+      contents: read
+    with:
+      # Tag push: the tag; dispatch: inputs.tag; dry run: empty (the dispatched
+      # ref, version <latest stable>-ci.<run>).
+      tag: ${{ !inputs.windows_dry_run && (inputs.tag || github.ref_name) || '' }}
+      # continue-on-error on a release only; a dry run fails red.
+      non_blocking: ${{ !inputs.windows_dry_run }}
+
+  windows-publish:
+    needs: [release, windows-build]
+    # A release: after the Mac job succeeded (its Release exists). A dry run: the
+    # Mac job is skipped by design. Either way only after a green Windows build.
+    if: >-
+      ${{ !cancelled() && needs.windows-build.result == 'success' && needs.windows-build.outputs.version != '' &&
+      ((inputs.windows_dry_run && needs.release.result == 'skipped') ||
+      (!inputs.windows_dry_run && needs.release.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ !inputs.windows_dry_run }}
+    permissions:
+      contents: write  # gh release upload
+      actions: read    # gh run download of this run's Windows artifact
+    steps:
+      - name: Resolve Windows release
+        id: wver
+        env:
+          DRY_RUN: ${{ inputs.windows_dry_run == true }}
+          REF_IN: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          VERSION: ${{ needs.windows-build.outputs.version }}
+        run: |
+          # The version names files and URLs below: windows-core already checks
+          # its shape; check it again here, where it becomes a path.
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::unusable Windows package version '${VERSION}'"; exit 1
+          fi
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            # No Release: the URL is the one a tag v<version> would get.
+            TAG="v${VERSION}"
+          else
+            TAG="${REF_IN:-$REF_NAME}"
+            if [[ "${TAG}" != v* || "${TAG#v}" != "${VERSION}" ]]; then
+              echo "::error::Windows package version '${VERSION}' is not the release tag '${TAG}'"; exit 1
+            fi
+          fi
+          if [[ "${VERSION}" == *-* ]]; then PRERELEASE=true; else PRERELEASE=false; fi
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "is_prerelease=${PRERELEASE}"
+            echo "setup=Prosper-Setup-${VERSION}.exe"
+            echo "zip=Prosper-${VERSION}-portable.zip"
+            echo "dry_run=${DRY_RUN}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Windows version=${VERSION} tag=${TAG} prerelease=${PRERELEASE} dry_run=${DRY_RUN}"
+
+      - name: Checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          # The release's tag (its scripts/), or the dispatched ref in a dry run.
+          ref: ${{ steps.wver.outputs.dry_run != 'true' && steps.wver.outputs.tag || '' }}
+          persist-credentials: false
+
+      - name: Download the Windows package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.wver.outputs.version }}
+          SETUP: ${{ steps.wver.outputs.setup }}
+          ZIP: ${{ steps.wver.outputs.zip }}
+        run: |
+          mkdir -p dist-windows
+          # This run's artifact, uploaded by windows-core.yml's last step.
+          gh run download "${GITHUB_RUN_ID}" -R "${GITHUB_REPOSITORY}" \
+            -n "prosper-windows-x64-${VERSION}" -D dist-windows
+          for f in "${SETUP}" "${ZIP}"; do
+            [[ -s "dist-windows/$f" ]] || { echo "::error::dist-windows/$f missing or empty in the artifact"; ls -l dist-windows; exit 1; }
+          done
+          ls -l dist-windows
+
+      - name: Self-test the signer
+        # RFC 8032 vectors through the runner's OpenSSL, the merge, the key forms.
+        run: |
+          openssl version
+          python3 -I -B scripts/windows_appcast_test.py
+
+      - name: Sign the installer + write appcast-windows.xml
+        id: appcast
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          VERSION: ${{ steps.wver.outputs.version }}
+          TAG: ${{ steps.wver.outputs.tag }}
+          SETUP: ${{ steps.wver.outputs.setup }}
+        run: |
+          if [[ -z "${SPARKLE_PRIVATE_KEY}" ]]; then
+            echo "::warning::SPARKLE_PRIVATE_KEY not set — publishing the Windows installer and zip without appcast-windows.xml (no update feed)."
+            echo "written=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Writes nothing and fails unless the signature verifies against
+          # SUPublicEDKey (scripts/Info.plist).
+          python3 -I -B scripts/windows_appcast.py \
+            --installer "dist-windows/${SETUP}" --version "${VERSION}" \
+            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${SETUP}" \
+            --out dist-windows/appcast-windows.xml
+          # Fold the item into the canonical Windows feed (the one GitHub serves as
+          # "latest"), as the Mac job does for appcast.xml. A first release has none.
+          curl -fsSL -o canonical-windows.xml \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows.xml" || true
+          python3 -I -B scripts/merge_appcast.py canonical-windows.xml dist-windows/appcast-windows.xml dist-windows/appcast-windows.xml
+          echo "Final appcast-windows.xml:"; cat dist-windows/appcast-windows.xml
+          echo "written=true" >> "$GITHUB_OUTPUT"
+
+      - name: Dry run — upload as workflow artifacts
+        if: ${{ steps.wver.outputs.dry_run == 'true' }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: prosper-windows-dry-run-${{ steps.wver.outputs.version }}
+          path: dist-windows
+          if-no-files-found: error
+
+      - name: Attach to the GitHub Release
+        if: ${{ steps.wver.outputs.dry_run != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.wver.outputs.tag }}
+          SETUP: ${{ steps.wver.outputs.setup }}
+          ZIP: ${{ steps.wver.outputs.zip }}
+          WRITTEN: ${{ steps.appcast.outputs.written }}
+        run: |
+          FILES=("dist-windows/${SETUP}" "dist-windows/${ZIP}")
+          if [[ "${WRITTEN}" == "true" ]]; then FILES+=(dist-windows/appcast-windows.xml); fi
+          # --clobber replaces only assets of these names (a re-run's Windows
+          # files); the Mac zip and appcast.xml have other names and are untouched.
+          gh release upload "${TAG}" "${FILES[@]}" --clobber -R "${GITHUB_REPOSITORY}"
+          echo "Attached to ${TAG}: ${FILES[*]##*/}"
+
+      - name: Update stable Windows feed with beta item
+        # As the Mac "Update stable feed with beta item": a beta Release is not
+        # "latest", so re-attach the merged feed to the latest stable release.
+        if: ${{ steps.wver.outputs.dry_run != 'true' && steps.wver.outputs.is_prerelease == 'true' && steps.appcast.outputs.written == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.wver.outputs.version }}
+        run: |
+          STABLE=$(gh release list -R "${GITHUB_REPOSITORY}" --exclude-pre-releases -L 1 \
+            --json tagName -q '.[0].tagName' 2>/dev/null || true)
+          if [[ -z "${STABLE}" ]]; then
+            STABLE=$(gh release view -R "${GITHUB_REPOSITORY}" --json tagName -q .tagName 2>/dev/null || true)
+          fi
+          if [[ -n "${STABLE}" ]]; then
+            gh release upload "${STABLE}" dist-windows/appcast-windows.xml --clobber -R "${GITHUB_REPOSITORY}"
+            echo "Updated stable Windows feed (${STABLE}) to include beta ${VERSION}."
+          else
+            echo "::warning::No stable release found to host the beta appcast-windows.xml — Windows beta users won't see it via the latest feed until a stable release exists."
           fi
