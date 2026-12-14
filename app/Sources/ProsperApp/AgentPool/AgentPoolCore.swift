@@ -278,8 +278,10 @@ enum AgentPoolCore {
     /// the move after a refusal, its account in `exclude`): `place` (#1261). A request pins (or moves) its key to the
     /// account; a quota check only touches a pin it follows.
     /// `followed` is true when a pin gave the answer (#1259 R1259-a). `share` (#1677) only steers `place`; a pin is followed whatever its use.
+    /// #2556: `usage` (label -> last usage sample) only steers `place`, as `share` does.
     static func route(_ state: AgentPoolState, key: String?, quotaCheck: Bool, model: String?,
                       exclude: Set<String>, now: Double, share: Double = exhaustedDefault,
+                      usage: [String: AgentPoolUsageSample] = [:],
                       harness: any PoolHarness = ClaudeHarness()) -> (account: String?, state: AgentPoolState, followed: Bool) {
         guard let key, AgentPoolState.validPinKey(key) else {
             return (pick(state, model: model, exclude: exclude, now: now, harness: harness), state, false)
@@ -296,7 +298,8 @@ enum AgentPoolCore {
             && eligible(state.accounts[n], model: model, now: now, harness: harness) }
         // followed: the answer came from a pin, not from `place`; its reply then leaves `current` where it is.
         let pinned = ([live.pins[key]?.account].compactMap { $0 } + siblings).first(where: usable)
-        guard let name = pinned ?? place(state, model: model, exclude: exclude, now: now, share: share, harness: harness) else {
+        guard let name = pinned ?? place(state, model: model, exclude: exclude, now: now, share: share, usage: usage,
+                                         harness: harness) else {
             return (nil, state, false)
         }
         var st = state
@@ -319,8 +322,12 @@ enum AgentPoolCore {
     /// #1677: below 1.0, `share` (the pane's "Move off an account at") is a soft preference: an account whose utilization
     /// now is at or above it ranks after every account under it, before the full ones; all over: the order above. It
     /// never excludes, so it never turns an answer into none. At 1.0 (or NaN) no account is over without being full.
+    /// #2556: the week weighs in through `usage` (weekPace): the score is multiplied by the pace, an account under
+    /// `weekPaceFloor` ranks with the over-share ones (tier 1), one whose week is spent with the full ones. No sample:
+    /// pace 1, the order above unchanged.
     static func place(_ state: AgentPoolState, model: String?, exclude: Set<String>, now: Double,
-                      share: Double = exhaustedDefault, harness: any PoolHarness = ClaudeHarness()) -> String? {
+                      share: Double = exhaustedDefault, usage: [String: AgentPoolUsageSample] = [:],
+                      harness: any PoolHarness = ClaudeHarness()) -> String? {
         var live = state
         live.expirePins(now: now)
         var sessions: [String: Set<Substring>] = [:]   // bounded by the pin cap
@@ -331,8 +338,9 @@ enum AgentPoolCore {
             let row = state.accounts[n].flatMap { state.capacity[$0.id] }
             if let row, !row.isValid { return (2, 0) }
             let util = row.flatMap { r in r.reset.map { $0 > now ? r.maxUtilization : 0 } } ?? 0
-            let score = (1 - util) * AgentPoolCapacity.capacity(of: row, among: rows) / Double((sessions[n]?.count ?? 0) + 1)
-            return (util >= 1 ? 2 : util >= share ? 1 : 0, score.isFinite && score > 0 ? score : 0)
+            let pace = weekPace(state.accounts[n], usage[n], model: model, now: now, harness: harness)
+            let score = (1 - util) * AgentPoolCapacity.capacity(of: row, among: rows) / Double((sessions[n]?.count ?? 0) + 1) * pace
+            return (util >= 1 || pace <= 0 ? 2 : util >= share || pace < weekPaceFloor ? 1 : 0, score.isFinite && score > 0 ? score : 0)
         }
         let ready = state.order.filter { state.accounts[$0]?.harness == harness.id && !exclude.contains($0)
             && eligible(state.accounts[$0], model: model, now: now, harness: harness) }
@@ -345,6 +353,29 @@ enum AgentPoolCore {
             if a.rank.score != b.rank.score { return a.rank.score > b.rank.score }
             return a.reset != b.reset ? a.reset < b.reset : labelFirst(a.name, b.name)
         }?.name
+    }
+
+    /// #2556: below this pace an account ranks after every account on pace (it ran its week down faster than the clock).
+    static let weekPaceFloor = 0.5
+
+    /// #2556: how well `account`'s weekly windows will last, at most 1: for each claim of `model` other than five_hour with
+    /// a fresh sample (AgentPlanUsage.fresh: before its reset, or with no reset inside the window after the sample), the
+    /// free share of the week (1 - used) over the share of the week still to run (reset - now over seven days, at most 1;
+    /// no reset: 1); the lowest of them and 1. 1 = on or under pace, or nothing known; 0 or below = the week is spent. A
+    /// week that resets soon has little left to run, so its free share goes far: 94% used 50.7 h before the reset is 0.2,
+    /// 65% used 47.7 h before it is 1. Outside data: utils keeps each sample in 0...100 and fresh needs a finite clock
+    /// and a reset after it, so `left` is above 0 and every quotient finite.
+    static func weekPace(_ account: AgentPoolState.Account?, _ sample: AgentPoolUsageSample?, model: String?, now: Double,
+                         harness: any PoolHarness = ClaudeHarness()) -> Double {
+        guard let sample else { return 1 }
+        let reset = account?.reset ?? [:]
+        var pace = 1.0
+        for claim in harness.claims(for: model) where claim != fiveHour {
+            guard let used = AgentPlanUsage.fresh(claim, util: sample.util, at: sample.at, reset: reset, now: now)?.value else { continue }
+            let left = reset[claim].map { min(1, (Double($0) - now) / AgentPlanUsage.weekWindow) } ?? 1
+            pace = min(pace, (1 - used) / left)
+        }
+        return pace
     }
 
     /// #1855: how long `place` ranks an account last after it refused a placement with a 429 that spent nothing: the

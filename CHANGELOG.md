@@ -18,6 +18,11 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
+## v2.199.0 *(unreleased)*
+
+- Agent Account Pool: new sessions now stay off an account that is spending its weekly limit faster than its week runs
+  out, and a session whose startup check one account refuses now starts on another account instead of failing. (#2556)
+
 ## v2.198.0
 
 - X-ray: tabs fill in about a second after opening instead of waiting about 10 seconds, and their reads stay on the

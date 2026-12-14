@@ -3,13 +3,6 @@
  "filter": "AgentPoolThrottleMoveTests|AgentPoolThrottleLogTests|AgentPoolPlacementTests",
  "mutants": [
   {
-   "name": "replace-ignores-unified",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
-   "old": "head.flatMap({ harness.pinKey($0) }) != nil, ex.unified {",
-   "new": "head.flatMap({ harness.pinKey($0) }) != nil {",
-   "expect": "killed"
-  },
-  {
    "name": "shun-ignores-unified",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolConnection.swift",
    "old": "if routed == \"place\", ex.unified {",

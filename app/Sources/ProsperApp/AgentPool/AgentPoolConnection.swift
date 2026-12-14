@@ -467,19 +467,22 @@ final class AgentPoolConnection: @unchecked Sendable {
             // #1677: the pane's "Move off an account at" steers new placements only; exhaustion stays at 1.0.
             let share = config.exhaustedThreshold
             var skipped: String?
+            // #2556: each account's last usage sample lets the week weigh in on a placement. Read before the mutate:
+            // usageSamples takes the lock that store.mutate holds.
+            let usage = store.usageSamples()
             picked = store.mutate { st -> String? in
                 var exclude = tried.union(st.refusedLabels)
                 var (name, next, f) = AgentPoolCore.route(st, key: key, quotaCheck: quotaCheck, model: model,
-                                                       exclude: exclude, now: now, share: share, harness: harness)
+                                                       exclude: exclude, now: now, share: share, usage: usage, harness: harness)
                 if name == nil, lastResort(st) {
                     anyway = true
                     exclude = tried
                     (name, next, f) = AgentPoolCore.route(st, key: key, quotaCheck: quotaCheck, model: model, exclude: exclude, now: now, share: share,
-                                                       harness: harness)
+                                                       usage: usage, harness: harness)
                 }
                 // The account a placement at 1.0 would have taken, when the share moved it elsewhere (only below 1.0).
                 if share < AgentPoolCore.exhaustedDefault, !f, let name,
-                   let plain = AgentPoolCore.place(st, model: model, exclude: exclude, now: now, harness: harness), plain != name {
+                   let plain = AgentPoolCore.place(st, model: model, exclude: exclude, now: now, usage: usage, harness: harness), plain != name {
                     skipped = plain
                 }
                 st = next
@@ -894,9 +897,10 @@ final class AgentPoolConnection: @unchecked Sendable {
         if movedFrom != nil { next = .pinnedBack }
         // #1855: a keyed quota check (nothing spent: this is the snippet path) is re-placed ONCE on another account,
         // the refusing one excluded (it is in `tried`); no same-account retry, no wait. A second refusal is returned.
-        // #1878: only a 429 with the unified rate-limit headers; one without them is upstream refusing the check itself
-        // (every account refuses it while serving real work), so a second account would only spend a second refusal.
-        if replayable, quotaCheck, replacedFrom == nil, attempts < maxAttempts, head.flatMap({ harness.pinKey($0) }) != nil, ex.unified {
+        // #2556: with or without the unified rate-limit headers. #1878 returned a bare one at once (upstream refusing the
+        // check itself, on every account), but the refusals proved account-bound (most of a day's came from its busiest
+        // account) and a returned one fails the session's start; a second account costs one more max_tokens 1 call.
+        if replayable, quotaCheck, replacedFrom == nil, attempts < maxAttempts, head.flatMap({ harness.pinKey($0) }) != nil {
             next = .replace
         }
         // #1855: an account that refused a placement ranks last in place() for a short while (memory only, no write).

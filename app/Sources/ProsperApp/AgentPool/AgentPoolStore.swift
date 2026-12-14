@@ -217,6 +217,9 @@ final class AgentPoolStore: @unchecked Sendable {
 
     func usageSample(_ label: String) -> AgentPoolUsageSample? { lock.withLock { usage[label] } }
 
+    /// #2556: every account's last sample (label -> sample), for placement; read before a mutate, never inside one.
+    func usageSamples() -> [String: AgentPoolUsageSample] { lock.withLock { usage } }
+
     /// QA #739 F2: a replaced token's sample is not the new token's usage.
     func forgetUsage(_ label: String) { _ = lock.withLock { usage.removeValue(forKey: label) } }
 

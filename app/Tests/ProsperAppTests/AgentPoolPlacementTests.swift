@@ -448,4 +448,122 @@ final class AgentPoolPlacementTests: XCTestCase {
         st.shun(orgC, seconds: 10, now: .nan)
         XCTAssertEqual(st.shunned, [orgB: t0 + 71], "a bad clock changes nothing")
     }
+
+    // MARK: #2556: the week weighs in (weekPace): a nearly spent week stops taking new sessions well before it runs out
+
+    /// A sample of `util` (claim -> fraction) taken a minute before t0.
+    private func sample(_ util: [String: Double]) -> AgentPoolUsageSample { AgentPoolUsageSample(util: util, at: t0 - 60) }
+
+    /// `st` with each account's weekly reset `seven_day` set (its five-hour one kept).
+    private func weekly(_ st: AgentPoolState, _ resets: [String: Int]) -> AgentPoolState {
+        var st = st
+        for (n, r) in resets { st.accounts[n]?.reset["seven_day"] = r }
+        return st
+    }
+
+    private func pace(_ week: Double, reset: Int?, model: String? = opus, util: [String: Double]? = nil, at: Double = t0 - 60) -> Double {
+        let acct = AgentPoolState.Account(id: "id-example-x", reset: reset.map { ["seven_day": $0, "seven_day_opus": $0] } ?? [:])
+        return AgentPoolCore.weekPace(acct, AgentPoolUsageSample(util: util ?? ["seven_day": week], at: at), model: model, now: t0)
+    }
+
+    /// The reported pool at 11:20Z: A 94% of a week resetting in 50 h 40 min (182400 s), B 4% resetting in 158 h 40 min
+    /// (571200 s), C 65% resetting in 47 h 40 min (171600 s). Pace = free share / share of the week left (604800 s).
+    func testWeekPaceOnTheReportedNumbers() {
+        XCTAssertEqual(pace(0.94, reset: Int(t0) + 182_400), 0.06 / (182_400.0 / 604_800), accuracy: 1e-9, "about 0.2")
+        XCTAssertEqual(pace(0.04, reset: Int(t0) + 571_200), 1, "0.96 / 0.944: on pace, capped at 1")
+        XCTAssertEqual(pace(0.65, reset: Int(t0) + 171_600), 1, "0.35 / 0.284: the week resets soon, so 65% is on pace")
+        XCTAssertLessThanOrEqual(pace(1.0, reset: Int(t0) + 182_400), 0, "a spent week")
+        XCTAssertEqual(AgentPoolCore.weekPace(nil, nil, model: opus, now: t0), 1, "no sample: nothing known")
+    }
+
+    /// Only a fresh sample of the model's weekly claims counts; the five-hour claim never does; a reset further out than a
+    /// week counts as a whole week; the lowest claim decides.
+    func testWeekPaceReadsTheFreshWeeklyClaimsOfTheModelOnly() {
+        XCTAssertEqual(pace(0.94, reset: Int(t0)), 1, "the week rolled over at t0: the sample is the old week's")
+        XCTAssertEqual(pace(0.94, reset: nil), 0.06, accuracy: 1e-9, "no reset, a sample inside the window: a whole week left")
+        XCTAssertEqual(pace(0.94, reset: nil, at: t0 - 604_800), 1, "no reset, a sample a week old: stale")
+        XCTAssertEqual(pace(0, reset: Int(t0) + 302_400, util: ["five_hour": 0.99]), 1, "the five-hour claim is not the week")
+        XCTAssertEqual(pace(0.9, reset: Int(t0) + 30 * 86_400), 0.1, accuracy: 1e-9, "a reset past a week: one week left")
+        let opusWeek = ["seven_day": 0.1, "seven_day_opus": 0.9]
+        XCTAssertEqual(pace(0, reset: Int(t0) + 302_400, util: opusWeek), 0.2, accuracy: 1e-9, "opus reads its own weekly: 0.1 / 0.5")
+        XCTAssertEqual(pace(0, reset: Int(t0) + 302_400, model: "claude-haiku-5", util: opusWeek), 1, "haiku does not read the opus weekly")
+    }
+
+    /// The reported pool: A (a bigger plan, 4 $/pt) 5h 13% with 8 sessions, B 5h 2% with 9, C 5h 36% with 6. Without the
+    /// week A scores 0.87 x 4 / 9 = 0.39 against B 0.098 and C 0.091 and takes every new session (the reported fault).
+    /// With the week A (pace 0.2) ranks after B and C: B, the one with the most week left, gets it, and the pin.
+    func testNearlySpentWeekStopsNewSessionsOnTheReportedNumbers() {
+        let st = weekly(pool(rows: [orgA: row(cap: 1, util: 0.13), orgB: row(util: 0.02), orgC: row(util: 0.36)],
+                             pins: sessions(8, on: orgA).merging(sessions(9, on: orgB, from: 20)) { a, _ in a }
+                                .merging(sessions(6, on: orgC, from: 40)) { a, _ in a }),
+                        [orgA: Int(t0) + 182_400, orgB: Int(t0) + 571_200, orgC: Int(t0) + 171_600])
+        let usage = [orgA: sample(["five_hour": 0.13, "seven_day": 0.94]), orgB: sample(["five_hour": 0.02, "seven_day": 0.04]),
+                     orgC: sample(["five_hour": 0.36, "seven_day": 0.65])]
+        XCTAssertEqual(place(st), orgA, "the parent's order: the week is not read")
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, usage: usage), orgB)
+        let r = AgentPoolCore.route(st, key: "sess-example-90/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: usage)
+        XCTAssertEqual(r.account, orgB)
+        XCTAssertFalse(r.followed)
+        XCTAssertEqual(r.state.pins["sess-example-90/"]?.account, orgB)
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [orgB, orgC], now: t0, usage: usage), orgA,
+                       "a soft preference: only A left, still placed")
+    }
+
+    /// A running conversation on the nearly spent account keeps its pin (its prompt cache lives there); a pin idle more than
+    /// the hour (the cache gone: the existing re-pin point) is placed again, now off A.
+    func testNearlySpentWeekNeverMovesARunningConversation() {
+        let base = pool([orgA, orgB], rows: [orgA: row(cap: 1)], pins: ["sess-example-1/": orgA])
+        let usage = [orgA: sample(["seven_day": 0.94])]
+        let live = weekly(base, [orgA: Int(t0) + 182_400])
+        let r = AgentPoolCore.route(live, key: "sess-example-1/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: usage)
+        XCTAssertEqual(r.account, orgA)
+        XCTAssertTrue(r.followed)
+        var idle = live
+        idle.pins["sess-example-1/"]?.seen = t0 - 3601
+        let moved = AgentPoolCore.route(idle, key: "sess-example-1/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: usage)
+        XCTAssertEqual(moved.account, orgB)
+        XCTAssertFalse(moved.followed)
+        XCTAssertEqual(route(idle, "sess-example-1/").account, orgA, "the parent's order: back on A")
+    }
+
+    /// Below the floor (0.5) an account ranks after every account on pace, whatever its score; at or above it the score is
+    /// only scaled. A 12 $/pt, B 1 $/pt, both empty. A's week 77.5% used, half a week left: 0.45, under the floor: B.
+    /// 70% used: 0.6, A's 12 x 0.6 = 7.2 still beats B's 1: A.
+    func testWeekPaceFloorAndScale() {
+        let st = weekly(pool([orgA, orgB], rows: [orgA: row(cap: 3), orgB: row(cap: 0.25)]), [orgA: Int(t0) + 302_400])
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, usage: [orgA: sample(["seven_day": 0.775])]), orgB)
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, usage: [orgA: sample(["seven_day": 0.7])]), orgA)
+        // Equal plans: A at pace 0.6 scores 0.6 against B's 1: B (unscaled, the tie would go to A by label).
+        let even = weekly(pool([orgA, orgB]), [orgA: Int(t0) + 302_400])
+        XCTAssertEqual(AgentPoolCore.place(even, model: opus, exclude: [], now: t0, usage: [orgA: sample(["seven_day": 0.7])]), orgB)
+        XCTAssertEqual(place(even), orgA)
+    }
+
+    /// A spent week ranks with the full accounts (tier 2), not with the over-pace ones: B's five-hour window is full, C's
+    /// week is spent; both last, both scoring 0, the label gives B (over-pace C would come first).
+    func testSpentWeekRanksWithTheFullOnes() {
+        let st = weekly(pool([orgB, orgC], current: orgB, rows: [orgB: row(util: 1)]), [orgC: Int(t0) + 302_400])
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, usage: [orgC: sample(["seven_day": 1.0])]), orgB)
+    }
+
+    /// Balanced pools place exactly as before: every account on pace (20% used, five days left: 0.8 / 0.71; 65% two days
+    /// before the reset) or with no sample gives the parent's answer, for every case of this class's score rows.
+    func testOnPaceWeeksPlaceAsBefore() {
+        let cases: [AgentPoolState] = [
+            pool(),
+            pool(rows: [orgA: row(cap: 3, util: 0.25), orgB: row(cap: 0.25, util: 0), orgC: row(cap: 0, points: 0, util: 0.125)],
+                 pins: ["x/": orgC]),
+            pool([orgA, orgB], rows: [orgA: row(cap: 3), orgB: row(cap: 0.25)], pins: sessions(11, on: orgA)),
+            pool([orgA, orgB], rows: [orgA: row(cap: 3), orgB: row(cap: 0.25)], pins: sessions(12, on: orgA)),
+            pool(rows: [orgA: row(util: 0.95)]),
+            pool(resets: [orgB: Int(t0) + 100, orgC: Int(t0) + 50]),
+        ]
+        let resets = [orgA: Int(t0) + 432_000, orgB: Int(t0) + 432_000, orgC: Int(t0) + 171_600]
+        let usage = [orgA: sample(["seven_day": 0.2]), orgB: sample(["seven_day": 0.2]), orgC: sample(["seven_day": 0.65])]
+        for (i, st) in cases.enumerated() {
+            let w = weekly(st, resets)
+            XCTAssertEqual(AgentPoolCore.place(w, model: opus, exclude: [], now: t0, usage: usage), place(st), "case \(i)")
+            XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, usage: [:]), place(st), "case \(i), no samples")
+        }
+    }
 }
