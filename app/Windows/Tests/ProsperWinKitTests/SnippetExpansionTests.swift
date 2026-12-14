@@ -61,6 +61,8 @@ final class SnippetExpansionTests: XCTestCase {
         var reports: [String] = []
         let keyboard: WindowsSnippetKeyboard
         let router: KeyboardHookRouter
+        /// #2599: the work the keyboard schedules with a delay (the clipboard restore), kept until a row runs it.
+        let delayed: DelayedWork
 
         var reading: FocusReading {
             get { script.reading }
@@ -69,17 +71,22 @@ final class SnippetExpansionTests: XCTestCase {
         var focusReads: Int { script.reads }
 
         init(json: String = SnippetExpansionTests.json,
-             preferences: WindowsSnippetPreferences = WindowsSnippetPreferences(autoExpandActive: true)) {
+             preferences: WindowsSnippetPreferences = WindowsSnippetPreferences(autoExpandActive: true),
+             clipboard: FakeSnippetClipboard? = nil) {
             let recorder = SyntheticKeyRecorder()
             let script = FocusScript()
             let library = WindowsSnippetLibrary(read: { Data(json.utf8) })
             let sends = SendScript()
+            let delayed = DelayedWork()
             let keyboard = WindowsSnippetKeyboard(send: { sends.result(recorded: recorder.send($0)) },
                                                   schedule: { recorder.schedule($0) },
-                                                  focus: { script.read() })
+                                                  focus: { script.read() },
+                                                  clipboard: clipboard,
+                                                  scheduleAfter: { delayed.add($0, $1) })
             self.recorder = recorder
             self.script = script
             self.sends = sends
+            self.delayed = delayed
             self.keyboard = keyboard
             router = WindowsSnippets.router(library: library, preferences: preferences, keyboard: keyboard,
                                             focus: { script.read() })
@@ -443,7 +450,15 @@ final class SnippetExpansionTests: XCTestCase {
 
     // MARK: - A key through between the fire and the injection (QA q1580)
 
-    static let droppedForKeyThrough = "snippet: injection dropped, a key went through before it"
+    /// QA q1587 n3: the literal, so a report that loses the "trigger key lost" wording fails these rows.
+    static let droppedForKeyThrough = "snippet: injection dropped, a key went through before it; trigger key lost"
+
+    /// QA q1587 n3: the dropped batch's report says the swallowed trigger key is lost (it is not typed back).
+    func testADroppedBatchReportsTheTriggerKeyLost() {
+        XCTAssertTrue(WindowsSnippetKeyboard.droppedForKeyThrough.contains("trigger key lost"),
+                      WindowsSnippetKeyboard.droppedForKeyThrough)
+        XCTAssertEqual(WindowsSnippetKeyboard.droppedForKeyThrough, Self.droppedForKeyThrough)
+    }
 
     /// Types `text` through the handoff, the main queue answering each key in time; returns the decisions.
     private func typeThrough(_ handoff: HookHandoff, _ text: String, posted: PostedWork) throws -> [HookHandoff.Decision] {
@@ -540,6 +555,274 @@ final class SnippetExpansionTests: XCTestCase {
         rig.recorder.runPending()
         XCTAssertEqual(rig.recorder.batches.count, 0, "a fire on a key that went through was injected")
         XCTAssertEqual(rig.reports, [Self.droppedForKeyThrough])
+    }
+
+    // MARK: - One total deadline (QA q1587 n1)
+
+    /// The default total is under the sum of the two limits (0.1 + 0.15 s), and a wait never ends past it.
+    func testTheTotalDeadlineIsUnderTheSumOfTheLimits() {
+        XCTAssertEqual(HookHandoff.defaultTotalDeadline, 0.18, accuracy: 0.0001)
+        XCTAssertLessThan(HookHandoff.defaultTotalDeadline,
+                          HookHandoff.defaultWaitLimit + HookHandoff.defaultClaimedWaitLimit)
+        let handoff = HookHandoff(post: { _ in }, deliver: { _, _ in false })
+        let past = DispatchTime.now() - 1
+        XCTAssertTrue(handoff.waitEnd(limit: 5, entered: past) <= DispatchTime.now(), "a past deadline still waited")
+        let entered = DispatchTime.now()
+        XCTAssertTrue(handoff.waitEnd(limit: 5, entered: entered) <= entered + HookHandoff.defaultTotalDeadline,
+                      "a wait ends past the total")
+        let soon = handoff.waitEnd(limit: 0.01, entered: DispatchTime.now())
+        XCTAssertTrue(soon <= DispatchTime.now() + 0.02, "the shorter limit was not kept")
+    }
+
+    /// The first wait is cut to what is left of the total: a key entered 0.2 s ago with a 0.18 s total and a 3 s wait
+    /// limit goes through at once (timedOut), and is counted.
+    func testTheFirstWaitNeverRunsPastTheTotalDeadline() {
+        let posted = PostedWork()
+        let handoff = HookHandoff(waitLimit: 3, claimedWaitLimit: 3, totalDeadline: 0.18, post: { posted.add($0) },
+                                  deliver: { _, _ in false })
+        let box = DecisionBox()
+        let took = ElapsedBox()
+        let entered = DispatchTime.now() - 0.2
+        DispatchQueue.global().async {
+            let start = Date()
+            let decision = handoff.decide(SnippetKeyEvent(virtualKey: 0x58, typed: "x"), entered: entered)
+            took.set(Date().timeIntervalSince(start))
+            box.set(decision)
+        }
+        let deadline = Date().addingTimeInterval(6)
+        while box.value == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        XCTAssertEqual(box.value, .timedOut)
+        XCTAssertLessThan(took.value ?? 99, 1.5, "the first wait ran its 3 s limit past the total")
+        XCTAssertEqual(handoff.passedThroughCount, 1, "a key past the deadline was not counted")
+        posted.runAll()
+    }
+
+    /// A claim at the edge: the main queue claims the key at once but its judge blocks. With 3 s limits and a 0.3 s
+    /// total, the hook gives up at the total (judgeTimedOut, counted), never after the 3 s claimed limit; the late
+    /// fire's injection is then dropped.
+    func testAClaimAtTheEdgeNeverWaitsPastTheTotalDeadline() throws {
+        let rig = Rig()
+        let posted = PostedWork()
+        let handoff = HookHandoff(router: rig.router, waitLimit: 3, claimedWaitLimit: 3, totalDeadline: 0.3,
+                                  post: { posted.add($0) })
+        // Straight to the router, so no key before the trigger depends on the 0.3 s total.
+        XCTAssertEqual(rig.type(";s"), [false, false])
+        let box = DecisionBox()
+        let took = ElapsedBox()
+        let deadline = Date().addingTimeInterval(2.5)
+        // The judge's focus read blocks until the hook has given up (or 2.5 s pass, when it never would in time).
+        rig.script.stall = {
+            while box.value == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        }
+        DispatchQueue.global().async {
+            let start = Date()
+            let decision = handoff.decide(SnippetKeyEvent(virtualKey: 0x54, typed: "t"))
+            took.set(Date().timeIntervalSince(start))
+            box.set(decision)
+        }
+        while posted.count == 0, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        posted.runAll()
+        let after = Date().addingTimeInterval(6)
+        while box.value == nil, Date() < after { Thread.sleep(forTimeInterval: 0.001) }
+        XCTAssertEqual(box.value, .judgeTimedOut, "the hook waited for a claimed judge past the total deadline")
+        XCTAssertLessThan(took.value ?? 99, 1.5, "the claimed wait ran past the total")
+        XCTAssertEqual(handoff.passedThroughCount, 1)
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.recorder.batches.count, 0, "a fire on a key that went through was injected")
+        XCTAssertEqual(rig.reports, [Self.droppedForKeyThrough])
+    }
+
+    // MARK: - The long paste and its restore (#2599, QA q1556 own writes, q1588 n4)
+
+    static let longText = String(repeating: "a", count: WindowsSnippetKeyboard.pasteThresholdUnits + 100)
+    static let longJSON = #"{"snippets":[{"name":"Long","keyword":";lg","text":"\#(longText)"},"#
+        + #"{"name":"Sig","keyword":";st","text":"ok"}]}"#
+    static let ownFormats = ClipboardListener.ownWriteFormats.map(\.name)
+
+    func testOnlyABodyOverTheThresholdPastes() {
+        let limit = WindowsSnippetKeyboard.pasteThresholdUnits
+        XCTAssertFalse(WindowsSnippetKeyboard.pastes(String(repeating: "a", count: limit)))
+        XCTAssertTrue(WindowsSnippetKeyboard.pastes(String(repeating: "a", count: limit + 1)))
+        let chord = SyntheticBatchSummary(WindowsSnippetKeyboard.pasteBatch(backspaces: 2, leftArrows: 1))
+        XCTAssertEqual(chord.pastes, 1)
+        XCTAssertEqual(chord.backspaces, 2)
+        XCTAssertEqual(chord.leftArrows, 1)
+        XCTAssertEqual(chord.text, "")
+        XCTAssertTrue(chord.allTagged)
+        XCTAssertTrue(chord.pairsBalanced)
+        let odd = [SyntheticKey(code: .virtualKey(WindowsSnippetKeyboard.vkBack), keyUp: false,
+                                extraInfo: WindowsSnippetKeyboard.ownEventTag)]
+        XCTAssertFalse(SyntheticBatchSummary(odd).pairsBalanced, "a press without its release read as balanced")
+    }
+
+    /// The paste writes the body with every own-write format, sends backspaces and one tagged Ctrl+V, and the restore
+    /// puts the previous text back with every own-write format, after `restoreDelay`.
+    func testALongSnippetPastesAndRestoresWithTheOwnWriteFormats() {
+        let clipboard = FakeSnippetClipboard(content: .text("before"))
+        let rig = Rig(json: Self.longJSON, clipboard: clipboard)
+        XCTAssertEqual(rig.type(";lg").last, true)
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.recorder.batches.count, 1)
+        let summary = rig.summaries.last
+        XCTAssertEqual(summary?.pastes, 1, "the long body was not pasted")
+        XCTAssertEqual(summary?.backspaces, 2)
+        XCTAssertEqual(summary?.text, "", "the long body was typed as well")
+        XCTAssertEqual(summary?.allTagged, true)
+        XCTAssertEqual(clipboard.writes, [.text(Self.longText)])
+        XCTAssertEqual(clipboard.formats.last, Self.ownFormats, "the paste's write lacks the own-write formats")
+        XCTAssertEqual(rig.delayed.delays, [WindowsSnippetKeyboard.restoreDelay])
+        rig.delayed.runAll()
+        XCTAssertEqual(clipboard.writes.count, 2)
+        XCTAssertEqual(clipboard.writes.last, .text("before"), "the previous clipboard was not put back")
+        XCTAssertEqual(clipboard.formats.last, Self.ownFormats, "the restore's write lacks the own-write formats")
+        XCTAssertEqual(clipboard.opens, clipboard.closes, "an open section was left open")
+        XCTAssertEqual(rig.reports, [])
+    }
+
+    func testARestoreOfFilesPutsTheFileListBack() {
+        let files = [#"C:\Users\example\a.txt"#]
+        let clipboard = FakeSnippetClipboard(content: .files(files))
+        let rig = Rig(json: Self.longJSON, clipboard: clipboard)
+        rig.type(";lg")
+        rig.recorder.runPending()
+        rig.delayed.runAll()
+        XCTAssertEqual(clipboard.writes.last, .files(files))
+        XCTAssertEqual(clipboard.formats.last, Self.ownFormats)
+    }
+
+    /// q1588 n4: an own-write format that does not set is reported by name, on the paste and on the restore; the paste
+    /// and the restore still happen.
+    func testAFailedOwnWriteFormatIsReportedByNameOnThePasteAndTheRestore() {
+        let clipboard = FakeSnippetClipboard(content: .text("before"))
+        clipboard.failing = [ClipboardListener.canUploadToCloudFormat]
+        let rig = Rig(json: Self.longJSON, clipboard: clipboard)
+        rig.type(";lg")
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.summaries.last?.pastes, 1)
+        XCTAssertEqual(rig.reports, ["snippet: paste: own-write format not set: CanUploadToCloudClipboard"])
+        rig.delayed.runAll()
+        XCTAssertEqual(clipboard.writes.last, .text("before"))
+        XCTAssertEqual(rig.reports.last,
+                       "snippet: clipboard restore: own-write format not set: CanUploadToCloudClipboard")
+        XCTAssertEqual(rig.reports.count, 2)
+    }
+
+    /// A clip copied after the paste (the sequence number moved) is never overwritten by the restore.
+    func testARestoreIsSkippedWhenTheClipboardChangedAfterThePaste() {
+        let clipboard = FakeSnippetClipboard(content: .text("before"))
+        let rig = Rig(json: Self.longJSON, clipboard: clipboard)
+        rig.type(";lg")
+        rig.recorder.runPending()
+        clipboard.sequence += 1
+        rig.delayed.runAll()
+        XCTAssertEqual(clipboard.writes.count, 1, "the restore overwrote a newer clip")
+        XCTAssertEqual(rig.reports.last, "snippet: clipboard restore skipped, the clipboard changed after the paste")
+    }
+
+    /// A short body is typed and never touches the clipboard; a long one is typed when there is nothing to put back, the
+    /// clipboard stays busy, or the write fails (the previous clip is then put back at once).
+    func testTheLongSnippetIsTypedWhenTheClipboardCannotTakeIt() {
+        let short = FakeSnippetClipboard(content: .text("before"))
+        let typed = Rig(json: Self.longJSON, clipboard: short)
+        typed.type(";st")
+        typed.recorder.runPending()
+        XCTAssertEqual(typed.summaries.last?.text, "ok")
+        XCTAssertEqual(short.opens, 0, "a short snippet opened the clipboard")
+
+        let empty = FakeSnippetClipboard(content: nil)
+        let nothing = Rig(json: Self.longJSON, clipboard: empty)
+        nothing.type(";lg")
+        nothing.recorder.runPending()
+        XCTAssertEqual(nothing.summaries.last?.text, Self.longText)
+        XCTAssertEqual(nothing.summaries.last?.pastes, 0)
+        XCTAssertTrue(empty.writes.isEmpty, "the snippet replaced a clip that cannot be put back")
+        XCTAssertEqual(nothing.reports,
+                       ["snippet: long snippet typed, the clipboard holds nothing Prosper can put back"])
+
+        let held = FakeSnippetClipboard(content: .text("before"))
+        held.refusals = 99
+        let busy = Rig(json: Self.longJSON, clipboard: held)
+        busy.type(";lg")
+        busy.recorder.runPending()
+        XCTAssertEqual(busy.summaries.last?.text, Self.longText)
+        XCTAssertEqual(busy.reports, ["snippet: long snippet typed, the clipboard is busy"])
+        XCTAssertEqual(held.pauses, ClipboardListener.openRetries, "the open was not retried as the listener's")
+
+        let refusing = FakeSnippetClipboard(content: .text("before"))
+        refusing.failWrites = 1
+        let failed = Rig(json: Self.longJSON, clipboard: refusing)
+        failed.type(";lg")
+        failed.recorder.runPending()
+        XCTAssertEqual(failed.summaries.last?.text, Self.longText)
+        XCTAssertEqual(refusing.writes.last, .text("before"), "the previous clip was not put back after a failed write")
+        XCTAssertTrue(failed.delayed.delays.isEmpty, "a restore was scheduled for a paste that never happened")
+        XCTAssertEqual(failed.reports, ["snippet: long snippet typed, the clipboard write failed"])
+    }
+
+    /// Supervisor D2: a clip a password manager marked private (any privacy marker, or an ignored owner, the listener's
+    /// rules) is never read, not even to put it back: the long snippet is typed, with zero data reads on the source and
+    /// no write. A Can* format holding a non-zero DWORD does not conceal, so that clip is pasted over and restored.
+    func testAConcealedClipboardMakesALongSnippetTypeWithNoDataRead() {
+        let cases: [(String, (FakeSnippetClipboard) -> Void)] = [
+            ("exclude", { $0.markers = [ClipboardListener.excludeFormat] }),
+            ("viewer ignore", { $0.markers = [ClipboardListener.viewerIgnoreFormat] }),
+            ("history 0", {
+                $0.markers = [ClipboardListener.canIncludeInHistoryFormat]
+                $0.dwords = [ClipboardListener.canIncludeInHistoryFormat: 0]
+            }),
+            ("cloud, no DWORD", { $0.markers = [ClipboardListener.canUploadToCloudFormat] }),
+            ("ignored owner", { $0.owner = #"C:\Program Files\KeePassXC\KeePassXC.exe"# }),
+        ]
+        for (name, conceal) in cases {
+            let clipboard = FakeSnippetClipboard(content: .text("secret"))
+            conceal(clipboard)
+            let rig = Rig(json: Self.longJSON, clipboard: clipboard)
+            rig.type(";lg")
+            rig.recorder.runPending()
+            XCTAssertEqual(rig.summaries.last?.text, Self.longText, "\(name): the long snippet was not typed")
+            XCTAssertEqual(rig.summaries.last?.pastes, 0, name)
+            XCTAssertEqual(clipboard.dataReads, 0, "\(name): a concealed clip was read")
+            XCTAssertTrue(clipboard.writes.isEmpty, "\(name): a concealed clip was replaced")
+            XCTAssertTrue(rig.delayed.delays.isEmpty, name)
+            XCTAssertEqual(rig.reports, ["snippet: long snippet typed, the clipboard holds a private clip"], name)
+            XCTAssertEqual(clipboard.opens, clipboard.closes, name)
+        }
+
+        let allowed = FakeSnippetClipboard(content: .text("before"))
+        allowed.markers = [ClipboardListener.canIncludeInHistoryFormat]
+        allowed.dwords = [ClipboardListener.canIncludeInHistoryFormat: 1]
+        allowed.owner = #"C:\Windows\notepad.exe"#
+        let rig = Rig(json: Self.longJSON, clipboard: allowed)
+        rig.type(";lg")
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.summaries.last?.pastes, 1, "a clip that allows history was treated as private")
+        rig.delayed.runAll()
+        XCTAssertEqual(allowed.writes.last, .text("before"))
+    }
+
+    /// q1580 n1 still holds for a paste: a key through between the fire and the job drops it before the clipboard is
+    /// touched.
+    func testADroppedLongSnippetNeverTouchesTheClipboard() throws {
+        let clipboard = FakeSnippetClipboard(content: .text("before"))
+        let rig = Rig(json: Self.longJSON, clipboard: clipboard)
+        let posted = PostedWork()
+        let handoff = HookHandoff(router: rig.router, waitLimit: 0.05, post: { posted.add($0) })
+        XCTAssertEqual(try typeThrough(handoff, ";lg", posted: posted).last, .answered(true))
+        XCTAssertEqual(try decideOffMain(handoff, SnippetKeyEvent(virtualKey: 0x58, typed: "x"), posted: posted,
+                                         runWork: false), .timedOut)
+        posted.runAll()
+        rig.recorder.runPending()
+        XCTAssertEqual(clipboard.opens, 0)
+        XCTAssertEqual(rig.reports, [Self.droppedForKeyThrough])
+    }
+
+    /// QA q1586 n3: the router wires the focus key diagnostic to the keyboard's report, through the main queue.
+    func testTheRouterWiresTheFocusKeyDiagnosticToTheKeyboardReport() {
+        let rig = Rig()
+        UIAutomationFocus.keyDiagnostic.report("snippet: diagnostic line")
+        let deadline = Date().addingTimeInterval(3)
+        while rig.reports.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        XCTAssertEqual(rig.reports, ["snippet: diagnostic line"])
     }
 
     /// The hook is installed and pumps its messages on a thread of its own, never the caller's (the loop thread), and
@@ -853,6 +1136,128 @@ final class DecisionBox: @unchecked Sendable {
         defer { lock.unlock() }
         return stored
     }
+}
+
+/// A duration handed back from another thread.
+final class ElapsedBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: TimeInterval?
+
+    func set(_ seconds: TimeInterval) {
+        lock.lock()
+        stored = seconds
+        lock.unlock()
+    }
+
+    var value: TimeInterval? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+}
+
+/// #2599: the keyboard's `scheduleAfter` seam in tests: keeps each delay and its work until `runAll`.
+@MainActor
+final class DelayedWork {
+    private(set) var delays: [TimeInterval] = []
+    private var work: [@MainActor @Sendable () -> Void] = []
+
+    func add(_ delay: TimeInterval, _ item: @escaping @MainActor @Sendable () -> Void) {
+        delays.append(delay)
+        work.append(item)
+    }
+
+    func runAll() {
+        let items = work
+        work = []
+        for item in items { item() }
+    }
+}
+
+/// #2599: a fake clipboard for the long paste (no real clipboard is touched). `content` is what is on it; every
+/// `write` moves the sequence number and starts a new `formats` entry, which `setData` fills with the names that set.
+final class FakeSnippetClipboard: ClipboardSource {
+    var content: ClipboardContent?
+    var sequence = 100
+    /// Names whose setData fails.
+    var failing: Set<String> = []
+    /// How many of the next opens fail.
+    var refusals = 0
+    /// How many of the next writes fail (after emptying the clipboard, as EmptyClipboard would).
+    var failWrites = 0
+    private(set) var writes: [ClipboardContent] = []
+    private(set) var formats: [[String]] = []
+    private(set) var opens = 0
+    private(set) var closes = 0
+    private(set) var pauses = 0
+
+    init(content: ClipboardContent?) {
+        self.content = content
+    }
+
+    func sequenceNumber() -> Int { sequence }
+    func addListener() -> Bool { true }
+    func removeListener() {}
+
+    func open() -> Bool {
+        if refusals > 0 {
+            refusals -= 1
+            return false
+        }
+        opens += 1
+        return true
+    }
+
+    func close() { closes += 1 }
+    /// D2: the registered formats present, their DWORDs, and the owner exe.
+    var markers: Set<String> = []
+    var dwords: [String: UInt32] = [:]
+    var owner: String?
+    /// D2: content reads (CF_HDROP, CF_UNICODETEXT size or text); a concealed clip must see none.
+    private(set) var dataReads = 0
+
+    func hasFormat(named name: String) -> Bool { markers.contains(name) }
+    func dword(named name: String) -> UInt32? { dwords[name] }
+    func ownerExeName() -> String? { owner }
+
+    func files() -> [String] {
+        dataReads += 1
+        if case let .files(paths)? = content { return paths }
+        return []
+    }
+
+    func textByteCount() -> Int? {
+        dataReads += 1
+        if case let .text(text)? = content { return (text.utf16.count + 1) * 2 }
+        return nil
+    }
+
+    func text(maxUnits: Int) -> String? {
+        dataReads += 1
+        guard case let .text(text)? = content else { return nil }
+        return String(decoding: Array(text.utf16.prefix(maxUnits)), as: UTF16.self)
+    }
+
+    func write(_ content: ClipboardContent) -> Bool {
+        writes.append(content)
+        formats.append([])
+        sequence += 1
+        if failWrites > 0 {
+            failWrites -= 1
+            self.content = nil
+            return false
+        }
+        self.content = content
+        return true
+    }
+
+    func setData(named name: String, bytes: [UInt8]) -> Bool {
+        guard !failing.contains(name) else { return false }
+        if !formats.isEmpty { formats[formats.count - 1].append(name) }
+        return true
+    }
+
+    func pause(milliseconds: Int) { pauses += 1 }
 }
 
 /// Which step ran, in order, whether on the main thread, and on which thread.

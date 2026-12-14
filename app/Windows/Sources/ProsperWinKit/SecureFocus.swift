@@ -143,9 +143,20 @@ public enum SecureFocus {
     /// #2590: the reading from its parts, as `Win32Focus.read` builds it: UIA's verdict for this focus window and pid
     /// when the current focus generation was evaluated (`automation.verdict`: the cell only, never a UIA call),
     /// combined with the classic check, under the process rule; the reading carries the current focus generation.
+    ///
+    /// QA q1586 n3: with a `diagnostic`, a reading whose (window, pid) is not the one the current generation was
+    /// evaluated for is noted there with `foreground` (one line per new foreground window). The reading itself is the
+    /// same either way (fails closed). The verdict and the key are two reads of the cell; a focus event between them
+    /// can at worst log one line for a window that was just evaluated (it decides nothing).
     public static func reading(focusWindow: UInt, pid: UInt32, windowClass: String?, classic: FocusSecurity,
-                               process: ProcessFactsCache.Facts, automation: FocusWatch) -> FocusReading {
+                               process: ProcessFactsCache.Facts, automation: FocusWatch,
+                               diagnostic: FocusKeyDiagnostic? = nil, foreground: UInt = 0) -> FocusReading {
         let verdict = automation.verdict(window: focusWindow, pid: pid)
+        if let diagnostic {
+            let unmatched = automation.cell.unmatchedKey(window: focusWindow, pid: pid)
+            diagnostic.note(foreground: foreground, unmatched: unmatched, focusWindow: focusWindow, pid: pid,
+                            exe: process.exe)
+        }
         let combined = SecureFocus.control(classic: classic, automation: verdict.security)
         return FocusReading(focusWindow: focusWindow, exeName: process.exe, windowClass: windowClass,
                             security: SecureFocus.security(processOpened: process.opened, elevated: process.elevated,
@@ -237,7 +248,9 @@ public enum Win32Focus {
         }
         return SecureFocus.reading(focusWindow: focusWindow, pid: UInt32(pid), windowClass: windowClass,
                                    classic: classic, process: foregroundFacts(foreground, pid: pid),
-                                   automation: UIAutomationFocus.watch)
+                                   automation: UIAutomationFocus.watch,
+                                   diagnostic: UIAutomationFocus.keyDiagnostic,
+                                   foreground: UInt(bitPattern: foreground))
     }
 
     /// The foreground process's facts through `processCache` (QA q1576 n4); also read by the focus evaluation on the

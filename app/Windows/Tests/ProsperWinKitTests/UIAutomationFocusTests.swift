@@ -250,6 +250,93 @@ final class UIAutomationFocusTests: XCTestCase {
         XCTAssertTrue(rig.recorder.batches.isEmpty)
     }
 
+    // MARK: - QA q1586 ride notes
+
+    /// n1: the probe reads the focus now, so when hwndFocus is no longer the event's window after it, the verdict is
+    /// unknown (reads secure), even on a definite VARIANT_FALSE; with hwndFocus still the event's window it stands.
+    func testAProbeWhoseFocusWindowMovedRecordsUnknown() {
+        let moved = FocusWatch()
+        let probe = FakeFocusedElementProbe(.isPassword(false))
+        moved.attach(probe: probe, context: { Self.normal }, focusWindowNow: { 0x200 })
+        moved.focusEvent(window: Self.window, pid: Self.pid)
+        XCTAssertEqual(probe.asks, 1)
+        XCTAssertEqual(moved.verdict(window: Self.window, pid: Self.pid).security, .unknown,
+                       "a verdict was published for an element the focus had left")
+        XCTAssertEqual(moved.verdict(window: 0x200, pid: Self.pid).security, .unknown)
+        XCTAssertTrue(reading(moved).security.readsAsSecure)
+
+        let still = FocusWatch()
+        still.attach(probe: FakeFocusedElementProbe(.isPassword(false)), context: { Self.normal },
+                     focusWindowNow: { Self.window })
+        still.focusEvent(window: Self.window, pid: Self.pid)
+        XCTAssertEqual(still.verdict(window: Self.window, pid: Self.pid).security, .notSecure)
+
+        // The re-read comes after the probe: a focus that moves during the probe counts.
+        let during = FocusWatch()
+        let late = FakeFocusedElementProbe(.isPassword(false))
+        var focusNow = Self.window
+        late.during = { focusNow = 0x300 }
+        during.attach(probe: late, context: { Self.normal }, focusWindowNow: { focusNow })
+        during.focusEvent(window: Self.window, pid: Self.pid)
+        XCTAssertEqual(during.verdict(window: Self.window, pid: Self.pid).security, .unknown,
+                       "hwndFocus was read before the probe, not after it")
+    }
+
+    /// n3: a reading whose (focus window, pid) never matches the evaluated key logs one line per new foreground window,
+    /// never per key; a matching reading or an unevaluated generation logs nothing. The reading stays secure.
+    func testAnUnmatchedFocusKeyIsLoggedOncePerForegroundWindow() {
+        let watch = evaluated(.isPassword(false))
+        let diagnostic = FocusKeyDiagnostic()
+        let lines = LineBox()
+        diagnostic.report = { lines.add($0) }
+        func read(_ window: UInt, pid: UInt32 = Self.pid, foreground: UInt) -> FocusReading {
+            SecureFocus.reading(focusWindow: window, pid: pid, windowClass: "applicationframewindow", classic: .unknown,
+                                process: Self.notepad, automation: watch, diagnostic: diagnostic,
+                                foreground: foreground)
+        }
+        for _ in 0..<3 { XCTAssertTrue(read(0x300, foreground: 0x900).security.readsAsSecure) }
+        XCTAssertEqual(lines.count, 1, "logged per key, not per foreground window")
+        let line = lines.last ?? ""
+        XCTAssertTrue(line.contains("0x100") && line.contains("0x300") && line.contains("notepad.exe"), line)
+        _ = read(0x300, foreground: 0x901)
+        XCTAssertEqual(lines.count, 2, "a new foreground window was not logged")
+        _ = read(Self.window, pid: Self.pid + 1, foreground: 0x902)
+        XCTAssertEqual(lines.count, 3, "another pid in the same window was not logged")
+        XCTAssertEqual(read(Self.window, foreground: 0x903).security, .notSecure)
+        XCTAssertEqual(lines.count, 3, "a matching reading was logged")
+        _ = watch.cell.focusMoved()
+        _ = read(0x300, foreground: 0x904)
+        XCTAssertEqual(lines.count, 3, "a generation not evaluated yet was logged as unmatched")
+        _ = SecureFocus.reading(focusWindow: 0x300, pid: Self.pid, windowClass: nil, classic: .unknown,
+                                process: Self.notepad, automation: evaluated(.isPassword(false)))
+        XCTAssertEqual(lines.count, 3, "a reading with no diagnostic logged")
+    }
+
+    /// n3: an evaluation that came back unknown keeps its key, so a mismatch is still told apart from no evaluation;
+    /// a superseded generation's key is dropped.
+    func testTheEvaluatedKeyIsKeptForAnUnknownVerdict() {
+        let cell = FocusVerdictCache()
+        let generation = cell.focusMoved()
+        cell.record(generation: generation, window: Self.window, pid: Self.pid, verdict: .unknown)
+        XCTAssertEqual(cell.lookup(window: Self.window, pid: Self.pid).security, .unknown)
+        XCTAssertEqual(cell.unmatchedKey(window: 0x300, pid: Self.pid)?.window, Self.window)
+        XCTAssertTrue(cell.unmatchedKey(window: Self.window, pid: Self.pid) == nil, "a matching key read as unmatched")
+        let stale = cell.focusMoved()
+        cell.record(generation: stale - 1, window: Self.window, pid: Self.pid, verdict: .notSecure)
+        XCTAssertTrue(cell.unmatchedKey(window: 0x300, pid: Self.pid) == nil, "a superseded evaluation's key was kept")
+    }
+
+    /// n2: VariantClear runs whatever GetCurrentPropertyValue returned (Windows-only code, so its source is checked).
+    func testVariantClearIsUnconditional() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources").appendingPathComponent("ProsperWinKit")
+            .appendingPathComponent("UIAutomationFocus.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let clears = lines.filter { $0.contains("variantClear(variant)") }
+        XCTAssertEqual(clears, ["_ = variantClear(variant)"], "VariantClear is missing or behind a condition")
+    }
+
     // MARK: - The FocusWatchThread (#2590 r2: UI Automation off the keyboard hook's thread)
 
     /// A FocusWatchThread on `watch` whose loop evaluates one focus event on `window` and signals `evaluated`, then
@@ -435,5 +522,29 @@ final class UIAutomationFocusTests: XCTestCase {
         XCTAssertTrue(text[end.lowerBound...].contains("UIAutomationFocus.startWatching()"),
                       "KeyboardHook.install does not start the FocusWatchThread")
         XCTAssertTrue(text.contains("UIAutomationFocus.stopWatching()"), "KeyboardHook.uninstall does not stop it")
+    }
+}
+
+/// QA q1586 n3: the diagnostic's lines, collected from its @Sendable report.
+final class LineBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func add(_ line: String) {
+        lock.lock()
+        lines.append(line)
+        lock.unlock()
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return lines.count
+    }
+
+    var last: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lines.last
     }
 }

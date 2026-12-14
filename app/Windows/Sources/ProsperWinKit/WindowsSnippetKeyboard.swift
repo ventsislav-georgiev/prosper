@@ -17,9 +17,19 @@
 // fire and the send (`HookHandoff.keysWentThrough(since:)`), since that key is in the field ahead of the backspaces.
 // The send itself is a seam: tests and the self-test pass a recorder, never SendInput.
 //
+// #2599 (design section 4 "Text expansion", section 7 "W7 and W9, own writes", QA q1556 binding): a body longer than
+// `pasteThresholdUnits` goes through the clipboard and one tagged Ctrl+V instead of a unicode tap per unit, and the
+// clipboard is put back `restoreDelay` later when its sequence number is still the paste's own. Both writes go through
+// `ClipboardListener.writeOwn`, so neither the snippet nor the restored clip lands in Win+V history or the cloud
+// clipboard; a failed own-write format is reported by name (QA q1588 n4). The clipboard is a seam (`clipboard`, a
+// `ClipboardSource`); with none, a previous clip Prosper cannot put back (nothing it reads, or a busy clipboard), or
+// (supervisor, D2) a previous clip that carries a privacy marker or comes from an ignored owner (never read, not even
+// to put it back), the body is typed as before. Only the previous clip's text or file list is restored (other formats, such as rich
+// text, are not: an accepted limit).
+//
 // Not in this slice: rich (RTF) snippets (no RTF reader on Windows yet; the library leaves them out of the keywords, so
-// they never fire), the clipboard paste for long bodies (W7's clipboard writer, with the privacy formats of QA q1556),
-// and `{argument}` fill-ins (no panel: the expander's frontmostPID stays nil, so such a keyword is left as typed).
+// they never fire), and `{argument}` fill-ins (no panel: the expander's frontmostPID stays nil, so such a keyword is
+// left as typed).
 import Foundation
 import ProsperCore
 
@@ -53,17 +63,28 @@ public struct SyntheticBatchSummary: Equatable, Sendable {
     public var backspaces: Int
     public var text: String
     public var leftArrows: Int
+    /// #2599: Ctrl+V chords (`WindowsSnippetKeyboard.pasteChord`: Ctrl down, V down, V up, Ctrl up), the long paste.
+    public var pastes: Int
     /// Every event carries the own-event tag.
     public var allTagged: Bool
-    /// Every press is followed by its release.
+    /// Every press is followed by its release (a paste chord counts as balanced).
     public var pairsBalanced: Bool
 
     public init(_ keys: [SyntheticKey]) {
-        var backspaces = 0, leftArrows = 0
+        var backspaces = 0, leftArrows = 0, pastes = 0
         var units: [UInt16] = []
-        var balanced = keys.count % 2 == 0
+        var balanced = true
         var index = 0
+        let chord = WindowsSnippetKeyboard.pasteChord.map(\.code)
+        let chordUps = WindowsSnippetKeyboard.pasteChord.map(\.keyUp)
         while index + 1 < keys.count {
+            if index + chord.count <= keys.count,
+               Array(keys[index..<(index + chord.count)].map(\.code)) == chord,
+               Array(keys[index..<(index + chord.count)].map(\.keyUp)) == chordUps {
+                pastes += 1
+                index += chord.count
+                continue
+            }
             let down = keys[index], up = keys[index + 1]
             if down.keyUp || !up.keyUp || down.code != up.code { balanced = false }
             switch down.code {
@@ -76,9 +97,12 @@ public struct SyntheticBatchSummary: Equatable, Sendable {
             }
             index += 2
         }
+        // An odd event left over is a press without its release.
+        if index != keys.count { balanced = false }
         self.backspaces = backspaces
         self.text = String(decoding: units, as: UTF16.self)
         self.leftArrows = leftArrows
+        self.pastes = pastes
         self.allTagged = keys.allSatisfy { $0.extraInfo == WindowsSnippetKeyboard.ownEventTag }
         self.pairsBalanced = balanced
     }
@@ -124,6 +148,22 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     public nonisolated static let vkTab: UInt16 = 0x09
     public nonisolated static let vkReturn: UInt16 = 0x0D
     public nonisolated static let vkLeft: UInt16 = 0x25
+    /// #2599: VK_CONTROL and 'V', for the long paste's Ctrl+V.
+    public nonisolated static let vkControl: UInt16 = 0x11
+    public nonisolated static let vkV: UInt16 = 0x56
+
+    /// #2599: a body of more UTF-16 units than this is pasted (clipboard plus Ctrl+V), not typed.
+    public nonisolated static let pasteThresholdUnits = 200
+    /// #2599: how long after the paste's Ctrl+V the previous clipboard is put back (the Mac's 0.25 s), so the target
+    /// app has read the clipboard first.
+    public nonisolated static let restoreDelay: TimeInterval = 0.25
+    /// #2599: Ctrl+V as four tagged events (Ctrl down, V down, V up, Ctrl up), so the hook passes them through.
+    public nonisolated static let pasteChord: [SyntheticKey] = [
+        SyntheticKey(code: .virtualKey(vkControl), keyUp: false, extraInfo: ownEventTag),
+        SyntheticKey(code: .virtualKey(vkV), keyUp: false, extraInfo: ownEventTag),
+        SyntheticKey(code: .virtualKey(vkV), keyUp: true, extraInfo: ownEventTag),
+        SyntheticKey(code: .virtualKey(vkControl), keyUp: true, extraInfo: ownEventTag),
+    ]
 
     /// Keys that move the caret, so the typed buffer restarts: the Mac's list in virtual keys (return and keypad
     /// enter are both VK_RETURN, tab, page up and down, end, home, the four arrows).
@@ -145,23 +185,42 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     /// QA q1580 n1: the hook's handoff in front of the router (`WindowsSnippets.router` wires the router's), nil when
     /// keys come straight to the router. `insertPlain` takes its mark when it is called, the job checks it.
     public var handoff: @MainActor () -> HookHandoff? = { nil }
+    /// #2599: the clipboard the long paste writes through (Windows: `Win32ClipboardSource` on the loop's window, which
+    /// must own the clipboard for SetClipboardData to work); nil types every body.
+    public var clipboard: (any ClipboardSource)?
+    private let scheduleAfter: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void
 
     /// `send` performs a batch and returns how many events went in (Windows: SendInput); `schedule` runs work after
     /// the hook callback (Windows: the main queue); `focus` reads the foreground (Windows: `Win32Focus.read`).
+    /// `scheduleAfter` (#2599) runs the clipboard restore after a delay (Windows: the main queue's asyncAfter); nil
+    /// hands it to `schedule` without the delay (tests, the self-test).
     public init(send: @escaping @MainActor ([SyntheticKey]) -> Int,
                 schedule: @escaping @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void,
-                focus: @escaping @MainActor () -> FocusReading) {
+                focus: @escaping @MainActor () -> FocusReading,
+                clipboard: (any ClipboardSource)? = nil,
+                scheduleAfter: (@MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void)? = nil) {
         self.send = send
         self.schedule = schedule
         self.focus = focus
+        self.clipboard = clipboard
+        self.scheduleAfter = scheduleAfter ?? { _, work in schedule(work) }
     }
 
-    /// The real keyboard: SendInput, the main queue and the real focus read. Nil off Windows.
-    public static func live() -> WindowsSnippetKeyboard? {
+    /// The real keyboard: SendInput, the main queue and the real focus read. Nil off Windows. `clipboardOwner`
+    /// (#2599) is the loop window's HWND bits; with it long bodies paste, without it they are typed.
+    public static func live(clipboardOwner: Int? = nil) -> WindowsSnippetKeyboard? {
         #if os(Windows)
         return WindowsSnippetKeyboard(send: { Win32SendInput.send($0) },
                                       schedule: { WindowsSnippetKeyboard.onMainQueue($0) },
-                                      focus: { Win32Focus.read() })
+                                      focus: { Win32Focus.read() },
+                                      clipboard: clipboardOwner.map {
+                                          Win32ClipboardSource(owner: HWND(bitPattern: $0))
+                                      },
+                                      scheduleAfter: { delay, work in
+                                          DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                                              MainActor.assumeIsolated { work() }
+                                          }
+                                      })
         #else
         return nil
         #endif
@@ -196,6 +255,9 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     /// a key went through since or one is still waiting (`HookHandoff.keysWentThrough(since:)`). Nothing is typed back
     /// then: the trigger would land after the key that went through, out of order. No handoff or no mark (a direct
     /// `router.handle`) checks nothing, as before.
+    ///
+    /// #2599: a body over `pasteThresholdUnits` is pasted (`pasteBody`), with every check above unchanged; when the
+    /// clipboard cannot take it the typed batch is sent instead.
     public func insertPlain(backspaces: Int, text: String, leftArrows: Int, bundleId: String?) {
         let batch = Self.plainBatch(backspaces: backspaces, text: text, leftArrows: leftArrows)
         guard !batch.isEmpty else { return }
@@ -206,7 +268,9 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
         schedule { [weak self] in
             guard let self else { return }
             if let gate, let mark, gate.keysWentThrough(since: mark) {
-                self.report("snippet: injection dropped, a key went through before it")
+                // QA q1587 n3: the swallowed trigger key is not typed back here (it would land after the key that went
+                // through), so the report says it is lost.
+                self.report(Self.droppedForKeyThrough)
                 return
             }
             let now = self.focus()
@@ -215,12 +279,138 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
                 if Self.isSameField(matched: matched, now: now) { self.typeBack(trigger) }
                 return
             }
-            let inserted = self.send(batch)
-            if inserted != batch.count {
-                self.report("snippet: SendInput inserted \(inserted) of \(batch.count) events")
+            var keys = batch
+            var saved: (previous: ClipboardContent, sequence: Int)?
+            if let clipboard = self.clipboard, Self.pastes(text), let pasted = self.pasteBody(text, on: clipboard) {
+                keys = Self.pasteBatch(backspaces: backspaces, leftArrows: leftArrows)
+                saved = pasted
+            }
+            let inserted = self.send(keys)
+            if inserted != keys.count {
+                self.report("snippet: SendInput inserted \(inserted) of \(keys.count) events")
+            }
+            // #2599: put back whether or not the Ctrl+V went in (a paste that inserted nothing still took the clip).
+            if let saved {
+                self.scheduleAfter(Self.restoreDelay) { [weak self] in
+                    self?.restoreClipboard(saved.previous, ifSequence: saved.sequence)
+                }
             }
             if inserted == 0 { self.typeBack(trigger) }
         }
+    }
+
+    /// QA q1580 n1, q1587 n3: the report of a batch dropped because a key went through between the fire and the send.
+    public nonisolated static let droppedForKeyThrough =
+        "snippet: injection dropped, a key went through before it; trigger key lost"
+
+    /// #2599: whether `text` is long enough to paste.
+    public nonisolated static func pastes(_ text: String) -> Bool { text.utf16.count > pasteThresholdUnits }
+
+    /// #2599: the long paste's batch: `backspaces` VK_BACK taps, the tagged Ctrl+V chord, `leftArrows` VK_LEFT taps.
+    public nonisolated static func pasteBatch(backspaces: Int, leftArrows: Int) -> [SyntheticKey] {
+        plainBatch(backspaces: backspaces, text: "", leftArrows: 0) + pasteChord
+            + plainBatch(backspaces: 0, text: "", leftArrows: leftArrows)
+    }
+
+    /// #2599: in one open section, saves the clip there now (its file list, else its text), then puts `text` on the
+    /// clipboard through `ClipboardListener.writeOwn` and reads the paste's sequence number before CloseClipboard.
+    /// Returns the saved clip and the paste's sequence number for the restore, or nil (type instead) when the clipboard
+    /// stayed busy, held nothing Prosper can put back, or the write failed (the saved clip is then put back at once). A
+    /// failed own-write format is reported by name and the paste goes on (the text is on the clipboard).
+    private func pasteBody(_ text: String, on source: any ClipboardSource)
+        -> (previous: ClipboardContent, sequence: Int)? {
+        let prepared = Self.withOpenClipboard(source) { () -> (previous: ClipboardContent, sequence: Int)? in
+            // Supervisor on #2599 (D2): a clip a password manager marked private is never read, not even to put it
+            // back: the markers are tested first, and a concealed clip makes the snippet type instead.
+            guard !Self.isConcealed(source) else {
+                report("snippet: long snippet typed, the clipboard holds a private clip")
+                return nil
+            }
+            guard let previous = Self.savedContent(source) else {
+                report("snippet: long snippet typed, the clipboard holds nothing Prosper can put back")
+                return nil
+            }
+            let written = ClipboardListener.writeOwn(.text(text), to: source)
+            guard written.wrote else {
+                let back = ClipboardListener.writeOwn(previous, to: source)
+                report("snippet: long snippet typed, the clipboard write failed"
+                       + (back.wrote ? "" : "; the previous clipboard was not put back"))
+                return nil
+            }
+            if !written.failedFormats.isEmpty {
+                report("snippet: paste: own-write format not set: " + written.failedFormats.joined(separator: ", "))
+            }
+            return (previous, source.sequenceNumber())
+        }
+        guard let opened = prepared else {
+            report("snippet: long snippet typed, the clipboard is busy")
+            return nil
+        }
+        return opened
+    }
+
+    /// #2599: puts `previous` back through `ClipboardListener.writeOwn` when the clipboard's sequence number is still
+    /// the paste's (`sequence`); a clip copied since is left alone. Reports a busy clipboard, a failed write and each
+    /// own-write format that did not set. Nothing when the clipboard seam was taken away meanwhile.
+    private func restoreClipboard(_ previous: ClipboardContent, ifSequence sequence: Int) {
+        guard let source = clipboard else { return }
+        let outcome = Self.withOpenClipboard(source) { () -> String? in
+            guard source.sequenceNumber() == sequence else {
+                return "snippet: clipboard restore skipped, the clipboard changed after the paste"
+            }
+            let written = ClipboardListener.writeOwn(previous, to: source)
+            guard written.wrote else { return "snippet: clipboard restore failed, the write did not go through" }
+            guard written.failedFormats.isEmpty else {
+                return "snippet: clipboard restore: own-write format not set: "
+                    + written.failedFormats.joined(separator: ", ")
+            }
+            return nil
+        }
+        guard let opened = outcome else {
+            report("snippet: clipboard restore failed, the clipboard is busy")
+            return
+        }
+        if let line = opened { report(line) }
+    }
+
+    /// #2599 (D2): the clip on the clipboard is concealed by ClipboardListener's rules (`privacyMarkers`), checked
+    /// the same way before any content format is fetched: ExcludeClipboardContentFromMonitorProcessing or "Clipboard
+    /// Viewer Ignore" present; CanIncludeInClipboardHistory or CanUploadToCloudClipboard present and not a non-zero
+    /// DWORD (only the marker format's own bytes are read); else an owner exe on `ClipboardListener.ignoredOwnerExes`.
+    static func isConcealed(_ source: any ClipboardSource) -> Bool {
+        for name in [ClipboardListener.excludeFormat, ClipboardListener.viewerIgnoreFormat]
+        where source.hasFormat(named: name) {
+            return true
+        }
+        for name in [ClipboardListener.canIncludeInHistoryFormat, ClipboardListener.canUploadToCloudFormat]
+        where source.hasFormat(named: name) && (source.dword(named: name) ?? 0) == 0 {
+            return true
+        }
+        return ClipboardListener.ignoresOwner(source.ownerExeName())
+    }
+
+    /// #2599: the clip to put back after a paste: its CF_HDROP paths, else its CF_UNICODETEXT (read whole; the
+    /// GlobalSize in bytes is checked before it is halved); nil when it has neither (or only an empty text).
+    nonisolated static func savedContent(_ source: any ClipboardSource) -> ClipboardContent? {
+        let files = source.files()
+        if !files.isEmpty { return .files(files) }
+        guard let bytes = source.textByteCount(), bytes > 0, let text = source.text(maxUnits: bytes / 2),
+              !text.isEmpty
+        else { return nil }
+        return .text(text)
+    }
+
+    /// #2599: `body` with the clipboard open, as `ClipboardListener` opens it: tried once and then
+    /// `ClipboardListener.openRetries` more times, n x `backoffMilliseconds` apart. Nil when every attempt failed.
+    static func withOpenClipboard<T>(_ source: any ClipboardSource, _ body: () -> T) -> T? {
+        var attempt = 0
+        while !source.open() {
+            guard attempt < ClipboardListener.openRetries else { return nil }
+            attempt += 1
+            source.pause(milliseconds: attempt * ClipboardListener.backoffMilliseconds)
+        }
+        defer { source.close() }
+        return body()
     }
 
     /// Types the swallowed trigger key back: its text as tagged unicode press-release pairs, one SendInput call.

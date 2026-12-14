@@ -131,6 +131,9 @@ public final class FocusVerdictCache: @unchecked Sendable {
     private let lock = NSLock()
     private var generation: UInt64 = 0
     private var entry: Entry?
+    /// QA q1586 n3: the (event window, pid) the current generation was evaluated for, whatever its verdict (an unknown
+    /// one included), so a reading that never matches it can be told apart from one not evaluated yet.
+    private var evaluatedKey: (window: UInt, pid: UInt32)?
 
     public init() {}
 
@@ -140,16 +143,29 @@ public final class FocusVerdictCache: @unchecked Sendable {
         defer { lock.unlock() }
         generation &+= 1
         entry = nil
+        evaluatedKey = nil
         return generation
     }
 
     /// The evaluation of `generation`. Dropped when a later focus event superseded it, and when it is unknown (only a
-    /// definite answer is kept; notSecure only comes from a definite VARIANT_FALSE).
+    /// definite answer is kept; notSecure only comes from a definite VARIANT_FALSE). The key is kept either way
+    /// (QA q1586 n3, `unmatchedKey`).
     public func record(generation: UInt64, window: UInt, pid: UInt32, verdict: FocusSecurity) {
         lock.lock()
         defer { lock.unlock() }
-        guard generation == self.generation, verdict != .unknown else { return }
+        guard generation == self.generation else { return }
+        evaluatedKey = (window, pid)
+        guard verdict != .unknown else { return }
         entry = Entry(window: window, pid: pid, generation: generation, verdict: verdict)
+    }
+
+    /// QA q1586 n3: the key the current generation was evaluated for when it is not (`window`, `pid`), nil when it
+    /// matches or no evaluation of this generation was recorded. A diagnostic read only: it decides nothing.
+    public func unmatchedKey(window: UInt, pid: UInt32) -> (window: UInt, pid: UInt32)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let key = evaluatedKey, key.window != window || key.pid != pid else { return nil }
+        return key
     }
 
     /// The current generation, and the verdict when it was evaluated for this same non-zero focus window and pid;
@@ -168,22 +184,78 @@ public final class FocusEvaluator {
     public let cache: FocusVerdictCache
     private let probe: any FocusedElementProbe
     private let context: () -> FocusVerdict.Context
+    private let focusWindowNow: (() -> UInt)?
 
+    /// `focusWindowNow` (QA q1586 n1) re-reads the focus window after the probe (Windows: GetGUIThreadInfo's
+    /// hwndFocus, `Win32Focus.currentFocusWindow`, 0 for none); nil skips the re-check.
     public init(cache: FocusVerdictCache, probe: any FocusedElementProbe,
-                context: @escaping () -> FocusVerdict.Context) {
+                context: @escaping () -> FocusVerdict.Context, focusWindowNow: (() -> UInt)? = nil) {
         self.cache = cache
         self.probe = probe
         self.context = context
+        self.focusWindowNow = focusWindowNow
     }
 
     /// EVENT_OBJECT_FOCUS on `window` (the event's HWND) of process `pid`. The generation moves before UIA is asked,
     /// so a key judged on the main queue while the probe runs reads secure. On the secure desktop UIA is not asked.
+    ///
+    /// QA q1586 n1: the probe reads GetFocusedElement, the focus NOW, not the event's element, so a stale event could
+    /// be judged on a later element. The focus window is read again after the probe; when it is not the event's
+    /// window the verdict is unknown (reads secure), whatever the probe answered.
     public func focusChanged(window: UInt, pid: UInt32) {
         let generation = cache.focusMoved()
         let now = context()
         let answer: PasswordProbeAnswer = now.onDefaultDesktop ? probe.focusedElementIsPassword() : .empty
-        cache.record(generation: generation, window: window, pid: pid,
-                     verdict: FocusVerdict.verdict(answer: answer, context: now))
+        var verdict = FocusVerdict.verdict(answer: answer, context: now)
+        if let focusWindowNow, focusWindowNow() != window { verdict = .unknown }
+        cache.record(generation: generation, window: window, pid: pid, verdict: verdict)
+    }
+}
+
+/// QA q1586 n3: the verdict is keyed by the focus EVENT's (hwnd, pid), the reading by GetGUIThreadInfo's hwndFocus and
+/// the FOREGROUND window's pid. Where the two never agree (a UWP app under ApplicationFrameHost, a child window of
+/// another process) nothing expands, which fails closed as intended, but silently. This logs one line per new
+/// foreground window when the reading's key does not match the evaluated one; never per key, never typed text (the
+/// line holds window numbers, pids and the exe name). It decides nothing. Lock-guarded (read on the main queue).
+public final class FocusKeyDiagnostic: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastForeground: UInt?
+    private var sink: @Sendable (String) -> Void = { _ in }
+
+    public init() {}
+
+    /// Where the line goes (`WindowsSnippets.router` wires the keyboard's report).
+    public var report: @Sendable (String) -> Void {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return sink
+        }
+        set {
+            lock.lock()
+            sink = newValue
+            lock.unlock()
+        }
+    }
+
+    /// One reading: when the evaluated key (`unmatched`, from `FocusVerdictCache.unmatchedKey`) is not the reading's
+    /// and `foreground` is not the window last logged, reports one line. Returns whether it reported.
+    @discardableResult
+    public func note(foreground: UInt, unmatched: (window: UInt, pid: UInt32)?, focusWindow: UInt, pid: UInt32,
+                     exe: String?) -> Bool {
+        guard let unmatched else { return false }
+        lock.lock()
+        guard lastForeground != foreground else {
+            lock.unlock()
+            return false
+        }
+        lastForeground = foreground
+        let sink = self.sink
+        lock.unlock()
+        sink("snippet: focus verdict never matches this window (event window 0x\(String(unmatched.window, radix: 16)) "
+             + "pid \(unmatched.pid), reading window 0x\(String(focusWindow, radix: 16)) pid \(pid) "
+             + "exe \(exe ?? "unknown")); snippets stay off here")
+        return true
     }
 }
 
@@ -201,8 +273,10 @@ public final class FocusWatch: @unchecked Sendable {
     }
 
     /// On the FocusWatchThread once it is ready: focus events are evaluated with `probe` from now on.
-    public func attach(probe: any FocusedElementProbe, context: @escaping () -> FocusVerdict.Context) {
-        let evaluator = FocusEvaluator(cache: cell, probe: probe, context: context)
+    /// `focusWindowNow`: QA q1586 n1, see `FocusEvaluator.init`.
+    public func attach(probe: any FocusedElementProbe, context: @escaping () -> FocusVerdict.Context,
+                       focusWindowNow: (() -> UInt)? = nil) {
+        let evaluator = FocusEvaluator(cache: cell, probe: probe, context: context, focusWindowNow: focusWindowNow)
         lock.lock()
         self.evaluator = evaluator
         lock.unlock()
@@ -355,6 +429,8 @@ public final class FocusWatchRunner {
 /// feeds it.
 public enum UIAutomationFocus {
     public static let watch = FocusWatch()
+    /// QA q1586 n3: `Win32Focus.read` notes every reading here.
+    public static let keyDiagnostic = FocusKeyDiagnostic()
 
     /// The connection and transaction timeout given to IUIAutomation2, in milliseconds.
     public static let uiaTimeoutMilliseconds: UInt32 = 200
@@ -430,7 +506,9 @@ final class Win32UIAutomationProbe: FocusedElementProbe {
         let valueResult = getValue(element, Win32.uiaIsPasswordPropertyId, variant)
         let variantType = variant.load(as: UInt16.self)
         let boolValue = variant.load(fromByteOffset: 8, as: Int16.self)
-        if valueResult >= 0 { _ = variantClear(variant) }
+        // QA q1586 n2: cleared whatever the HRESULT: a no-op on the zeroed VT_EMPTY, and it frees what a provider that
+        // breaks the [out] rule (fills the VARIANT and then fails) left in it.
+        _ = variantClear(variant)
         return PasswordProbeAnswer.decode(hresult: valueResult, variantType: variantType, boolValue: boolValue)
     }
 
@@ -547,7 +625,9 @@ final class Win32FocusWatchState: @unchecked Sendable {
         }
         self.probe = probe
         winEventHook = hook
-        watch.attach(probe: probe, context: { UIAutomationFocus.foregroundContext() })
+        // QA q1586 n1: hwndFocus again after each probe, on this thread (GetGUIThreadInfo, as `loop` reads it).
+        watch.attach(probe: probe, context: { UIAutomationFocus.foregroundContext() },
+                     focusWindowNow: { Win32Focus.currentFocusWindow().map { UInt(bitPattern: $0) } ?? 0 })
         return HookThread.Started(installed: true, error: 0, threadId: threadId)
     }
 

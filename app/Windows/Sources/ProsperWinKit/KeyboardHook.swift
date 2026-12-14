@@ -152,6 +152,11 @@ public enum WindowsSnippets {
         expander.secureInputActive = { [weak router] in router?.lastReading.security.readsAsSecure ?? true }
         keyboard.triggerText = { [weak router] in router?.triggerInFlight }
         keyboard.handoff = { [weak router] in router?.handoff }
+        // QA q1586 n3: the focus key diagnostic (Win32Focus.read) is told through the keyboard's report, on the main
+        // queue, never inside the read.
+        UIAutomationFocus.keyDiagnostic.report = { [weak keyboard] line in
+            WindowsSnippetKeyboard.onMainQueue { keyboard?.report(line) }
+        }
         return router
     }
 }
@@ -201,13 +206,19 @@ public final class HookHandoff: @unchecked Sendable {
     /// Well under LowLevelHooksTimeout (Windows removes a hook that overruns it repeatedly), and short enough that a
     /// stall delays one keystroke by a tenth of a second at most.
     public static let defaultWaitLimit: TimeInterval = 0.1
-    /// QA q1580 n2: how much longer the hook waits for the router once the main queue claimed the key. With
-    /// `defaultWaitLimit` the hook holds a key at most a quarter second, well under LowLevelHooksTimeout.
+    /// QA q1580 n2: how much longer the hook waits for the router once the main queue claimed the key. QA q1587 n1:
+    /// both waits are cut to `defaultTotalDeadline` from the callback's entry, so the sum is never reached.
     public static let defaultClaimedWaitLimit: TimeInterval = 0.15
+    /// QA q1587 n1: the most the hook holds one key, from the callback's entry, whatever the two limits above add up
+    /// to.
+    /// LowLevelHooksTimeout is undocumented (200-300 ms is quoted, admins can lower it) and Windows 7+ silently removes
+    /// a hook that overruns it, so 0.1 + 0.15 s was too close; each wait is cut to what is left of this.
+    public static let defaultTotalDeadline: TimeInterval = 0.18
 
     private let lock = NSLock()
     private let waitLimit: TimeInterval
     private let claimedWaitLimit: TimeInterval
+    private let totalDeadline: TimeInterval
     private let post: @Sendable (@escaping @Sendable () -> Void) -> Void
     private let deliver: @MainActor @Sendable (SnippetKeyEvent, _ wentThrough: Bool) -> Bool
     /// Requests posted that the main queue has not reached yet.
@@ -223,10 +234,12 @@ public final class HookHandoff: @unchecked Sendable {
     /// or (`wentThrough`) tell it the key already went through. Its return value is the swallow answer.
     public init(waitLimit: TimeInterval = HookHandoff.defaultWaitLimit,
                 claimedWaitLimit: TimeInterval = HookHandoff.defaultClaimedWaitLimit,
+                totalDeadline: TimeInterval = HookHandoff.defaultTotalDeadline,
                 post: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
                 deliver: @escaping @MainActor @Sendable (SnippetKeyEvent, _ wentThrough: Bool) -> Bool) {
         self.waitLimit = waitLimit
         self.claimedWaitLimit = claimedWaitLimit
+        self.totalDeadline = totalDeadline
         self.post = post
         self.deliver = deliver
     }
@@ -236,8 +249,10 @@ public final class HookHandoff: @unchecked Sendable {
     @MainActor
     public convenience init(router: KeyboardHookRouter, waitLimit: TimeInterval = HookHandoff.defaultWaitLimit,
                             claimedWaitLimit: TimeInterval = HookHandoff.defaultClaimedWaitLimit,
+                            totalDeadline: TimeInterval = HookHandoff.defaultTotalDeadline,
                             post: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void) {
-        self.init(waitLimit: waitLimit, claimedWaitLimit: claimedWaitLimit, post: post, deliver: { event, wentThrough in
+        self.init(waitLimit: waitLimit, claimedWaitLimit: claimedWaitLimit, totalDeadline: totalDeadline, post: post,
+                  deliver: { event, wentThrough in
             if wentThrough {
                 router.keyWentThrough(event)
                 return false
@@ -272,9 +287,20 @@ public final class HookHandoff: @unchecked Sendable {
         return passedThrough != mark || unclaimed > 0
     }
 
+    /// QA q1587 n1: the end of one wait: `limit` from now, but never past `entered` + `totalDeadline`. A deadline
+    /// already past gives now (the wait returns at once unless the answer is already there).
+    func waitEnd(limit: TimeInterval, entered: DispatchTime) -> DispatchTime {
+        let now = DispatchTime.now()
+        let total = entered + totalDeadline
+        let byLimit = now + limit
+        guard total > now else { return now }
+        return min(byLimit, total)
+    }
+
     /// Called on the hook thread for every key event. Never called on the main queue's thread (it would wait for
-    /// itself until the limit).
-    public func decide(_ event: SnippetKeyEvent) -> Decision {
+    /// itself until the limit). `entered` (QA q1587 n1) is when the hook callback was entered; both waits end by
+    /// `entered` + `totalDeadline` at the latest.
+    public func decide(_ event: SnippetKeyEvent, entered: DispatchTime = .now()) -> Decision {
         guard event.isKeyDown, event.extraInfo != WindowsSnippetKeyboard.ownEventTag else { return .passedThrough }
         lock.lock()
         let skipping = behind
@@ -285,7 +311,9 @@ public final class HookHandoff: @unchecked Sendable {
         lock.unlock()
         post { [self] in MainActor.assumeIsolated { self.run(request, event) } }
         if skipping { return .skipped }
-        if request.done.wait(timeout: .now() + waitLimit) == .success { return answer(request) }
+        if request.done.wait(timeout: waitEnd(limit: waitLimit, entered: entered)) == .success {
+            return answer(request)
+        }
         lock.lock()
         if case .pending = request.state {
             request.state = .abandoned
@@ -296,7 +324,10 @@ public final class HookHandoff: @unchecked Sendable {
         }
         lock.unlock()
         // Claimed while the wait ran out: the router is judging it now; its answer decides if it comes in time.
-        if request.done.wait(timeout: .now() + claimedWaitLimit) == .success { return answer(request) }
+        // QA q1587 n1: what is left of the total, at most `claimedWaitLimit`; past the total it goes through at once.
+        if request.done.wait(timeout: waitEnd(limit: claimedWaitLimit, entered: entered)) == .success {
+            return answer(request)
+        }
         lock.lock()
         defer { lock.unlock() }
         // Answered between the timeout and the lock: that answer stands.
@@ -521,6 +552,8 @@ public enum KeyboardHook {
 
 /// The WH_KEYBOARD_LL callback, on the hook thread. Returns 1 to swallow the key, else the next hook's answer.
 func keyboardHookProc(_ code: Int32, _ wParam: WPARAM, _ lParam: LPARAM) -> LRESULT {
+    // QA q1587 n1: the total deadline counts from here, before the layout and modifier reads below.
+    let entered = DispatchTime.now()
     if code == Win32.hcAction, let handoff = KeyboardHook.handoff,
        let info = UnsafePointer<KBDLLHOOKSTRUCT>(bitPattern: Int(lParam))?.pointee {
         let message = UInt(wParam)
@@ -533,7 +566,7 @@ func keyboardHookProc(_ code: Int32, _ wParam: WPARAM, _ lParam: LPARAM) -> LRES
             event.alt = GetAsyncKeyState(0x12) < 0      // VK_MENU
             event.windows = GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0  // VK_LWIN, VK_RWIN
         }
-        if handoff.decide(event).swallows { return 1 }
+        if handoff.decide(event, entered: entered).swallows { return 1 }
     }
     return CallNextHookEx(nil, code, wParam, lParam)
 }
