@@ -24,14 +24,24 @@ final class Tray {
     private var versionFour = false
     private var added = false
     private let onQuit: () -> Void
+    /// #2569 (QA q1578): what must reach disk before the process may end (the clipboard store's pending index.json).
+    /// Called synchronously inside WM_ENDSESSION (wParam TRUE), before onQuit: Windows may end the process as soon as
+    /// that message returns, so nothing after loop.run is relied on there.
+    private let onEndSession: () -> Void
+    /// #2569 (QA q1566 n4): drains the main queue while a menu's modal loop runs.
+    private let menuPump: MenuLoopPump
+
+    /// The tray's window (the self-test drives the menu-loop pump through it).
+    var window: HWND { hwnd }
 
     /// Adds the icon. Nil, with the reason on stderr, when the window or the icon cannot be created.
-    static func add(onQuit: @escaping () -> Void) -> Tray? {
+    static func add(onQuit: @escaping () -> Void, onEndSession: @escaping () -> Void = {},
+                    drainMainQueue: @escaping () -> Void) -> Tray? {
         guard let hwnd = makeWindow(className: "ProsperTrayWindow", messageOnly: false, proc: trayWindowProc) else {
             Console.error("prosper: tray unavailable (no window)")
             return nil
         }
-        let tray = Tray(hwnd: hwnd, onQuit: onQuit)
+        let tray = Tray(hwnd: hwnd, onQuit: onQuit, onEndSession: onEndSession, drainMainQueue: drainMainQueue)
         Tray.current = tray
         guard tray.addIcon() else {
             Console.error("prosper: tray unavailable (Shell_NotifyIconW NIM_ADD failed, error \(GetLastError()))")
@@ -42,9 +52,12 @@ final class Tray {
         return tray
     }
 
-    private init(hwnd: HWND, onQuit: @escaping () -> Void) {
+    private init(hwnd: HWND, onQuit: @escaping () -> Void, onEndSession: @escaping () -> Void,
+                 drainMainQueue: @escaping () -> Void) {
         self.hwnd = hwnd
         self.onQuit = onQuit
+        self.onEndSession = onEndSession
+        menuPump = MenuLoopPump(drain: drainMainQueue)
         taskbarCreated = "TaskbarCreated".withCString(encodedAs: UTF16.self) { RegisterWindowMessageW($0) }
         var data = NOTIFYICONDATAW()
         data.cbSize = DWORD(MemoryLayout<NOTIFYICONDATAW>.size)
@@ -90,6 +103,7 @@ final class Tray {
     /// process exits and releases Prosper.exe and its DLLs. Left to DefWindowProcW, WM_CLOSE only destroyed this
     /// window and the loop ran on, holding the files, and the update failed with "file in use".
     fileprivate func handle(_ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM) -> LRESULT? {
+        if menuPump.handle(hwnd, message, wParam) { return 0 }
         if message == Tray.callbackMessage {
             let event = UINT(truncatingIfNeeded: lParam & 0xFFFF)
             if event == (versionFour ? Win32.wmContextMenu : Win32.wmRButtonUp) { showMenu() }
@@ -105,11 +119,16 @@ final class Tray {
         }
         if message == Win32.wmEndSession {
             // wParam FALSE: the session end or the close was cancelled, keep running.
-            if wParam != 0 { onQuit() }
+            if wParam != 0 {
+                onEndSession()
+                onQuit()
+            }
             return 0
         }
         if message == Win32.wmClose {
-            // Not DestroyWindow: remove() does that after the loop ends, together with the icon.
+            // Not DestroyWindow: remove() does that after the loop ends, together with the icon. #2569: the flush runs
+            // here too, as Restart Manager may end the process soon after a WM_CLOSE it sent.
+            onEndSession()
             onQuit()
             return 0
         }
@@ -149,5 +168,45 @@ func trayWindowProc(_ hwnd: HWND?, _ message: UINT, _ wParam: WPARAM, _ lParam: 
 
 extension Tray {
     fileprivate func owns(_ window: HWND?) -> Bool { window == hwnd }
+}
+
+/// #2569 (QA q1566 n4, binding): TrackPopupMenu runs a modal loop of its own that dispatches Win32 messages but never
+/// waits on the main queue's handle or drains it (MessageLoop.run is not running), so `@MainActor` jobs and
+/// `DispatchQueue.main` blocks stall while the tray menu is open. Between WM_ENTERMENULOOP and WM_EXITMENULOOP a
+/// window timer fires every `intervalMilliseconds`; the menu's loop dispatches its WM_TIMER to the window, which drains
+/// the main queue with the same drain MessageLoop uses (MainQueuePump.drain).
+final class MenuLoopPump {
+    static let timerId: UINT_PTR = 0x5052  // 'PR'; the tray window has no other timer
+    static let intervalMilliseconds: UINT = 15
+
+    private let drain: () -> Void
+    private(set) var running = false
+
+    init(drain: @escaping () -> Void) {
+        self.drain = drain
+    }
+
+    /// True when `message` was the pump's (the window procedure returns 0 for it).
+    func handle(_ hwnd: HWND, _ message: UINT, _ wParam: WPARAM) -> Bool {
+        if message == Win32.wmEnterMenuLoop {
+            if !running {
+                running = SetTimer(hwnd, MenuLoopPump.timerId, MenuLoopPump.intervalMilliseconds, nil) != 0
+                if !running { Console.error("prosper: menu-loop pump SetTimer failed, error \(GetLastError())") }
+            }
+            return true
+        }
+        if message == Win32.wmExitMenuLoop {
+            if running {
+                _ = KillTimer(hwnd, MenuLoopPump.timerId)
+                running = false
+            }
+            return true
+        }
+        if message == Win32.wmTimer, wParam == MenuLoopPump.timerId {
+            drain()
+            return true
+        }
+        return false
+    }
 }
 #endif

@@ -2,13 +2,17 @@
 // exe (no console window) with one UI thread: a message-only window, the message loop that also drains Swift's main
 // queue (MessageLoop.swift), and a tray icon whose menu quits (Tray.swift).
 //
-//   Prosper.exe              runs the loop with the tray icon and (#2577) the snippet keyboard hook until "Quit Prosper"
+//   Prosper.exe              runs the loop with the tray icon, (#2569) the clipboard listener and (#2577) the snippet
+//                            keyboard hook until "Quit Prosper"
 //   Prosper.exe --selftest   posts a WM_APP message to the loop's window, schedules a `Task { @MainActor in }` and a
 //                            `DispatchQueue.main.async` block and checks all three ran on the loop thread; then
-//                            (#2568) creates the data folder and fetches the device key twice (dataKeySelfTest), and
-//                            (#2577) drives one snippet expansion through the hook's router onto a recorder, with no
-//                            hook and no SendInput (snippetSelfTest). When all of it passed it prints "selftest ok:
-//                            message, mainactor, mainqueue, datakey, snippets" and exits
+//                            (#2569) drains the main queue inside a simulated menu loop through the tray's pump
+//                            (menuPumpSelfTest, not a word of its own), (#2568) creates the data folder and fetches the
+//                            device key twice (dataKeySelfTest), (#2577) drives one snippet expansion through the
+//                            hook's router onto a recorder, with no hook and no SendInput (snippetSelfTest), and (#2569)
+//                            captures a text from the real clipboard into a store and skips its own copy-back
+//                            (clipboardSelfTest). When all of it passed it prints "selftest ok:
+//                            message, mainactor, mainqueue, datakey, snippets, clipboard" and exits
 //                            0, else (or after 10 s) it prints what did not, and exits 1. Output goes to the inherited
 //                            stdout (Console in MessageLoop.swift); windows-core.yml redirects it to a file and checks
 //                            the line.
@@ -25,7 +29,7 @@ import WinSDK
 /// another thread is reported, not a data race.
 final class SelfTestRecord: @unchecked Sendable {
     static let names = ["message", "mainactor", "mainqueue"]
-    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets"
+    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard"
     private let lock = NSLock()
     private var threads: [String: DWORD] = [:]
 
@@ -69,7 +73,7 @@ func runSelfTest() -> Int32 {
     }
 
     // The tray is exercised but not judged: a runner session may have no notification area.
-    let tray = Tray.add(onQuit: { loop.quit(0) })
+    let tray = Tray.add(onQuit: { loop.quit(0) }, drainMainQueue: { loop.pump.drain() })
     Console.error("prosper: tray " + (tray == nil ? "unavailable" : "added"))
 
     Task { @MainActor in record.mark("mainactor") }
@@ -86,6 +90,7 @@ func runSelfTest() -> Int32 {
     }
 
     let code = loop.run()
+    let menuProblem = menuPumpSelfTest(tray: tray, loop: loop)
     tray?.remove()
 
     let ran = record.snapshot()
@@ -101,6 +106,9 @@ func runSelfTest() -> Int32 {
     }
     if let problem = dataKeySelfTest() { problems.append(problem) }
     if let problem = MainActor.assumeIsolated({ snippetSelfTest() }) { problems.append(problem) }
+    if let menuProblem { problems.append(menuProblem) }
+    let owner = Int(bitPattern: loop.hwnd)
+    if let problem = MainActor.assumeIsolated({ clipboardSelfTest(owner: owner) }) { problems.append(problem) }
     if code == 0, problems.isEmpty {
         Console.out(SelfTestRecord.okLine)
         return 0
@@ -115,13 +123,7 @@ func runSelfTest() -> Int32 {
 /// when it passed, else what failed.
 func dataKeySelfTest() -> String? {
     do {
-        let folder: DataFolder
-        if let root = ProcessInfo.processInfo.environment["PROSPER_DATA_ROOT"], !root.isEmpty {
-            folder = DataFolder(parent: URL(fileURLWithPath: root, isDirectory: true))
-        } else {
-            folder = try DataFolder.standard()
-        }
-        try folder.create()
+        let folder = try dataFolder().create()
         let first = try WindowsDeviceKey.fetchOrCreate(at: folder.deviceKeyFile)
         let second = try WindowsDeviceKey.fetchOrCreate(at: folder.deviceKeyFile)
         if first.count != WindowsDeviceKey.byteCount { return "datakey is \(first.count) bytes, not 32" }
@@ -130,6 +132,106 @@ func dataKeySelfTest() -> String? {
     } catch {
         return "datakey failed: \(error)"
     }
+}
+
+/// Set from a main-queue block, read by the self-test; both on the loop thread.
+final class SelfTestFlag: @unchecked Sendable {
+    var isSet = false
+}
+
+/// Runs a Win32 message loop that, like TrackPopupMenu's modal loop, dispatches messages but never drains the main
+/// queue, until `done` or `milliseconds` pass. True when `done` became true.
+func spinWithoutDrain(milliseconds: UInt64, until done: () -> Bool) -> Bool {
+    let deadline = GetTickCount64() + milliseconds
+    var msg = MSG()
+    while !done() {
+        if GetTickCount64() >= deadline { return false }
+        while PeekMessageW(&msg, nil, 0, 0, Win32.pmRemove) {
+            _ = TranslateMessage(&msg)
+            _ = DispatchMessageW(&msg)
+        }
+        if done() { return true }
+        _ = MsgWaitForMultipleObjectsEx(0, nil, 20, Win32.qsAllInput, Win32.mwmoInputAvailable)
+    }
+    return true
+}
+
+/// #2569 (QA q1566 n4), the self-test's menu-loop part, through the tray's own window procedure, with no real menu:
+/// WM_ENTERMENULOOP (wParam TRUE, as TrackPopupMenu sends it) is sent to the tray window, a main-queue block is queued,
+/// and a loop that only dispatches messages (what the menu's modal loop does) must see the block run within 3 s,
+/// which only the pump's WM_TIMER drain can do. After WM_EXITMENULOOP a second block must NOT run within 200 ms (the
+/// timer was killed); it is drained here afterwards. Nil when it passed or the tray is unavailable (logged; the tray
+/// is not judged), else what failed.
+func menuPumpSelfTest(tray: Tray?, loop: MessageLoop) -> String? {
+    guard let tray else {
+        Console.error("prosper: menu-loop pump not checked (tray unavailable)")
+        return nil
+    }
+    let during = SelfTestFlag()
+    _ = SendMessageW(tray.window, Win32.wmEnterMenuLoop, 1, 0)
+    DispatchQueue.main.async { during.isSet = true }
+    let ranDuring = spinWithoutDrain(milliseconds: 3_000) { during.isSet }
+    _ = SendMessageW(tray.window, Win32.wmExitMenuLoop, 1, 0)
+    if !ranDuring { return "menupump: a main-queue block did not run within 3 s inside a menu loop" }
+    let after = SelfTestFlag()
+    DispatchQueue.main.async { after.isSet = true }
+    let ranAfter = spinWithoutDrain(milliseconds: 200) { after.isSet }
+    loop.pump.drain()
+    if ranAfter { return "menupump: the main queue still drained after WM_EXITMENULOOP (the timer was not killed)" }
+    Console.error("prosper: menu-loop pump drained the main queue inside a menu loop")
+    return nil
+}
+
+/// #2569, the self-test's clipboard part, on the runner's real clipboard (CI runs it on an ephemeral VM): a store in
+/// the resolved data folder (PROSPER_DATA_ROOT in CI) sealed with the device key, a listener on the loop's window
+/// (`owner`, the HWND's bits). Another writer's text (written through the source, not the listener) must come back
+/// through `clipboardDidUpdate` as one recorded text row holding that text; then the listener's own copy-back must be
+/// read but record nothing (the sequence-number skip); the store's index.json must be on disk after a flush. Nil when
+/// it passed, else what failed.
+@MainActor
+func clipboardSelfTest(owner: Int) -> String? {
+    let folder: DataFolder
+    do {
+        folder = try dataFolder().create()
+    } catch {
+        return "clipboard: the data folder failed: \(error)"
+    }
+    let store = ClipboardListener.makeStore(in: folder)
+    let source = Win32ClipboardSource(owner: HWND(bitPattern: owner))
+    let listener = ClipboardListener(source: source, store: store)
+    var reports: [String] = []
+    listener.report = { reports.append($0) }
+    guard listener.start() else { return "clipboard: AddClipboardFormatListener failed, error \(GetLastError())" }
+    defer { listener.stop() }
+    let before = store.items.count
+
+    let text = "Prosper selftest \(UUID().uuidString.prefix(8))"
+    guard source.open() else { return "clipboard: OpenClipboard failed, error \(GetLastError())" }
+    let wrote = source.write(.text(text))
+    source.close()
+    guard wrote else { return "clipboard: writing the test text failed, error \(GetLastError())" }
+    guard let decision = listener.clipboardDidUpdate() else {
+        return "clipboard: the update read nothing (\(reports.joined(separator: ", ")))"
+    }
+    guard decision.kind == .text, decision.record != nil else {
+        return "clipboard: the test text decided \(String(describing: decision.kind)), recorded \(decision.record != nil)"
+    }
+    guard store.items.count == before + 1, let row = store.items.first, row.kind == .text,
+          store.text(for: row) == text else {
+        return "clipboard: the store holds \(store.items.count) rows (was \(before)), the newest is not the test text"
+    }
+
+    guard listener.copy(.text("Prosper selftest copy-back")) else {
+        return "clipboard: copy-back failed (\(reports.joined(separator: ", ")))"
+    }
+    guard let own = listener.clipboardDidUpdate() else { return "clipboard: the copy-back's update read nothing" }
+    if own.record != nil || store.items.count != before + 1 {
+        return "clipboard: Prosper's own copy-back was recorded (\(store.items.count) rows, was \(before + 1))"
+    }
+    store.flush()
+    let index = folder.clipboardDir.appendingPathComponent("index.json", isDirectory: false)
+    if !FileManager.default.fileExists(atPath: index.path) { return "clipboard: no index.json after the flush" }
+    return nil
 }
 
 /// #2577, the self-test's snippet part, with no hook and no SendInput: a one-snippet library in memory (";st" -> "ok"),
@@ -173,7 +275,7 @@ func startSnippets() -> KeyboardHookRouter? {
     guard let keyboard = WindowsSnippetKeyboard.live() else { return nil }
     let folder: DataFolder
     do {
-        folder = try DataFolder.standard().create()
+        folder = try dataFolder().create()
     } catch {
         Console.error("prosper: snippets off, the data folder failed: \(error)")
         return nil
@@ -190,12 +292,59 @@ func startSnippets() -> KeyboardHookRouter? {
     return router
 }
 
-/// The app: the loop with the tray icon and the snippet hook until "Quit Prosper". Returns the exit code.
+/// #2569 (QA q1578, binding): the one data-folder resolver for every DataFolder use here (the datakey self-test,
+/// snippets, the clipboard store): `<PROSPER_DATA_ROOT>\Prosper` when the variable is set and not empty (CI sets it
+/// under RUNNER_TEMP, so no run there creates the real %LOCALAPPDATA%\Prosper), else `%LOCALAPPDATA%\Prosper`. Not
+/// created: call `create()`.
+func dataFolder() throws -> DataFolder {
+    if let root = ProcessInfo.processInfo.environment["PROSPER_DATA_ROOT"], !root.isEmpty {
+        return DataFolder(parent: URL(fileURLWithPath: root, isDirectory: true))
+    }
+    return try DataFolder.standard()
+}
+
+/// #2569: clipboard history on the real clipboard: a ClipboardStore in the data folder's clipboard\ sealed with the
+/// DPAPI device key, fed by a listener registered on the loop's window (`owner`, its HWND as bits, so only a Sendable
+/// value crosses into the main actor). Nil (logged) when the data folder does not resolve or
+/// AddClipboardFormatListener fails; the shell runs on without history.
+@MainActor
+func startClipboard(owner: Int) -> ClipboardListener? {
+    let folder: DataFolder
+    do {
+        folder = try dataFolder().create()
+    } catch {
+        Console.error("prosper: clipboard history off, the data folder failed: \(error)")
+        return nil
+    }
+    let listener = ClipboardListener(source: Win32ClipboardSource(owner: HWND(bitPattern: owner)),
+                                     store: ClipboardListener.makeStore(in: folder))
+    listener.report = { Console.error("prosper: \($0)") }
+    guard listener.start() else {
+        Console.error("prosper: clipboard history off, AddClipboardFormatListener failed, error \(GetLastError())")
+        return nil
+    }
+    return listener
+}
+
+/// The app: the loop with the tray icon, the clipboard listener and the snippet hook until "Quit Prosper". Returns the
+/// exit code.
 func runShell() -> Int32 {
     guard let loop = MessageLoop() else { return 1 }
-    let tray = Tray.add(onQuit: { loop.quit(0) })
+    let owner = Int(bitPattern: loop.hwnd)
+    let clipboard = MainActor.assumeIsolated { startClipboard(owner: owner) }
+    if let clipboard {
+        loop.handlers[Win32.wmClipboardUpdate] = { _, _ in
+            MainActor.assumeIsolated { _ = clipboard.clipboardDidUpdate() }
+        }
+    }
+    // QA q1578: the store's pending index.json is written inside WM_ENDSESSION (and WM_CLOSE), before the loop ends;
+    // Windows may end the process once WM_ENDSESSION returns. The flush after loop.run covers the menu's Quit.
+    let flush: () -> Void = { MainActor.assumeIsolated { if let clipboard { clipboard.store.flush() } } }
+    let tray = Tray.add(onQuit: { loop.quit(0) }, onEndSession: flush, drainMainQueue: { loop.pump.drain() })
     let snippets = MainActor.assumeIsolated { startSnippets() }
     let code = loop.run()
+    flush()
+    if let clipboard { MainActor.assumeIsolated { clipboard.stop() } }
     if snippets != nil { MainActor.assumeIsolated { KeyboardHook.uninstall() } }
     tray?.remove()
     return code
