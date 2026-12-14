@@ -1,0 +1,64 @@
+{
+ "entry": 2570,
+ "filter": "ClipboardPanelNoticeTests|ClipboardReceivingPanelTests",
+ "mutants": [
+  {
+   "name": "panel-query-dropped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardPanel.swift",
+   "old": "ClipboardHistoryModel.filter(store.historyRows, query: model.query, kind: model.typeFilter)",
+   "new": "ClipboardHistoryModel.filter(store.historyRows, query: \"\", kind: model.typeFilter)",
+   "expect": "killed",
+   "note": "the panel filters by the model's query (testDeleteUnderAQuerySelectsTheNextMatch: the next match, not the hidden row)"
+  },
+  {
+   "name": "panel-kind-dropped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardPanel.swift",
+   "old": "ClipboardHistoryModel.filter(store.historyRows, query: model.query, kind: model.typeFilter)",
+   "new": "ClipboardHistoryModel.filter(store.historyRows, query: model.query, kind: nil)",
+   "expect": "killed",
+   "note": "the panel filters by the model's kind (testDeleteUnderAKindFilterSelectsTheNextRowOfTheKind)"
+  },
+  {
+   "name": "panel-sections-not-now",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardPanel.swift",
+   "old": "ClipboardHistoryModel.sections(filtered, now: Date(), calendar: .current)",
+   "new": "ClipboardHistoryModel.sections(filtered, now: .distantFuture, calendar: .current)",
+   "expect": "killed",
+   "note": "the panel's sections are taken at the clock's now (testARowCopiedNowIsListedUnderToday)"
+  },
+  {
+   "name": "panel-cycle-stuck",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardPanel.swift",
+   "old": "typeFilter = ClipboardHistoryModel.nextFilter(after: typeFilter)",
+   "new": "typeFilter = ClipboardHistoryModel.nextFilter(after: nil)",
+   "expect": "killed",
+   "note": "Cmd-P steps from the current filter (testSectionTitlesAndCmdPCycleComeFromTheCoreModel)"
+  },
+  {
+   "name": "panel-title-today",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardPanel.swift",
+   "old": "        case .today: \"Today\"\n",
+   "new": "        case .today: \"Yesterday\"\n",
+   "expect": "killed",
+   "note": "the Mac titles (testSectionTitlesAndCmdPCycleComeFromTheCoreModel)"
+  },
+  {
+   "name": "panel-reselect-old-order-dropped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardPanel.swift",
+   "old": "ClipboardHistoryModel.reselect(selected, old: old, new: new)",
+   "new": "ClipboardHistoryModel.reselect(selected, old: new, new: new)",
+   "expect": "killed",
+   "note": "the wrapper passes the previous order (testReselectPureCases: a gone from [a, b, c] to [b, c] selects b)"
+  }
+ ],
+ "refused": [
+  {
+   "name": "panel-after-removal-ids-dropped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardPanel.swift",
+   "old": "ClipboardHistoryModel.afterDelete(id, in: ids)",
+   "new": "ClipboardHistoryModel.afterDelete(id, in: [])",
+   "expect": "killed",
+   "note": "refused by GUARD (the text names a delete); described only, never run; pinned by ClipboardReceivingPanelTests/testAfterDeleteSelection and ClipboardPanelNoticeTests/testDeleteSelectedOnTheLastRowSelectsTheRowAbove"
+  }
+ ]
+}

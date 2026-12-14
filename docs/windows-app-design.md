@@ -62,7 +62,7 @@ named.
 | App index | `AppIndex.swift:5` `AppEntry` (bundle URL, bundle id), `:108` search, `:126` aliases; scan dirs are Mac paths | C1 moves entry + search; source per OS |
 | Clipboard capture | `ClipboardMonitor.swift:79` concealed markers, `:95` size caps, `:215` poll by change count, `:374` event payload, all mixed with `NSPasteboard` reads (#2566: moved to `ProsperCore/Clipboard/ClipboardCapture.swift`) | C2: `ClipboardSnapshot` value in, `CaptureDecision` out |
 | Clipboard change signal | `ClipboardStore.swift:25-29`, `:810`: `@Published`/`ObservableObject` only `#if canImport(Combine)`; on Windows nothing tells a view the list changed | C2 adds `onChange` closure |
-| Clipboard list model | `ClipboardPanel.swift:454` query + kind filter, `:404` day sections, `:278` filter cycle, `:257`/`:267` reselect | C3: `ClipboardHistoryModel` |
+| Clipboard list model | `ClipboardHistoryModel.swift` query + kind filter, day sections, visual order, filter cycle, reselect and after-delete (moved from `ClipboardPanel.swift` by #2570; section titles stay in the panel) | C3 (done): `ClipboardHistoryModel` over `[ClipboardItem]`, sections take an injected `now` and `Calendar` |
 | Clipboard copy-back and paste | `ClipboardServices.swift:80` (NSPasteboard), `ClipboardPanel.swift:211` (synthetic Cmd-V) | per-OS shell code, no move |
 | Device key | `ClipboardServices.swift:15`, `DatabaseKey.swift:63` | `ClipboardCrypto.KeySource` (exists); Windows: DPAPI |
 | Snippet keywords | `SnippetKeywords.swift` `SnippetKeywords.effectiveKeywords` merge (store, collections, phone, Text Replacements; moved from `SnippetServices.swift` by #2576) | C4 (done): pure merge in core, phones as `PhoneKeywordSet`; Windows passes no phone sets, no replacements |

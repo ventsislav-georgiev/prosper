@@ -254,18 +254,16 @@ final class ClipboardPanelModel: ObservableObject {
     /// #632: the selection after the History rows changed. A selection still listed stays;
     /// a gone one moves to the next row still listed after it, else the last, else nil.
     /// `old` is the previous row order; `new` the rows now listed, in the same order.
+    /// The rule is ProsperCore's `ClipboardHistoryModel.reselect` (#2570).
     nonisolated static func reselect(_ selected: UUID?, old: [UUID], new: [UUID]) -> UUID? {
-        guard let selected, !new.contains(selected) else { return selected }
-        if let i = old.firstIndex(of: selected), let next = old[(i + 1)...].first(where: new.contains) {
-            return next
-        }
-        return new.last
+        ClipboardHistoryModel.reselect(selected, old: old, new: new)
     }
 
     /// #1066: the selection after deleting `id` from the listed rows `ids`: the next row,
     /// else the row above (the last row deleted), else nil.
+    /// The rule is ProsperCore's `ClipboardHistoryModel.afterDelete` (#2570).
     nonisolated static func afterDelete(_ id: UUID, in ids: [UUID]) -> UUID? {
-        reselect(id, old: ids, new: ids.filter { $0 != id })
+        ClipboardHistoryModel.afterDelete(id, in: ids)
     }
 
     func reset(selecting id: UUID?) {
@@ -274,11 +272,10 @@ final class ClipboardPanelModel: ObservableObject {
         selectedId = id
     }
 
-    /// Cycles: all → text → link → email → color → image → file → all.
+    /// Cycles: all → text → link → email → color → image → file → all (ProsperCore's
+    /// `ClipboardHistoryModel.filterCycle`, #2570).
     func cycleFilter() {
-        let order: [ClipboardKind?] = [nil, .text, .link, .email, .color, .image, .file]
-        let i = order.firstIndex(of: typeFilter) ?? 0
-        typeFilter = order[(i + 1) % order.count]
+        typeFilter = ClipboardHistoryModel.nextFilter(after: typeFilter)
     }
 }
 
@@ -378,66 +375,24 @@ private struct RowFrameKey: PreferenceKey {
 
 // MARK: - Section model
 
-private enum ClipboardSection: String, CaseIterable {
-    case pinned = "Pinned"
-    case today = "Today"
-    case yesterday = "Yesterday"
-    case previous7 = "Previous 7 Days"
-    case previous30 = "Previous 30 Days"
-    case older = "Older"
-}
-
-private struct SectionedItems {
-    struct Group: Identifiable {
-        var id: ClipboardSection { section }
-        let section: ClipboardSection
-        var items: [ClipboardItem]
+/// The section titles the Mac list draws; the sections themselves are ProsperCore's
+/// `ClipboardHistoryModel.sections` (#2570).
+extension ClipboardHistorySection {
+    var title: String {
+        switch self {
+        case .pinned: "Pinned"
+        case .today: "Today"
+        case .yesterday: "Yesterday"
+        case .previous7: "Previous 7 Days"
+        case .previous30: "Previous 30 Days"
+        case .older: "Older"
+        }
     }
-    var groups: [Group]
 }
 
 /// The row ids in the order the list draws them (pinned, then the date buckets).
 func clipboardVisualOrder(_ items: [ClipboardItem]) -> [UUID] {
-    bucket(items).groups.flatMap { $0.items.map(\.id) }
-}
-
-private func bucket(_ items: [ClipboardItem]) -> SectionedItems {
-    let cal = Calendar.current
-    let now = Date()
-    var pinned: [ClipboardItem] = []
-    var today: [ClipboardItem] = []
-    var yesterday: [ClipboardItem] = []
-    var prev7: [ClipboardItem] = []
-    var prev30: [ClipboardItem] = []
-    var older: [ClipboardItem] = []
-
-    for item in items {
-        if item.pinned {
-            pinned.append(item)
-            continue
-        }
-        let days = cal.dateComponents([.day], from: item.createdAt, to: now).day ?? 0
-        if cal.isDateInToday(item.createdAt) {
-            today.append(item)
-        } else if cal.isDateInYesterday(item.createdAt) {
-            yesterday.append(item)
-        } else if days < 7 {
-            prev7.append(item)
-        } else if days < 30 {
-            prev30.append(item)
-        } else {
-            older.append(item)
-        }
-    }
-
-    var groups: [SectionedItems.Group] = []
-    if !pinned.isEmpty { groups.append(.init(section: .pinned, items: pinned)) }
-    if !today.isEmpty { groups.append(.init(section: .today, items: today)) }
-    if !yesterday.isEmpty { groups.append(.init(section: .yesterday, items: yesterday)) }
-    if !prev7.isEmpty { groups.append(.init(section: .previous7, items: prev7)) }
-    if !prev30.isEmpty { groups.append(.init(section: .previous30, items: prev30)) }
-    if !older.isEmpty { groups.append(.init(section: .older, items: older)) }
-    return SectionedItems(groups: groups)
+    ClipboardHistoryModel.visualOrder(items, now: Date(), calendar: .current)
 }
 
 // MARK: - SwiftUI
@@ -452,22 +407,17 @@ struct ClipboardView: View {
     @FocusState private var searchFocused: Bool
 
     private var filtered: [ClipboardItem] {
-        let q = model.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return store.historyRows.filter { item in
-            if let kind = model.typeFilter, item.kind != kind { return false }
-            guard !q.isEmpty else { return true }
-            return item.preview.lowercased().contains(q)
-                || (item.title?.lowercased().contains(q) ?? false)
-                || (item.fileName?.lowercased().contains(q) ?? false)
-        }
+        ClipboardHistoryModel.filter(store.historyRows, query: model.query, kind: model.typeFilter)
     }
 
-    private var sectioned: SectionedItems { bucket(filtered) }
+    var sectioned: [ClipboardHistoryModel.Group] {   // internal: the #2570 row reads it without hosting the view
+        ClipboardHistoryModel.sections(filtered, now: Date(), calendar: .current)
+    }
 
     /// The list flattened in the exact top-to-bottom order it renders (pinned
     /// first, then the date buckets). Drives both the position-key badges and the
     /// ⌃1…⌃0 shortcuts so the digit always matches the row's visual position.
-    private var orderedItems: [ClipboardItem] { sectioned.groups.flatMap(\.items) }
+    private var orderedItems: [ClipboardItem] { sectioned.flatMap(\.items) }
 
     private static let scrollSpace = "clipScroll"
     /// Scroll id of the zero-height anchor above the first section — the target
@@ -696,7 +646,7 @@ struct ClipboardView: View {
                     // Top-aligning the first item directly would hide it behind the
                     // pinned header (headers float over the row at y 0).
                     Color.clear.frame(height: 0).id(Self.topAnchorId)
-                    ForEach(sectioned.groups) { group in
+                    ForEach(sectioned) { group in
                         Section {
                             ForEach(group.items) { item in
                                 // A dedicated struct (NOT an inline `listRow(item)`
@@ -822,8 +772,8 @@ struct ClipboardView: View {
         }
     }
 
-    private func sectionHeader(_ section: ClipboardSection) -> some View {
-        Text(section.rawValue)
+    private func sectionHeader(_ section: ClipboardHistorySection) -> some View {
+        Text(section.title)
             .font(Neon.font(11, weight: .bold))
             .textCase(.uppercase)
             .tracking(1.2)

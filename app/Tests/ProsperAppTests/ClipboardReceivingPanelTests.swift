@@ -93,6 +93,19 @@ final class ClipboardReceivingPanelTests: XCTestCase {
         XCTAssertNil(ClipboardPanelModel.reselect(nil, old: [a], new: [a, b]))
     }
 
+    /// #2570: the panel draws ProsperCore's sections under the Mac's titles, and Cmd-P steps the core's cycle.
+    func testSectionTitlesAndCmdPCycleComeFromTheCoreModel() {
+        XCTAssertEqual(ClipboardHistorySection.allCases.map(\.title),
+                       ["Pinned", "Today", "Yesterday", "Previous 7 Days", "Previous 30 Days", "Older"])
+        let model = ClipboardPanelModel()
+        var seen: [ClipboardKind?] = []
+        for _ in 0..<7 {
+            model.cycleFilter()
+            seen.append(model.typeFilter)
+        }
+        XCTAssertEqual(seen, [.text, .link, .email, .color, .image, .file, nil])
+    }
+
     /// A pinned old row, a today row and two older rows across buckets, plus `upload`'s date.
     private func bucketFixture(_ store: ClipboardStore, uploadAt: TimeInterval) throws -> (rows: [UUID], upload: UUID) {
         let day: TimeInterval = 86_400

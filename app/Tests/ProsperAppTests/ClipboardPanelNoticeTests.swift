@@ -90,4 +90,45 @@ final class ClipboardPanelNoticeTests: XCTestCase {
         XCTAssertEqual(store.historyRows.map(\.id), Array(rows.prefix(2)), "the last row is gone")
         XCTAssertEqual(model.selectedId, rows[1], "the row above, not the first row")
     }
+
+    /// #2570: the view lists ProsperCore's filter of the store's rows under the model's query: deleting the
+    /// selected match selects the next MATCH, skipping the row the query hides.
+    func testDeleteUnderAQuerySelectsTheNextMatch() throws {
+        let store = ClipboardStore(dir: tempDir(), keySource: { SymmetricKey(size: .bits256) })
+        for t in ["alpha one", "beta two", "alpha three"] { store.addText(t) }
+        let rows = store.historyRows
+        XCTAssertEqual(rows.map(\.preview), ["alpha three", "beta two", "alpha one"])
+        let model = ClipboardPanelModel()
+        model.query = "  ALPHA "
+        model.selectedId = rows.first?.id
+        view(store, model).deleteSelected()
+        XCTAssertEqual(model.selectedId, rows.last?.id, "the next match, not the hidden beta row")
+    }
+
+    /// #2570: the view lists ProsperCore's kind filter under the model's type filter: deleting the selected text row
+    /// selects the next TEXT row, skipping the link.
+    func testDeleteUnderAKindFilterSelectsTheNextRowOfTheKind() throws {
+        let store = ClipboardStore(dir: tempDir(), keySource: { SymmetricKey(size: .bits256) })
+        for t in ["a note", "https://example.com/page", "a memo"] { store.addText(t) }
+        let rows = store.historyRows
+        XCTAssertEqual(rows.map(\.kind), [.text, .link, .text])
+        let model = ClipboardPanelModel()
+        model.typeFilter = .text
+        model.selectedId = rows.first?.id
+        view(store, model).deleteSelected()
+        XCTAssertEqual(model.selectedId, rows.last?.id, "the next text row, not the link")
+    }
+
+    /// #2570: a row copied now is listed under Today (the panel passes the clock's now to the core's sections), and
+    /// the sections hold the filtered rows. The view is built, never hosted or shown.
+    func testARowCopiedNowIsListedUnderToday() {
+        let store = ClipboardStore(dir: tempDir(), keySource: { SymmetricKey(size: .bits256) })
+        store.addText("fresh row")
+        store.addText("other row")
+        let model = ClipboardPanelModel()
+        XCTAssertEqual(view(store, model).sectioned.map(\.section), [.today])
+        XCTAssertEqual(view(store, model).sectioned.first?.items.count, 2)
+        model.query = "fresh"
+        XCTAssertEqual(view(store, model).sectioned.flatMap(\.items).map(\.preview), ["fresh row"], "the filtered rows")
+    }
 }
