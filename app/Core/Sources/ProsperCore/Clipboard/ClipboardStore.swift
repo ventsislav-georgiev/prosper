@@ -23,10 +23,14 @@ public final class ClipboardStore {
     public nonisolated static let burstDelay: TimeInterval = 0.5
 
     #if canImport(Combine)
-    @Published public private(set) var items: [ClipboardItem] = []
+    @Published public private(set) var items: [ClipboardItem] = [] { didSet { onChange?() } }
     #else
-    public private(set) var items: [ClipboardItem] = []
+    public private(set) var items: [ClipboardItem] = [] { didSet { onChange?() } }
     #endif
+
+    /// #2566 (C2): told after every change of `items`, `notice` or `receiving`, on main. A view with no Combine
+    /// (Windows) redraws from it; the Mac observes the `@Published` properties instead and leaves it nil.
+    public var onChange: (() -> Void)?
 
     /// Max retained *unpinned* entries; oldest evicted (and blobs deleted)
     /// beyond this. Pinned entries are never evicted and don't count toward it.
@@ -38,9 +42,9 @@ public final class ClipboardStore {
     /// #617: uploads from the phone still arriving, by id: the History row's progress (#632).
     /// They join `items` only once complete; a failed or cancelled one just leaves this map.
     #if canImport(Combine)
-    @Published public private(set) var receiving: [UUID: ClipboardReceiving] = [:]
+    @Published public private(set) var receiving: [UUID: ClipboardReceiving] = [:] { didSet { onChange?() } }
     #else
-    public private(set) var receiving: [UUID: ClipboardReceiving] = [:]
+    public private(set) var receiving: [UUID: ClipboardReceiving] = [:] { didSet { onChange?() } }
     #endif
     private var receivingCancel: [UUID: @Sendable () -> Void] = [:]
 
@@ -69,9 +73,9 @@ public final class ClipboardStore {
     nonisolated private let clearedURL: URL
     /// #1285: a plain line for the panel while history is not being saved; nil otherwise.
     #if canImport(Combine)
-    @Published public private(set) var notice: String?
+    @Published public private(set) var notice: String? { didSet { onChange?() } }
     #else
-    public private(set) var notice: String?
+    public private(set) var notice: String? { didSet { onChange?() } }
     #endif
     public static let keyNotice = "Clipboard history is not being saved: Prosper cannot read its device key. New clips are kept until Prosper quits."
 
@@ -142,7 +146,7 @@ public final class ClipboardStore {
 
     /// #2363: one local copy as the monitor read it on main. `width`/`height` of an image are its
     /// point size (the row's preview), as `addImage` always showed.
-    public enum CapturePayload: Sendable {
+    public enum CapturePayload: Sendable, Equatable {
         case text(String, encrypt: Bool)
         case image(png: Data, width: Int, height: Int, encrypt: Bool)
         case oversizeImage(width: Int, height: Int)

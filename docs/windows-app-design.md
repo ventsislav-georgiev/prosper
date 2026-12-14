@@ -60,7 +60,7 @@ named.
 | Launcher answers | none (core) | `LauncherPreferences` (exists) |
 | Launcher search and ranking | `CommandRouter.swift:436` `unifiedSearch` reads `AppIndex.shared`, `MenuCommandIndex`, `QuicklinkStore`, `ExtensionRegistry` directly | C1: `AppCatalog` seam |
 | App index | `AppIndex.swift:5` `AppEntry` (bundle URL, bundle id), `:108` search, `:126` aliases; scan dirs are Mac paths | C1 moves entry + search; source per OS |
-| Clipboard capture | `ClipboardMonitor.swift:79` concealed markers, `:95` size caps, `:215` poll by change count, `:374` event payload, all mixed with `NSPasteboard` reads | C2: `ClipboardSnapshot` value in, `CaptureDecision` out |
+| Clipboard capture | `ClipboardMonitor.swift:79` concealed markers, `:95` size caps, `:215` poll by change count, `:374` event payload, all mixed with `NSPasteboard` reads (#2566: moved to `ProsperCore/Clipboard/ClipboardCapture.swift`) | C2: `ClipboardSnapshot` value in, `CaptureDecision` out |
 | Clipboard change signal | `ClipboardStore.swift:25-29`, `:810`: `@Published`/`ObservableObject` only `#if canImport(Combine)`; on Windows nothing tells a view the list changed | C2 adds `onChange` closure |
 | Clipboard list model | `ClipboardPanel.swift:454` query + kind filter, `:404` day sections, `:278` filter cycle, `:257`/`:267` reselect | C3: `ClipboardHistoryModel` |
 | Clipboard copy-back and paste | `ClipboardServices.swift:80` (NSPasteboard), `ClipboardPanel.swift:211` (synthetic Cmd-V) | per-OS shell code, no move |
@@ -137,7 +137,7 @@ the Mac implements where one exists.
   the Mac `changeCount` (C2's snapshot field; Prosper's own writes are skipped by number). Read with
   `OpenClipboard` retried a few times (another process can hold it), `CF_UNICODETEXT`, `CF_HDROP` (files), and for
   images the registered "PNG" format or `CF_DIBV5` converted to PNG with WIC (COM; its own slice). Privacy markers,
-  the Windows equivalents of `org.nspasteboard.ConcealedType` (`ClipboardMonitor.swift:79`): the registered formats
+  the Windows equivalents of `org.nspasteboard.ConcealedType` (`ClipboardCapture.concealedMarkers`, ProsperCore, #2566): the registered formats
   `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, and `CanIncludeInClipboardHistory` with
   a zero DWORD; any one present means skip (check which ones current password managers set). Copy-back:
   `EmptyClipboard` + `SetClipboardData` (`CF_UNICODETEXT`, `CF_HDROP` built as `DROPFILES`).

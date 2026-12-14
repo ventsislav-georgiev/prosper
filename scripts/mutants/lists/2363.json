@@ -27,14 +27,6 @@
    "note": "#2363 clipboard capture off main, index debounced"
   },
   {
-   "name": "2363-concealed-offmain",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
-   "old": "        if let types = pb.types, !Self.concealedTypes.isDisjoint(with: Set(types)) {\n",
-   "new": "        if let types = pb.types, !Self.concealedTypes.isDisjoint(with: Set(types)), captureQueue == nil {\n",
-   "expect": "killed",
-   "note": "#2363 clipboard capture off main, index debounced"
-  },
-  {
    "name": "2363-dedupe-inverted",
    "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardStore.swift",
    "old": "if let a = first.sha256, let b = item.sha256 { duplicate = a == b }",

@@ -1,0 +1,102 @@
+{
+ "entry": 2566,
+ "filter": "ClipboardCaptureReadTests|ClipboardMonitorSuppressTests",
+ "mutants": [
+  {
+   "name": "2566-concealed-read-offmain",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "if ClipboardCapture.isConcealed(snap.markers) { return (snap, nil) }",
+   "new": "if ClipboardCapture.isConcealed(snap.markers), captureQueue == nil { return (snap, nil) }",
+   "expect": "killed",
+   "note": "#2566 (was 2363-concealed-offmain): a concealed clip is never read on the queue path; killed by ClipboardCaptureReadTests/testAConcealedClipsTextIsNeverRead"
+  },
+  {
+   "name": "2566-concealed-read-inline",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "if ClipboardCapture.isConcealed(snap.markers) { return (snap, nil) }",
+   "new": "if ClipboardCapture.isConcealed(snap.markers), captureQueue != nil { return (snap, nil) }",
+   "expect": "killed",
+   "note": "#2566: a concealed clip is never read inline; killed by ClipboardCaptureReadTests/testAConcealedClipsTextIsNeverRead"
+  },
+  {
+   "name": "2566-files-stop-the-read",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "if !snap.fileURLs.isEmpty { return (snap, nil) }",
+   "new": "if false, !snap.fileURLs.isEmpty { return (snap, nil) }",
+   "expect": "killed",
+   "note": "#2566: a file copy reads no text; killed by ClipboardCaptureReadTests/testAFileCopyNeverReadsTheText"
+  },
+  {
+   "name": "2566-unrecorded-image-reads-text",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "if record { snap.text = readText(pb) }",
+   "new": "snap.text = readText(pb)",
+   "expect": "killed",
+   "note": "#2566: an unrecorded off-main image reads no text; killed by ClipboardCaptureReadTests/testAnOffMainImageReadsItsTextOnlyWhenRecorded"
+  },
+  {
+   "name": "2566-record-flag-always",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "read(pb, record: policy.records(changeCount: pb.changeCount))",
+   "new": "read(pb, record: true)",
+   "expect": "killed",
+   "note": "#2566: the read asks the policy whether the copy is recorded; killed by ClipboardCaptureReadTests/testAnOffMainImageReadsItsTextOnlyWhenRecorded"
+  },
+  {
+   "name": "2566-offmain-image-dropped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "guard let captureQueue, let image else { break }",
+   "new": "guard let captureQueue, let image, false else { break }",
+   "expect": "killed",
+   "note": "#2566: the decided off-main encode reaches the queue; killed by ClipboardCaptureReadTests/testAnOffMainImageReadsItsTextOnlyWhenRecorded"
+  },
+  {
+   "name": "2566-inline-row-dropped",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "else { store.insertCaptured(store.sealCapture(payload, date: Date())) }",
+   "new": "else { _ = payload }",
+   "expect": "killed",
+   "note": "#2566: an inline decision's rows reach history; killed by ClipboardCaptureReadTests/testAPlainClipsTextIsReadOnceAndRecorded"
+  },
+  {
+   "name": "2566-history-switch-unwired",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "set { policy.captureHistory = newValue }",
+   "new": "set { _ = newValue }",
+   "expect": "killed",
+   "note": "#2566: captureHistory reaches the policy; killed by ClipboardCaptureReadTests/testTheSwitchesReachThePolicy"
+  },
+  {
+   "name": "2566-ignore-unwired",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "func ignoreHistory(changeCount: Int) { policy.skipHistoryChange = changeCount }",
+   "new": "func ignoreHistory(changeCount: Int) { _ = changeCount }",
+   "expect": "killed",
+   "note": "#2566: ignoreHistory reaches the policy; killed by ClipboardCaptureReadTests/testTheSwitchesReachThePolicy"
+  },
+  {
+   "name": "2566-suppress-unwired",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "func suppressNextChange() { policy.suppressNext = true }",
+   "new": "func suppressNextChange() { }",
+   "expect": "killed",
+   "note": "#2566: suppressNextChange reaches the policy; killed by ClipboardCaptureReadTests/testTheSwitchesReachThePolicy"
+  },
+  {
+   "name": "2566-emit-ignores-decision",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "guard decision.emit, shouldEmitChange?() ?? true, let emitChange else { return }",
+   "new": "guard shouldEmitChange?() ?? true, let emitChange else { return }",
+   "expect": "killed",
+   "note": "#2566: a suppressed change emits nothing; killed by ClipboardCaptureReadTests/testTheSwitchesReachThePolicy"
+  },
+  {
+   "name": "2566-access-keeps-suppress",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "old": "if !denied { policy.suppressNext = false }",
+   "new": "if !denied { }",
+   "expect": "killed",
+   "note": "#2566: access returning drops a suppress armed while denied; killed by ClipboardMonitorSuppressTests/testSuppressArmedWhileDeniedDoesNotSkipTheNextCopyAfterAccessReturns"
+  }
+ ]
+}

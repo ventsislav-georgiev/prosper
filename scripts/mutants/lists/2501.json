@@ -4,15 +4,15 @@
  "mutants": [
   {
    "name": "2501-ws-never-blank",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
-   "old": "allSatisfy({ CharacterSet.whitespacesAndNewlines.contains($0) })",
-   "new": "allSatisfy({ _ in false })",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardCapture.swift",
+   "old": "allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) }",
+   "new": "allSatisfy { _ in false }",
    "expect": "killed",
    "note": "#2501 clip.capture: text payload and whitespace test off the pasteboard read"
   },
   {
    "name": "2501-ws-set-narrow",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardCapture.swift",
    "old": "CharacterSet.whitespacesAndNewlines.contains($0)",
    "new": "CharacterSet.whitespaces.contains($0)",
    "expect": "killed",
@@ -20,9 +20,9 @@
   },
   {
    "name": "2501-text-never-submitted",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
-   "old": "if record { submit(queue, store) { store.sealCapture(Self.textPayload(text), date: date) } }",
-   "new": "if record, text.isEmpty { submit(queue, store) { store.sealCapture(Self.textPayload(text), date: date) } }",
+   "file": "app/Core/Sources/ProsperCore/Clipboard/ClipboardCapture.swift",
+   "old": "return (.text, text, .payloads([textPayload(text)]))",
+   "new": "return (.text, text, .payloads(text.isEmpty ? [textPayload(text)] : []))",
    "expect": "killed",
    "note": "#2501 clip.capture: text payload and whitespace test off the pasteboard read"
   },
