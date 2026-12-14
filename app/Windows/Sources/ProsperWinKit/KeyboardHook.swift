@@ -12,7 +12,9 @@
 // The router, per key down:
 //   1. skips Prosper's own injected events (dwExtraInfo == 'PROS'), so an expansion never feeds itself;
 //   2. reads the focus (`FocusReading`, SecureFocus.swift) and clears the expander's buffer when the focus window
-//      changed since the last key (QA q1556 W9 b, c: a keyword is never completed across two fields);
+//      changed since the last key (QA q1556 W9 b, c: a keyword is never completed across two fields), or (#2590) the
+//      focus generation moved (another element of the same HWND); the router compares it on the key, the
+//      FocusWatchThread never touches the router;
 //   3. on a reading that is secure or unknown, or a terminal window, clears the buffer and lets the key through
 //      without showing it to the expander, so a password keystroke never sits in the typed buffer (QA q1556 W9 c);
 //   4. otherwise calls `SnippetExpander.handle`, with the foreground exe as the bundle id its `ignoresApp` checks.
@@ -66,6 +68,7 @@ public final class KeyboardHookRouter {
     /// The reading the last key down was judged on; the expander's `secureInputActive` reads it.
     public private(set) var lastReading: FocusReading = .unknown
     private var lastFocusWindow: UInt?
+    private var lastFocusGeneration: UInt64?
     /// QA q1576 n1: the text of the key being judged, set only while the expander handles it. When the expander fires
     /// on it the key is swallowed, and the keyboard's `triggerText` reads this so it can type the key back when the
     /// injection is dropped in the same field or SendInput inserts nothing.
@@ -82,8 +85,10 @@ public final class KeyboardHookRouter {
         guard event.isKeyDown else { return false }
         let reading = focus()
         lastReading = reading
-        if lastFocusWindow != reading.focusWindow {
+        // #2590: a moved focus generation is another element even in the same HWND (two fields of a browser page).
+        if lastFocusWindow != reading.focusWindow || lastFocusGeneration != reading.focusGeneration {
             lastFocusWindow = reading.focusWindow
+            lastFocusGeneration = reading.focusGeneration
             clearBuffer()
         }
         if reading.security.readsAsSecure || SecureFocus.isTerminalWindow(reading.windowClass) {
@@ -280,13 +285,15 @@ public final class HookThread: @unchecked Sendable {
     private init() {}
 
     /// Nil `started` when the thread did not answer within `timeout`.
+    /// `name` names the thread (#2590: the FocusWatchThread runs on this too).
     public static func start(timeout: TimeInterval,
+                             name: String = "Prosper keyboard hook",
                              install: @escaping @Sendable () -> Started,
                              loop: @escaping @Sendable () -> Void,
                              remove: @escaping @Sendable () -> Void) -> (thread: HookThread, started: Started?) {
         let hookThread = HookThread()
         let thread = Thread { hookThread.body(install: install, loop: loop, remove: remove) }
-        thread.name = "Prosper keyboard hook"
+        thread.name = name
         thread.start()
         _ = hookThread.answered.wait(timeout: .now() + timeout)
         hookThread.lock.lock()
@@ -388,6 +395,9 @@ public enum KeyboardHook {
             return (false, started.error)
         }
         running = (thread, started.threadId)
+        // #2590: UI Automation on a thread of its own (UIAutomationFocus.swift), never on the hook thread above, whose
+        // install, loop and remove make no UIA or COM call. Not ready: every non-classic field reads secure.
+        UIAutomationFocus.startWatching()
         return (true, 0)
     }
 
@@ -399,6 +409,8 @@ public enum KeyboardHook {
         KeyboardHook.running = nil
         _ = PostThreadMessageW(DWORD(current.threadId), Win32.wmQuit, 0, 0)
         if current.thread.waitForExit(timeout: exitWait) { handoff = nil }
+        // #2590: then the FocusWatchThread: WM_QUIT, joined within UIAutomationFocus.stopWait.
+        UIAutomationFocus.stopWatching()
     }
 
     /// The text `vk` types in the foreground thread's layout, from the live modifier state, without changing the

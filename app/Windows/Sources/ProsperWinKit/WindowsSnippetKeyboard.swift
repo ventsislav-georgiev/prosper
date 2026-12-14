@@ -11,8 +11,9 @@
 // them. The injection never runs while the hook waits for the key's answer: insertPlain is called from the expander
 // while the router judges the key (on the main queue, with the hook thread waiting in HookHandoff), so it only builds
 // the batch and schedules it (a later main-queue job, after the hook has its answer); before it is sent the focus is
-// read again and must still be the same window and exe, and not secure (QA q1556 W9 a). When it is not sent, or
-// SendInput inserts nothing, the swallowed trigger key is typed back if the focus is still that field (QA q1576 n1).
+// read again and must still be the same window, exe and focus generation (#2590), and not secure (QA q1556 W9 a).
+// When it is not sent, or SendInput inserts nothing, the swallowed trigger key is typed back if the focus is still that
+// field (QA q1576 n1).
 // The send itself is a seam: tests and the self-test pass a recorder, never SendInput.
 //
 // Not in this slice: rich (RTF) snippets (no RTF reader on Windows yet; the library leaves them out of the keywords, so
@@ -227,17 +228,23 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     // MARK: - Pure
 
     /// QA q1556 W9 a, b: inject only into the window and exe the keyword was typed in, and only on a definite "not
-    /// secure" read now.
+    /// secure" read now. #2590 (design section 7 item a): `now` is read on the main queue just before the send, never in
+    /// the hook callback, and its security for a non-classic control is UI Automation's cached verdict for the CURRENT
+    /// focus generation; a generation that moved since the keyword was matched (another element, even in the same HWND,
+    /// or a focus event not yet evaluated) reads secure and the expansion is dropped.
     public nonisolated static func mayInject(matched: FocusReading, now: FocusReading) -> Bool {
         guard !now.security.readsAsSecure, !matched.security.readsAsSecure else { return false }
+        guard now.focusGeneration == matched.focusGeneration else { return false }
         guard now.focusWindow != 0, now.focusWindow == matched.focusWindow else { return false }
         return now.exeName == matched.exeName
     }
 
-    /// QA q1576 n1: the focus is still the field the keyword was typed in (the same focus window of the same exe),
-    /// whatever it reads now; a window number reused by another exe is another field.
+    /// QA q1576 n1: the focus is still the field the keyword was typed in (the same focus window of the same exe, and
+    /// since #2590 the same focus generation), whatever it reads now; a window number reused by another exe is another
+    /// field, and so is another element of the same HWND (a moved generation), so the trigger key is not typed back.
     public nonisolated static func isSameField(matched: FocusReading, now: FocusReading) -> Bool {
         now.focusWindow != 0 && now.focusWindow == matched.focusWindow && now.exeName == matched.exeName
+            && now.focusGeneration == matched.focusGeneration
     }
 
     /// The batch for an expansion: `backspaces` VK_BACK taps, `text` as KEYEVENTF_UNICODE taps (a line break, CR LF

@@ -7,14 +7,23 @@
 //   - the foreground process opens (PROCESS_QUERY_LIMITED_INFORMATION) and its token says it is NOT elevated; a process
 //     that does not open, a token that does not answer, or an elevated process reads as secure (UIPI blocks both the
 //     hook and the injection there, and an elevated prompt is where passwords are typed);
-//   - the focused control is a classic EDIT or RichEdit window whose style has no ES_PASSWORD bit.
+//   - the focused control is a classic EDIT or RichEdit window whose style has no ES_PASSWORD bit (the fast path), or
+//     (#2590) UI Automation answered a definite VARIANT_FALSE for IsPassword on the focus event of this same focus
+//     window, pid and focus generation (`UIAutomationFocus`, published in the cell `FocusVerdictCache`). A positive
+//     ES_PASSWORD, or a UIA IsPassword true, is secure whatever the other says (`control(classic:automation:)`).
 //
 // Everything else is UNKNOWN, and unknown reads as secure: no foreground window (the secure desktop, a switch in
-// progress), a focused window of any other class (browser and Electron pages, where every field shares one HWND, and
-// UI Automation is not asked in this slice), a failed class or style read. The reading is taken on every key by the
-// router (cheap user32 and kernel32 calls, no COM; the process facts are kept per foreground window and pid,
-// `ProcessFactsCache`, QA q1576 n4) and again at injection time, where the focus window and the exe must still be the
-// ones the keyword was typed in (QA q1556 W9 a, b).
+// progress), a focused window of another class that UIA has not positively cleared (no answer, an error, a timeout, a
+// focus event not yet evaluated, another window or pid than the one evaluated), a failed class or style read. The
+// reading is taken on every key by the router (cheap user32 and kernel32 calls and a cell lookup, no COM: UIA is asked
+// on the FocusWatchThread when the focus moves, never on the hook thread; the process facts are kept per foreground
+// window and pid,
+// `ProcessFactsCache`, QA q1576 n4) and again at injection time, where the focus window, the exe and the focus
+// generation must still be the ones the keyword was typed in (QA q1556 W9 a, b).
+//
+// Accepted limit (QA q1556 W9): terminals (conhost, Windows Terminal, and sudo, ssh or runas prompts inside them) never
+// report IsPassword, so UIA cannot see a password typed there. They are kept out by the exe list and the console
+// window classes below, not by UIA.
 //
 // Ignored apps match the FOREGROUND WINDOW's exe (QA q1558 n1, binding): a classic console window belongs to
 // conhost.exe or OpenConsole.exe, Windows Terminal is WindowsTerminal.exe, so those three are the defaults, never
@@ -50,12 +59,17 @@ public struct FocusReading: Equatable, Sendable {
     /// The lowercased class of the foreground window ("consolewindowclass"), nil when unknown.
     public var windowClass: String?
     public var security: FocusSecurity
+    /// #2590: the focus generation (`FocusVerdictCache`) the reading was taken in; it moves on every focus event, also
+    /// between two fields of one HWND (a browser page), so a keyword is never completed or injected across it.
+    public var focusGeneration: UInt64
 
-    public init(focusWindow: UInt, exeName: String?, windowClass: String?, security: FocusSecurity) {
+    public init(focusWindow: UInt, exeName: String?, windowClass: String?, security: FocusSecurity,
+                focusGeneration: UInt64 = 0) {
         self.focusWindow = focusWindow
         self.exeName = exeName
         self.windowClass = windowClass
         self.security = security
+        self.focusGeneration = focusGeneration
     }
 
     /// Nothing known: reads as secure.
@@ -104,6 +118,16 @@ public enum SecureFocus {
         return style & esPassword != 0 ? .secure : .notSecure
     }
 
+    /// #2590: the control's answer from the classic check and UI Automation's cached verdict. Either one saying secure
+    /// (ES_PASSWORD, or IsPassword true) is secure, so UIA never turns a positive ES_PASSWORD into notSecure; a classic
+    /// edit without ES_PASSWORD is notSecure (the fast path); otherwise UIA decides (unknown unless a definite no).
+    public static func control(classic: FocusSecurity, automation: FocusSecurity) -> FocusSecurity {
+        if classic == .secure { return .secure }
+        if automation == .secure { return .secure }
+        if classic == .notSecure { return .notSecure }
+        return automation
+    }
+
     /// The reading's security from the process facts and the control's answer. A process that did not open is
     /// secure; a token that did not answer is unknown; an elevated one is secure; otherwise the control decides.
     public static func security(processOpened: Bool, elevated: Bool?, control: FocusSecurity) -> FocusSecurity {
@@ -111,6 +135,19 @@ public enum SecureFocus {
         guard let elevated else { return .unknown }
         if elevated { return .secure }
         return control
+    }
+
+    /// #2590: the reading from its parts, as `Win32Focus.read` builds it: UIA's verdict for this focus window and pid
+    /// when the current focus generation was evaluated (`automation.verdict`: the cell only, never a UIA call),
+    /// combined with the classic check, under the process rule; the reading carries the current focus generation.
+    public static func reading(focusWindow: UInt, pid: UInt32, windowClass: String?, classic: FocusSecurity,
+                               process: ProcessFactsCache.Facts, automation: FocusWatch) -> FocusReading {
+        let verdict = automation.verdict(window: focusWindow, pid: pid)
+        let combined = SecureFocus.control(classic: classic, automation: verdict.security)
+        return FocusReading(focusWindow: focusWindow, exeName: process.exe, windowClass: windowClass,
+                            security: SecureFocus.security(processOpened: process.opened, elevated: process.elevated,
+                                                           control: combined),
+                            focusGeneration: verdict.generation)
     }
 }
 
@@ -172,7 +209,8 @@ extension Win32 {
 }
 
 /// The real foreground reading. Every call is a cheap user32 or kernel32 query, so it is made for every key (on the
-/// main queue, while the low-level hook waits for the answer); UI Automation (COM, cross-process) is not asked here.
+/// main queue, while the low-level hook waits for the answer); UI Automation (COM, cross-process) is not asked here,
+/// only its published verdict (#2590: asked on the FocusWatchThread when the focus moves, UIAutomationFocus.swift).
 public enum Win32Focus {
     /// QA q1576 n4.
     static let processCache = ProcessFactsCache()
@@ -187,21 +225,36 @@ public enum Win32Focus {
         var info = GUITHREADINFO()
         info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
         let focus: HWND? = GetGUIThreadInfo(thread, &info) ? info.hwndFocus : nil
-        let control: FocusSecurity
+        let focusWindow = focus.map { UInt(bitPattern: $0) } ?? 0
+        let classic: FocusSecurity
         if let focus {
-            control = SecureFocus.classify(className: className(focus), style: style(focus))
+            classic = SecureFocus.classify(className: className(focus), style: style(focus))
         } else {
-            control = .unknown
+            classic = .unknown
         }
-        let process = processCache.facts(window: UInt(bitPattern: foreground), pid: UInt32(pid)) {
+        return SecureFocus.reading(focusWindow: focusWindow, pid: UInt32(pid), windowClass: windowClass,
+                                   classic: classic, process: foregroundFacts(foreground, pid: pid),
+                                   automation: UIAutomationFocus.watch)
+    }
+
+    /// The foreground process's facts through `processCache` (QA q1576 n4); also read by the focus evaluation on the
+    /// FocusWatchThread (#2590), which the cache's lock allows.
+    static func foregroundFacts(_ foreground: HWND, pid: DWORD) -> ProcessFactsCache.Facts {
+        processCache.facts(window: UInt(bitPattern: foreground), pid: UInt32(pid)) {
             let facts = processFacts(pid)
             return ProcessFactsCache.Facts(opened: facts.opened, exe: facts.exe, elevated: facts.elevated)
         }
-        return FocusReading(
-            focusWindow: focus.map { UInt(bitPattern: $0) } ?? 0,
-            exeName: process.exe,
-            windowClass: windowClass,
-            security: SecureFocus.security(processOpened: process.opened, elevated: process.elevated, control: control))
+    }
+
+    /// GetGUIThreadInfo's hwndFocus of the foreground window's thread, nil when there is none (#2590: the focus that is
+    /// already there when the focus hook starts).
+    static func currentFocusWindow() -> HWND? {
+        guard let foreground = GetForegroundWindow() else { return nil }
+        let thread = GetWindowThreadProcessId(foreground, nil)
+        guard thread != 0 else { return nil }
+        var info = GUITHREADINFO()
+        info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+        return GetGUIThreadInfo(thread, &info) ? info.hwndFocus : nil
     }
 
     /// GetClassNameW; nil when it fails.

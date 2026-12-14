@@ -9,7 +9,9 @@
 //                            (#2569) drains the main queue inside a simulated menu loop through the tray's pump
 //                            (menuPumpSelfTest, not a word of its own), (#2568) creates the data folder and fetches the
 //                            device key twice (dataKeySelfTest), (#2577) drives one snippet expansion through the
-//                            hook's router onto a recorder, with no hook and no SendInput (snippetSelfTest), and (#2569)
+//                            hook's router onto a recorder, with no hook and no SendInput, and (#2590) starts and
+//                            releases UI Automation (CUIAutomation8) on the loop thread, then starts the
+//                            FocusWatchThread, waits for it to be ready and stops it (snippetSelfTest), and (#2569)
 //                            captures a text from the real clipboard into a store and skips its own copy-back
 //                            (clipboardSelfTest), and (#2574) answers "2+3" through the LauncherModel on the loop
 //                            (no window), registers and unregisters Ctrl+Alt+Shift+F12 on the loop's window
@@ -322,6 +324,10 @@ func snippetSelfTest() -> String? {
     if !summary.allTagged || !summary.pairsBalanced { return "snippets: the batch is not all tagged press-release pairs" }
     let own = SnippetKeyEvent(virtualKey: 0x54, extraInfo: WindowsSnippetKeyboard.ownEventTag, typed: "t")
     if router.handle(own) { return "snippets: a tagged own event was swallowed" }
+    // #2590: UIAutomationCore loads and CUIAutomation8 starts with its timeouts set, then is released (QA q1575: the
+    // install folder run with PATH=System32); then the FocusWatchThread is ready within 2 s (COM, CUIAutomation8, the
+    // EVENT_OBJECT_FOCUS hook) and joins when stopped. No focus judgement; the ok line is unchanged.
+    if let problem = UIAutomationFocus.selfTest() { return "snippets: " + problem }
     return nil
 }
 
