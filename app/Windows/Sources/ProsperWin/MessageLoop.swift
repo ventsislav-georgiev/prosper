@@ -127,6 +127,12 @@ struct MainQueuePump {
     /// Runs every block and job queued on the main queue so far (and those they queue, via the event on the next turn).
     /// A drain called while one is running (a block that runs a nested modal loop whose WM_TIMER reaches the menu-loop
     /// pump) returns at once: the outer drain goes on with the queue when the block returns.
+    ///
+    /// QA q1588 n5, a rule for callers: never run a modal loop (TrackPopupMenu, MessageBoxW, DialogBoxW, a nested
+    /// GetMessage loop) from inside a `DispatchQueue.main` block or a `@MainActor` job. Because of this guard every
+    /// drain inside that loop returns at once, so the main queue starves until the loop ends: queued blocks and
+    /// `@MainActor` Tasks stall, and the keyboard hook's HookHandoff waits on the main queue would time out. Open
+    /// modal UI from the window procedure (as Tray.swift opens the tray menu) or post a message that does.
     func drain() {
         draining.run {
             if let drainFunction, handle != nil {

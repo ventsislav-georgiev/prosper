@@ -14,6 +14,13 @@ extension Win32 {
     public static let cfHDrop: UINT = 15
     /// GMEM_MOVEABLE: the clipboard takes only movable global memory.
     public static let gmemMoveable: UINT = 0x0002
+    /// #2594 round 2 (QA q1588 n1): the delayed-rendering messages sent to the clipboard owner. WM_RENDERFORMAT
+    /// (wParam: the format) asks for one format, with the clipboard already open by the reader; WM_RENDERALLFORMATS
+    /// asks for every unrendered format before the owner is destroyed; WM_DESTROYCLIPBOARD tells the owner
+    /// EmptyClipboard took the clipboard from it.
+    public static let wmRenderFormat: UINT = 0x0305
+    public static let wmRenderAllFormats: UINT = 0x0306
+    public static let wmDestroyClipboard: UINT = 0x0307
 }
 #endif
 

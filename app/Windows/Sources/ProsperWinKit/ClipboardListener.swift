@@ -14,7 +14,8 @@
 //     the new sequence number is C2's `skipHistoryChange`, so the WM_CLIPBOARDUPDATE of Prosper's own write records
 //     no history row.
 //   - #2594 (QA q1556 and q1579, binding before ship): the sequence number is read before and after each read inside
-//     one open section and a read it moved under is dropped; CanUploadToCloudClipboard = 0 and an ignored owner exe
+//     one open section; a read it moved under is read once more at once (a delayed render, round 2) and dropped only
+//     when it moves again; CanUploadToCloudClipboard = 0 and an ignored owner exe
 //     conceal like the formats above; CF_UNICODETEXT is capped by GlobalSize before decoding; every copy-back also
 //     sets ExcludeClipboardContentFromMonitorProcessing and both Can* formats as DWORD 0, and reads its sequence
 //     number before CloseClipboard.
@@ -122,8 +123,14 @@ public final class ClipboardListener {
     /// The units an oversize clip's preview decodes: room for the 140 characters the Mac's oversize row keeps
     /// (`ClipboardCapture.textPayload`), surrogate pairs included.
     public static let previewUnits = 280
+    /// #2594 round 2 (QA q1588 n1): reads per open section; the second runs only when the sequence number moved
+    /// during the first (a delayed render, see `readChecked`).
+    public static let readAttempts = 2
 
     public let store: ClipboardStore
+    /// #2594 round 2: the reads done again because the sequence number moved during the first one (the delayed-render
+    /// self-test reports it).
+    public private(set) var rereads = 0
     private let source: any ClipboardSource
     /// C2's policy: the concealed markers, the caps, skipHistoryChange (Prosper's own writes).
     private var policy = ClipboardCapture()
@@ -153,7 +160,8 @@ public final class ClipboardListener {
     /// Returns the decision; nil when nothing was read: the sequence number did not move, or the clipboard stayed
     /// busy through every retry (the number is then left unseen, so the next update reads this clip), or (#2594,
     /// q1556 W4 b) the sequence number moved during the read, so what was read may mix two clips: it is dropped and
-    /// the number left unseen, and the WM_CLIPBOARDUPDATE the newer clip sends reads it once more.
+    /// the number left unseen, and the WM_CLIPBOARDUPDATE the newer clip sends reads it once more. Round 2 (QA q1588
+    /// n1): only a second move in a row drops it; a first move is read again at once (`readChecked`).
     @discardableResult
     public func clipboardDidUpdate() -> CaptureDecision? {
         guard source.sequenceNumber() != lastSequence else { return nil }
@@ -169,6 +177,9 @@ public final class ClipboardListener {
         var decision = policy.decide(read.snapshot)
         // q1579 n2: an oversize CF_UNICODETEXT, decided by C2 on its preview, is recorded as C2's oversize text row
         // (byteCount and preview, no blob), never as the preview's text.
+        // QA q1588 n2: byteCount here is GlobalSize / 2, the UTF-16 unit count of the allocation (its NUL and any slack
+        // included), an estimate of the size and not the Mac's UTF-8 byte count (equal for ASCII, a lower bound for
+        // other text): the exact UTF-8 size would need the full decode the cap exists to avoid.
         if let oversize = read.oversizeUnits, decision.kind == .text, decision.record != nil {
             let preview = read.snapshot.text ?? ""
             decision.record = .payloads([.oversizeText(byteCount: oversize, preview: String(preview.prefix(140)))])
@@ -250,11 +261,23 @@ public final class ClipboardListener {
     /// One read inside one open section (#2594, q1556 W4 b): the sequence number before and after it. Nil when the
     /// two differ (the read is dropped). `oversizeUnits` is the CF_UNICODETEXT length in units when it was over
     /// `maxTextUnits` (the snapshot's text is then only the preview).
+    ///
+    /// #2594 round 2 (QA q1588 n1): a moved number is read once more at once, in the same open section, with a fresh
+    /// before/after pair; only a second move drops the read. Why: Office, Excel and browsers delay-render, so the
+    /// first GetClipboardData of a format sends the owner WM_RENDERFORMAT and the owner's SetClipboardData runs inside
+    /// this open section. Should that move GetClipboardSequenceNumber (undocumented; Win32Clipboard's
+    /// delayedRenderSelfTest reports it on CI), a drop-on-first-move would lose every delayed-render clip: the owner
+    /// never opens or closes the clipboard, so no second WM_CLIPBOARDUPDATE comes. The re-read finds the formats
+    /// rendered and fetches without a render. Another writer cannot change the clipboard while it is open here, so a
+    /// move inside one section is a render; two renders in a row are not expected, and then the read is dropped.
     private func readChecked() -> (snapshot: ClipboardSnapshot, oversizeUnits: Int?)? {
-        let before = source.sequenceNumber()
-        let read = read(sequence: before)
-        guard source.sequenceNumber() == before else { return nil }
-        return read
+        for attempt in 1...Self.readAttempts {
+            let before = source.sequenceNumber()
+            let read = read(sequence: before)
+            if source.sequenceNumber() == before { return read }
+            if attempt < Self.readAttempts { rereads += 1 }
+        }
+        return nil
     }
 
     /// The clipboard as C2's snapshot, read only as far as the decision reaches (markers, then files, then text), so a
@@ -268,7 +291,12 @@ public final class ClipboardListener {
         guard let bytes = source.textByteCount(), bytes > 0 else { return (snapshot, nil) }
         let units = bytes / 2
         if units > Self.maxTextUnits {
-            snapshot.text = source.text(maxUnits: Self.previewUnits)
+            let preview = source.text(maxUnits: Self.previewUnits)
+            snapshot.text = preview
+            // QA q1588 n3: GlobalSize is the allocation, not the string. A preview shorter than `previewUnits` stopped
+            // at the string's NUL (the decode keeps one UTF-16 unit per unit read: a lone surrogate becomes one
+            // U+FFFD), so it is the whole string: plain text, decided by C2 as any other, not an oversize row.
+            if let preview, preview.utf16.count < Self.previewUnits { return (snapshot, nil) }
             return (snapshot, units)
         }
         snapshot.text = source.text(maxUnits: units)
@@ -450,7 +478,7 @@ public final class Win32ClipboardSource: ClipboardSource {
 
     public func setData(named name: String, bytes: [UInt8]) -> Bool {
         let id = format(name)
-        return id != 0 && set(id, bytes)
+        return id != 0 && Self.set(id, bytes)
     }
 
     public func write(_ content: ClipboardContent) -> Bool {
@@ -460,9 +488,9 @@ public final class Win32ClipboardSource: ClipboardSource {
             var bytes: [UInt8] = []
             for unit in string.utf16 { withUnsafeBytes(of: unit.littleEndian) { bytes.append(contentsOf: $0) } }
             bytes.append(contentsOf: [0, 0])
-            return set(Win32.cfUnicodeText, bytes)
+            return Self.set(Win32.cfUnicodeText, bytes)
         case .files(let paths):
-            return set(Win32.cfHDrop, DropFiles.encode(paths))
+            return Self.set(Win32.cfHDrop, DropFiles.encode(paths))
         }
     }
 
@@ -471,7 +499,9 @@ public final class Win32ClipboardSource: ClipboardSource {
     /// GlobalAlloc(GMEM_MOVEABLE) with `bytes`, then SetClipboardData. On success the clipboard owns the memory; on
     /// failure it is freed here. Empty `bytes` (#2594: the exclude format, whose presence is all it says) become one
     /// zero byte: a zero-size GMEM_MOVEABLE block is allocated discarded, and GlobalLock fails on it.
-    private func set(_ format: UINT, _ bytes: [UInt8]) -> Bool {
+    /// #2594 round 2: static so the delayed-render self-test's WM_RENDERFORMAT answer (Win32ClipboardSelfTest.swift)
+    /// shares it.
+    static func set(_ format: UINT, _ bytes: [UInt8]) -> Bool {
         let bytes = bytes.isEmpty ? [0] : bytes
         guard let memory = GlobalAlloc(Win32.gmemMoveable, SIZE_T(bytes.count)) else { return false }
         guard let target = GlobalLock(memory) else {

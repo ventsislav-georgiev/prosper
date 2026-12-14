@@ -130,6 +130,9 @@ func runSelfTest() -> Int32 {
     if let menuProblem { problems.append(menuProblem) }
     let owner = Int(bitPattern: loop.hwnd)
     if let problem = MainActor.assumeIsolated({ clipboardSelfTest(owner: owner) }) { problems.append(problem) }
+    if let problem = MainActor.assumeIsolated({ Win32Clipboard.delayedRenderSelfTest(log: { Console.error("prosper: " + $0) }) }) {
+        problems.append(problem)
+    }
     if ran["launcher"] != nil, launcherAnswer.value != "5" {
         problems.append("launcher: \"2+3\" answered \(launcherAnswer.value ?? "nothing"), expected 5")
     }

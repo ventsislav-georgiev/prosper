@@ -31,7 +31,8 @@ final class ClipboardListenerTests: XCTestCase {
         var decodeRequests: [Int] = []
         /// #2594: the own-write formats set, in order.
         var dataSets: [(name: String, bytes: [UInt8])] = []
-        /// #2594: runs inside the text decode (another writer changing the clipboard mid-read) and after CloseClipboard.
+        /// #2594: runs inside every text decode (round 2: not cleared, so a test can move the number on each read;
+        /// `textReads` is already counted) and, once, after CloseClipboard.
         var duringTextRead: (() -> Void)?
         var afterClose: (() -> Void)?
         /// #2594: the calls in order ("seq", "open", "close", "write", "set:<name>").
@@ -76,10 +77,7 @@ final class ClipboardListenerTests: XCTestCase {
         func text(maxUnits: Int) -> String? {
             textReads += 1
             decodeRequests.append(maxUnits)
-            if let duringTextRead {
-                self.duringTextRead = nil
-                duringTextRead()
-            }
+            duringTextRead?()
             return clipText.map { String(decoding: Array($0.utf16.prefix(maxUnits)), as: UTF16.self) }
         }
         func write(_ content: ClipboardContent) -> Bool {
@@ -224,41 +222,78 @@ final class ClipboardListenerTests: XCTestCase {
         }
     }
 
-    /// #2594 (q1556 W4 b): another writer changes the clipboard while the listener reads it (inside the decode): the
-    /// read is dropped (nothing recorded, reported once, the clipboard closed), and the next update reads the newer
-    /// clip once.
-    func testSequenceChangingMidReadDropsTheRead() throws {
+    /// #2594 round 2 (QA q1588 n1): a delayed render. The owner's SetClipboardData inside the first text read moves the
+    /// sequence number with the clip unchanged: the listener reads again at once in the same open section and records
+    /// the clip once (two text reads, one open, no report), and the next update does not read it again.
+    func testSequenceMovingDuringTheFirstReadReadsAgainAndRecords() throws {
         let source = FakeSource()
         let listener = try makeListener(source)
         var reports: [String] = []
         listener.report = { reports.append($0) }
-        source.put(text: "older clip")
-        source.duringTextRead = { source.put(text: "newer clip") }
-        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "a read the sequence number moved under was not dropped")
-        XCTAssertEqual(listener.store.items.count, 0, "the mixed read was recorded")
-        XCTAssertEqual(reports.count, 1)
-        XCTAssertEqual(source.opens, source.closes)
-
-        let next = listener.clipboardDidUpdate()
-        XCTAssertTrue(next?.record != nil, "the newer clip was not read on the next update")
+        source.put(text: "delayed-render clip")
+        source.duringTextRead = { if source.textReads == 1 { source.sequence += 1 } }
+        let decision = listener.clipboardDidUpdate()
+        XCTAssertTrue(decision?.kind == .text && decision?.record != nil, "the delayed-render clip was not recorded")
+        XCTAssertEqual(source.textReads, 2, "the moved read was not read again exactly once")
+        XCTAssertEqual(listener.rereads, 1)
         XCTAssertEqual(listener.store.items.count, 1)
-        XCTAssertTrue(listener.store.items.first.map { listener.store.text(for: $0) } == "newer clip")
-        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "the newer clip was read twice")
+        XCTAssertTrue(listener.store.items.first.map { listener.store.text(for: $0) } == "delayed-render clip")
+        XCTAssertEqual(source.opens, 1, "the re-read opened the clipboard again")
+        XCTAssertEqual(source.closes, 1)
+        XCTAssertEqual(reports, [])
+        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "the delayed-render clip was read on a later update")
+        XCTAssertEqual(listener.store.items.count, 1)
+    }
+
+    /// #2594 (q1556 W4 b, round 2): the number moves during both reads: the read is dropped (nothing recorded, reported
+    /// once, the clipboard closed, no third read), and the next update reads the clip once.
+    func testSequenceMovingDuringBothReadsDropsTheRead() throws {
+        let source = FakeSource()
+        let listener = try makeListener(source)
+        var reports: [String] = []
+        listener.report = { reports.append($0) }
+        source.put(text: "unsettled clip")
+        source.duringTextRead = { source.sequence += 1 }
+        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "a read the number moved under twice was not dropped")
+        XCTAssertEqual(listener.store.items.count, 0, "the unsettled read was recorded")
+        XCTAssertEqual(source.textReads, 2)
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertEqual(source.opens, 1)
+        XCTAssertEqual(source.closes, 1)
+
+        source.duringTextRead = nil
+        let next = listener.clipboardDidUpdate()
+        XCTAssertTrue(next?.record != nil, "the clip was not read on the next update")
+        XCTAssertEqual(listener.store.items.count, 1)
+        XCTAssertTrue(listener.store.items.first.map { listener.store.text(for: $0) } == "unsettled clip")
+        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "the clip was read twice")
+    }
+
+    /// #2594 round 2: with no move the clip is read once (one text read, one decode, no re-read).
+    func testUnmovedSequenceReadsOnce() throws {
+        let source = FakeSource()
+        let listener = try makeListener(source)
+        source.put(text: "settled clip")
+        XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil)
+        XCTAssertEqual(source.textReads, 1)
+        XCTAssertEqual(source.decodeRequests.count, 1)
+        XCTAssertEqual(listener.rereads, 0)
     }
 
     /// #2594 (q1579 n2): a CF_UNICODETEXT over `maxTextUnits` by GlobalSize is never decoded past the preview: one
-    /// decode of `previewUnits`, and C2's oversize row (byteCount, no blob). At the cap exactly the clip is decoded in
-    /// full and C2 records it as text.
+    /// decode of `previewUnits`, and C2's oversize row (byteCount, no blob). The preview fills all `previewUnits`
+    /// (round 2: a full preview, no NUL in it). At the cap exactly the clip is decoded in full and C2 records it as text.
     func testOversizeTextIsNeverDecodedAndRecordsTheOversizeRow() throws {
         let source = FakeSource()
         let listener = try makeListener(source)
         let units = ClipboardListener.maxTextUnits + 1
-        source.put(text: "fake large clip preview")
+        let large = String(repeating: "fake large clip preview ", count: 20)
+        source.put(text: large)
         source.textBytesOverride = units * 2
         let decision = listener.clipboardDidUpdate()
         XCTAssertEqual(source.decodeRequests, [ClipboardListener.previewUnits], "the oversize clip was decoded past its preview")
         XCTAssertTrue(decision?.kind == .text, "the oversize clip did not decide .text")
-        XCTAssertTrue(decision?.record == .payloads([.oversizeText(byteCount: units, preview: "fake large clip preview")]),
+        XCTAssertTrue(decision?.record == .payloads([.oversizeText(byteCount: units, preview: String(large.prefix(140)))]),
                       "the oversize clip was not C2's oversize row")
         XCTAssertEqual(listener.store.items.count, 1)
         XCTAssertTrue(listener.store.items.first?.blobFile == nil, "the oversize row has a blob")
@@ -269,6 +304,33 @@ final class ClipboardListenerTests: XCTestCase {
         let atCap = listener.clipboardDidUpdate()
         XCTAssertEqual(source.decodeRequests.last, ClipboardListener.maxTextUnits)
         XCTAssertTrue(atCap?.record == .payloads([.text("clip at the cap", encrypt: true)]), "the clip at the cap was not text")
+    }
+
+    /// #2594 round 2 (QA q1588 n3): GlobalSize is the allocation, not the string. An allocation over the cap whose
+    /// preview stops at a NUL before `previewUnits` (the fake's string ends there) is plain text: C2's text row with
+    /// the whole string, one preview decode, no oversize row. 279 units is plain; exactly 280 is still oversize.
+    func testOversizeAllocationWithAShortStringIsPlainText() throws {
+        let source = FakeSource()
+        let listener = try makeListener(source)
+        let allocationBytes = (ClipboardListener.maxTextUnits + 1) * 2
+        for short in ["short string in a big allocation", String(repeating: "s", count: ClipboardListener.previewUnits - 1)] {
+            source.put(text: short)
+            source.textBytesOverride = allocationBytes
+            source.decodeRequests.removeAll()
+            let decision = listener.clipboardDidUpdate()
+            XCTAssertEqual(source.decodeRequests, [ClipboardListener.previewUnits], "\(short.count) units: not one preview decode")
+            XCTAssertTrue(decision?.record == .payloads([.text(short, encrypt: true)]),
+                          "\(short.count) units ending at a NUL were not plain text")
+        }
+        XCTAssertEqual(listener.store.items.count, 2)
+
+        let full = String(repeating: "f", count: ClipboardListener.previewUnits)
+        source.put(text: full)
+        source.textBytesOverride = allocationBytes
+        let oversize = listener.clipboardDidUpdate()
+        XCTAssertTrue(oversize?.record == .payloads([.oversizeText(byteCount: allocationBytes / 2,
+                                                                   preview: String(full.prefix(140)))]),
+                      "a preview of exactly previewUnits was not the oversize row")
     }
 
     /// #2594 (q1556 own writes): a copy-back writes the content, then the three own-write formats in the same open
