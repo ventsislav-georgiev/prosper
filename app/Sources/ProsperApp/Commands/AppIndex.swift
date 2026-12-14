@@ -1,15 +1,13 @@
 import AppKit
 import ProsperCore
 
-/// A single installed application discovered by `AppIndex`.
-struct AppEntry: Identifiable, Sendable, Equatable {
-    /// Absolute path to the `.app` bundle (stable identity).
-    var id: String { url.path }
-    let name: String       // display name without the ".app" extension
-    let url: URL           // the bundle URL
-    let bundleId: String?  // CFBundleIdentifier if readable
+// `AppEntry`, the built list with its lowercased cache, the alias table and the
+// ranking live in ProsperCore's `AppCatalog` (#2573). This file keeps the Mac
+// source (the application folders and the Info.plist reads) and forwards the rest.
 
-    static func == (lhs: AppEntry, rhs: AppEntry) -> Bool { lhs.url == rhs.url }
+/// The Mac `AppCatalogSource`: the application folders `AppIndex.scan` walks.
+struct MacAppCatalogSource: AppCatalogSource {
+    func scan() -> [AppEntry] { AppIndex.scan() }
 }
 
 /// Indexes installed applications across the standard macOS locations and ranks
@@ -26,13 +24,11 @@ struct AppEntry: Identifiable, Sendable, Equatable {
 final class AppIndex {
     static let shared = AppIndex()
 
-    private(set) var apps: [AppEntry] = []
-    /// Lowercased display names, parallel to `apps`. Precomputed once per index
-    /// build so the per-keystroke unified search never re-lowercases ~hundreds of
-    /// names (hot path: see `CommandRouter.unifiedSearch`).
-    private(set) var appsLower: [String] = []
-    private var built = false
-    private var lastBuild = Date.distantPast
+    /// The core catalog over the Mac folders: the list, its lowercased cache, the
+    /// alias table and the build age live there; the members below forward to it.
+    private let catalog = AppCatalog(source: MacAppCatalogSource())
+
+    var apps: [AppEntry] { catalog.apps }
 
     /// Directories scanned for `.app` bundles. Top level of each plus the
     /// `Utilities` subfolders — deep recursion is avoided (large apps bundle
@@ -71,60 +67,24 @@ final class AppIndex {
         "/System/Library/CoreServices/Finder.app",
     ]
 
-    /// Maps lowercased human/legacy names to the canonical app name that actually
-    /// ships, so familiar terms still resolve. Matched as a whole-query alias.
-    nonisolated static let aliases: [String: String] = [
-        "system preferences": "System Settings",
-        "preferences": "System Settings",
-        "settings": "System Settings",
-        "control panel": "System Settings",
-        "terminal": "Terminal",
-        "activity monitor": "Activity Monitor",
-        "calculator": "Calculator",
-        "calc": "Calculator",
-        "files": "Finder",
-        "browser": "Safari",
-        "mail": "Mail",
-        "music": "Music",
-        "photos": "Photos",
-        "messages": "Messages",
-        "notes": "Notes",
-        "screenshot": "Screenshot",
-        "screen capture": "Screenshot",
-    ]
-
     /// Builds (or rebuilds, if older than `maxAge`) the app index.
     @discardableResult
     func ensureBuilt(maxAge: TimeInterval = 300) -> [AppEntry] {
-        if built, Date().timeIntervalSince(lastBuild) < maxAge { return apps }
-        apps = Self.scan()
-        appsLower = apps.map { $0.name.lowercased() }
-        built = true
-        lastBuild = Date()
-        return apps
+        catalog.ensureBuilt(maxAge: maxAge)
     }
 
     /// Ranked app matches for `query` (best first). Empty when nothing matches.
     func search(_ query: String, limit: Int = 6) -> [AppEntry] {
-        Self.rank(query: query, in: ensureBuilt(), limit: limit)
+        catalog.search(query, limit: limit)
     }
 
     /// The single best match for `query`, or nil.
-    func best(_ query: String) -> AppEntry? { search(query, limit: 1).first }
+    func best(_ query: String) -> AppEntry? { catalog.best(query) }
 
-    /// The full built index plus its parallel lowercased-name array, for callers
-    /// that score apps themselves (the unified launcher search merges apps with
-    /// quicklinks/bookmarks on one ladder). Both arrays are COW snapshots — cheap
-    /// to hand off to an off-main scorer — and the lowercasing is already done.
+    /// The full built index plus its parallel lowercased-name array (see
+    /// `AppCatalog.entriesWithLower`).
     func entriesWithLower() -> (apps: [AppEntry], lower: [String]) {
-        _ = ensureBuilt()
-        return (apps, appsLower)
-    }
-
-    /// The canonical app name an alias resolves to (lowercased query in, lowercased
-    /// name out), or nil. Lets the unified scorer keep alias hits at the top tier.
-    nonisolated static func aliasTarget(for query: String) -> String? {
-        aliases[query.trimmingCharacters(in: .whitespaces).lowercased()]?.lowercased()
+        catalog.entriesWithLower()
     }
 
     // MARK: - Pure helpers (no shared state → unit-testable)
@@ -156,10 +116,7 @@ final class AppIndex {
     /// Test seam: install a prebuilt list (e.g. a scan of a fake tree) so the shared
     /// index never walks the real application folders; nil forgets it.
     func install(apps list: [AppEntry]?) {
-        apps = list ?? []
-        appsLower = apps.map { $0.name.lowercased() }
-        built = list != nil
-        lastBuild = list != nil ? Date() : .distantPast
+        catalog.install(apps: list)
     }
 
     /// Enumerates `.app` bundles across the standard search directories,
@@ -218,49 +175,9 @@ final class AppIndex {
         return byName.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    /// Ranks `apps` against `query`. Scoring (high → low): whole-query alias hit,
-    /// exact name, prefix, word-boundary prefix, substring, fuzzy subsequence.
-    /// Non-matches are dropped. Ties break on shorter name (closer match) then
-    /// alphabetical for stability.
+    /// Ranks `apps` against `query` (the body lives in `AppCatalog.rank`, #2573).
     nonisolated static func rank(query: String, in apps: [AppEntry], limit: Int) -> [AppEntry] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return [] }
-
-        let aliasTarget = aliases[q]?.lowercased()
-
-        var scored: [(app: AppEntry, score: Int)] = []
-        for app in apps {
-            let name = app.name.lowercased()
-            var score = 0
-            if let aliasTarget, name == aliasTarget {
-                score = 1000
-            } else if name == q {
-                score = 900
-            } else if name.hasPrefix(q) {
-                score = 800 - name.count
-            } else if wordPrefixMatch(name: name, query: q) {
-                score = 700 - name.count
-            } else if name.contains(q) {
-                score = 500 - name.count
-            } else if isSubsequence(q, of: name) {
-                score = 200 - name.count
-            } else {
-                continue
-            }
-            scored.append((app, score))
-        }
-        scored.sort {
-            if $0.score != $1.score { return $0.score > $1.score }
-            if $0.app.name.count != $1.app.name.count { return $0.app.name.count < $1.app.name.count }
-            return $0.app.name < $1.app.name
-        }
-        return scored.prefix(limit).map(\.app)
-    }
-
-    /// True if any space-separated word of `name` starts with `query`
-    /// (e.g. "set" → "System **Set**tings"… no; "mid" → "Audio **MID**I Setup").
-    nonisolated private static func wordPrefixMatch(name: String, query: String) -> Bool {
-        name.split(separator: " ").contains { $0.hasPrefix(query) }
+        AppCatalog.rank(query: query, in: apps, limit: limit)
     }
 
     /// Classic fuzzy subsequence test: are all chars of `needle` found in

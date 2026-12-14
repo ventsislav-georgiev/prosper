@@ -456,43 +456,16 @@ enum CommandRouter {
                             menus: extensionLive(menusID) ? menus.cached() : [],
                             menuApp: menus.appName)
         }
-        let alias = AppIndex.aliasTarget(for: q) // nonisolated static — no hop
-
         // Overlap the bookmark Lua call (off-main lane + JSON decode) with the CPU
         // scoring of apps/quicklinks below, instead of serializing after them.
         async let bookmarkRows = fetchBookmarkRows(snap.registry, query: trimmed,
                                                     enabled: snap.bookmarksEnabled)
 
-        var hits: [SearchHit] = []
-
-        // Apps (alias support — "settings" → System Settings). Lowercased names are
-        // precomputed in AppIndex, so this loop allocates no per-app strings.
-        for (app, lower) in zip(snap.apps, snap.lower) {
-            if let s = SearchScore.score(q: q, tokens: tokens, matchText: lower,
-                                         tieLen: lower.count, isAlias: alias == lower) {
-                hits.append(SearchHit(kind: .app, title: app.name, subtitle: "",
-                                      score: s, appURL: app.url))
-            }
-        }
-
-        // Quicklinks — matched on NAME (same predictability as the old bare path).
-        // "gh some/repo": a templated link takes trailing args, so when the full
-        // query doesn't match the name we fall back to an EXACT first-token match
-        // (exact, so two-word app searches aren't shadowed) — Enter opens the link
-        // with the rest as its argument.
-        let firstToken = tokens.first
-        for link in snap.links {
-            let name = link.name.lowercased()
-            var s = SearchScore.score(q: q, tokens: tokens, matchText: name, tieLen: name.count)
-            if s == nil, tokens.count > 1, name == firstToken {
-                s = SearchScore.score(q: name, tokens: [name], matchText: name, tieLen: name.count)
-            }
-            if let s {
-                let sub = link.description.isEmpty ? link.target : link.description
-                hits.append(SearchHit(kind: .quicklink, title: link.name, subtitle: sub,
-                                      score: s, openTarget: link.target, quicklink: link))
-            }
-        }
+        // Apps (alias support — "settings" → System Settings) and quicklinks (by
+        // name, with the "gh some/repo" first-token fallback): ProsperCore's
+        // `UnifiedRanker` (#2573), so Windows ranks them the same way.
+        var hits = UnifiedRanker.rank(query: trimmed, apps: (snap.apps, snap.lower),
+                                      links: snap.links)
 
         // Bookmarks (opt-in). Scored over the precomputed lowercased haystack
         // (`hay`) the Lua matcher already built, tie-broken on title length so a

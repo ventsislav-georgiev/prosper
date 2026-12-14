@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 extension XCTestCase {
     /// A fake application folder under tempDir(): `<name>.app/Contents/Info.plist` with a

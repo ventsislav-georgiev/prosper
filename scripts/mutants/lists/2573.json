@@ -1,0 +1,30 @@
+{
+ "entry": 2573,
+ "filter": "AppShortcutTests/testSystemSettingsAppStillOutranksProsperSettings|ExtensionNativeGateTests/testQuicklinksListingAndSearchStopWithTheExtension|AppIndexTests/testLiveIndexFindsSystemSettings",
+ "mutants": [
+  {
+   "name": "ranker-gets-no-apps",
+   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+   "old": "        var hits = UnifiedRanker.rank(query: trimmed, apps: (snap.apps, snap.lower),\n",
+   "new": "        var hits = UnifiedRanker.rank(query: trimmed, apps: ([], []),\n",
+   "expect": "killed",
+   "note": "row: AppShortcutTests/testSystemSettingsAppStillOutranksProsperSettings (no app row for \"settings\")"
+  },
+  {
+   "name": "ranker-gets-no-links",
+   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+   "old": "                                      links: snap.links)\n",
+   "new": "                                      links: [])\n",
+   "expect": "killed",
+   "note": "row: ExtensionNativeGateTests/testQuicklinksListingAndSearchStopWithTheExtension (one quicklink row expected)"
+  },
+  {
+   "name": "install-forwards-an-empty-list",
+   "file": "app/Sources/ProsperApp/Commands/AppIndex.swift",
+   "old": "        catalog.install(apps: list)\n",
+   "new": "        catalog.install(apps: list.map { _ in [] })\n",
+   "expect": "killed",
+   "note": "row: AppIndexTests/testLiveIndexFindsSystemSettings (the fake tree is not indexed). Installs an empty list, never forwards nothing: a dropped forward would make the row scan the real application folders"
+  }
+ ]
+}
