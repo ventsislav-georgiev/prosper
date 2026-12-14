@@ -100,6 +100,42 @@ jobs:
           if ($LASTEXITCODE -ne 64) { throw "an unknown command exited $LASTEXITCODE, expected 64" }
           exit 0
 
+      # #2567 (W2): the Win32 shell, a GUI-subsystem Prosper.exe, built in release into the same folder as
+      # prosper-smoke, whose runtime DLLs it shares, so it is uploaded with them in the one artifact below.
+      - name: Build Prosper
+        working-directory: app/Windows
+        run: |
+          swift build -c release --product Prosper
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = (swift build -c release --show-bin-path | Select-Object -Last 1).Trim()
+          $dist = Join-Path $env:RUNNER_TEMP 'prosper-smoke'
+          Copy-Item -LiteralPath (Join-Path $bin 'Prosper.exe') -Destination $dist
+          Get-ChildItem -LiteralPath $dist -Filter 'Prosper.exe' | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
+
+      # The self-test posts a message to the loop's window, runs a @MainActor Task and a DispatchQueue.main.async block,
+      # and passes only when all three ran on the loop thread. PowerShell does not wait for a GUI-subsystem exe started
+      # with `&` unless its output is captured, so Start-Process -Wait runs it, with stdout and stderr redirected to
+      # files (the exe writes to the inherited handles) for the exit code and the result line. PATH is cut to System32
+      # as in the smoke step.
+      - name: Prosper.exe --selftest
+        timeout-minutes: 1
+        run: |
+          $env:Path = 'C:\Windows\System32'
+          $dist = Join-Path $env:RUNNER_TEMP 'prosper-smoke'
+          $exe = Join-Path $dist 'Prosper.exe'
+          $out = Join-Path $env:RUNNER_TEMP 'prosper-selftest.out'
+          $err = Join-Path $env:RUNNER_TEMP 'prosper-selftest.err'
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -WorkingDirectory $dist -NoNewWindow -Wait -PassThru `
+            -RedirectStandardOutput $out -RedirectStandardError $err
+          $stdout = "$(Get-Content -Raw -LiteralPath $out)".Trim()
+          $stderr = "$(Get-Content -Raw -LiteralPath $err)".Trim()
+          Write-Host "stdout: $stdout"
+          Write-Host "stderr: $stderr"
+          if ($p.ExitCode -ne 0) { throw "Prosper.exe --selftest exited $($p.ExitCode)" }
+          if ($stdout -ne 'selftest ok: message, mainactor, mainqueue') { throw "Prosper.exe --selftest printed '$stdout'" }
+          exit 0
+
+      # prosper-smoke.exe, Prosper.exe (#2567) and the Swift runtime DLLs they share.
       - name: Upload prosper-smoke
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
