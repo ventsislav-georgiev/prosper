@@ -4,14 +4,14 @@ name: windows-core
 # Windows, the same toolchain line as the Mac build (Swift 6.4). It proves Foundation, Swift concurrency and the
 # shared logic on Windows before any Windows UI work (#2561). Its one dependency is swift-crypto (#2560, linked on
 # Windows and Linux only), so nothing of the Mac app (MLX, Sparkle, libghostty) is resolved here. Runs only when the
-# core or this file changes.
+# core, the Windows package (app/Windows, #2565) or this file changes.
 
 on:
   push:
     branches: [main, 'ci/**']
-    paths: ['app/Core/**', '.github/workflows/windows-core.yml']
+    paths: ['app/Core/**', 'app/Windows/**', '.github/workflows/windows-core.yml']
   pull_request:
-    paths: ['app/Core/**', '.github/workflows/windows-core.yml']
+    paths: ['app/Core/**', 'app/Windows/**', '.github/workflows/windows-core.yml']
   workflow_dispatch:
 
 permissions:
@@ -48,3 +48,61 @@ jobs:
       - name: Build and test
         working-directory: app/Core
         run: swift test
+
+      # #2565 (W1, docs/windows-app-design.md section 6): the smallest Windows exe that links ProsperCore. Built in
+      # release, then copied with the Swift runtime DLLs into a folder of its own and run from there with PATH cut to
+      # System32, so the uploaded set is proven to start without the toolchain.
+      - name: Build prosper-smoke
+        working-directory: app/Windows
+        run: |
+          swift build -c release --product prosper-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = (swift build -c release --show-bin-path | Select-Object -Last 1).Trim()
+          $dist = Join-Path $env:RUNNER_TEMP 'prosper-smoke'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item -LiteralPath (Join-Path $bin 'prosper-smoke.exe') -Destination $dist
+          # The runtime folder is the one swiftCore.dll is found in on PATH (gha-setup-swift puts it there; the test
+          # step above already runs on it). Every DLL in it is the Swift runtime: Foundation, dispatch, concurrency.
+          $core = where.exe swiftCore.dll | Select-Object -First 1
+          if (-not $core) { throw 'swiftCore.dll is not on PATH' }
+          $runtime = Split-Path -Parent $core
+          Write-Host "Swift runtime folder: $runtime"
+          Copy-Item -Path (Join-Path $runtime '*.dll') -Destination $dist
+          # A DLL SwiftPM built for the product itself (none expected: packages link statically into the exe).
+          Get-ChildItem -LiteralPath $bin -Filter '*.dll' | Copy-Item -Destination $dist
+          Get-ChildItem -LiteralPath $dist | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
+
+      - name: Run prosper-smoke from a clean folder
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:Path = 'C:\Windows\System32'
+          $exe = Join-Path (Join-Path $env:RUNNER_TEMP 'prosper-smoke') 'prosper-smoke.exe'
+
+          $calc = & $exe calc '2+3*4'
+          if ($LASTEXITCODE -ne 0 -or "$calc".Trim() -ne '14') { throw "calc printed '$calc' (exit $LASTEXITCODE), expected 14" }
+          Write-Host "calc 2+3*4 = $calc"
+
+          $units = & $exe units '5 km to mi'
+          if ($LASTEXITCODE -ne 0 -or -not "$units".Trim()) { throw "units printed '$units' (exit $LASTEXITCODE)" }
+          Write-Host "units 5 km to mi = $units"
+
+          $clipDir = Join-Path $env:RUNNER_TEMP 'prosper-smoke-clip'
+          $clip = & $exe clip-roundtrip $clipDir
+          if ($LASTEXITCODE -ne 0) { throw "clip-roundtrip exited $LASTEXITCODE ('$clip')" }
+          if ("$clip".Trim() -ne 'count=2 kinds=image,text') { throw "clip-roundtrip printed '$clip'" }
+          Write-Host "clip-roundtrip: $clip"
+
+          $defaults = & $exe defaults-path
+          if ($LASTEXITCODE -ne 0) { throw "defaults-path exited $LASTEXITCODE ('$defaults')" }
+          Write-Host "UserDefaults suite prosper-smoke persisted at: $defaults"
+
+          & $exe no-such-command
+          if ($LASTEXITCODE -ne 64) { throw "an unknown command exited $LASTEXITCODE, expected 64" }
+          exit 0
+
+      - name: Upload prosper-smoke
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: prosper-smoke-windows-x64
+          path: ${{ runner.temp }}/prosper-smoke
+          if-no-files-found: error
