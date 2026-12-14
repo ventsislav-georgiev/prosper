@@ -1,6 +1,7 @@
 import Foundation
 import os
 import AppKit
+import ProsperCore
 
 /// Max length band for inline completions, mapped to a token budget.
 enum CompletionLength: String, CaseIterable {
@@ -90,46 +91,7 @@ enum QuickSelect {
     }
 }
 
-/// Preferred emoji skin tone (Fitzpatrick modifier U+1F3FB…U+1F3FF), or none.
-enum EmojiSkinTone: String, CaseIterable {
-    case none, light, mediumLight, medium, mediumDark, dark
-
-    /// The Unicode skin-tone modifier scalar, or nil for `.none`.
-    var modifier: String? {
-        switch self {
-        case .none: return nil
-        case .light: return "\u{1F3FB}"
-        case .mediumLight: return "\u{1F3FC}"
-        case .medium: return "\u{1F3FD}"
-        case .mediumDark: return "\u{1F3FE}"
-        case .dark: return "\u{1F3FF}"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .none: return "Default"
-        case .light: return "Light"
-        case .mediumLight: return "Medium-Light"
-        case .medium: return "Medium"
-        case .mediumDark: return "Medium-Dark"
-        case .dark: return "Dark"
-        }
-    }
-}
-
-/// Preferred gender presentation for gendered emoji (person/professional roles).
-enum EmojiGender: String, CaseIterable {
-    case neutral, female, male
-
-    var title: String {
-        switch self {
-        case .neutral: return "Neutral"
-        case .female: return "Female"
-        case .male: return "Male"
-        }
-    }
-}
+// EmojiSkinTone / EmojiGender live in ProsperCore's Emoji.swift (#2557).
 
 /// Selected menu-bar icon source (Settings → Appearance → Menu Bar Icon).
 /// `.vulcan` (#102) is the default for an absent/unrecognized stored value —

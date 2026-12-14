@@ -6,11 +6,11 @@ import Foundation
 /// which raises uncatchable Objective-C exceptions on malformed input. Supports
 /// `+ - * / % ^`, parentheses, unary minus, decimals, and `_`/`,` digit
 /// separators. Pure and synchronous — safe to call on the main thread.
-enum Calc {
+public enum Calc {
 
     /// Evaluates an arithmetic expression. Returns nil if the string is not a
     /// well-formed math expression (caller then falls through to translate).
-    static func evaluate(_ input: String) -> Double? {
+    public static func evaluate(_ input: String) -> Double? {
         let tokens = tokenize(input)
         guard !tokens.isEmpty else { return nil }
         // Require at least one operator so plain numbers / words don't match.
@@ -23,7 +23,7 @@ enum Calc {
 
     /// Formats a result: integers without a fraction, else up to 8 significant
     /// decimals trimmed of trailing zeros.
-    static func format(_ value: Double) -> String {
+    public static func format(_ value: Double) -> String {
         guard value.isFinite else { return "—" }
         if value == value.rounded() && abs(value) < 1e15 {
             return String(format: "%.0f", value)

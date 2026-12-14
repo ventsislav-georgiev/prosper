@@ -2,8 +2,10 @@ import Foundation
 
 /// Deterministic emoji shortcode lookup (`:smile` → 😄). A curated table of
 /// common shortcodes — no network, no LLM. Used by both the command runner and
-/// the inline autocomplete engine.
-enum Emoji {
+/// the inline autocomplete engine. The preferred skin tone and gender are
+/// parameters (#2557): the Mac app passes its `Preferences` values (see the
+/// app's `Commands/CoreServices.swift`), another platform its own store.
+public enum Emoji {
 
     /// shortcode (without colons) → emoji.
     static let table: [String: String] = [
@@ -66,22 +68,23 @@ enum Emoji {
     ]
 
     /// Applies the user's preferred skin tone + gender to an emoji for a given
-    /// shortcode, per `Preferences`. Returns the original emoji when neither
+    /// shortcode, per `gender` / `skinTone`. Returns the original emoji when neither
     /// applies. Skin tone is applied by replacing a trailing VS16 (U+FE0F) with
     /// the modifier, else appending it after the base scalar.
-    static func styled(name: String, emoji: String) -> String {
+    public static func styled(name: String, emoji: String,
+                              gender: EmojiGender, skinTone: EmojiSkinTone) -> String {
         var result = emoji
 
         // Gender first (variant selection), then skin tone on top where relevant.
         if let variants = genderedVariants[name] {
-            switch Preferences.emojiGender {
+            switch gender {
             case .neutral: break
             case .female: result = variants.female
             case .male: result = variants.male
             }
         }
 
-        if skinToneCapable.contains(name), let modifier = Preferences.emojiSkinTone.modifier {
+        if skinToneCapable.contains(name), let modifier = skinTone.modifier {
             result = applyingSkinTone(result, modifier: modifier)
         }
         return result
@@ -108,17 +111,19 @@ enum Emoji {
     /// A single best match for a shortcode prefix (exact wins, else first
     /// alphabetical prefix match). Returns nil if none. Applies the user's
     /// preferred skin tone / gender to the result.
-    static func best(forPrefix prefix: String) -> (name: String, emoji: String)? {
+    public static func best(forPrefix prefix: String, gender: EmojiGender,
+                            skinTone: EmojiSkinTone) -> (name: String, emoji: String)? {
         let key = prefix.lowercased()
         guard !key.isEmpty else { return nil }
-        if let exact = table[key] { return (key, styled(name: key, emoji: exact)) }
+        if let exact = table[key] { return (key, styled(name: key, emoji: exact, gender: gender, skinTone: skinTone)) }
         let matches = table.keys.filter { $0.hasPrefix(key) }.sorted()
         guard let name = matches.first, let emoji = table[name] else { return nil }
-        return (name, styled(name: name, emoji: emoji))
+        return (name, styled(name: name, emoji: emoji, gender: gender, skinTone: skinTone))
     }
 
     /// Up to `limit` matches for a prefix, sorted (exact first, then alpha).
-    static func matches(forPrefix prefix: String, limit: Int = 8) -> [(name: String, emoji: String)] {
+    public static func matches(forPrefix prefix: String, limit: Int = 8, gender: EmojiGender,
+                               skinTone: EmojiSkinTone) -> [(name: String, emoji: String)] {
         let key = prefix.lowercased()
         guard !key.isEmpty else { return [] }
         var names = table.keys.filter { $0.hasPrefix(key) }.sorted()
@@ -128,7 +133,48 @@ enum Emoji {
             names.insert(key, at: 0)
         }
         return names.prefix(limit).compactMap { name in
-            table[name].map { (name, styled(name: name, emoji: $0)) }
+            table[name].map { (name, styled(name: name, emoji: $0, gender: gender, skinTone: skinTone)) }
+        }
+    }
+}
+
+/// Preferred emoji skin tone (Fitzpatrick modifier U+1F3FB…U+1F3FF), or none.
+public enum EmojiSkinTone: String, CaseIterable, Sendable {
+    case none, light, mediumLight, medium, mediumDark, dark
+
+    /// The Unicode skin-tone modifier scalar, or nil for `.none`.
+    public var modifier: String? {
+        switch self {
+        case .none: return nil
+        case .light: return "\u{1F3FB}"
+        case .mediumLight: return "\u{1F3FC}"
+        case .medium: return "\u{1F3FD}"
+        case .mediumDark: return "\u{1F3FE}"
+        case .dark: return "\u{1F3FF}"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .none: return "Default"
+        case .light: return "Light"
+        case .mediumLight: return "Medium-Light"
+        case .medium: return "Medium"
+        case .mediumDark: return "Medium-Dark"
+        case .dark: return "Dark"
+        }
+    }
+}
+
+/// Preferred gender presentation for gendered emoji (person/professional roles).
+public enum EmojiGender: String, CaseIterable, Sendable {
+    case neutral, female, male
+
+    public var title: String {
+        switch self {
+        case .neutral: return "Neutral"
+        case .female: return "Female"
+        case .male: return "Male"
         }
     }
 }

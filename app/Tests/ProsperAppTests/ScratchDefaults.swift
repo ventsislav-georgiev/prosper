@@ -322,12 +322,17 @@ final class PreferencesScratchStoreTests: XCTestCase {
             // e2e-only throwaway suite (PROSPER_HOME set), cleared before use; never Preferences.defaults.
             "SnippetStore.swift: suite.removePersistentDomain(forName: suiteName)",
         ]
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp")
-        let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        // #2557: the ProsperCore package's sources too (Core/Sources).
+        let files = try ["Sources/ProsperApp", "Core/Sources/ProsperCore"].flatMap { dir in
+            try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
+                .compactMap { $0 as? URL }
+        }
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "CommandRouterCore.swift" }, "the scan reads the core package")
         let rule = /\.\s*(register\s*\(\s*defaults\s*:|setPersistentDomain\b|removePersistentDomain\b|setVolatileDomain\b|removeVolatileDomain\b|addSuite\b|removeSuite\b)/
         var hits: [String] = []
-        for case let url as URL in files where url.pathExtension == "swift" {
+        for url in files where url.pathExtension == "swift" {
             for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
                 let text = line.trimmingCharacters(in: .whitespaces)
                 if !text.hasPrefix("//"), text.contains(rule) { hits.append("\(url.lastPathComponent): \(text)") }
@@ -354,9 +359,14 @@ final class PreferencesScratchStoreTests: XCTestCase {
             "MenuBarSpacing.swift: CFPreferencesSetValue(key as CFString, value as CFNumber, kCFPreferencesAnyApplication,": "global menu-bar spacing write",
             "MenuBarSpacing.swift: CFPreferencesSetValue(key as CFString, nil, kCFPreferencesAnyApplication,": "global menu-bar spacing reset",
         ]
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp")
-        let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        // #2557: the ProsperCore package's sources too (Core/Sources): its stores take their defaults injected.
+        let files = try ["Sources/ProsperApp", "Core/Sources/ProsperCore"].flatMap { dir in
+            try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
+                .compactMap { $0 as? URL }
+        }
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "FrecencyStore.swift" }, "the scan reads the core package")
         // #385 (QA #155): matched over the whole comment-stripped file, so a call wrapped across lines
         // (`UserDefaults` / `.standard`, `UserDefaults(` / `suiteName:`) still counts, reported at the
         // line the match starts on. Spellings: `UserDefaults.standard`, a typed `UserDefaults = .standard`,
@@ -366,7 +376,7 @@ final class PreferencesScratchStoreTests: XCTestCase {
         // rule: that name does not compile in Swift.
         let rule = /UserDefaults\s*(\.\s*standard\b|(\.\s*init\s*)?\(|=\s*\.standard\b)|CFPreferences(Set|Copy|Get)|@AppStorage\s*\((?![^)]*store:)|@AppStorage\s*\([^)]*store:\s*\.standard\b/
         var hits: [String] = []
-        for case let url as URL in files where url.pathExtension == "swift" && url.lastPathComponent != "Preferences.swift" {
+        for url in files where url.pathExtension == "swift" && url.lastPathComponent != "Preferences.swift" {
             let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
             let text = lines.map { $0.hasPrefix("//") ? "" : $0 }.joined(separator: "\n")

@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import os
+import ProsperCore
 
 /// The spell-checker questions the autocomplete guards ask, behind one seam so
 /// tests answer them from a fixed word list instead of the Mac's installed

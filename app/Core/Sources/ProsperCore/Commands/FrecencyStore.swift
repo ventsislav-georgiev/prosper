@@ -10,9 +10,9 @@ import Foundation
 ///
 /// `@unchecked Sendable`: the only shared mutable state is `UserDefaults`
 /// (thread-safe) guarded by a lock for the read-modify-write bump.
-final class FrecencyStore: @unchecked Sendable {
+public final class FrecencyStore: @unchecked Sendable {
 
-    static let shared = FrecencyStore(pathState: FrecencyStore.livePathState)
+    // `shared` (backed by the app's `Preferences.defaults`) is declared by the app (#2557).
 
     private let defaults: UserDefaults
     private let storageKey: String
@@ -23,16 +23,18 @@ final class FrecencyStore: @unchecked Sendable {
 
     /// `defaults`/`storageKey` are injectable so tests get an isolated suite; `pathState` so a
     /// test decides what is gone or uncheckable.
-    init(defaults: UserDefaults = Preferences.defaults, storageKey: String = "files.frecency.v1",
-         pathState: (@Sendable (String) -> Bool?)? = nil) {
+    public init(defaults: UserDefaults, storageKey: String = "files.frecency.v1",
+                pathState: (@Sendable (String) -> Bool?)? = nil) {
         self.defaults = defaults
         self.storageKey = storageKey
         self.pathState = pathState
     }
 
     /// Gone only when the folder is there without the file; a missing folder may be a volume that is not
-    /// mounted, and any error other than ENOENT is unknown, so both are kept.
-    static let livePathState: @Sendable (String) -> Bool? = { path in
+    /// mounted, and any error other than ENOENT is unknown, so both are kept. macOS paths and lstat:
+    /// Darwin only; another platform passes its own `pathState` (or nil: no prune).
+    #if canImport(Darwin)
+    public static let livePathState: @Sendable (String) -> Bool? = { path in
         // An external disk or network share: never stat it (could wake it); cannot be checked.
         if path.hasPrefix("/Volumes/") { return nil }
         var st = stat()
@@ -40,18 +42,24 @@ final class FrecencyStore: @unchecked Sendable {
         guard errno == ENOENT else { return nil }
         return lstat((path as NSString).deletingLastPathComponent, &st) == 0 ? false : nil
     }
+    #endif
 
     /// One file's running engagement: how many times acted on, and when last.
-    struct Entry: Codable, Equatable {
-        var count: Int
-        var lastUsed: TimeInterval  // epoch seconds
+    public struct Entry: Codable, Equatable, Sendable {
+        public var count: Int
+        public var lastUsed: TimeInterval  // epoch seconds
+
+        public init(count: Int, lastUsed: TimeInterval) {
+            self.count = count
+            self.lastUsed = lastUsed
+        }
     }
 
     // MARK: - Mutation
 
     /// Records one engagement with `path` (open / reveal / quick look / …). Bumps
     /// the count and stamps the time. No-op for an empty path.
-    func record(path: String, now: TimeInterval = Date().timeIntervalSince1970) {
+    public func record(path: String, now: TimeInterval = Date().timeIntervalSince1970) {
         guard !path.isEmpty else { return }
         lock.lock(); defer { lock.unlock() }
         var map = load()
@@ -84,10 +92,10 @@ final class FrecencyStore: @unchecked Sendable {
     }
 
     /// Blocks until every prune queued so far has run (tests).
-    func waitForPrune() { pruneQueue.sync {} }
+    public func waitForPrune() { pruneQueue.sync {} }
 
     /// Forgets all recorded engagements (Settings "clear" affordance).
-    func clear() {
+    public func clear() {
         lock.lock(); defer { lock.unlock() }
         defaults.removeObject(forKey: storageKey)
     }
@@ -96,14 +104,14 @@ final class FrecencyStore: @unchecked Sendable {
 
     /// Frecency boost for a single path (0 when never engaged). Used as a ranking
     /// signal blended in by `FileSearchEngine.rank`.
-    func boost(path: String, now: TimeInterval = Date().timeIntervalSince1970) -> Double {
+    public func boost(path: String, now: TimeInterval = Date().timeIntervalSince1970) -> Double {
         lock.lock(); defer { lock.unlock() }
         guard let e = load()[path] else { return 0 }
         return Self.score(e, now: now)
     }
 
     /// Boosts for a set of paths in one read (avoids re-decoding per path).
-    func boosts(for paths: [String], now: TimeInterval = Date().timeIntervalSince1970) -> [String: Double] {
+    public func boosts(for paths: [String], now: TimeInterval = Date().timeIntervalSince1970) -> [String: Double] {
         lock.lock(); defer { lock.unlock() }
         let map = load()
         var out: [String: Double] = [:]
@@ -114,11 +122,11 @@ final class FrecencyStore: @unchecked Sendable {
     // MARK: - Scoring (pure → unit-testable)
 
     /// Recency decay constant in days; also the age past which a gone path's entry is pruned.
-    static let decayDays: Double = 30
+    public static let decayDays: Double = 30
 
     /// Frecency score: usage count decayed by recency, with a ~30-day half-life
     /// so a file opened often-but-long-ago fades behind one opened recently.
-    static func score(_ e: Entry, now: TimeInterval) -> Double {
+    public static func score(_ e: Entry, now: TimeInterval) -> Double {
         guard e.count > 0 else { return 0 }
         let ageDays = max(0, (now - e.lastUsed) / 86_400)
         let recency = exp(-ageDays / decayDays)  // 1.0 today → ~0.37 at 30 days → ~0.14 at 60

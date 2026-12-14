@@ -4,22 +4,22 @@
  "mutants": [
   {
    "name": "calc-gate",
-   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
-   "old": "        guard await MainActor.run(body: { extensionLive(calcID) }) else { return nil }\n",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "        guard await MainActor.run(body: { extensionLive(calcID, host: host()) }) else { return nil }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "units-gate",
-   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
-   "old": "        guard await MainActor.run(body: { extensionLive(unitsID) }) else { return nil }\n",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "        guard await MainActor.run(body: { extensionLive(unitsID, host: host()) }) else { return nil }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "currency-gate",
-   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
-   "old": "        guard await MainActor.run(body: { extensionLive(currencyID) }) else { return nil }\n",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "        guard await MainActor.run(body: { extensionLive(currencyID, host: host()) }) else { return nil }\n",
    "new": "",
    "expect": "killed"
   },

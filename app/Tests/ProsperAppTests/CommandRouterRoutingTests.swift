@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// Verifies generic extension dispatch in `CommandRouter`: an installed
 /// extension whose `match` regex accepts a query is invoked through the registry

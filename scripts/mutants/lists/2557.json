@@ -1,0 +1,86 @@
+{
+ "entry": 2557,
+ "filter": "CoreSeamWiringTests|ExtensionOffMeansOffTests",
+ "mutants": [
+  {
+   "name": "emoji-switch-ignored",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "        guard prefs.emojiSuggestionsEnabled, trimmed.hasPrefix(\":\"), trimmed.count > 1 else { return nil }\n",
+   "new": "        guard trimmed.hasPrefix(\":\"), trimmed.count > 1 else { return nil }\n",
+   "expect": "killed",
+   "note": "row: CoreSeamWiringTests/testEmojiSuggestionsPreferenceReachesTheRouter (off still answers)"
+  },
+  {
+   "name": "emoji-style-not-passed",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "        return Emoji.best(forPrefix: name, gender: prefs.emojiGender, skinTone: prefs.emojiSkinTone)\n",
+   "new": "        return Emoji.best(forPrefix: name, gender: .neutral, skinTone: .none)\n",
+   "expect": "killed",
+   "note": "row: CoreSeamWiringTests/testEmojiStylePreferencesReachTheRouter"
+  },
+  {
+   "name": "mac-prefs-switch-constant",
+   "file": "app/Sources/ProsperApp/Commands/CoreServices.swift",
+   "old": "    var emojiSuggestionsEnabled: Bool { Preferences.emojiSuggestionsEnabled }\n",
+   "new": "    var emojiSuggestionsEnabled: Bool { true }\n",
+   "expect": "killed",
+   "note": "rows: CoreSeamWiringTests/testEmojiSuggestionsPreferenceReachesTheRouter, testMacLauncherPreferencesReadsPreferencesOnEveryRead"
+  },
+  {
+   "name": "app-emoji-tone-dropped",
+   "file": "app/Sources/ProsperApp/Commands/CoreServices.swift",
+   "old": "        best(forPrefix: prefix, gender: Preferences.emojiGender, skinTone: Preferences.emojiSkinTone)\n",
+   "new": "        best(forPrefix: prefix, gender: Preferences.emojiGender, skinTone: .none)\n",
+   "expect": "killed",
+   "note": "row: CoreSeamWiringTests/testAppEmojiLookupsReadPreferences"
+  },
+  {
+   "name": "host-provider-nil",
+   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+   "old": "    static let extensionHost: CommandRouterCore.HostProvider = { CommandRouter.registry }\n",
+   "new": "    static let extensionHost: CommandRouterCore.HostProvider = { nil }\n",
+   "expect": "killed",
+   "note": "rows: ExtensionOffMeansOffTests answers (nil host is ungated), CoreSeamWiringTests/testExtensionHostIsTheRouterRegistry"
+  },
+  {
+   "name": "calc-host-call-dropped",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "            host()?.invokeSync(commandID: \"calc.eval\", query: query)\n",
+   "new": "            Optional<String>.none\n",
+   "expect": "killed",
+   "note": "row: CoreSeamWiringTests/testCalcAnswerComesThroughTheRegistryHost"
+  },
+  {
+   "name": "unit-host-call-dropped",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "            host()?.invokeSync(commandID: \"unit.convert\", query: query)\n",
+   "new": "            Optional<String>.none\n",
+   "expect": "killed",
+   "note": "row: CoreSeamWiringTests/testUnitAnswerComesThroughTheRegistryHost"
+  },
+  {
+   "name": "currency-host-call-dropped",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "           let raw = await registry.invokeAsync(commandID: \"currency.convert\", query: query) {\n",
+   "new": "           let raw = Optional<String>.none {\n",
+   "expect": "killed",
+   "note": "row: CoreSeamWiringTests/testCurrencyAnswerComesThroughTheRegistryHostAsyncLane (rates seeded in memory: the native fallback never fetches)"
+  },
+  {
+   "name": "live-check-dropped",
+   "file": "app/Core/Sources/ProsperCore/Commands/CommandRouterCore.swift",
+   "old": "        return host.extensionIsLive(id)\n",
+   "new": "        return true\n",
+   "expect": "killed",
+   "note": "rows: ExtensionOffMeansOffTests calc/unit/currency (a disabled extension still answers)"
+  },
+  {
+   "name": "registry-live-ignores-enabled",
+   "file": "app/Sources/ProsperApp/Commands/CoreServices.swift",
+   "old": "        record(id: extensionID)?.isLive ?? false\n",
+   "new": "        record(id: extensionID) != nil\n",
+   "expect": "killed",
+   "note": "rows: CoreSeamWiringTests/testExtensionHostIsTheRouterRegistry, ExtensionOffMeansOffTests"
+  }
+ ]
+}

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 
 /// Native file actions for the `f ` finder (and any extension list row that opts
 /// in). These are the mission-critical, OS-integrated operations — open, reveal,

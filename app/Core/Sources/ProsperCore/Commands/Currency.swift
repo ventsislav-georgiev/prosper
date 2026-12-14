@@ -1,11 +1,22 @@
 import Foundation
+#if canImport(FoundationNetworking)
+// URLSession on Windows/Linux lives in swift-corelibs-foundation's networking module; Darwin has no such module.
+import FoundationNetworking
+#endif
 
 /// Deterministic currency conversion. Fetches today's FX rates **once** (the one
 /// allowed network call besides the model download), caches them in memory and
 /// `UserDefaults` keyed by day, and converts via USD cross-rates. Subsequent
 /// conversions the same day hit the cache — no further network.
-actor CurrencyService {
-    static let shared = CurrencyService()
+public actor CurrencyService {
+    // `shared` (backed by the app's `Preferences.defaults`) is declared by the app (#2557).
+
+    /// The persisted rate cache (`fxRates`, `fxRatesDay`, `fxRatesFetchedAt`).
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
 
     // Base currency for the rate table.
     private let base = "USD"
@@ -78,7 +89,6 @@ actor CurrencyService {
         if let cached, cached.day == today { return cached.rates }
 
         // Try persisted cache.
-        let defaults = Preferences.defaults
         if let storedDay = defaults.string(forKey: Keys.day), storedDay == today,
            let storedRates = defaults.dictionary(forKey: Keys.rates) as? [String: Double], !storedRates.isEmpty {
             cached = Snapshot(rates: storedRates, day: today)

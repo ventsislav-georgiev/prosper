@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// Unit tests for `AppIndex` ranking + the `ModeTrigger` prefix parser. Ranking
 /// is tested against a synthetic app list so it doesn't depend on what's actually

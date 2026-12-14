@@ -4,14 +4,14 @@ import Foundation
 /// `Measurement` / `Dimension`. Parses `"<n> <unit> to <unit>"` (also `in`,
 /// `->`). Conversion only succeeds when both units share a category. Pure and
 /// synchronous.
-enum UnitConvert {
+public enum UnitConvert {
 
-    struct Result {
-        let value: Double
-        let fromUnit: String
-        let toUnit: String
+    public struct Result {
+        public let value: Double
+        public let fromUnit: String
+        public let toUnit: String
         /// Pretty result, e.g. "525960 minutes".
-        let formatted: String
+        public let formatted: String
     }
 
     /// A unit known to the converter, tagged by its category so we only convert
@@ -24,7 +24,7 @@ enum UnitConvert {
 
     /// Attempts a conversion. Returns nil if the input isn't a `<n> <unit> to
     /// <unit>` form or the units are incompatible.
-    static func convert(_ input: String) -> Result? {
+    public static func convert(_ input: String) -> Result? {
         guard let parsed = parse(input) else { return nil }
         guard let from = lookup(parsed.fromUnit), let to = lookup(parsed.toUnit) else { return nil }
         guard from.category == to.category else { return nil }

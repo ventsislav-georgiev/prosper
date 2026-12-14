@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 import SwiftUI
 
 /// An NSPanel that can become key so its hosted text field accepts typing.

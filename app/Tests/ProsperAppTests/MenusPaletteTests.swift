@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// `CommandRouter.menuHits` — the pure half of the menu-command palette rows.
 /// The AX walk that produces the input needs a live menu bar and an Accessibility

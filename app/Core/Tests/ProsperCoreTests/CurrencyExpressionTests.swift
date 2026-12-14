@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperApp
+@testable import ProsperCore
 
 /// Mixed-currency arithmetic ("$30 CAD + 5 USD - 7EUR"): parser and evaluator
 /// run against a fixed rate table, so no network is involved.

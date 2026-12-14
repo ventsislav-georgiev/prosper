@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// Coverage for the file frecency store: the pure recency-decayed score, the
 /// record→boost round-trip (isolated `UserDefaults` suite), and clearing.

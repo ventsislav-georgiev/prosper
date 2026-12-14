@@ -154,6 +154,15 @@ jobs:
         if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/mutants/run.py --anchors scripts/mutants/lists/*.json
 
+      - name: ProsperCore tests
+        # #2557: the shared core package (app/Core, no dependencies) builds and tests on its own, before the app build;
+        # its test classes left ProsperAppTests, so this is where they run. Shard 1 only; the Windows job (#2558) runs
+        # the same package.
+        if: ${{ matrix.shard == 1 }}
+        working-directory: app/Core
+        timeout-minutes: 10
+        run: swift test --disable-keychain --build-system native
+
       - name: Source mtimes self-test
         if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/restore_mtimes_test.py

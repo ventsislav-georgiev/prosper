@@ -6,6 +6,8 @@
 /.build/
 /app/.build/
 /app/.swiftpm/
+/app/Core/.build/
+/app/Core/.swiftpm/
 *.xcodeproj/xcuserdata/
 DerivedData/
 

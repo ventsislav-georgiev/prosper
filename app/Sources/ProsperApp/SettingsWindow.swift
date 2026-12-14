@@ -1,5 +1,6 @@
 import AppKit
 import Charts
+import ProsperCore
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers

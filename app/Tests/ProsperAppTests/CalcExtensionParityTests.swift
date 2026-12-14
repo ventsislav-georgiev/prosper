@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// Golden parity: the `calc` system extension (Lua) must produce byte-identical
 /// results to the native `Calc` engine it replaces, across a curated input set

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperCore
 import UniformTypeIdentifiers
 
 /// Spotlight-backed file finder (`f <name>`), the Alfred/Raycast "find a file and

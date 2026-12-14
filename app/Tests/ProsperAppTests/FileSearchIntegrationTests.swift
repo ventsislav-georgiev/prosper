@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// An in-memory `FileIndex` — the mocked file system for file-search integration
 /// tests. It applies exactly the engine's filter semantics (`FileSearchEngine.matches`)

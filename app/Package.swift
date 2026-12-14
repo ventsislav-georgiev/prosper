@@ -66,6 +66,9 @@ let package = Package(
             url: "https://github.com/ventsislav-georgiev/libghostty-spm",
             exact: "2.2.2026110702-prosper.2"
         ),
+        // #2557: the platform-neutral core (launcher command logic + platform-service
+        // protocols), its own package so a Windows build never resolves the deps above.
+        .package(path: "Core"),
         // NOTE: opt-out usage analytics POST directly to the Aptabase EU endpoint via
         // URLSession (Analytics/AnalyticsService.swift) — no SDK dependency. The SDK
         // stamped "sent" on enqueue with no cross-launch persistence, so an offline
@@ -123,6 +126,7 @@ let package = Package(
                 "StatsCore",
                 "SMCKit",
                 "llama",
+                .product(name: "ProsperCore", package: "Core"),
             ],
             // NOTE: no `resources:` here on purpose. SwiftPM's generated
             // `Bundle.module` accessor resolves resources at
@@ -220,7 +224,8 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "LuaRuntime", "CLua"]
+            dependencies: ["ProsperApp", "LuaRuntime", "CLua",
+                           .product(name: "ProsperCore", package: "Core")]
         ),
     ]
 )

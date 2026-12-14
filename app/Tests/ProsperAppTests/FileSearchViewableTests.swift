@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1148: a file-search hit carries `viewable` — the Text Viewer's own rule (TextViewerRouting.isDocument)
 /// over the name, with Spotlight's type tree for an extensionless name — and the shipped `files` extension

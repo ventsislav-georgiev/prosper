@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 
 /// A single installed application discovered by `AppIndex`.
 struct AppEntry: Identifiable, Sendable, Equatable {
@@ -263,15 +264,9 @@ final class AppIndex {
     }
 
     /// Classic fuzzy subsequence test: are all chars of `needle` found in
-    /// `haystack` in order (not necessarily contiguous)?
+    /// `haystack` in order (not necessarily contiguous)? The body lives in
+    /// ProsperCore's `SearchScore.isSubsequence` (#2557).
     nonisolated static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
-        var it = haystack.makeIterator()
-        var next = it.next()
-        for ch in needle {
-            while let c = next, c != ch { next = it.next() }
-            guard next != nil else { return false }
-            next = it.next()
-        }
-        return true
+        SearchScore.isSubsequence(needle, of: haystack)
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import CoreServices
+import ProsperCore
 import UserNotifications
 
 /// Owns the app's long-lived objects and wires them together on launch.

@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperApp
+@testable import ProsperCore
 
 /// Unit tests for the unified launcher scorer. The key regression these lock
 /// down: a real substring/prefix hit in any source must outrank a fuzzy

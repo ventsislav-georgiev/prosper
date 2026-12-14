@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 final class SystemCommandsTests: XCTestCase {
 

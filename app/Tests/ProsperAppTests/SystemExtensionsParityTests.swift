@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// Golden parity for the `base64` and `units` system extensions (Lua): each must
 /// produce byte-identical results to the native engine it fronts, across a

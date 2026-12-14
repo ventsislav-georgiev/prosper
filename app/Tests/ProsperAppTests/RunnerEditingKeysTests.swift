@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #702: every standard text-editing key reaches the runner input's field editor,
 /// and the runner's own bindings stay consumed. In-process only: offscreen windows

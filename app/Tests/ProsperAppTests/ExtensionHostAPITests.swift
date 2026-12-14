@@ -1,6 +1,7 @@
 import XCTest
 import LuaRuntime
 @testable import ProsperApp
+import ProsperCore
 
 /// In-memory fake of the native host capabilities.
 private final class FakeServices: ExtensionHostServices, @unchecked Sendable {

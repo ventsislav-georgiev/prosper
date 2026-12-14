@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// #1164: Open in Prosper on a hit the search marked viewable trusts the path (no second Launch Services
 /// read, which can disagree with Spotlight on a name with no extension); the viewer's own refusal answers

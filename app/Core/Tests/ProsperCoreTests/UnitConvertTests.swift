@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProsperApp
+@testable import ProsperCore
 
 final class UnitConvertTests: XCTestCase {
 

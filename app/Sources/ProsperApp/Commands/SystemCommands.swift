@@ -1,4 +1,5 @@
 import AppKit
+import ProsperCore
 
 /// Base64 encode/decode helper for the runner.
 enum Base64Tool {
@@ -205,57 +206,8 @@ enum ShellRunner {
     }
 }
 
-/// `:` meta commands.
-enum MetaCommand: String, Sendable {
-    case quit
-    case clearClipboard
-    /// Opens the "Create Quicklink" dialog (Raycast parity). Reached via `ql new`
-    /// / `ql create` in the runner; the UI handles it by presenting a form.
-    case newQuicklink
-    /// Opens Prosper's own Settings window. The runner is the one surface that is
-    /// always reachable (⌘Space), so it must offer a way in: the ⌥\ hotkey can be
-    /// rebound or cleared, and the menu-bar icon can be switched off — or tucked
-    /// into Prosper's own hidden menu-bar section — leaving no other route.
-    case openSettings
-    /// Opens the volume mixer popover from its menu-bar item. No-op when the
-    /// mixer is off — there is then no status item to anchor the popover to.
-    case openVolumeMixer
-    /// Drag a screen region, then copy whatever text (or barcode payload) it holds.
-    case copyScreenText
-    /// Pick a pixel colour anywhere on screen and copy its sRGB hex.
-    case pickColor
-    /// #1536 (OQ-95): open the Agent Island expanded, on the first session needing input.
-    case openAgentIsland
-
-    static func parse(_ input: String) -> MetaCommand? {
-        let s = input.trimmingCharacters(in: .whitespaces).lowercased()
-        switch s {
-        case ":q", ":quit": return .quit
-        case ":c", ":clear": return .clearClipboard
-        case "ql new", "ql create", "ql add": return .newQuicklink
-        // Colon-prefixed so they can't shadow an app search for "settings" /
-        // "preferences" (System Settings.app must still win that).
-        case ":s", ":settings", ":prefs", ":preferences": return .openSettings
-        case ":v", ":volume", ":mixer": return .openVolumeMixer
-        case ":ocr", ":text", ":scan": return .copyScreenText
-        case ":color", ":pick": return .pickColor
-        default: return nil
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .quit: return "Quit Prosper"
-        case .clearClipboard: return "Clear clipboard history"
-        case .newQuicklink: return "Create Quicklink"
-        case .openSettings: return "Open Prosper Settings"
-        case .openVolumeMixer: return "Open Volume Mixer"
-        case .copyScreenText: return "Copy Text from Screen"
-        case .pickColor: return "Pick Color from Screen"
-        case .openAgentIsland: return "Open Agent Island"
-        }
-    }
-}
+// MetaCommand (the `:` meta commands) and QuicklinkHit live in ProsperCore's
+// Commands/LauncherTypes.swift (#2557).
 
 /// Reads/writes the quicklinks the Lua `quicklinks` extension owns, so a native
 /// "Create Quicklink" dialog and the `ql <name>` opener share one store.
@@ -273,15 +225,6 @@ enum MetaCommand: String, Sendable {
 /// edited externally since we last wrote it, the file wins and is imported into
 /// UserDefaults; otherwise UserDefaults wins and the file is rewritten (capturing
 /// `ql add` / dialog edits made since the last launch).
-/// One saved quicklink surfaced to the runner UI: lookup name, target (URL /
-/// path / deeplink, may contain `{query}`), and an optional description.
-struct QuicklinkHit: Sendable, Equatable, Identifiable {
-    let name: String
-    let target: String
-    let description: String
-    var id: String { name }
-}
-
 enum QuicklinkStore {
     private static let extensionID = "com.prosper.quicklinks"
     private static var linksKey: String { "ext.\(extensionID).links" }

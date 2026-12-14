@@ -1,73 +1,11 @@
 import Foundation
+import ProsperCore
 
-/// The runner's active input mode. `universal` is the default launcher (apps,
-/// calc, units, currency, emoji, extensions by prefix) and never auto-translates.
-/// The other cases LOCK the runner to one capability: the whole query is fed to
-/// that handler without a prefix, and the UI shows a mode chip. Entered either by
-/// typing the capability's prefix (e.g. `l ` → translate) or by a bound shortcut
-/// (⌥L → translate) / clicking an extension.
-enum RunnerMode: Equatable, Sendable {
-    case universal
-    /// A specific installed extension command, locked in. `icon` is an SF Symbol.
-    /// `arg` carries an optional selector passed to the handler — used by dynamic
-    /// modes (e.g. a quickdir's `p` prefix locks `quickdirs.run` with `arg` = the
-    /// quickdir name, so the runner browses just that directory).
-    case ext(id: String, title: String, icon: String, arg: String? = nil)
+// RunnerMode, ModeTrigger (its built-ins and `match`) and the deterministic answer
+// steps (emoji, calc, units, time, currency) live in ProsperCore's
+// Commands/CommandRouterCore.swift (#2557). This file keeps what needs app types.
 
-    /// Short label shown in the runner's mode chip.
-    var title: String {
-        switch self {
-        case .universal: return ""
-        case .ext(_, let title, _, _): return title
-        }
-    }
-
-    /// SF Symbol for the mode chip / search glyph.
-    var icon: String {
-        switch self {
-        case .universal: return "magnifyingglass"
-        case .ext(_, _, let icon, _): return icon
-        }
-    }
-
-    /// Per-mode placeholder for the search field.
-    var placeholder: String {
-        switch self {
-        case .universal: return "Search for apps and commands\u{2026}"
-        case .ext(_, let title, _, _): return "\(title)\u{2026}"
-        }
-    }
-}
-
-/// A leading prefix that switches the universal runner into a locked mode. The
-/// prefix is stripped from the visible query once the mode is active.
-struct ModeTrigger: Sendable {
-    let prefix: String
-    let mode: RunnerMode
-
-    /// Built-in triggers, longest-prefix-first so `base64 ` wins over a shorter
-    /// overlap. Translation is gated here: nothing translates unless the user
-    /// types `l `/`t ` or enters translate mode via the shortcut.
-    /// Translate (`l `/`t `), open-app (`o `) and shell (`! `/`> `/`!`) ship as
-    /// system extensions that contribute their prefixes via their manifests (see
-    /// Resources/extensions/*). The coding agent (`g `) is native — it drives
-    /// `AgentController` directly, so it locks in here rather than via a manifest.
-    static let builtin: [ModeTrigger] = [
-        ModeTrigger(prefix: "g ", mode: .ext(id: CommandRouter.agentCommandID, title: "Coding Agent",
-                                             icon: "sparkles", arg: nil)),
-    ]
-
-    /// If `input` begins with a built-in trigger, returns the mode and the query
-    /// with the prefix removed. Built-ins only (native modes); see `resolve` for
-    /// the full set that also includes manifest-declared extension triggers.
-    static func match(_ input: String) -> (mode: RunnerMode, stripped: String)? {
-        let lower = input.lowercased()
-        for t in builtin where lower.hasPrefix(t.prefix) {
-            return (t.mode, String(input.dropFirst(t.prefix.count)))
-        }
-        return nil
-    }
-
+extension ModeTrigger {
     /// Full trigger resolution: built-in native modes first, then runner-mode
     /// triggers contributed by enabled extensions via their manifest `prefix`
     /// (e.g. `"ql "` → the Quicklinks command, shown with its title/icon as the
@@ -199,7 +137,7 @@ enum CommandRouter {
     /// Sentinel command id for the native coding-agent runner mode (`g `). Special-
     /// cased in `run` and `RunnerPanel.launchExtension` — it is NOT an extension id
     /// and must never resolve in the registry.
-    static let agentCommandID = "prosper.agent"
+    static let agentCommandID = CommandRouterCore.agentCommandID
 
     /// Extension registry, set at launch by the app. Command handlers that have
     /// been migrated to system extensions are tried through this; the native
@@ -214,67 +152,22 @@ enum CommandRouter {
     static let menusID = "com.prosper.menus"
     static let shellID = "com.prosper.shell"
     static let openID = "com.prosper.open"
-    /// #1072: the answer extensions; their native fallbacks below answer only while they are live.
-    static let calcID = "com.prosper.calc"
-    static let unitsID = "com.prosper.units"
-    static let currencyID = "com.prosper.currency"
+    /// #1072: the answer extensions; their native fallbacks (ProsperCore's
+    /// `CommandRouterCore`) answer only while they are live.
+    static let calcID = CommandRouterCore.calcID
+    static let unitsID = CommandRouterCore.unitsID
+    static let currencyID = CommandRouterCore.currencyID
+
+    /// The registry as the core router's extension host, read at each call (#2557).
+    static let extensionHost: CommandRouterCore.HostProvider = { CommandRouter.registry }
+
+    /// The emoji preferences the core router step reads, from `Preferences` on every read (#2557).
+    static let launcherPreferences: any LauncherPreferences = MacLauncherPreferences()
 
     /// Whether extension `id` is live (enabled + trusted). No registry (tests and
     /// direct callers; the app sets one at launch) = ungated.
     @MainActor static func extensionLive(_ id: String) -> Bool {
-        guard let registry else { return true }
-        return registry.record(id: id)?.isLive ?? false
-    }
-
-    /// Calc via the `calc.eval` system extension, falling back to native `Calc`.
-    private static func calcResult(_ query: String) async -> String? {
-        guard await MainActor.run(body: { extensionLive(calcID) }) else { return nil }
-        if let viaExtension = await MainActor.run(body: {
-            registry?.invokeSync(commandID: "calc.eval", query: query)
-        }) {
-            return viaExtension
-        }
-        if let value = Calc.evaluate(query) { return Calc.format(value) }
-        return nil
-    }
-
-    /// Unit conversion via the `unit.convert` system extension, falling back to
-    /// native `UnitConvert`. The extension returns a TAB-delimited
-    /// "<from>\t<to>\t<formatted>" triple; native returns the same fields.
-    private static func unitResult(_ query: String)
-        async -> (title: String, value: String, detail: String)? {
-        guard await MainActor.run(body: { extensionLive(unitsID) }) else { return nil }
-        if let raw = await MainActor.run(body: {
-            registry?.invokeSync(commandID: "unit.convert", query: query)
-        }) {
-            let parts = raw.components(separatedBy: "\t")
-            if parts.count == 3 {
-                let title = "\(parts[0]) → \(parts[1])"
-                return (title, parts[2], title)
-            }
-        }
-        if let u = UnitConvert.convert(query) {
-            let title = "\(u.fromUnit) → \(u.toUnit)"
-            return (title, u.formatted, title)
-        }
-        return nil
-    }
-
-    /// Currency via the `currency.convert` system extension (OFF-MAIN async lane:
-    /// it calls `host.http`), falling back to native `CurrencyService`. The
-    /// extension returns a TAB-delimited "<formatted>\t<detail>" pair.
-    private static func currencyResult(_ query: String)
-        async -> (value: String, detail: String)? {
-        guard await MainActor.run(body: { extensionLive(currencyID) }) else { return nil }
-        if let registry = await MainActor.run(body: { registry }),
-           let raw = await registry.invokeAsync(commandID: "currency.convert", query: query) {
-            let parts = raw.components(separatedBy: "\t")
-            if parts.count == 2 { return (parts[0], parts[1]) }
-        }
-        if let c = await CurrencyService.shared.convert(query) {
-            return (c.formatted, c.detail)
-        }
-        return nil
+        CommandRouterCore.extensionLive(id, host: registry)
     }
 
     /// Built-in system commands handled by their own dedicated `RunnerOutcome`
@@ -438,11 +331,8 @@ enum CommandRouter {
         }
 
         // 0a2. Emoji shortcode (`:name`), if enabled.
-        if Preferences.emojiSuggestionsEnabled, trimmed.hasPrefix(":"), trimmed.count > 1 {
-            let name = String(trimmed.dropFirst())
-            if let match = Emoji.best(forPrefix: name) {
-                return .emoji(name: match.name, emoji: match.emoji)
-            }
+        if let match = CommandRouterCore.emojiResult(trimmed, prefs: launcherPreferences) {
+            return .emoji(name: match.name, emoji: match.emoji)
         }
 
         // 0a3. Quicklinks listing. `ql` alone lists all; `ql <text>` filters by
@@ -481,24 +371,25 @@ enum CommandRouter {
         // 1. Calc (must contain an operator). System extension first, native
         //    fallback (so an edited calc extension never loses the feature); a
         //    disabled one answers nothing (#1072). See docs/ADR-002-extensibility.md.
-        if let value = await calcResult(trimmed) {
+        if let value = await CommandRouterCore.calcResult(trimmed, host: extensionHost) {
             return .calc(expression: trimmed, value: value)
         }
 
         // 2. Unit conversion. System extension first, native fallback.
-        if let u = await unitResult(trimmed) {
+        if let u = await CommandRouterCore.unitResult(trimmed, host: extensionHost) {
             return .unit(title: u.title, value: u.value, detail: u.detail)
         }
 
         // 2.5 Time-zone conversion ("2:30 pm HKT in Berlin", "time in Tokyo").
         //     Strictly shaped (needs a resolvable zone on the right), so unit and
         //     currency queries fall through untouched. Native only.
-        if let t = TimeConvert.convert(trimmed) {
+        if let t = CommandRouterCore.timeResult(trimmed) {
             return .ext(kind: "Time", value: t.value, detail: t.detail)
         }
 
         // 3. Currency (async: cached FX). System extension first, native fallback.
-        if let c = await currencyResult(trimmed) {
+        if let c = await CommandRouterCore.currencyResult(trimmed, host: extensionHost,
+                                                           currency: CurrencyService.shared) {
             return .currency(value: c.value, detail: c.detail)
         }
 

@@ -147,19 +147,24 @@ extension AgentRowModelEffortTests {
     /// #1546 source guard: no U+1F916 (the character or its \u{1F916} escape) anywhere in Sources outside Emoji.swift (the
     /// ":robot:" shortcode table); every place draws RobotGlyph.
     func testRobot1546NoRobotEmojiInSourcesOutsideEmojiSwift() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources")
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        // #2557: Emoji.swift and the launcher logic moved to the ProsperCore package (app/Core/Sources).
+        let roots = [app.appendingPathComponent("Sources"), app.appendingPathComponent("Core/Sources")]
         let escapes = ["\\u{1F916}", "\\u{1f916}", "\u{1F916}"]
-        var seen = 0, hits: [String] = []
-        let e = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
-        while let url = e?.nextObject() as? URL {
-            guard url.pathExtension == "swift" else { continue }
-            seen += 1
-            guard url.lastPathComponent != "Emoji.swift" else { continue }
-            let text = try String(contentsOf: url, encoding: .utf8)
-            if escapes.contains(where: { text.contains($0) }) { hits.append(url.lastPathComponent) }
+        var seen = 0, coreSeen = 0, hits: [String] = []
+        for (i, sources) in roots.enumerated() {
+            let e = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)
+            while let url = e?.nextObject() as? URL {
+                guard url.pathExtension == "swift" else { continue }
+                seen += 1
+                if i == 1 { coreSeen += 1 }
+                guard url.lastPathComponent != "Emoji.swift" else { continue }
+                let text = try String(contentsOf: url, encoding: .utf8)
+                if escapes.contains(where: { text.contains($0) }) { hits.append(url.lastPathComponent) }
+            }
         }
         XCTAssertTrue(seen > 100, "the scan read the sources: \(seen) files")
+        XCTAssertTrue(coreSeen > 5, "the scan read the core package's sources: \(coreSeen) files")
         XCTAssertEqual(hits, [], "the robot emoji outside Emoji.swift")
     }
 

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperCore
 
 /// Coverage for `FileActions`' pure routing/classification logic. The actual OS
 /// operations (NSWorkspace open/reveal, pasteboard, trash, qlmanage) are thin
