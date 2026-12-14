@@ -253,3 +253,37 @@ default.
 - **Q5 Scope call: extensions.** v1 has no Lua extension host (native answers only; quicklinks, bookmarks, translate
   and the rest of the bundled Lua extensions come later). Recommend confirming this, since quicklinks is a launcher
   feature some users treat as core.
+
+## 8. Rulings and binding review notes
+
+**Operator rulings, 2026-12-14 (OQ-244):** Q2 signing: unsigned for the first betas, then Azure Trusted Signing if
+eligible, else an OV certificate, before any public announcement. Q1: GitHub Releases. Q4 and Q5: v1 leaves out the
+phone features and the Lua extension host. UI: Swift + Win32. Q3 (the supervisor's call, as recommended): Windows ships
+on every `v*` tag, and its jobs never block the Mac release while Windows is beta.
+
+**QA q1556, binding on the slices named** (they override section 4 and 5 where they differ):
+
+- **W9, secure input.** The WinEvent focus callback and the low-level hook arrive unordered, and in browser and
+  Electron pages every field shares one HWND, so a cached "not secure" can belong to the previous element. Therefore:
+  (a) at injection time, in `afterKey` and never in the hook, re-check the focused element through UI Automation
+  synchronously and inject only on a definite "not a password field"; (b) on every key, `GetGUIThreadInfo`'s
+  `hwndFocus` must equal the cached HWND, else secure; (c) the typed buffer lives in memory only, is cleared on any
+  focus change or secure reading, and never reaches logs or Perf (the Windows hook does see password keystrokes);
+  (d) positive check: a foreground process that is elevated, or that `OpenProcess` cannot open, reads as secure.
+  Accepted limit, stated in the slice: terminals (sudo, ssh, runas prompts) never report IsPassword; the shipped
+  `ignoresApp` defaults list the common terminals (Windows Terminal, conhost, PowerShell, cmd).
+- **W4, privacy formats.** (a) Inside one `OpenClipboard`, test the markers with `IsClipboardFormatAvailable` or
+  `EnumClipboardFormats` BEFORE any `GetClipboardData`: a delayed-rendering password manager would otherwise render the
+  secret for us; (b) drop the read when the sequence number changed between before and after; (c) honour
+  `CanUploadToCloudClipboard` = 0 as well as the three markers of section 4; (d) a source-app ignore list
+  (`GetClipboardOwner`, its process id, its exe name), since web and Electron password managers set no marker.
+- **W7 and W9, own writes.** Unlike the Mac, Prosper's own clipboard writes land in Win+V history and the cloud
+  clipboard: every write Prosper makes (copy-back, the long-snippet paste and its restore) also sets
+  `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0 and
+  `CanUploadToCloudClipboard` = 0.
+- **W12, release jobs.** The Windows appcast and the Release attachments get their own job, so a Windows failure never
+  holds the Mac job (Q3); section 5's "the Mac job, or a final job that needs both" is replaced by this. WinSparkle
+  pins the EdDSA public key so an unsigned or wrongly signed item is refused.
+- **W11 and W13, Defender.** An unsigned exe with a low-level keyboard hook and `SendInput` may be flagged by Defender
+  or SmartScreen heuristics: W11 runs a Defender scan of the installer on the runner and records the result, and the
+  false-positive submission path is part of W13.
