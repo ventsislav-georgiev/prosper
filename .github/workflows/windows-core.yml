@@ -43,7 +43,7 @@ jobs:
         # The MSVC version too, so a runner image roll that changes the STL is visible in the log.
         run: |
           swift --version
-          Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC" -Directory | ForEach-Object FullName
+          Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*" -Directory | ForEach-Object FullName
 
       - name: Build and test
         working-directory: app/Core
