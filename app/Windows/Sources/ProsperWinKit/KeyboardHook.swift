@@ -7,7 +7,15 @@
 // later W4/W5 work) delayed every keystroke, and repeated LowLevelHooksTimeout overruns make Windows remove the hook
 // without telling. Now the hook thread only waits for the main queue up to `HookHandoff.defaultWaitLimit`; past it the
 // key goes through and the router restarts its buffer when it gets to it (`keyWentThrough`), so a stalled main queue
-// costs at most one missed expansion, never a wrong one, and never a hook past its timeout.
+// costs a missed expansion and never a hook past its timeout.
+//
+// QA q1580 n1: `keyWentThrough` alone does not keep an expansion right. The injection is a later main-queue job than
+// the judge that fired it, and the loop runs it on a later turn (after pending Win32 messages and other jobs); a key
+// the hook lets through in that gap reaches the field before the batch, and the batch's backspaces would then erase
+// that key and leave a keyword character behind. Its `keyWentThrough` is queued behind the injection, too late. So the
+// handoff counts every key it let through (`passedThroughCount`), the keyboard takes the count of the key that fired
+// (`markForKeyInFlight`), and the injection is dropped (reported, nothing typed back) when the count moved or a key
+// is still waiting for the main queue (`keysWentThrough(since:)`).
 //
 // The router, per key down:
 //   1. skips Prosper's own injected events (dwExtraInfo == 'PROS'), so an expansion never feeds itself;
@@ -73,6 +81,9 @@ public final class KeyboardHookRouter {
     /// on it the key is swallowed, and the keyboard's `triggerText` reads this so it can type the key back when the
     /// injection is dropped in the same field or SendInput inserts nothing.
     public private(set) var triggerInFlight: String?
+    /// QA q1580 n1: the handoff in front of this router (`HookHandoff.init(router:)` sets it); nil when keys come
+    /// straight to `handle` (the self-test, tests). The keyboard asks it whether a key went through since a fire.
+    public private(set) weak var handoff: HookHandoff?
 
     public init(expander: SnippetExpander, focus: @escaping @MainActor () -> FocusReading) {
         self.expander = expander
@@ -114,6 +125,11 @@ public final class KeyboardHookRouter {
         clearBuffer()
     }
 
+    /// QA q1580 n1: called once by `HookHandoff.init(router:)`.
+    fileprivate func attach(_ handoff: HookHandoff) {
+        self.handoff = handoff
+    }
+
     /// Restarts the expander's typed buffer with a caret-move key that types nothing.
     private func clearBuffer() {
         guard !expander.buffer.isEmpty else { return }
@@ -135,6 +151,7 @@ public enum WindowsSnippets {
         let router = KeyboardHookRouter(expander: expander, focus: focus)
         expander.secureInputActive = { [weak router] in router?.lastReading.security.readsAsSecure ?? true }
         keyboard.triggerText = { [weak router] in router?.triggerInFlight }
+        keyboard.handoff = { [weak router] in router?.handoff }
         return router
     }
 }
@@ -146,10 +163,14 @@ public enum WindowsSnippets {
 /// request's state and the `unclaimed`/`behind` counters below, all under `lock`. The swallow decision stays correct
 /// because the router's answer is used only when the main queue CLAIMED the request before the hook gave up on it:
 ///   - claimed first: the hook waits for the answer (the router's handle is a focus read and the pure matcher, short),
-///     and swallows exactly when the router fired;
+///     up to `claimedWaitLimit` more (QA q1580 n2), and swallows exactly when the router fired in that time; past it
+///     the key goes through (`judgeTimedOut`);
 ///   - the hook gave up first (`timedOut`, or `skipped` while the main queue is still behind): the key goes through,
 ///     and when the main queue reaches it the router is told `keyWentThrough` instead of judging it, so nothing fires
 ///     on a key the field already has.
+/// QA q1580 n1: every key down that went through without the router's answer (`timedOut`, `skipped`,
+/// `judgeTimedOut`) moves `passedThroughCount`, under `lock`, before the hook returns. An injection fired on a key
+/// claimed at count N is sent only while the count is still N and no posted key is unclaimed (`keysWentThrough`).
 /// Own tagged events and key releases are answered on the hook thread at once (they never expand), so Prosper's own
 /// SendInput, which runs on the main queue, never waits on the main queue through the hook.
 public final class HookHandoff: @unchecked Sendable {
@@ -162,12 +183,16 @@ public final class HookHandoff: @unchecked Sendable {
         case timedOut
         /// A key while the main queue is still behind after a timeout: through at once, no wait.
         case skipped
+        /// QA q1580 n2: the main queue claimed the key but the router did not answer within `claimedWaitLimit`: it went
+        /// through, whatever the router decides later.
+        case judgeTimedOut
 
         public var swallows: Bool { self == .answered(true) }
     }
 
     private final class Request: @unchecked Sendable {
-        enum State { case pending, abandoned, claimed, answered(Bool) }
+        /// `gaveUp`: claimed, but the hook stopped waiting for the answer (q1580 n2).
+        enum State { case pending, abandoned, claimed, gaveUp, answered(Bool) }
         var state: State
         let done = DispatchSemaphore(value: 0)
         init(_ state: State) { self.state = state }
@@ -176,36 +201,75 @@ public final class HookHandoff: @unchecked Sendable {
     /// Well under LowLevelHooksTimeout (Windows removes a hook that overruns it repeatedly), and short enough that a
     /// stall delays one keystroke by a tenth of a second at most.
     public static let defaultWaitLimit: TimeInterval = 0.1
+    /// QA q1580 n2: how much longer the hook waits for the router once the main queue claimed the key. With
+    /// `defaultWaitLimit` the hook holds a key at most a quarter second, well under LowLevelHooksTimeout.
+    public static let defaultClaimedWaitLimit: TimeInterval = 0.15
 
     private let lock = NSLock()
     private let waitLimit: TimeInterval
+    private let claimedWaitLimit: TimeInterval
     private let post: @Sendable (@escaping @Sendable () -> Void) -> Void
     private let deliver: @MainActor @Sendable (SnippetKeyEvent, _ wentThrough: Bool) -> Bool
     /// Requests posted that the main queue has not reached yet.
     private var unclaimed = 0
     /// Set when a request timed out; cleared once the main queue has reached every posted request.
     private var behind = false
+    /// QA q1580 n1: key downs that went through without the router's answer. Wraps (&+=); only equality is read.
+    private var passedThrough: UInt64 = 0
+    /// QA q1580 n1: `passedThrough` when the key the router is judging now was claimed; nil outside a judge.
+    private var claimedAt: UInt64?
 
     /// `post` runs work on the main queue (Windows: DispatchQueue.main.async); `deliver` is the router: judge the key,
     /// or (`wentThrough`) tell it the key already went through. Its return value is the swallow answer.
     public init(waitLimit: TimeInterval = HookHandoff.defaultWaitLimit,
+                claimedWaitLimit: TimeInterval = HookHandoff.defaultClaimedWaitLimit,
                 post: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
                 deliver: @escaping @MainActor @Sendable (SnippetKeyEvent, _ wentThrough: Bool) -> Bool) {
         self.waitLimit = waitLimit
+        self.claimedWaitLimit = claimedWaitLimit
         self.post = post
         self.deliver = deliver
     }
 
     /// The handoff in front of `router`: a key the hook let through goes to `keyWentThrough`, any other to `handle`.
+    /// QA q1580 n1: the router keeps a weak reference to it, so its keyboard can check `keysWentThrough(since:)`.
+    @MainActor
     public convenience init(router: KeyboardHookRouter, waitLimit: TimeInterval = HookHandoff.defaultWaitLimit,
+                            claimedWaitLimit: TimeInterval = HookHandoff.defaultClaimedWaitLimit,
                             post: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void) {
-        self.init(waitLimit: waitLimit, post: post, deliver: { event, wentThrough in
+        self.init(waitLimit: waitLimit, claimedWaitLimit: claimedWaitLimit, post: post, deliver: { event, wentThrough in
             if wentThrough {
                 router.keyWentThrough(event)
                 return false
             }
             return router.handle(event)
         })
+        router.attach(self)
+    }
+
+    /// QA q1580 n1: how many key downs went through without the router's answer so far.
+    public var passedThroughCount: UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return passedThrough
+    }
+
+    /// QA q1580 n1: read by the keyboard when the expander fires (inside the judge): the count at the moment the key
+    /// being judged was claimed, nil when no key is being judged (a direct `router.handle`). The claim's count, not the
+    /// count at the fire, so that this key's own `judgeTimedOut` (the hook giving up while the judge runs) counts too.
+    public func markForKeyInFlight() -> UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return claimedAt
+    }
+
+    /// QA q1580 n1: true when a key may have reached the field since `mark` was taken: a key went through (the count
+    /// moved) or a posted key is not claimed yet (the hook is holding it, or it went through and its `keyWentThrough`
+    /// is still queued). Either way the field no longer ends where the batch's backspaces assume.
+    public func keysWentThrough(since mark: UInt64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return passedThrough != mark || unclaimed > 0
     }
 
     /// Called on the hook thread for every key event. Never called on the main queue's thread (it would wait for
@@ -216,6 +280,8 @@ public final class HookHandoff: @unchecked Sendable {
         let skipping = behind
         let request = Request(skipping ? .abandoned : .pending)
         unclaimed += 1
+        // q1580 n1: counted before the post, so the main queue never sees the request before the count moved.
+        if skipping { passedThrough &+= 1 }
         lock.unlock()
         post { [self] in MainActor.assumeIsolated { self.run(request, event) } }
         if skipping { return .skipped }
@@ -224,13 +290,23 @@ public final class HookHandoff: @unchecked Sendable {
         if case .pending = request.state {
             request.state = .abandoned
             behind = true
+            passedThrough &+= 1
             lock.unlock()
             return .timedOut
         }
         lock.unlock()
-        // Claimed while the wait ran out: the router is judging it now; its answer decides.
-        request.done.wait()
-        return answer(request)
+        // Claimed while the wait ran out: the router is judging it now; its answer decides if it comes in time.
+        if request.done.wait(timeout: .now() + claimedWaitLimit) == .success { return answer(request) }
+        lock.lock()
+        defer { lock.unlock() }
+        // Answered between the timeout and the lock: that answer stands.
+        if case let .answered(swallow) = request.state { return .answered(swallow) }
+        // QA q1580 n2: the key goes through. The router may still fire on it after this, which is safe: the count
+        // moves here, after the claim recorded it (`claimedAt`), so the injection job that fire schedules finds the
+        // count moved and drops the batch (reported, nothing typed back, the key itself reached the field).
+        request.state = .gaveUp
+        passedThrough &+= 1
+        return .judgeTimedOut
     }
 
     private func answer(_ request: Request) -> Decision {
@@ -246,11 +322,18 @@ public final class HookHandoff: @unchecked Sendable {
         unclaimed -= 1
         if unclaimed == 0 { behind = false }
         var wentThrough = false
-        if case .abandoned = request.state { wentThrough = true } else { request.state = .claimed }
+        if case .abandoned = request.state {
+            wentThrough = true
+        } else {
+            request.state = .claimed
+            claimedAt = passedThrough
+        }
         lock.unlock()
         let swallow = deliver(event, wentThrough)
         guard !wentThrough else { return }
         lock.lock()
+        claimedAt = nil
+        // On a request the hook gave up on (`gaveUp`) nobody reads this any more: its decision is already made.
         request.state = .answered(swallow)
         lock.unlock()
         request.done.signal()

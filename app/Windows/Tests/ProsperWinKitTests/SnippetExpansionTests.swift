@@ -31,8 +31,14 @@ final class SnippetExpansionTests: XCTestCase {
     final class FocusScript {
         var reading: FocusReading = SnippetExpansionTests.field
         var reads = 0
+        /// QA q1580 n2: run once, inside the next read (a judge that blocks in its focus read).
+        var stall: (() -> Void)?
 
         func read() -> FocusReading {
+            if let stall {
+                self.stall = nil
+                stall()
+            }
             reads += 1
             return reading
         }
@@ -433,6 +439,107 @@ final class SnippetExpansionTests: XCTestCase {
                                      runWork: true)
         XCTAssertEqual(next, .answered(false))
         XCTAssertEqual(rig.expanderBuffer, ";")
+    }
+
+    // MARK: - A key through between the fire and the injection (QA q1580)
+
+    static let droppedForKeyThrough = "snippet: injection dropped, a key went through before it"
+
+    /// Types `text` through the handoff, the main queue answering each key in time; returns the decisions.
+    private func typeThrough(_ handoff: HookHandoff, _ text: String, posted: PostedWork) throws -> [HookHandoff.Decision] {
+        try text.map { ch in
+            try decideOffMain(handoff, SnippetKeyEvent(virtualKey: Rig.virtualKey(ch), typed: String(ch)), posted: posted,
+                              runWork: true)
+        }
+    }
+
+    /// n1: the expansion fired on "t", then a key timed out in the hook before the injection job ran. The field holds
+    /// ";sx" (the "t" was swallowed), so the batch's two backspaces would erase "x" and "s": the whole batch is dropped,
+    /// reported, and nothing is typed back. The key's keyWentThrough is reached first here, so only the count tells.
+    func testAKeyThroughBetweenTheFireAndTheInjectionDropsTheBatch() throws {
+        let rig = Rig()
+        let posted = PostedWork()
+        let handoff = HookHandoff(router: rig.router, waitLimit: 0.05, post: { posted.add($0) })
+        XCTAssertEqual(try typeThrough(handoff, ";st", posted: posted).last, .answered(true))
+        XCTAssertTrue(rig.recorder.batches.isEmpty, "the batch was sent inside the judge")
+        let late = try decideOffMain(handoff, SnippetKeyEvent(virtualKey: 0x58, typed: "x"), posted: posted,
+                                     runWork: false)
+        XCTAssertEqual(late, .timedOut)
+        XCTAssertEqual(handoff.passedThroughCount, 1, "a key that timed out was not counted")
+        XCTAssertEqual(handoff.decide(SnippetKeyEvent(virtualKey: 0x59, typed: "y")), .skipped)
+        XCTAssertEqual(handoff.passedThroughCount, 2, "a skipped key was not counted")
+        posted.runAll()
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.recorder.batches.count, 0, "injected after a key went through, or typed the trigger back")
+        XCTAssertEqual(rig.reports, [Self.droppedForKeyThrough])
+    }
+
+    /// n1: a key the hook is still holding when the injection job runs (posted, not claimed) lands ahead of the batch
+    /// too (the batch's own events queue behind it in the hook): dropped, though nothing went through yet.
+    func testAKeyStillHeldByTheHookWhenTheInjectionRunsDropsTheBatch() throws {
+        let rig = Rig()
+        let posted = PostedWork()
+        let handoff = HookHandoff(router: rig.router, waitLimit: 5, post: { posted.add($0) })
+        XCTAssertEqual(try typeThrough(handoff, ";st", posted: posted).last, .answered(true))
+        let box = DecisionBox()
+        DispatchQueue.global().async { box.set(handoff.decide(SnippetKeyEvent(virtualKey: 0x58, typed: "x"))) }
+        let deadline = Date().addingTimeInterval(5)
+        while posted.count == 0, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        XCTAssertEqual(posted.count, 1, "the held key was not posted")
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.recorder.batches.count, 0, "injected while the hook held a key")
+        XCTAssertEqual(rig.reports, [Self.droppedForKeyThrough])
+        posted.runAll()
+        while box.value == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        XCTAssertEqual(box.value, .answered(false))
+        XCTAssertEqual(handoff.passedThroughCount, 0)
+    }
+
+    /// n1: with no key through between the fire and the job the batch runs as before, also after an earlier key went
+    /// through (counted before the trigger was claimed, so it does not drop this one).
+    func testWithNoKeyBetweenTheFireAndTheInjectionTheBatchRuns() throws {
+        let rig = Rig()
+        let posted = PostedWork()
+        let handoff = HookHandoff(router: rig.router, waitLimit: 0.05, post: { posted.add($0) })
+        XCTAssertEqual(try decideOffMain(handoff, SnippetKeyEvent(virtualKey: 0x58, typed: "x"), posted: posted,
+                                         runWork: false), .timedOut)
+        posted.runAll()
+        XCTAssertEqual(handoff.passedThroughCount, 1)
+        XCTAssertEqual(try typeThrough(handoff, ";st", posted: posted),
+                       [.answered(false), .answered(false), .answered(true)])
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.recorder.batches.count, 1)
+        XCTAssertEqual(rig.summaries.last?.backspaces, 2)
+        XCTAssertEqual(rig.summaries.last?.text, "ok")
+        XCTAssertEqual(rig.reports, [])
+        XCTAssertEqual(handoff.passedThroughCount, 1)
+        XCTAssertTrue(handoff.markForKeyInFlight() == nil, "a mark outlived the judge it was taken for")
+    }
+
+    /// n2: the main queue claimed the key but its judge blocks past `claimedWaitLimit`: the hook stops waiting, the
+    /// key goes through and is counted. The router then fires on it anyway; that late fire is safe, since the count
+    /// moved after the claim, so its injection is dropped.
+    func testAClaimedJudgePastTheBoundGoesThroughAndItsLateFireIsDropped() throws {
+        let rig = Rig()
+        let posted = PostedWork()
+        let handoff = HookHandoff(router: rig.router, waitLimit: 1, claimedWaitLimit: 0.05, post: { posted.add($0) })
+        XCTAssertEqual(try typeThrough(handoff, ";s", posted: posted), [.answered(false), .answered(false)])
+        let box = DecisionBox()
+        let deadline = Date().addingTimeInterval(4)
+        // The judge's focus read blocks until the hook has given up (or 4 s pass, when it never would).
+        rig.script.stall = {
+            while box.value == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        }
+        DispatchQueue.global().async { box.set(handoff.decide(SnippetKeyEvent(virtualKey: 0x54, typed: "t"))) }
+        while posted.count == 0, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        posted.runAll()
+        while box.value == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        XCTAssertEqual(box.value, .judgeTimedOut, "the hook waited for a claimed judge past the bound")
+        XCTAssertEqual(box.value?.swallows, false)
+        XCTAssertEqual(handoff.passedThroughCount, 1, "a key that went through after its claim was not counted")
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.recorder.batches.count, 0, "a fire on a key that went through was injected")
+        XCTAssertEqual(rig.reports, [Self.droppedForKeyThrough])
     }
 
     /// The hook is installed and pumps its messages on a thread of its own, never the caller's (the loop thread), and

@@ -13,7 +13,8 @@
 // the batch and schedules it (a later main-queue job, after the hook has its answer); before it is sent the focus is
 // read again and must still be the same window, exe and focus generation (#2590), and not secure (QA q1556 W9 a).
 // When it is not sent, or SendInput inserts nothing, the swallowed trigger key is typed back if the focus is still that
-// field (QA q1576 n1).
+// field (QA q1576 n1). QA q1580 n1: it is dropped, with nothing typed back, when the hook let a key through between the
+// fire and the send (`HookHandoff.keysWentThrough(since:)`), since that key is in the field ahead of the backspaces.
 // The send itself is a seam: tests and the self-test pass a recorder, never SendInput.
 //
 // Not in this slice: rich (RTF) snippets (no RTF reader on Windows yet; the library leaves them out of the keywords, so
@@ -141,6 +142,9 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     /// QA q1576 n1: the text of the key the expander is firing on (the router's `triggerInFlight`), nil outside the
     /// router. `insertPlain` reads it once, when it is called, so the swallowed key can be typed back.
     public var triggerText: @MainActor () -> String? = { nil }
+    /// QA q1580 n1: the hook's handoff in front of the router (`WindowsSnippets.router` wires the router's), nil when
+    /// keys come straight to the router. `insertPlain` takes its mark when it is called, the job checks it.
+    public var handoff: @MainActor () -> HookHandoff? = { nil }
 
     /// `send` performs a batch and returns how many events went in (Windows: SendInput); `schedule` runs work after
     /// the hook callback (Windows: the main queue); `focus` reads the foreground (Windows: `Win32Focus.read`).
@@ -185,13 +189,26 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     /// when SendInput inserted none of the batch. On a focus move it is dropped: the key was never meant for the new
     /// field. A short but non-zero insert is only reported: part of the batch went in, so retyping the key could land
     /// in the middle of it.
+    ///
+    /// QA q1580 n1: the job runs on a later main-queue turn than this call, and the hook may let a key through in
+    /// between; that key is in the field before the batch, so the backspaces would erase it instead of the keyword. The
+    /// handoff's mark is taken here (the count when the trigger key was claimed) and the job drops the whole batch when
+    /// a key went through since or one is still waiting (`HookHandoff.keysWentThrough(since:)`). Nothing is typed back
+    /// then: the trigger would land after the key that went through, out of order. No handoff or no mark (a direct
+    /// `router.handle`) checks nothing, as before.
     public func insertPlain(backspaces: Int, text: String, leftArrows: Int, bundleId: String?) {
         let batch = Self.plainBatch(backspaces: backspaces, text: text, leftArrows: leftArrows)
         guard !batch.isEmpty else { return }
         let matched = focus()
         let trigger = triggerText()
+        let gate = self.handoff()
+        let mark = gate?.markForKeyInFlight()
         schedule { [weak self] in
             guard let self else { return }
+            if let gate, let mark, gate.keysWentThrough(since: mark) {
+                self.report("snippet: injection dropped, a key went through before it")
+                return
+            }
             let now = self.focus()
             guard Self.mayInject(matched: matched, now: now) else {
                 self.report("snippet: injection dropped, the focus changed or reads as secure")
