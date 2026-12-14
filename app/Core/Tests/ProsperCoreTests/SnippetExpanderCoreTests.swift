@@ -266,4 +266,23 @@ final class SnippetExpanderCoreTests: XCTestCase {
         e.bailDetail = { "(ext=true enabled=false auto=true)" }
         XCTAssertEqual(e.disabledBailLine(), "bail: snippets disabled (ext=true enabled=false auto=true)")
     }
+
+    /// #2592 (QA q1576 n3): the e2e trace lines never carry what was typed: no typed text, no buffer, no key code of a
+    /// text key; lengths, flags and non-text key codes only.
+    func testTheTraceLinesCarryLengthsNotTypedText() {
+        let handle = SnippetExpander.handleTraceLine(keyCode: 83, typed: "q", controlHeld: false, commandHeld: true)
+        XCTAssertEqual(handle, "handle key=text typedLen=1 ctrl=false cmd=true")
+        XCTAssertEqual(SnippetExpander.handleTraceLine(keyCode: 51, typed: "", controlHeld: true, commandHeld: false),
+                       "handle key=51 typedLen=0 ctrl=true cmd=false", "a key that typed nothing keeps its code")
+
+        let buffer = SnippetExpander.bufferTraceLine(buffer: ";zq9", bundleId: "com.example.editor")
+        XCTAssertEqual(buffer, "bufferLen=4 bundle=com.example.editor")
+        XCTAssertEqual(SnippetExpander.bufferTraceLine(buffer: "", bundleId: nil), "bufferLen=0 bundle=nil")
+
+        let noMatch = SnippetExpander.noMatchTraceLine(buffer: ";zq9", keywordCount: 3)
+        XCTAssertEqual(noMatch, "no match for bufferLen=4 (3 keywords)")
+        for line in [handle, buffer, noMatch] {
+            XCTAssertFalse(line.contains("zq9") || line.contains("\"q\"") || line.contains("=83"), line)
+        }
+    }
 }

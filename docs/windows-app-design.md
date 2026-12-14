@@ -153,7 +153,8 @@ the Mac implements where one exists.
   `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, and `CanIncludeInClipboardHistory` with
   a zero DWORD; any one present means skip (check which ones current password managers set). Copy-back:
   `EmptyClipboard` + `SetClipboardData` (`CF_UNICODETEXT`, `CF_HDROP` built as `DROPFILES`).
-- **Text expansion.** `SetWindowsHookExW(WH_KEYBOARD_LL, …)` installed on the UI thread; the callback feeds
+- **Text expansion.** `SetWindowsHookExW(WH_KEYBOARD_LL, …)` installed on its own hook thread with its own message loop (#2592), so
+  main-queue work never delays a keystroke; the callback hands each key to the main queue (at most 0.1 s) which feeds
   `SnippetExpander.handle(keyCode:typed:controlHeld:…)` (`SnippetExpander.swift:106`) and must return fast: Windows
   drops a low-level hook that exceeds `LowLevelHooksTimeout` (about 1 s on Windows 10+, check), so the injection runs
   through `SnippetKeyboard.afterKey` (posted message), never inside the callback. Typed text from

@@ -38,11 +38,20 @@ final class SnippetExpansionTests: XCTestCase {
         }
     }
 
+    /// What the send seam reports inserted: the next of `inserted` while there is one, else every event (the recorder).
+    @MainActor
+    final class SendScript {
+        var inserted: [Int] = []
+
+        func result(recorded: Int) -> Int { inserted.isEmpty ? recorded : inserted.removeFirst() }
+    }
+
     /// The pieces of one expansion pipeline. `reading` is what the focus reads now; change it between keys.
     @MainActor
     final class Rig {
         let recorder: SyntheticKeyRecorder
         let script: FocusScript
+        let sends: SendScript
         var reports: [String] = []
         let keyboard: WindowsSnippetKeyboard
         let router: KeyboardHookRouter
@@ -58,10 +67,13 @@ final class SnippetExpansionTests: XCTestCase {
             let recorder = SyntheticKeyRecorder()
             let script = FocusScript()
             let library = WindowsSnippetLibrary(read: { Data(json.utf8) })
-            let keyboard = WindowsSnippetKeyboard(send: { recorder.send($0) }, schedule: { recorder.schedule($0) },
+            let sends = SendScript()
+            let keyboard = WindowsSnippetKeyboard(send: { sends.result(recorded: recorder.send($0)) },
+                                                  schedule: { recorder.schedule($0) },
                                                   focus: { script.read() })
             self.recorder = recorder
             self.script = script
+            self.sends = sends
             self.keyboard = keyboard
             router = WindowsSnippets.router(library: library, preferences: preferences, keyboard: keyboard,
                                             focus: { script.read() })
@@ -277,27 +289,231 @@ final class SnippetExpansionTests: XCTestCase {
         XCTAssertEqual(rig.type(";st").last, true)
     }
 
-    func testInjectionIsDroppedWhenTheFieldTurnsSecureBeforeTheSend() {
+    /// QA q1576 n1: the expansion is dropped in the same field (it now reads unknown): the swallowed "t" is typed back,
+    /// so the field holds ";st" as the user typed it, and nothing of the snippet goes in.
+    func testInjectionIsDroppedWhenTheFieldTurnsSecureBeforeTheSendAndTheTriggerKeyIsTypedBack() {
         let rig = Rig()
         XCTAssertEqual(rig.type(";st").last, true)
         rig.reading.security = .unknown
         rig.recorder.runPending()
-        XCTAssertTrue(rig.recorder.batches.isEmpty, "injected into a field that no longer reads as not secure")
-        XCTAssertEqual(rig.reports.count, 1)
+        XCTAssertEqual(rig.recorder.batches.count, 1, "expected only the trigger key typed back")
+        let back = rig.summaries.last
+        XCTAssertEqual(back?.text, "t", "the swallowed trigger key was not typed back")
+        XCTAssertEqual(back?.backspaces, 0, "injected into a field that no longer reads as not secure")
+        XCTAssertEqual(back?.allTagged, true)
+        XCTAssertEqual(back?.pairsBalanced, true)
+        XCTAssertEqual(rig.recorder.batches.last?.count, 2, "one press and one release")
+        XCTAssertEqual(rig.reports.count, 2)
+        XCTAssertEqual(rig.reports.last, "snippet: the trigger key was typed back")
+        XCTAssertTrue(rig.router.triggerInFlight == nil, "the trigger outlived the key it belongs to")
     }
 
-    func testInjectionIsDroppedWhenTheFocusMovedBeforeTheSend() {
+    /// QA q1576 n1: on a focus move (another window, another app, no focus) the expansion and the trigger key are both
+    /// dropped: the key was never meant for the new field.
+    func testInjectionIsDroppedWhenTheFocusMovedBeforeTheSendAndTheTriggerKeyIsNotTypedBack() {
         let rig = Rig()
-        rig.type(";st")
+        XCTAssertEqual(rig.type(";st").last, true)
         rig.reading.focusWindow = 0x300
         rig.recorder.runPending()
-        XCTAssertTrue(rig.recorder.batches.isEmpty, "injected into another window")
+        XCTAssertTrue(rig.recorder.batches.isEmpty, "injected or typed the trigger back into another window")
+        XCTAssertEqual(rig.reports.count, 1)
 
         let other = Rig()
-        other.type(";st")
+        XCTAssertEqual(other.type(";st").last, true)
         other.reading.exeName = "other.exe"
         other.recorder.runPending()
-        XCTAssertTrue(other.recorder.batches.isEmpty, "injected into another app")
+        XCTAssertTrue(other.recorder.batches.isEmpty, "injected or typed the trigger back into another app")
+
+        let none = Rig()
+        XCTAssertEqual(none.type(";st").last, true)
+        none.reading.focusWindow = 0
+        none.recorder.runPending()
+        XCTAssertTrue(none.recorder.batches.isEmpty, "typed the trigger back with no focus window")
+    }
+
+    /// QA q1576 n1: SendInput inserted none of the batch (UIPI): the field still holds ";s", so the swallowed "t" is
+    /// typed back. A short but non-zero insert is only reported.
+    func testZeroEventsInsertedTypesTheTriggerKeyBackAndAShortInsertDoesNot() {
+        let rig = Rig()
+        rig.sends.inserted = [0]
+        XCTAssertEqual(rig.type(";st").last, true)
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.recorder.batches.count, 2, "expected the expansion, then the trigger key typed back")
+        XCTAssertEqual(rig.summaries.first?.text, "ok")
+        XCTAssertEqual(rig.summaries.last?.text, "t")
+        XCTAssertEqual(rig.summaries.last?.backspaces, 0)
+        XCTAssertEqual(rig.summaries.last?.allTagged, true)
+        XCTAssertEqual(rig.reports.last, "snippet: the trigger key was typed back")
+
+        let short = Rig()
+        short.sends.inserted = [3]
+        XCTAssertEqual(short.type(";st").last, true)
+        short.recorder.runPending()
+        XCTAssertEqual(short.recorder.batches.count, 1, "a partial insert typed the trigger back")
+        XCTAssertEqual(short.reports.count, 1)
+    }
+
+    func testSameFieldNeedsTheSameNonZeroWindowOfTheSameExe() {
+        let field = Self.field
+        var unknown = field
+        unknown.security = .unknown
+        XCTAssertTrue(WindowsSnippetKeyboard.isSameField(matched: field, now: unknown))
+        var moved = field
+        moved.focusWindow = 0x300
+        XCTAssertFalse(WindowsSnippetKeyboard.isSameField(matched: field, now: moved))
+        var otherExe = field
+        otherExe.exeName = "other.exe"
+        XCTAssertFalse(WindowsSnippetKeyboard.isSameField(matched: field, now: otherExe))
+        var none = field
+        none.focusWindow = 0
+        XCTAssertFalse(WindowsSnippetKeyboard.isSameField(matched: none, now: none))
+    }
+
+    // MARK: - The hook's own thread (QA q1576 n2)
+
+    /// A key the hook let through while the main queue was behind restarts the buffer, so the next key does not
+    /// complete a keyword the field no longer holds.
+    func testAKeyThatWentThroughRestartsTheBuffer() {
+        let rig = Rig()
+        rig.type(";s")
+        rig.router.keyWentThrough(SnippetKeyEvent(virtualKey: 0x58, typed: "x"))
+        XCTAssertEqual(rig.expanderBuffer, "")
+        XCTAssertEqual(rig.type("t"), [false], "completed ;st over a field that holds ;sxt")
+        // A release or an own event that went through says nothing about the field.
+        rig.type(";s")
+        rig.router.keyWentThrough(SnippetKeyEvent(virtualKey: 0x58, isKeyDown: false, typed: "x"))
+        rig.router.keyWentThrough(SnippetKeyEvent(virtualKey: 0x58, extraInfo: WindowsSnippetKeyboard.ownEventTag))
+        XCTAssertEqual(rig.expanderBuffer, "t;s", "the t typed above stays; neither event cleared the buffer")
+    }
+
+    func testHandoffAnswersOwnEventsAndReleasesWithoutTheMainQueue() {
+        let posted = PostedWork()
+        let handoff = HookHandoff(waitLimit: 5, post: { posted.add($0) }, deliver: { _, _ in true })
+        XCTAssertEqual(handoff.decide(SnippetKeyEvent(virtualKey: 0x54, extraInfo: WindowsSnippetKeyboard.ownEventTag)),
+                       .passedThrough)
+        XCTAssertEqual(handoff.decide(SnippetKeyEvent(virtualKey: 0x54, isKeyDown: false)), .passedThrough)
+        XCTAssertEqual(posted.count, 0, "an own event or a release waited for the main queue")
+    }
+
+    /// The router on the main queue answers in time: the hook swallows exactly when the router fired.
+    func testHandoffCarriesTheRoutersAnswer() throws {
+        let rig = Rig()
+        let posted = PostedWork()
+        let handoff = HookHandoff(router: rig.router, waitLimit: 5, post: { posted.add($0) })
+        var answers: [HookHandoff.Decision] = []
+        for ch in ";st" {
+            let event = SnippetKeyEvent(virtualKey: Rig.virtualKey(ch), typed: String(ch))
+            answers.append(try decideOffMain(handoff, event, posted: posted, runWork: true))
+        }
+        XCTAssertEqual(answers, [.answered(false), .answered(false), .answered(true)])
+        XCTAssertEqual(answers.last?.swallows, true)
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.summaries.last?.text, "ok")
+    }
+
+    /// The main queue does not claim the key in time: it goes through, later keys go through at once until the main
+    /// queue caught up, and the router is told each went through instead of judging it.
+    func testHandoffLetsAKeyThroughWhenTheMainQueueIsBehind() throws {
+        let rig = Rig()
+        let posted = PostedWork()
+        let handoff = HookHandoff(router: rig.router, waitLimit: 0.05, post: { posted.add($0) })
+        rig.type(";s")
+        let late = try decideOffMain(handoff, SnippetKeyEvent(virtualKey: 0x58, typed: "x"), posted: posted,
+                                     runWork: false)
+        XCTAssertEqual(late, .timedOut)
+        XCTAssertEqual(handoff.decide(SnippetKeyEvent(virtualKey: 0x54, typed: "t")), .skipped,
+                       "a key waited again while the main queue was still behind")
+        XCTAssertEqual(posted.count, 2, "a key that went through never reached the router")
+        posted.runAll()
+        XCTAssertEqual(rig.expanderBuffer, "", "the router judged keys the hook had already let through")
+        rig.recorder.runPending()
+        XCTAssertTrue(rig.recorder.batches.isEmpty, "a key that went through fired an expansion")
+        // Caught up: the next key is judged again.
+        let next = try decideOffMain(handoff, SnippetKeyEvent(virtualKey: 0xBA, typed: ";"), posted: posted,
+                                     runWork: true)
+        XCTAssertEqual(next, .answered(false))
+        XCTAssertEqual(rig.expanderBuffer, ";")
+    }
+
+    /// The hook is installed and pumps its messages on a thread of its own, never the caller's (the loop thread), and
+    /// removes it there once its loop ends.
+    func testHookThreadInstallsAndLoopsOffTheCallersThread() {
+        let record = ThreadRecord()
+        let quit = DispatchSemaphore(value: 0)
+        let (thread, started) = HookThread.start(timeout: 5, install: {
+            record.mark("install")
+            return HookThread.Started(installed: true, error: 0, threadId: 7)
+        }, loop: {
+            record.mark("loop")
+            _ = quit.wait(timeout: .now() + 2)
+        }, remove: {
+            record.mark("remove")
+        })
+        XCTAssertEqual(started, HookThread.Started(installed: true, error: 0, threadId: 7))
+        XCTAssertEqual(record.onMain("install"), false, "the hook was installed on the caller's thread")
+        quit.signal()
+        XCTAssertTrue(thread.waitForExit(timeout: 5))
+        XCTAssertEqual(record.names, ["install", "loop", "remove"])
+        XCTAssertEqual(record.onMain("loop"), false)
+        XCTAssertTrue(record.sameThread("install", "remove"), "removed on another thread than it was installed on")
+    }
+
+    func testARefusedHookThreadNeitherLoopsNorRemoves() {
+        let record = ThreadRecord()
+        let (thread, started) = HookThread.start(timeout: 5, install: {
+            record.mark("install")
+            return HookThread.Started(installed: false, error: 5, threadId: 7)
+        }, loop: { record.mark("loop") }, remove: { record.mark("remove") })
+        XCTAssertEqual(started?.installed, false)
+        XCTAssertEqual(started?.error, 5)
+        XCTAssertTrue(thread.waitForExit(timeout: 5))
+        XCTAssertEqual(record.names, ["install"])
+    }
+
+    /// A hook thread that answers after `start` gave up removes its hook at once instead of running unstoppable.
+    func testAnAbandonedHookThreadRemovesItsHookWithoutLooping() {
+        let record = ThreadRecord()
+        let release = DispatchSemaphore(value: 0)
+        let (thread, started) = HookThread.start(timeout: 0.05, install: {
+            _ = release.wait(timeout: .now() + 2)
+            record.mark("install")
+            return HookThread.Started(installed: true, error: 0, threadId: 7)
+        }, loop: { record.mark("loop") }, remove: { record.mark("remove") })
+        XCTAssertTrue(started == nil, "start did not give up on a thread that did not answer")
+        release.signal()
+        XCTAssertTrue(thread.waitForExit(timeout: 5))
+        XCTAssertEqual(record.names, ["install", "remove"])
+    }
+
+    // MARK: - Process facts per window (QA q1576 n4)
+
+    func testProcessFactsAreKeptPerWindowAndPidAndFailuresAreAskedAgain() {
+        let cache = ProcessFactsCache()
+        let good = ProcessFactsCache.Facts(opened: true, exe: "notepad.exe", elevated: false)
+        var loads = 0
+        func read(_ window: UInt, _ pid: UInt32, _ facts: ProcessFactsCache.Facts = good) -> ProcessFactsCache.Facts {
+            cache.facts(window: window, pid: pid) {
+                loads += 1
+                return facts
+            }
+        }
+        XCTAssertEqual(read(0x10, 100), good)
+        XCTAssertEqual(read(0x10, 100), good)
+        XCTAssertEqual(loads, 1, "the same window and pid opened the process again")
+        _ = read(0x20, 100)
+        XCTAssertEqual(loads, 2, "another window used the kept facts")
+        _ = read(0x20, 200)
+        XCTAssertEqual(loads, 3, "another pid used the kept facts")
+
+        let closed = ProcessFactsCache.Facts(opened: false, exe: nil, elevated: nil)
+        XCTAssertEqual(read(0x30, 300, closed), closed)
+        XCTAssertEqual(read(0x30, 300, closed), closed)
+        XCTAssertEqual(loads, 5, "a process that did not open was kept")
+        let silent = ProcessFactsCache.Facts(opened: true, exe: "app.exe", elevated: nil)
+        _ = read(0x40, 400, silent)
+        _ = read(0x40, 400, silent)
+        XCTAssertEqual(loads, 7, "a token that did not answer was kept")
+        XCTAssertEqual(read(0x40, 400), good, "a later complete answer was not taken")
     }
 
     func testMayInjectNeedsTwoDefiniteNotSecureReadsOfTheSameWindow() {
@@ -459,6 +675,102 @@ final class SnippetExpansionTests: XCTestCase {
     }
 
     private func rig() -> Rig { Rig() }
+
+    /// Runs `handoff.decide` on another thread, in the hook thread's role. With `runWork` the main-queue work it posts
+    /// is run here, on the main thread, as the main queue would; without, the work is left posted (a busy main queue).
+    private func decideOffMain(_ handoff: HookHandoff, _ event: SnippetKeyEvent, posted: PostedWork,
+                               runWork: Bool) throws -> HookHandoff.Decision {
+        let box = DecisionBox()
+        DispatchQueue.global().async { box.set(handoff.decide(event)) }
+        let deadline = Date().addingTimeInterval(5)
+        if runWork {
+            while posted.count == 0, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+            posted.runAll()
+        }
+        while box.value == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        return try XCTUnwrap(box.value, "decide did not return within 5 s")
+    }
+}
+
+/// The handoff's `post` seam in tests: keeps the work until `runAll`, which runs it in order on the calling thread.
+final class PostedWork: @unchecked Sendable {
+    private let lock = NSLock()
+    private var work: [@Sendable () -> Void] = []
+
+    func add(_ item: @escaping @Sendable () -> Void) {
+        lock.lock()
+        work.append(item)
+        lock.unlock()
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return work.count
+    }
+
+    func runAll() {
+        lock.lock()
+        let items = work
+        work = []
+        lock.unlock()
+        for item in items { item() }
+    }
+}
+
+/// One decision handed back from another thread.
+final class DecisionBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: HookHandoff.Decision?
+
+    func set(_ decision: HookHandoff.Decision) {
+        lock.lock()
+        stored = decision
+        lock.unlock()
+    }
+
+    var value: HookHandoff.Decision? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+}
+
+/// Which step ran, in order, whether on the main thread, and on which thread.
+final class ThreadRecord: @unchecked Sendable {
+    private struct Entry {
+        var name: String
+        var onMain: Bool
+        var thread: ObjectIdentifier
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    func mark(_ name: String) {
+        let entry = Entry(name: name, onMain: Thread.isMainThread, thread: ObjectIdentifier(Thread.current))
+        lock.lock()
+        entries.append(entry)
+        lock.unlock()
+    }
+
+    private var snapshot: [Entry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
+    }
+
+    var names: [String] { snapshot.map(\.name) }
+
+    func onMain(_ name: String) -> Bool? { snapshot.first { $0.name == name }?.onMain }
+
+    func sameThread(_ first: String, _ second: String) -> Bool {
+        let all = snapshot
+        guard let a = all.first(where: { $0.name == first }), let b = all.first(where: { $0.name == second }) else {
+            return false
+        }
+        return a.thread == b.thread
+    }
 }
 
 extension SnippetExpansionTests.Rig {

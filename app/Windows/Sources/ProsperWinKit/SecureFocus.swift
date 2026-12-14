@@ -11,9 +11,10 @@
 //
 // Everything else is UNKNOWN, and unknown reads as secure: no foreground window (the secure desktop, a switch in
 // progress), a focused window of any other class (browser and Electron pages, where every field shares one HWND, and
-// UI Automation is not asked in this slice), a failed class or style read. The reading is taken on every key in the
-// hook (cheap user32 and kernel32 calls, no COM) and again at injection time, outside the hook, where the focus window
-// and the exe must still be the ones the keyword was typed in (QA q1556 W9 a, b).
+// UI Automation is not asked in this slice), a failed class or style read. The reading is taken on every key by the
+// router (cheap user32 and kernel32 calls, no COM; the process facts are kept per foreground window and pid,
+// `ProcessFactsCache`, QA q1576 n4) and again at injection time, where the focus window and the exe must still be the
+// ones the keyword was typed in (QA q1556 W9 a, b).
 //
 // Ignored apps match the FOREGROUND WINDOW's exe (QA q1558 n1, binding): a classic console window belongs to
 // conhost.exe or OpenConsole.exe, Windows Terminal is WindowsTerminal.exe, so those three are the defaults, never
@@ -40,7 +41,7 @@ public enum FocusSecurity: Equatable, Sendable {
     public var readsAsSecure: Bool { self != .notSecure }
 }
 
-/// One reading of the foreground, taken in the hook for every key and again before an injection.
+/// One reading of the foreground, taken by the router for every key and again before an injection.
 public struct FocusReading: Equatable, Sendable {
     /// GetGUIThreadInfo's hwndFocus as an integer, 0 when there is none.
     public var focusWindow: UInt
@@ -113,6 +114,53 @@ public enum SecureFocus {
     }
 }
 
+/// QA q1576 n4: the foreground process's facts (image name, elevation) for the last (foreground window, pid), so the
+/// reading on every key does not open the process and its token again. One entry; a different window or pid reloads.
+/// Only a complete answer is kept (the process opened and its token answered): a failure is asked again on the next
+/// key, still failing closed meanwhile. A process's image and elevation do not change while it runs, and a window
+/// number reused after its process ended comes with another pid.
+public final class ProcessFactsCache: @unchecked Sendable {
+    public struct Facts: Equatable, Sendable {
+        public var opened: Bool
+        public var exe: String?
+        public var elevated: Bool?
+
+        public init(opened: Bool, exe: String?, elevated: Bool?) {
+            self.opened = opened
+            self.exe = exe
+            self.elevated = elevated
+        }
+    }
+
+    private let lock = NSLock()
+    private var window: UInt = 0
+    private var pid: UInt32 = 0
+    private var facts: Facts?
+
+    public init() {}
+
+    /// The kept facts when `window` and `pid` are the last ones, else `load()`'s, kept when complete.
+    public func facts(window: UInt, pid: UInt32, load: () -> Facts) -> Facts {
+        lock.lock()
+        if let facts, self.window == window, self.pid == pid {
+            lock.unlock()
+            return facts
+        }
+        lock.unlock()
+        let loaded = load()
+        lock.lock()
+        if loaded.opened, loaded.elevated != nil {
+            self.window = window
+            self.pid = pid
+            facts = loaded
+        } else {
+            facts = nil
+        }
+        lock.unlock()
+        return loaded
+    }
+}
+
 #if os(Windows)
 extension Win32 {
     /// PROCESS_QUERY_LIMITED_INFORMATION (WinNT.h).
@@ -123,9 +171,12 @@ extension Win32 {
     static let gwlStyle: Int32 = -16
 }
 
-/// The real foreground reading. Every call is a cheap user32 or kernel32 query, so it is made inside the low-level
-/// hook; UI Automation (COM, cross-process) is not asked here.
+/// The real foreground reading. Every call is a cheap user32 or kernel32 query, so it is made for every key (on the
+/// main queue, while the low-level hook waits for the answer); UI Automation (COM, cross-process) is not asked here.
 public enum Win32Focus {
+    /// QA q1576 n4.
+    static let processCache = ProcessFactsCache()
+
     public static func read() -> FocusReading {
         guard let foreground = GetForegroundWindow() else { return .unknown }
         var pid: DWORD = 0
@@ -142,7 +193,10 @@ public enum Win32Focus {
         } else {
             control = .unknown
         }
-        let process = processFacts(pid)
+        let process = processCache.facts(window: UInt(bitPattern: foreground), pid: UInt32(pid)) {
+            let facts = processFacts(pid)
+            return ProcessFactsCache.Facts(opened: facts.opened, exe: facts.exe, elevated: facts.elevated)
+        }
         return FocusReading(
             focusWindow: focus.map { UInt(bitPattern: $0) } ?? 0,
             exeName: process.exe,

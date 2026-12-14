@@ -8,10 +8,12 @@
 //   WindowsSnippetPreferences  SnippetPreferences: the switches, and the ignore list matched by exe name.
 //
 // Matching, the backspace count and placeholder rendering are ProsperCore's SnippetExpander; nothing here re-decides
-// them. The injection never runs inside the hook: insertPlain is called from the expander while the hook callback is
-// on the stack, so it only builds the batch and schedules it (the main queue, which the shell's loop drains after the
-// callback returns); before it is sent the focus is read again and must still be the same window and exe, and not
-// secure (QA q1556 W9 a). The send itself is a seam: tests and the self-test pass a recorder, never SendInput.
+// them. The injection never runs while the hook waits for the key's answer: insertPlain is called from the expander
+// while the router judges the key (on the main queue, with the hook thread waiting in HookHandoff), so it only builds
+// the batch and schedules it (a later main-queue job, after the hook has its answer); before it is sent the focus is
+// read again and must still be the same window and exe, and not secure (QA q1556 W9 a). When it is not sent, or
+// SendInput inserts nothing, the swallowed trigger key is typed back if the focus is still that field (QA q1576 n1).
+// The send itself is a seam: tests and the self-test pass a recorder, never SendInput.
 //
 // Not in this slice: rich (RTF) snippets (no RTF reader on Windows yet; the library leaves them out of the keywords, so
 // they never fire), the clipboard paste for long bodies (W7's clipboard writer, with the privacy formats of QA q1556),
@@ -135,6 +137,9 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     private let focus: @MainActor () -> FocusReading
     /// Why an injection was dropped or came short (the shell logs it; never the typed text).
     public var report: (String) -> Void = { _ in }
+    /// QA q1576 n1: the text of the key the expander is firing on (the router's `triggerInFlight`), nil outside the
+    /// router. `insertPlain` reads it once, when it is called, so the swallowed key can be typed back.
+    public var triggerText: @MainActor () -> String? = { nil }
 
     /// `send` performs a batch and returns how many events went in (Windows: SendInput); `schedule` runs work after
     /// the hook callback (Windows: the main queue); `focus` reads the foreground (Windows: `Win32Focus.read`).
@@ -157,7 +162,7 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
         #endif
     }
 
-    /// Runs `work` from the main queue, after the current hook callback has returned.
+    /// Runs `work` as a later main-queue job, after the router has answered the current key.
     public nonisolated static func onMainQueue(_ work: @escaping @MainActor @Sendable () -> Void) {
         DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
     }
@@ -169,24 +174,46 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
         schedule(work)
     }
 
-    /// Called by the expander inside the hook callback: builds the batch and the focus it was matched in, and
-    /// schedules the send. The send happens only when the focus is still that window and exe and reads not secure.
+    /// Called by the expander while the router judges the trigger key: builds the batch and the focus it was matched
+    /// in, and schedules the send. The send happens only when the focus is still that window and exe and reads not
+    /// secure.
+    ///
+    /// QA q1576 n1: the trigger key was swallowed when the expander fired, so when the expansion does not happen the
+    /// field would lose that character and keep the partial keyword. It is typed back, as tagged unicode taps, when the
+    /// injection is dropped but the focus is still the same field (`isSameField`: it now reads secure or unknown), or
+    /// when SendInput inserted none of the batch. On a focus move it is dropped: the key was never meant for the new
+    /// field. A short but non-zero insert is only reported: part of the batch went in, so retyping the key could land
+    /// in the middle of it.
     public func insertPlain(backspaces: Int, text: String, leftArrows: Int, bundleId: String?) {
         let batch = Self.plainBatch(backspaces: backspaces, text: text, leftArrows: leftArrows)
         guard !batch.isEmpty else { return }
         let matched = focus()
+        let trigger = triggerText()
         schedule { [weak self] in
             guard let self else { return }
             let now = self.focus()
             guard Self.mayInject(matched: matched, now: now) else {
                 self.report("snippet: injection dropped, the focus changed or reads as secure")
+                if Self.isSameField(matched: matched, now: now) { self.typeBack(trigger) }
                 return
             }
             let inserted = self.send(batch)
             if inserted != batch.count {
                 self.report("snippet: SendInput inserted \(inserted) of \(batch.count) events")
             }
+            if inserted == 0 { self.typeBack(trigger) }
         }
+    }
+
+    /// Types the swallowed trigger key back: its text as tagged unicode press-release pairs, one SendInput call.
+    /// Nothing when there is no trigger (a direct insert, not from the router). Reports the outcome, never the text.
+    private func typeBack(_ trigger: String?) {
+        guard let trigger, !trigger.isEmpty else { return }
+        let taps = Self.plainBatch(backspaces: 0, text: trigger, leftArrows: 0)
+        let inserted = send(taps)
+        report(inserted == taps.count
+               ? "snippet: the trigger key was typed back"
+               : "snippet: typing the trigger key back inserted \(inserted) of \(taps.count) events")
     }
 
     /// Rich snippets never fire on Windows (the library leaves them out of the keywords); a direct insert gets nothing.
@@ -205,6 +232,12 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
         guard !now.security.readsAsSecure, !matched.security.readsAsSecure else { return false }
         guard now.focusWindow != 0, now.focusWindow == matched.focusWindow else { return false }
         return now.exeName == matched.exeName
+    }
+
+    /// QA q1576 n1: the focus is still the field the keyword was typed in (the same focus window of the same exe),
+    /// whatever it reads now; a window number reused by another exe is another field.
+    public nonisolated static func isSameField(matched: FocusReading, now: FocusReading) -> Bool {
+        now.focusWindow != 0 && now.focusWindow == matched.focusWindow && now.exeName == matched.exeName
     }
 
     /// The batch for an expansion: `backspaces` VK_BACK taps, `text` as KEYEVENTF_UNICODE taps (a line break, CR LF

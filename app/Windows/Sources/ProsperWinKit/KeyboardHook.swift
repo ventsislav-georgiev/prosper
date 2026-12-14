@@ -1,6 +1,13 @@
 // The keystroke feed of snippet expansion (#2577, W9; docs/windows-app-design.md section 4 "Text expansion"):
-// a WH_KEYBOARD_LL hook installed on the shell's main (loop) thread, whose callback turns each KBDLLHOOKSTRUCT into a
-// `SnippetKeyEvent` and hands it to `KeyboardHookRouter`, the pure seam in front of ProsperCore's SnippetExpander.
+// a WH_KEYBOARD_LL hook on a thread of its own (QA q1576 n2, `HookThread`), whose callback turns each KBDLLHOOKSTRUCT
+// into a `SnippetKeyEvent` and hands it through `HookHandoff` to `KeyboardHookRouter` on the main queue, the pure seam
+// in front of ProsperCore's SnippetExpander (which is @MainActor, so it never runs on the hook thread).
+//
+// Why a thread of its own (q1576 n2): on the loop thread every main-queue job (the library re-read, the injection,
+// later W4/W5 work) delayed every keystroke, and repeated LowLevelHooksTimeout overruns make Windows remove the hook
+// without telling. Now the hook thread only waits for the main queue up to `HookHandoff.defaultWaitLimit`; past it the
+// key goes through and the router restarts its buffer when it gets to it (`keyWentThrough`), so a stalled main queue
+// costs at most one missed expansion, never a wrong one, and never a hook past its timeout.
 //
 // The router, per key down:
 //   1. skips Prosper's own injected events (dwExtraInfo == 'PROS'), so an expansion never feeds itself;
@@ -10,13 +17,13 @@
 //      without showing it to the expander, so a password keystroke never sits in the typed buffer (QA q1556 W9 c);
 //   4. otherwise calls `SnippetExpander.handle`, with the foreground exe as the bundle id its `ignoresApp` checks.
 // True from the router swallows the key (the expander's trigger key); the hook then returns 1, else it calls the next
-// hook. The callback must return fast (Windows drops a hook past LowLevelHooksTimeout): the injection and the
-// snippets.json re-read are queued through `SnippetKeyboard.afterKey`, never run in it.
+// hook. The router's job must stay short, since the hook waits for it: the injection and the snippets.json re-read are
+// queued through `SnippetKeyboard.afterKey` as later main-queue jobs, never run in it.
 //
 // The buffer is cleared through the expander's own rule: a caret-move key (VK_LEFT, typed nothing) restarts it.
 //
-// Tests and the self-test drive the router with fake events; only `KeyboardHook.install` calls SetWindowsHookExW, and
-// nothing under XCTest installs it.
+// Tests and the self-test drive the router with fake events, and `HookHandoff` and `HookThread` with fake work; only
+// `KeyboardHook.install` calls SetWindowsHookExW, and nothing under XCTest installs it.
 import Foundation
 import ProsperCore
 
@@ -59,6 +66,10 @@ public final class KeyboardHookRouter {
     /// The reading the last key down was judged on; the expander's `secureInputActive` reads it.
     public private(set) var lastReading: FocusReading = .unknown
     private var lastFocusWindow: UInt?
+    /// QA q1576 n1: the text of the key being judged, set only while the expander handles it. When the expander fires
+    /// on it the key is swallowed, and the keyboard's `triggerText` reads this so it can type the key back when the
+    /// injection is dropped in the same field or SendInput inserts nothing.
+    public private(set) var triggerInFlight: String?
 
     public init(expander: SnippetExpander, focus: @escaping @MainActor () -> FocusReading) {
         self.expander = expander
@@ -81,11 +92,21 @@ public final class KeyboardHookRouter {
         }
         // AltGr arrives as Ctrl+Alt and types text ("@" on a German layout): neither modifier then counts as a chord.
         let altGr = event.control && event.alt
+        triggerInFlight = event.typed
+        defer { triggerInFlight = nil }
         return expander.handle(keyCode: Int64(event.virtualKey), typed: event.typed,
                                controlHeld: event.control && !altGr,
                                optionHeld: event.alt && !altGr,
                                commandHeld: event.windows || (event.alt && !altGr),
                                bundleId: reading.exeName)
+    }
+
+    /// QA q1576 n2: the hook let this key through before the router could judge it (the main queue was behind,
+    /// `HookHandoff`). The field holds a character the buffer never got, so the buffer restarts: a keyword typed across
+    /// the stall does not expand, and none is completed against a buffer that no longer matches the field.
+    public func keyWentThrough(_ event: SnippetKeyEvent) {
+        guard event.isKeyDown, event.extraInfo != WindowsSnippetKeyboard.ownEventTag else { return }
+        clearBuffer()
     }
 
     /// Restarts the expander's typed buffer with a caret-move key that types nothing.
@@ -108,7 +129,192 @@ public enum WindowsSnippets {
         let expander = SnippetExpander(preferences: preferences, library: library, keyboard: keyboard)
         let router = KeyboardHookRouter(expander: expander, focus: focus)
         expander.secureInputActive = { [weak router] in router?.lastReading.security.readsAsSecure ?? true }
+        keyboard.triggerText = { [weak router] in router?.triggerInFlight }
         return router
+    }
+}
+
+/// QA q1576 n2: carries each key down from the hook thread to the main queue, where the @MainActor router judges it,
+/// and waits a bounded time for the answer, so the hook callback never blocks on a busy main queue past `waitLimit`.
+///
+/// Thread safety: the hook thread touches no router or expander state. The only state both threads touch is each
+/// request's state and the `unclaimed`/`behind` counters below, all under `lock`. The swallow decision stays correct
+/// because the router's answer is used only when the main queue CLAIMED the request before the hook gave up on it:
+///   - claimed first: the hook waits for the answer (the router's handle is a focus read and the pure matcher, short),
+///     and swallows exactly when the router fired;
+///   - the hook gave up first (`timedOut`, or `skipped` while the main queue is still behind): the key goes through,
+///     and when the main queue reaches it the router is told `keyWentThrough` instead of judging it, so nothing fires
+///     on a key the field already has.
+/// Own tagged events and key releases are answered on the hook thread at once (they never expand), so Prosper's own
+/// SendInput, which runs on the main queue, never waits on the main queue through the hook.
+public final class HookHandoff: @unchecked Sendable {
+    public enum Decision: Equatable, Sendable {
+        /// An own tagged event or a release: let through without asking the main queue.
+        case passedThrough
+        /// The router judged the key in time: swallow it when true.
+        case answered(Bool)
+        /// The main queue did not claim the key within the wait limit: it went through.
+        case timedOut
+        /// A key while the main queue is still behind after a timeout: through at once, no wait.
+        case skipped
+
+        public var swallows: Bool { self == .answered(true) }
+    }
+
+    private final class Request: @unchecked Sendable {
+        enum State { case pending, abandoned, claimed, answered(Bool) }
+        var state: State
+        let done = DispatchSemaphore(value: 0)
+        init(_ state: State) { self.state = state }
+    }
+
+    /// Well under LowLevelHooksTimeout (Windows removes a hook that overruns it repeatedly), and short enough that a
+    /// stall delays one keystroke by a tenth of a second at most.
+    public static let defaultWaitLimit: TimeInterval = 0.1
+
+    private let lock = NSLock()
+    private let waitLimit: TimeInterval
+    private let post: @Sendable (@escaping @Sendable () -> Void) -> Void
+    private let deliver: @MainActor @Sendable (SnippetKeyEvent, _ wentThrough: Bool) -> Bool
+    /// Requests posted that the main queue has not reached yet.
+    private var unclaimed = 0
+    /// Set when a request timed out; cleared once the main queue has reached every posted request.
+    private var behind = false
+
+    /// `post` runs work on the main queue (Windows: DispatchQueue.main.async); `deliver` is the router: judge the key,
+    /// or (`wentThrough`) tell it the key already went through. Its return value is the swallow answer.
+    public init(waitLimit: TimeInterval = HookHandoff.defaultWaitLimit,
+                post: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
+                deliver: @escaping @MainActor @Sendable (SnippetKeyEvent, _ wentThrough: Bool) -> Bool) {
+        self.waitLimit = waitLimit
+        self.post = post
+        self.deliver = deliver
+    }
+
+    /// The handoff in front of `router`: a key the hook let through goes to `keyWentThrough`, any other to `handle`.
+    public convenience init(router: KeyboardHookRouter, waitLimit: TimeInterval = HookHandoff.defaultWaitLimit,
+                            post: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void) {
+        self.init(waitLimit: waitLimit, post: post, deliver: { event, wentThrough in
+            if wentThrough {
+                router.keyWentThrough(event)
+                return false
+            }
+            return router.handle(event)
+        })
+    }
+
+    /// Called on the hook thread for every key event. Never called on the main queue's thread (it would wait for
+    /// itself until the limit).
+    public func decide(_ event: SnippetKeyEvent) -> Decision {
+        guard event.isKeyDown, event.extraInfo != WindowsSnippetKeyboard.ownEventTag else { return .passedThrough }
+        lock.lock()
+        let skipping = behind
+        let request = Request(skipping ? .abandoned : .pending)
+        unclaimed += 1
+        lock.unlock()
+        post { [self] in MainActor.assumeIsolated { self.run(request, event) } }
+        if skipping { return .skipped }
+        if request.done.wait(timeout: .now() + waitLimit) == .success { return answer(request) }
+        lock.lock()
+        if case .pending = request.state {
+            request.state = .abandoned
+            behind = true
+            lock.unlock()
+            return .timedOut
+        }
+        lock.unlock()
+        // Claimed while the wait ran out: the router is judging it now; its answer decides.
+        request.done.wait()
+        return answer(request)
+    }
+
+    private func answer(_ request: Request) -> Decision {
+        lock.lock()
+        defer { lock.unlock() }
+        if case let .answered(swallow) = request.state { return .answered(swallow) }
+        return .answered(false)
+    }
+
+    @MainActor
+    private func run(_ request: Request, _ event: SnippetKeyEvent) {
+        lock.lock()
+        unclaimed -= 1
+        if unclaimed == 0 { behind = false }
+        var wentThrough = false
+        if case .abandoned = request.state { wentThrough = true } else { request.state = .claimed }
+        lock.unlock()
+        let swallow = deliver(event, wentThrough)
+        guard !wentThrough else { return }
+        lock.lock()
+        request.state = .answered(swallow)
+        lock.unlock()
+        request.done.signal()
+    }
+}
+
+/// QA q1576 n2: runs a hook's install and its message loop on a thread of their own. `start` returns once `install`
+/// answered there (or `timeout` passed); when it installed, the thread then runs `loop` (Windows: GetMessageW until
+/// WM_QUIT) and `remove` after it. A thread that did not answer in time is abandoned: if it installs later it skips the
+/// loop and removes at once, so no hook is left running that nobody can stop.
+public final class HookThread: @unchecked Sendable {
+    public struct Started: Equatable, Sendable {
+        public var installed: Bool
+        /// GetLastError when the install was refused, else 0.
+        public var error: UInt32
+        /// The hook thread's id (GetCurrentThreadId), for PostThreadMessageW(WM_QUIT).
+        public var threadId: UInt32
+
+        public init(installed: Bool, error: UInt32, threadId: UInt32) {
+            self.installed = installed
+            self.error = error
+            self.threadId = threadId
+        }
+    }
+
+    private let lock = NSLock()
+    private var result: Started?
+    private var abandoned = false
+    private let answered = DispatchSemaphore(value: 0)
+    private let exited = DispatchSemaphore(value: 0)
+
+    private init() {}
+
+    /// Nil `started` when the thread did not answer within `timeout`.
+    public static func start(timeout: TimeInterval,
+                             install: @escaping @Sendable () -> Started,
+                             loop: @escaping @Sendable () -> Void,
+                             remove: @escaping @Sendable () -> Void) -> (thread: HookThread, started: Started?) {
+        let hookThread = HookThread()
+        let thread = Thread { hookThread.body(install: install, loop: loop, remove: remove) }
+        thread.name = "Prosper keyboard hook"
+        thread.start()
+        _ = hookThread.answered.wait(timeout: .now() + timeout)
+        hookThread.lock.lock()
+        defer { hookThread.lock.unlock() }
+        guard let result = hookThread.result else {
+            hookThread.abandoned = true
+            return (hookThread, nil)
+        }
+        return (hookThread, result)
+    }
+
+    private func body(install: () -> Started, loop: () -> Void, remove: () -> Void) {
+        let started = install()
+        lock.lock()
+        let late = abandoned
+        result = started
+        lock.unlock()
+        answered.signal()
+        if started.installed {
+            if !late { loop() }
+            remove()
+        }
+        exited.signal()
+    }
+
+    /// Waits up to `timeout` for the thread to end; false when it did not.
+    public func waitForExit(timeout: TimeInterval) -> Bool {
+        exited.wait(timeout: .now() + timeout) == .success
     }
 }
 
@@ -126,31 +332,73 @@ extension Win32 {
     static let vkPacket: DWORD = 0xE7
 }
 
-/// The low-level keyboard hook. Installed once, on the shell's loop thread (a WH_KEYBOARD_LL callback runs on the
-/// thread that installed it, while that thread waits for or peeks messages: MessageLoop.run).
+/// The low-level keyboard hook. Installed once, on a thread of its own (QA q1576 n2; a WH_KEYBOARD_LL callback runs on
+/// the thread that installed it, while that thread waits in GetMessageW), never on the shell's loop thread, whose main
+/// queue it reaches only through `HookHandoff`.
 public enum KeyboardHook {
-    /// Written on the loop thread before the hook is set and read only by the callback on that thread.
-    nonisolated(unsafe) fileprivate static var router: KeyboardHookRouter?
+    /// Written on the loop thread before the hook thread starts (Thread.start orders it) and only read after, by the
+    /// callback on the hook thread; cleared by `uninstall` only after that thread has ended or was abandoned.
+    nonisolated(unsafe) fileprivate static var handoff: HookHandoff?
+    /// Written and read only on the hook thread (its install and remove).
     nonisolated(unsafe) private static var hook: HHOOK?
+    /// The running hook thread; main-queue state.
+    @MainActor private static var running: (thread: HookThread, threadId: UInt32)?
 
-    /// SetWindowsHookExW(WH_KEYBOARD_LL). False (GetLastError in `error`) when Windows refused it.
+    /// How long `install` waits for the hook thread's SetWindowsHookExW, and `uninstall` for the thread to end.
+    static let installWait: TimeInterval = 5
+    static let exitWait: TimeInterval = 1
+    /// `error` when the hook thread did not answer within `installWait` (WAIT_TIMEOUT).
+    static let installTimedOut: UInt32 = 258
+
+    /// Starts the hook thread, which calls SetWindowsHookExW(WH_KEYBOARD_LL) and then pumps its own messages; waits
+    /// for its answer. False (GetLastError in `error`, or 258 when it did not answer in time) when Windows refused it.
     @MainActor
     public static func install(_ router: KeyboardHookRouter) -> (installed: Bool, error: UInt32) {
-        guard hook == nil else { return (true, 0) }
-        KeyboardHook.router = router
-        hook = SetWindowsHookExW(Win32.whKeyboardLL, keyboardHookProc, GetModuleHandleW(nil), 0)
-        guard hook != nil else {
-            KeyboardHook.router = nil
-            return (false, GetLastError())
+        guard running == nil else { return (true, 0) }
+        handoff = HookHandoff(router: router, post: { work in DispatchQueue.main.async(execute: work) })
+        let (thread, started) = HookThread.start(timeout: installWait, install: {
+            var msg = MSG()
+            // Creates this thread's message queue before its id is handed out, so a PostThreadMessageW(WM_QUIT) from
+            // `uninstall` cannot arrive before there is a queue to take it.
+            _ = PeekMessageW(&msg, nil, Win32.wmUser, Win32.wmUser, Win32.pmNoRemove)
+            let threadId = UInt32(GetCurrentThreadId())
+            guard let installed = SetWindowsHookExW(Win32.whKeyboardLL, keyboardHookProc, GetModuleHandleW(nil), 0)
+            else { return HookThread.Started(installed: false, error: UInt32(GetLastError()), threadId: threadId) }
+            KeyboardHook.hook = installed
+            return HookThread.Started(installed: true, error: 0, threadId: threadId)
+        }, loop: {
+            var msg = MSG()
+            // False on WM_QUIT. (-1, an invalid argument, cannot happen with a nil window and a valid MSG; WinSDK
+            // imports the BOOL as Swift Bool, where it would read true.)
+            while GetMessageW(&msg, nil, 0, 0) {
+                _ = TranslateMessage(&msg)
+                _ = DispatchMessageW(&msg)
+            }
+        }, remove: {
+            if let hook = KeyboardHook.hook { _ = UnhookWindowsHookEx(hook) }
+            KeyboardHook.hook = nil
+        })
+        guard let started else {
+            // Abandoned: if it installs later it removes the hook at once (HookThread). The handoff stays for its
+            // callback until then.
+            return (false, installTimedOut)
         }
+        guard started.installed else {
+            handoff = nil
+            return (false, started.error)
+        }
+        running = (thread, started.threadId)
         return (true, 0)
     }
 
+    /// Posts WM_QUIT to the hook thread, whose loop then ends and unhooks, and waits for it up to `exitWait`. A key the
+    /// hook is holding meanwhile times out in `HookHandoff` (the main queue is here), so the thread is never stuck.
     @MainActor
     public static func uninstall() {
-        if let hook { _ = UnhookWindowsHookEx(hook) }
-        hook = nil
-        router = nil
+        guard let current = KeyboardHook.running else { return }
+        KeyboardHook.running = nil
+        _ = PostThreadMessageW(DWORD(current.threadId), Win32.wmQuit, 0, 0)
+        if current.thread.waitForExit(timeout: exitWait) { handoff = nil }
     }
 
     /// The text `vk` types in the foreground thread's layout, from the live modifier state, without changing the
@@ -176,9 +424,9 @@ public enum KeyboardHook {
     }
 }
 
-/// The WH_KEYBOARD_LL callback. Returns 1 to swallow the key, else the next hook's answer.
+/// The WH_KEYBOARD_LL callback, on the hook thread. Returns 1 to swallow the key, else the next hook's answer.
 func keyboardHookProc(_ code: Int32, _ wParam: WPARAM, _ lParam: LPARAM) -> LRESULT {
-    if code == Win32.hcAction, let router = KeyboardHook.router,
+    if code == Win32.hcAction, let handoff = KeyboardHook.handoff,
        let info = UnsafePointer<KBDLLHOOKSTRUCT>(bitPattern: Int(lParam))?.pointee {
         let message = UInt(wParam)
         let isDown = message == Win32.wmKeyDown || message == Win32.wmSysKeyDown
@@ -190,9 +438,7 @@ func keyboardHookProc(_ code: Int32, _ wParam: WPARAM, _ lParam: LPARAM) -> LRES
             event.alt = GetAsyncKeyState(0x12) < 0      // VK_MENU
             event.windows = GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0  // VK_LWIN, VK_RWIN
         }
-        let keyEvent = event
-        let swallow = MainActor.assumeIsolated { router.handle(keyEvent) }
-        if swallow { return 1 }
+        if handoff.decide(event).swallows { return 1 }
     }
     return CallNextHookEx(nil, code, wParam, lParam)
 }

@@ -50,6 +50,26 @@ public final class SnippetExpander {
         if e2eTrace { FileHandle.standardError.write(Data("[e2e-snippet] \(msg())\n".utf8)) }
     }
 
+    // #2592 (QA q1576 n3): the trace lines carry lengths and reasons, never what was typed: no typed text, no buffer,
+    // and no key code for a key that typed text (on Windows a virtual-key code names the letter).
+
+    /// The line for every key the tap hands over.
+    nonisolated public static func handleTraceLine(keyCode: Int64, typed: String, controlHeld: Bool,
+                                                   commandHeld: Bool) -> String {
+        let key = typed.isEmpty ? String(keyCode) : "text"
+        return "handle key=\(key) typedLen=\(typed.utf16.count) ctrl=\(controlHeld) cmd=\(commandHeld)"
+    }
+
+    /// The line after a typed character went into the buffer.
+    nonisolated public static func bufferTraceLine(buffer: String, bundleId: String?) -> String {
+        "bufferLen=\(buffer.count) bundle=\(bundleId ?? "nil")"
+    }
+
+    /// The line when the buffer completes no keyword.
+    nonisolated public static func noMatchTraceLine(buffer: String, keywordCount: Int) -> String {
+        "no match for bufferLen=\(buffer.count) (\(keywordCount) keywords)"
+    }
+
     public init(preferences: any SnippetPreferences, library: any SnippetLibrary, keyboard: any SnippetKeyboard) {
         self.preferences = preferences
         self.library = library
@@ -105,7 +125,8 @@ public final class SnippetExpander {
     /// erased and the snippet injected).
     public func handle(keyCode: Int64, typed: String, controlHeld: Bool,
                        optionHeld: Bool, commandHeld: Bool, bundleId: String?) -> Bool {
-        Self.e2elog("handle key=\(keyCode) typed=\"\(typed)\" ctrl=\(controlHeld) cmd=\(commandHeld)")
+        Self.e2elog(Self.handleTraceLine(keyCode: keyCode, typed: typed, controlHeld: controlHeld,
+                                         commandHeld: commandHeld))
         guard !prompting else { buffer = ""; return false }
         // Modifier chords are never snippet text.
         if controlHeld || commandHeld {
@@ -125,7 +146,7 @@ public final class SnippetExpander {
             didAppend = true
         }
 
-        if didAppend { Self.e2elog("buffer=\"\(buffer.suffix(16))\" key=\(keyCode) bundle=\(bundleId ?? "nil")") }
+        if didAppend { Self.e2elog(Self.bufferTraceLine(buffer: buffer, bundleId: bundleId)) }
 
         // Only a freshly-typed character can complete a keyword.
         guard didAppend else { return false }
@@ -149,7 +170,7 @@ public final class SnippetExpander {
         guard let match = SnippetMatcher.match(buffer: buffer, keywords: cachedKeywords,
                                                wordBoundaryMode: preferences.expandOnWordBoundary),
               let hit = library.snippet(id: match.id) else {
-            Self.e2elog("no match for buffer=\"\(buffer.suffix(16))\" (\(cachedKeywords.count) keywords)")
+            Self.e2elog(Self.noMatchTraceLine(buffer: buffer, keywordCount: cachedKeywords.count))
             return false
         }
         Self.e2elog("match id=\(match.id) kwLen=\(match.keywordLength) delim=\(match.consumedDelimiter)")
