@@ -69,9 +69,9 @@ final class UnitConvertTests: XCTestCase {
     }
 
     func testPinnedTemperature() {
-        XCTAssertEqual(text("100 f to c"), "37.77777756 °C")
-        XCTAssertEqual(text("100 c to f"), "212.0000004 °F")
-        XCTAssertEqual(text("32 f to c"), "-0.00000022 °C")
+        XCTAssertEqual(text("100 f to c"), "37.77777778 °C")
+        XCTAssertEqual(text("100 c to f"), "212 °F")
+        XCTAssertEqual(text("32 f to c"), "0 °C")
         XCTAssertEqual(text("0 c to k"), "273.15 K")
     }
 

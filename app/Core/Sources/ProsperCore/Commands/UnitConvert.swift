@@ -168,7 +168,7 @@ public enum UnitConvert {
 
         // Temperature
         add(["c", "celsius", "°c"], "temp", UnitTemperature(symbol: "°C", converter: UnitConverterLinear(coefficient: 1, constant: 273.15)), "°C")
-        add(["f", "fahrenheit", "°f"], "temp", UnitTemperature(symbol: "°F", converter: UnitConverterLinear(coefficient: 5.0 / 9.0, constant: 255.372222)), "°F")
+        add(["f", "fahrenheit", "°f"], "temp", UnitTemperature(symbol: "°F", converter: UnitConverterLinear(coefficient: 0.55555555555556, constant: 255.37222222222428)), "°F")
         add(["k", "kelvin"], "temp", UnitTemperature(symbol: "K", converter: UnitConverterLinear(coefficient: 1)), "K")
 
         // Speed
