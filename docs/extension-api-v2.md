@@ -233,7 +233,9 @@ Prosper.
   Because the wait can reach 30 s, the broker also pushes "host is back" to clients waiting on it, so they reconnect
   at once.
 - **Focus.** The terminal focus gate (section 5) uses the app's own key window in place of the hosted scene's: the
-  app sends `terminal.focus` and Prosper also checks that the app is frontmost.
+  app sends `terminal.focus` and Prosper also checks that the app is frontmost. The check compares the pid of the
+  process that opened the XPC connection, so an app whose connection is opened by a helper process never goes active:
+  open it from the app itself (#2662).
 
 **Rules for every point.** The host draws the chrome named below. The scene draws everything inside it. A scene that
 has not connected within 5 s, or whose XPC connection drops, gets a host placeholder ("<title> stopped. Reload")
