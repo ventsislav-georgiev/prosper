@@ -156,6 +156,54 @@ final class EngineHostTests: XCTestCase {
         XCTAssertTrue(EngineHost.current.defaults === Preferences.defaults)
     }
 
+    // MARK: #2652 the engine settings reader
+
+    /// Each setting the reader has: its value when the key is unset (the default Preferences' accessor had before
+    /// #2652), then the value written under the key's literal name. A scratch suite, never the app's store.
+    func testTheEngineReaderReturnsEachDefaultThenTheWrittenValue() {
+        let scratch = scratchDefaults("engine-settings")
+        let key = "agentIslandCodexCommand"
+        self.scratch = (scratch, key)
+        let settings = EngineSettings(store: scratch)
+        XCTAssertEqual(EngineSettings.Key.agentIslandCodexCommand, key, "the name Preferences used")
+        XCTAssertEqual(settings.agentIslandCodexCommand, "", "unset: empty, the caller runs plain codex")
+        scratch.set("codex --search", forKey: key)
+        XCTAssertEqual(settings.agentIslandCodexCommand, "codex --search")
+        XCTAssertEqual(EngineSettings(store: scratch).agentIslandCodexCommand, "codex --search")
+    }
+
+    /// The AgentPool folder's setting reads follow a host that swaps its store: the pool pane's Codex login command
+    /// (Preferences.agentIslandCodexCommand before #2652, which read the app's store whatever the host held).
+    @MainActor
+    func testAgentPoolReadsFollowASwappedHostStore() throws {
+        let scratch = scratchDefaults("engine-settings-pool")
+        let key = "agentIslandCodexCommand"
+        scratch.set("codex --profile api-qa", forKey: key)
+        self.scratch = (scratch, key)
+        let dir = tempDir()
+        let log = AgentPoolCapturingLogger()
+        let store = AgentPoolStore(directory: dir.appendingPathComponent("ccpool"), logger: log)
+        let secrets = AgentPoolMemorySecrets()
+        var cfg = AgentPoolServiceConfig()
+        cfg.port = 0
+        cfg.upstream = URL(string: "http://127.0.0.1:9")!
+        let service = AgentPoolService(config: cfg, store: store, secrets: secrets, logger: log)
+        let model = AgentPoolPaneModel(store: store, secrets: secrets, service: service, logger: log,
+                                       probeBase: cfg.upstream, vaultURL: dir.appendingPathComponent("old"))
+        let app = model.codexCommand()
+        XCTAssertNotEqual(app, ["codex", "--profile", "api-qa"], "the default host reads the app's store, not the scratch one")
+        EngineHost.current.defaults = scratch
+        XCTAssertEqual(EngineSettings.current.agentIslandCodexCommand, "codex --profile api-qa")
+        XCTAssertEqual(model.codexCommand(), ["codex", "--profile", "api-qa"])
+        XCTAssertTrue(Preferences.agentIslandCodexCommand != "codex --profile api-qa", "the app's store is not written")
+        // The host's store unset: the default, plain codex.
+        scratch.removeObject(forKey: key)
+        XCTAssertEqual(model.codexCommand(), ["codex"])
+        // Swapped back: the app's store again.
+        EngineHost.current.defaults = Preferences.defaults
+        XCTAssertEqual(model.codexCommand(), app)
+    }
+
     /// Prosper's adapter keeps the subsystem each engine category logged under before #2640.
     func testProsperLogKeepsTodaysSubsystems() {
         let pairs = ["DchServer": "com.prosper.app", "ccpool": "com.prosper.app", "JSONL": "com.prosper.app",
@@ -295,6 +343,33 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(appStoreHits.sorted(), ["AgentPool/AgentPoolMigration.swift", "AgentWindow/AgentsWindow.swift",
                                                "Control/ControlSettings.swift", "Control/ControlSettings.swift",
                                                "Control/ControlSettings.swift"])
+    }
+
+    /// #2652: an engine folder reads its settings through EngineSettings (the host's store), not through a
+    /// `Preferences.<accessor>`, which reads the app's store whatever the host holds. A read or write of one in a moved
+    /// folder fails here by file and line. The folders not moved yet are a pinned count of such sites: a slice that
+    /// moves a folder lists it in `moved` and drops it here; a new site anywhere raises a count and fails.
+    /// Preferences.defaults is the row above's.
+    func testNoEngineFolderUsesAPreferencesAccessor() throws {
+        let moved: Set<String> = ["AgentPool"]
+        let left = ["SessionBackend": 1, "Server": 24, "AgentIsland": 58, "AgentWindow": 89, "Control": 108, "Harness": 5]
+        let accessor = try NSRegularExpression(pattern: #"\bPreferences\s*\.\s*([a-z_][A-Za-z0-9_]*)"#)
+        var movedHits: [String] = [], counts: [String: Int] = [:]
+        let sources = try engineSources()
+        XCTAssertGreaterThan(sources.count, 50, "the guard read the engine folders")
+        XCTAssertTrue(sources.contains { $0.name.hasPrefix("AgentPool/") }, "the guard read the moved folder")
+        for (name, text) in sources {
+            let folder = String(name.prefix(while: { $0 != "/" }))
+            for (i, line) in text.components(separatedBy: "\n").enumerated()
+            where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                for m in accessor.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                    guard let r = Range(m.range(at: 1), in: line), line[r] != "defaults" else { continue }
+                    if moved.contains(folder) { movedHits.append("\(name):\(i + 1)") } else { counts[folder, default: 0] += 1 }
+                }
+            }
+        }
+        XCTAssertEqual(movedHits, [], "read it through EngineSettings")
+        XCTAssertEqual(counts, left, "Preferences accessor sites left per engine folder: a slice only lowers these")
     }
 }
 

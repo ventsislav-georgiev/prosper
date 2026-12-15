@@ -1,0 +1,60 @@
+{
+ "entry": 2652,
+ "filter": "EngineHostTests|AgentWindowNewSessionTests/testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting|ControlSessionsTests/testSessionsNewCodexRunsTheCodexCommandSetting",
+ "mutants": [
+  {
+   "name": "reader-unset-reads-codex",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "store.string(forKey: Key.agentIslandCodexCommand) ?? \"\"",
+   "new": "store.string(forKey: Key.agentIslandCodexCommand) ?? \"codex\"",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsEachDefaultThenTheWrittenValue: unset reads empty, the default Preferences had"
+  },
+  {
+   "name": "reader-key-renamed",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "static let agentIslandCodexCommand = \"agentIslandCodexCommand\"",
+   "new": "static let agentIslandCodexCommand = \"agentIslandCodexCmd\"",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsEachDefaultThenTheWrittenValue: the name is the literal Preferences used, and a value written under it reads back"
+  },
+  {
+   "name": "reader-reads-the-standard-host",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "EngineSettings(store: EngineHost.current.",
+   "new": "EngineSettings(store: EngineHost.standard.",
+   "expect": "killed",
+   "note": "EngineHostTests.testAgentPoolReadsFollowASwappedHostStore: a swapped host store is read"
+  },
+  {
+   "name": "pool-reads-the-app-accessor",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolPaneModel.swift",
+   "old": "let c = EngineSettings.current.agentIslandCodexCommand",
+   "new": "let c = Preferences.agentIslandCodexCommand",
+   "expect": "killed",
+   "note": "EngineHostTests.testAgentPoolReadsFollowASwappedHostStore (the scratch value) and testNoEngineFolderUsesAPreferencesAccessor (AgentPoolPaneModel.swift by line)"
+  },
+  {
+   "name": "pool-runtime-gains-an-accessor",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "old": "        extensionsDir?.appending(path: \"ccpool/bin/ccpool-launch\").path\n",
+   "new": "        _ = Preferences.sessionBackendPath\n        return extensionsDir?.appending(path: \"ccpool/bin/ccpool-launch\").path\n",
+   "expect": "killed",
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: any file of a moved folder, not only the one moved"
+  },
+  {
+   "name": "app-key-split-from-the-reader",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "static let agentIslandCodexCommand = EngineSettings.Key.agentIslandCodexCommand",
+   "new": "static let agentIslandCodexCommand = \"agentIslandCodexCmd\"",
+   "expect": "killed",
+   "note": "the setter writes a name the shared read rule does not read: ControlSessionsTests.testSessionsNewCodexRunsTheCodexCommandSetting and AgentWindowNewSessionTests.testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting read the setting back"
+  }
+ ],
+ "refused": [
+  {
+   "name": "app-getter-own-rule",
+   "note": "Preferences.agentIslandCodexCommand's getter back to its own read with another fallback: the anchor names the app store (GUARD). Covered by ControlSessionsTests.testSessionsNewCodexRunsTheCodexCommandSetting (unset: plain codex) and AgentWindowNewSessionTests.testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting"
+  }
+ ]
+}

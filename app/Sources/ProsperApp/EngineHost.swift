@@ -5,8 +5,10 @@ import os
 /// (SessionBackend, Server, AgentIsland, AgentWindow, the account pool, Control, Harness and the managed config core).
 /// Internal to ProsperApp; not a target and not public yet. Every engine store path is computed from `storageRoot`,
 /// and every bundled tool comes from `tools`, so nothing in those folders asks Application Support or Bundle.main itself
-/// (EngineHostTests.testNoEngineFolderLooksUpSupportOrBundledTools pins that). #2640 (step 1b): the engine's defaults
+/// (EngineHostTests.testNoEngineFolderLooksUpSupportOrBundledTools pins that). #2640 (step 1b): the engine's direct store
 /// reads go to `defaults` and its loggers come from `log` (EngineHostTests.testNoEngineFolderReadsTheAppsDefaultsOrNamesASubsystem).
+/// Its reads through a Preferences accessor still go to Preferences.defaults until #2652 moves them, folder by folder,
+/// onto EngineSettings (EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor counts the ones left).
 ///
 /// `current` is today's values: Prosper's Application Support folder, its own bundle, Preferences.defaults and today's
 /// log subsystems. A test that replaces it restores it (`let saved = EngineHost.current; defer { EngineHost.current = saved }`,
@@ -16,8 +18,10 @@ struct EngineHost: Sendable {
     var storageRoot: URL
     /// Where the bundled tools are.
     var tools: ToolLocator
-    /// The store the engine reads its settings from, by SettingsKeys name. Prosper: Preferences.defaults (the app's one
-    /// store; the in-memory XCTestDefaults under XCTest). The engine never calls UserDefaults.standard itself.
+    /// The store the engine's direct store reads and EngineSettings read, by SettingsKeys name. Prosper:
+    /// Preferences.defaults (the app's one store; the in-memory XCTestDefaults under XCTest). The engine never calls
+    /// UserDefaults.standard itself. Not yet every setting: the Preferences accessor reads left in the engine folders
+    /// read Preferences.defaults whatever this holds, until #2652 moves them.
     var defaults: UserDefaults {
         get { defaultsStore.store }
         set { defaultsStore = UncheckedDefaults(store: newValue) }

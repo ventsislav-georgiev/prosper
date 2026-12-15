@@ -490,7 +490,8 @@ final class AgentPoolPaneModel: ObservableObject {
     /// Seams: the login child, the Codex command's words, the import's folder picker.
     var codexRunner: CodexLogin.Runner = CodexLogin.processRunner
     var codexCommand: @MainActor () -> [String] = {
-        let c = Preferences.agentIslandCodexCommand   // New session's Codex command, as AgentNewSession reads it
+        // New session's Codex command, as AgentNewSession reads it; #2652: from the host's store (EngineSettings).
+        let c = EngineSettings.current.agentIslandCodexCommand
         // shortcut: split on spaces, no shell quoting; a wrapper path with spaces needs quoting support then.
         return (c.isEmpty ? "codex" : c).split(separator: " ").map(String.init)
     }

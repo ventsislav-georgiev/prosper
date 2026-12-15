@@ -422,7 +422,7 @@ enum Preferences {
         static let agentIslandDchGroupsAdoptChecked = "agentIslandDchGroupsAdoptChecked"   // #1788: Bool, per Mac
         static let agentIslandSessionGroupAutoColors = "agentIslandSessionGroupAutoColors"   // #2061: [id: "#RRGGBB"], per Mac
         static let agentIslandNewSessionCommand = "agentIslandNewSessionCommand"   // #606
-        static let agentIslandCodexCommand = "agentIslandCodexCommand"   // #1997
+        static let agentIslandCodexCommand = EngineSettings.Key.agentIslandCodexCommand   // #1997; #2652: one name, the engine reader's
         static let agentIslandDefaultModel = "agentIslandDefaultModel"   // #1228, per Mac
         static let agentIslandDefaultEffort = "agentIslandDefaultEffort"   // #1454, per Mac
         // #1820: agentIslandSidekickSuffix and agentIslandSidekickPrompt (#847) are no longer read; a stored value stays.
@@ -1545,7 +1545,7 @@ enum Preferences {
     /// #1997: what the New session form's Codex pick and sessions.new agent codex run; "" = unset (codex).
     /// Stored trimmed; empty removes the key.
     static var agentIslandCodexCommand: String {
-        get { defaults.string(forKey: Keys.agentIslandCodexCommand) ?? "" }
+        get { EngineSettings(store: defaults).agentIslandCodexCommand }   // #2652: one read rule, the engine reader's
         set {
             let v = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if v.isEmpty { defaults.removeObject(forKey: Keys.agentIslandCodexCommand) }
