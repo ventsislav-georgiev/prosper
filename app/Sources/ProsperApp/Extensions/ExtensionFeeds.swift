@@ -123,7 +123,7 @@ struct LiveExtensionFeedSources: ExtensionFeedSources {
 // MARK: - the pull feeds
 
 /// The four pull feeds, their scope filter, the field strip and the limits (section 4). Over a limit the reply is cut,
-/// never failed.
+/// never failed. #2631: refs.list and files.open are served by `files` (ExtensionFiles).
 struct ExtensionFeeds: Sendable {
     static let maxRows = 2_000
     /// Strings in a row, a question's other fields, a PR: at most this many Unicode scalars (PanelBudget.cut's unit).
@@ -134,6 +134,8 @@ struct ExtensionFeeds: Sendable {
 
     let sources: ExtensionFeedSources
     let grants: ExtensionGrantStore
+    /// #2631: refs.list and files.open (ExtensionFiles); the app's shared one unless a row gives its own.
+    var files: ExtensionFiles = .shared
 
     /// The handlers ExtensionXPCDispatch runs once the grant is held.
     func handlers() -> [Op: ExtensionXPCDispatch.Handler] {
@@ -143,6 +145,8 @@ struct ExtensionFeeds: Sendable {
             .questionsList: { request, holder in feeds.questionsList(request, holder) },
             .prsList: { request, holder in feeds.prsList(request, holder) },
             .ccpoolStatus: { _, _ in .success(feeds.ccpoolStatus()) },
+            .refsList: { request, holder in await feeds.files.refsList(request, holder, feeds: feeds) },
+            .filesOpen: { request, holder in await feeds.files.open(request, holder, feeds: feeds) },
         ]
     }
 
@@ -451,6 +455,7 @@ final class ExtensionFeedHub: @unchecked Sendable {
             subs[id] = nil
             resetIfIdleLocked()
         }
+        feeds.files.connectionEnded(id)   // #2631: its file handles stop counting
     }
 
     /// The events connection `id` is subscribed to (rows).

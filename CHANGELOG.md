@@ -38,6 +38,9 @@ tag from the now-released section and put it on the new top draft.
   X-ray's Questions tab sends), start a Claude, Codex or shell session in a folder on this Mac, and stop one session
   by name, within the sessions its grant covers. The first time it tries each, the Agents window asks once; the
   question gives up after two minutes with no answer. (#2629)
+- Extensions: an extension's app you have allowed to read the files your sessions mention can list a session's X-ray
+  refs and open one of its referenced files read-only. Secret files and anything in ~/.claude are never listed or
+  opened. (#2631)
 - Extensions: Lua extensions can read your sessions, their open questions and pull requests, and the account pool
   status, and hear when they change, once you grant them access in the extension's Grants. (#2622)
 - Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when

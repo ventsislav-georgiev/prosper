@@ -932,6 +932,21 @@ private final class ConnectionService: NSObject, ProsperExtensionHostXPC, @unche
         let dispatch = self.dispatch, connection = self.connection
         inFlight.run { reply(await dispatch.handle(envelope, holder: holder, connection: connection)) }
     }
+
+    /// #2631: files.open's reply with its handle: the same dispatch (the grant, then ExtensionFiles.open) with this
+    /// connection's file channel bound, so the handler can hand the handle back. No feed connection: no channel, and
+    /// files.open answers unsupported as over send.
+    func open(_ envelope: Data, reply: @escaping @Sendable (Data, FileHandle?) -> Void) {
+        let holder = host?.holder(id)
+        let dispatch = self.dispatch, connection = self.connection
+        inFlight.run {
+            let channel = connection.map { ExtensionFileChannel(connection: $0) }
+            let data = await ExtensionFileChannel.current.withValue(channel) {
+                await dispatch.handle(envelope, holder: holder, connection: connection)
+            }
+            reply(data, channel?.handle)
+        }
+    }
 }
 
 /// #2626: one accepted connection's pushes, through its peer's ProsperExtensionPushXPC proxy. Weak: the host's

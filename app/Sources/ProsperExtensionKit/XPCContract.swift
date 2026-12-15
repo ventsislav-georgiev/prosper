@@ -34,6 +34,12 @@ public enum ProsperExtensionXPC {
 /// What Prosper exports on each extension connection (section 4: one generic method, versioning in the JSON).
 @objc public protocol ProsperExtensionHostXPC {
     func send(_ envelope: Data, reply: @escaping @Sendable (Data) -> Void)
+    /// #2631: the one reply that carries a file: send a `files.open {session, path}` request envelope here (not
+    /// through `send`, whose JSON reply cannot hold a handle; there it answers `unsupported`). The reply is the same
+    /// reply envelope `send` gives plus, on success only, a read-only FileHandle on the file (nil on any error).
+    /// The handle is the extension's to close; Prosper counts it as open until this connection ends (at most 8 per
+    /// extension at once; past that `rate_limited`). Any other op sent here is answered as `send` answers it, with nil.
+    func open(_ envelope: Data, reply: @escaping @Sendable (Data, FileHandle?) -> Void)
 }
 
 /// What a mode (b) client exports on its connection, so the host can push (`{"v":2,"event",...}`).

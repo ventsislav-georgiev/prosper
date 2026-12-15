@@ -360,6 +360,27 @@ public final class XPCExtensionLink: NSObject, ProsperExtensionLink, ProsperExte
         }
     }
 
+    /// #2631: a `files.open` request envelope through the host's `open(_:reply:)`: the reply envelope and, on
+    /// success, a read-only FileHandle (nil on any error). Close the handle when done; Prosper counts it as open until
+    /// this connection ends, at most 8 per extension.
+    public func open(_ envelope: Data) async throws -> (reply: Data, handle: FileHandle?) {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<FileReply, Error>) in
+            let once = ResumeOnce(c)
+            let proxy = connection.remoteObjectProxyWithErrorHandler { @Sendable error in
+                once.resume(.failure(error))
+            } as? ProsperExtensionHostXPC
+            guard let proxy else { once.resume(.failure(XPCLinkError.noProxy)); return }
+            proxy.open(envelope) { data, handle in once.resume(.success(FileReply(reply: data, handle: handle))) }
+        }.pair
+    }
+
+    /// files.open's answer across the continuation (FileHandle is not declared Sendable on every SDK).
+    struct FileReply: @unchecked Sendable {
+        let reply: Data
+        let handle: FileHandle?
+        var pair: (reply: Data, handle: FileHandle?) { (reply, handle) }
+    }
+
     public func push(_ envelope: Data) { pushContinuation.yield(envelope) }
 
     public func closed() async {
