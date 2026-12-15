@@ -67,17 +67,18 @@ final class ExtensionFilesTests: XCTestCase {
         super.tearDown()
     }
 
-    private func rig(_ refs: [[String: Any]]) -> Rig {
+    private static let defaultRows: [JSONValue] = [
+        .object(["name": .string("api"), "group": .string("work")]),
+        .object(["name": .string("api-qa"), "group": .string("qa")]),
+    ]
+
+    private func rig(_ refs: [[String: Any]], rows: [JSONValue] = ExtensionFilesTests.defaultRows) -> Rig {
         let src = FakeRefs()
         src.json = Self.refsJSON(refs)
         let store = ExtensionGrantStore(defaults: scratchDefaults("files"), center: NotificationCenter())
         let clock = Clock()
         let audit = ExtensionAuditLog(directory: tempDir("files-audit"))
         let files = ExtensionFiles(source: src, audit: audit, now: { clock.t })
-        let rows: [JSONValue] = [
-            .object(["name": .string("api"), "group": .string("work")]),
-            .object(["name": .string("api-qa"), "group": .string("qa")]),
-        ]
         let feeds = ExtensionFeeds(sources: FakeRows(rows), grants: store, files: files)
         let h = GrantHolder(id: ext, trusted: true, isSystem: false, requested: [.feedFiles])
         XCTAssertTrue(store.setGrant(h, .feedFiles, true))
@@ -340,6 +341,118 @@ final class ExtensionFilesTests: XCTestCase {
         XCTAssertEqual(code(noSession), .failed)
         let noPath = await open(r, "")
         XCTAssertEqual(code(noPath.outcome), .failed)
+    }
+
+    // MARK: QA q1687 fixes
+
+    /// n1: the read targets an exact live name only. A session titled "Foo" (named "api-2") and one named "Bar" are
+    /// live; "foo" and "bar" have no row of that exact name, so both ops answer not_found and the source is never asked.
+    func testANameWithNoLiveRowIsNotFoundAndNeverMatchesATitle() async {
+        let f = work.appendingPathComponent("t.txt")
+        write(f, "t")
+        let rows: [JSONValue] = [.object(["name": .string("api-2"), "title": .string("Foo"), "group": .string("work")]),
+                                 .object(["name": .string("Bar"), "group": .string("work")])]
+        let r = rig([Self.fileRef(f.path)], rows: rows)
+        for asked in ["foo", "bar"] {
+            let listed = await list(r, asked)
+            XCTAssertEqual(code(listed), .notFound, asked)
+            XCTAssertEqual(message(listed), ExtensionFiles.noLiveSession, asked)
+            let opened = await open(r, f.path, session: asked)
+            XCTAssertEqual(code(opened.outcome), .notFound, asked)
+            XCTAssertEqual(message(opened.outcome), ExtensionFiles.noLiveSession, asked)
+            XCTAssertTrue(opened.handle == nil, asked)
+        }
+        XCTAssertEqual(r.refs.reads, 0, "no read for a name with no live row")
+        XCTAssertTrue(refused(r).contains { $0.op == "refs.list" && $0.detail == "not_found" }, "audited")
+        XCTAssertTrue(refused(r).contains { $0.op == "files.open" && $0.detail == "not_found" }, "audited")
+        let exact = await list(r, "Bar")
+        XCTAssertTrue(code(exact) == nil, "the exact name is served")
+        XCTAssertEqual(r.refs.reads, 1)
+    }
+
+    /// n1: the live source's lookup is exact: no case folding, and two of one name are none.
+    func testTheLiveLookupTakesOnlyOneExactName() {
+        XCTAssertEqual(ExtensionFiles.onlyIndex(of: "api", in: ["web", "api"]), 1)
+        XCTAssertTrue(ExtensionFiles.onlyIndex(of: "foo", in: ["Foo"]) == nil, "no case folding")
+        XCTAssertTrue(ExtensionFiles.onlyIndex(of: "api", in: ["api", "api"]) == nil, "two of one name: none")
+        XCTAssertTrue(ExtensionFiles.onlyIndex(of: "api", in: []) == nil)
+    }
+
+    /// n2: files.open's recompute shares refs.list's (ext, session) slot, so a session whose read fails is read at most
+    /// once per 2 s however often files.open asks.
+    func testFilesOpenRecomputeIsRateLimitedWithTheRefsSlot() async {
+        let f = work.appendingPathComponent("r.txt")
+        write(f, "r")
+        let r = rig([])
+        r.refs.json = nil   // the read fails: nothing is ever kept
+        let first = await open(r, f.path)
+        XCTAssertEqual(code(first.outcome), .notFound, "a failed read keeps no refs: not a file ref")
+        let second = await open(r, f.path)
+        XCTAssertEqual(code(second.outcome), .rateLimited, "the recompute's slot is taken")
+        XCTAssertEqual(r.refs.reads, 1, "two quick opens read once")
+        XCTAssertTrue(refused(r).contains { $0.op == "files.open" && $0.detail == "rate_limited" })
+        let listed = await list(r)
+        XCTAssertEqual(code(listed), .rateLimited, "refs.list shares the slot")
+        r.clock.t += ExtensionFiles.refsInterval
+        _ = await open(r, f.path)
+        XCTAssertEqual(r.refs.reads, 2, "read again once the slot is free")
+    }
+
+    /// n3: the path the open fd names is checked again. An intermediate folder that is a symlink into a secret root
+    /// (what a swap after the checks leaves) passes O_NOFOLLOW, and the re-check refuses it; a plain file still opens.
+    func testTheHeldPathIsCheckedAgainAfterTheOpen() throws {
+        let secret = home.appendingPathComponent(".ssh/id_test")
+        write(secret, "KEY")
+        let inClaude = home.appendingPathComponent(".claude/notes.txt")
+        write(inClaude, "c")
+        let plain = work.appendingPathComponent("plain/ok.txt")
+        write(plain, "ok")
+        let viaFolder = work.appendingPathComponent("swapped")
+        try FileManager.default.createSymbolicLink(atPath: viaFolder.path,
+                                                   withDestinationPath: home.appendingPathComponent(".ssh").path)
+        XCTAssertTrue(ExtensionFiles.heldPathRefused(nil), "no F_GETPATH: refused")
+        XCTAssertTrue(ExtensionFiles.heldPathRefused(secret.path), "a secret root")
+        XCTAssertTrue(ExtensionFiles.heldPathRefused(inClaude.path), "~/.claude")
+        XCTAssertFalse(ExtensionFiles.heldPathRefused(plain.path), "a plain file")
+        guard case .secret = ExtensionFiles.openReadOnly(viaFolder.appendingPathComponent("id_test").path) else {
+            return XCTFail("a folder symlinked into a secret root is refused after the open")
+        }
+        guard case .opened(let h) = ExtensionFiles.openReadOnly(plain.path) else { return XCTFail("a plain file opens") }
+        let bytes = try h.readToEnd()
+        XCTAssertEqual(bytes.map { String(decoding: $0, as: UTF8.self) }, "ok")
+        guard case .missing = ExtensionFiles.openReadOnly(work.appendingPathComponent("gone.txt").path) else {
+            return XCTFail("a missing file")
+        }
+    }
+
+    /// r1: the kept file refs hold at most maxKept (ext, session) keys; a new key past it drops the oldest, whose next
+    /// files.open recomputes. Keeping one key again does not count it twice.
+    func testKeptFileRefsAreCappedDroppingTheOldest() async {
+        let f = work.appendingPathComponent("k.txt")
+        write(f, "k")
+        let n = ExtensionFiles.maxKept + 1
+        let rows: [JSONValue] = (0..<n).map { .object(["name": .string("s\($0)"), "group": .string("work")]) }
+        let r = rig([Self.fileRef(f.path)], rows: rows)
+        for _ in 0..<n {
+            _ = await list(r, "s1")
+            r.clock.t += ExtensionFiles.refsInterval
+        }
+        XCTAssertEqual(r.refs.reads, n)
+        let again = await open(r, f.path, session: "s1")
+        XCTAssertTrue(code(again.outcome) == nil, "s1 kept once, however often it was listed")
+        XCTAssertEqual(r.refs.reads, n, "served from the kept refs")
+        // Kept order now: s1 (first kept above), then s0, s2 ... s256: n keys, one past the cap, so s1 is dropped.
+        for i in 0..<n { _ = await list(r, "s\(i)") }
+        XCTAssertEqual(r.refs.reads, 2 * n)
+        let newest = await open(r, f.path, session: "s\(n - 1)")
+        XCTAssertTrue(code(newest.outcome) == nil)
+        let second = await open(r, f.path, session: "s0")
+        XCTAssertTrue(code(second.outcome) == nil)
+        XCTAssertEqual(r.refs.reads, 2 * n, "the newer keys are kept")
+        r.clock.t += ExtensionFiles.refsInterval
+        let oldest = await open(r, f.path, session: "s1")
+        XCTAssertTrue(code(oldest.outcome) == nil)
+        XCTAssertEqual(r.refs.reads, 2 * n + 1, "the oldest key was dropped: its open recomputed")
     }
 
     // MARK: wiring

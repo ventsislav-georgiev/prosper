@@ -16,8 +16,9 @@ protocol ExtensionRefsSource: Sendable {
     func refs(session: String) async -> XrayRefs?
 }
 
-/// The live source: the X-ray chapters read of the session (what the Refs tab parses), through ControlXray.reader's
-/// target, gate and runner (XrayPanels.run answers -1 under XCTest), then XrayRefs.parse off main.
+/// The live source: the X-ray chapters read of the session (what the Refs tab parses), with ControlXray.reader's gate,
+/// target and runner (XrayPanels.run answers -1 under XCTest), then XrayRefs.parse off main. The session is found by
+/// its exact dch name only: ControlSessions.session's title fallback is not used (QA q1687 n1).
 struct LiveExtensionRefsSource: ExtensionRefsSource {
     func refs(session: String) async -> XrayRefs? {
         guard let out = await Self.read(session) else { return nil }
@@ -26,8 +27,11 @@ struct LiveExtensionRefsSource: ExtensionRefsSource {
 
     /// The read's bytes on exit 0, else nil. On main only for the target and the runner; the run itself hops off it.
     @MainActor static func read(_ session: String) async -> Data? {
-        guard let r = try? ControlXray.reader(["session": .string(session)]) else { return nil }
-        let result = await r.run(r.dch, r.target.chaptersArgs, r.target.env)
+        guard let dch = XrayPanels.dch(), let all = (try? ControlSessions.store())?.sessions,
+              let i = ExtensionFiles.onlyIndex(of: session, in: all.map(\.name)),
+              let target = XrayRefLink.target(all[i].key) else { return nil }
+        let run = XrayPanels.shared.requests.run(for: target, cold: XrayPanels.run)
+        let result = await run(dch, target.chaptersArgs, target.env)
         return result.status == 0 ? result.out : nil
     }
 }
@@ -66,6 +70,10 @@ final class ExtensionFiles: @unchecked Sendable {
     static let openArgsMessage = "files.open needs {session, path} as strings"
     static let noChannelMessage = "files.open answers a file handle: send it through open(_:reply:)"
     static let unreadMessage = "X-ray could not read this session's refs"
+    /// 3b's sessions.stop answer (ExtensionActions.stop): no live row has the exact name asked for.
+    static let noLiveSession = "no live session has that name"
+    /// The most (ext, session) keys whose file refs are kept; past it the oldest kept key is dropped (QA q1687 r1).
+    static let maxKept = 256
 
     /// The app's: the live refs read, audited (no audit file under XCTest).
     static let shared = ExtensionFiles(source: LiveExtensionRefsSource(),
@@ -83,6 +91,7 @@ final class ExtensionFiles: @unchecked Sendable {
     private let lock = NSLock()
     private var lastCall: [Key: TimeInterval] = [:]      // guarded by `lock`: the last served refs.list per ext and session
     private var fileRefs: [Key: Set<String>] = [:]       // guarded by `lock`: the file values the last refs.list computed
+    private var keptOrder: [Key] = []                    // guarded by `lock`: fileRefs' keys, oldest first
     private var handles: [String: [UInt64: Int]] = [:]   // guarded by `lock`: handles given, by ext then connection
 
     init(source: ExtensionRefsSource, audit: ExtensionAuditLog?,
@@ -95,15 +104,20 @@ final class ExtensionFiles: @unchecked Sendable {
     // MARK: refs.list
 
     /// `refs.list {session}` -> `{session, refs:[{kind, value, defined, count}]}`, in this order: the argument
-    /// (failed), the scope (out_of_scope), the rate (rate_limited: one served call per session per 2 s per extension),
-    /// then the read. A read that fails answers failed and is not a refusal (no audit line); it keeps no cache.
+    /// (failed), the scope (out_of_scope), a live row of exactly that name (not_found), the rate (rate_limited: one
+    /// served call per session per 2 s per extension), then the read. A read that fails answers failed and is not a
+    /// refusal (no audit line); it keeps no cache.
     func refsList(_ request: Request, _ holder: GrantHolder, feeds: ExtensionFeeds) async -> Reply.Outcome {
         let op = request.op.rawValue
         guard let session = request.args["session"]?.stringValue, !session.isEmpty else {
             return refuse(holder, op, session: nil, .failed, Self.refsArgsMessage)
         }
-        guard Self.covers(feeds, holder, session) else {
+        let rows = feeds.sources.sessionRows()
+        guard Self.covers(feeds, holder, session, rows) else {
             return refuse(holder, op, session: session, .outOfScope, "the session is outside the grant's scope")
+        }
+        guard Self.isLive(session, rows) else {
+            return refuse(holder, op, session: session, .notFound, Self.noLiveSession)
         }
         let key = Key(ext: holder.id, session: session)
         guard takeSlot(key) else {
@@ -172,10 +186,12 @@ final class ExtensionFiles: @unchecked Sendable {
 
     /// `files.open {session, path}` -> `{session, path}` plus the read-only handle on the channel, in this order: the
     /// channel (unsupported over plain send), the arguments (failed), the scope (out_of_scope), then the path: one of
-    /// the session's file refs as the last refs.list computed them (recomputed when none is kept), resolved (symlinks),
-    /// not secret (SecretPaths.denies and ~/.claude, on the resolved path) and an existing regular file, each refused
-    /// with the one notOpenable message (not_found); then the cap (rate_limited past maxOpen live handles of the
-    /// extension). The handle is opened on the resolved path, O_NOFOLLOW.
+    /// the session's file refs as the last refs.list computed them, resolved (symlinks), not secret (SecretPaths.denies
+    /// and ~/.claude, on the resolved path) and an existing regular file, each refused with the one notOpenable message
+    /// (not_found); then the cap (rate_limited past maxOpen live handles of the extension). When none is kept the refs
+    /// are recomputed, behind the same live-row check (not_found) and the same (ext, session) slot (rate_limited) as
+    /// refs.list. The handle is opened on the resolved path, O_NOFOLLOW, and the path the open fd names is checked
+    /// again (heldPathRefused).
     func open(_ request: Request, _ holder: GrantHolder, feeds: ExtensionFeeds) async -> Reply.Outcome {
         let op = request.op.rawValue
         guard let channel = ExtensionFileChannel.current.get() else {
@@ -185,7 +201,8 @@ final class ExtensionFiles: @unchecked Sendable {
               let path = request.args["path"]?.stringValue, !path.isEmpty else {
             return refuse(holder, op, session: request.args["session"]?.stringValue, .failed, Self.openArgsMessage)
         }
-        guard Self.covers(feeds, holder, session) else {
+        let rows = feeds.sources.sessionRows()
+        guard Self.covers(feeds, holder, session, rows) else {
             return refuse(holder, op, session: session, .outOfScope, "the session is outside the grant's scope")
         }
         func notOpenable(_ why: String) -> Reply.Outcome {
@@ -193,9 +210,17 @@ final class ExtensionFiles: @unchecked Sendable {
         }
         let key = Key(ext: holder.id, session: session)
         var known = kept(key)
-        if known == nil, let read = await compute(session) {
-            known = read.files
-            keep(key, read.files)
+        if known == nil {
+            guard Self.isLive(session, rows) else {
+                return refuse(holder, op, session: session, .notFound, Self.noLiveSession)
+            }
+            guard takeSlot(key) else {
+                return refuse(holder, op, session: session, .rateLimited, "at most one refs read per session every 2 s")
+            }
+            if let read = await compute(session) {
+                known = read.files
+                keep(key, read.files)
+            }
         }
         guard known?.contains(path) == true else { return notOpenable("not a file ref") }
         guard let real = SecretPaths.resolve(path), real.hasPrefix("/") else { return notOpenable("missing") }
@@ -203,26 +228,57 @@ final class ExtensionFiles: @unchecked Sendable {
         guard reserve(holder.id, channel.connection) else {
             return refuse(holder, op, session: session, .rateLimited, "at most \(Self.maxOpen) files open at once")
         }
-        guard let handle = Self.openReadOnly(real) else {
+        switch Self.openReadOnly(real) {
+        case .opened(let handle):
+            channel.put(handle)
+            return .success(.object(["session": .string(session), "path": .string(path)]))
+        case .missing:
             release(holder.id, channel.connection)
             return notOpenable("missing")
+        case .secret:
+            release(holder.id, channel.connection)
+            return notOpenable("secret")
         }
-        channel.put(handle)
-        return .success(.object(["session": .string(session), "path": .string(path)]))
+    }
+
+    /// What openReadOnly got: a handle, nothing to open (missing, not a regular file), or a held path that is secret.
+    enum Opened {
+        case opened(FileHandle)
+        case missing
+        case secret
     }
 
     /// A read-only handle on the regular file at `path` (already resolved): O_NOFOLLOW, so a last component swapped
-    /// for a symlink since the checks is not followed; O_NONBLOCK, so a FIFO put there never blocks the open. nil: it
-    /// does not open or is not a regular file.
-    static func openReadOnly(_ path: String) -> FileHandle? {
+    /// for a symlink since the checks is not followed; O_NONBLOCK, so a FIFO put there never blocks the open. O_NOFOLLOW
+    /// covers the last component only, so the path the open fd names (F_GETPATH) is checked once more: a folder above
+    /// it swapped for a symlink into a secret root or ~/.claude since the checks is refused (QA q1687 n3).
+    static func openReadOnly(_ path: String) -> Opened {
         let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else { return .missing }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
             Darwin.close(fd)
-            return nil
+            return .missing
         }
-        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard !heldPathRefused(heldPath(fd)) else {
+            Darwin.close(fd)
+            return .secret
+        }
+        return .opened(FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+    }
+
+    /// The path an open descriptor names now (F_GETPATH, MAXPATHLEN buffer); nil when the call fails.
+    static func heldPath(_ fd: Int32) -> String? {
+        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &buf) == 0 else { return nil }
+        return buf.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+    }
+
+    /// The re-check of the path the fd holds: refused when F_GETPATH failed (nil), when SecretPaths.denies it, or when
+    /// it points into ~/.claude.
+    static func heldPathRefused(_ held: String?) -> Bool {
+        guard let held else { return true }
+        return SecretPaths.denies(held) || pointsIntoClaude(held)
     }
 
     // MARK: handles
@@ -263,9 +319,16 @@ final class ExtensionFiles: @unchecked Sendable {
     /// The file values the last refs.list (or open) computed for `key`; nil: none kept.
     private func kept(_ key: Key) -> Set<String>? { lock.withLock { fileRefs[key] } }
 
-    private func keep(_ key: Key, _ files: Set<String>) { lock.withLock { fileRefs[key] = files } }
+    /// Keeps `files` for `key`; a new key past maxKept drops the oldest kept key (its next files.open recomputes).
+    private func keep(_ key: Key, _ files: Set<String>) {
+        lock.withLock {
+            if fileRefs.updateValue(files, forKey: key) == nil { keptOrder.append(key) }
+            while keptOrder.count > Self.maxKept { fileRefs[keptOrder.removeFirst()] = nil }
+        }
+    }
 
-    /// The rate gate: one served refs.list per ext and session per refsInterval. Entries past the interval are dropped.
+    /// The rate gate: one refs read (a refs.list, or a files.open recompute) per ext and session per refsInterval.
+    /// Entries past the interval are dropped.
     private func takeSlot(_ key: Key) -> Bool {
         let t = now()
         return lock.withLock {
@@ -277,8 +340,21 @@ final class ExtensionFiles: @unchecked Sendable {
     }
 
     /// The session is inside `holder`'s feed.files scope (its group read from the island's rows).
-    private static func covers(_ feeds: ExtensionFeeds, _ holder: GrantHolder, _ session: String) -> Bool {
-        feeds.scope(holder, .feedFiles).covers(feeds.session(named: session, rows: feeds.sources.sessionRows()))
+    private static func covers(_ feeds: ExtensionFeeds, _ holder: GrantHolder, _ session: String,
+                               _ rows: [JSONValue]) -> Bool {
+        feeds.scope(holder, .feedFiles).covers(feeds.session(named: session, rows: rows))
+    }
+
+    /// A live row's name is exactly `session` (no title, no case folding): the only sessions a refs read may target.
+    static func isLive(_ session: String, _ rows: [JSONValue]) -> Bool {
+        rows.contains { $0["name"]?.stringValue == session }
+    }
+
+    /// The index of the one name equal to `name` (exact: no title, no case folding); nil when none or two. The live
+    /// source's session lookup.
+    static func onlyIndex(of name: String, in names: [String]) -> Int? {
+        let hits = names.indices.filter { names[$0] == name }
+        return hits.count == 1 ? hits.first : nil
     }
 
     private func refuse(_ holder: GrantHolder, _ op: String, session: String?, _ code: ErrorCode, _ message: String,
