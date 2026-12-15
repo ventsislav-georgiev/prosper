@@ -13,7 +13,7 @@ Path prefixes: `P:` is this repo, `PA:` is `app/Sources/ProsperApp/`, `PC:` is `
 executable target and reaches UI singletons, `Bundle.main`, fixed Application Support paths and one shared
 `UserDefaults` from many places. A useful first library (sessions, the dch client and X-ray reads) is about five
 shippable steps, two of them L. The Account Pool can follow as a second product. The extension host and the Lua
-tier should stay in the app. Two processes on one Mac need a strict single-owner rule (section 2.4). Without it they
+tier should stay in the app. Two processes on one Mac need a strict single-owner rule (section 2.5). Without it they
 would fight over dch masters, the dch config file, port 8790 and the Keychain.
 
 **Name clash.** `ProsperCore` is taken. It is the platform-neutral package for the Windows work (#2557,
@@ -79,7 +79,7 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
 - **AppKit/SwiftUI coupling.** The pure parts sit in UI files. `AgentSession` and the poller share a file with
   SwiftUI colours and `NSImage` sizing (AgentIslandModel.swift:8-11, 52-54, 709). `DchCommand` shares
   `DchConnection.swift` with the phone server's `NSImage` pasteboard path (:1, 877-883). Even the clean
-  `SessionBackend.swift` names UI types: `AgentTerminalController.passiveDch` and `AgentIsland.controlMinimum` (:37-38).
+  `SessionBackend.swift` names UI types: `AgentTerminalController.passiveDch` and `AgentIsland.controlMinimum` (:38-39).
   The feed's owner is `AgentIslandController`, a `@MainActor` class that also owns the notch panel, click monitors
   and screen observers (PA:AgentIsland/AgentIslandController.swift:103-131). The `--follow` stream is wired there
   (:385-405).
@@ -102,11 +102,11 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   Foundation (PA:AgentPool/AgentPoolRuntime.swift:1-2). A guard test already keeps pool symbols inside the folder
   (P:app/Tests/ProsperAppTests/AgentPoolGuardTests.swift:84).
 - **Singletons.** `AgentPoolRuntime.shared`, built by the first live push (AgentPoolRuntime.swift:283, 293-296).
-  The runtime itself takes its directory, secrets, config, vault URL and launcher path as arguments (:317-325), so
+  The runtime itself takes its directory, secrets, config, vault URL and launcher path as arguments (:322-326), so
   the injection points exist. Only `production()` hard-codes them.
 - **Paths, ports and Keychain.** `~/Library/Application Support/Prosper/agentpool` (PA:AgentPool/AgentPoolStore.swift:95-99),
   with `keeper/` below it. Port 8790 (PA:AgentPool/AgentPoolService.swift:83). The keeper is at
-  `Contents/MacOS/CCPoolKeeper` (AgentPoolRuntime.swift:320). The launcher is the bundled extension's
+  `Contents/MacOS/CCPoolKeeper` (AgentPoolRuntime.swift:319). The launcher is the bundled extension's
   `ccpool/bin/ccpool-launch` (:337-339). Tokens are Keychain items, service `eu.illegible.prosper.ccpool`, in the
   data-protection keychain, readable only under Prosper's team access group (PA:AgentPool/AgentPoolSecrets.swift:85-100).
 - **Launch wiring.** `AgentPoolMigration.migrateV1()` then `AgentPoolRuntime.setExtensionLive(...)`
@@ -195,9 +195,9 @@ separate product would hold about four files.
 
 ProsperEngine:
 
-- `EngineHost` (struct): what the host app supplies. See 2.3.
+- `EngineHost` (struct): what the host app supplies. See 2.4.
 - `Engine` (actor): `init(host:)`, `start() async throws`, `stop() async`, `role: OwnerRole`.
-- `OwnerRole` (enum): `.owner` or `.follower(ownerPID:)`. See 2.4.
+- `OwnerRole` (enum): `.owner` or `.follower(ownerPID:)`. See 2.5.
 - `SessionRow` (struct, Sendable): today's `AgentSession` minus UI fields. It uses the same strip rule as the v2
   feed: no `transcript_path` and no `*_session_id`.
 - `SessionFeed`: `rows: AsyncStream<[SessionRow]>` and `current: [SessionRow]`.
@@ -264,7 +264,7 @@ must have one owner.
 | Starting and stopping named sessions | anyone, but only for sessions it started, unless the user acts | Stops have no undo. |
 | Pool state, port 8790, the keeper folder | **one pool per storage root and port** | `state.json` has one writer. The port binds once. `takeOver` would SIGTERM the other holder (AgentPoolService.swift:337-346). |
 | Pool tokens in the Keychain | **the signing team** | Another team cannot read Prosper's items at all (AgentPoolSecrets.swift:85-100). A library host has its own pool, with its own accounts, port and folder. Or it reads Prosper's pool status as a client. |
-| `control.sock` | **one server per path** | A second server finds the live one answering and does not bind. Only a stale socket file is replaced (ControlServer.swift:55-56). A library host serves on its own path, or not at all. |
+| `control.sock` | **one server per path** | A second server finds the live one answering and does not bind. Only a stale socket file is replaced (ControlServer.swift:56-57). A library host serves on its own path, or not at all. |
 | Port 8771 (phone) | Prosper only | It stays app-only. |
 | Perf, logs | anyone | Each host has its own folder and subsystem. |
 
@@ -286,7 +286,7 @@ behaviour change for Prosper users.
 
 | # | Step | Size | Helps Prosper alone? |
 | --- | --- | --- | --- |
-| 1 | **Host context.** Add `EngineHost` inside ProsperApp. Route the engine's Application Support paths, `Bundle.main` tool lookups, logger subsystems and `Preferences.defaults` reads through it. Today's values are the default. | M | **Yes.** Tests set one context instead of many seams and `XCTestCase` checks (for example AgentPoolRuntime.swift:317, AgentIslandController.swift:2232). |
+| 1 | **Host context.** Add `EngineHost` inside ProsperApp. Route the engine's Application Support paths, `Bundle.main` tool lookups, logger subsystems and `Preferences.defaults` reads through it. Today's values are the default. | M | **Yes.** Tests set one context instead of many seams and `XCTestCase` checks (for example AgentPoolRuntime.swift:316, AgentIslandController.swift:2232). |
 | 2 | **Split pure from UI in shared files.** Move `AgentSession`, the poller and `DchCommand` out of the UI files. Move the island's feed out of `AgentIslandController` into a `SessionFeed` the controller observes. Drop `SessionBackend`'s references to UI types. | L | **Yes.** Smaller main-actor surface, tests without AppKit, and one feed shared by the island, the Agents window and v2 `sessions.changed` (extension-api-v2 §4 "Sources"). |
 | 3 | **Single-owner lock.** Owner and follower roles, as in 2.5. Prosper is always the owner. | S | **Yes.** It guards against two Prosper builds. |
 | 4 | **ProsperEngine target in the package.** An internal target that ProsperApp depends on, holding step 2's files plus the X-ray readers and `Perf`. No product yet. | L | **Yes.** It compiles and tests without MLX or AppKit, so it builds faster. |
