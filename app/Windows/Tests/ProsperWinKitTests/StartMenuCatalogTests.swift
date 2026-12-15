@@ -101,9 +101,10 @@ final class StartMenuCatalogTests: XCTestCase {
 
     /// #2598 (QA q1585 n2): a folder link is not followed: on the Windows runner a junction (a reparse point, skipped
     /// whatever Foundation's isSymbolicLink says of it), on the Mac a symbolic link. One link leads outside the root,
-    /// one loops back to the root itself. With links followed (the tests' seam), the loop is still bounded by the depth
-    /// cap and the item cap.
-    func testFolderJunctionIsNotFollowedAndCapsBoundALoop() throws {
+    /// one loops back to the root itself. #2600: the caps on a loop are `testCapsBoundAnEndlessFolderTree`'s (the old
+    /// followed half here walked the Mac's symbolic links through a `followLinks` seam, found nothing, and never ran
+    /// on CI).
+    func testFolderJunctionIsNotFollowed() throws {
         let root = try tempFolder()
         let outside = try tempFolder("outside")
         try touch(outside, "Outside Example.lnk")
@@ -111,18 +112,47 @@ final class StartMenuCatalogTests: XCTestCase {
         try folderLink(at: root.appendingPathComponent("Linked", isDirectory: true), to: outside)
         try folderLink(at: root.appendingPathComponent("Loop", isDirectory: true), to: root)
         XCTAssertEqual(StartMenuCatalog.scan(roots: [root]).map(\.name), ["Inside Example"])
-        // The followed half is Mac-only: on Windows corelibs does not walk a junction (the windows-core run of #2598 found
-        // nothing through it), so the depth and item caps are proven on the Mac's symbolic links.
-        #if !os(Windows)
-        // Followed: the outside shortcut is found and the loop ends at the depth cap (a few dozen items, far inside the
-        // default item cap, so the depth cap is what ends it).
-        let followed = StartMenuCatalog.scan(roots: [root], maxDepth: 3, followLinks: true)
-        XCTAssertEqual(followed.map(\.name), ["Inside Example", "Outside Example"])
-        // The item cap ends it first: 2 items are the root's "Inside Example.lnk" and "Linked"; "Linked"'s own item is
-        // past the cap, so the outside shortcut is never reached.
-        XCTAssertEqual(StartMenuCatalog.scan(roots: [root], maxItems: 2, followLinks: true).map(\.name),
-                       ["Inside Example"])
-        #endif
+    }
+
+    /// #2600: a fake file system whose every folder holds "Item <depth>.lnk" and a sub-folder "Loop" (a link when
+    /// `loopIsLink`), so the tree never ends, as a junction loop would make it. Each list call is counted.
+    private final class EndlessTree: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _lists = 0
+        var lists: Int { lock.lock(); defer { lock.unlock() }; return _lists }
+
+        func fileSystem(loopIsLink: Bool) -> StartMenuFileSystem {
+            StartMenuFileSystem(
+                list: { [self] dir in
+                    lock.lock()
+                    _lists += 1
+                    lock.unlock()
+                    let depth = dir.pathComponents.filter { $0 == "Loop" }.count
+                    return [dir.appendingPathComponent("Item \(depth).lnk", isDirectory: false),
+                            dir.appendingPathComponent("Loop", isDirectory: true)]
+                },
+                kind: { item in (directory: item.lastPathComponent == "Loop", link: loopIsLink) })
+        }
+    }
+
+    /// #2600: the depth cap and the item cap each end a walk over a tree that never ends (on the Mac and on the
+    /// runner alike, no real link needed); a link in it is not followed.
+    func testCapsBoundAnEndlessFolderTree() {
+        let root = URL(fileURLWithPath: "/Users/example/Start Menu", isDirectory: true)
+        let byDepth = EndlessTree()
+        let deep = StartMenuCatalog.scan(roots: [root], maxDepth: 3, fileSystem: byDepth.fileSystem(loopIsLink: false))
+        XCTAssertEqual(deep.map(\.name), ["Item 0", "Item 1", "Item 2", "Item 3"], "the depth cap ends it")
+        XCTAssertEqual(byDepth.lists, 4, "folders at depth 0 to 3 are listed, depth 4 is not")
+        // 3 items: the root's "Item 0.lnk" and "Loop", then "Loop"'s "Item 1.lnk"; its "Loop" is past the cap.
+        let byItems = EndlessTree()
+        let capped = StartMenuCatalog.scan(roots: [root], maxItems: 3,
+                                           fileSystem: byItems.fileSystem(loopIsLink: false))
+        XCTAssertEqual(capped.map(\.name), ["Item 0", "Item 1"], "the item cap ends it")
+        XCTAssertEqual(byItems.lists, 2)
+        let linked = EndlessTree()
+        let notFollowed = StartMenuCatalog.scan(roots: [root], fileSystem: linked.fileSystem(loopIsLink: true))
+        XCTAssertEqual(notFollowed.map(\.name), ["Item 0"], "a linked folder is not walked")
+        XCTAssertEqual(linked.lists, 1)
     }
 
     #if os(Windows)
@@ -178,6 +208,7 @@ final class LauncherAppTests: XCTestCase {
         private var running = 0
         private var _maxConcurrent = 0
         private var _scanThreadWasMain: Bool?
+        private var _scanThreadName: String?
         private let gate = DispatchSemaphore(value: 0)
         private var holding = false
         /// #2601: `gatedEach`: scan n (1-based, in call order) waits for `release(scan: n)`, so a test picks which of
@@ -219,6 +250,8 @@ final class LauncherAppTests: XCTestCase {
         var scans: Int { lock.lock(); defer { lock.unlock() }; return _scans }
         var maxConcurrent: Int { lock.lock(); defer { lock.unlock() }; return _maxConcurrent }
         var scanThreadWasMain: Bool? { lock.lock(); defer { lock.unlock() }; return _scanThreadWasMain }
+        /// #2600: the name of the thread the last scan ran on.
+        var scanThreadName: String? { lock.lock(); defer { lock.unlock() }; return _scanThreadName }
 
         /// Lets every held scan (now and later) finish.
         func release() {
@@ -236,6 +269,7 @@ final class LauncherAppTests: XCTestCase {
             running += 1
             _maxConcurrent = max(_maxConcurrent, running)
             _scanThreadWasMain = Thread.isMainThread
+            _scanThreadName = Thread.current.name
             let wait = holding
             let own = gatedEach ? gateLocked(index) : nil
             let scripted = index <= script.count ? script[index - 1] : nil
@@ -409,17 +443,22 @@ final class LauncherAppTests: XCTestCase {
         XCTAssertEqual(model.rows.map(\.title), ["Code"], "the rows arrived for the query already typed")
         XCTAssertEqual(changes, 1, "the popup was told to redraw")
         XCTAssertEqual(source.scanThreadWasMain, false, "the scan ran off the main thread")
+        // corelibs Foundation on Windows reads Thread.current.name back as "" for a name set before start, so the
+        // check runs on the Mac, where the scan code is the same.
+        #if !os(Windows)
+        XCTAssertEqual(source.scanThreadName, LauncherModel.scanThreadName,
+                       "#2600: the scan ran on a Thread of its own, not a cooperative-pool thread")
+        #endif
     }
 
-    /// #2598 (QA q1585 n1): never two scans at once: a show while a scan runs (even a stale one, short of #2601's
-    /// scan deadline) starts none, the startup warm counts as the first scan, and after it ends a stale show scans
-    /// again.
+    /// #2598 (QA q1585 n1): never two scans at once: a show while a scan runs starts none, the startup warm counts as
+    /// the first scan, and after it ends a stale show scans again.
     func testNoTwoScansRunAtOnce() async {
         let source = FakeSource(["Code"], hold: true)
         let clock = Clock()
         let model = makeModel(source, clock: clock)
         XCTAssertTrue(model.warm(), "startup warms the scan")
-        clock.now += LauncherModel.scanDeadline - 1
+        clock.now += 29
         XCTAssertFalse(model.willShow(), "a second scan started while the first ran")
         XCTAssertFalse(model.warm())
         source.release()
@@ -427,7 +466,7 @@ final class LauncherAppTests: XCTestCase {
         XCTAssertEqual(source.scans, 1)
         XCTAssertEqual(source.maxConcurrent, 1)
         // The age counts from a scan's start: the warm scan started rescanAge ago, so this show scans again.
-        clock.now += LauncherModel.rescanAge - (LauncherModel.scanDeadline - 1)
+        clock.now += LauncherModel.rescanAge - 29
         XCTAssertTrue(model.willShow(), "a show after the warm scan ended and went stale scans again")
         await model.waitForScan()
         XCTAssertEqual(source.scans, 2)
@@ -654,60 +693,67 @@ final class LauncherAppTests: XCTestCase {
         launcher.finishAll()
     }
 
-    /// #2601 (QA q1592 n3): a scan that never returns (an offline redirected folder) is given up at `scanDeadline`:
-    /// a show before it starts nothing, a show at it starts a new scan; the given-up scan's late entries are dropped
-    /// (even when they arrive before the newer scan's), and only the newer scan installs.
-    func testHungScanIsGivenUpAtTheDeadlineAndItsLateEntriesAreDropped() async {
+    /// #2600 (QA q1593 n1): a scan that hangs (an offline redirected folder) is never joined by a second one, however
+    /// long it runs and whatever the clock says (#2601 gave it up after 30 s and started another, and each given-up
+    /// walk kept a thread): shows an hour later and with the clock set back start nothing. When it finally returns,
+    /// its entries are installed (it is the only scan), and the next stale show scans again.
+    func testHungScanBlocksEveryNewScanAndInstallsWhenItEnds() async {
         let source = FakeSource([], gatedEach: true, script: [["Code"], ["Code", "Code Example"]])
         let clock = Clock()
         let model = makeModel(source, clock: clock)
         XCTAssertTrue(model.willShow(), "the first show scans")
-        // The first scan must have called the source before the second starts, so the script's order holds.
         let firstStarted = await eventually { source.scans == 1 }
         XCTAssertTrue(firstStarted, "the first scan did not start")
         await model.update(query: "code")
-        clock.now += LauncherModel.scanDeadline - 1
-        XCTAssertFalse(model.willShow(), "a show before the deadline waits for the scan in flight")
-        clock.now += 1
-        XCTAssertTrue(model.willShow(), "a show at the deadline gives the hung scan up and scans again")
-        let secondStarted = await eventually { source.scans == 2 }
-        XCTAssertTrue(secondStarted, "the second scan did not start")
-        XCTAssertFalse(model.willShow(), "the new scan is in flight and inside its own deadline")
-        // The given-up scan ends first: dropped, and the newer scan is still the one in flight.
+        clock.now += 30
+        XCTAssertFalse(model.willShow(), "a show at #2601's old deadline started a second scan")
+        clock.now += 3600
+        XCTAssertFalse(model.willShow(), "a show an hour on started a second scan")
+        clock.now -= 7200
+        XCTAssertFalse(model.willShow(), "a show with the clock set back started a second scan")
+        XCTAssertFalse(model.warm())
         source.release(scan: 1)
-        let handled = await eventually { model.droppedScans + model.scanGeneration >= 1 }
-        XCTAssertTrue(handled, "the first scan's entries never arrived")
-        XCTAssertEqual(model.droppedScans, 1)
-        XCTAssertEqual(model.scanGeneration, 0, "the given-up scan's entries were installed")
-        XCTAssertEqual(model.rows.count, 0)
+        await model.waitForScan()
+        XCTAssertEqual(source.scans, 1, "no scan started beside the hung one")
+        XCTAssertEqual(source.maxConcurrent, 1)
+        XCTAssertEqual(model.scanGeneration, 1, "the late scan's entries were installed")
+        XCTAssertEqual(model.rows.map(\.title), ["Code"], "the late scan filled the rows of the query typed")
+        // The clock is now before that scan's start: the next show scans again (the set-back rule of #2575).
+        XCTAssertTrue(model.willShow())
         source.release(scan: 2)
         await model.waitForScan()
-        XCTAssertEqual(model.scanGeneration, 1)
-        XCTAssertEqual(model.rows.map(\.title), ["Code", "Code Example"], "the newer scan's entries are the rows")
         XCTAssertEqual(source.scans, 2)
+        await model.update(query: "code")
+        XCTAssertEqual(model.rows.map(\.title), ["Code", "Code Example"])
     }
 
-    /// #2601 (QA q1592 n3): with the clock set back while a scan runs, its age cannot be told, so a show gives it up
-    /// and scans again (as a stale scan's age rescans); the given-up scan's entries are dropped when they arrive.
-    func testClockSetBackGivesUpAScanInFlight() async {
-        let source = FakeSource([], gatedEach: true, script: [["Code"], ["Code", "Code Example"]])
-        let clock = Clock()
-        let model = makeModel(source, clock: clock)
-        XCTAssertTrue(model.willShow())
-        let firstStarted = await eventually { source.scans == 1 }
-        XCTAssertTrue(firstStarted, "the first scan did not start")
-        clock.now -= 1
-        XCTAssertTrue(model.willShow(), "a set-back clock gives the scan in flight up")
-        let secondStarted = await eventually { source.scans == 2 }
-        XCTAssertTrue(secondStarted, "the second scan did not start")
-        source.release(scan: 2)
-        await model.waitForScan()
-        source.release(scan: 1)
-        let dropped = await eventually { model.droppedScans == 1 }
-        XCTAssertTrue(dropped, "the given-up scan's late entries were not dropped")
-        XCTAssertEqual(model.scanGeneration, 1)
+    /// #2600 (QA q1593 n2): Enter's launch token is taken in the key handler itself (`LauncherEnterLaunch.start`),
+    /// before its Task runs: an autorepeat Enter in the same turn launches nothing more, and an Esc (the popup hid)
+    /// and a new show before the open ends make its result stale, never a hide of the new show.
+    func testEnterLaunchTakesItsTokenBeforeTheTaskRuns() async {
+        let source = FakeSource(["Code"])
+        let launcher = ControlledLauncher()
+        let model = await typed("code", source: source, launcher: launcher)
+        guard case .launch(let shortcut) = model.action(for: .enter) else { return XCTFail("no app row") }
+        var results: [LauncherLaunchResult] = []
+        let task = LauncherEnterLaunch.start(shortcut, model: model) { results.append($0) }
+        // The same main-queue turn: no await between the key and these.
+        XCTAssertTrue(model.launching, "launching was not set in the key handler")
+        XCTAssertEqual(model.action(for: .enter), LauncherAction.none, "an autorepeat Enter would launch again")
+        model.reset()  // Esc before the Task ran
+        model.willShow()
         await model.update(query: "code")
-        XCTAssertEqual(model.rows.map(\.title), ["Code", "Code Example"], "the late older entries did not replace them")
+        let started = await settle { launcher.calls.count == 1 }
+        XCTAssertTrue(started, "the launch did not start")
+        launcher.complete(0, code: 42)
+        await task.value
+        XCTAssertEqual(launcher.calls.count, 1)
+        guard case .stale? = results.last else {
+            launcher.finishAll()
+            return XCTFail("the launch took the new show as its own: \(results)")
+        }
+        XCTAssertEqual(results.count, 1)
+        launcher.finishAll()
     }
 
     /// Hiding empties the rows and the error but keeps the scan.

@@ -113,10 +113,8 @@ public final class LauncherModel {
     public nonisolated static let maxRows = 8
     /// #2575: a popup show rescans the Start menu when the last scan is this old (seconds) or older.
     public nonisolated static let rescanAge: TimeInterval = 60
-    /// #2601 (QA q1592 n3): a scan still running this long after it started (seconds; an offline redirected folder can
-    /// hang the walk) is given up: the next show starts a new one, and the given-up scan's entries are dropped if they
-    /// ever arrive.
-    public nonisolated static let scanDeadline: TimeInterval = 30
+    /// #2600 (QA q1593 n1): the name of the Thread a scan runs on (the tests check the scan ran there).
+    public nonisolated static let scanThreadName = "ProsperStartMenuScan"
 
     private let preferences: any LauncherPreferences
     /// Nil: no currency step (the self-test and the tests; the shell passes one).
@@ -133,13 +131,10 @@ public final class LauncherModel {
     private var apps: (apps: [AppEntry], lower: [String])?
     /// #2575: when the last scan started, by `clock`.
     private var scannedAt: Date?
-    /// #2598 (QA q1585 n1): the scan in flight, nil when none; never two at once. #2601: a scan past `scanDeadline` is
-    /// given up (this is cleared and `scanID` moves on), so only the newest scan's entries are ever installed.
+    /// #2598 (QA q1585 n1): the scan in flight, nil when none; never two at once. #2600 (QA q1593 n1): it stays set
+    /// until its thread returns, however long that takes, so a hung walk never has a second one started beside it
+    /// (#2601's deadline, which gave a hung scan up and started another, is gone: each given-up scan pinned a thread).
     private var scanTask: Task<Void, Never>?
-    /// #2601 (QA q1592 n3): the id of the scan whose entries are installed when they arrive; bumped per scan started.
-    private var scanID = 0
-    /// #2601: entries of a given-up scan that arrived late and were dropped (the log and the tests).
-    public private(set) var droppedScans = 0
     /// #2598: bumped each time a scan's entries arrive.
     public private(set) var scanGeneration = 0
     /// #2598: an `update` is computing its answer; arriving scan entries leave the rows to it.
@@ -171,37 +166,41 @@ public final class LauncherModel {
         self.clock = clock
     }
 
-    /// #2575: the popup is about to show. #2598 (QA q1585 n1): starts a scan of the Start menu OFF the loop thread (a
-    /// detached task) on the first show, and again when the last scan started `rescanAge` ago or more or in the future
+    /// #2575: the popup is about to show. #2598 (QA q1585 n1): starts a scan of the Start menu OFF the loop thread on
+    /// the first show, and again when the last scan started `rescanAge` ago or more or in the future
     /// (the clock was set back), unless one is already running; it never waits for it. The popup shows at once with
     /// the last scan's rows (none before the first scan ends), and the new entries arrive through `onChange`. Returns
-    /// true when it started a scan. #2601 (QA q1592 n3): a scan still running `scanDeadline` after it started (or
-    /// with the clock set back since) is given up and a new one starts; the given-up scan's entries are dropped when
-    /// they arrive (`scanFinished`), so two scans may run but only the newest one installs.
+    /// true when it started a scan. #2600 (QA q1593 n1): the walk runs on a Thread of its own (`scanOffLoop`, as
+    /// `StartMenuLaunch.openOffLoop` does), never a cooperative-pool thread; and while a scan's thread still runs, no
+    /// show starts another, whatever its age or the clock says (#2601 gave a scan up after 30 s and started a new one:
+    /// with a folder that stays hung each given-up walk kept a pool thread, and after as many as the cores every async
+    /// hop stalled). A scan that ends late installs its entries (it is the newest scan; none started beside it).
     @discardableResult
     public func willShow() -> Bool {
         guard let source else { return false }
+        if scanTask != nil { return false }
         let now = clock()
-        if scanTask != nil {
-            if let scannedAt {
-                let age = now.timeIntervalSince(scannedAt)
-                if age >= 0, age < Self.scanDeadline { return false }
-            }
-            // Given up: its Task runs on, its entries no longer match `scanID`. The rescan age does not apply, as
-            // that scan never ended.
-            scanTask = nil
-        } else if let scannedAt {
+        if let scannedAt {
             let age = now.timeIntervalSince(scannedAt)
             if age >= 0, age < Self.rescanAge { return false }
         }
         scannedAt = now
-        scanID &+= 1
-        let mine = scanID
         scanTask = Task { [weak self] in
-            let entries = await Task.detached(priority: .utility) { source.scan() }.value
-            self?.scanFinished(entries, scan: mine)
+            let entries = await Self.scanOffLoop(source)
+            self?.scanFinished(entries)
         }
         return true
+    }
+
+    /// #2600 (QA q1593 n1): `source.scan()` on a new Thread (named `scanThreadName`), the caller suspended on a
+    /// continuation meanwhile: a walk that blocks (an offline redirected folder) holds that one thread only, never a
+    /// thread of the cooperative pool the main actor's async work and the launcher's answers need.
+    nonisolated static func scanOffLoop(_ source: any AppCatalogSource & Sendable) async -> [AppEntry] {
+        await withCheckedContinuation { continuation in
+            let thread = Thread { continuation.resume(returning: source.scan()) }
+            thread.name = scanThreadName
+            thread.start()
+        }
     }
 
     /// #2598 (QA q1585 n1): the scan at startup (runShell), so the first show already has rows. `willShow`'s rules.
@@ -214,13 +213,8 @@ public final class LauncherModel {
     }
 
     /// #2598: a scan's entries, on the main actor: kept in the catalog, and the rows for the current query filled in
-    /// when no answer is shown or being computed for it. #2601: the entries of a scan given up at its deadline
-    /// (`scan` is not the current `scanID`) are dropped, and the newer scan's `scanTask` is left in place.
-    private func scanFinished(_ entries: [AppEntry], scan: Int) {
-        guard scan == scanID else {
-            droppedScans &+= 1
-            return
-        }
+    /// when no answer is shown or being computed for it. #2600: only one scan ever runs, so its entries always install.
+    private func scanFinished(_ entries: [AppEntry]) {
         scanTask = nil
         guard let catalog else { return }
         catalog.install(apps: entries)
@@ -304,10 +298,12 @@ public final class LauncherModel {
     /// arrives after the popup hid (`reset()`, which also cleared `launching`) is `.stale`, whatever it was: no error
     /// line, `launching` left to the newer show (it may hold a newer launch), and the popup only logs it
     /// (`LauncherLaunchEnd`), so an old launch never hides the popup being typed in.
-    public func launch(_ shortcut: URL) async -> LauncherLaunchResult {
-        launching = true
-        let mine = generation
-        let show = showGeneration
+    /// #2600 (QA q1593 n2): `token` is taken by `beginLaunch()` in the key handler itself, before any Task runs, so
+    /// an Esc or a WA_INACTIVE in between cannot make the launch belong to the next show, and an autorepeat Enter finds
+    /// `launching` already set.
+    public func launch(_ shortcut: URL, token: LauncherLaunchToken) async -> LauncherLaunchResult {
+        let mine = token.generation
+        let show = token.show
         let code = await open(shortcut)
         let failure = StartMenuLaunch.failure(code: code, shortcut: shortcut)
         if let failure { lastLaunchFailure = failure }
@@ -325,6 +321,19 @@ public final class LauncherModel {
             onChange()
         }
         return .failed(failure)
+    }
+
+    /// #2600 (QA q1593 n2): the start of a launch, synchronous, in the key handler that saw Enter return `.launch`:
+    /// `launching` is set (a second Enter, autorepeat included, now does nothing) and the query and show generations
+    /// are captured as they are at that key, for `launch(_:token:)`.
+    public func beginLaunch() -> LauncherLaunchToken {
+        launching = true
+        return LauncherLaunchToken(generation: generation, show: showGeneration)
+    }
+
+    /// `beginLaunch()` and then the launch, in one call (the tests that do not care when the token is taken).
+    public func launch(_ shortcut: URL) async -> LauncherLaunchResult {
+        await launch(shortcut, token: beginLaunch())
     }
 
     /// #2598: the last failed launch's line, kept after the popup hid (for the report).
@@ -422,6 +431,29 @@ public enum LauncherActivation {
             return false
         }
         return true
+    }
+}
+
+/// #2600 (QA q1593 n2): which query (`generation`) and show a launch belongs to, taken when its Enter was handled.
+public struct LauncherLaunchToken: Equatable, Sendable {
+    let generation: Int
+    let show: Int
+}
+
+/// #2600 (QA q1593 n2): Enter's launch from the popup's key handler, with no window. The token (`beginLaunch`) is
+/// taken synchronously, in the handler's own main-queue turn; only the open and its end run in the Task. Before, the
+/// Task took it one turn late: an Esc or WA_INACTIVE in between made the launch belong to the next show, and two
+/// autorepeat Enters before the Task ran made two launches.
+@MainActor
+public enum LauncherEnterLaunch {
+    @discardableResult
+    public static func start(_ shortcut: URL, model: LauncherModel,
+                             end: @escaping @MainActor (LauncherLaunchResult) -> Void) -> Task<Void, Never> {
+        let token = model.beginLaunch()
+        return Task { @MainActor in
+            let result = await model.launch(shortcut, token: token)
+            end(result)
+        }
     }
 }
 
@@ -688,9 +720,8 @@ public final class LauncherPopup {
             // #2575: hidden only on success; a failure stays open with the model's error line shown, and is reported.
             // #2598: the open runs off the loop thread; the popup acts when it ends. #2601 (QA q1592 n1): a result
             // that arrives after this show was hidden is only logged (LauncherLaunchEnd), never a hide of a newer show.
-            let model = self.model
-            Task { @MainActor [weak self] in
-                let result = await model.launch(shortcut)
+            // #2600 (QA q1593 n2): the token is taken in this key's handler (LauncherEnterLaunch), not in a Task.
+            LauncherEnterLaunch.start(shortcut, model: model) { [weak self] result in
                 guard let self else { return }
                 LauncherLaunchEnd.apply(result, hide: { self.hide() }, report: self.report)
             }

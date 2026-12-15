@@ -120,7 +120,9 @@ final class ClipboardListTests: XCTestCase {
         session.key(.down)
         let action = session.key(.enter)
         XCTAssertEqual(action, .copyAndPaste(store.items.last ?? row("missing")))
-        XCTAssertEqual(harness.events, ["foreground", "copy second", "hide", "restore \(0x1234)", "send 4"])
+        XCTAssertEqual(harness.events, ["foreground", "copy second", "hide", "restore \(0x1234)", "facts \(0x1234)",
+                                        "focus \(0x1234)", "send 4"])
+        XCTAssertEqual(recorder.pauses, [], "a target whose focus is ready at once is not waited for")
         XCTAssertEqual(recorder.restored, [0x1234])
         XCTAssertEqual(recorder.batches.count, 1)
         let batch = recorder.batches.last ?? []
@@ -146,6 +148,85 @@ final class ClipboardListTests: XCTestCase {
         XCTAssertEqual(recorder.batches.count, 0)
         XCTAssertEqual(harness.reports.count, 1)
         XCTAssertTrue(harness.reports.first?.contains("refused") == true)
+    }
+
+    /// #2600 (QA q1589 n2): an elevated target (or one whose token did not answer) is restored but gets no Ctrl+V
+    /// (UIPI would drop it while SendInput still counted it in): copied only, reported. With Prosper itself elevated
+    /// the same target is pasted into.
+    func testElevatedTargetIsRestoredButCopiedOnly() {
+        let unanswered = ProcessFactsCache.Facts(opened: true, exe: "example.exe", elevated: nil)
+        let elevated = ProcessFactsCache.Facts(opened: true, exe: "example.exe", elevated: true)
+        for facts in [elevated, unanswered] {
+            let store = FakeStore([row("only")])
+            let harness = Harness()
+            let (session, recorder) = makeSession(store, harness: harness)
+            recorder.targetFacts = facts
+            session.willShow()
+            let item = store.items.first ?? row("missing")
+            XCTAssertEqual(session.copyAndPaste(item), .copiedOnly, "\(facts)")
+            XCTAssertEqual(harness.events, ["foreground", "copy only", "hide", "restore \(0x1234)", "facts \(0x1234)"],
+                           "\(facts)")
+            XCTAssertEqual(recorder.batches.count, 0, "\(facts)")
+            XCTAssertEqual(harness.reports.count, 1, "\(facts)")
+            XCTAssertTrue(harness.reports.first?.contains("elevated") == true, "\(facts)")
+        }
+        let store = FakeStore([row("only")])
+        let harness = Harness()
+        let (session, recorder) = makeSession(store, harness: harness)
+        recorder.targetFacts = elevated
+        recorder.ownElevated = true
+        session.willShow()
+        XCTAssertEqual(session.copyAndPaste(store.items.first ?? row("missing")), .pasted)
+        XCTAssertEqual(recorder.batches.count, 1, "an elevated Prosper pastes into an elevated window")
+    }
+
+    /// #2600 (QA q1589 n2): when UIPI blocks the paste: an elevated target, an unanswered token, a process that did
+    /// not open; never when Prosper is elevated or the window has no process; a plain target is pasted into.
+    func testUipiBlocksTable() {
+        typealias Facts = ProcessFactsCache.Facts
+        let plain = Facts(opened: true, exe: "example.exe", elevated: false)
+        let elevated = Facts(opened: true, exe: "example.exe", elevated: true)
+        let unanswered = Facts(opened: true, exe: "example.exe", elevated: nil)
+        let unopened = Facts(opened: false, exe: nil, elevated: nil)
+        XCTAssertFalse(ClipboardListSession.uipiBlocks(target: plain, ownElevated: false))
+        XCTAssertTrue(ClipboardListSession.uipiBlocks(target: elevated, ownElevated: false))
+        XCTAssertTrue(ClipboardListSession.uipiBlocks(target: unanswered, ownElevated: false))
+        XCTAssertTrue(ClipboardListSession.uipiBlocks(target: unopened, ownElevated: false))
+        XCTAssertFalse(ClipboardListSession.uipiBlocks(target: nil, ownElevated: false))
+        for facts in [plain, elevated, unanswered, unopened] {
+            XCTAssertFalse(ClipboardListSession.uipiBlocks(target: facts, ownElevated: true), "\(facts)")
+        }
+    }
+
+    /// #2600 (QA q1589 n3): a target that takes its focus late is probed every 5 ms until it has it, then pasted into,
+    /// with nothing reported.
+    func testPasteWaitsForTheTargetsFocus() {
+        let store = FakeStore([row("only")])
+        let harness = Harness()
+        let (session, recorder) = makeSession(store, harness: harness)
+        recorder.focusLateProbes = 3
+        session.willShow()
+        XCTAssertEqual(session.copyAndPaste(store.items.first ?? row("missing")), .pasted)
+        XCTAssertEqual(recorder.pauses, [5, 5, 5])
+        XCTAssertEqual(harness.events.filter { $0.hasPrefix("focus") }.count, 4)
+        XCTAssertEqual(harness.events.last, "send 4", "Ctrl+V after the focus was seen")
+        XCTAssertEqual(harness.reports, [])
+    }
+
+    /// #2600 (QA q1589 n3): a target whose focus never shows is waited for 50 ms in all, then Ctrl+V is sent anyway,
+    /// reported.
+    func testFocusNeverSeenIsWaitedFiftyMillisecondsThenSent() {
+        let store = FakeStore([row("only")])
+        let harness = Harness()
+        let (session, recorder) = makeSession(store, harness: harness)
+        recorder.focusLateProbes = nil
+        session.willShow()
+        XCTAssertEqual(session.copyAndPaste(store.items.first ?? row("missing")), .pasted)
+        XCTAssertEqual(recorder.pauses.reduce(0, +), ClipboardListSession.focusWaitMilliseconds)
+        XCTAssertEqual(recorder.pauses.count, 10)
+        XCTAssertEqual(recorder.batches.count, 1)
+        XCTAssertEqual(harness.reports.count, 1)
+        XCTAssertTrue(harness.reports.first?.contains("50 ms") == true)
     }
 
     /// No window in front at show, or only the list itself: nothing to paste into; copied only, reported.
@@ -257,6 +338,76 @@ final class ClipboardListTests: XCTestCase {
         for _ in 0..<19 { list.moveSelection(by: -1) }
         XCTAssertEqual(list.firstVisible, 0)
         XCTAssertEqual(list.rowLines.first, "> 1. [text] row 0")
+    }
+
+    /// #2600 (QA q1589 n6): with no row selected, or a selection no longer listed, Down (and Up) select the first row,
+    /// not the second.
+    func testNilSelectionDownSelectsTheFirstRow() {
+        let store = FakeStore([row("first"), row("second", minutesAgo: 2), row("third", minutesAgo: 3)])
+        let list = model(store)
+        for stale in [nil, Foundation.UUID()] as [Foundation.UUID?] {
+            for delta in [1, -1] {
+                list.selection = stale
+                list.moveSelection(by: delta)
+                XCTAssertEqual(list.selectedIndex, 0, "selection \(String(describing: stale)), delta \(delta)")
+            }
+        }
+        var changes = 0
+        list.onChange = { changes += 1 }
+        list.moveSelection(by: -1)
+        XCTAssertEqual(changes, 0, "Up on the first row changes nothing")
+        list.moveSelection(by: 1)
+        XCTAssertEqual(list.selectedIndex, 1, "a selected row still moves by one")
+        XCTAssertEqual(changes, 1)
+    }
+
+    /// #2600 (QA q1589 n4): a store change while the list is shown (a capture, a trim) is read on the next refresh
+    /// check: the rows redraw and the selected row stays selected; with no change nothing is redrawn.
+    func testStoreChangeWhileShownRefreshesTheRows() {
+        let store = FakeStore([row("first"), row("second", minutesAgo: 2)])
+        let list = model(store)
+        list.moveSelection(by: 1)
+        var changes = 0
+        list.onChange = { changes += 1 }
+        XCTAssertFalse(list.refreshIfStoreChanged(), "nothing changed")
+        XCTAssertEqual(changes, 0)
+        store.items.insert(row("captured", minutesAgo: 0), at: 0)
+        XCTAssertTrue(list.refreshIfStoreChanged())
+        XCTAssertEqual(list.rows.map(\.preview), ["captured", "first", "second"])
+        XCTAssertEqual(list.selectedItem?.preview, "second", "the selection follows its row")
+        XCTAssertEqual(changes, 1)
+        XCTAssertFalse(list.refreshIfStoreChanged(), "read once per change")
+        store.items[0].pinned = true
+        XCTAssertTrue(list.refreshIfStoreChanged(), "a pin made elsewhere is a change too")
+        store.items[1].title = "renamed"
+        XCTAssertTrue(list.refreshIfStoreChanged(), "a rename made elsewhere")
+        store.items[1].createdAt = Self.now
+        XCTAssertTrue(list.refreshIfStoreChanged(), "a row moved to now (a copy of the same text again)")
+        store.items.removeLast()
+        XCTAssertTrue(list.refreshIfStoreChanged(), "the last row trimmed")
+        XCTAssertEqual(list.rows.count, 2)
+        XCTAssertFalse(list.refreshIfStoreChanged())
+    }
+
+    /// #2600 (QA q1589 n4): Enter on a row the store dropped since the last read (trimmed at its cap) copies nothing:
+    /// the rows are read again and the selection moves; the next Enter copies the row now shown selected. A change
+    /// that keeps the selected row does not stop Enter.
+    func testEnterOnATrimmedRowRefreshesInsteadOfCopying() {
+        let store = FakeStore([row("first"), row("second", minutesAgo: 2), row("third", minutesAgo: 3)])
+        let harness = Harness()
+        let (session, recorder) = makeSession(store, harness: harness)
+        session.willShow()
+        session.key(.down)
+        let second = session.model.selectedItem ?? row("missing")
+        store.items.removeAll { $0.id == second.id }
+        XCTAssertEqual(session.key(.enter), ClipboardListAction.none, "a trimmed row was copied")
+        XCTAssertEqual(harness.events, ["foreground"], "no copy, no hide")
+        XCTAssertEqual(session.model.rows.map(\.preview), ["first", "third"])
+        XCTAssertEqual(session.model.selectedItem?.preview, "third")
+        store.items.insert(row("captured", minutesAgo: 0), at: 0)
+        let third = store.items.last ?? row("missing")
+        XCTAssertEqual(session.key(.enter), .copyAndPaste(third), "a change that kept the selected row")
+        XCTAssertEqual(recorder.batches.count, 1)
     }
 
     /// willShow reads the store again and starts empty: no query, all kinds, the first row selected.

@@ -5,7 +5,8 @@
 // the window that was in front before the list opened (#2598: and moves it to the top, as the Mac's re-record does;
 // Shift+Enter and Alt+Enter are ignored); Ctrl+P pins or unpins; Shift+Delete or Ctrl+Delete removes, and so does a
 // plain Delete with the search empty or the caret at its end (#2598, QA q1589 n1; elsewhere it edits the search); Tab
-// steps the kind filter; Esc and losing focus hide.
+// steps the kind filter; Esc and losing focus hide. #2600 (QA q1589): the rows are read again while the list is shown
+// (n4); Enter into an elevated window copies only (n2) and waits briefly for the target's focus before Ctrl+V (n3).
 //
 //   ClipboardListStore     the store seam: the rows, pin, delete (ClipboardStore conforms; tests pass a fake).
 //   ClipboardListModel     the list's logic, with no window: query, filter, groups, rows, selection, keys to actions.
@@ -142,14 +143,16 @@ public final class ClipboardListModel {
     public private(set) var groups: [ClipboardHistoryModel.Group] = []
     /// The rows in draw order (`groups` flattened).
     public private(set) var rows: [ClipboardItem] = []
-    /// The selected row's id; nil when there are no rows.
-    public private(set) var selection: Foundation.UUID?
+    /// The selected row's id; nil when there are no rows (#2600: the tests set it, for the nil-selection rows).
+    public internal(set) var selection: Foundation.UUID?
     /// The index in `rows` of the first drawn row.
     public private(set) var firstVisible = 0
     /// Called after the rows, the query, the filter or the selection changed (the window redraws its lines).
     public var onChange: @MainActor () -> Void = {}
 
     private let store: any ClipboardListStore
+    /// #2600 (QA q1589 n4): the store's rows as of the last read (`recompute`), to tell a change under the list.
+    private var lastSeen: [ClipboardItem] = []
     private let now: () -> Date
     private let calendar: Calendar
 
@@ -214,12 +217,36 @@ public final class ClipboardListModel {
         onChange()
     }
 
-    /// Up (negative) or Down (positive) one row, kept inside the rows, scrolled into view.
+    /// #2600 (QA q1589 n4): `refresh()` when the store's rows differ from the last read; true when they did. The
+    /// window calls it on a timer while the list is shown (nothing tells the list of a store change: a capture, a
+    /// trim at the store's cap, a delete elsewhere), and Enter calls it before it copies.
+    @discardableResult
+    public func refreshIfStoreChanged() -> Bool {
+        guard !Self.sameRows(store.items, lastSeen) else { return false }
+        refresh()
+        return true
+    }
+
+    /// #2600: the same rows as drawn: ids in the same order and each one's pin, date and title unchanged
+    /// (ClipboardItem's own `==` compares the id only, so a pin or a rename made elsewhere would not show).
+    static func sameRows(_ left: [ClipboardItem], _ right: [ClipboardItem]) -> Bool {
+        guard left.count == right.count else { return false }
+        return zip(left, right).allSatisfy {
+            $0.id == $1.id && $0.pinned == $1.pinned && $0.createdAt == $1.createdAt && $0.title == $1.title
+        }
+    }
+
+    /// Up (negative) or Down (positive) one row, kept inside the rows, scrolled into view. #2600 (QA q1589 n6): with
+    /// no row selected (or the selected one no longer listed), either key selects the first row.
     public func moveSelection(by delta: Int) {
         guard !rows.isEmpty, delta != 0 else { return }
-        let current = selectedIndex ?? 0
-        let next = delta < 0 ? max(current - 1, 0) : min(current + 1, rows.count - 1)
-        guard next != current || selection == nil else { return }
+        let next: Int
+        if let current = selectedIndex {
+            next = delta < 0 ? max(current - 1, 0) : min(current + 1, rows.count - 1)
+            guard next != current else { return }
+        } else {
+            next = 0
+        }
         selection = rows[next].id
         scrollToSelection()
         onChange()
@@ -241,6 +268,10 @@ public final class ClipboardListModel {
         case .escape:
             return .hide
         case .enter:
+            // #2600 (QA q1589 n4): a row trimmed or deleted since the last read is not copied (its text is gone):
+            // the rows are read again and redrawn, the selection moved off it, and the user sees what Enter will take.
+            let chosen = selection
+            if refreshIfStoreChanged(), selection != chosen { return .none }
             guard let item = selectedItem else { return .none }
             return .copyAndPaste(item)
         case .togglePin:
@@ -322,7 +353,8 @@ public final class ClipboardListModel {
     }
 
     private func recompute() {
-        let kept = ClipboardHistoryModel.filter(store.items, query: query, kind: filter)
+        lastSeen = store.items
+        let kept = ClipboardHistoryModel.filter(lastSeen, query: query, kind: filter)
         groups = ClipboardHistoryModel.sections(kept, now: now(), calendar: calendar)
         rows = groups.flatMap(\.items)
     }
@@ -348,13 +380,24 @@ public protocol ClipboardPasteSystem: AnyObject {
     func setForegroundWindow(_ window: Int) -> Bool
     /// One SendInput call for `keys`; the number of events inserted.
     func send(_ keys: [SyntheticKey]) -> Int
+    /// #2600 (QA q1589 n2): the facts (opened, elevation) of the process that owns `window`, through
+    /// `ProcessFactsCache`; nil when the window has no process (gone).
+    func processFacts(of window: Int) -> ProcessFactsCache.Facts?
+    /// #2600 (QA q1589 n2): Prosper's own process runs elevated (UIPI then lets its input into any window).
+    func ownProcessElevated() -> Bool
+    /// #2600 (QA q1589 n3): `window` is the foreground window and its thread has a focus window (GetGUIThreadInfo's
+    /// hwndFocus): a Ctrl+V sent now reaches a control.
+    func focusReady(in window: Int) -> Bool
+    /// #2600 (QA q1589 n3): blocks the loop thread for `milliseconds` (Sleep), between two `focusReady` probes.
+    func pause(milliseconds: Int)
 }
 
 /// #2571: how Enter ended.
 public enum ClipboardPasteOutcome: Equatable, Sendable {
     /// Copied, the list hidden, the previous window restored and Ctrl+V sent.
     case pasted
-    /// Copied and hidden, but not pasted (no previous window, the restore refused, or SendInput blocked); reported.
+    /// Copied and hidden, but not pasted (no previous window, the restore refused, the target elevated (#2600), or
+    /// SendInput blocked); reported.
     case copiedOnly
     /// The copy failed (busy clipboard, an image row, a row whose text is gone); the list stays open; reported.
     case copyFailed
@@ -376,6 +419,23 @@ public final class ClipboardListSession {
     /// VK_CONTROL and 'V' (WinUser.h).
     public nonisolated static let vkControl: UInt16 = 0x11
     public nonisolated static let vkV: UInt16 = 0x56
+    /// #2600 (QA q1589 n3): after the restore, the target's focus is waited for at most this long (milliseconds),
+    /// probed every `focusPollMilliseconds`; then Ctrl+V is sent whether or not it was seen.
+    public nonisolated static let focusWaitMilliseconds = 50
+    public nonisolated static let focusPollMilliseconds = 5
+
+    /// #2600 (QA q1589 n2): whether UIPI would drop Prosper's SendInput into the target, silently (SendInput still
+    /// returns the full count, so the old count check read it as pasted). Never when Prosper itself runs elevated, nor
+    /// when the window has no process (the restore has failed already then). Otherwise blocked when the target is
+    /// elevated, when its token did not answer (a medium process is refused a higher one's token), and when the
+    /// process did not open at all: a paste that is not sent costs the user one Ctrl+V; a paste that is lost costs a
+    /// paste they think happened, so an unknown target is copy-only (as SecureFocus fails closed).
+    public nonisolated static func uipiBlocks(target: ProcessFactsCache.Facts?, ownElevated: Bool) -> Bool {
+        if ownElevated { return false }
+        guard let target else { return false }
+        guard target.opened, let elevated = target.elevated else { return true }
+        return elevated
+    }
 
     public let model: ClipboardListModel
     private let system: any ClipboardPasteSystem
@@ -448,6 +508,17 @@ public final class ClipboardListSession {
                 + "Ctrl+V")
             return .copiedOnly
         }
+        // #2600 (QA q1589 n2): restored first (the user's Ctrl+V then lands there), but no input is sent where UIPI
+        // would drop it.
+        if Self.uipiBlocks(target: system.processFacts(of: target), ownElevated: system.ownProcessElevated()) {
+            report("clipboard list: the previous window runs elevated (or its process could not be read), where "
+                + "Windows drops Prosper's keystrokes; copied only, paste with Ctrl+V")
+            return .copiedOnly
+        }
+        if !waitForFocus(in: target) {
+            report("clipboard list: the previous window had no focused control after "
+                + "\(Self.focusWaitMilliseconds) ms; Ctrl+V sent anyway")
+        }
         let keys = Self.pasteKeys
         let inserted = system.send(keys)
         guard inserted == keys.count else {
@@ -456,6 +527,20 @@ public final class ClipboardListSession {
             return .copiedOnly
         }
         return .pasted
+    }
+
+    /// #2600 (QA q1589 n3): some windows (Java, Electron) take the focus a little after SetForegroundWindow returns
+    /// and drop a Ctrl+V sent before. Probes `focusReady` until it holds, pausing `focusPollMilliseconds` between
+    /// probes, `focusWaitMilliseconds` in all at most: a window that is ready at once is not waited for at all (no
+    /// blind sleep). False when it never held.
+    func waitForFocus(in target: Int) -> Bool {
+        var waited = 0
+        while !system.focusReady(in: target) {
+            guard waited < Self.focusWaitMilliseconds else { return false }
+            system.pause(milliseconds: Self.focusPollMilliseconds)
+            waited += Self.focusPollMilliseconds
+        }
+        return true
     }
 }
 
@@ -467,13 +552,41 @@ public final class ClipboardPasteRecorder: ClipboardPasteSystem {
     public var refuseRestore = false
     public private(set) var restored: [Int] = []
     public private(set) var batches: [[SyntheticKey]] = []
-    /// Every call in order: "foreground", "restore <n>", "send <count>".
+    /// Every call in order: "foreground", "restore <n>", "facts <n>", "focus <n>" (each probe), "send <count>".
     public private(set) var calls: [String] = []
     /// Also told each call, so a test can interleave the window's hide with these.
     public var log: (String) -> Void = { _ in }
 
+    /// #2600: the target's process facts (default: opened, not elevated) and Prosper's own elevation.
+    public var targetFacts: ProcessFactsCache.Facts? = ProcessFactsCache.Facts(opened: true, exe: "example.exe",
+                                                                                 elevated: false)
+    public var ownElevated = false
+    /// #2600: how many `focusReady` probes answer false before one answers true (nil: never true).
+    public var focusLateProbes: Int? = 0
+    private var focusProbes = 0
+    /// #2600: every pause asked for, in milliseconds.
+    public private(set) var pauses: [Int] = []
+
     public init(foreground: Int) {
         self.foreground = foreground
+    }
+
+    public func processFacts(of window: Int) -> ProcessFactsCache.Facts? {
+        record("facts \(window)")
+        return targetFacts
+    }
+
+    public func ownProcessElevated() -> Bool { ownElevated }
+
+    public func focusReady(in window: Int) -> Bool {
+        focusProbes += 1
+        record("focus \(window)")
+        guard let late = focusLateProbes else { return false }
+        return focusProbes > late
+    }
+
+    public func pause(milliseconds: Int) {
+        pauses.append(milliseconds)
     }
 
     public func foregroundWindow() -> Int {
@@ -565,6 +678,35 @@ public final class Win32ClipboardPasteSystem: ClipboardPasteSystem {
     }
 
     public func send(_ keys: [SyntheticKey]) -> Int { Win32SendInput.send(keys) }
+
+    /// #2600 (QA q1589 n2): the window's process facts through SecureFocus's `ProcessFactsCache`
+    /// (`Win32Focus.foregroundFacts`, one (window, pid) entry, a complete answer kept); nil when the window has no
+    /// process (GetWindowThreadProcessId gave no pid).
+    public func processFacts(of window: Int) -> ProcessFactsCache.Facts? {
+        guard let hwnd = HWND(bitPattern: window) else { return nil }
+        var pid: DWORD = 0
+        let thread = GetWindowThreadProcessId(hwnd, &pid)
+        guard thread != 0, pid != 0 else { return nil }
+        return Win32Focus.foregroundFacts(hwnd, pid: pid)
+    }
+
+    /// #2600: Prosper's own token, read once (a process's elevation does not change while it runs). A token that did
+    /// not answer reads as not elevated, so the target check decides.
+    private lazy var ownElevated: Bool = Win32Focus.processFacts(GetCurrentProcessId()).elevated == true
+
+    public func ownProcessElevated() -> Bool { ownElevated }
+
+    /// #2600 (QA q1589 n3): `window` is the foreground window and GetGUIThreadInfo of its thread names a focus window.
+    public func focusReady(in window: Int) -> Bool {
+        guard let hwnd = HWND(bitPattern: window), GetForegroundWindow() == hwnd else { return false }
+        let thread = GetWindowThreadProcessId(hwnd, nil)
+        guard thread != 0 else { return false }
+        var info = GUITHREADINFO()
+        info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+        return GetGUIThreadInfo(thread, &info) && info.hwndFocus != nil
+    }
+
+    public func pause(milliseconds: Int) { Sleep(DWORD(clamping: milliseconds)) }
 }
 
 /// #2571: the list window. WS_POPUP, WS_EX_TOPMOST, WS_EX_TOOLWINDOW; an EDIT child for the search, a STATIC for the
@@ -574,6 +716,10 @@ public final class Win32ClipboardPasteSystem: ClipboardPasteSystem {
 public final class ClipboardListWindow {
     static var current: ClipboardListWindow?
     static let className = "ProsperClipboardList"
+    /// #2600 (QA q1589 n4): the timer that reads the store again while the list is shown (`refreshIfStoreChanged`;
+    /// the store has no change hook and the list does not own the listener), and its period in milliseconds.
+    static let refreshTimerId: UINT_PTR = 0x434C  // 'CL'; the list window has no other timer
+    static let refreshMilliseconds: UINT = 500
 
     public let session: ClipboardListSession
     public var model: ClipboardListModel { session.model }
@@ -679,6 +825,10 @@ public final class ClipboardListWindow {
         drawLines()
         let frame = layout.window
         visible = true
+        if SetTimer(window, Self.refreshTimerId, Self.refreshMilliseconds, nil) == 0 {
+            report("clipboard list: SetTimer failed, error \(GetLastError()); rows captured while the list is open "
+                + "show on its next show")
+        }
         _ = SetWindowPos(window, Win32.hwndTopmost, frame.x, frame.y, frame.width, frame.height, Win32.swpShowWindow)
         guard SetForegroundWindow(window) else {
             session.activationRefused()
@@ -696,6 +846,7 @@ public final class ClipboardListWindow {
     public func hide() {
         guard visible else { return }
         visible = false
+        _ = KillTimer(window, Self.refreshTimerId)
         _ = ShowWindow(window, Win32.swHide)
         _ = "".withCString(encodedAs: UTF16.self) { SetWindowTextW(edit, $0) }
     }
@@ -764,6 +915,11 @@ public final class ClipboardListWindow {
         }
         if message == Win32.wmClose {
             hide()
+            return 0
+        }
+        // #2600 (QA q1589 n4): the store read again while shown; the rows redraw only when it changed.
+        if message == Win32.wmTimer, wParam == Self.refreshTimerId {
+            if visible { model.refreshIfStoreChanged() }
             return 0
         }
         return nil

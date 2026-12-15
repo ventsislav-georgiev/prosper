@@ -11,8 +11,8 @@
 //                           SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC) on a thread of its own with its own COM, never the
 //                           loop thread; no target resolution; the reading of its result (<= 32 a failure).
 //
-// #2598 (QA q1585 n1): the scan is plain Foundation and runs off the loop thread (LauncherModel.willShow, a detached
-// task); the popup shows at once with the last scan's rows.
+// #2598 (QA q1585 n1): the scan is plain Foundation and runs off the loop thread (LauncherModel.willShow; #2600, QA
+// q1593 n1: on a Thread of its own, not a cooperative-pool thread); the popup shows at once with the last scan's rows.
 import Foundation
 import ProsperCore
 
@@ -53,35 +53,27 @@ public enum StartMenuCatalog {
     /// name. A root or folder that cannot be read is skipped; a symbolic link to a folder, and (#2598, QA q1585 n2) on
     /// Windows any folder that is a reparse point (a junction: FILE_ATTRIBUTE_REPARSE_POINT, whatever Foundation's
     /// isSymbolicLink says of it), is not followed. Folders deeper than `maxDepth` and items past `maxItems` are not
-    /// looked at (the caps are parameters for the tests). `followLinks` is the tests' seam: it walks links too, so a
-    /// test can show the caps bound a looping junction.
+    /// looked at (the caps are parameters for the tests). #2600: `fileSystem` is the tests' seam (the real disk by
+    /// default): a fake one can list an endless folder tree, so a test proves the depth and item caps bound a loop on
+    /// every platform without a real link (the old `followLinks` seam walked a symbolic link on the Mac only, and
+    /// found nothing through it there).
     /// shortcut (QA q1585 n5): bare .exe files in a Programs folder are not listed (Explorer's Start menu shows them);
     /// installers put shortcuts there, so a bare exe is rare.
     public static func scan(roots: [URL], maxDepth: Int = StartMenuCatalog.maxDepth,
-                            maxItems: Int = StartMenuCatalog.maxItems, followLinks: Bool = false) -> [AppEntry] {
-        let fileManager = FileManager.default
+                            maxItems: Int = StartMenuCatalog.maxItems,
+                            fileSystem: StartMenuFileSystem = .live) -> [AppEntry] {
         var byName: [String: AppEntry] = [:]
         var visited = 0
 
         func walk(_ dir: URL, depth: Int) {
             guard depth <= maxDepth else { return }
-            let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
-            guard let items = try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else {
-                return
-            }
+            guard let items = fileSystem.list(dir) else { return }
             for item in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 guard visited < maxItems else { return }
                 visited += 1
-                let values = try? item.resourceValues(forKeys: Set(keys))
-                let link = values?.isSymbolicLink == true || isReparsePoint(item)
-                var isDirectory = values?.isDirectory == true
-                if link, !isDirectory {
-                    // A link's own resource values may not say "directory" for a folder target; ask the target.
-                    var flag: ObjCBool = false
-                    isDirectory = fileManager.fileExists(atPath: item.path, isDirectory: &flag) && flag.boolValue
-                }
-                if isDirectory {
-                    if !link || followLinks { walk(item, depth: depth + 1) }
+                let kind = fileSystem.kind(item)
+                if kind.directory {
+                    if !kind.link { walk(item, depth: depth + 1) }
                     continue
                 }
                 guard let name = displayName(forFileName: item.lastPathComponent) else { continue }
@@ -144,6 +136,39 @@ public enum StartMenuCatalog {
     /// The Mac: no reparse points; symbolic links are told by isSymbolicLink.
     static func isReparsePoint(_ url: URL) -> Bool { false }
     #endif
+}
+
+/// #2600: what the Start-menu walk asks of the file system. `list` gives a folder's items (nil when it cannot be
+/// read); `kind` tells one item: a folder (a link's target asked when the link's own values do not say), and a link
+/// (a symbolic link, or on Windows any reparse point). `kind` is asked only for items inside the item cap, so the cap
+/// bounds the per-item work too.
+public struct StartMenuFileSystem: Sendable {
+    public var list: @Sendable (URL) -> [URL]?
+    public var kind: @Sendable (URL) -> (directory: Bool, link: Bool)
+
+    public init(list: @escaping @Sendable (URL) -> [URL]?,
+                kind: @escaping @Sendable (URL) -> (directory: Bool, link: Bool)) {
+        self.list = list
+        self.kind = kind
+    }
+
+    /// The real disk through FileManager (as the walk read it before #2600).
+    public static let live = StartMenuFileSystem(
+        list: { dir in
+            let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+            return try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys)
+        },
+        kind: { item in
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            let link = values?.isSymbolicLink == true || StartMenuCatalog.isReparsePoint(item)
+            var isDirectory = values?.isDirectory == true
+            if link, !isDirectory {
+                // A link's own resource values may not say "directory" for a folder target; ask the target.
+                var flag: ObjCBool = false
+                isDirectory = FileManager.default.fileExists(atPath: item.path, isDirectory: &flag) && flag.boolValue
+            }
+            return (directory: isDirectory, link: link)
+        })
 }
 
 /// #2575: the Start menu as ProsperCore's `AppCatalogSource`. #2598: Sendable, as the launcher scans it off the loop
