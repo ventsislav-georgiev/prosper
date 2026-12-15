@@ -28,7 +28,8 @@ sparkle:version is "MAJ.MIN.PAT.PRE" (build_version), not the Mac's single-integ
 digit runs as C ints. The Mac feed is merged by merge_appcast.py, which this script does not use.
 
 Two feeds (#2613; WinSparkle 0.9.4 ignores sparkle:channel and offers the newest item of its feed, so a channel tag
-cannot keep a beta from a stable install). The shell picks the URL from its own version (UpdaterConfig.appcastURL):
+cannot keep a beta from a stable install). The shell picks the URL from settings.json allowBetaUpdates, which a
+pre-release build defaults to true (#2614, UpdaterConfig.appcastURL):
   --out       appcast-windows.xml, read by stable installs: stable items only. The published one (--canonical) is
               rewritten without its pre-release items; a stable version adds its item. A pre-release run without
               --canonical writes no stable feed.

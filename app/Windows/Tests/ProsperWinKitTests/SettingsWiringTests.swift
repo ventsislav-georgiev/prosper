@@ -498,6 +498,8 @@ final class WindowsSettingsWiringTests: XCTestCase {
             (SettingsKeys.snippetsExpandOnWordBoundary, { $0.snippetsExpandOnWordBoundary.toggle() }),
             (SettingsKeys.snippetsRestoreClipboard, { $0.snippetsRestoreClipboard.toggle() }),
             (SettingsKeys.snippetsIgnoredBundleIds, { $0.snippetsIgnoredExes = ["x.exe"] }),
+            // #2614: WinSparkle takes its feed before init.
+            ("allowBetaUpdates", { $0.allowBetaUpdates.toggle() }),
         ]
         var all = base
         for (key, change) in cases {

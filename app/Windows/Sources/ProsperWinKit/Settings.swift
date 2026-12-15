@@ -42,8 +42,17 @@ public struct WindowsSettings: Equatable, Sendable {
     public var launcherHotKey: SettingsKeys.HotKey?
     /// `shortcut.clipboard`; nil (absent) is Windows' default, Alt+Shift+V.
     public var clipboardHotKey: SettingsKeys.HotKey?
+    /// #2614: `allowBetaUpdatesKey`; true reads the beta feed (betas and stables), false the stable feed. Its default
+    /// is the running build's channel (`init(allowBetaUpdates:)`), not a constant.
+    public var allowBetaUpdates: Bool
 
-    public init() {}
+    /// The defaults, with `allowBetaUpdates` the running build's (`UpdaterConfig.betaDefault`).
+    public init(allowBetaUpdates: Bool = false) {
+        self.allowBetaUpdates = allowBetaUpdates
+    }
+
+    /// #2614: the Mac's key string (app/Sources/ProsperApp/Preferences.swift `allowBetaUpdates`, app-only there).
+    public static let allowBetaUpdatesKey = "allowBetaUpdates"
 
     /// The combos written into a new settings.json: Windows' defaults spelled the Mac's way (option = Alt), so they
     /// map back to Alt+Space and Alt+Shift+V.
@@ -57,9 +66,11 @@ public struct WindowsSettings: Equatable, Sendable {
     /// that is not a whole number, keeps its default and adds a line to `problems`. #2609 (QA q1609 n1): the clipboard
     /// history cap is the exception: absent or invalid, it is `capFallback` (the last valid cap read in this run; the
     /// default before any), never the default over a cap the user set, which would trim the history.
-    public static func decode(_ object: [String: Any], capFallback: Int = SettingsKeys.Defaults.clipboardHistoryMaxItems)
+    /// #2614: `allowBetaDefault` is the running build's default for an absent or invalid `allowBetaUpdatesKey`.
+    public static func decode(_ object: [String: Any], capFallback: Int = SettingsKeys.Defaults.clipboardHistoryMaxItems,
+                              allowBetaDefault: Bool = false)
         -> (settings: WindowsSettings, problems: [String]) {
-        var settings = WindowsSettings()
+        var settings = WindowsSettings(allowBetaUpdates: allowBetaDefault)
         settings.clipboardHistoryMaxItems = capFallback
         var problems: [String] = []
         func bool(_ key: String, _ apply: (Bool) -> Void) {
@@ -72,6 +83,7 @@ public struct WindowsSettings: Equatable, Sendable {
         bool(SettingsKeys.snippetsExpandOnWordBoundary) { settings.snippetsExpandOnWordBoundary = $0 }
         bool(SettingsKeys.snippetsRestoreClipboard) { settings.snippetsRestoreClipboard = $0 }
         bool(SettingsKeys.emojiSuggestionsEnabled) { settings.emojiSuggestionsEnabled = $0 }
+        bool(allowBetaUpdatesKey) { settings.allowBetaUpdates = $0 }
 
         if object[SettingsKeys.clipboardHistoryMaxItems] != nil {
             if let cap = validCap(in: object) {
@@ -127,9 +139,10 @@ public struct WindowsSettings: Equatable, Sendable {
         return min(max(count, range.lowerBound), range.upperBound)
     }
 
-    /// The document a new settings.json holds: every key at its Windows value.
-    public static func defaultDocument() -> [String: Any] {
-        let defaults = WindowsSettings()
+    /// The document a new settings.json holds: every key at its Windows value (#2614: `allowBetaUpdates` the running
+    /// build's).
+    public static func defaultDocument(allowBetaUpdates: Bool = false) -> [String: Any] {
+        let defaults = WindowsSettings(allowBetaUpdates: allowBetaUpdates)
         func combo(_ hotKey: SettingsKeys.HotKey) -> [String: Any] {
             ["keyCode": Int(hotKey.keyCode), "carbonModifiers": Int(hotKey.carbonModifiers), "display": hotKey.display]
         }
@@ -145,6 +158,7 @@ public struct WindowsSettings: Equatable, Sendable {
             SettingsKeys.emojiGender: defaults.emojiGender.rawValue,
             SettingsKeys.launcherHotKey: combo(launcherHotKeyDefault),
             SettingsKeys.clipboardHotKey: combo(clipboardHotKeyDefault),
+            allowBetaUpdatesKey: defaults.allowBetaUpdates,
         ]
     }
 
@@ -166,8 +180,8 @@ public struct WindowsSettings: Equatable, Sendable {
     }
 
     /// #2608 (QA q1608 n4): the keys whose change between `old` and `new` applies only at the next start (the
-    /// clipboard listener and the snippet hook are started from them), in settings.json's spelling. The hotkeys, the
-    /// history cap and the emoji keys apply live and are never listed.
+    /// clipboard listener and the snippet hook are started from them; #2614: WinSparkle takes its feed before init), in
+    /// settings.json's spelling. The hotkeys, the history cap and the emoji keys apply live and are never listed.
     public static func restartKeys(from old: WindowsSettings, to new: WindowsSettings) -> [String] {
         var keys: [String] = []
         if old.clipboardHistoryEnabled != new.clipboardHistoryEnabled { keys.append(SettingsKeys.clipboardHistoryEnabled) }
@@ -178,6 +192,7 @@ public struct WindowsSettings: Equatable, Sendable {
         }
         if old.snippetsRestoreClipboard != new.snippetsRestoreClipboard { keys.append(SettingsKeys.snippetsRestoreClipboard) }
         if old.snippetsIgnoredExes != new.snippetsIgnoredExes { keys.append(SettingsKeys.snippetsIgnoredBundleIds) }
+        if old.allowBetaUpdates != new.allowBetaUpdates { keys.append(allowBetaUpdatesKey) }
         return keys
     }
 
@@ -260,7 +275,9 @@ enum SettingsJSON {
 @MainActor
 public final class WindowsSettingsFile {
     public let url: URL
-    public private(set) var settings = WindowsSettings()
+    /// #2614: `allowBetaUpdates` when the file does not say (absent, invalid, no file): the running build's channel.
+    public let allowBetaDefault: Bool
+    public private(set) var settings: WindowsSettings
     /// Where problems are told (main.swift: stderr).
     public var report: (String) -> Void = { _ in }
     /// What one read of the file found.
@@ -277,8 +294,11 @@ public final class WindowsSettingsFile {
     /// one, the cap is a fallback that `keepStoredHistory` may raise to the stored history's size).
     public private(set) var capWasRead = false
 
-    public init(url: URL) {
+    /// `allowBetaDefault`: `UpdaterConfig.betaDefault(versionFile:)` in the shell (true on a pre-release build).
+    public init(url: URL, allowBetaDefault: Bool = false) {
         self.url = url
+        self.allowBetaDefault = allowBetaDefault
+        settings = WindowsSettings(allowBetaUpdates: allowBetaDefault)
     }
 
     /// Reads the file when what a read finds differs from the last one (always on the first call). True when
@@ -301,7 +321,7 @@ public final class WindowsSettingsFile {
         case .missing:
             // #2609 (QA q1609 n1): the defaults, but the cap stays the last valid one (a poll inside a save's
             // delete+rename gap, or a deleted file, must not trim the history to the default).
-            var fresh = WindowsSettings()
+            var fresh = WindowsSettings(allowBetaUpdates: allowBetaDefault)
             fresh.clipboardHistoryMaxItems = before.clipboardHistoryMaxItems
             settings = fresh
             return settings != before
@@ -317,7 +337,8 @@ public final class WindowsSettingsFile {
         }
         // #2609: `settings`' cap only ever changes to a valid cap read from the file, so it is the last valid one.
         // #2610: or, before any, the stored history's size (`keepStoredHistory`), so a bad cap keeps that too.
-        let decoded = WindowsSettings.decode(object, capFallback: before.clipboardHistoryMaxItems)
+        let decoded = WindowsSettings.decode(object, capFallback: before.clipboardHistoryMaxItems,
+                                             allowBetaDefault: allowBetaDefault)
         for problem in decoded.problems { report(problem) }
         if WindowsSettings.validCap(in: object) != nil { capWasRead = true }
         settings = decoded.settings
@@ -343,19 +364,49 @@ public final class WindowsSettingsFile {
     /// First launch: writes `WindowsSettings.defaultDocument()` when no file is there (an existing file, valid or
     /// not, is never replaced). True when it wrote; a failed write is reported. #2608 (QA q1608 n5): written atomically
     /// (a temporary file renamed over the name), so the 2 s poll never reads a half-written default document.
+    /// #2614: `allowBetaUpdates` is written at the running build's value (`allowBetaDefault`).
     @discardableResult
     public func createIfMissing() -> Bool {
         guard !FileManager.default.fileExists(atPath: url.path) else { return false }
         do {
-            let data = try JSONSerialization.data(withJSONObject: WindowsSettings.defaultDocument(),
-                                                  options: [.prettyPrinted, .sortedKeys])
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
+            try write(WindowsSettings.defaultDocument(allowBetaUpdates: allowBetaDefault))
             return true
         } catch {
             report("settings.json: writing the default file failed: \(error)")
             return false
         }
+    }
+
+    /// #2614 (QA q1615 n1): once at launch, after `createIfMissing`. A pre-release build (`allowBetaDefault`) adds
+    /// `"allowBetaUpdates": true` to an existing file without the key, every other key and value kept (the document is
+    /// rewritten pretty-printed with sorted keys, atomically as `createIfMissing` writes), so the first stable a beta
+    /// tester takes reads true and keeps the beta feed. Never writes on a stable build, over a present key (any value,
+    /// a quoted or invalid one too: it reads as the decode rules say), or a file that is missing, unreadable or not a
+    /// JSON object (#2608: those keep their own handling). True when it wrote; a failed write is reported.
+    @discardableResult
+    public func keepBetaChannel() -> Bool {
+        guard allowBetaDefault else { return false }
+        guard let bytes = try? Data(contentsOf: url),
+              var object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
+              object[WindowsSettings.allowBetaUpdatesKey] == nil else { return false }
+        object[WindowsSettings.allowBetaUpdatesKey] = true
+        do {
+            try write(object)
+            report("settings.json: \(WindowsSettings.allowBetaUpdatesKey) added as true (a pre-release build), so a later "
+                   + "stable build stays on the beta feed")
+            return true
+        } catch {
+            report("settings.json: adding \(WindowsSettings.allowBetaUpdatesKey) failed: \(error)")
+            return false
+        }
+    }
+
+    /// `object` as settings.json, pretty-printed with sorted keys. #2608 (QA q1608 n5): atomically (a temporary file
+    /// renamed over the name), so the 2 s poll never reads a half-written document.
+    private func write(_ object: [String: Any]) throws {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: url, options: .atomic)
     }
 }
 

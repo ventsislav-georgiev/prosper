@@ -121,9 +121,10 @@ final class Updater {
 
     /// Configures WinSparkle (feed, key, names, versions, registry key, daily automatic checks, the shutdown request
     /// posted to `window`) and starts it. Every setting comes before win_sparkle_init, as WinSparkle requires. Nil when
-    /// it started, else why not (then nothing was started).
-    func start(version: String, build: String, window: HWND) -> String? {
-        UpdaterConfig.appcastURL(forVersion: version).withCString { api.setAppcastURL($0) }
+    /// it started, else why not (then nothing was started). #2614: the feed is settings.json's "allowBetaUpdates" read at
+    /// launch (`allowBeta`).
+    func start(version: String, build: String, allowBeta: Bool, window: HWND) -> String? {
+        UpdaterConfig.appcastURL(allowBeta: allowBeta).withCString { api.setAppcastURL($0) }
         guard acceptsPublicKey() else { return "WinSparkle refused the EdDSA public key" }
         UpdaterConfig.companyName.withCString(encodedAs: UTF16.self) { company in
             UpdaterConfig.appName.withCString(encodedAs: UTF16.self) { app in

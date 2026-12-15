@@ -182,7 +182,8 @@ final class WindowsSettingsTests: XCTestCase {
         expected.clipboardHotKey = WindowsSettings.clipboardHotKeyDefault
         XCTAssertEqual(settings.settings, expected)
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-        XCTAssertEqual(object?.count, 11)
+        XCTAssertEqual(object?.count, 12)
+        XCTAssertTrue(object?["allowBetaUpdates"].flatMap(SettingsJSON.bool) == false, "a release build's channel")
         let resolved = settings.settings.resolvedHotKeys
         XCTAssertEqual(resolved.launcher, .launcherDefault)
         XCTAssertEqual(resolved.clipboardHistory, .clipboardHistoryDefault)
@@ -191,6 +192,157 @@ final class WindowsSettingsTests: XCTestCase {
         try Data(#"{"clipboardHistoryMaxItems": 42"#.utf8).write(to: url)
         XCTAssertFalse(settings.createIfMissing(), "a broken file is the user's: not replaced")
         XCTAssertEqual(try Data(contentsOf: url), Data(#"{"clipboardHistoryMaxItems": 42"#.utf8))
+    }
+
+    // MARK: - #2614 (QA q1615 n1): "allowBetaUpdates", the updater's feed
+
+    private func betaFile(_ json: String?, beta: Bool, _ label: String = #function) throws -> WindowsSettingsFile {
+        let url = try tempFolder(label).appendingPathComponent("settings.json")
+        if let json { try Data(json.utf8).write(to: url) }
+        return WindowsSettingsFile(url: url, allowBetaDefault: beta)
+    }
+
+    /// The key is the Mac's string; absent (no file, or a file without it) it is the running build's channel, passed
+    /// in: true on a pre-release, false on a release.
+    func testAllowBetaUpdatesDefaultsToTheBuildsChannel() throws {
+        XCTAssertEqual(WindowsSettings.allowBetaUpdatesKey, "allowBetaUpdates")
+        XCTAssertFalse(WindowsSettings().allowBetaUpdates)
+        XCTAssertTrue(WindowsSettings(allowBetaUpdates: true).allowBetaUpdates)
+        for beta in [true, false] {
+            XCTAssertEqual(WindowsSettings.decode([:], allowBetaDefault: beta).settings.allowBetaUpdates, beta)
+            let missing = try betaFile(nil, beta: beta, "missing\(beta)")
+            XCTAssertEqual(missing.allowBetaDefault, beta)
+            XCTAssertEqual(missing.settings.allowBetaUpdates, beta, "before the first read")
+            XCTAssertEqual(reload(missing).reports, [])
+            XCTAssertEqual(missing.settings.allowBetaUpdates, beta, "no file")
+            let absent = try betaFile(#"{"snippetsEnabled": false}"#, beta: beta, "absent\(beta)")
+            XCTAssertEqual(reload(absent).reports, [])
+            XCTAssertEqual(absent.settings.allowBetaUpdates, beta, "a file without the key")
+            XCTAssertFalse(absent.settings.snippetsEnabled)
+            // A file deleted after a read is the defaults again: the build's channel.
+            let deleted = try betaFile(#"{"allowBetaUpdates": \#(!beta)}"#, beta: beta, "deleted\(beta)")
+            XCTAssertEqual(reload(deleted).reports, [])
+            XCTAssertEqual(deleted.settings.allowBetaUpdates, !beta)
+            try FileManager.default.removeItem(at: deleted.url)
+            XCTAssertTrue(reload(deleted).changed)
+            XCTAssertEqual(deleted.settings.allowBetaUpdates, beta, "a deleted file")
+        }
+    }
+
+    /// true and false are read on either build; a value of the wrong type (a quoted "true", the number 1, null, a list)
+    /// is the build's default, reported by key like the other keys.
+    func testAllowBetaUpdatesReadsABoolAndAWrongTypeAsTheDefault() throws {
+        for beta in [true, false] {
+            for (json, expected) in [("true", true), ("false", false)] {
+                let file = try betaFile(#"{"allowBetaUpdates": \#(json)}"#, beta: beta, "bool\(beta)\(json)")
+                let result = reload(file)
+                XCTAssertEqual(result.reports, [], json)
+                XCTAssertEqual(file.settings.allowBetaUpdates, expected, "\(json) on beta \(beta)")
+            }
+            for json in [#""true""#, #""false""#, "1", "0", "null", "[true]"] {
+                let file = try betaFile(#"{"allowBetaUpdates": \#(json)}"#, beta: beta, "wrong\(beta)\(json.count)\(json.hashValue)")
+                let result = reload(file)
+                XCTAssertEqual(result.reports, ["settings.json: allowBetaUpdates is not true or false; using the default"], json)
+                XCTAssertEqual(file.settings.allowBetaUpdates, beta, "\(json) on beta \(beta)")
+            }
+        }
+    }
+
+    /// First launch writes the running build's channel; a later stable on that file (a beta tester's) keeps true.
+    func testCreateIfMissingWritesTheBuildsChannel() throws {
+        for beta in [true, false] {
+            let file = try betaFile(nil, beta: beta, "create\(beta)")
+            XCTAssertTrue(file.createIfMissing())
+            let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file.url)) as? [String: Any]
+            XCTAssertTrue(object?["allowBetaUpdates"].flatMap(SettingsJSON.bool) == beta, "written \(beta)")
+            XCTAssertEqual(object?.count, 12)
+            XCTAssertEqual(reload(file).reports, [])
+            XCTAssertEqual(file.settings.allowBetaUpdates, beta)
+            // The next build of the other channel reads what the file says, not its own default.
+            let next = WindowsSettingsFile(url: file.url, allowBetaDefault: !beta)
+            XCTAssertFalse(next.createIfMissing())
+            XCTAssertEqual(reload(next).reports, [])
+            XCTAssertEqual(next.settings.allowBetaUpdates, beta, "a \(beta ? "stable" : "beta") after the first launch")
+        }
+    }
+
+    /// The brief's (a): a beta tester's existing settings.json without the key, on a pre-release: the key becomes
+    /// true, every other key and value survives, and the first stable then reads true.
+    func testAPrereleaseAddsTheKeyToAnExistingFile() throws {
+        let json = #"{"clipboardHistoryMaxItems": 42, "snippetsEnabled": false, "emojiGender": "female", "#
+            + #""shortcut.runner": {"keyCode": 49, "carbonModifiers": 4096, "display": "x"}, "somethingElse": [1, "a"]}"#
+        let file = try betaFile(json, beta: true)
+        var reports: [String] = []
+        file.report = { reports.append($0) }
+        XCTAssertTrue(file.keepBetaChannel())
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertTrue(reports.first?.hasPrefix("settings.json: allowBetaUpdates added as true") == true, "\(reports)")
+        let written = try JSONSerialization.jsonObject(with: Data(contentsOf: file.url)) as? [String: Any]
+        XCTAssertEqual(written?.count, 6)
+        XCTAssertTrue(written?["allowBetaUpdates"].flatMap(SettingsJSON.bool) == true)
+        let before = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] ?? [:]
+        XCTAssertEqual(before.count, 5)
+        // Each value compared as its JSON text (sorted keys), the same on Foundation and corelibs.
+        func text(_ value: Any?) throws -> Data? {
+            guard let value else { return nil }
+            return try JSONSerialization.data(withJSONObject: ["v": value], options: [.sortedKeys])
+        }
+        for (key, value) in before {
+            XCTAssertEqual(try text(written?[key]), try text(value), key)
+        }
+        XCTAssertFalse(file.keepBetaChannel(), "written once: the key is there now")
+        XCTAssertEqual(reports.count, 1)
+
+        let stable = WindowsSettingsFile(url: file.url, allowBetaDefault: false)
+        XCTAssertEqual(reload(stable).reports, [])
+        XCTAssertTrue(stable.settings.allowBetaUpdates, "the first stable left the beta feed")
+        XCTAssertEqual(stable.settings.clipboardHistoryMaxItems, 42)
+        XCTAssertFalse(stable.settings.snippetsEnabled)
+        XCTAssertEqual(stable.settings.emojiGender, .female)
+        XCTAssertEqual(stable.settings.launcherHotKey, SettingsKeys.HotKey(keyCode: 49, carbonModifiers: 4096, display: "x"))
+    }
+
+    /// The brief's (b): the same file on a stable build is never written (same bytes) and reads false.
+    func testAStableNeverWritesTheKey() throws {
+        let json = #"{"clipboardHistoryMaxItems": 42, "snippetsEnabled": false}"#
+        let file = try betaFile(json, beta: false)
+        var reports: [String] = []
+        file.report = { reports.append($0) }
+        XCTAssertFalse(file.keepBetaChannel())
+        XCTAssertEqual(try Data(contentsOf: file.url), Data(json.utf8))
+        XCTAssertEqual(reports, [])
+        XCTAssertEqual(reload(file).reports, [])
+        XCTAssertFalse(file.settings.allowBetaUpdates)
+    }
+
+    /// The brief's (c): a present key is never overwritten on a pre-release, whatever it holds: false stays false, a
+    /// quoted or invalid value stays in the file and reads as the default, reported (the decode rules). A file that is
+    /// not a JSON object, an unreadable one (a folder at its name) or none is never written either (#2608).
+    func testAPrereleaseNeverOverwritesAPresentKeyOrABadFile() throws {
+        for (json, expected, reported) in [(#"{"allowBetaUpdates": false}"#, false, false),
+                                           (#"{"allowBetaUpdates": "false"}"#, true, true),
+                                           (#"{"allowBetaUpdates": 0}"#, true, true),
+                                           (#"{"allowBetaUpdates": null}"#, true, true)] {
+            let file = try betaFile(json, beta: true, "present\(json.count)\(json.hashValue)")
+            XCTAssertFalse(file.keepBetaChannel(), json)
+            XCTAssertEqual(try Data(contentsOf: file.url), Data(json.utf8), json)
+            let result = reload(file)
+            XCTAssertEqual(result.reports.count, reported ? 1 : 0, json)
+            XCTAssertEqual(file.settings.allowBetaUpdates, expected, json)
+        }
+        for json in [#"{"clipboardHistoryMaxItems": 4"#, "[1, 2]", ""] {
+            let file = try betaFile(json, beta: true, "bad\(json.count)")
+            XCTAssertFalse(file.keepBetaChannel(), json)
+            XCTAssertEqual(try Data(contentsOf: file.url), Data(json.utf8), json)
+        }
+        let folder = try betaFile(nil, beta: true, "folder")
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: false)
+        XCTAssertFalse(folder.keepBetaChannel())
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.url.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+        let none = try betaFile(nil, beta: true, "none")
+        XCTAssertFalse(none.keepBetaChannel())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: none.url.path), "keepBetaChannel created the file")
     }
 
     /// The snippet expander's preferences from the file: expansion needs both switches; the ignore list is Windows'

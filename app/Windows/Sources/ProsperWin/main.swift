@@ -573,16 +573,19 @@ func bindHotKeys(_ settings: WindowsSettings, hotKeys: HotKeyRegistry, launcher:
 }
 
 /// #2579: settings.json in the data folder, written with every key at its Windows value when missing (first launch),
-/// then read. Nil (logged) when the data folder does not resolve; the shell then runs on the defaults.
+/// then read. Nil (logged) when the data folder does not resolve; the shell then runs on the defaults. #2614:
+/// `allowBetaDefault` is the build's channel (`UpdaterConfig.betaDefault`); a pre-release build adds
+/// "allowBetaUpdates": true to an existing file without it (`keepBetaChannel`), before the read.
 @MainActor
-func startSettings(folder: DataFolder?) -> WindowsSettingsFile? {
+func startSettings(folder: DataFolder?, allowBetaDefault: Bool) -> WindowsSettingsFile? {
     guard let folder else {
         Console.error("prosper: settings.json not read, no data folder; using the defaults")
         return nil
     }
-    let file = WindowsSettingsFile(url: folder.settingsFile)
+    let file = WindowsSettingsFile(url: folder.settingsFile, allowBetaDefault: allowBetaDefault)
     file.report = { Console.error("prosper: \($0)") }
     file.createIfMissing()
+    file.keepBetaChannel()
     file.reloadIfChanged()
     return file
 }
@@ -634,9 +637,10 @@ func startLoginItem() -> LoginItem? {
 /// #2595: WinSparkle on the shipped package's version (version.txt next to Prosper.exe), its shutdown request posted
 /// to the loop's window (`window`). Nil (logged) in a test run (PROSPER_DATA_ROOT set), without a usable version.txt
 /// (a development build), when the DLL does not load or lacks an entry point, or when it refuses the EdDSA key; the
-/// shell runs on without updates and the tray has no "Check for updates".
-func startUpdater(window: HWND) -> Updater? {
-    let plan = UpdaterConfig.plan(environment: ProcessInfo.processInfo.environment, versionFile: Updater.versionFile())
+/// shell runs on without updates and the tray has no "Check for updates". #2614: `versionFile` is version.txt's bytes
+/// (read once at launch, `Updater.versionFile`), `allowBeta` settings.json's "allowBetaUpdates" at launch (the feed).
+func startUpdater(window: HWND, versionFile: Data?, allowBeta: Bool) -> Updater? {
+    let plan = UpdaterConfig.plan(environment: ProcessInfo.processInfo.environment, versionFile: versionFile)
     guard case .start(let version, let build) = plan else {
         if case .off(let reason) = plan { Console.error("prosper: updater off: \(reason)") }
         return nil
@@ -649,12 +653,12 @@ func startUpdater(window: HWND) -> Updater? {
     case .success(let loaded):
         updater = loaded
     }
-    if let problem = updater.start(version: version, build: build, window: window) {
+    if let problem = updater.start(version: version, build: build, allowBeta: allowBeta, window: window) {
         Console.error("prosper: updater off: \(problem)")
         updater.unload()
         return nil
     }
-    Console.error("prosper: updater on: \(version) (build \(build)), \(UpdaterConfig.appcastURL(forVersion: version))")
+    Console.error("prosper: updater on: \(version) (build \(build)), \(UpdaterConfig.appcastURL(allowBeta: allowBeta))")
     return updater
 }
 
@@ -676,8 +680,14 @@ func runShell() -> Int32 {
             return nil
         }
     }()
-    let settingsFile = MainActor.assumeIsolated { startSettings(folder: folder) }
-    let settings = MainActor.assumeIsolated { settingsFile?.settings ?? WindowsSettings() }
+    // #2614: version.txt once, before settings.json: its channel is "allowBetaUpdates"' default, and the updater
+    // below starts from it.
+    let versionFile = Updater.versionFile()
+    let allowBetaDefault = UpdaterConfig.betaDefault(versionFile: versionFile)
+    let settingsFile = MainActor.assumeIsolated { startSettings(folder: folder, allowBetaDefault: allowBetaDefault) }
+    let settings = MainActor.assumeIsolated {
+        settingsFile?.settings ?? WindowsSettings(allowBetaUpdates: allowBetaDefault)
+    }
     if !settings.clipboardHistoryEnabled {
         Console.error("prosper: clipboard history off (settings.json \(SettingsKeys.clipboardHistoryEnabled) false)")
     }
@@ -756,7 +766,7 @@ func runShell() -> Int32 {
     }
     // #2595: the updater. WinSparkle's shutdown request (before it runs a downloaded installer) quits the loop as the
     // tray's Quit does. QA q1578: it adds nothing to `flush`; WinSparkle writes its own registry values as it checks.
-    let updater = startUpdater(window: loop.hwnd)
+    let updater = startUpdater(window: loop.hwnd, versionFile: versionFile, allowBeta: settings.allowBetaUpdates)
     if let updater {
         loop.handlers[Updater.shutdownRequestMessage] = { _, _ in loop.quit(0) }
         extras.onCheckForUpdates = { updater.checkWithUI() }

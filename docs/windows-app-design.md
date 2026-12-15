@@ -228,8 +228,11 @@ the Mac implements where one exists.
   Two Windows feeds (#2613, QA q1614): WinSparkle 0.9.4 ignores `sparkle:channel` and offers the newest item of its
   feed, so the channel is the URL. `appcast-windows.xml` holds stable items only and is read by a release build;
   `appcast-windows-beta.xml` holds betas and stables (a beta install is offered the next stable) and is read by any
-  pre-release build, `-ci.N` included (`UpdaterConfig.appcastURL(forVersion:)`, the same "-" rule as release.yml's
-  PRERELEASE). Both are assets of the latest stable Release: a stable tag adds its item to both; a beta tag adds its
+  pre-release build, `-ci.N` included (`UpdaterConfig.isPrerelease`, the same "-" rule as release.yml's
+  PRERELEASE). #2614 (QA q1615 n1): the choice is settings.json's `"allowBetaUpdates"` (the Mac's key; read at launch,
+  `UpdaterConfig.appcastURL(allowBeta:)`), defaulting to the build's own channel; a pre-release build writes `true` into
+  a file that lacks it, so a beta tester stays on betas past a stable, and a stable install joins them by setting it
+  (tray, "Open settings file"). Both are assets of the latest stable Release: a stable tag adds its item to both; a beta tag adds its
   item to the beta feed only and rewrites the stable feed without any pre-release item, then re-attaches both to the
   latest stable. Until a beta feed is published, the beta feed starts from the stable feed (which held the betas).
 - **Release flow.** `scripts/release.sh` needs no change: it only tags (`release.sh:96-101`). `release.yml` gains a

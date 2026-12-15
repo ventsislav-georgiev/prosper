@@ -77,23 +77,33 @@ final class WindowsUpdaterTests: XCTestCase {
             #"gh release upload "${STABLE}" "${FEEDS[@]}" --clobber -R "${GITHUB_REPOSITORY}""#))
     }
 
-    /// #2613: WinSparkle ignores sparkle:channel, so the build picks its feed from its own version: a release reads the
-    /// stable-only feed and is never offered a beta; any pre-release, -ci.N included, reads the beta feed.
-    func testTheFeedIsChosenByTheBuildsOwnVersion() {
-        let rows: [(String, String)] = [
-            ("2.90.0", UpdaterConfig.stableAppcastURL),
-            ("9999.999.999", UpdaterConfig.stableAppcastURL),
-            ("0.0.1", UpdaterConfig.stableAppcastURL),
-            ("2.90.0-beta.1", UpdaterConfig.betaAppcastURL),
-            ("2.90.0-rc.2", UpdaterConfig.betaAppcastURL),
-            ("2.90.0-ci.1234", UpdaterConfig.betaAppcastURL),
-            ("2.90.0-beta.998", UpdaterConfig.betaAppcastURL),
+    /// #2613, #2614: WinSparkle ignores sparkle:channel, so the feed is the URL, picked by settings.json's
+    /// "allowBetaUpdates": true reads the beta feed, false the stable-only feed.
+    func testTheFeedIsChosenByAllowBetaUpdates() {
+        XCTAssertEqual(UpdaterConfig.appcastURL(allowBeta: true), UpdaterConfig.betaAppcastURL)
+        XCTAssertEqual(UpdaterConfig.appcastURL(allowBeta: false), UpdaterConfig.stableAppcastURL)
+        XCTAssertTrue(UpdaterConfig.betaAppcastURL.hasSuffix("/appcast-windows-beta.xml"))
+        XCTAssertTrue(UpdaterConfig.stableAppcastURL.hasSuffix("/appcast-windows.xml"))
+    }
+
+    /// #2614: "allowBetaUpdates"' default is the build's own channel: a release (version.txt without "-") defaults to
+    /// false, any pre-release, -ci.N included, to true; no usable version.txt (a development build) to false.
+    func testTheBetaDefaultIsTheBuildsOwnChannel() {
+        let rows: [(String, Bool)] = [
+            ("2.90.0", false), ("9999.999.999", false), ("0.0.1", false), ("2.90.0\r\n", false),
+            ("2.90.0-beta.1", true), ("2.90.0-rc.2", true), ("2.90.0-ci.1234", true), ("2.90.0-beta.998\n", true),
         ]
-        for (version, url) in rows {
-            XCTAssertEqual(UpdaterConfig.appcastURL(forVersion: version), url, version)
+        for (text, beta) in rows {
+            let version = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertEqual(UpdaterConfig.isPrerelease(version), beta, version)
+            XCTAssertEqual(UpdaterConfig.betaDefault(versionFile: Data(text.utf8)), beta, version)
             // Every row is a version the shell starts with (version.txt), so it reaches the choice.
-            XCTAssertTrue(UpdaterConfig.version(from: Data(version.utf8)) == version, version)
+            XCTAssertTrue(UpdaterConfig.version(from: Data(text.utf8)) == version, version)
         }
+        XCTAssertFalse(UpdaterConfig.betaDefault(versionFile: nil), "no version.txt")
+        XCTAssertFalse(UpdaterConfig.betaDefault(versionFile: Data("beta-".utf8)), "an unusable version.txt")
+        XCTAssertFalse(UpdaterConfig.betaDefault(versionFile: Data(("2.90.0-beta.1" + String(repeating: " ", count: 64)).utf8)),
+                       "an over-long version.txt")
         XCTAssertNotEqual(UpdaterConfig.stableAppcastURL, UpdaterConfig.betaAppcastURL)
     }
 
@@ -319,14 +329,15 @@ final class WindowsUpdaterTests: XCTestCase {
     /// Every setting reaches WinSparkle before win_sparkle_init, and a refused key returns before any of them.
     func testTheUpdaterConfiguresEverythingBeforeInit() throws {
         let source = try lines("app", "Windows", "Sources", "ProsperWin", "Updater.swift")
-        guard let start = source.firstIndex(of: "func start(version: String, build: String, window: HWND) -> String? {"),
+        guard let start = source.firstIndex(of:
+                "func start(version: String, build: String, allowBeta: Bool, window: HWND) -> String? {"),
               let end = source[start...].firstIndex(of: "return nil") else {
             return XCTFail("Updater.start not found")
         }
         let body = Array(source[(start + 1)..<end])
-        // #2613: the feed of this build's own version (the `version` start was given), not one fixed URL.
+        // #2614: the feed settings.json's "allowBetaUpdates" picks (the `allowBeta` start was given), not one fixed URL.
         XCTAssertEqual(body.first,
-                       "UpdaterConfig.appcastURL(forVersion: version).withCString { api.setAppcastURL($0) }")
+                       "UpdaterConfig.appcastURL(allowBeta: allowBeta).withCString { api.setAppcastURL($0) }")
         XCTAssertEqual(body.dropFirst().first,
                        #"guard acceptsPublicKey() else { return "WinSparkle refused the EdDSA public key" }"#)
         let initialize = body.firstIndex(of: "api.initialize()")
@@ -376,16 +387,16 @@ final class WindowsUpdaterTests: XCTestCase {
     func testTheShellWiresTheUpdaterAndTheTrayItem() throws {
         let main = try lines("app", "Windows", "Sources", "ProsperWin", "main.swift")
         for expected in [
-            "let plan = UpdaterConfig.plan(environment: ProcessInfo.processInfo.environment, versionFile: Updater.versionFile())",
-            "if let problem = updater.start(version: version, build: build, window: window) {",
-            "let updater = startUpdater(window: loop.hwnd)",
+            "let plan = UpdaterConfig.plan(environment: ProcessInfo.processInfo.environment, versionFile: versionFile)",
+            "if let problem = updater.start(version: version, build: build, allowBeta: allowBeta, window: window) {",
+            Self.startUpdaterLine,
             "loop.handlers[Updater.shutdownRequestMessage] = { _, _ in loop.quit(0) }",
             "extras.onCheckForUpdates = { updater.checkWithUI() }",
             "updater?.stop()",
         ] {
             XCTAssertEqual(main.filter { $0 == expected }.count, 1, expected)
         }
-        let started = main.firstIndex(of: "let updater = startUpdater(window: loop.hwnd)")
+        let started = main.firstIndex(of: Self.startUpdaterLine)
         let tray = main.firstIndex { $0.hasPrefix("let tray = Tray.add(onQuit: { loop.quit(0) }, onEndSession: flush") }
         let run = main.lastIndex(of: "let code = loop.run()")
         let stop = main.firstIndex(of: "updater?.stop()")
@@ -404,6 +415,45 @@ final class WindowsUpdaterTests: XCTestCase {
         let item = traySource.firstIndex { $0.contains(#"append(menu, "Check for updates""#) }
         let quit = traySource.firstIndex { $0.contains(#"let appended = "Quit Prosper""#) }
         XCTAssertTrue(item != nil && quit != nil && item! < quit!)
+    }
+
+    static let startUpdaterLine =
+        "let updater = startUpdater(window: loop.hwnd, versionFile: versionFile, allowBeta: settings.allowBetaUpdates)"
+
+    /// #2614: version.txt is read once, before settings.json; its channel is "allowBetaUpdates"' default for the
+    /// settings file (and for no data folder); a pre-release adds the key to an existing file between the first-launch
+    /// write and the read; the updater starts after the read, on the read value and the same version.txt bytes.
+    func testTheShellReadsTheBetaSettingBeforeTheUpdater() throws {
+        let main = try lines("app", "Windows", "Sources", "ProsperWin", "main.swift")
+        let rows = [
+            "let versionFile = Updater.versionFile()",
+            "let allowBetaDefault = UpdaterConfig.betaDefault(versionFile: versionFile)",
+            "let settingsFile = MainActor.assumeIsolated { startSettings(folder: folder, allowBetaDefault: allowBetaDefault) }",
+            "settingsFile?.settings ?? WindowsSettings(allowBetaUpdates: allowBetaDefault)",
+            Self.startUpdaterLine,
+        ]
+        var previous = -1
+        for row in rows {
+            XCTAssertEqual(main.filter { $0 == row }.count, 1, row)
+            let at = main.firstIndex(of: row) ?? -1
+            XCTAssertTrue(at > previous, "\(row) is out of order")
+            previous = at
+        }
+        XCTAssertEqual(main.filter { $0.contains("Updater.versionFile()") }, ["let versionFile = Updater.versionFile()"])
+        XCTAssertEqual(main.filter { $0.contains("UpdaterConfig.appcastURL(") },
+                       [#"Console.error("prosper: updater on: \(version) (build \(build)), \(UpdaterConfig.appcastURL(allowBeta: allowBeta))")"#])
+
+        guard let start = main.firstIndex(of: "func startSettings(folder: DataFolder?, allowBetaDefault: Bool) -> WindowsSettingsFile? {"),
+              let end = main[start...].firstIndex(of: "return file") else {
+            return XCTFail("startSettings not found")
+        }
+        XCTAssertEqual(Array(main[(start + 1)..<end]).suffix(5), [
+            "let file = WindowsSettingsFile(url: folder.settingsFile, allowBetaDefault: allowBetaDefault)",
+            #"file.report = { Console.error("prosper: \($0)") }"#,
+            "file.createIfMissing()",
+            "file.keepBetaChannel()",
+            "file.reloadIfChanged()",
+        ])
     }
 
     /// QA q1578: nothing of the updater is flushed at logoff: the WM_ENDSESSION path (`flush`, the tray's
