@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2229-checked-unread",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "            checked = Self.checked(p[\"checked\"], now: now)   // #2229\n",
    "new": "",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2229-checked-bool",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), let i = v as? Int, i >= 0,",
    "new": "guard let n = v as? NSNumber, let i = v as? Int, i >= 0,",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2229-checked-negative",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "let i = v as? Int, i >= 0,\n",
    "new": "let i = v as? Int,\n",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2229-checked-future",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "TimeInterval(i) <= now + maxCheckedAhead else { return nil }",
    "new": "true else { return nil }",
    "expect": "killed",

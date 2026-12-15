@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "sub-keep-all",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "guard let o = json as? [String: Any], let state = o[\"state\"] as? String else { return nil }",
    "new": "guard let o = json as? [String: Any], let state = Optional((o[\"state\"] as? String) ?? \"\") else { return nil }",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "sub-text-uncapped",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "func text(_ v: Any?) -> String { (v as? String).flatMap { $0.utf8.count <= DchShell.maxTextBytes ? $0 : nil } ?? \"\" }",
    "new": "func text(_ v: Any?) -> String { (v as? String).flatMap { true ? $0 : nil } ?? \"\" }",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "sub-live-running-only",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "var live: Bool { state == \"running\" || state == \"background\" }",
    "new": "var live: Bool { state == \"running\" }",
    "expect": "killed",

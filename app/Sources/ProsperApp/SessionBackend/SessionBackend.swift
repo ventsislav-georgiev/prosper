@@ -5,7 +5,7 @@ import Foundation
 // DchBackend speaks today's dch argv exactly (no behaviour change), DchShimBackend speaks interface 1.0's uniform
 // form (`<shim> <verb> [args]`, one JSON value on stdout, `{"error":{"code","message"}}` + exit 1) that a "dch shim"
 // for another multiplexer implements. #2495 (3b): history, the actions and config-set in the shim's form (actArgs,
-// history, configSet). #2496 (3c): X-ray as the optional `xray` verb (xrayArgs; XrayPanels.gate, routed).
+// history, configSet). #2496 (3c): X-ray as the optional `xray` verb (xrayArgs; XrayTabs.gate(_:shim:), routed).
 
 /// The `<shim> info` handshake (docs/session-backend.md "Handshake and versioning"); for dch, derived.
 struct BackendInfo: Equatable, Sendable {
@@ -35,8 +35,8 @@ struct BackendInfo: Equatable, Sendable {
     static func dch(version: [Int]?) -> BackendInfo {
         var verbs = dchVerbs
         if let version {
-            if DchCommand.isAtLeast(version, AgentTerminalController.passiveDch) { verbs.formUnion(["passive", "active"]) }
-            if DchCommand.isAtLeast(version, AgentIsland.controlMinimum) { verbs.insert("stop") }
+            if DchCommand.isAtLeast(version, DchCommand.passiveDch) { verbs.formUnion(["passive", "active"]) }
+            if DchCommand.isAtLeast(version, DchCommand.controlMinimum) { verbs.insert("stop") }
         }
         return BackendInfo(interface: [major, 0], name: "dch", version: version.map(DchCommand.versionString) ?? "",
                            verbs: verbs, compatDch: version)

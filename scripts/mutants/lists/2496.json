@@ -4,14 +4,14 @@
   "mutants": [
     {
       "name": "gate-ignores-xray-verb",
-      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
       "old": "if let shim { return shim.offers(\"xray\") ? shim.path : nil }",
       "new": "if let shim { return shim.path }",
       "expect": "killed"
     },
     {
       "name": "gate-falls-to-dch-with-shim",
-      "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+      "file": "app/Sources/ProsperApp/AgentWindow/XrayTasks.swift",
       "old": "if let shim { return shim.offers(\"xray\") ? shim.path : nil }",
       "new": "if let shim, shim.offers(\"xray\") { return shim.path }",
       "expect": "killed"

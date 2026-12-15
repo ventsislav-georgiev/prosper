@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2200-parse-always-known",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "    var hasPRs = false\n",
    "new": "    var hasPRs = true\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2200-memberwise-unknown",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "openTotal: Int? = nil, hasPRs: Bool = true)",
    "new": "openTotal: Int? = nil, hasPRs: Bool = false)",
    "expect": "killed",

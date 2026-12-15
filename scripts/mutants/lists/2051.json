@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2051-ci-unread",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "ci = (e[\"ci\"] as? String).flatMap(CI.init(rawValue:))",
    "new": "ci = nil",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2051-review-unread",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "review = (e[\"review\"] as? String).flatMap(Review.init(rawValue:))",
    "new": "review = nil",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2051-draft-unread",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "draft = Self.isTrue(e[\"draft\"])",
    "new": "draft = false",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2051-conflict-unread",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "conflict = (e[\"mergeable\"] as? String) == \"conflict\"",
    "new": "conflict = false",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2051-conflict-any-string",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "conflict = (e[\"mergeable\"] as? String) == \"conflict\"",
    "new": "conflict = (e[\"mergeable\"] as? String) != nil",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2051-automerge-unread",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "autoMerge = Self.isTrue(e[\"autoMerge\"])",
    "new": "autoMerge = false",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "2051-draft-any-number",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }",
    "new": "guard let n = v as? NSNumber else { return false }",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "2051-threads-unclamped",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "threads = DchSessionMeta.count(e[\"threads\"]).map { min($0, Self.maxThreads) }",
    "new": "threads = DchSessionMeta.count(e[\"threads\"])",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "2051-copy-no-num-guard",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "            guard num != nil else { return nil }\n",
    "new": "",
    "expect": "killed",
@@ -76,7 +76,7 @@
   },
   {
    "name": "2051-copy-any-repo",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "guard let num, let name = parts.last, (1...2).contains(parts.count), parts.allSatisfy(Self.isName), name.count <= 100,\n                  parts.count == 1 || parts[0].count <= 39 else { return nil }",
    "new": "guard let num else { return nil }",
    "expect": "killed",
@@ -84,7 +84,7 @@
   },
   {
    "name": "2051-relay-sends-ci",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "if let n = Int(p[3]) { o[\"num\"] = n }",
    "new": "if let n = Int(p[3]) { o[\"num\"] = n }; if let c = pr.ci { o[\"ci\"] = c.rawValue }",
    "expect": "survives",

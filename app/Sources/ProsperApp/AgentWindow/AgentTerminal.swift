@@ -352,9 +352,8 @@ final class AgentTerminalController: ObservableObject {
     /// #1782 (operator 2026-11-20, "Keep last 4 attached"): the sessions a pane keeps attached, the shown one included, so
     /// a switch back swaps the surface in with no new client and no replay. The one cap for the whole feature.
     static let keptSessions = 4
-    /// #1793: `dch --passive|--active <name> --pid <client pid>` (dch 1.130.0): a passive client gets the output, never
-    /// sets the size, is not counted, so plain `dch` in a terminal joins a session Prosper keeps instead of <name>-2.
-    nonisolated static let passiveDch = [1, 130, 0]   // #2494: read by BackendInfo.dch off main
+    /// #1793: dch 1.130.0's `--passive|--active`, DchCommand.passiveDch (#2642 2c: moved there; this name forwards).
+    nonisolated static let passiveDch = DchCommand.passiveDch
 
     // Seams.
     /// #1782: rows that test one attach at a time set 0 or 1 (every switch detaches, as before).

@@ -1109,6 +1109,80 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(readHits, [], "read it through EngineSettings")
         XCTAssertEqual(writeHits.sorted(), writes, "each listed write site once: a second one is a new write, a missing one a stale row")
     }
+
+    /// #2642 (engine step 2): the session backend and the session model, poller, feed and dch command files it reads build
+    /// without UI: none imports AppKit, SwiftUI or Cocoa, and none names a UI-only type. Comments and string contents are
+    /// stripped first (uiFreeCode), so a doc line or a label never trips it.
+    static let uiFreeFiles = ["SessionBackend/SessionBackend.swift", "AgentIsland/AgentSession.swift",
+                              "AgentIsland/AgentIslandPoller.swift", "AgentIsland/SessionFeed.swift",
+                              "AgentIsland/AgentIslandCommands.swift", "AgentIsland/AgentIslandActions.swift",
+                              "Server/DchCommand.swift", "Server/DchListRow.swift"]
+    static let uiOnlyNames = #"\b(NSView|NSWindow|NSColor|Color|View|AgentTerminalController|XrayPanels|AgentIslandController)\b"#
+    static let uiImport = #"(?m)^\s*(@\w+\s+)*import\s+(\w+\s+)?(AppKit|SwiftUI|Cocoa)\b"#
+
+    func testTheSessionBackendFilesNameNoUIType() throws {
+        let names = try NSRegularExpression(pattern: Self.uiOnlyNames), imports = try NSRegularExpression(pattern: Self.uiImport)
+        var hits: [String] = []
+        for name in Self.uiFreeFiles {
+            let raw = try String(contentsOf: sourcesDir.appendingPathComponent(name), encoding: .utf8)
+            let code = Self.uiFreeCode(raw)
+            XCTAssertTrue(code.contains("import Foundation"), "\(name): read, and its imports kept")
+            for m in imports.matches(in: code, range: NSRange(code.startIndex..., in: code)) {
+                if let r = Range(m.range, in: code) { hits.append("\(name): \(code[r].trimmingCharacters(in: .whitespacesAndNewlines))") }
+            }
+            for m in names.matches(in: code, range: NSRange(code.startIndex..., in: code)) {
+                if let r = Range(m.range, in: code) { hits.append("\(name): \(code[r])") }
+            }
+        }
+        XCTAssertEqual(hits, [])
+    }
+
+    /// The guard's own reader: a name in code is caught, the same name in a comment or a string is not.
+    func testTheUIGuardStripsCommentsAndStringsOnly() throws {
+        let names = try NSRegularExpression(pattern: Self.uiOnlyNames), imports = try NSRegularExpression(pattern: Self.uiImport)
+        func found(_ s: String) -> [String] {
+            let code = Self.uiFreeCode(s)
+            return (imports.matches(in: code, range: NSRange(code.startIndex..., in: code))
+                    + names.matches(in: code, range: NSRange(code.startIndex..., in: code)))
+                .compactMap { Range($0.range, in: code).map { String(code[$0]).trimmingCharacters(in: .whitespacesAndNewlines) } }
+        }
+        XCTAssertEqual(found("let v = NSView() // Color\n"), ["NSView"])
+        XCTAssertEqual(found("/* XrayPanels\n View */ let c: Color\n"), ["Color"])
+        XCTAssertEqual(found("let s = \"View \\\" NSColor\"; let w = NSWindow()\n"), ["NSWindow"])
+        XCTAssertEqual(found("let u = \"https://x\"; AgentIslandController.x\n"), ["AgentIslandController"])
+        XCTAssertEqual(found("import SwiftUI\n@preconcurrency import AppKit\nimport struct SwiftUI.Color\n"),
+                       ["import SwiftUI", "@preconcurrency import AppKit", "import struct SwiftUI", "Color"])
+        XCTAssertEqual(found("let previewColors = sessionColor // NSView\nimport Foundation\n"), [])
+    }
+
+    /// Swift source with every `//` and `/* */` comment and every string literal's contents removed (the quotes stay);
+    /// newlines are kept. Single-line strings with `\` escapes are what the guarded files hold (no raw or multi-line ones).
+    static func uiFreeCode(_ s: String) -> String {
+        var out = "", i = s.startIndex
+        var inString = false, depth = 0
+        while i < s.endIndex {
+            let c = s[i], next = s.index(after: i), n: Character? = next < s.endIndex ? s[next] : nil
+            if depth > 0 {
+                if c == "*", n == "/" { depth -= 1; i = s.index(after: next); continue }
+                if c == "/", n == "*" { depth += 1; i = s.index(after: next); continue }
+                if c == "\n" { out.append(c) }
+                i = next
+            } else if inString {
+                if c == "\\" { i = n == nil ? next : s.index(after: next); continue }
+                if c == "\"" { inString = false; out.append(c) }
+                if c == "\n" { inString = false; out.append(c) }
+                i = next
+            } else if c == "/", n == "/" {
+                while i < s.endIndex, s[i] != "\n" { i = s.index(after: i) }
+            } else if c == "/", n == "*" {
+                depth = 1; i = s.index(after: next)
+            } else {
+                if c == "\"" { inString = true }
+                out.append(c); i = next
+            }
+        }
+        return out
+    }
 }
 
 /// Records the categories the engine asks a host's log for.

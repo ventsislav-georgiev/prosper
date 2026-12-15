@@ -895,9 +895,8 @@ final class XrayPanels: ObservableObject {
     /// lines and rows, not bytes). Past it the read stops, dch is ended and the answer is `overCap`.
     nonisolated static let maxReadBytes = XrayChapters.maxBytes
 
-    /// #1407: the status of a read that went past maxReadBytes. Int32.min: a dch exit is 0...255 and the timeout (and a
-    /// launch that failed) is -1, so no other answer shares it. The readers treat it as a refusal, never as unreachable.
-    nonisolated static let overCap = Int32.min
+    /// #1407: the status of a read that went past maxReadBytes, DchCommand.overCap (#2642 2c: moved there; this name forwards).
+    nonisolated static let overCap = DchCommand.overCap
 
     /// `run`'s blocking body, lifted so a row can drive it with a recorder child (R1380-s2): the exit is marked on the
     /// child (#1380) and on `bounded`, so neither a cancel nor the timeout signals a reaped dch's pid (R1380-s1).
@@ -916,14 +915,8 @@ final class XrayPanels: ObservableObject {
     /// #2496: with a dch shim, the shim's path when its `info` lists `xray`, else nil (gate).
     static var dch: @MainActor () -> String? = { gate(probed, shim: SessionBackends.shim) }
 
-    /// #2496 (Q2): with a dch shim X-ray is its optional `xray` verb: the shim's path when `info` lists it, else nil: the
-    /// panel, its bands, keys, recap and ref cards are off and no process runs (never dch, never the shim). The forms'
-    /// version gates stay the bundled dch's (`probed`). No shim: XrayTabs.gate, as before.
-    static func gate(_ probed: DchCommand.Binary?, shim: DchShimBackend?) -> String? {
-        if let shim { return shim.offers("xray") ? shim.path : nil }
-        if case .ok(let path) = XrayTabs.gate(probed) { return path }
-        return nil
-    }
+    /// #2496 (Q2): the shim's `xray` verb, else XrayTabs.gate; the body is XrayTabs.gate(_:shim:) (#2642 2c: moved, no UI).
+    static func gate(_ probed: DchCommand.Binary?, shim: DchShimBackend?) -> String? { XrayTabs.gate(probed, shim: shim) }
 
     /// #2496: a dch shim is set (the off reason names the shim, XrayButton.offReason; no warm request line, XrayRequests).
     static var shimmed: @MainActor () -> Bool = { SessionBackends.shim != nil }

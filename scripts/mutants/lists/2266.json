@@ -12,7 +12,7 @@
   },
   {
    "name": "2266-relay-drops-comments",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "if let n = pr.comments { o[\"comments\"] = n }",
    "new": "if let n = pr.comments { _ = n }",
    "expect": "killed",

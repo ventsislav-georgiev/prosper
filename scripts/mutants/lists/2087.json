@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "count-every-entry",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "$0.lazy.filter { let s = ($0 as? [String: Any])?[\"state\"] as? String; return s == \"running\" || s == \"background\" }.count",
    "new": "$0.lazy.filter { _ in true }.count",
    "expect": "killed"
@@ -18,7 +18,7 @@
   },
   {
    "name": "empty-falls-back",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "(v as? [Any]).map {",
    "new": "(v as? [Any]).flatMap { $0.isEmpty ? nil : $0 }.map {",
    "expect": "killed"

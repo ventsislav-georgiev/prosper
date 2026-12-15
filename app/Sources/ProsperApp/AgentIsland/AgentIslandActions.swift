@@ -142,10 +142,8 @@ struct DchActionResult: Equatable, Sendable {
 extension AgentIsland {
     // MARK: - History
 
-    /// #580: every control (and the History read) needs dch 1.24.0: --json, and
-    /// --stop. Also a row's master minimum for Stop (a 1.23.x master records the
-    /// stop as a crash).
-    static let controlMinimum = [1, 24, 0]
+    /// #580: dch 1.24.0, DchCommand.controlMinimum (#2642 2c: moved there; this name forwards).
+    static let controlMinimum = DchCommand.controlMinimum
     /// #580 addendum 2: Restart agent, Restart all and Stop need 1.24.1. 1.24.0
     /// sends /exit to a claude typed into a session's shell, and the shell then
     /// runs whatever followed it (`claude && git push`); 1.24.1 skips that case

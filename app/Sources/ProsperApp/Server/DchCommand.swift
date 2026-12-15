@@ -22,6 +22,19 @@ enum DchCommand {
     /// /bin/sh or a sleeping script, never at dch.
     nonisolated(unsafe) static var dchPathOverride: String?
 
+    // MARK: Version minimums (#2642 2c: moved here from AgentIsland and AgentTerminalController, which forward)
+
+    /// #580: every control (and the History read) needs dch 1.24.0: --json, and
+    /// --stop. Also a row's master minimum for Stop (a 1.23.x master records the
+    /// stop as a crash).
+    static let controlMinimum = [1, 24, 0]
+    /// #1793: `dch --passive|--active <name> --pid <client pid>` (dch 1.130.0): a passive client gets the output, never
+    /// sets the size, is not counted, so plain `dch` in a terminal joins a session Prosper keeps instead of <name>-2.
+    static let passiveDch = [1, 130, 0]   // #2494: read by BackendInfo.dch off main
+    /// #1407: the status of a read that went past XrayPanels.maxReadBytes. Int32.min: a dch exit is 0...255 and the timeout (and a
+    /// launch that failed) is -1, so no other answer shares it. The readers treat it as a refusal, never as unreachable.
+    static let overCap = Int32.min
+
     // MARK: Control verbs (#578)
 
     /// The binaries a control verb (--history, --revive; later --restart, --spawn)
@@ -605,7 +618,7 @@ enum DchCommand {
     /// #579: `cwd` is the child's working dir (--spawn has no --cwd); `onOutput`
     /// gets each stdout chunk as it comes (a restart reports per session).
     /// #1405: `outputLimit` (nil: none, every caller but X-ray's reads) stops the read at max + 1 bytes of stdout,
-    /// ends the child through its `terminate` (its own pid, not once it exited) and returns (no data, stderr, XrayPanels.overCap); the status of every other path is unchanged.
+    /// ends the child through its `terminate` (its own pid, not once it exited) and returns (no data, stderr, DchCommand.overCap); the status of every other path is unchanged.
     /// #1410: `stdin` (nil: none, the child inherits ours as before) is the child's whole stdin, a pipe written and closed
     /// before the spawn; over PIPE_BUF bytes (the write could block) nothing runs (-1).
     static func runCapturingBoth(args: [String], env: [String: String], path: String = dchPath, merge: Bool = false,
@@ -672,7 +685,7 @@ enum DchCommand {
         exited.wait()
         // A cut can end inside a UTF-8 sequence: decode what is valid (U+FFFD for the cut end), never "" for all of it.
         let text = String(data: err.kept, encoding: .utf8) ?? (err.cut ? String(decoding: err.kept, as: UTF8.self) : "")
-        return over ? (Data(), text, XrayPanels.overCap) : (data, text, p.terminationStatus)
+        return over ? (Data(), text, DchCommand.overCap) : (data, text, p.terminationStatus)
     }
 
     /// #477: every Agent Island dch call (--ls-json, -lj, --read, --status, --send)

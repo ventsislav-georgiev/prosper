@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2212-open-key-always",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "        if !open.isEmpty || knownEmpty { prs[\"open\"] = open }\n",
    "new": "        prs[\"open\"] = open\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2212-open-key-drops-knownEmpty",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "        if !open.isEmpty || knownEmpty { prs[\"open\"] = open }\n",
    "new": "        if !open.isEmpty { prs[\"open\"] = open }\n",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2212-no-dropped-count",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "        if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }\n",
    "new": "",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2212-count-is-wire-list",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "        if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }\n",
    "new": "        if open.count < meta.openPRs.count { prs[\"open_total\"] = open.count }\n",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2212-dropped-count-beats-dch",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "        if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }\n        if let v = meta.openTotal { prs[\"open_total\"] = v }\n",
    "new": "        if let v = meta.openTotal { prs[\"open_total\"] = v }\n        if open.count < meta.openPRs.count { prs[\"open_total\"] = meta.openPRs.count }\n",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2212-guard-after-filter",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "guard !meta.openPRs.isEmpty || knownEmpty ||",
    "new": "guard !open.isEmpty || knownEmpty ||",
    "expect": "killed",

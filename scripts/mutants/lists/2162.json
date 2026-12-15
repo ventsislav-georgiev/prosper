@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2162-drop-total",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "        if let v = meta.openTotal { prs[\"open_total\"] = v }\n",
    "new": "",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2162-guard-ignores-total",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": " || meta.merged != nil || meta.openTotal != nil else",
    "new": " || meta.merged != nil else",
    "expect": "survives",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2162-no-floor",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": ".map { max($0, openPRs.count) }\n        }",
    "new": ".map { $0 }\n        }",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2162-decode-drop",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "            openTotal = Self.count(p[\"open_total\"]).map { max($0, openPRs.count) }\n",
    "new": "",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2162-bool-total",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
    "old": "Self.count(p[\"open_total\"])",
    "new": "(p[\"open_total\"] as? Int)",
    "expect": "killed",

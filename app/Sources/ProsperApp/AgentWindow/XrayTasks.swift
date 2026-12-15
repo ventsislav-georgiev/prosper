@@ -8,6 +8,16 @@ enum XrayTabs {
     static func gate(_ dch: DchCommand.Binary?) -> DchCommand.Gate {
         DchCommand.gate(dch, masters: [], minimum: minimumDch)
     }
+
+    /// #2496 (Q2): with a dch shim X-ray is its optional `xray` verb: the shim's path when `info` lists it, else nil: the
+    /// panel, its bands, keys, recap and ref cards are off and no process runs (never dch, never the shim). The forms'
+    /// version gates stay the bundled dch's (`probed`). No shim: XrayTabs.gate, as before.
+    /// #2642 2c: moved here from XrayPanels (an AppKit file), which forwards.
+    static func gate(_ probed: DchCommand.Binary?, shim: DchShimBackend?) -> String? {
+        if let shim { return shim.offers("xray") ? shim.path : nil }
+        if case .ok(let path) = XrayTabs.gate(probed) { return path }
+        return nil
+    }
 }
 
 /// One session's task list as dch prints it (NDJSON: a header, task rows, a done line). Every string is outside data.

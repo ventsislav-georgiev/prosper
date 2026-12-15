@@ -109,7 +109,7 @@ final class IncreaseContrastIslandTests: XCTestCase {
         // #2041: 36, AgentIslandInk.white(_:), the island's faded white shared with the X-ray drawer (QA early note).
         XCTAssertEqual(Self.count("Neon.faded(", in: view), 36, "the ear count, the text sites on the black shape and the shown tab's fallback")
         XCTAssertEqual(Self.count("Color.white.opacity(0.75)", in: view), 0)
-        XCTAssertEqual(Self.count("case .idle: Color.white.opacity(0.4)", in: model), 1, "idle colour unchanged")
+        XCTAssertEqual(Self.count("case .idle: Color.white.opacity(0.4)", in: view), 1, "idle colour unchanged (#2642: AgentState.color lives in AgentIslandView.swift)")
         XCTAssertEqual(Self.count("p.backgroundColor = .clear", in: controller), 1, "the panel stays clear for the notch corners")
 
         let sessions = [
@@ -154,6 +154,8 @@ final class IncreaseContrastIslandTests: XCTestCase {
             "case .plain: (Color.white.opacity(0.08), Neon.faded(.white, 0.9))",
             "static func cardFill(selected: Bool) -> Color { Color.white.opacity(selected ? 0.10 : 0.05) }",
             "static var cardFill: Color { AgentIslandInk.follows ? AgentIslandRow.cardFill : Color.white.opacity(0.05) }",
+            // #2642: AgentState.color moved here from AgentIslandModel.swift; its idle ink is the state palette, unchanged.
+            "case .idle: Color.white.opacity(0.4)",
         ]
         XCTAssertEqual(left, kept)
         XCTAssertEqual(Self.count(".opacity(0.7)", in: view), 0, "no raw 0.7 left")

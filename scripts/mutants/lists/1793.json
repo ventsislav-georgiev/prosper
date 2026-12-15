@@ -25,7 +25,7 @@
   },
   {
    "name": "gate-lower",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "static let passiveDch = [1, 130, 0]",
    "new": "static let passiveDch = [1, 129, 0]",
    "expect": "killed"

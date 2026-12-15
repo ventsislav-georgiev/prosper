@@ -7,6 +7,19 @@
 import AppKit
 import SwiftUI
 
+// AgentState.color returns SwiftUI's Color, so it lives with its main reader (#2642: moved from AgentIslandModel.swift).
+extension AgentState {
+    /// vibe-notch's terminal palette: Claude orange, amber, green, dim white.
+    var color: Color {
+        switch self {
+        case .blocked: Color(red: 1.0, green: 0.7, blue: 0.0)
+        case .working: Color(red: 0.85, green: 0.47, blue: 0.34)
+        case .done: Color(red: 0.4, green: 0.75, blue: 0.45)
+        case .idle: Color.white.opacity(0.4)
+        }
+    }
+}
+
 /// The notch outline: top corners curve outward into the screen edge, bottom
 /// corners round inward.
 struct NotchShape: Shape {

@@ -10,19 +10,8 @@ import Darwin
 import os
 import SwiftUI
 
-// AgentState, AgentSessionKey, AgentSessionPty and AgentSession live in AgentSession.swift (#2642).
-// #2642 2c: AgentState.color returns SwiftUI's Color; it stays here until the UI references leave (slice 2c).
-extension AgentState {
-    /// vibe-notch's terminal palette: Claude orange, amber, green, dim white.
-    var color: Color {
-        switch self {
-        case .blocked: Color(red: 1.0, green: 0.7, blue: 0.0)
-        case .working: Color(red: 0.85, green: 0.47, blue: 0.34)
-        case .done: Color(red: 0.4, green: 0.75, blue: 0.45)
-        case .idle: Color.white.opacity(0.4)
-        }
-    }
-}
+// AgentState, AgentSessionKey, AgentSessionPty and AgentSession live in AgentSession.swift (#2642); AgentState.color in
+// AgentIslandView.swift.
 
 /// "Show sessions" while Remote Terminal isolates its sessions.
 enum AgentIslandSource: String, CaseIterable {
@@ -726,15 +715,6 @@ enum AgentIsland {
         socketDirs(source: AgentIslandSource(raw: EngineSettings.current.agentIslandSessions),
                    isolate: EngineSettings.current.isolateRemoteSessions,
                    defaultDir: DchCommand.defaultSocketDir, isolatedDir: DchCommand.isolatedSocketDir)
-    }
-
-    /// dch's env for one dir: DCH_SOCKET_DIR always set explicitly, because the
-    /// Remote Terminal env pins the isolated dir whenever isolation is on.
-    static func listEnv(dir: String, base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        var env = base
-        env.removeValue(forKey: "DCH_SESSION")   // inside a dch session dch refuses to nest
-        env["DCH_SOCKET_DIR"] = dir
-        return env
     }
 
     /// stdout of one dch call; nil when it timed out.
