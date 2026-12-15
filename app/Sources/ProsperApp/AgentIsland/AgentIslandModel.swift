@@ -909,6 +909,7 @@ enum AgentIsland {
     /// One dir's rows as sessions; `json` is the `--ls-json` bytes they came from (empty or bad after a `-lj` fallback).
     private static func sessions(_ rows: [DchListRow], json: Data, dir: String, before: [AgentSessionKey: AgentSession],
                                  modelIO: AgentModelEffort.IO, known: AgentKnownCounts) -> [AgentSession] {
+            ExtensionFeedIslandRows.shared.record(json, dir: dir)   // #2626: the extension feeds' rows (a reference copy)
             let counts = known.merged(rows, dir: dir, before: before)   // #2199: a row without the key keeps a known count
             let mapping = AgentTranscriptMapping.parse(json)   // #797: the same bytes, no second fork
             let foreground = AgentTranscriptMapping.foregrounds(json)   // #1291: also for a row with no transcript

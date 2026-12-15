@@ -1021,7 +1021,13 @@ final class XrayPanelModel: ObservableObject {
     }
     /// #1974: nil: no Questions tab (Tasks' rule: exit not 0, a schema other than 1, no row; an older dch refuses the form).
     @Published var questions: XrayTasks? {   // set by the open read and the poller (XrayPoller.swift), never by the follow
-        didSet { if questions != oldValue { questionColsMemo = nil } }
+        didSet {
+            if questions != oldValue { questionColsMemo = nil }
+            // #2626: the extension feeds' questions (a live session's read; a History record is not a session)
+            if questions != oldValue, let q = questions, !target.record {
+                ExtensionFeedXrayQuestions.shared.record(target.name, q.feedQuestions)
+            }
+        }
     }
     /// #2024 (XrayAnswer.swift): the Open question the answer editor is on (as it was when opened, so a row that moves or
     /// goes keeps the editor and its text), the text typed, the one status line and the clock time it goes (the poller's

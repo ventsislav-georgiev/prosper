@@ -162,10 +162,20 @@ enum ExtensionPeerGate {
 /// ExtensionGrantStore.isGranted), then its handler runs. An op with no handler yet answers `unsupported`.
 struct ExtensionXPCDispatch: Sendable {
     typealias Handler = @Sendable (Request, GrantHolder) async -> Reply.Outcome
+    /// #2626: a handler that needs the connection it came on (subscribe: the feed hub's connection id).
+    typealias ConnectionHandler = @Sendable (Request, GrantHolder, UInt64) async -> Reply.Outcome
 
     let grants: ExtensionGrantStore
     let audit: ExtensionAuditLog?
     var handlers: [Op: Handler] = [:]
+    var connectionHandlers: [Op: ConnectionHandler] = [:]
+
+    /// #2626: the dispatch with the feed handlers (sessions.list, questions.list, prs.list, ccpool.status) and the
+    /// hub's subscribe.
+    static func feeds(grants: ExtensionGrantStore, audit: ExtensionAuditLog?, hub: ExtensionFeedHub) -> ExtensionXPCDispatch {
+        ExtensionXPCDispatch(grants: grants, audit: audit, handlers: hub.feeds.handlers(),
+                             connectionHandlers: [.subscribe: { request, _, id in hub.subscribe(request, connection: id) }])
+    }
 
     /// The grant a push event needs (section 4 feeds, section 5 terminal). nil: an event this host does not know.
     static func grant(for event: Event) -> Grant? {
@@ -216,14 +226,16 @@ struct ExtensionXPCDispatch: Sendable {
     }
 
     /// The reply bytes for `bytes`. `holder` is nil when the peer's record is no longer enabled and trusted.
-    func handle(_ bytes: Data, holder: GrantHolder?) async -> Data {
+    /// `connection`: the feed hub's id of the connection the bytes came on (nil: none, so a connection handler's op
+    /// answers `unsupported`).
+    func handle(_ bytes: Data, holder: GrantHolder?, connection: UInt64? = nil) async -> Data {
         guard case .request(let request)? = try? Envelope.decode(bytes) else {
             return Self.encode(.failure(id: "invalid", code: .failed, message: "not a request envelope"))
         }
-        return Self.encode(Reply(id: request.id, outcome: await outcome(request, holder: holder)))
+        return Self.encode(Reply(id: request.id, outcome: await outcome(request, holder: holder, connection: connection)))
     }
 
-    func outcome(_ request: Request, holder: GrantHolder?) async -> Reply.Outcome {
+    func outcome(_ request: Request, holder: GrantHolder?, connection: UInt64? = nil) async -> Reply.Outcome {
         guard let holder else {
             return .failure(ReplyError(code: .notGranted, message: "the extension is not enabled"))
         }
@@ -239,10 +251,14 @@ struct ExtensionXPCDispatch: Sendable {
             }
             return .failure(ReplyError(code: .notGranted, message: "\(g.rawValue) is not granted"))
         }
-        guard let handler = handlers[request.op] else {
+        let out: Reply.Outcome
+        if let ch = connectionHandlers[request.op], let connection {
+            out = await ch(request, holder, connection)
+        } else if let handler = handlers[request.op] {
+            out = await handler(request, holder)
+        } else {
             return .failure(ReplyError(code: .unsupported, message: "\(request.op.rawValue) is not served yet"))
         }
-        let out = await handler(request, holder)
         if let action = needed.first(where: { $0.isAction }) {
             let ok: Bool
             if case .success = out { ok = true } else { ok = false }
@@ -452,11 +468,23 @@ final class BrokerCheckInLoop: @unchecked Sendable {
 
 /// Prosper's mode (b) host: the front listener, one listener per enabled record, and the broker checkIn.
 final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl, @unchecked Sendable {
-    static let shared = ExtensionXPCHost(dispatch: ExtensionXPCDispatch(
-        grants: .shared, audit: NSClassFromString("XCTestCase") == nil ? ExtensionAuditLog.shared : nil))
+    /// #2626: the host with the feeds: the hub reads the live sources (the island's rows, X-ray's questions, the pool
+    /// status) and resolves a record's holder through this host at send time. Built only by ExtensionXPCService.start
+    /// (never under XCTest), so the sources' listeners are set only in the app.
+    static let shared: ExtensionXPCHost = {
+        let hub = ExtensionFeedHub(feeds: ExtensionFeeds(sources: LiveExtensionFeedSources(), grants: .shared))
+        let host = ExtensionXPCHost(dispatch: .feeds(grants: .shared, audit: NSClassFromString("XCTestCase") == nil
+                                                     ? ExtensionAuditLog.shared : nil, hub: hub), hub: hub)
+        hub.setHolderLookup { [weak host] id in host?.holder(id) }
+        ExtensionFeedIslandRows.shared.setListener { [weak hub] in hub?.sessionsDidChange() }
+        ExtensionFeedXrayQuestions.shared.setListener { [weak hub] session in hub?.questionsDidChange(session) }
+        return host
+    }()
 
     private static let log = Logger(subsystem: "eu.illegible.prosper", category: "extensions-xpc")
     private let dispatch: ExtensionXPCDispatch
+    /// #2626: the pushes of every accepted connection; nil: a host with no feeds (rows).
+    let hub: ExtensionFeedHub?
     private let lock = NSLock()
     private var records: [ModeBRecord] = []              // guarded by `lock`
     private var listeners: [String: NSXPCListener] = [:] // record id -> its listener; guarded by `lock`
@@ -466,8 +494,10 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
     private var accepted: [String: [ObjectIdentifier: PeerConnection]] = [:]
     private let checkIns: BrokerCheckInLoop
 
-    init(dispatch: ExtensionXPCDispatch, checkInSchedule: @escaping BrokerCheckInLoop.Schedule = BrokerCheckInLoop.dispatchSchedule) {
+    init(dispatch: ExtensionXPCDispatch, hub: ExtensionFeedHub? = nil,
+         checkInSchedule: @escaping BrokerCheckInLoop.Schedule = BrokerCheckInLoop.dispatchSchedule) {
         self.dispatch = dispatch
+        self.hub = hub
         self.checkIns = BrokerCheckInLoop(schedule: checkInSchedule)
     }
 
@@ -609,9 +639,14 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
             guard let record else { return }
             c.exportedInterface = NSXPCInterface(with: ProsperExtensionHostXPC.self)
             c.remoteObjectInterface = NSXPCInterface(with: ProsperExtensionPushXPC.self)
-            c.exportedObject = ConnectionService(id: record.id, host: self, dispatch: dispatch)
+            // #2626: the connection's pushes go to its peer's push proxy; its feed id rides on every envelope it sends.
+            let pushID = hub?.register(record: record.id, sink: XPCPushSink(c))
+            c.exportedObject = ConnectionService(id: record.id, host: self, dispatch: dispatch, connection: pushID)
             let key = ObjectIdentifier(c), id = record.id
-            c.invalidationHandler = { @Sendable [weak self] in self?.forget(key, record: id) }
+            c.invalidationHandler = { @Sendable [weak self] in
+                self?.forget(key, record: id)
+                if let pushID { self?.hub?.unregister(pushID) }
+            }
         }
         // #2654: the host holds each accepted connection, so a record that leaves or changes ends it (update).
         guard admitted, let record else { return admitted }
@@ -635,15 +670,28 @@ private final class ConnectionService: NSObject, ProsperExtensionHostXPC, @unche
     private let id: String
     private weak var host: ExtensionXPCHost?
     private let dispatch: ExtensionXPCDispatch
+    private let connection: UInt64?
 
-    init(id: String, host: ExtensionXPCHost, dispatch: ExtensionXPCDispatch) {
-        self.id = id; self.host = host; self.dispatch = dispatch
+    init(id: String, host: ExtensionXPCHost, dispatch: ExtensionXPCDispatch, connection: UInt64?) {
+        self.id = id; self.host = host; self.dispatch = dispatch; self.connection = connection
     }
 
     func send(_ envelope: Data, reply: @escaping @Sendable (Data) -> Void) {
         let holder = host?.holder(id)
-        let dispatch = self.dispatch
-        Task.detached { reply(await dispatch.handle(envelope, holder: holder)) }
+        let dispatch = self.dispatch, connection = self.connection
+        Task.detached { reply(await dispatch.handle(envelope, holder: holder, connection: connection)) }
+    }
+}
+
+/// #2626: one accepted connection's pushes, through its peer's ProsperExtensionPushXPC proxy. Weak: the host's
+/// accepted table owns the connection; a push after it ended goes nowhere.
+private final class XPCPushSink: ExtensionPushSink, @unchecked Sendable {
+    private weak var connection: NSXPCConnection?
+    init(_ c: NSXPCConnection) { connection = c }
+
+    func push(_ envelope: Data) {
+        let proxy = connection?.remoteObjectProxyWithErrorHandler { _ in } as? ProsperExtensionPushXPC
+        proxy?.push(envelope)
     }
 }
 

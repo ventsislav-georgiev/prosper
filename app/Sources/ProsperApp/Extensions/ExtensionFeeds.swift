@@ -1,0 +1,607 @@
+import Foundation
+import ProsperExtensionKit
+
+// #2626: phase 1d of docs/extension-api-v2.md section 4, the host FEEDS over the mode (b) connection: sessions.list,
+// questions.list, prs.list and ccpool.status (pull), and their pushes (sessions.changed, sessions.state,
+// questions.changed, prs.changed, ccpool.changed). Every source is one Prosper already holds, so nothing here runs dch:
+// the island's `--ls-json` bytes as AgentIsland last mapped them, the questions X-ray last read, the row's meta.prs
+// and the pool status host.ccpool.status() reads. Rows reach them through ExtensionFeedSources and use fakes.
+
+// MARK: - sources
+
+/// What the feeds read. Every call is cheap (an in-memory copy); none runs dch.
+protocol ExtensionFeedSources: Sendable {
+    /// Every `--ls-json` row object the island holds now, every dir's rows in one list, as dch sent them.
+    func sessionRows() -> [JSONValue]
+    /// The questions X-ray last read, by session name.
+    func questions() -> [String: [Question]]
+    /// The pool's label-level status (host.ccpool.status()'s shape); nil when it does not read.
+    func poolStatus() -> CCPoolStatus?
+}
+
+/// The island's latest `--ls-json` array per socket dir (AgentIsland.sessions records every list it maps: a poll, a
+/// follow line, a shim's list). Storing is a reference copy; the bytes are compared only once a listener is set (the
+/// mode (b) host's feed hub), so the island pays nothing with no mode (b) record. A `-lj` fallback (no JSON array)
+/// keeps the dir's last array. Thread-safe: the island records on its poll queue.
+final class ExtensionFeedIslandRows: @unchecked Sendable {
+    static let shared = ExtensionFeedIslandRows()
+
+    private let lock = NSLock()
+    private var byDir: [String: Data] = [:]                 // guarded by `lock`
+    private var listener: (@Sendable () -> Void)?           // guarded by `lock`
+
+    /// Called once per change of any dir's array, off the main thread.
+    func setListener(_ l: (@Sendable () -> Void)?) { lock.withLock { listener = l } }
+
+    func record(_ json: Data, dir: String) {
+        // A JSON array starts with "[" after optional whitespace; anything else (empty, the -lj fallback) is not stored.
+        guard let first = json.first(where: { !($0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09) }), first == 0x5B else {
+            return
+        }
+        let notify: (@Sendable () -> Void)? = lock.withLock {
+            guard let listener else { byDir[dir] = json; return nil }
+            guard byDir[dir] != json else { return nil }
+            byDir[dir] = json
+            return listener
+        }
+        notify?()
+    }
+
+    /// Each dir's array, sorted by dir.
+    func snapshot() -> [Data] { lock.withLock { byDir.sorted { $0.key < $1.key }.map(\.value) } }
+}
+
+/// The questions X-ray's panel last read (XrayPanelModel.questions), by session name. A read that failed (nil) keeps
+/// the last list. Thread-safe; the listener runs on the recording thread (main).
+final class ExtensionFeedXrayQuestions: @unchecked Sendable {
+    static let shared = ExtensionFeedXrayQuestions()
+
+    private let lock = NSLock()
+    private var bySession: [String: [Question]] = [:]        // guarded by `lock`
+    private var listener: (@Sendable (String) -> Void)?      // guarded by `lock`
+
+    func setListener(_ l: (@Sendable (String) -> Void)?) { lock.withLock { listener = l } }
+
+    func record(_ session: String, _ questions: [Question]) {
+        let notify: (@Sendable (String) -> Void)? = lock.withLock {
+            guard bySession[session] != questions else { return nil }
+            bySession[session] = questions
+            return listener
+        }
+        notify?(session)
+    }
+
+    func snapshot() -> [String: [Question]] { lock.withLock { bySession } }
+}
+
+extension XrayTasks {
+    /// The read as `questions.list` questions: the whole description when there is one, else the title.
+    var feedQuestions: [Question] {
+        tasks.map { t in
+            Question(qid: t.id, text: t.description ?? t.title, asker: t.asker, options: t.options,
+                     askedAt: t.created.map { $0.ISO8601Format() }, state: t.label.isEmpty ? t.status.rawValue : t.label)
+        }
+    }
+}
+
+/// The live sources: the island's rows, X-ray's questions and ExtensionPoolStatus.
+struct LiveExtensionFeedSources: ExtensionFeedSources {
+    func sessionRows() -> [JSONValue] {
+        ExtensionFeedIslandRows.shared.snapshot().flatMap { (try? JSONDecoder().decode([JSONValue].self, from: $0)) ?? [] }
+    }
+
+    func questions() -> [String: [Question]] { ExtensionFeedXrayQuestions.shared.snapshot() }
+
+    func poolStatus() -> CCPoolStatus? {
+        try? JSONDecoder().decode(CCPoolStatus.self, from: Data(ExtensionPoolStatus.json().utf8))
+    }
+}
+
+// MARK: - the pull feeds
+
+/// The four pull feeds, their scope filter, the field strip and the limits (section 4). Over a limit the reply is cut,
+/// never failed.
+struct ExtensionFeeds: Sendable {
+    static let maxRows = 2_000
+    /// Strings in a row, a question's other fields, a PR: at most this many Unicode scalars (PanelBudget.cut's unit).
+    static let maxString = 4_096
+    static let maxQuestionText = 8_192
+    static let maxQuestionsPerSession = 200
+    static let maxPRsPerSession = 100
+
+    let sources: ExtensionFeedSources
+    let grants: ExtensionGrantStore
+
+    /// The handlers ExtensionXPCDispatch runs once the grant is held.
+    func handlers() -> [Op: ExtensionXPCDispatch.Handler] {
+        let feeds = self
+        return [
+            .sessionsList: { _, holder in .success(feeds.sessionsList(holder)) },
+            .questionsList: { request, holder in feeds.questionsList(request, holder) },
+            .prsList: { request, holder in feeds.prsList(request, holder) },
+            .ccpoolStatus: { _, _ in .success(feeds.ccpoolStatus()) },
+        ]
+    }
+
+    // MARK: strip and cut
+
+    /// `s` cut to `limit` Unicode scalars, as PanelBudget.cut cuts (a short UTF-8 count skips the scalar count).
+    static func cut(_ s: String, _ limit: Int = maxString) -> String {
+        if s.utf8.count <= limit || s.unicodeScalars.count <= limit { return s }
+        return PanelBudget.prefix(s, limit)
+    }
+
+    /// The field strip: every `transcript_path` and `*_session_id` key removed at any depth (they point into ~/.claude,
+    /// section 6), and every string cut to maxString. Everything else passes as dch sent it.
+    static func strip(_ v: JSONValue) -> JSONValue {
+        switch v {
+        case .string(let s): return .string(cut(s))
+        case .array(let a): return .array(a.map(strip))
+        case .object(let o):
+            var out: [String: JSONValue] = [:]
+            for (k, x) in o where !SessionRow.isNeverExposed(k) { out[k] = strip(x) }
+            return .object(out)
+        default: return v
+        }
+    }
+
+    // MARK: scope
+
+    /// The scope `holder` holds `grant` with: a system extension's is all.
+    func scope(_ holder: GrantHolder, _ grant: Grant) -> GrantScope {
+        holder.isSystem ? .all : grants.scope(holder.id, grant)
+    }
+
+    /// A row's scope subject: its name and its dch group.
+    static func session(of row: JSONValue) -> GrantSession? {
+        guard let name = row["name"]?.stringValue, !name.isEmpty else { return nil }
+        return GrantSession(name: name, groups: row["group"]?.stringValue.map { [$0] } ?? [])
+    }
+
+    /// Every row object with a name, stripped, in the source's order (not yet scoped or capped).
+    func rows() -> [JSONValue] {
+        sources.sessionRows().compactMap { r in
+            guard case .object = r, Self.session(of: r) != nil else { return nil }
+            return Self.strip(r)
+        }
+    }
+
+    /// The scope subject of `name`: its group from the current rows, none when no row has it.
+    func session(named name: String, rows: [JSONValue]) -> GrantSession {
+        rows.first { $0["name"]?.stringValue == name }.flatMap(Self.session(of:)) ?? GrantSession(name: name)
+    }
+
+    // MARK: sessions.list
+
+    func sessionsList(_ holder: GrantHolder, rows given: [JSONValue]? = nil) -> JSONValue {
+        let sc = scope(holder, .feedSessions)
+        let kept = (given ?? rows()).lazy.filter { r in Self.session(of: r).map(sc.covers) ?? false }
+        return .object(["rows": .array(Array(kept.prefix(Self.maxRows)))])
+    }
+
+    // MARK: questions.list
+
+    /// `args.session` when it is a string, nil when absent; failure when present with another type.
+    static func sessionArg(_ request: Request) -> Result<String?, ReplyError> {
+        switch request.args["session"] {
+        case nil, .null?: return .success(nil)
+        case .string(let s)?: return .success(s)
+        default: return .failure(ReplyError(code: .failed, message: "session must be a string"))
+        }
+    }
+
+    /// One session's questions: at most maxQuestionsPerSession, text cut to maxQuestionText, every other string to
+    /// maxString.
+    static func questionsJSON(_ qs: [Question], session: String?) -> [JSONValue] {
+        qs.prefix(maxQuestionsPerSession).map { q in
+            var o: [String: JSONValue] = [
+                "qid": .string(cut(q.qid)), "text": .string(cut(q.text, maxQuestionText)),
+                "options": .array(q.options.map { .string(cut($0)) }), "state": .string(cut(q.state)),
+            ]
+            if let a = q.asker { o["asker"] = .string(cut(a)) }
+            if let t = q.askedAt { o["asked_at"] = .string(cut(t)) }
+            if let session { o["session"] = .string(cut(session)) }
+            return .object(o)
+        }
+    }
+
+    func questionsList(_ request: Request, _ holder: GrantHolder) -> Reply.Outcome {
+        let wanted: String?
+        switch Self.sessionArg(request) {
+        case .failure(let e): return .failure(e)
+        case .success(let s): wanted = s
+        }
+        let sc = scope(holder, .feedQuestions)
+        let all = sources.questions()
+        let rows = sources.sessionRows()
+        if let wanted {
+            guard sc.covers(session(named: wanted, rows: rows)) else {
+                return .failure(ReplyError(code: .outOfScope, message: "the session is outside the grant's scope"))
+            }
+            return .success(.object(["session": .string(wanted),
+                                     "questions": .array(Self.questionsJSON(all[wanted] ?? [], session: nil))]))
+        }
+        // Every session in scope: each question carries its session (a key the typed Question ignores).
+        let list = all.keys.sorted().filter { sc.covers(session(named: $0, rows: rows)) }
+            .flatMap { Self.questionsJSON(all[$0] ?? [], session: $0) }
+        return .success(.object(["questions": .array(list)]))
+    }
+
+    /// The questions.changed data for `session`, or nil when `holder`'s scope does not cover it.
+    func questionsChanged(_ session: String, _ holder: GrantHolder) -> JSONValue? {
+        guard scope(holder, .feedQuestions).covers(self.session(named: session, rows: sources.sessionRows())) else { return nil }
+        return .object(["session": .string(session),
+                        "questions": .array(Self.questionsJSON(sources.questions()[session] ?? [], session: nil))])
+    }
+
+    // MARK: prs.list
+
+    /// A stripped row's `meta.prs.open` as section 4's PRs, at most maxPRsPerSession (strings were cut by the strip).
+    static func prs(of row: JSONValue) -> [JSONValue] {
+        guard case .array(let open)? = row["meta"]?["prs"]?["open"] else { return [] }
+        return Array(open.lazy.compactMap { e -> JSONValue? in
+            guard case .object(let p) = e else { return nil }
+            var o: [String: JSONValue] = ["url": .string(p["url"]?.stringValue ?? ""),
+                                          "repo": .string(p["repo"]?.stringValue ?? ""),
+                                          "title": .string(p["title"]?.stringValue ?? "")]
+            if let n = p["number"]?.intValue ?? p["num"]?.intValue { o["number"] = .int(n) }
+            o["state"] = .string(p["state"]?.stringValue ?? (p["draft"]?.boolValue == true ? "draft" : "open"))
+            if let m = p["mergeable"]?.stringValue { o["mergeable"] = .string(m) }
+            if let c = p["checks"] ?? p["ci"] { o["checks"] = c }
+            return .object(o)
+        }.prefix(maxPRsPerSession))
+    }
+
+    func prsList(_ request: Request, _ holder: GrantHolder) -> Reply.Outcome {
+        let wanted: String?
+        switch Self.sessionArg(request) {
+        case .failure(let e): return .failure(e)
+        case .success(let s): wanted = s
+        }
+        let sc = scope(holder, .feedPRs)
+        let all = rows()
+        if let wanted {
+            guard sc.covers(session(named: wanted, rows: all)) else {
+                return .failure(ReplyError(code: .outOfScope, message: "the session is outside the grant's scope"))
+            }
+            let row = all.first { $0["name"]?.stringValue == wanted }
+            return .success(.object(["session": .string(wanted), "prs": .array(row.map(Self.prs(of:)) ?? [])]))
+        }
+        var list: [JSONValue] = []
+        for row in all {
+            guard let s = Self.session(of: row), sc.covers(s) else { continue }
+            for case .object(var p) in Self.prs(of: row) {
+                p["session"] = .string(s.name)
+                list.append(.object(p))
+            }
+        }
+        return .success(.object(["prs": .array(list)]))
+    }
+
+    // MARK: ccpool.status
+
+    /// Today's shape; "not running, no accounts" when the pool status does not read. Labels cut to maxString.
+    func ccpoolStatus() -> JSONValue { Self.poolJSON(sources.poolStatus()) }
+
+    static func poolJSON(_ s: CCPoolStatus?) -> JSONValue {
+        let s = s ?? CCPoolStatus(running: false, port: 0, accounts: [])
+        var o: [String: JSONValue] = [
+            "running": .bool(s.running), "port": .int(s.port),
+            "accounts": .array(s.accounts.map { a in
+                var x: [String: JSONValue] = ["label": .string(cut(a.label)), "state": .string(cut(a.state))]
+                if let u = a.until { x["until"] = .int(u) }
+                return .object(x)
+            }),
+        ]
+        if let c = s.current { o["current"] = .string(cut(c)) }
+        return .object(o)
+    }
+}
+
+// MARK: - pushes
+
+/// Where one connection's pushes go (the peer's ProsperExtensionPushXPC proxy; a recorder in rows).
+protocol ExtensionPushSink: AnyObject, Sendable {
+    func push(_ envelope: Data)
+}
+
+/// One rate gate: at most one send per `interval`. A change inside the interval waits for its end and then sends once,
+/// whatever came in between (the send reads the newest state).
+struct PushCoalescer: Sendable {
+    enum Step: Equatable { case sendNow, wait(TimeInterval), alreadyWaiting }
+
+    let interval: TimeInterval
+    private(set) var last = -TimeInterval.infinity
+    private(set) var pending = false
+
+    init(interval: TimeInterval) { self.interval = interval }
+
+    mutating func offer(at t: TimeInterval) -> Step {
+        if pending { return .alreadyWaiting }
+        let due = last + interval
+        if t >= due {
+            last = t
+            return .sendNow
+        }
+        pending = true
+        return .wait(due - t)
+    }
+
+    mutating func fired(at t: TimeInterval) {
+        pending = false
+        last = t
+    }
+}
+
+/// The pushes of every mode (b) connection: `subscribe` registers events per connection; sessions.changed is coalesced
+/// to at most 4/s, ccpool.changed to at most 1/s, sessions.state is held to 20/s per extension (past that dropped: the
+/// next sessions.changed carries the state). Scope filters every push, and the grant is checked again at send time
+/// against the record's holder as it is then: a push to a connection whose record lost the grant (or went) is dropped.
+final class ExtensionFeedHub: @unchecked Sendable {
+    typealias Clock = @Sendable () -> TimeInterval
+    typealias Schedule = @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
+
+    static let sessionsInterval: TimeInterval = 0.25
+    static let ccpoolInterval: TimeInterval = 1
+    static let statePerSecond = 20
+    static let dispatchSchedule: Schedule = { seconds, block in
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: block)
+    }
+
+    let feeds: ExtensionFeeds
+    private let now: Clock
+    private let schedule: Schedule
+
+    private struct Subscription {
+        let record: String
+        let sink: ExtensionPushSink
+        var events: Set<Event> = []
+        var seq = 0
+    }
+
+    private let lock = NSLock()
+    private var holderOf: (@Sendable (String) -> GrantHolder?)?    // guarded by `lock`
+    private var subs: [UInt64: Subscription] = [:]                 // guarded by `lock`
+    private var nextID: UInt64 = 0                                 // guarded by `lock`
+    private var sessionsGate = PushCoalescer(interval: ExtensionFeedHub.sessionsInterval)   // guarded by `lock`
+    private var ccpoolGate = PushCoalescer(interval: ExtensionFeedHub.ccpoolInterval)       // guarded by `lock`
+    /// The last list's state and reason by session name; nil: no baseline (no row subscriber since the last reset).
+    private var lastStates: [String: (state: String?, reason: String?)]?   // guarded by `lock`
+    private var lastPRs: [String: [JSONValue]] = [:]               // guarded by `lock`
+    /// sessions.state send times per record id, the last second's only.
+    private var stateSent: [String: [TimeInterval]] = [:]          // guarded by `lock`
+    private var lastPool: CCPoolStatus?                            // guarded by `lock`
+    private var poolTicking = false                                // guarded by `lock`
+
+    init(feeds: ExtensionFeeds, now: @escaping Clock = { Date().timeIntervalSince1970 },
+         schedule: @escaping Schedule = ExtensionFeedHub.dispatchSchedule) {
+        self.feeds = feeds
+        self.now = now
+        self.schedule = schedule
+    }
+
+    /// How a record id resolves to its holder now (the host's records); nil: the record is gone.
+    func setHolderLookup(_ f: @escaping @Sendable (String) -> GrantHolder?) { lock.withLock { holderOf = f } }
+
+    // MARK: connections
+
+    /// A new connection of record `record`; its id is what `subscribe` and `unregister` take.
+    func register(record: String, sink: ExtensionPushSink) -> UInt64 {
+        lock.withLock {
+            nextID &+= 1
+            subs[nextID] = Subscription(record: record, sink: sink)
+            return nextID
+        }
+    }
+
+    func unregister(_ id: UInt64) {
+        lock.withLock {
+            subs[id] = nil
+            resetIfIdleLocked()
+        }
+    }
+
+    /// The events connection `id` is subscribed to (rows).
+    func events(_ id: UInt64) -> Set<Event> { lock.withLock { subs[id]?.events ?? [] } }
+
+    /// The dispatch's `subscribe` handler (the grants were checked there): adds the events to the connection's set.
+    func subscribe(_ request: Request, connection id: UInt64) -> Reply.Outcome {
+        guard case .array(let list)? = request.args["events"] else {
+            return .failure(ReplyError(code: .failed, message: "subscribe needs events: [names]"))
+        }
+        let events = list.compactMap { $0.stringValue.map(Event.init(rawValue:)) }
+        let needsRows = !Set(events).isDisjoint(with: [.sessionsState, .prsChanged])
+        let baseline = needsRows ? feeds.rows() : nil
+        let pool = events.contains(.ccpoolChanged) ? feeds.sources.poolStatus() : nil
+        let done: (all: [Event], startTick: Bool)? = lock.withLock {
+            guard subs[id] != nil else { return nil }
+            subs[id]?.events.formUnion(events)
+            if let baseline, lastStates == nil { setBaselineLocked(baseline) }
+            var start = false
+            if events.contains(.ccpoolChanged), !poolTicking {
+                poolTicking = true
+                lastPool = pool
+                start = true
+            }
+            return (all: (subs[id]?.events ?? []).sorted { $0.rawValue < $1.rawValue }, startTick: start)
+        }
+        guard let done else { return .failure(ReplyError(code: .failed, message: "the connection is gone")) }
+        if done.startTick { schedulePoolTick() }
+        return .success(.object(["events": .array(done.all.map { .string($0.rawValue) })]))
+    }
+
+    // MARK: source changes
+
+    /// The island's list changed: sessions.state and prs.changed for what moved, then a coalesced sessions.changed.
+    func sessionsDidChange() {
+        let wanted: Set<Event> = [.sessionsChanged, .sessionsState, .prsChanged]
+        guard lock.withLock({ subs.values.contains { !$0.events.isDisjoint(with: wanted) } }) else { return }
+        let rows = feeds.rows()
+        let (moves, prMoves) = lock.withLock { diffLocked(rows) }
+        let at = Self.epoch(now())
+        for m in moves {
+            let data: JSONValue = .object(["name": .string(m.name), "from": .string(m.from), "to": .string(m.to),
+                                           "reason": m.reason.map(JSONValue.string) ?? .null, "at": .int(at)])
+            deliver(.sessionsState, session: feeds.session(named: m.name, rows: rows), rateLimited: true) { _ in data }
+        }
+        for (name, prs) in prMoves {
+            let data: JSONValue = .object(["session": .string(name), "prs": .array(prs)])
+            deliver(.prsChanged, session: feeds.session(named: name, rows: rows)) { _ in data }
+        }
+        offerSessions()
+    }
+
+    /// X-ray re-read `session`'s questions.
+    func questionsDidChange(_ session: String) {
+        deliver(.questionsChanged, session: feeds.session(named: session, rows: feeds.sources.sessionRows())) { holder in
+            self.feeds.questionsChanged(session, holder)
+        }
+    }
+
+    /// The pool status changed: a coalesced ccpool.changed (at most 1/s).
+    func ccpoolDidChange() {
+        let step = lock.withLock { ccpoolGate.offer(at: now()) }
+        switch step {
+        case .sendNow: sendPool()
+        case .wait(let s):
+            schedule(s) { [weak self] in
+                guard let self else { return }
+                self.lock.withLock { self.ccpoolGate.fired(at: self.now()) }
+                self.sendPool()
+            }
+        case .alreadyWaiting: break
+        }
+    }
+
+    /// One pool check (every second while a connection subscribes to ccpool.changed): a status unlike the last seen
+    /// is a change. The checks stop when no subscriber is left.
+    func poolTick() {
+        let status = feeds.sources.poolStatus()
+        let (changed, again): (Bool, Bool) = lock.withLock {
+            guard subs.values.contains(where: { $0.events.contains(.ccpoolChanged) }) else {
+                poolTicking = false
+                return (false, false)
+            }
+            let changed = status != lastPool
+            lastPool = status
+            return (changed, true)
+        }
+        if changed { ccpoolDidChange() }
+        if again { schedulePoolTick() }
+    }
+
+    // MARK: private
+
+    private func schedulePoolTick() {
+        schedule(Self.ccpoolInterval) { [weak self] in self?.poolTick() }
+    }
+
+    private func offerSessions() {
+        let step = lock.withLock { sessionsGate.offer(at: now()) }
+        switch step {
+        case .sendNow: sendSessions()
+        case .wait(let s):
+            schedule(s) { [weak self] in
+                guard let self else { return }
+                self.lock.withLock { self.sessionsGate.fired(at: self.now()) }
+                self.sendSessions()
+            }
+        case .alreadyWaiting: break
+        }
+    }
+
+    private func sendSessions() {
+        let rows = feeds.rows()   // the newest list at send time: everything coalesced into it
+        deliver(.sessionsChanged, session: nil) { holder in self.feeds.sessionsList(holder, rows: rows) }
+    }
+
+    private func sendPool() {
+        let data = ExtensionFeeds.poolJSON(feeds.sources.poolStatus())
+        deliver(.ccpoolChanged, session: nil) { _ in data }
+    }
+
+    private struct StateMove { let name: String; let from: String; let to: String; let reason: String? }
+
+    private func setBaselineLocked(_ rows: [JSONValue]) {
+        var states: [String: (state: String?, reason: String?)] = [:]
+        var prs: [String: [JSONValue]] = [:]
+        for r in rows {
+            guard let name = r["name"]?.stringValue else { continue }
+            states[name] = (r["state"]?.stringValue, r["state_reason"]?.stringValue)
+            prs[name] = ExtensionFeeds.prs(of: r)
+        }
+        lastStates = states
+        lastPRs = prs
+    }
+
+    /// The state moves and PR list changes since the last list, then the new baseline. No baseline: none.
+    private func diffLocked(_ rows: [JSONValue]) -> ([StateMove], [(String, [JSONValue])]) {
+        guard let before = lastStates else { return ([], []) }
+        let prsBefore = lastPRs
+        setBaselineLocked(rows)
+        var moves: [StateMove] = []
+        var prMoves: [(String, [JSONValue])] = []
+        for (name, cur) in lastStates ?? [:] {
+            if let was = before[name], was.state != cur.state {
+                moves.append(StateMove(name: name, from: was.state ?? "", to: cur.state ?? "", reason: cur.reason))
+            }
+        }
+        for (name, list) in lastPRs where (prsBefore[name] ?? []) != list { prMoves.append((name, list)) }
+        for (name, list) in prsBefore where lastPRs[name] == nil && !list.isEmpty { prMoves.append((name, [])) }
+        return (moves.sorted { $0.name < $1.name }, prMoves.sorted { $0.0 < $1.0 })
+    }
+
+    /// With no row subscriber left the baseline goes, so the next one starts from the list as it is then.
+    private func resetIfIdleLocked() {
+        let rowEvents: Set<Event> = [.sessionsState, .prsChanged]
+        if !subs.values.contains(where: { !$0.events.isDisjoint(with: rowEvents) }) {
+            lastStates = nil
+            lastPRs = [:]
+        }
+    }
+
+    /// Whole seconds since 1970 for `sessions.state`'s `at`; 0 for a clock that is not finite.
+    static func epoch(_ t: TimeInterval) -> Int {
+        guard t.isFinite, t >= 0, t < Double(Int.max) else { return 0 }
+        return Int(t)
+    }
+
+    /// Sends `event` to every connection subscribed to it whose record holds the event's grant NOW (looked up at send
+    /// time), whose scope covers `session` (nil: a list the data filters itself), and, for sessions.state, whose
+    /// extension is under statePerSecond. `data` builds the payload per holder; nil skips that connection.
+    private func deliver(_ event: Event, session: GrantSession?, rateLimited: Bool = false,
+                         data: (GrantHolder) -> JSONValue?) {
+        guard let grant = ExtensionXPCDispatch.grant(for: event) else { return }
+        let (targets, lookup) = lock.withLock {
+            (subs.filter { $0.value.events.contains(event) }.sorted { $0.key < $1.key }, holderOf)
+        }
+        for (id, sub) in targets {
+            guard let holder = lookup?(sub.record), feeds.grants.isGranted(holder, grant) else { continue }   // revoked
+            if let session, !feeds.scope(holder, grant).covers(session) { continue }
+            if rateLimited, !takeStateSlot(sub.record) { continue }
+            guard let payload = data(holder) else { continue }
+            let seq: Int? = lock.withLock {
+                guard subs[id] != nil else { return nil }
+                subs[id]?.seq += 1
+                return subs[id]?.seq
+            }
+            guard let seq, let bytes = try? Envelope.push(Push(event: event, seq: seq, data: payload)).encoded() else { continue }
+            sub.sink.push(bytes)
+        }
+    }
+
+    /// One sessions.state slot of extension `record` in the last second; false when its statePerSecond are used.
+    private func takeStateSlot(_ record: String) -> Bool {
+        let t = now()
+        return lock.withLock {
+            var sent = (stateSent[record] ?? []).filter { t - $0 < 1 }
+            guard sent.count < Self.statePerSecond else {
+                stateSent[record] = sent
+                return false
+            }
+            sent.append(t)
+            stateSent[record] = sent
+            return true
+        }
+    }
+}
