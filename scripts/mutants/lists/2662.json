@@ -1,0 +1,294 @@
+{
+ "entry": 2662,
+ "filter": "ExtensionTerminalStreamsTests|AgentTerminalKeepTests/testExtensionLetGoResendsTheSizeOfThePaneShowingThatKeyOnly",
+ "mutants": [
+  {
+   "name": "attach-audited-twice",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "static let selfAudited: Set<Op> = [.terminalInput, .terminalAttach]",
+   "new": "static let selfAudited: Set<Op> = [.terminalInput]",
+   "expect": "killed"
+  },
+  {
+   "name": "letgo-any-key",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        guard k == key, phase == .live, remoteHost == nil, let child else { return }\n",
+   "new": "        guard phase == .live, remoteHost == nil, let child else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "letgo-pane-never-registered",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "            Self.shownLive.add(self)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "close-no-passive-toggle-first",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                _ = await self?.toggle(passive)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "close-term-before-toggle",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                _ = await self?.toggle(passive)\n                self?.end(c)\n",
+   "new": "                self?.end(c)\n                _ = await self?.toggle(passive)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "close-no-letgo",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                self?.letGo(key)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "r4-first-attach-resyncs",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                guard s.announced else {\n",
+   "new": "                guard s.announced || true else {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "active-attach-needs-no-write",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "\"active\" ? [.terminalRead, .terminalWrite] : [.terminalRead])",
+   "new": "\"active\" ? [.terminalRead] : [.terminalRead])",
+   "expect": "killed"
+  },
+  {
+   "name": "input-audited-per-message",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "static let selfAudited: Set<Op> = [.terminalInput, .terminalAttach]",
+   "new": "static let selfAudited: Set<Op> = [.terminalAttach]",
+   "expect": "killed"
+  },
+  {
+   "name": "write-scope-unchecked",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "if active, !holder.isSystem, !grants.scope(holder.id, .terminalWrite).covers(target.subject) {",
+   "new": "if active, !holder.isSystem, !grants.scope(holder.id, .terminalWrite).covers(target.subject), false {",
+   "expect": "killed"
+  },
+  {
+   "name": "gate-ignores-focus",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let open = s.wantsActive && s.focused && s.passive && s.client != nil && write",
+   "new": "let open = s.wantsActive && s.passive && s.client != nil && write",
+   "expect": "killed"
+  },
+  {
+   "name": "gate-ignores-write-grant",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let open = s.wantsActive && s.focused && s.passive && s.client != nil && write",
+   "new": "let open = s.wantsActive && s.focused && s.passive && s.client != nil",
+   "expect": "killed"
+  },
+  {
+   "name": "gate-ignores-mode",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard s.wantsActive else {\n",
+   "new": "            guard s.wantsActive || true else {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "write-revoke-not-regated",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                self?.regate(extension: id)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "flip-without-turn",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        turn { [weak self] in self?.queueFlip(id, on) }\n",
+   "new": "        queueFlip(id, on)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "active-toggle-keeps-passive-verb",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let verb = passive.args.first == \"passive\" ? \"active\" : \"--active\"",
+   "new": "let verb = passive.args.first == \"passive\" ? \"active\" : \"--passive\"",
+   "expect": "killed"
+  },
+  {
+   "name": "shim-active-verb-is-dchs",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let verb = passive.args.first == \"passive\" ? \"active\" : \"--active\"",
+   "new": "let verb = \"--active\"",
+   "expect": "killed"
+  },
+  {
+   "name": "active-on-failed-toggle",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                guard status == 0, streams[id]?.client === client else { return nil }\n",
+   "new": "                guard streams[id]?.client === client else { return nil }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "active-size-not-applied",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            client.child.resize(cols: size.cols, rows: size.rows)\n            // The gate closed",
+   "new": "            // The gate closed",
+   "expect": "killed"
+  },
+  {
+   "name": "no-letgo-after-passive",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        if failed == false { letGo(s.key) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "passive-close-toggles-too",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard s.activeAtDch, let passive = s.passiveFlip else { end(c); continue }\n",
+   "new": "            guard let passive = s.passiveFlip else { end(c); continue }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "failed-passive-flip-keeps-client",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        if failed == true { close({ $0.id == id }, .passiveFailed, toggleFirst: false) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "input-written-while-passive",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "if s.target, s.activeAtDch, let c = s.client {",
+   "new": "if let c = s.client {",
+   "expect": "killed"
+  },
+  {
+   "name": "input-before-active-toggle-exits",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "if s.target, s.activeAtDch, let c = s.client {",
+   "new": "if s.target, let c = s.client {",
+   "expect": "killed"
+  },
+  {
+   "name": "drop-audited-every-message",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            let first = !s.dropAudited\n",
+   "new": "            let first = true\n",
+   "expect": "killed"
+  },
+  {
+   "name": "drop-burst-not-reset-by-flip",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            s.target = open\n            s.dropAudited = false\n",
+   "new": "            s.target = open\n",
+   "expect": "killed"
+  },
+  {
+   "name": "drop-burst-not-reset-by-write",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                s.dropAudited = false\n                streams[id] = s\n                return .write(c)\n",
+   "new": "                streams[id] = s\n                return .write(c)\n",
+   "expect": "survives",
+   "note": "the flip between the bursts resets it too (regate's own reset)"
+  },
+  {
+   "name": "input-cap-off-by-one",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard data.count <= Self.inputMax else {",
+   "new": "guard data.count <= Self.inputMax + 1 else {",
+   "expect": "killed"
+  },
+  {
+   "name": "input-rate-unchecked",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard s.rateBytes + data.count <= Self.inputPerSecond else { return .limited }",
+   "new": "guard s.rateBytes + data.count <= Self.inputPerSecond || true else { return .limited }",
+   "expect": "killed"
+  },
+  {
+   "name": "input-rate-window-never-resets",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "if s.rateStart < 0 || t - s.rateStart >= 1 || t < s.rateStart {",
+   "new": "if s.rateStart < 0 {",
+   "expect": "killed"
+  },
+  {
+   "name": "input-rate-window-too-short",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "if s.rateStart < 0 || t - s.rateStart >= 1 || t < s.rateStart {",
+   "new": "if s.rateStart < 0 || t - s.rateStart >= 0.5 || t < s.rateStart {",
+   "expect": "killed"
+  },
+  {
+   "name": "input-other-extensions-stream",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard var s = streams[id], s.ext == holder.id else { return .missing }\n",
+   "new": "            guard var s = streams[id] else { return .missing }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "focus-other-extensions-stream",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard let s = streams[id], s.ext == holder.id else {\n                return ReplyError(code: .notFound",
+   "new": "            guard let s = streams[id] else {\n                return ReplyError(code: .notFound",
+   "expect": "killed"
+  },
+  {
+   "name": "resize-range-unchecked",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "              let cols = request.args[\"cols\"]?.intValue, Self.sizeRange.contains(cols),\n              let rows = request.args[\"rows\"]?.intValue, Self.sizeRange.contains(rows) else {\n            return .failure(ReplyError(code: .failed, message: Self.resizeArgsMessage))",
+   "new": "              let cols = request.args[\"cols\"]?.intValue,\n              let rows = request.args[\"rows\"]?.intValue else {\n            return .failure(ReplyError(code: .failed, message: Self.resizeArgsMessage))",
+   "expect": "killed"
+  },
+  {
+   "name": "resize-not-applied",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        case .success(let c): c?.child.resize(cols: cols, rows: rows)\n",
+   "new": "        case .success: break\n",
+   "expect": "killed"
+  },
+  {
+   "name": "resize-not-kept-for-reattach",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            streams[id]?.cols = cols\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "r4-flag-not-set",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                    s.redrawLost = true   // #2662 r4: dch's attach redraw went with it\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "r4-reattaches-forever",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let redraw = s.redrawLost && !s.redrawRetry",
+   "new": "let redraw = s.redrawLost",
+   "expect": "killed"
+  },
+  {
+   "name": "r4-no-resync",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                pusher.push(.terminalResync, data: .object([\"stream\": .string(id)]), to: s.connection)\n                return .resync\n",
+   "new": "                return .resync\n",
+   "expect": "killed"
+  },
+  {
+   "name": "r4-mid-stream-bytes-kept",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            if redraw {\n                s.buffer.removeAll()\n",
+   "new": "            if redraw {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "overflow-no-letgo",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                if s.activeAtDch { letGo(s.key) }\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}

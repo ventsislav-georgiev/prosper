@@ -33,8 +33,13 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             lock.withLock { _runs += 1 }
             if !greeting.isEmpty { io.output(greeting) }
         }
-        func write(_ bytes: [UInt8]) {}
-        func resize(cols: Int, rows: Int) {}
+        private var _written: [UInt8] = []
+        private var _resizes: [ExtensionTerminalStreams.Size] = []
+        /// #2662: what went to the pty, and every size it was given, in order.
+        var written: [UInt8] { lock.withLock { _written } }
+        var resizes: [ExtensionTerminalStreams.Size] { lock.withLock { _resizes } }
+        func write(_ bytes: [UInt8]) { lock.withLock { _written.append(contentsOf: bytes) } }
+        func resize(cols: Int, rows: Int) { lock.withLock { _resizes.append(.init(cols: cols, rows: rows)) } }
         func redraw() {}
         func terminate() { lock.withLock { _terminates += 1 } }
         /// The pty read `bytes`.
@@ -88,7 +93,12 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
                 return c
             }
         }
-        func signal(_ pid: pid_t, _ sig: Int32) { lock.withLock { _signals.append(Sig(pid: pid, sig: sig)) } }
+        func signal(_ pid: pid_t, _ sig: Int32) {
+            lock.withLock {
+                _signals.append(Sig(pid: pid, sig: sig))
+                _events.append("sig \(sig)")
+            }
+        }
 
         // The passive toggle: recorded, never run. `status` is its exit (nil: timed out); `during` runs inside it.
         private var _toggles: [AgentTerminalSpawn] = []
@@ -122,6 +132,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         func toggle(_ r: AgentTerminalSpawn) async -> Int32? {
             let (hook, exit): ((@Sendable (Rig) -> Void)?, Int32?) = lock.withLock {
                 _toggles.append(r)
+                _events.append("toggle \(r.args.first ?? "")")
                 let exit = _statuses.isEmpty ? _status : _statuses.removeFirst()
                 return (_during, exit)
             }
@@ -171,6 +182,28 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             let blocks = lock.withLock { defer { _scheduled = [] }; return _scheduled.map(\.1) }
             for b in blocks { b() }
         }
+        // #2662: the run-loop turn seam: held until `runTurns`. The let-go seam is recorded; `events` keeps toggles,
+        // signals and let-gos in one order.
+        private var _turns: [@Sendable () -> Void] = []
+        private var _letGos: [String] = []
+        private var _events: [String] = []
+        var turns: Int { lock.withLock { _turns.count } }
+        var letGos: [String] { lock.withLock { _letGos } }
+        var events: [String] { lock.withLock { _events } }
+        func letGo(_ key: AgentSessionKey) {
+            lock.withLock {
+                _letGos.append(key.name)
+                _events.append("letgo \(key.name)")
+            }
+        }
+        func event(_ e: String) { lock.withLock { _events.append(e) } }
+        func turn(_ block: @escaping @Sendable () -> Void) { lock.withLock { _turns.append(block) } }
+        /// Runs the turn's blocks (the next run-loop turn came).
+        func runTurns() {
+            let blocks = lock.withLock { defer { _turns = [] }; return _turns }
+            for b in blocks { b() }
+        }
+
         func outputs(_ stream: String) -> [Pushed] {
             pushes.filter { $0.event == .terminalOutput && $0.data["stream"]?.stringValue == stream }
         }
@@ -184,7 +217,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         let rig: Rig
     }
 
-    private func fixture(grant: Bool = true) -> Fixture {
+    private func fixture(grant: Bool = true, write: Bool = false) -> Fixture {
         let center = NotificationCenter()
         let store = ExtensionGrantStore(defaults: scratchDefaults("ext-terminal"), center: center)
         let audit = ExtensionAuditLog(directory: tempDir(), now: { Self.fixed })
@@ -198,6 +231,8 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             shim: { rig.shim },
             dchVersion: { _ in rig.version },
             toggle: { r in await rig.toggle(r) },
+            turn: { block in rig.turn(block) },
+            letGo: { key in rig.letGo(key) },
             now: { rig.now() },
             center: center)
         let d = ExtensionXPCDispatch(grants: store, audit: audit, handlers: streams.handlers(),
@@ -207,11 +242,12 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
                 XCTAssertTrue(store.setGrant(holder(id), .terminalRead, true))
             }
         }
+        if write { XCTAssertTrue(store.setGrant(holder(), .terminalWrite, true)) }
         return Fixture(streams: streams, dispatch: d, store: store, audit: audit, rig: rig)
     }
 
     private func holder(_ id: String? = nil) -> GrantHolder {
-        GrantHolder(id: id ?? ext, trusted: true, isSystem: false, requested: [.terminalRead])
+        GrantHolder(id: id ?? ext, trusted: true, isSystem: false, requested: [.terminalRead, .terminalWrite])
     }
 
     private func attachArgs(_ session: String = "api", cols: Int = 120, rows: Int = 40, mode: String = "passive") -> JSONValue {
@@ -289,13 +325,41 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         XCTAssertNotNil(streamID(inScope))
     }
 
-    func testActiveModeIsUnsupportedInThisPhase() async {
+    /// #2662: mode active needs terminal.write beside terminal.read (refused before any spawn, with its audit line);
+    /// with it the stream attaches and starts passive, exactly as a passive one does.
+    func testActiveNeedsTerminalWrite() async {
         let f = fixture()
         let o = await attach(f, attachArgs(mode: "active"))
-        XCTAssertEqual(code(o), .unsupported)
-        XCTAssertTrue(message(o).contains("later"), message(o))
+        XCTAssertEqual(code(o), .notGranted)
+        XCTAssertTrue(message(o).contains("terminal.write"), message(o))
         XCTAssertEqual(f.rig.spawns.count, 0)
-        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "unsupported")
+        let line = f.audit.read(ext: ext, limit: 10).last
+        XCTAssertEqual(line?.grant, "terminal.write")
+        XCTAssertEqual(line?.outcome, "refused")
+        let passive = await attach(f)
+        XCTAssertNotNil(streamID(passive), "passive needs terminal.read only")
+
+        let g = fixture(write: true)
+        let id = streamID(await attach(g, attachArgs(mode: "active"))) ?? ""
+        XCTAssertFalse(id.isEmpty)
+        let pid = g.rig.children.last.map { String($0.pid) } ?? ""
+        XCTAssertEqual(g.rig.toggles.map(\.args), [["--passive", "api", "--pid", pid]], "it starts passive")
+        XCTAssertFalse(g.streams.isActive(id))
+        XCTAssertEqual(g.rig.turns, 0, "nothing flips before the extension says focused")
+    }
+
+    /// #2662: a terminal.write scope that leaves the session out refuses the active attach (out_of_scope).
+    func testActiveAttachOutsideTheWriteScopeIsRefused() async {
+        let f = fixture(write: true)
+        XCTAssertTrue(f.store.setScope(holder(), .terminalWrite, .names(["api-qa"])))
+        let o = await attach(f, attachArgs(mode: "active"))
+        XCTAssertEqual(code(o), .outOfScope)
+        XCTAssertEqual(f.rig.spawns.count, 0)
+        let lines = f.audit.read(ext: ext, limit: 10)
+        XCTAssertEqual(lines.count, 1, "one audit line for a refused active attach, not the dispatch's second")
+        XCTAssertEqual(lines.last?.detail, "out_of_scope")
+        let inScope = await attach(f, attachArgs("api-qa", mode: "active"))
+        XCTAssertNotNil(streamID(inScope))
     }
 
     func testAttachArgumentsAreChecked() async {
@@ -679,28 +743,350 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         XCTAssertEqual(code(late), .notFound)
     }
 
-    /// More than the buffer before the toggle exits 0: none of it went out, so the buffer is only dropped. No resync
-    /// for a stream the extension was never told about, no reattach, the client stays, and the stream goes live.
-    func testAnOverflowBeforeTheClientIsPassiveOnlyDropsTheBuffer() async {
+    /// More than the buffer before the toggle exits 0: none of it went out, so nothing is sent while the client is
+    /// still active. #2662 r4: that drop took dch's attach redraw, so the bytes after it are mid-stream: once live, the
+    /// stream drops them, sends terminal.resync and reattaches once (the new client's redraw comes first).
+    func testR4ADropDuringTheFirstAttachStartsAFreshClientBeforeTheReplyWithNoResync() async {
         let f = fixture()
         let streams = f.streams, over = Self.buffer + 1
         f.rig.during = { rig in
-            rig.during = nil   // once: a reattach's toggle (under a mutant) feeds nothing more
+            rig.during = nil   // once: the reattach's toggle feeds nothing more
             rig.children.last?.feed(over)
+            rig.children.last?.feed(9)   // mid-stream: the redraw went with the drop
             XCTAssertTrue(rig.pushes.isEmpty, "no resync and no output while the client is still active")
             XCTAssertEqual(streams.count, 1)
         }
+        let id = await attached(f)   // the reply arrives
+        XCTAssertFalse(id.isEmpty)
+        XCTAssertEqual(f.rig.spawns.count, 2, "a fresh client before the reply")
+        await f.streams.reattachesSettled()
+        guard let first = f.rig.children.first, let second = f.rig.children.last else { return XCTFail("no client") }
+        XCTAssertFalse(f.rig.pushes.contains { $0.event == .terminalResync }, "no push for a stream not yet announced (q1689)")
+        XCTAssertTrue(f.rig.outputs(id).isEmpty, "none of the mid-stream bytes went out")
+        XCTAssertEqual(f.rig.spawns.count, 2, "replaced once")
+        XCTAssertEqual(f.rig.signals, [Sig(pid: first.pid, sig: SIGTERM)], "the first client is ended by its pid")
+        XCTAssertEqual(f.rig.toggles.last?.args, ["--passive", "api", "--pid", String(second.pid)])
+        XCTAssertEqual(f.streams.pid(of: id), second.pid)
+        second.feed(5)
+        XCTAssertEqual(f.rig.outputs(id).map { bytes($0).count }, [5], "the new client's bytes go out")
+
+        // An announced stream (an overflow reattach) whose new client loses its redraw: resync and one more reattach.
+        let g = fixture()
+        let known = await attached(g)
+        guard let live = g.rig.children.last else { return XCTFail("no client") }
+        g.rig.during = { rig in
+            rig.during = nil
+            rig.children.last?.feed(over)
+        }
+        live.feed(Self.unacked)
+        live.feed(Self.buffer + 1)        // overflow while live: resync 1, reattach; its client drops the redraw
+        await g.streams.reattachesSettled()
+        XCTAssertEqual(g.rig.pushes.filter { $0.event == .terminalResync }.count, 2, "the overflow's, then r4's")
+        XCTAssertEqual(g.rig.spawns.count, 3)
+        XCTAssertEqual(g.streams.pid(of: known), g.rig.children.last?.pid)
+    }
+
+    /// #2662 r4: the reattach's client loses its redraw too: no second reattach (once), it goes live as it is.
+    func testR4ReattachesOnlyOnce() async {
+        let f = fixture()
+        let over = Self.buffer + 1
+        // the first three clients' redraws are dropped (bounded, so a looping mutant ends and fails, never hangs)
+        f.rig.during = { rig in if rig.toggles.count <= 3 { rig.children.last?.feed(over) } }
         let id = await attached(f)
         await f.streams.reattachesSettled()
-        XCTAssertEqual(f.rig.spawns.count, 1, "one spawn: no reattach")
-        XCTAssertFalse(f.rig.pushes.contains { $0.event == .terminalResync }, "no resync")
-        XCTAssertTrue(f.rig.signals.isEmpty, "the client stays")
-        XCTAssertEqual(f.rig.toggles.count, 1)
+        XCTAssertEqual(f.rig.spawns.count, 2, "one fresh client, not a loop")
+        XCTAssertFalse(f.rig.pushes.contains { $0.event == .terminalResync })
         XCTAssertEqual(f.streams.pid(of: id), f.rig.children.last?.pid)
-        XCTAssertEqual(f.streams.buffered(of: id), 0, "the buffer was dropped")
-        XCTAssertTrue(f.rig.outputs(id).isEmpty, "none of the dropped bytes went out")
-        f.rig.children.last?.feed(5)
-        XCTAssertEqual(f.rig.outputs(id).map { bytes($0).count }, [5], "the stream is live")
+        f.rig.during = nil
+        f.rig.children.last?.feed(3)
+        XCTAssertEqual(f.rig.outputs(id).map { bytes($0).count }, [3])
+    }
+
+    // MARK: active mode (#2662)
+
+    private func send(_ f: Fixture, _ op: Op, _ args: [String: JSONValue], holder h: GrantHolder? = nil) async -> Reply.Outcome {
+        await f.dispatch.outcome(Request(id: "r3", op: op, args: .object(args)), holder: h ?? holder(), connection: 7)
+    }
+
+    private func input(_ f: Fixture, _ stream: String, _ data: [UInt8]) async -> Reply.Outcome {
+        await send(f, .terminalInput, ["stream": .string(stream), "data": .string(Data(data).base64EncodedString())])
+    }
+
+    private func focus(_ f: Fixture, _ stream: String, _ focused: Bool) async -> Reply.Outcome {
+        await send(f, .terminalFocus, ["stream": .string(stream), "focused": .bool(focused)])
+    }
+
+    private func resize(_ f: Fixture, _ stream: String, cols: Int, rows: Int) async -> Reply.Outcome {
+        await send(f, .terminalResize, ["stream": .string(stream), "cols": .int(cols), "rows": .int(rows)])
+    }
+
+    private func dropLines(_ f: Fixture) -> Int {
+        f.audit.read(ext: ext, limit: 50).filter { $0.op == "terminal.input" }.count
+    }
+
+    /// An active-mode stream, focused and flipped active (the turn run, the flip chain settled).
+    private func activeStream(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) async -> String {
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        XCTAssertFalse(id.isEmpty, "the active attach failed", file: file, line: line)
+        _ = await focus(f, id, true)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        let on = f.streams.isActive(id)
+        XCTAssertTrue(on, "not active", file: file, line: line)
+        return id
+    }
+
+    /// The gate: focus true flips the client active on the next turn (the same toggle, `--active`); focus false stops
+    /// input at once and flips it passive on the next turn. A passive-mode stream takes no focus.
+    func testTheFocusGateFlipsActiveAndBack() async {
+        let f = fixture(write: true)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        let pid = f.rig.children.last.map { String($0.pid) } ?? ""
+        let on = await focus(f, id, true)
+        XCTAssertEqual(on, .success(.object(["stream": .string(id), "focused": .bool(true)])))
+        XCTAssertEqual(f.rig.turns, 1, "the flip waits for the next turn")
+        XCTAssertEqual(f.rig.toggles.count, 1)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertEqual(f.rig.toggles.last?.args, ["--active", "api", "--pid", pid])
+        XCTAssertEqual(f.rig.toggles.last?.env["DCH_SOCKET_DIR"], Self.dir)
+        XCTAssertTrue(f.streams.isActive(id))
+        XCTAssertEqual(f.rig.children.last?.resizes.last, .init(cols: 120, rows: 40), "dch takes the active size")
+
+        _ = await focus(f, id, false)
+        XCTAssertFalse(f.streams.isActive(id), "input stops at once")
+        XCTAssertEqual(f.rig.turns, 1)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertEqual(f.rig.toggles.last?.args, ["--passive", "api", "--pid", pid])
+        XCTAssertEqual(f.rig.toggles.count, 3)
+        XCTAssertTrue(f.rig.signals.isEmpty)
+
+        let passive = await attached(f, "api-qa")
+        let refused = await focus(f, passive, true)
+        XCTAssertEqual(code(refused), .failed, "focus is for an active-mode stream")
+        XCTAssertEqual(f.rig.turns, 0)
+        let other = await send(f, .terminalFocus, ["stream": .string(id), "focused": .bool(true)],
+                               holder: holder("com.example.other"))
+        XCTAssertEqual(code(other), .notFound)
+    }
+
+    /// A shim's toggle pair: `active NAME --pid PID` after its `passive`.
+    func testAShimStreamGoesActiveThroughItsOwnVerb() async {
+        let f = fixture(write: true)
+        f.rig.shim = DchShimBackend(path: "/Users/example/shim", handshake: SessionBackendTests.info(["passive", "active"]))
+        _ = await activeStream(f)
+        let pid = f.rig.children.last.map { String($0.pid) } ?? ""
+        XCTAssertEqual(f.rig.toggles.last?.exe, "/Users/example/shim")
+        XCTAssertEqual(f.rig.toggles.last?.args, ["active", "api", "--pid", pid])
+    }
+
+    /// An active toggle that does not exit 0 leaves the stream taking no input.
+    func testAFailedActiveToggleTakesNoInput() async {
+        let f = fixture(write: true)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        f.rig.status = 1
+        _ = await focus(f, id, true)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertFalse(f.streams.isActive(id))
+        _ = await input(f, id, [0x61])
+        XCTAssertEqual(f.rig.children.last?.written, [])
+    }
+
+    /// Input while not active is dropped, one audit line per burst: the first drop after a write or a flip.
+    func testInputDroppedWhilePassiveWithOneAuditLinePerBurst() async {
+        let f = fixture(write: true)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        for byte in [UInt8(0x61), 0x62, 0x63] {
+            let o = await input(f, id, [byte])
+            XCTAssertEqual(o, .success(.object(["stream": .string(id), "written": .int(0), "dropped": .bool(true)])))
+        }
+        XCTAssertEqual(f.rig.children.last?.written, [], "nothing reached the pty")
+        XCTAssertEqual(dropLines(f), 1, "one line for the burst")
+        let line = f.audit.read(ext: ext, limit: 50).last { $0.op == "terminal.input" }
+        XCTAssertEqual(line?.outcome, "dropped")
+        XCTAssertEqual(line?.grant, "terminal.write")
+        XCTAssertEqual(line?.session, "api")
+        // the gate opened and closed again before any toggle ran (no write between): a new burst
+        _ = await focus(f, id, true)
+        _ = await focus(f, id, false)
+        _ = await input(f, id, [0x64])
+        _ = await input(f, id, [0x65])
+        XCTAssertEqual(dropLines(f), 2, "the first drop after a flip writes its line")
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        // another extension's input never reaches this stream
+        XCTAssertTrue(f.store.setGrant(holder("com.example.other"), .terminalWrite, true))
+        let foreign = await send(f, .terminalInput, ["stream": .string(id), "data": .string("YQ==")],
+                                 holder: holder("com.example.other"))
+        XCTAssertEqual(code(foreign), .notFound)
+
+        _ = await focus(f, id, true)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        let o = await input(f, id, [0x6C, 0x73, 0x0D])
+        XCTAssertEqual(o, .success(.object(["stream": .string(id), "written": .int(3)])))
+        XCTAssertEqual(f.rig.children.last?.written, [0x6C, 0x73, 0x0D])
+        XCTAssertEqual(dropLines(f), 2, "a write writes no audit line")
+
+        _ = await focus(f, id, false)
+        _ = await input(f, id, [0x71])
+        _ = await input(f, id, [0x72])
+        XCTAssertEqual(dropLines(f), 3, "a new burst after the flip: one more line")
+        XCTAssertEqual(f.rig.children.last?.written, [0x6C, 0x73, 0x0D])
+        let passive = await attached(f, "api-qa")
+        _ = await input(f, passive, [0x61])
+        XCTAssertEqual(f.rig.children.last?.written, [], "a passive-mode stream never takes input")
+    }
+
+    func testInputIsCappedAt64KiBPerMessage() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        let max = ProsperExtensionLimits.terminalInputMaxBytes
+        let ok = await input(f, id, [UInt8](repeating: 0x61, count: max))
+        XCTAssertEqual(ok, .success(.object(["stream": .string(id), "written": .int(max)])))
+        let over = await input(f, id, [UInt8](repeating: 0x61, count: max + 1))
+        XCTAssertEqual(code(over), .failed)
+        XCTAssertEqual(f.rig.children.last?.written.count, max, "the oversized message wrote nothing")
+        let empty = await send(f, .terminalInput, ["stream": .string(id), "data": .string("")])
+        XCTAssertEqual(code(empty), .failed)
+        let missing = await input(f, "t99", [0x61])
+        XCTAssertEqual(code(missing), .notFound)
+    }
+
+    func testInputIsRateLimitedAt1MiBPerSecond() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        f.rig.tick = 0
+        f.rig.clock = 5000
+        let max = ProsperExtensionLimits.terminalInputMaxBytes
+        let n = ProsperExtensionLimits.terminalInputMaxBytesPerSecond / max
+        for _ in 0..<n {
+            let o = await input(f, id, [UInt8](repeating: 0x61, count: max))
+            XCTAssertNil(code(o))
+        }
+        let over = await input(f, id, [0x61])
+        XCTAssertEqual(code(over), .rateLimited, "past 1 MiB within the second")
+        XCTAssertEqual(f.rig.children.last?.written.count, n * max)
+        f.rig.clock = 5000.99
+        let early = await input(f, id, [0x61])
+        XCTAssertEqual(code(early), .rateLimited)
+        f.rig.clock = 5001
+        let later = await input(f, id, [0x61])
+        XCTAssertNil(code(later), "a second later")
+        XCTAssertEqual(f.rig.children.last?.written.count, n * max + 1)
+    }
+
+    func testResizeIsAppliedAndOutOfRangeRefused() async {
+        let f = fixture()
+        let id = await attached(f)
+        let o = await resize(f, id, cols: 100, rows: 30)
+        XCTAssertEqual(o, .success(.object(["stream": .string(id), "cols": .int(100), "rows": .int(30)])))
+        XCTAssertEqual(f.rig.children.last?.resizes, [.init(cols: 100, rows: 30)], "applied to the pty at once")
+        for (c, r) in [(0, 30), (100, 0), (1001, 30), (100, 1001)] {
+            let bad = await resize(f, id, cols: c, rows: r)
+            XCTAssertEqual(code(bad), .failed, "\(c)x\(r)")
+        }
+        let edges = await resize(f, id, cols: 1000, rows: 1)
+        XCTAssertNil(code(edges))
+        XCTAssertEqual(f.rig.children.last?.resizes.count, 2, "the refused sizes reached no pty")
+        let other = await send(f, .terminalResize, ["stream": .string(id), "cols": .int(80), "rows": .int(24)],
+                               holder: holder("com.example.other"))
+        XCTAssertEqual(code(other), .notFound)
+        // a reattach spawns at the size the extension last gave
+        guard let first = f.rig.children.last else { return XCTFail("no client") }
+        first.feed(Self.unacked)
+        first.feed(Self.buffer + 1)
+        await f.streams.reattachesSettled()
+        XCTAssertEqual(f.rig.spawns.last?.cols, 1000)
+        XCTAssertEqual(f.rig.spawns.last?.rows, 1)
+    }
+
+    /// Revoking terminal.write: input stops at once and the client flips passive on the next turn; the stream stays
+    /// (terminal.read still holds).
+    func testRevokeOfTerminalWriteFlipsPassiveWithinOneTurn() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        let pid = f.rig.children.last.map { String($0.pid) } ?? ""
+        XCTAssertTrue(f.store.revoke(ext, .terminalWrite))
+        XCTAssertFalse(f.streams.isActive(id), "no input from the revoke on")
+        XCTAssertEqual(f.rig.turns, 1)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertEqual(f.rig.toggles.last?.args, ["--passive", "api", "--pid", pid])
+        XCTAssertEqual(f.streams.count, 1)
+        XCTAssertTrue(f.rig.signals.isEmpty)
+        let late = await input(f, id, [0x61])
+        XCTAssertEqual(code(late), .notGranted)
+        XCTAssertEqual(f.rig.children.last?.written, [])
+    }
+
+    /// Held size: an active client that goes passive tells the Agents window (letGo, after its passive toggle exits 0),
+    /// so the user's pane re-sends its size; an active client replaced after an overflow does too. A stream that was
+    /// never active posts nothing.
+    func testLetGoIsPostedWhenAnActiveClientGoesPassive() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        XCTAssertEqual(f.rig.letGos, [], "going active posts nothing")
+        _ = await focus(f, id, false)
+        XCTAssertEqual(f.rig.letGos, [], "not before the passive toggle")
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertEqual(f.rig.events.suffix(2), ["toggle --passive", "letgo api"])
+        XCTAssertEqual(f.rig.letGos, ["api"])
+
+        let g = fixture(write: true)
+        _ = await attached(g)
+        g.streams.connectionEnded(7)
+        await g.streams.reattachesSettled()
+        XCTAssertEqual(g.rig.letGos, [], "a passive stream holds no size")
+
+        let h = fixture(write: true)
+        _ = await activeStream(h)
+        guard let old = h.rig.children.last else { return XCTFail("no client") }
+        old.feed(Self.unacked)
+        old.feed(Self.buffer + 1)
+        await h.streams.reattachesSettled()
+        XCTAssertEqual(h.rig.letGos, ["api"], "the replaced active client lets go")
+        XCTAssertEqual(h.rig.spawns.count, 2)
+    }
+
+    /// Section 5's close order for an active client: the passive toggle first, then TERM (KILL 1 s later), then the
+    /// let-go. A passive stream's close signals at once, with no toggle.
+    func testCloseOfAnActiveClientTogglesPassiveThenTermThenLetsGo() async {
+        let f = fixture(write: true)
+        _ = await activeStream(f)
+        guard let child = f.rig.children.last else { return XCTFail("no client") }
+        let toggles = f.rig.toggles.count
+        f.streams.connectionEnded(7)
+        await f.streams.reattachesSettled()
+        XCTAssertEqual(f.rig.toggles.count, toggles + 1)
+        XCTAssertEqual(f.rig.toggles.last?.args, ["--passive", "api", "--pid", String(child.pid)])
+        XCTAssertEqual(Array(f.rig.events.suffix(3)), ["toggle --passive", "sig \(SIGTERM)", "letgo api"])
+        f.rig.runScheduled()
+        XCTAssertEqual(f.rig.signals, [Sig(pid: child.pid, sig: SIGTERM), Sig(pid: child.pid, sig: SIGKILL)])
+        XCTAssertEqual(f.streams.count, 0)
+        // the toggle timing out (nil) still ends the client
+        let g = fixture(write: true)
+        _ = await activeStream(g)
+        g.rig.status = nil
+        g.streams.connectionEnded(7)
+        await g.streams.reattachesSettled()
+        XCTAssertEqual(g.rig.signals.map(\.sig), [SIGTERM])
+    }
+
+    /// A passive toggle that does not exit 0 would leave the client active: the stream closes instead.
+    func testAFailedPassiveFlipEndsTheClient() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        f.rig.status = 1
+        _ = await focus(f, id, false)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertEqual(f.streams.count, 0)
+        XCTAssertEqual(f.rig.signals.map(\.sig), [SIGTERM])
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 20).last { $0.op == "terminal.detached" }?.detail, "passive toggle failed")
     }
 
     // MARK: limits

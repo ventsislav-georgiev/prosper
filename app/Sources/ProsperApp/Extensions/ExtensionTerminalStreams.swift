@@ -17,8 +17,21 @@ import ProsperExtensionKit
 // passive nothing went out, so it only drops the buffer). One attach per extension and session every 2 s. When the
 // connection ends or the user revokes `terminal.read`, every stream it holds closes and only each recorded client pid
 // gets SIGTERM (once, and never after it exited), then SIGKILL 1 s later when it has not exited; a client that exits on
-// its own (the session ended) closes its stream with one audit line. 4b (#2662): active mode, the focus gate, input,
-// resize and the held size.
+// its own (the session ended) closes its stream with one audit line.
+//
+// #2662 4b: ACTIVE mode. `terminal.attach` with mode "active" needs terminal.write too (ExtensionXPCDispatch
+// .requiredGrants) and starts passive exactly as above. The stream is flipped active (the same toggle with the verb
+// flipped: `--active NAME --pid PID`, or the shim's `active`) only while all three hold: the extension said
+// `terminal.focus{stream, focused:true}` (its scene window is key), terminal.write is still granted, and the stream is
+// live (its passive toggle exited 0 and it holds a client). When any stops holding, input is dropped at once and the
+// passive toggle starts on the next run-loop turn (the `turn` seam). `terminal.input{stream, data}` is written to the
+// pty only while active, else dropped with one audit line per dropped burst; 64 KiB per message, 1 MiB/s per stream.
+// `terminal.resize{stream, cols, rows}` is applied to the pty at once. Held size (section 5, as Atrium's heldSize is
+// described there): when an active client goes passive or ends, the `letGo` seam posts
+// AgentTerminalController.extensionLetGo and the pane showing that session re-sends its own size. A close flips an
+// active client passive first, then TERM, then KILL. QA r4: an overflow before the passive toggle dropped dch's attach
+// redraw: before the attach replies the client is replaced once (no push for a stream the extension does not know);
+// a known stream gets `terminal.resync{stream}` and one reattach.
 
 /// The scope subject and the dch key of the live session an attach names.
 struct ExtensionTerminalTarget: Sendable, Equatable {
@@ -66,6 +79,14 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     /// One bounded passive toggle run: its exit status, nil when it timed out or could not run.
     typealias Toggle = @Sendable (AgentTerminalSpawn) async -> Int32?
     typealias AttachRequest = @Sendable (AgentSessionKey, Int, Int, DchShimBackend?) -> AgentTerminalSpawn
+    /// #2662: runs a block on the next run-loop turn (the passive flip after the focus gate closes).
+    typealias Turn = @Sendable (@escaping @Sendable () -> Void) -> Void
+    /// #2662: a pty size.
+    struct Size: Sendable, Equatable { let cols: Int; let rows: Int }
+    /// #2662: tells the Agents window an extension client of this session stopped being active (it went passive or
+    /// ended), so the pane showing it re-sends its own size: dch follows an active client's size only at its next
+    /// focus-in or resize (AgentTerminalController.activated, #1799).
+    typealias LetGo = @Sendable (AgentSessionKey) -> Void
 
     static let chunkMax = ProsperExtensionLimits.terminalOutputChunkMaxBytes
     static let unackedMax = ProsperExtensionLimits.terminalUnackedMaxBytes
@@ -85,6 +106,10 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     /// extension's size, so an attach and end loop would resize the user's session over and over.
     static let attachInterval: TimeInterval = 2
     static let detachedOp = "terminal.detached"
+    /// #2662: input limits (section 5).
+    static let inputMax = ProsperExtensionLimits.terminalInputMaxBytes
+    static let inputPerSecond = ProsperExtensionLimits.terminalInputMaxBytesPerSecond
+    static let inputOp = "terminal.input"
 
     /// Why a stream closed, as its audit line says it.
     enum Ending: String, Sendable {
@@ -93,6 +118,8 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         case reattachFailed = "reattach failed"
         /// The client exited on its own: the session ended or dch quit.
         case sessionEnded = "session ended"
+        /// #2662: an active stream's passive toggle did not exit 0: the client is ended rather than left active.
+        case passiveFailed = "passive toggle failed"
     }
 
     /// The live spawn: PtyChild through AgentTerminal's own, which refuses under XCTest (rows hand in a fake).
@@ -137,6 +164,23 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         else { return nil }
         return AgentTerminalSpawn(exe: r.exe, args: ["--passive", key.name, "--pid", String(pid)], env: r.env,
                                   cols: r.cols, rows: r.rows)
+    }
+
+    /// #2662: the toggle that turns the same client active again: `passiveToggle`'s own request (same binary, env and
+    /// pid) with the verb flipped, dch's `--active` or the shim's `active` (AgentTerminalController.setPassive's pair).
+    static func activeToggle(of passive: AgentTerminalSpawn) -> AgentTerminalSpawn {
+        let verb = passive.args.first == "passive" ? "active" : "--active"
+        return AgentTerminalSpawn(exe: passive.exe, args: [verb] + passive.args.dropFirst(), env: passive.env,
+                                  cols: passive.cols, rows: passive.rows)
+    }
+
+    /// #2662: the next main run-loop turn.
+    static let liveTurn: Turn = { block in DispatchQueue.main.async(execute: block) }
+    /// #2662: AgentTerminalController.extensionLetGo on the default center (the controller showing that key re-sends
+    /// its size); rows hand in a recorder.
+    static let liveLetGo: LetGo = { key in
+        NotificationCenter.default.post(name: AgentTerminalController.extensionLetGo, object: nil,
+                                        userInfo: ["dir": key.dir, "name": key.name])
     }
 
     /// One spawned dch client: its recorded pid, and whether it has exited (reaped; its pid may be reused after).
@@ -224,8 +268,30 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         let connection: UInt64
         let session: String
         let key: AgentSessionKey
-        let cols: Int
-        let rows: Int
+        /// #2662: the extension's size (terminal.resize changes it; a reattach spawns at it).
+        var cols: Int
+        var rows: Int
+        /// #2662: the extension's grants, read again whenever the focus gate is checked.
+        var holder: GrantHolder
+        /// #2662: attached with mode "active".
+        var wantsActive = false
+        /// #2662: the extension's last terminal.focus{focused}.
+        var focused = false
+        /// #2662: the focus gate's last answer: a flip toward it is queued or done.
+        var target = false
+        /// #2662: the active toggle exited 0 for the client held now and no passive toggle has run since.
+        var activeAtDch = false
+        /// #2662: the passive toggle of the client held now (the active one is built from it).
+        var passiveFlip: AgentTerminalSpawn?
+        /// #2662: a dropped input burst already wrote its audit line (cleared by a write or a flip).
+        var dropAudited = false
+        /// #2662: the 1 s input rate window: its start and the bytes taken in it.
+        var rateStart: TimeInterval = -1
+        var rateBytes = 0
+        /// #2662 r4: an overflow before the passive toggle exited 0 dropped dch's attach redraw.
+        var redrawLost = false
+        /// #2662 r4: the client now is the one reattach a lost redraw gets (a second loss does not reattach again).
+        var redrawRetry = false
         /// nil while the first spawn or a reattach runs.
         var client: Client?
         /// The client's passive toggle exited 0: its bytes may go out. Until then they wait in `buffer`.
@@ -252,6 +318,10 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     private let shim: @Sendable () -> DchShimBackend?
     private let dchVersion: @Sendable (String) -> [Int]?
     private let toggle: Toggle
+    private let turn: Turn
+    private let letGo: LetGo
+    /// #2662: every active and passive flip runs on this one chain, in the order the gate asked for them.
+    private var lastFlip: Task<Void, Never>?                 // guarded by `lock`
     private let lock = NSLock()
     private var streams: [String: TermStream] = [:]   // guarded by `lock`
     private var nextID = 0                        // guarded by `lock`
@@ -274,7 +344,9 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
          shim: @escaping @Sendable () -> DchShimBackend? = ExtensionTerminalStreams.liveShim,
          dchVersion: @escaping @Sendable (String) -> [Int]? = ExtensionTerminalStreams.liveVersion,
          toggle: @escaping Toggle = ExtensionTerminalStreams.liveToggle,
-         now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         turn: @escaping Turn = ExtensionTerminalStreams.liveTurn,
+         letGo: @escaping LetGo = ExtensionTerminalStreams.liveLetGo,
+         now:@escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          center: NotificationCenter? = .default) {
         self.grants = grants
         self.audit = audit
@@ -288,13 +360,19 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         self.shim = shim
         self.dchVersion = dchVersion
         self.toggle = toggle
+        self.turn = turn
+        self.letGo = letGo
         self.now = now
         self.center = center
         // The user revoked terminal.read (the switch, Revoke all, uninstall, untrust): that extension's streams close.
+        // #2662: terminal.write alone: its active streams go passive (input stops now, the toggle next turn).
         revokeObserver = center?.addObserver(forName: ExtensionGrantStore.didRevoke, object: nil, queue: nil) { [weak self] note in
-            guard let id = note.userInfo?["id"] as? String,
-                  let names = note.userInfo?["grants"] as? [String], names.contains(Grant.terminalRead.rawValue) else { return }
-            self?.close(extension: id, .grantRevoked)
+            guard let id = note.userInfo?["id"] as? String, let names = note.userInfo?["grants"] as? [String] else { return }
+            if names.contains(Grant.terminalRead.rawValue) {
+                self?.close(extension: id, .grantRevoked)
+            } else if names.contains(Grant.terminalWrite.rawValue) {
+                self?.regate(extension: id)
+            }
         }
     }
 
@@ -302,10 +380,14 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         if let revokeObserver { center?.removeObserver(revokeObserver) }
     }
 
-    /// The dispatch's handler for terminal.ack (the connection-free op).
+    /// The dispatch's handlers for terminal.ack and (#2662) terminal.input, terminal.focus and terminal.resize (the
+    /// connection-free ops).
     func handlers() -> [Op: ExtensionXPCDispatch.Handler] {
         let streams = self
-        return [.terminalAck: { request, holder in streams.ack(request, holder) }]
+        return [.terminalAck: { request, holder in streams.ack(request, holder) },
+                .terminalInput: { request, holder in streams.input(request, holder) },
+                .terminalFocus: { request, holder in streams.focus(request, holder) },
+                .terminalResize: { request, holder in streams.resize(request, holder) }]
     }
 
     /// The dispatch's connection handler for terminal.attach: a stream's pushes go to the connection it was opened on.
@@ -324,18 +406,28 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     func reattachesSettled() async {
         while let task = lock.withLock({ reattaches.values.first }) { await task.value }
     }
+    /// #2662: whether the stream takes input now (the gate held and the active toggle exited 0).
+    func isActive(_ stream: String) -> Bool { lock.withLock { streams[stream].map { $0.target && $0.activeAtDch } ?? false } }
+    /// #2662: waits for every flip queued now (and any queued while it waits) to finish.
+    func flipsSettled() async {
+        var seen: Task<Void, Never>?
+        while let task = lock.withLock({ lastFlip }), task != seen {
+            await task.value
+            seen = task
+        }
+    }
 
     // MARK: terminal.attach
 
     static let attachArgsMessage = "terminal.attach needs {session, cols, rows, mode}: a session name, cols and rows 1...1000, mode passive or active"
-    static let activeMessage = "terminal.attach mode active comes in a later Prosper (phase 4b); attach passive"
     static let noPassiveMessage = "this session's dch cannot attach passive"
 
     /// `terminal.attach{session, cols, rows, mode}` -> `{stream, cols, rows}` or a typed error, in this order: the
-    /// arguments (failed), mode active (unsupported, 4b), a live local session of that name (not_found), a remote one
-    /// (unsupported), its scope (out_of_scope), one attach per extension and session every 2 s, the per-extension then
+    /// arguments (failed), a live local session of that name (not_found), a remote one (unsupported), its terminal.read
+    /// scope and (#2662, mode active) its terminal.write scope (out_of_scope), one attach per extension and session every 2 s, the per-extension then
     /// per-app cap (all three rate_limited), then the spawn (failed) and its passive toggle (unsupported: no passive
-    /// here, or the toggle did not exit 0). The grant itself was checked by the dispatch. Every refusal writes one audit line.
+    /// here, or the toggle did not exit 0). The grants themselves were checked by the dispatch (terminal.write too for
+    /// mode active). Every refusal writes one audit line. An active stream starts passive; the focus gate flips it.
     func attach(_ request: Request, _ holder: GrantHolder, connection: UInt64) async -> Reply.Outcome {
         let op = request.op.rawValue, a = request.args
         guard let session = a["session"]?.stringValue, !session.isEmpty,
@@ -347,7 +439,7 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         func refused(_ code: ErrorCode, _ message: String) -> Reply.Outcome {
             refuse(holder, op, session: session, code, message)
         }
-        guard mode == "passive" else { return refused(.unsupported, Self.activeMessage) }
+        let active = mode == "active"
         guard let target = await sessions.session(named: session) else {
             return refused(.notFound, "no live session has that name")
         }
@@ -357,6 +449,9 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         let scope: GrantScope = holder.isSystem ? .all : grants.scope(holder.id, .terminalRead)
         guard scope.covers(target.subject) else {
             return refused(.outOfScope, "the session is outside the grant's scope")
+        }
+        if active, !holder.isSystem, !grants.scope(holder.id, .terminalWrite).covers(target.subject) {
+            return refused(.outOfScope, "the session is outside terminal.write's scope")
         }
         // The slot is taken before the spawn, so two attaches racing never pass a cap (or the rate) together.
         let t = now(), rateKey = RateKey(ext: holder.id, session: session)
@@ -375,7 +470,7 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             nextID += 1
             let id = "t\(nextID)"
             streams[id] = TermStream(id: id, ext: holder.id, connection: connection, session: session, key: target.key,
-                                 cols: cols, rows: rows)
+                                 cols: cols, rows: rows, holder: holder, wantsActive: active)
             return .success(id)
         }
         let id: String
@@ -400,7 +495,7 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             close({ $0.id == id }, .extensionExited)
             return .failure(ReplyError(code: .failed, message: "the connection ended"))
         }
-        Self.log.notice("terminal stream \(id, privacy: .public) attached passive for \(holder.id, privacy: .public)")
+        Self.log.notice("terminal stream \(id, privacy: .public) attached \(mode, privacy: .public) for \(holder.id, privacy: .public)")
         return .success(.object(["stream": .string(id), "cols": .int(cols), "rows": .int(rows)]))
     }
 
@@ -441,6 +536,10 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             guard streams[id] != nil, streams[id]?.client == nil else { return false }
             streams[id]?.client = client
             streams[id]?.passive = false
+            // #2662: a new client starts passive; the gate flips it once it is live.
+            streams[id]?.target = false
+            streams[id]?.activeAtDch = false
+            streams[id]?.passiveFlip = nil
             return true
         }
         guard kept else {
@@ -480,16 +579,67 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             Self.log.notice("terminal stream \(id, privacy: .public): the passive toggle failed (\(why, privacy: .public))")
             return .noPassive
         }
-        let live: Bool = lock.withLock {
-            guard streams[id]?.client === client else { return false }
-            streams[id]?.passive = true
-            streams[id]?.announced = true
+        enum Live { case lost, live, resync, restart }
+        let live: Live = lock.withLock {
+            guard var s = streams[id], s.client === client else { return .lost }
+            // #2662 r4: an overflow before this toggle exited 0 dropped dch's attach redraw, so what waits is
+            // mid-stream. Once (not again for the client that brings): a fresh client for a clean redraw.
+            let redraw = s.redrawLost && !s.redrawRetry
+            s.redrawRetry = redraw
+            s.redrawLost = false
+            if redraw {
+                s.buffer.removeAll()
+                s.client = nil
+                // The extension does not know a stream its attach has not answered yet: no push for it (q1689). The
+                // attach starts the fresh client itself before it replies; only a known stream is resynced.
+                guard s.announced else {
+                    streams[id] = s
+                    return .restart
+                }
+                streams[id] = s
+                pusher.push(.terminalResync, data: .object(["stream": .string(id)]), to: s.connection)
+                return .resync
+            }
+            s.passive = true
+            s.announced = true
+            s.passiveFlip = flip
+            streams[id] = s
             pumpLocked(id)
-            return true
+            return .live
         }
         // Not the stream's any more: whoever took it away (a close) ended it, or it exited; else it is ended here.
-        guard live else { end(client); return .gone }
+        guard live != .lost else { end(client); return .gone }
+        if live == .restart {
+            Self.log.notice("terminal stream \(id, privacy: .public) lost its attach redraw before its reply: a fresh client")
+            end(client)
+            return await start(id)
+        }
+        if live == .resync {
+            Self.log.notice("terminal stream \(id, privacy: .public) lost its attach redraw: resync and reattach")
+            end(client)
+            reattachLater(id)
+        } else {
+            regate(id)   // #2662: a reattached active stream whose gate still holds goes active again
+        }
         return .live
+    }
+
+    /// The reattach runs on its own task, never on the pty read or the attach that found it needed.
+    private func reattachLater(_ id: String) {
+        track { [weak self] in await self?.reattach(id) }
+    }
+
+    /// Runs `body` on its own task, kept until done (reattachesSettled waits for it: reattaches and #2662's closes of
+    /// an active client).
+    private func track(_ body: @escaping @Sendable () async -> Void) {
+        lock.withLock {
+            nextReattach += 1
+            let n = nextReattach
+            reattaches[n] = Task { [weak self] in
+                await body()
+                self?.reattachDone(n)
+            }
+        }
     }
 
     /// `seconds` on the wait seam.
@@ -525,9 +675,14 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
                 // Not passive yet (its toggle, or a reattach's, still runs): none of it went out, so there is nothing
                 // to resync and no reattach; the client stays and the drop is all.
                 guard s.passive else {
+                    s.redrawLost = true   // #2662 r4: dch's attach redraw went with it
                     streams[id] = s
                     return nil
                 }
+                // #2662: the new client starts passive; an active one ending here lets the user's pane size back.
+                if s.activeAtDch { letGo(s.key) }
+                s.target = false
+                s.activeAtDch = false
                 s.client = nil
                 streams[id] = s
                 pusher.push(.terminalResync, data: .object(["stream": .string(id)]), to: s.connection)
@@ -541,14 +696,7 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         Self.log.notice("terminal stream \(id, privacy: .public) over its buffer: resync and reattach")
         end(old)
         // The pty read never waits on the toggle: the reattach runs on its own task.
-        lock.withLock {
-            nextReattach += 1
-            let n = nextReattach
-            reattaches[n] = Task { [weak self] in
-                await self?.reattach(id)
-                self?.reattachDone(n)
-            }
-        }
+        reattachLater(id)
     }
 
     /// A new client for stream `id` after an overflow, toggled passive like the first. Anything but live closes the
@@ -604,6 +752,182 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         }
     }
 
+    // MARK: active mode (#2662)
+
+    /// Checks the focus gate of every stream of extension `id` again (terminal.write was revoked).
+    func regate(extension id: String) {
+        let ids = lock.withLock { streams.values.filter { $0.ext == id }.map(\.id) }
+        for s in ids.sorted() { regate(s) }
+    }
+
+    /// Checks stream `id`'s focus gate: active only while it was attached active, the extension said focused, it is
+    /// live (passive toggle done, a client held) and terminal.write is still granted. A change takes effect for input
+    /// at once (closing stops it here); the toggle that follows it starts on the next turn, on the flip chain.
+    private func regate(_ id: String) {
+        guard let holder = lock.withLock({ streams[id]?.holder }) else { return }
+        // Read outside the table lock: the grant store posts its revoke from inside its own calls.
+        let write = grants.isGranted(holder, .terminalWrite)
+        let flip: Bool? = lock.withLock {
+            guard var s = streams[id] else { return nil }
+            let open = s.wantsActive && s.focused && s.passive && s.client != nil && write
+            guard open != s.target else { return nil }
+            s.target = open
+            s.dropAudited = false
+            streams[id] = s
+            return open
+        }
+        guard let on = flip else { return }
+        turn { [weak self] in self?.queueFlip(id, on) }
+    }
+
+    /// Queues one flip of stream `id` after every earlier one.
+    private func queueFlip(_ id: String, _ on: Bool) {
+        lock.withLock {
+            let previous = lastFlip
+            lastFlip = Task { [weak self] in
+                await previous?.value
+                await self?.flip(id, on)
+            }
+        }
+    }
+
+    /// Runs the active (`on`) or passive toggle of stream `id`'s client, when the gate still asks for it. Active: once
+    /// it exits 0 the stream takes input and its own size goes to the pty (dch takes an active client's size at its
+    /// next resize). Passive: once it exits 0 the Agents window is told (letGo) so the user's pane re-sends its size;
+    /// one that does not exit 0 ends the client, so it never stays active.
+    private func flip(_ id: String, _ on: Bool) async {
+        guard let s = lock.withLock({ streams[id] }), s.target == on, s.activeAtDch != on, let client = s.client,
+              let passive = s.passiveFlip else { return }
+        if on {
+            let status = await toggle(Self.activeToggle(of: passive))
+            let size: Size? = lock.withLock {
+                guard status == 0, streams[id]?.client === client else { return nil }
+                streams[id]?.activeAtDch = true
+                streams[id]?.dropAudited = false
+                return streams[id].map { Size(cols: $0.cols, rows: $0.rows) }
+            }
+            guard let size else {
+                Self.log.notice("terminal stream \(id, privacy: .public): the active toggle failed")
+                return
+            }
+            client.child.resize(cols: size.cols, rows: size.rows)
+            // The gate closed while the toggle ran: the passive flip it queued runs next on the chain.
+            return
+        }
+        let status = await toggle(passive)
+        let failed: Bool? = lock.withLock {
+            guard streams[id]?.client === client else { return nil }
+            if status == 0 {
+                streams[id]?.activeAtDch = false
+                return false
+            }
+            return true
+        }
+        if failed == false { letGo(s.key) }
+        // ended at once: a second passive toggle before the TERM would only fail again
+        if failed == true { close({ $0.id == id }, .passiveFailed, toggleFirst: false) }
+    }
+
+    static let inputArgsMessage = "terminal.input needs {stream, data}: a stream id and base64 bytes"
+
+    /// `terminal.input{stream, data}` -> `{stream, written}`: base64 bytes for the client's pty, at most 64 KiB
+    /// (failed) and 1 MiB/s per stream (rate_limited; dropped input counts too). terminal.write was checked by the
+    /// dispatch, and its revoke closes the gate. Written only while the stream is active; otherwise dropped
+    /// (`written: 0, dropped: true`) with one audit line for the burst (the first drop after a write or a flip). A
+    /// stream this extension does not hold is not_found.
+    func input(_ request: Request, _ holder: GrantHolder) -> Reply.Outcome {
+        guard let id = request.args["stream"]?.stringValue, let text = request.args["data"]?.stringValue,
+              let data = Data(base64Encoded: text), !data.isEmpty else {
+            return .failure(ReplyError(code: .failed, message: Self.inputArgsMessage))
+        }
+        guard data.count <= Self.inputMax else {
+            return .failure(ReplyError(code: .failed, message: "terminal.input is at most \(Self.inputMax) bytes a message"))
+        }
+        let t = now()
+        enum Take { case missing, limited, write(Client), drop(audit: Bool, session: String) }
+        let take: Take = lock.withLock {
+            guard var s = streams[id], s.ext == holder.id else { return .missing }
+            if s.rateStart < 0 || t - s.rateStart >= 1 || t < s.rateStart {
+                s.rateStart = t
+                s.rateBytes = 0
+            }
+            guard s.rateBytes + data.count <= Self.inputPerSecond else { return .limited }
+            s.rateBytes += data.count
+            if s.target, s.activeAtDch, let c = s.client {
+                s.dropAudited = false
+                streams[id] = s
+                return .write(c)
+            }
+            let first = !s.dropAudited
+            s.dropAudited = true
+            streams[id] = s
+            return .drop(audit: first, session: s.session)
+        }
+        switch take {
+        case .missing:
+            return .failure(ReplyError(code: .notFound, message: "no such terminal stream"))
+        case .limited:
+            return .failure(ReplyError(code: .rateLimited, message: "at most \(Self.inputPerSecond) input bytes a second per stream"))
+        case .write(let c):
+            c.child.write([UInt8](data))
+            return .success(.object(["stream": .string(id), "written": .int(data.count)]))
+        case .drop(let first, let session):
+            if first {
+                audit?.append(ext: holder.id, grant: Grant.terminalWrite.rawValue, op: Self.inputOp, session: session,
+                              outcome: "dropped", detail: .reason("not active"))
+            }
+            return .success(.object(["stream": .string(id), "written": .int(0), "dropped": .bool(true)]))
+        }
+    }
+
+    static let focusArgsMessage = "terminal.focus needs {stream, focused}: a stream id and true or false"
+
+    /// `terminal.focus{stream, focused}` -> `{stream, focused}`: the extension's scene window became key (true) or
+    /// stopped being key (false). Only a stream attached active takes it (failed otherwise); the gate is checked again.
+    func focus(_ request: Request, _ holder: GrantHolder) -> Reply.Outcome {
+        guard let id = request.args["stream"]?.stringValue, let focused = request.args["focused"]?.boolValue else {
+            return .failure(ReplyError(code: .failed, message: Self.focusArgsMessage))
+        }
+        let found: ReplyError? = lock.withLock {
+            guard let s = streams[id], s.ext == holder.id else {
+                return ReplyError(code: .notFound, message: "no such terminal stream")
+            }
+            guard s.wantsActive else {
+                return ReplyError(code: .failed, message: "terminal.focus is for a stream attached with mode active")
+            }
+            streams[id]?.focused = focused
+            return nil
+        }
+        if let found { return .failure(found) }
+        regate(id)
+        return .success(.object(["stream": .string(id), "focused": .bool(focused)]))
+    }
+
+    static let resizeArgsMessage = "terminal.resize needs {stream, cols, rows}: a stream id, cols and rows 1...1000"
+
+    /// `terminal.resize{stream, cols, rows}` -> `{stream, cols, rows}`: applied to the client's pty at once (a passive
+    /// client's size changes nothing the session sees) and kept for a reattach.
+    func resize(_ request: Request, _ holder: GrantHolder) -> Reply.Outcome {
+        guard let id = request.args["stream"]?.stringValue,
+              let cols = request.args["cols"]?.intValue, Self.sizeRange.contains(cols),
+              let rows = request.args["rows"]?.intValue, Self.sizeRange.contains(rows) else {
+            return .failure(ReplyError(code: .failed, message: Self.resizeArgsMessage))
+        }
+        let client: Result<Client?, ReplyError> = lock.withLock {
+            guard let s = streams[id], s.ext == holder.id else {
+                return .failure(ReplyError(code: .notFound, message: "no such terminal stream"))
+            }
+            streams[id]?.cols = cols
+            streams[id]?.rows = rows
+            return .success(s.client)
+        }
+        switch client {
+        case .failure(let e): return .failure(e)
+        case .success(let c): c?.child.resize(cols: cols, rows: rows)
+        }
+        return .success(.object(["stream": .string(id), "cols": .int(cols), "rows": .int(rows)]))
+    }
+
     // MARK: death
 
     /// `client` exited (reaped). The stream it served, when it still does, closes: the session ended or dch quit. A
@@ -633,14 +957,27 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         close({ $0.ext == id }, why)
     }
 
-    private func close(_ match: (TermStream) -> Bool, _ why: Ending) {
+    private func close(_ match: (TermStream) -> Bool, _ why: Ending, toggleFirst: Bool = true) {
         let gone: [TermStream] = lock.withLock {
             let hit = streams.values.filter(match)
             for s in hit { streams[s.id] = nil }
             return hit.sorted { $0.id < $1.id }
         }
         guard !gone.isEmpty else { return }
-        for s in gone { if let c = s.client { end(c) } }
+        for s in gone {
+            guard let c = s.client else { continue }
+            // #2662, section 5: an active client is flipped passive first (one toggle, bounded by the toggle itself:
+            // AgentTerminalController.runPassiveToggle's DchCommand.bounded; its answer is not waited for past that),
+            // then TERM, then KILL; the user's pane is told to take its size back.
+            guard s.activeAtDch, let passive = s.passiveFlip else { end(c); continue }
+            let key = s.key
+            guard toggleFirst else { end(c); letGo(key); continue }
+            track { [weak self] in
+                _ = await self?.toggle(passive)
+                self?.end(c)
+                self?.letGo(key)
+            }
+        }
         for ext in Set(gone.map(\.ext)).sorted() {
             let names = gone.filter { $0.ext == ext }.map(\.session)
             audit?.append(ext: ext, grant: Grant.terminalRead.rawValue, op: Self.detachedOp,

@@ -3,13 +3,6 @@
  "filter": "ExtensionTerminalStreamsTests",
  "mutants": [
   {
-   "name": "active-mode-accepted",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "guard mode == \"passive\" else { return refused(.unsupported, Self.activeMessage) }",
-   "new": "guard mode == \"passive\" || mode == \"active\" else { return refused(.unsupported, Self.activeMessage) }",
-   "expect": "killed"
-  },
-  {
    "name": "scope-unchecked",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
    "old": "guard scope.covers(target.subject) else {",
@@ -96,8 +89,8 @@
   {
    "name": "ack-of-another-extension-taken",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "guard let s = streams[id], s.ext == holder.id else {",
-   "new": "guard let s = streams[id] else {",
+   "old": "guard let s = streams[id], s.ext == holder.id else {\n                return .failure(ReplyError(code: .notFound, message: \"no such terminal stream\"))\n            }\n            guard bytes",
+   "new": "guard let s = streams[id] else {\n                return .failure(ReplyError(code: .notFound, message: \"no such terminal stream\"))\n            }\n            guard bytes",
    "expect": "killed"
   },
   {
@@ -110,8 +103,8 @@
   {
    "name": "no-resync-push",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "                pusher.push(.terminalResync, data: .object([\"stream\": .string(id)]), to: s.connection)\n",
-   "new": "",
+   "old": "                pusher.push(.terminalResync, data: .object([\"stream\": .string(id)]), to: s.connection)\n                return client\n",
+   "new": "                return client\n",
    "expect": "killed"
   },
   {
@@ -152,8 +145,8 @@
   {
    "name": "revoke-ignored",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "names.contains(Grant.terminalRead.rawValue) else { return }",
-   "new": "names.contains(\"never.a.grant\") else { return }",
+   "old": "if names.contains(Grant.terminalRead.rawValue) {",
+   "new": "if names.contains(\"never.a.grant\") {",
    "expect": "killed"
   },
   {
@@ -271,8 +264,8 @@
   {
    "name": "never-marked-passive",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "            streams[id]?.passive = true\n",
-   "new": "            streams[id]?.passive = false\n",
+   "old": "            s.passive = true\n            s.announced = true\n",
+   "new": "            s.passive = false\n            s.announced = true\n",
    "expect": "killed"
   },
   {
@@ -405,8 +398,8 @@
   {
    "name": "lost-client-not-ended-after-a-toggle-exit-0",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "guard live else { end(client); return .gone }",
-   "new": "guard live else { return .gone }",
+   "old": "guard live != .lost else { end(client); return .gone }",
+   "new": "guard live != .lost else { return .gone }",
    "expect": "survives",
    "note": "#2630 n2 defence in depth, as lost-client-not-ended-after-a-failed-toggle: no in-model path leaves the client unended here once n1 holds"
   },
@@ -474,5 +467,8 @@
    "new": "rateKey = RateKey(ext: \"\", session: session)",
    "expect": "killed"
   }
+ ],
+ "retired": [
+  {"name": "active-mode-accepted", "note": "#2662 4b builds mode active: the unsupported guard is gone (2662.json active-attach-needs-no-write pins its grant)"}
  ]
 }

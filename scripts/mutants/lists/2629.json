@@ -11,7 +11,7 @@
   {"name": "A4-dispatch-passes-an-answered-refusal", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
    "old": "               grants.needsFirstUse(holder, g) { continue }", "new": "               true { continue }", "expect": "killed"},
   {"name": "A5-dispatch-writes-a-second-line", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
-   "old": "if !Self.selfGated.contains(request.op), let action = needed.first(where: { $0.isAction }) {", "new": "if let action = needed.first(where: { $0.isAction }) {", "expect": "killed"},
+   "old": "if !Self.selfGated.contains(request.op), !Self.selfAudited.contains(request.op), let action = needed.first(where: { $0.isAction }) {", "new": "if !Self.selfAudited.contains(request.op), let action = needed.first(where: { $0.isAction }) {", "expect": "killed"},
   {"name": "A6-handler-skips-the-strip", "file": "app/Sources/ProsperApp/Extensions/ExtensionActions.swift",
    "old": "        if grants.needsFirstUse(holder, grant) {", "new": "        if false {", "expect": "killed"},
   {"name": "A7-handler-trusts-the-strip", "file": "app/Sources/ProsperApp/Extensions/ExtensionActions.swift",

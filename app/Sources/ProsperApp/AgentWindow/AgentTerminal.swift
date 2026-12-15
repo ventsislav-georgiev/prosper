@@ -256,7 +256,13 @@ final class AgentTerminalController: ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var phase = Phase.idle
+    @Published private(set) var phase = Phase.idle {
+        didSet {   // #2662: a live pane hears an extension client's let-go (extensionLetGo)
+            guard phase == .live else { return }
+            _ = Self.letGoObserver
+            Self.shownLive.add(self)
+        }
+    }
     /// The current attach's screen; nil while nothing is attached.
     @Published private(set) var screen: AgentTerminalScreen?
     /// False from an attach until its first bytes are fed (or `revealAfter`): the pane shows only
@@ -661,6 +667,33 @@ final class AgentTerminalController: ObservableObject {
     private func activated(_ c: AgentTerminalChild) {
         guard child === c else { return }
         view?.refocusSurface()
+    }
+
+    /// #2662: an extension's terminal client of a session stopped being active (it went passive or ended). dch follows
+    /// an active client's size only at its next focus-in or resize (#1799), so the session would keep the extension's
+    /// size until the user clicks the pane. userInfo: "dir" and "name" (the AgentSessionKey). Posted by
+    /// ExtensionTerminalStreams.liveLetGo from any thread; observed on main.
+    nonisolated static let extensionLetGo = Notification.Name("AgentTerminalController.extensionLetGo")
+    /// The controllers that showed a live client (weak); the let-go observer looks for the key among them.
+    private static let shownLive = NSHashTable<AgentTerminalController>.weakObjects()
+    private static let letGoObserver: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: extensionLetGo, object: nil, queue: .main) { note in
+        guard let dir = note.userInfo?["dir"] as? String, let name = note.userInfo?["name"] as? String else { return }
+        let key = AgentSessionKey(dir: dir, name: name)
+        MainActor.assumeIsolated {
+            for c in shownLive.allObjects { c.extensionLetGo(key) }
+        }
+    }
+    /// #2662: size re-sends run by extensionLetGo (rows).
+    private(set) var sizeResends = 0
+
+    /// #2662: this pane shows `k` with its live local client (the shown one is active; a kept one is passive and not
+    /// `child`): it re-sends its size as a restore does (activated: libghostty's focus pair, the client's DEC 1004
+    /// answer carries the size). Any other key, phase or a remote session: nothing.
+    func extensionLetGo(_ k: AgentSessionKey) {
+        guard k == key, phase == .live, remoteHost == nil, let child else { return }
+        sizeResends += 1
+        activated(child)
     }
 
     nonisolated private static let passiveQueue = DispatchQueue(label: "eu.illegible.prosper.dch-passive", qos: .utility)

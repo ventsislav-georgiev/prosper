@@ -203,6 +203,11 @@ struct ExtensionXPCDispatch: Sendable {
     /// to the handler and writes no line of its own after it; a grant answered Don't Allow or revoked is still refused here.
     static let selfGated: Set<Op> = [.questionsAnswer, .sessionsStart, .sessionsStop]   // 3b: start, stop
 
+    /// #2662: ops behind an action grant whose handler writes its own audit lines, so the dispatch adds none after it:
+    /// terminal.input (one line per dropped burst, none per keystroke) and terminal.attach (an active attach's refusal
+    /// is its handler's one line).
+    static let selfAudited: Set<Op> = [.terminalInput, .terminalAttach]
+
     /// The grant a push event needs (section 4 feeds, section 5 terminal). nil: an event this host does not know.
     static func grant(for event: Event) -> Grant? {
         switch event {
@@ -244,7 +249,10 @@ struct ExtensionXPCDispatch: Sendable {
         case .questionsAnswer: return .success([.actAnswer])
         case .sessionsStart: return .success([.actSessionsStart])
         case .sessionsStop: return .success([.actSessionsStop])
-        case .terminalAttach, .terminalFocus, .terminalResize, .terminalAck: return .success([.terminalRead])
+        // #2662: an active attach needs terminal.write too.
+        case .terminalAttach:
+            return .success(request.args["mode"]?.stringValue == "active" ? [.terminalRead, .terminalWrite] : [.terminalRead])
+        case .terminalFocus, .terminalResize, .terminalAck: return .success([.terminalRead])
         case .terminalInput: return .success([.terminalRead, .terminalWrite])
         case .panelOpen, .panelClose: return .success([])   // the extension's own scenes: no grant (section 4)
         default: return .failure(ReplyError(code: .unsupported, message: "unknown op"))
@@ -289,7 +297,7 @@ struct ExtensionXPCDispatch: Sendable {
         } else {
             return .failure(ReplyError(code: .unsupported, message: "\(request.op.rawValue) is not served yet"))
         }
-        if !Self.selfGated.contains(request.op), let action = needed.first(where: { $0.isAction }) {
+        if !Self.selfGated.contains(request.op), !Self.selfAudited.contains(request.op), let action = needed.first(where: { $0.isAction }) {
             let ok: Bool
             if case .success = out { ok = true } else { ok = false }
             audit?.append(ext: holder.id, grant: action.rawValue, op: request.op.rawValue, outcome: ok ? "ok" : "failed")

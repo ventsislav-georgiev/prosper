@@ -591,6 +591,33 @@ final class AgentTerminalKeepTests: XCTestCase {
         XCTAssertTrue(win.firstResponder === va, "the keys stay where they were")
     }
 
+    /// #2662: an extension's client of a session let go (went passive or ended): the pane showing that session live
+    /// re-sends its size (activated's path); another key, or a pane not live, does nothing. The notification reaches it.
+    @MainActor
+    func testExtensionLetGoResendsTheSizeOfThePaneShowingThatKeyOnly() {
+        let rig = AgentTerminalTests.Rig(keep: AgentTerminalController.keptSessions)
+        let c = rig.c, a = Self.key("api"), b = Self.key("api-qa")
+        c.passiveToggle = { _, _ in }
+        c.attach(a)
+        rig.grid(100, 30)
+        XCTAssertEqual(c.phase, .live)
+        c.extensionLetGo(b)
+        XCTAssertEqual(c.sizeResends, 0, "another session's let-go")
+        c.extensionLetGo(a)
+        XCTAssertEqual(c.sizeResends, 1)
+        NotificationCenter.default.post(name: AgentTerminalController.extensionLetGo, object: nil,
+                                        userInfo: ["dir": a.dir, "name": a.name])
+        spin()
+        XCTAssertEqual(c.sizeResends, 2, "through the notification")
+        NotificationCenter.default.post(name: AgentTerminalController.extensionLetGo, object: nil,
+                                        userInfo: ["dir": "/Users/example/other", "name": a.name])
+        spin()
+        XCTAssertEqual(c.sizeResends, 2, "same name, another socket dir")
+        c.attach(nil)
+        c.extensionLetGo(a)
+        XCTAssertEqual(c.sizeResends, 2, "nothing shown")
+    }
+
     /// #1813 (#1805 follow-up): the first responder in a key window that is not the focused pane loses libghostty focus
     /// (#1656) through the wrapper's window-key handler, never the NSView resign on a view that stays first responder,
     /// on both unfocus paths: becomeFirstResponder and a new surface (surfaceStarted).
