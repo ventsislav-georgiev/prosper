@@ -311,7 +311,12 @@ final class EngineHostTests: XCTestCase {
         XCTAssertTrue(e.agentWindowNewSessionFolder == nil)
         XCTAssertEqual(e.agentWindowNewSessionStart, .focused)
         XCTAssertTrue(e.agentWindowNewSessionFixedFolder == nil)
-        XCTAssertEqual(e.agentWindowLayouts, PaneLayoutStore.decode(nil).store, "the default store")
+        // The default store mints fresh layout and pane ids on every decode: compare its shape, not two decodes.
+        let layouts = e.agentWindowLayouts
+        XCTAssertEqual(layouts.layouts.count, 1, "the default store: one layout")
+        XCTAssertEqual(layouts.active, layouts.layouts.first?.id)
+        guard case .leaf(let pane)? = layouts.layouts.first?.tree else { return XCTFail("the default layout is one pane") }
+        XCTAssertTrue(pane.target == nil, "the default pane shows nothing yet")
         XCTAssertFalse(e.agentWindowSidebarHidden)
         XCTAssertEqual(e.agentWindowStyle, .borderless, "#1478")
         XCTAssertFalse(e.agentWindowRoundedCorners)
