@@ -1,6 +1,7 @@
 // The notification-area (tray) icon (#2567, docs/windows-app-design.md section 4 "Tray icon"): the default
 // application icon with a right-click menu: "Launcher" (#2574), "Clipboard history" (#2571), each when the shell
-// wires it, and "Quit Prosper". Later slices add the other items.
+// wires it, (#2579) "Start at login" (checked while on) and "Open settings file", and "Quit Prosper". Later slices add
+// the other items.
 //
 // The icon is owned by a hidden top-level window of its own, not the loop's message-only window: a message-only window
 // cannot become the foreground window, which TrackPopupMenu needs to dismiss the menu on an outside click, and it does
@@ -22,6 +23,10 @@ final class Tray {
     static let launcherCommand: UINT = 1002
     /// #2571: the "Clipboard history" item, shown when `onClipboardHistory` is set.
     static let clipboardHistoryCommand: UINT = 1003
+    /// #2579: the "Start at login" item (checked while on), shown when `extras.startAtLogin` is set.
+    static let startAtLoginCommand: UINT = 1004
+    /// #2579: the "Open settings file" item, shown when `extras.onOpenSettings` is set.
+    static let openSettingsCommand: UINT = 1005
 
     private let hwnd: HWND
     private var data: NOTIFYICONDATAW
@@ -39,6 +44,8 @@ final class Tray {
     private let onEndSession: () -> Void
     /// #2569 (QA q1566 n4): drains the main queue while a menu's modal loop runs.
     private let menuPump: MenuLoopPump
+    /// #2579: the item titles and the start-at-login and settings-file items.
+    private let extras: TrayExtras
 
     /// The tray's window (the self-test drives the menu-loop pump through it).
     var window: HWND { hwnd }
@@ -46,13 +53,13 @@ final class Tray {
     /// Adds the icon. Nil, with the reason on stderr, when the window or the icon cannot be created.
     static func add(onQuit: @escaping () -> Void, onEndSession: @escaping () -> Void = {},
                     onLauncher: (() -> Void)? = nil, onClipboardHistory: (() -> Void)? = nil,
-                    drainMainQueue: @escaping () -> Void) -> Tray? {
+                    extras: TrayExtras = TrayExtras(), drainMainQueue: @escaping () -> Void) -> Tray? {
         guard let hwnd = makeWindow(className: "ProsperTrayWindow", messageOnly: false, proc: trayWindowProc) else {
             Console.error("prosper: tray unavailable (no window)")
             return nil
         }
         let tray = Tray(hwnd: hwnd, onQuit: onQuit, onEndSession: onEndSession, onLauncher: onLauncher,
-                        onClipboardHistory: onClipboardHistory, drainMainQueue: drainMainQueue)
+                        onClipboardHistory: onClipboardHistory, extras: extras, drainMainQueue: drainMainQueue)
         Tray.current = tray
         guard tray.addIcon() else {
             Console.error("prosper: tray unavailable (Shell_NotifyIconW NIM_ADD failed, error \(GetLastError()))")
@@ -64,8 +71,10 @@ final class Tray {
     }
 
     private init(hwnd: HWND, onQuit: @escaping () -> Void, onEndSession: @escaping () -> Void,
-                 onLauncher: (() -> Void)?, onClipboardHistory: (() -> Void)?, drainMainQueue: @escaping () -> Void) {
+                 onLauncher: (() -> Void)?, onClipboardHistory: (() -> Void)?, extras: TrayExtras,
+                 drainMainQueue: @escaping () -> Void) {
         self.hwnd = hwnd
+        self.extras = extras
         self.onQuit = onQuit
         self.onLauncher = onLauncher
         self.onClipboardHistory = onClipboardHistory
@@ -127,6 +136,8 @@ final class Tray {
             if command == Tray.quitCommand { onQuit() }
             if command == Tray.launcherCommand, let onLauncher { onLauncher() }
             if command == Tray.clipboardHistoryCommand, let onClipboardHistory { onClipboardHistory() }
+            if command == Tray.startAtLoginCommand, let startAtLogin = extras.startAtLogin { startAtLogin.toggle() }
+            if command == Tray.openSettingsCommand, let onOpenSettings = extras.onOpenSettings { onOpenSettings() }
             return 0
         }
         if message == Win32.wmQueryEndSession {
@@ -166,19 +177,16 @@ final class Tray {
         }
         defer { _ = DestroyMenu(menu) }
         // #2574: "Launcher" above the existing item, only when the shell wired it.
-        if onLauncher != nil {
-            let added = "Launcher".withCString(encodedAs: UTF16.self) {
-                AppendMenuW(menu, 0x0, UINT_PTR(Tray.launcherCommand), $0)  // MF_STRING
-            }
-            if !added { Console.error("prosper: AppendMenuW(Launcher) failed, error \(GetLastError())") }
-        }
+        // #2579 (QA q1583 n3): its title carries the hotkey, or that the hotkey is taken by another app.
+        if onLauncher != nil { append(menu, extras.launcherTitle(), Tray.launcherCommand) }
         // #2571: "Clipboard history" below it, only when the shell wired it.
-        if onClipboardHistory != nil {
-            let added = "Clipboard history".withCString(encodedAs: UTF16.self) {
-                AppendMenuW(menu, 0x0, UINT_PTR(Tray.clipboardHistoryCommand), $0)  // MF_STRING
-            }
-            if !added { Console.error("prosper: AppendMenuW(Clipboard history) failed, error \(GetLastError())") }
+        if onClipboardHistory != nil { append(menu, extras.clipboardHistoryTitle(), Tray.clipboardHistoryCommand) }
+        // #2579: "Start at login", checked while the Run value is there (read when the menu opens), and "Open settings
+        // file".
+        if let startAtLogin = extras.startAtLogin {
+            append(menu, "Start at login", Tray.startAtLoginCommand, flags: startAtLogin.isOn() ? 0x8 : 0x0)  // MF_CHECKED
         }
+        if extras.onOpenSettings != nil { append(menu, "Open settings file", Tray.openSettingsCommand) }
         let appended = "Quit Prosper".withCString(encodedAs: UTF16.self) {
             AppendMenuW(menu, 0x0, UINT_PTR(Tray.quitCommand), $0)  // MF_STRING
         }
@@ -189,6 +197,27 @@ final class Tray {
         _ = TrackPopupMenu(menu, 0x0002 | 0x0020, point.x, point.y, 0, hwnd, nil)  // TPM_RIGHTBUTTON | TPM_BOTTOMALIGN
         _ = PostMessageW(hwnd, Win32.wmNull, 0, 0)
     }
+
+    /// AppendMenuW(MF_STRING | `flags`); a failure is logged and the menu shows without the item.
+    private func append(_ menu: HMENU, _ title: String, _ command: UINT, flags: UINT = 0x0) {
+        let added = title.withCString(encodedAs: UTF16.self) {
+            AppendMenuW(menu, flags, UINT_PTR(command), $0)  // MF_STRING is 0
+        }
+        if !added { Console.error("prosper: AppendMenuW(\(title)) failed, error \(GetLastError())") }
+    }
+}
+
+/// #2579: what the shell adds to the tray menu beyond Launcher, Clipboard history and Quit. Every closure runs on the
+/// loop thread (the tray window's procedure).
+struct TrayExtras {
+    /// The "Launcher" and "Clipboard history" titles, asked each time the menu opens.
+    var launcherTitle: () -> String = { "Launcher" }
+    var clipboardHistoryTitle: () -> String = { "Clipboard history" }
+    /// "Start at login": `isOn` sets the check mark when the menu opens, `toggle` runs on the click. Nil leaves the
+    /// item out (the self-test).
+    var startAtLogin: (isOn: () -> Bool, toggle: () -> Void)?
+    /// "Open settings file"; nil leaves the item out.
+    var onOpenSettings: (() -> Void)?
 }
 
 func trayWindowProc(_ hwnd: HWND?, _ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM) -> LRESULT {

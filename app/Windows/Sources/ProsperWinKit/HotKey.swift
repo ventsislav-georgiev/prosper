@@ -168,6 +168,9 @@ public final class HotKeyRegistry {
 
     private let system: any HotKeySystem
     private var bindings: [Int32: Binding] = [:]
+    /// #2579 (QA q1583 n3): the combo and error of an id's last refused `bind`, until it binds or is unbound; the
+    /// tray's item shows it (`menuTitle`).
+    private var refusals: [Int32: (hotKey: WindowsHotKey, error: UInt32)] = [:]
     /// Where failures are told (main.swift: stderr).
     public var report: (String) -> Void = { _ in }
 
@@ -189,18 +192,43 @@ public final class HotKeyRegistry {
             report("hotkey \(label): id \(id) is outside 0...0xBFFF")
             return false
         }
-        if bindings[id] != nil { unbind(id: id) }
+        // unbind also clears the id's refusal; a refusal below records it again.
+        unbind(id: id)
         if let error = system.register(id: id, modifiers: hotKey.modifiers | WindowsHotKey.Modifier.noRepeat,
                                        virtualKey: hotKey.virtualKey) {
             report(Self.rejection(label: label, hotKey: hotKey, error: error))
+            refusals[id] = (hotKey, error)
             return false
         }
         bindings[id] = Binding(hotKey: hotKey, label: label, action: action)
         return true
     }
 
+    /// #2579: settings.json changed. Binds `hotKey` unless `id` is already bound to exactly it (no Unregister and
+    /// Register for an unchanged combo, so a reload never drops a working hotkey). A combo refused before is tried
+    /// again. Returns what `bind` returned, or true when nothing changed.
+    @discardableResult
+    public func bindIfChanged(id: Int32, hotKey: WindowsHotKey, label: String,
+                              action: @escaping @MainActor () -> Void) -> Bool {
+        if bindings[id]?.hotKey == hotKey { return true }
+        return bind(id: id, hotKey: hotKey, label: label, action: action)
+    }
+
+    /// #2579 (QA q1583 n3): the tray item for `id`: "<title>\t<combo>" while bound (Win32 menus right-align the text
+    /// after a tab), "<title> (<combo> is taken by another app)" after ERROR_HOTKEY_ALREADY_REGISTERED (PowerToys Run
+    /// holds Alt+Space by default), "<title> (<combo> unavailable, error N)" after another refusal, else `title`.
+    public func menuTitle(id: Int32, title: String) -> String {
+        if let binding = bindings[id] { return "\(title)\t\(binding.hotKey.display)" }
+        guard let refusal = refusals[id] else { return title }
+        if refusal.error == Self.errorAlreadyRegistered {
+            return "\(title) (\(refusal.hotKey.display) is taken by another app)"
+        }
+        return "\(title) (\(refusal.hotKey.display) unavailable, error \(refusal.error))"
+    }
+
     /// UnregisterHotKey for `id`; nothing when it is not bound. A failure is reported.
     public func unbind(id: Int32) {
+        refusals[id] = nil
         guard let binding = bindings.removeValue(forKey: id) else { return }
         if let error = system.unregister(id: id) {
             report("hotkey \(binding.label): UnregisterHotKey(\(binding.hotKey.display)) failed, error \(error)")

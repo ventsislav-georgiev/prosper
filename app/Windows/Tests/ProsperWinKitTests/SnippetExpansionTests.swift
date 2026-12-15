@@ -977,8 +977,8 @@ final class SnippetExpansionTests: XCTestCase {
         XCTAssertEqual(lines.filter { $0.contains("WindowsSnippetKeyboard.live(") },
                        ["guard let keyboard = WindowsSnippetKeyboard.live(clipboardOwner: owner) else { return nil }"])
         XCTAssertEqual(lines.filter { $0.contains("startSnippets(") },
-                       ["func startSnippets(owner: Int) -> KeyboardHookRouter? {",
-                        "let snippets = MainActor.assumeIsolated { startSnippets(owner: owner) }"])
+                       ["func startSnippets(owner: Int, settings: WindowsSettings) -> KeyboardHookRouter? {",
+                        "let snippets = MainActor.assumeIsolated { startSnippets(owner: owner, settings: settings) }"])
         XCTAssertTrue(lines.contains("let owner = Int(bitPattern: loop.hwnd)"), "the loop window is not the owner")
     }
 

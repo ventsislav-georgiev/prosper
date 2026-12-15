@@ -12,10 +12,15 @@ public actor CurrencyService {
     // `shared` (backed by the app's `Preferences.defaults`) is declared by the app (#2557).
 
     /// The persisted rate cache (`fxRates`, `fxRatesDay`, `fxRatesFetchedAt`).
-    private let defaults: UserDefaults
+    private let defaults: any CurrencyRateStore
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
+    }
+
+    /// #2579: a store that is not a UserDefaults (the Windows shell's file in its data folder).
+    public init(store: any CurrencyRateStore) {
+        defaults = store
     }
 
     // Base currency for the rate table.
@@ -304,3 +309,14 @@ public actor CurrencyService {
         return f.string(from: Date())
     }
 }
+
+/// #2579: where `CurrencyService` keeps the day's rates, the three calls it makes. `UserDefaults` is one (the Mac app's
+/// `Preferences.defaults`); the Windows shell keeps them in a file in its data folder instead (QA q1583 n1), through a
+/// plain class rather than a UserDefaults subclass, so no corelibs defaults or CFPreferences code runs for it.
+public protocol CurrencyRateStore: AnyObject {
+    func string(forKey defaultName: String) -> String?
+    func dictionary(forKey defaultName: String) -> [String: Any]?
+    func set(_ value: Any?, forKey defaultName: String)
+}
+
+extension UserDefaults: CurrencyRateStore {}

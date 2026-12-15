@@ -4,7 +4,10 @@
 //
 //   Prosper.exe              runs the loop with the tray icon, (#2569) the clipboard listener, (#2577) the snippet
 //                            keyboard hook, (#2574) the launcher hotkey and popup and (#2571) the clipboard history
-//                            list on Alt+Shift+V until "Quit Prosper"
+//                            list on Alt+Shift+V until "Quit Prosper"; (#2579) settings.json in the data folder is
+//                            read at launch and again when it changes (hotkeys rebind), and the tray toggles start at
+//                            login (HKCU Run)
+//   Prosper.exe --background the same; the Run value starts Prosper this way (#2579)
 //   Prosper.exe --selftest   posts a WM_APP message to the loop's window, schedules a `Task { @MainActor in }` and a
 //                            `DispatchQueue.main.async` block and checks all three ran on the loop thread; then
 //                            (#2569) drains the main queue inside a simulated menu loop through the tray's pump
@@ -424,7 +427,7 @@ func snippetSelfTest() -> String? {
 /// #2577: the snippet expander on the real hook, keyboard and focus, over the data folder's snippets.json. Nil (logged)
 /// when the data folder does not resolve or the hook is refused; the shell runs on without snippets.
 @MainActor
-func startSnippets(owner: Int) -> KeyboardHookRouter? {
+func startSnippets(owner: Int, settings: WindowsSettings) -> KeyboardHookRouter? {
     guard let keyboard = WindowsSnippetKeyboard.live(clipboardOwner: owner) else { return nil }
     let folder: DataFolder
     do {
@@ -435,7 +438,7 @@ func startSnippets(owner: Int) -> KeyboardHookRouter? {
     }
     keyboard.report = { Console.error("prosper: \($0)") }
     let router = WindowsSnippets.router(library: WindowsSnippetLibrary(file: folder.snippetsFile),
-                                        preferences: WindowsSnippetPreferences(), keyboard: keyboard,
+                                        preferences: settings.snippetPreferences, keyboard: keyboard,
                                         focus: { Win32Focus.read() })
     let result = KeyboardHook.install(router)
     guard result.installed else {
@@ -494,34 +497,32 @@ final class Launcher {
     }
 }
 
-/// #2574: the launcher popup (Enter copies through `clipboard`'s copy-back, a plain copy when it is nil) and its hotkey
-/// in `hotKeys` (the shell's registry on the loop's window). Nil (logged) when the popup cannot be created. A refused
-/// hotkey is reported by the registry and the launcher stays reachable from the tray's "Launcher" item.
+/// #2574: the launcher popup (Enter copies through `clipboard`'s copy-back, a plain copy when it is nil). Its hotkey is
+/// bound by `bindHotKeys` (#2579: from settings.json). Nil (logged) when the popup cannot be created.
+/// #2579 (QA q1583 n1): the currency rate cache is `currency-rates.json` in the data folder (`CurrencyRateFile`),
+/// never `UserDefaults.standard` (corelibs' plist outside the data folder, not isolated by PROSPER_DATA_ROOT, left by
+/// the uninstaller). No data folder: no currency step (logged). A cache a lost write only refetches, written at each
+/// set, so nothing needs a flush at WM_ENDSESSION (QA q1578).
 @MainActor
-func startLauncher(hotKeys: HotKeyRegistry, clipboard: ClipboardListener?) -> Launcher? {
-    let report: (String) -> Void = { Console.error("prosper: \($0)") }
-    // The rate cache goes to Foundation's UserDefaults, as the Mac's CurrencyService.shared does: a cache that a lost
-    // write only refetches, so nothing here needs a flush at WM_ENDSESSION (QA q1578).
-    let model = LauncherModel(currency: CurrencyService(defaults: .standard))
+func startLauncher(clipboard: ClipboardListener?, folder: DataFolder?) -> Launcher? {
+    let report: @Sendable (String) -> Void = { Console.error("prosper: \($0)") }
+    var currency: CurrencyService?
+    if let folder {
+        currency = CurrencyService(store: CurrencyRateFile(file: folder.currencyCacheFile, report: report))
+    } else {
+        report("launcher: currency conversion off, no data folder for its rate cache")
+    }
+    let model = LauncherModel(currency: currency)
     model.report = report  // #2605 (QA q1598 n3): a Start-menu scan that runs past 30 s is logged once
     guard let popup = LauncherPopup.create(model: model, listener: clipboard, report: report) else { return nil }
-    // shortcut: settings.json is not read on Windows yet (W10), so nothing is stored and the launcher gets Windows'
-    // default, Alt+Space. When W10 reads it, pass the decoded `SettingsKeys.launcherHotKey` value as `stored`.
-    let resolved = WindowsHotKey.resolve(stored: nil, macDefault: SettingsKeys.Defaults.launcherHotKey,
-                                         windowsDefault: .launcherDefault, label: "Launcher")
-    if let problem = resolved.problem { report(problem) }
-    hotKeys.bind(id: HotKeyRegistry.launcherId, hotKey: resolved.hotKey, label: "Launcher") { [weak popup] in
-        popup?.toggle()
-    }
     return Launcher(popup: popup)
 }
 
 /// #2571: the clipboard history list over `clipboard`'s store (Enter copies through its copy-back and pastes into the
-/// window that was in front) and its hotkey, Alt+Shift+V, in `hotKeys` under `HotKeyRegistry.clipboardHistoryId`. Nil
-/// (logged) when there is no clipboard listener (history is off) or the window cannot be created. A refused hotkey is
-/// reported by the registry, as the launcher's is, and the list stays reachable from the tray's "Clipboard history".
+/// window that was in front). Its hotkey (Alt+Shift+V by default) is bound by `bindHotKeys`. Nil (logged) when there
+/// is no clipboard listener (history is off) or the window cannot be created; the hotkey is then not bound.
 @MainActor
-func startClipboardList(hotKeys: HotKeyRegistry, clipboard: ClipboardListener?) -> ClipboardListWindow? {
+func startClipboardList(clipboard: ClipboardListener?) -> ClipboardListWindow? {
     let report: (String) -> Void = { Console.error("prosper: \($0)") }
     guard let clipboard else {
         report("clipboard history list off: clipboard history is off")
@@ -531,17 +532,89 @@ func startClipboardList(hotKeys: HotKeyRegistry, clipboard: ClipboardListener?) 
                                        system: Win32ClipboardPasteSystem(),
                                        copy: { clipboard.copy($0, completion: $1) })
     session.report = report
-    guard let list = ClipboardListWindow.create(session: session, report: report) else { return nil }
-    // shortcut: as the launcher's, nothing is stored until W10 reads settings.json; `SettingsKeys.clipboardHotKey`
-    // is the stored value then.
-    let resolved = WindowsHotKey.resolve(stored: nil, macDefault: SettingsKeys.Defaults.clipboardHotKey,
-                                         windowsDefault: .clipboardHistoryDefault, label: "Clipboard history")
-    if let problem = resolved.problem { report(problem) }
-    hotKeys.bind(id: HotKeyRegistry.clipboardHistoryId, hotKey: resolved.hotKey, label: "Clipboard history") {
-        [weak list] in
-        list?.toggle()
+    return ClipboardListWindow.create(session: session, report: report)
+}
+
+/// #2579: binds the launcher's and the history list's hotkeys from `settings` (the stored combos mapped, Windows'
+/// defaults when nothing usable is stored; a combo with no Windows equivalent is reported), at launch and again after
+/// settings.json changed. An unchanged combo is left registered. A refused combo is reported by the registry and shows
+/// in the tray item's title (QA q1583 n3: PowerToys Run holds Alt+Space, error 1409); the item still opens it.
+@MainActor
+func bindHotKeys(_ settings: WindowsSettings, hotKeys: HotKeyRegistry, launcher: Launcher?,
+                 history: ClipboardListWindow?) {
+    let resolved = settings.resolvedHotKeys
+    for problem in resolved.problems { Console.error("prosper: \(problem)") }
+    if let launcher {
+        hotKeys.bindIfChanged(id: HotKeyRegistry.launcherId, hotKey: resolved.launcher, label: "Launcher") {
+            [weak popup = launcher.popup] in
+            popup?.toggle()
+        }
     }
-    return list
+    if let history {
+        hotKeys.bindIfChanged(id: HotKeyRegistry.clipboardHistoryId, hotKey: resolved.clipboardHistory,
+                              label: "Clipboard history") { [weak history] in
+            history?.toggle()
+        }
+    }
+}
+
+/// #2579: settings.json in the data folder, written with every key at its Windows value when missing (first launch),
+/// then read. Nil (logged) when the data folder does not resolve; the shell then runs on the defaults.
+@MainActor
+func startSettings(folder: DataFolder?) -> WindowsSettingsFile? {
+    guard let folder else {
+        Console.error("prosper: settings.json not read, no data folder; using the defaults")
+        return nil
+    }
+    let file = WindowsSettingsFile(url: folder.settingsFile)
+    file.report = { Console.error("prosper: \($0)") }
+    file.createIfMissing()
+    file.reloadIfChanged()
+    return file
+}
+
+/// #2579: "Open settings file": the file in its registered app (ShellExecuteW "open"), else Notepad, as .json has no
+/// default app on a fresh Windows. Written first when missing (the user deleted it).
+@MainActor
+func openSettingsFile(_ file: WindowsSettingsFile) {
+    file.createIfMissing()
+    let path = StartMenuLaunch.windowsPath(file.url)
+    let opened = path.withCString(encodedAs: UTF16.self) { target in
+        "open".withCString(encodedAs: UTF16.self) { verb in
+            Int(bitPattern: ShellExecuteW(nil, verb, target, nil, nil, Win32.swShowNormal))
+        }
+    }
+    if opened > 32 { return }
+    let notepad = "notepad.exe".withCString(encodedAs: UTF16.self) { exe in
+        "\"\(path)\"".withCString(encodedAs: UTF16.self) { arguments in
+            "open".withCString(encodedAs: UTF16.self) { verb in
+                Int(bitPattern: ShellExecuteW(nil, verb, exe, arguments, nil, Win32.swShowNormal))
+            }
+        }
+    }
+    if notepad <= 32 {
+        Console.error("prosper: opening settings.json failed (ShellExecuteW returned \(opened), Notepad \(notepad))")
+    }
+}
+
+/// #2579: start at login on the real HKCU Run key, for this exe. Nil (logged) when the exe's path cannot be read; the
+/// tray then has no "Start at login" item.
+func startLoginItem() -> LoginItem? {
+    guard let exe = Win32RunKey.exePath() else {
+        Console.error("prosper: start at login unavailable, GetModuleFileNameW failed, error \(GetLastError())")
+        return nil
+    }
+    let item = LoginItem(key: Win32RunKey(), exePath: exe)
+    item.report = { Console.error("prosper: \($0)") }
+    switch item.state {
+    case .otherCommand(let other):
+        Console.error("prosper: start at login starts another Prosper (\(other)); the tray's toggle rewrites it")
+    case .unknown(let error):
+        Console.error("prosper: start at login: the Run key could not be read, error \(error)")
+    case .on, .off:
+        break
+    }
+    return item
 }
 
 /// The app: the loop with the tray icon, the clipboard listener, the snippet hook and the launcher until "Quit
@@ -553,7 +626,22 @@ func runShell() -> Int32 {
     defer { if loopCOM { StartMenuLaunch.uninitializeLoopCOM() } }
     guard let loop = MessageLoop() else { return 1 }
     let owner = Int(bitPattern: loop.hwnd)
-    let clipboard = MainActor.assumeIsolated { startClipboard(owner: owner) }
+    // #2579: settings.json first; what it says at launch decides the services below.
+    let folder: DataFolder? = {
+        do {
+            return try dataFolder().create()
+        } catch {
+            Console.error("prosper: the data folder failed: \(error)")
+            return nil
+        }
+    }()
+    let settingsFile = MainActor.assumeIsolated { startSettings(folder: folder) }
+    let settings = MainActor.assumeIsolated { settingsFile?.settings ?? WindowsSettings() }
+    if !settings.clipboardHistoryEnabled {
+        Console.error("prosper: clipboard history off (settings.json \(SettingsKeys.clipboardHistoryEnabled) false)")
+    }
+    let clipboard: ClipboardListener? = settings.clipboardHistoryEnabled
+        ? MainActor.assumeIsolated({ startClipboard(owner: owner) }) : nil
     if let clipboard {
         loop.handlers[Win32.wmClipboardUpdate] = { _, _ in
             MainActor.assumeIsolated { _ = clipboard.clipboardDidUpdate() }
@@ -561,6 +649,7 @@ func runShell() -> Int32 {
     }
     // QA q1578: the store's pending index.json is written inside WM_ENDSESSION (and WM_CLOSE), before the loop ends;
     // Windows may end the process once WM_ENDSESSION returns. The flush after loop.run covers the menu's Quit.
+    // #2579: settings.json and the Run key are written synchronously when they change, so they add nothing here.
     let flush: () -> Void = { MainActor.assumeIsolated { if let clipboard { clipboard.store.flush() } } }
     // #2571: one hotkey registry on the loop's window for the launcher (id 1) and the history list (id 2).
     let hotKeys = MainActor.assumeIsolated { () -> HotKeyRegistry in
@@ -571,7 +660,7 @@ func runShell() -> Int32 {
     loop.handlers[Win32.wmHotKey] = { wParam, _ in
         MainActor.assumeIsolated { _ = hotKeys.handleHotKey(wParam: UInt64(wParam)) }
     }
-    let launcher = MainActor.assumeIsolated { startLauncher(hotKeys: hotKeys, clipboard: clipboard) }
+    let launcher = MainActor.assumeIsolated { startLauncher(clipboard: clipboard, folder: folder) }
     var openLauncher: (() -> Void)?
     if let launcher {
         openLauncher = { MainActor.assumeIsolated { launcher.popup.show() } }
@@ -579,16 +668,47 @@ func runShell() -> Int32 {
         MainActor.assumeIsolated { _ = launcher.popup.model.warm() }
     }
     // #2571: the history list. Pin and delete go through the store; a pending pin is written by `flush` (QA q1578).
-    let history = MainActor.assumeIsolated { startClipboardList(hotKeys: hotKeys, clipboard: clipboard) }
+    let history = MainActor.assumeIsolated { startClipboardList(clipboard: clipboard) }
     var openHistory: (() -> Void)?
     if let history {
         openHistory = { MainActor.assumeIsolated { history.show() } }
     }
+    MainActor.assumeIsolated { bindHotKeys(settings, hotKeys: hotKeys, launcher: launcher, history: history) }
+    // #2579: settings.json is read again when its bytes change, polled every 2 s on the loop's window; a change
+    // rebinds the hotkeys. The other keys are read at launch (the clipboard and snippet services start from them).
+    let settingsTimer: UINT_PTR = 0x5354  // 'ST'; the loop window's only timer in the shell
+    if let settingsFile {
+        loop.handlers[Win32.wmTimer] = { wParam, _ in
+            guard wParam == settingsTimer else { return }
+            MainActor.assumeIsolated {
+                guard settingsFile.reloadIfChanged() else { return }
+                Console.error("prosper: settings.json changed; hotkeys applied, other settings apply at the next start")
+                bindHotKeys(settingsFile.settings, hotKeys: hotKeys, launcher: launcher, history: history)
+            }
+        }
+        if SetTimer(loop.hwnd, settingsTimer, 2_000, nil) == 0 {
+            Console.error("prosper: settings.json is read at launch only, SetTimer failed, error \(GetLastError())")
+        }
+    }
+    var extras = TrayExtras()
+    extras.launcherTitle = {
+        MainActor.assumeIsolated { hotKeys.menuTitle(id: HotKeyRegistry.launcherId, title: "Launcher") }
+    }
+    extras.clipboardHistoryTitle = {
+        MainActor.assumeIsolated { hotKeys.menuTitle(id: HotKeyRegistry.clipboardHistoryId, title: "Clipboard history") }
+    }
+    if let login = startLoginItem() {
+        extras.startAtLogin = (isOn: { login.isEnabled }, toggle: { _ = login.toggle() })
+    }
+    if let settingsFile {
+        extras.onOpenSettings = { MainActor.assumeIsolated { openSettingsFile(settingsFile) } }
+    }
     let tray = Tray.add(onQuit: { loop.quit(0) }, onEndSession: flush, onLauncher: openLauncher,
-                        onClipboardHistory: openHistory, drainMainQueue: { loop.pump.drain() })
-    let snippets = MainActor.assumeIsolated { startSnippets(owner: owner) }
+                        onClipboardHistory: openHistory, extras: extras, drainMainQueue: { loop.pump.drain() })
+    let snippets = MainActor.assumeIsolated { startSnippets(owner: owner, settings: settings) }
     let code = loop.run()
     flush()
+    if settingsFile != nil { _ = KillTimer(loop.hwnd, settingsTimer) }
     MainActor.assumeIsolated { hotKeys.unbindAll() }
     if let launcher { MainActor.assumeIsolated { launcher.stop() } }
     if let history { MainActor.assumeIsolated { history.destroy() } }
@@ -599,12 +719,13 @@ func runShell() -> Int32 {
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
-if arguments.isEmpty {
+if arguments.isEmpty || arguments == [LoginItem.backgroundArgument] {
+    // #2579: the Run value starts Prosper with --background; the shell opens no window at launch either way.
     exit(runShell())
 } else if arguments == ["--selftest"] {
     exit(runSelfTest())
 } else {
-    Console.error("usage: Prosper.exe [--selftest]")
+    Console.error("usage: Prosper.exe [--selftest | --background]")
     exit(64)
 }
 #else
