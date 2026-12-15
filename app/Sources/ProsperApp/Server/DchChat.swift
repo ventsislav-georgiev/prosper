@@ -75,7 +75,7 @@ final class DchChat: @unchecked Sendable {
 
     static func error(_ message: String) -> Data { DchControlOps.error(message) }
 
-    private static let log = Logger(subsystem: "com.prosper.app", category: "DchServer")
+    private static let log = EngineHost.current.log.logger(category: "DchServer")
 
     /// #988: what the phone is told when the load or the generation throws. A fixed sentence per
     /// cause, chosen by the error's TYPE only; the error's text (it can hold a path on this Mac)

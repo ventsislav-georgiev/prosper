@@ -113,7 +113,7 @@ final class AgentPoolRuntime {
     private var relaunchObserver: NSObjectProtocol?
 
     init(directory: URL, secrets: AgentPoolSecrets, config: AgentPoolServiceConfig, vaultURL: URL,
-         defaults: UserDefaults = Preferences.defaults, probeBase: URL = AgentPoolService.productionUpstream,
+         defaults: UserDefaults = EngineHost.current.defaults, probeBase: URL = AgentPoolService.productionUpstream,
          logger: AgentPoolLogger = AgentPoolOSLog(), trash: @escaping AgentPoolVaultImport.Trash = AgentPoolVaultImport.moveToTrash,
          launcherPath: String? = nil, baseURLProbe: AgentPool.InheritedBaseURL.Probe? = AgentPool.InheritedBaseURL.live) {
         store = AgentPoolStore(directory: directory, logger: logger)

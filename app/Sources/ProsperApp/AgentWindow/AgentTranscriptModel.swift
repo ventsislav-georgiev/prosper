@@ -790,7 +790,7 @@ final class AgentTranscriptModel: ObservableObject {
 /// #1635: no second pass over the file. The counts cover the loaded window (the tail's last page and any older pages
 /// loaded): the version is the newest one in the file, so its lines are at the end, inside that window.
 enum TranscriptCanary {
-    static let log = Logger(subsystem: "eu.illegible.prosper", category: "agent-window-compat")
+    static let log = EngineHost.current.log.logger(category: "agent-window-compat")
     /// Serial and utility: the counts walk and the log line never run on main; tests drain it with `sync`.
     static let queue = DispatchQueue(label: "eu.illegible.prosper.transcript-canary", qos: .utility)
     @MainActor private static var logged: Set<String> = []

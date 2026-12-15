@@ -113,7 +113,7 @@ final class AgentPoolPaneModel: ObservableObject {
                                                 labels: { [store] in AgentPoolUsageStatsModel.labels(store.snapshot) })
 
     init(store: AgentPoolStore, secrets: AgentPoolSecrets, service: AgentPoolService, logger: AgentPoolLogger = AgentPoolOSLog(),
-         defaults: UserDefaults = Preferences.defaults,
+         defaults: UserDefaults = EngineHost.current.defaults,
          clock: @escaping @Sendable () -> Double = { Date().timeIntervalSince1970 },
          timeZone: TimeZone = .current, probeBase: URL = AgentPoolService.productionUpstream,
          vaultURL: URL, trash: @escaping AgentPoolVaultImport.Trash = AgentPoolVaultImport.moveToTrash,

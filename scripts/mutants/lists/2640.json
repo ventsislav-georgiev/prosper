@@ -1,0 +1,69 @@
+{
+ "entry": 2640,
+ "filter": "EngineHostTests",
+ "mutants": [
+  {
+   "name": "pool-log-direct",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolStore.swift",
+   "old": "private let log = EngineHost.current.log.logger(category: \"ccpool\")",
+   "new": "private let log = Logger(subsystem: \"com.prosper.app\", category: \"ccpool\")",
+   "expect": "killed"
+  },
+  {
+   "name": "pool-log-standard-host",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolStore.swift",
+   "old": "private let log = EngineHost.current.log.logger(category: \"ccpool\")",
+   "new": "private let log = EngineHost.standard.log.logger(category: \"ccpool\")",
+   "expect": "killed"
+  },
+  {
+   "name": "pool-log-category",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolStore.swift",
+   "old": "logger(category: \"ccpool\")",
+   "new": "logger(category: \"ccpool-pool\")",
+   "expect": "killed"
+  },
+  {
+   "name": "island-log-direct",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "private static let log = EngineHost.current.log.logger(category: \"agentisland\")",
+   "new": "private static let log = Logger(subsystem: \"eu.illegible.prosper\", category: \"agentisland\")",
+   "expect": "killed"
+  },
+  {
+   "name": "owner-check-log-direct",
+   "file": "app/Sources/ProsperApp/Server/DchOwnerCheck.swift",
+   "old": "private let log = EngineHost.current.log.logger(category: \"DchServer\")",
+   "new": "private let log = Logger(subsystem: \"com.prosper.app\", category: \"DchServer\")",
+   "expect": "killed"
+  },
+  {
+   "name": "clipboard-log-category",
+   "file": "app/Sources/ProsperApp/Server/DchClipboard.swift",
+   "old": "logger(category: \"clipboard\")",
+   "new": "logger(category: \"clip\")",
+   "expect": "killed"
+  },
+  {
+   "name": "adapter-drops-a-category",
+   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "old": "\"JSONL\", \"LLMServer\", \"ccpool\"]",
+   "new": "\"JSONL\", \"LLMServer\"]",
+   "expect": "killed"
+  },
+  {
+   "name": "adapter-branch-flip",
+   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "old": "appSubsystemCategories.contains(category) ? appSubsystem : bundleSubsystem",
+   "new": "appSubsystemCategories.contains(category) ? bundleSubsystem : appSubsystem",
+   "expect": "killed"
+  },
+  {
+   "name": "adapter-bundle-subsystem",
+   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "old": "static let bundleSubsystem = \"eu.illegible.prosper\"",
+   "new": "static let bundleSubsystem = \"eu.illegible.prosper.engine\"",
+   "expect": "killed"
+  }
+ ]
+}

@@ -3188,7 +3188,7 @@ enum DchCommand {
         return renameFailure(name, err: r.err, status: r.status)
     }
 
-    private static let log = Logger(subsystem: "com.prosper.app", category: "DchServer")
+    private static let log = EngineHost.current.log.logger(category: "DchServer")
 
     /// #988: the phone's text for a refused `dch -m`: a sentence of ours for each of dch -m's own refusal lines
     /// (dch.c A_SETALIAS at v1.69.0), else its exit status; never dch's line itself (a remote route or another

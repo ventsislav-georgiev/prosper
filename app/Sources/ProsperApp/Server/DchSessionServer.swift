@@ -103,7 +103,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// ponytail: hard-coded; advertise via Bonjour/MagicDNS SRV if it ever clashes.
     static let port: UInt16 = 8771
 
-    private let log = Logger(subsystem: "com.prosper.app", category: "DchServer")
+    private let log = EngineHost.current.log.logger(category: "DchServer")
     /// Connections, keep-awake and everything they touch. It runs Remote Terminal's list,
     /// rename and kill dch calls in line, each request bounded by DchCommand.remoteTimeout
     /// (#988), so it can be busy for seconds: main must never wait on it.

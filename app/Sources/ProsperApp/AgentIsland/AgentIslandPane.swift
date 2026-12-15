@@ -17,7 +17,7 @@ struct AgentIslandPane: View {
     /// Preferences.Keys.isolateRemoteSessions (private there); a test pins the match.
     nonisolated static let isolateKey = "isolateRemoteSessions"
     /// Internal so a test can read it through the app's store (#486 B8).
-    @AppStorage(AgentIslandPane.isolateKey, store: Preferences.defaults) var isolate = false
+    @AppStorage(AgentIslandPane.isolateKey, store: EngineHost.current.defaults) var isolate = false
     /// #606: the New session command field; saved on commit.
     @State private var command = Preferences.agentIslandNewSessionCommand
     /// #1997: the Codex command field; saved on commit like the Claude one.

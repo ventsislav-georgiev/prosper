@@ -90,7 +90,7 @@ final class AgentsWindow {
             return
         }
         let island = island()
-        let model = AgentWindowModel(lastLive: lastLive, layouts: Preferences.defaults)
+        let model = AgentWindowModel(lastLive: lastLive, layouts: EngineHost.current.defaults)
         model.interaction.controller = island
         model.bind(island.store)
         island.onStoreChanged = { [weak model, weak island] in model?.bind(island?.store) }

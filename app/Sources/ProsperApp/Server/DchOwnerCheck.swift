@@ -108,7 +108,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
     private let now: @Sendable () -> Date
     /// Test seam: runs after the verdict timer did its work.
     private let timerFired: @Sendable () -> Void
-    private let log = Logger(subsystem: "com.prosper.app", category: "DchServer")
+    private let log = EngineHost.current.log.logger(category: "DchServer")
     private let lock = NSLock()
     private var cache: [String: (verdict: Verdict, until: Date)] = [:]
     /// Who waits on the check in flight per address (QA #635 INFO 4).
@@ -405,7 +405,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
     /// #988: tailscale's stderr can carry anything (a socket path): its first line goes only to the log, private,
     /// cut to 120 as before; the cause is a fixed sentence.
     private static func logCLI(_ verb: String, _ err: String) {
-        Logger(subsystem: "com.prosper.app", category: "DchServer")
+        EngineHost.current.log.logger(category: "DchServer")
             .error("dch server: tailscale \(verb, privacy: .public) failed: \(firstLine(err), privacy: .private)")
     }
 
@@ -449,7 +449,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
     static func notRunningCause(_ state: String?) -> String {
         let shown = String(String.UnicodeScalarView((state ?? "none").unicodeScalars.lazy
             .filter { $0.value >= 0x20 && $0.value < 0x7f }.prefix(32)))
-        Logger(subsystem: "com.prosper.app", category: "DchServer")
+        EngineHost.current.log.logger(category: "DchServer")
             .info("dch server: Tailscale backend state is not Running: \(shown, privacy: .private)")
         switch state {
         case "Stopped": return "Tailscale on this Mac is turned off"

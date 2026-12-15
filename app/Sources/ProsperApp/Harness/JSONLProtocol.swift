@@ -12,7 +12,7 @@ struct JSONLineFramer {
     /// already truncated by codex well below this. A longer line is a runaway, and bounding
     /// memory matters more than delivering it (a dropped response then times out).
     static let maxLineBytes = 16 << 20
-    static let log = Logger(subsystem: "com.prosper.app", category: "JSONL")
+    static let log = EngineHost.current.log.logger(category: "JSONL")
 
     private var buffer = Data()
     /// Discarding an over-cap line until its newline arrives.

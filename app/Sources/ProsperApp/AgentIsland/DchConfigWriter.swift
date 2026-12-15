@@ -22,7 +22,7 @@ enum DchConfigWriter {
     static let heldMinimum = [1, 29, 0]
     /// #1757 (#1755 contract): dch 1.124.0 reads `group = <name> = <regex>` lines; an older one only sidekick_pattern.
     static let groupsMinimum = [1, 124, 0]
-    private static let log = Logger(subsystem: "eu.illegible.prosper", category: "agentisland")
+    private static let log = EngineHost.current.log.logger(category: "agentisland")
 
     /// dch's own path rule (dch_config_path): $DCH_CONFIG, else $XDG_CONFIG_HOME/dch/config, else
     /// $HOME/.config/dch/config; an empty variable counts as unset. nil: no path can be formed.

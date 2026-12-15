@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import ProsperApp
 
@@ -7,6 +8,8 @@ import XCTest
 /// No row creates, runs or reads anything under the default host's paths: they are only compared.
 final class EngineHostTests: XCTestCase {
     nonisolated(unsafe) private var saved: EngineHost?
+    /// #2640: a row's scratch store (in memory, never the real defaults) and the key it wrote, cleared in tearDown.
+    nonisolated(unsafe) private var scratch: (store: UserDefaults, key: String)?
 
     override func setUp() {
         super.setUp()
@@ -15,6 +18,8 @@ final class EngineHostTests: XCTestCase {
 
     override func tearDown() {
         if let saved { EngineHost.current = saved }
+        if let scratch { scratch.store.removeObject(forKey: scratch.key) }
+        scratch = nil
         super.tearDown()
     }
 
@@ -111,6 +116,103 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(DchCommand.controlCandidates.first, "/opt/homebrew/bin/dch")
     }
 
+    // MARK: #2640 defaults and logging
+
+    /// The default host reads the app's one store: Preferences.defaults, which under XCTest is still the in-memory
+    /// private suite (#535), never UserDefaults.standard.
+    func testTheDefaultHostReadsTheAppsOneStore() {
+        XCTAssertTrue(EngineHost.current.defaults === Preferences.defaults)
+        XCTAssertTrue(EngineHost.standard.defaults === Preferences.defaults)
+        XCTAssertTrue(Preferences.defaults is XCTestDefaults, "the private test suite is kept")
+        XCTAssertFalse(EngineHost.current.defaults === UserDefaults.standard)
+        XCTAssertTrue(EngineHost.current.log is ProsperEngineLog)
+    }
+
+    /// A host with its own (scratch) store: an engine site that read Preferences.defaults reads the host's store.
+    @MainActor
+    func testAnInjectedHostRoutesADefaultsRead() throws {
+        let scratch = scratchDefaults("engine-host")
+        let key = "engineHostTests.routed"
+        scratch.set("api-qa", forKey: key)
+        self.scratch = (scratch, key)
+        EngineHost.current = EngineHost(storageRoot: EngineHost.current.storageRoot, tools: EngineHost.current.tools,
+                                        defaults: scratch)
+        XCTAssertEqual(EngineHost.current.defaults.string(forKey: key), "api-qa")
+        XCTAssertTrue(Preferences.defaults.string(forKey: key) == nil, "the app's store is not written")
+        // AgentPoolPaneModel's defaults argument (Preferences.defaults before #2640) now defaults to the host's store.
+        let dir = tempDir()
+        let log = AgentPoolCapturingLogger()
+        let store = AgentPoolStore(directory: dir.appendingPathComponent("ccpool"), logger: log)
+        let secrets = AgentPoolMemorySecrets()
+        var cfg = AgentPoolServiceConfig()
+        cfg.port = 0
+        cfg.upstream = URL(string: "http://127.0.0.1:9")!
+        let service = AgentPoolService(config: cfg, store: store, secrets: secrets, logger: log)
+        let model = AgentPoolPaneModel(store: store, secrets: secrets, service: service, logger: log,
+                                       probeBase: cfg.upstream, vaultURL: dir.appendingPathComponent("old"))
+        XCTAssertTrue(model.defaults === scratch)
+        // The setter swaps the store, as a whole-host assignment does.
+        EngineHost.current.defaults = Preferences.defaults
+        XCTAssertTrue(EngineHost.current.defaults === Preferences.defaults)
+    }
+
+    /// Prosper's adapter keeps the subsystem each engine category logged under before #2640.
+    func testProsperLogKeepsTodaysSubsystems() {
+        let pairs = ["DchServer": "com.prosper.app", "ccpool": "com.prosper.app", "JSONL": "com.prosper.app",
+                     "LLMServer": "com.prosper.app", "BunHarness": "com.prosper.app", "CodexHarness": "com.prosper.app",
+                     "agentisland": "eu.illegible.prosper", "clipboard": "eu.illegible.prosper",
+                     "agent-terminal": "eu.illegible.prosper", "agent-window-compat": "eu.illegible.prosper"]
+        for (category, subsystem) in pairs {
+            XCTAssertEqual(ProsperEngineLog.subsystem(for: category), subsystem, category)
+        }
+        XCTAssertEqual(ProsperEngineLog.bundleSubsystem, "eu.illegible.prosper")
+        XCTAssertEqual(ProsperEngineLog.appSubsystem, "com.prosper.app")
+        XCTAssertEqual(Perf.subsystem, "eu.illegible.prosper", "signposts are not this step's")
+    }
+
+    /// A host's log makes the engine's loggers: AgentPoolOSLog builds its logger per value, so it asks the host it finds.
+    func testAnInjectedLogMakesTheEngineLoggers() {
+        let recorder = RecordingEngineLog()
+        EngineHost.current.log = recorder
+        XCTAssertFalse(recorder.categories.contains("ccpool"))
+        _ = AgentPoolOSLog()
+        XCTAssertTrue(recorder.categories.contains("ccpool"), "\(recorder.categories)")
+    }
+
+    /// Every engine logger, by file and category, and the subsystem it had before #2640 (the `static let` ones are
+    /// built once, so this source table is what pins their strings).
+    func testEveryEngineLoggerNamesTodaysCategory() throws {
+        let before: [String: String] = [
+            "AgentIsland/AgentIslandController.swift": "agentisland eu.illegible.prosper",
+            "AgentIsland/DchConfigWriter.swift": "agentisland eu.illegible.prosper",
+            "AgentPool/AgentPoolStore.swift": "ccpool com.prosper.app",
+            "AgentWindow/AgentTerminal.swift": "agent-terminal eu.illegible.prosper",
+            "AgentWindow/AgentTranscriptModel.swift": "agent-window-compat eu.illegible.prosper",
+            "Harness/BunHarness.swift": "BunHarness com.prosper.app",
+            "Harness/CodexHarness.swift": "CodexHarness com.prosper.app",
+            "Harness/JSONLProtocol.swift": "JSONL com.prosper.app",
+            "Server/DchChat.swift": "DchServer com.prosper.app",
+            "Server/DchClipboard.swift": "clipboard eu.illegible.prosper",
+            "Server/DchConnection.swift": "DchServer com.prosper.app",
+            "Server/DchOwnerCheck.swift": "DchServer com.prosper.app",
+            "Server/DchSessionServer.swift": "DchServer com.prosper.app",
+            "Server/ProsperLLMServer.swift": "LLMServer com.prosper.app",
+        ]
+        let site = try NSRegularExpression(pattern: #"EngineHost\.current\.log\.logger\(category: "([^"]+)"\)"#)
+        var found: [String: Set<String>] = [:]
+        var count = 0
+        for (name, text) in try engineSources() {
+            for m in site.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let r = Range(m.range(at: 1), in: text) else { continue }
+                let category = String(text[r])
+                found[name, default: []].insert("\(category) \(ProsperEngineLog.subsystem(for: category))")
+                count += 1
+            }
+        }
+        XCTAssertEqual(found, before.mapValues { Set([$0]) })
+        XCTAssertEqual(count, 16, "DchOwnerCheck builds three")
+    }
+
     // MARK: Guards
 
     private var sourcesDir: URL {
@@ -161,5 +263,48 @@ final class EngineHostTests: XCTestCase {
         XCTAssertTrue(runtime.contains("launcherPath: tools.poolLauncher?.path)"))
         let island = try XCTUnwrap(sources["AgentIsland/AgentIslandController.swift"])
         XCTAssertTrue(island.contains(#"guard NSClassFromString("XCTestCase") == nil, let p = EngineHost.current.tools.dch?.path,"#))
+    }
+
+    /// #2640: an engine folder reads settings from EngineHost.current.defaults and gets its loggers from
+    /// EngineHost.current.log. A new UserDefaults.standard, a new direct Preferences.defaults read or a new
+    /// `Logger(subsystem:` there fails here. The known Preferences.defaults sites, each Prosper's own and not engine work:
+    /// - Control/ControlSettings.swift (3): ctl's table of Prosper's settings (the trace log, the mixer's "Hide inactive
+    ///   apps"); it must read the store those app features read, and moves with the ctl split (step 7).
+    /// - AgentPool/AgentPoolMigration.swift (1): Prosper's one-time v1 upgrade, run only from AppDelegate; it also
+    ///   carries the extension registry's records, which live in the app's store.
+    /// - AgentWindow/AgentsWindow.swift (1): titleDoubleClick, the system's title-bar setting read through the app's
+    ///   store (global domain); window chrome the Text Viewer shares, not an engine setting.
+    func testNoEngineFolderReadsTheAppsDefaultsOrNamesASubsystem() throws {
+        let standard = try NSRegularExpression(pattern: #"UserDefaults\s*\.\s*standard\b|UserDefaults\s*=\s*\.standard\b"#)
+        let appStore = try NSRegularExpression(pattern: #"\bPreferences\s*\.\s*defaults\b"#)
+        let logger = try NSRegularExpression(pattern: #"\bLogger\s*\(\s*subsystem\s*:|OSLog\s*\(\s*subsystem\s*:"#)
+        var standardHits: [String] = [], appStoreHits: [String] = [], loggerHits: [String] = []
+        let sources = try engineSources()
+        XCTAssertGreaterThan(sources.count, 50, "the guard read the engine folders")
+        for (name, text) in sources {
+            for (i, line) in text.components(separatedBy: "\n").enumerated()
+            where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                let range = NSRange(line.startIndex..., in: line)
+                if standard.firstMatch(in: line, range: range) != nil { standardHits.append("\(name):\(i + 1)") }
+                appStoreHits += Array(repeating: name, count: appStore.numberOfMatches(in: line, range: range))
+                if logger.firstMatch(in: line, range: range) != nil { loggerHits.append("\(name):\(i + 1)") }
+            }
+        }
+        XCTAssertEqual(standardHits, [])
+        XCTAssertEqual(loggerHits, [])
+        XCTAssertEqual(appStoreHits.sorted(), ["AgentPool/AgentPoolMigration.swift", "AgentWindow/AgentsWindow.swift",
+                                               "Control/ControlSettings.swift", "Control/ControlSettings.swift",
+                                               "Control/ControlSettings.swift"])
+    }
+}
+
+/// Records the categories the engine asks a host's log for.
+private final class RecordingEngineLog: EngineLog, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [String] = []
+    var categories: [String] { lock.withLock { asked } }
+    func logger(category: String) -> os.Logger {
+        lock.withLock { asked.append(category) }
+        return os.Logger(subsystem: "test", category: category)
     }
 }

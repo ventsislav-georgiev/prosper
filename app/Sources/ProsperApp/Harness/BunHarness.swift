@@ -14,7 +14,7 @@ import os.log
 @MainActor
 final class BunHarness {
     static let shared = BunHarness()
-    private let log = Logger(subsystem: "com.prosper.app", category: "BunHarness")
+    private let log = EngineHost.current.log.logger(category: "BunHarness")
     private var process: Process?
     private var stderrPipe: Pipe?
     /// Set synchronously at `start()` entry so a second call during the `await`

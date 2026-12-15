@@ -37,7 +37,7 @@ struct DchClipboardOps: Sendable {
     var log: @Sendable (OSLogType, String) -> Void = { level, line in
         DchClipboardOps.logger.log(level: level, "\(line, privacy: .public)")
     }
-    static let logger = Logger(subsystem: "eu.illegible.prosper", category: "clipboard")
+    static let logger = EngineHost.current.log.logger(category: "clipboard")
 
     typealias Reply = DchControlOps.Reply
     /// A stream's non-final frame; false once the connection is gone.

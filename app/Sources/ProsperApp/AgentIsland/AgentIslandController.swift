@@ -2195,7 +2195,7 @@ final class AgentIslandController {
     /// prompt's output, which began before this check saw it blocked; the answer's output is
     /// then re-listed at most AgentPollGate.floor after the last list, on a 1 s tick.
     static let standDownWait: TimeInterval = verifyDelay + AgentPollGate.floor + 1
-    private static let log = Logger(subsystem: "eu.illegible.prosper", category: "agentisland")
+    private static let log = EngineHost.current.log.logger(category: "agentisland")
 
     /// #792: a `--build` that timed out is asked again only this long after (QA #614 INFO-3: each
     /// ask holds the poll queue up to DchCommand.islandTimeout); meanwhile Prosper answers.

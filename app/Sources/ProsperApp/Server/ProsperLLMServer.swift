@@ -22,7 +22,7 @@ import os.log
 final class ProsperLLMServer: @unchecked Sendable {
     static let shared = ProsperLLMServer()
 
-    private let log = Logger(subsystem: "com.prosper.app", category: "LLMServer")
+    private let log = EngineHost.current.log.logger(category: "LLMServer")
     private let queue = DispatchQueue(label: "com.prosper.llmserver")
     private var listener: NWListener?
     /// Live connections, retained until they close. Without this an accepted

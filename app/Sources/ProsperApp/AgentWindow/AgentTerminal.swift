@@ -665,7 +665,7 @@ final class AgentTerminalController: ObservableObject {
     }
 
     nonisolated private static let passiveQueue = DispatchQueue(label: "eu.illegible.prosper.dch-passive", qos: .utility)
-    nonisolated private static let log = Logger(subsystem: "eu.illegible.prosper", category: "agent-terminal")
+    nonisolated private static let log = EngineHost.current.log.logger(category: "agent-terminal")
 
     /// One bounded dch call on a serial queue (a keep then a restore of the same client stay in order). A failure (no
     /// session, no such client, an older master, a timeout) logs its one reason line and changes nothing.

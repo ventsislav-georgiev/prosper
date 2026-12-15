@@ -14,7 +14,7 @@ import os.log
 /// notifications are ignored (forward-compatible), so a mismatch degrades to "missing
 /// events", never a crash.
 actor CodexHarness: CodingHarness {
-    private let log = Logger(subsystem: "com.prosper.app", category: "CodexHarness")
+    private let log = EngineHost.current.log.logger(category: "CodexHarness")
 
     /// Path to the `codex` executable. Bundled at `Contents/Helpers/codex` in release;
     /// falls back to a `PATH` lookup for development.

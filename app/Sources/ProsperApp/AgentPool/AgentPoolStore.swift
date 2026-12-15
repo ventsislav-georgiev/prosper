@@ -17,7 +17,7 @@ extension AgentPoolLogger {
 }
 
 struct AgentPoolOSLog: AgentPoolLogger {
-    private let log = Logger(subsystem: "com.prosper.app", category: "ccpool")
+    private let log = EngineHost.current.log.logger(category: "ccpool")
 
     func note(_ label: String?, _ message: String) {
         if let label {
