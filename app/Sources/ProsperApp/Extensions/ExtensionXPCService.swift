@@ -884,6 +884,8 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
             c.remoteObjectInterface = NSXPCInterface(with: ProsperExtensionPushXPC.self)
             // #2626: the connection's pushes go to its peer's push proxy; its feed id rides on every envelope it sends.
             let pushID = hub?.register(record: record.id, sink: XPCPushSink(c))
+            // #2662 n1: the peer's pid, so a terminal stream it attaches goes active only while its app is frontmost
+            if let pushID { terminals?.connectionOpened(pushID, peer: c.processIdentifier) }
             // #2629: the connection's requests in flight end with it (a first-use ask waiting on the strip answers false)
             let inFlight = ExtensionRequestTasks()
             c.exportedObject = ConnectionService(id: record.id, host: self, dispatch: dispatch, connection: pushID,

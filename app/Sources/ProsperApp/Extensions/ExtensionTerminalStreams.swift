@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import os
@@ -21,11 +22,14 @@ import ProsperExtensionKit
 //
 // #2662 4b: ACTIVE mode. `terminal.attach` with mode "active" needs terminal.write too (ExtensionXPCDispatch
 // .requiredGrants) and starts passive exactly as above. The stream is flipped active (the same toggle with the verb
-// flipped: `--active NAME --pid PID`, or the shim's `active`) only while all three hold: the extension said
-// `terminal.focus{stream, focused:true}` (its scene window is key), terminal.write is still granted, and the stream is
-// live (its passive toggle exited 0 and it holds a client). When any stops holding, input is dropped at once and the
-// passive toggle starts on the next run-loop turn (the `turn` seam). `terminal.input{stream, data}` is written to the
-// pty only while active, else dropped with one audit line per dropped burst; 64 KiB per message, 1 MiB/s per stream.
+// flipped: `--active NAME --pid PID`, or the shim's `active`) only while all of these hold: the extension said
+// `terminal.focus{stream, focused:true}` (its scene window is key), Prosper itself sees the extension's app frontmost
+// (the attaching connection's peer pid is the frontmost application's pid: section 3, Focus), terminal.write is still
+// granted, and the stream is live (its passive toggle exited 0 and it holds a client). Every active-mode stream is
+// checked again whenever an app activates (NSWorkspace) and when Prosper itself resigns or becomes active. When any
+// stops holding, input is dropped at once and the passive toggle starts on the next run-loop turn (the `turn` seam).
+// `terminal.input{stream, data}` is written to the pty only while active, with one ok audit line for the first written
+// input of each active period; else dropped with one audit line per dropped burst; 64 KiB per message, 1 MiB/s per stream.
 // `terminal.resize{stream, cols, rows}` is applied to the pty at once. Held size (section 5, as Atrium's heldSize is
 // described there): when an active client goes passive or ends, the `letGo` seam posts
 // AgentTerminalController.extensionLetGo and the pane showing that session re-sends its own size. A close flips an
@@ -87,6 +91,8 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     /// ended), so the pane showing it re-sends its own size: dch follows an active client's size only at its next
     /// focus-in or resize (AgentTerminalController.activated, #1799).
     typealias LetGo = @Sendable (AgentSessionKey) -> Void
+    /// #2662 n1: the frontmost application's pid (nil: none known). Called where an activation is observed and at init.
+    typealias Frontmost = @Sendable () -> pid_t?
 
     static let chunkMax = ProsperExtensionLimits.terminalOutputChunkMaxBytes
     static let unackedMax = ProsperExtensionLimits.terminalUnackedMaxBytes
@@ -181,6 +187,21 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     static let liveLetGo: LetGo = { key in
         NotificationCenter.default.post(name: AgentTerminalController.extensionLetGo, object: nil,
                                         userInfo: ["dir": key.dir, "name": key.name])
+    }
+    /// #2662 n1: NSWorkspace's frontmost application, read on main only (off main it answers nil: not frontmost, so
+    /// the gate stays shut until the next activation, which is posted on main). Under XCTest it never reads
+    /// NSWorkspace and answers nil (rows hand in their own reader).
+    static let liveFrontmost: Frontmost = {
+        guard NSClassFromString("XCTestCase") == nil, Thread.isMainThread else { return nil }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier
+    }
+    /// #2662 n1: NSApplication.didResignActiveNotification and didBecomeActiveNotification by their values, readable
+    /// off the main actor (a row checks they are the same names).
+    static let appResignedActive = Notification.Name("NSApplicationDidResignActiveNotification")
+    static let appBecameActive = Notification.Name("NSApplicationDidBecomeActiveNotification")
+    /// #2662 n1: where NSWorkspace posts didActivateApplication; none under XCTest (rows hand in their own center).
+    static var liveWorkspaceCenter: NotificationCenter? {
+        NSClassFromString("XCTestCase") == nil ? NSWorkspace.shared.notificationCenter : nil
     }
 
     /// One spawned dch client: its recorded pid, and whether it has exited (reaped; its pid may be reused after).
@@ -283,8 +304,13 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         var activeAtDch = false
         /// #2662: the passive toggle of the client held now (the active one is built from it).
         var passiveFlip: AgentTerminalSpawn?
-        /// #2662: a dropped input burst already wrote its audit line (cleared by a write or a flip).
+        /// #2662: a dropped input burst already wrote its audit line (cleared by a write or a gate change).
         var dropAudited = false
+        /// #2662 n2: this active period's first written input already wrote its ok line (cleared by each flip active).
+        var writeAudited = false
+        /// #2662 n1: the pid of the process on the other end of the connection that attached (nil: none recorded, so
+        /// the stream never goes active). The gate holds only while it is the frontmost application's.
+        var peer: pid_t?
         /// #2662: the 1 s input rate window: its start and the bytes taken in it.
         var rateStart: TimeInterval = -1
         var rateBytes = 0
@@ -334,6 +360,12 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     private let now: @Sendable () -> TimeInterval
     private let center: NotificationCenter?
     private var revokeObserver: NSObjectProtocol?
+    /// #2662 n1: the frontmost reader, its last answer, and each live connection's peer pid.
+    private let frontmost: Frontmost
+    private var front: pid_t?                               // guarded by `lock`
+    private var peers: [UInt64: pid_t] = [:]                 // guarded by `lock`
+    private let workspace: NotificationCenter?
+    private var activationObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
     init(grants: ExtensionGrantStore, audit: ExtensionAuditLog?, pusher: ExtensionTerminalPusher,
          sessions: ExtensionTerminalSessions, spawn: @escaping Spawner = ExtensionTerminalStreams.liveSpawn,
@@ -347,7 +379,9 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
          turn: @escaping Turn = ExtensionTerminalStreams.liveTurn,
          letGo: @escaping LetGo = ExtensionTerminalStreams.liveLetGo,
          now:@escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         center: NotificationCenter? = .default) {
+         center: NotificationCenter? = .default,
+         frontmost: @escaping Frontmost = ExtensionTerminalStreams.liveFrontmost,
+         workspace: NotificationCenter? = ExtensionTerminalStreams.liveWorkspaceCenter) {
         self.grants = grants
         self.audit = audit
         self.pusher = pusher
@@ -364,6 +398,8 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         self.letGo = letGo
         self.now = now
         self.center = center
+        self.frontmost = frontmost
+        self.workspace = workspace
         // The user revoked terminal.read (the switch, Revoke all, uninstall, untrust): that extension's streams close.
         // #2662: terminal.write alone: its active streams go passive (input stops now, the toggle next turn).
         revokeObserver = center?.addObserver(forName: ExtensionGrantStore.didRevoke, object: nil, queue: nil) { [weak self] note in
@@ -374,10 +410,33 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
                 self?.regate(extension: id)
             }
         }
+        // #2662 n1: any app activating (another app, the extension's own, Prosper) and Prosper resigning or becoming
+        // active: the frontmost pid is read again and every active-mode stream's gate is checked again.
+        var observed: [(NotificationCenter, NSObjectProtocol)] = []
+        if let workspace {
+            observed.append((workspace, workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                              object: nil, queue: nil) { [weak self] _ in self?.frontChanged() }))
+        }
+        if let center {
+            for name in [Self.appResignedActive, Self.appBecameActive] {
+                observed.append((center, center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    self?.frontChanged()
+                }))
+            }
+        }
+        activationObservers = observed
+        // The first answer: at once on main (rows, the app's launch wiring), else on the next main turn (shut until then).
+        if Thread.isMainThread {
+            let first = frontmost()
+            lock.withLock { front = first }
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.frontChanged() }
+        }
     }
 
     deinit {
         if let revokeObserver { center?.removeObserver(revokeObserver) }
+        for (c, o) in activationObservers { c.removeObserver(o) }
     }
 
     /// The dispatch's handlers for terminal.ack and (#2662) terminal.input, terminal.focus and terminal.resize (the
@@ -470,7 +529,7 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             nextID += 1
             let id = "t\(nextID)"
             streams[id] = TermStream(id: id, ext: holder.id, connection: connection, session: session, key: target.key,
-                                 cols: cols, rows: rows, holder: holder, wantsActive: active)
+                                 cols: cols, rows: rows, holder: holder, wantsActive: active, peer: peers[connection])
             return .success(id)
         }
         let id: String
@@ -760,6 +819,17 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         for s in ids.sorted() { regate(s) }
     }
 
+    /// #2662 n1: an application activated, or Prosper resigned or became active: the frontmost pid is read again and
+    /// every active-mode stream's gate is checked again (one that lost the front closes its input now, its toggle next turn).
+    private func frontChanged() {
+        let pid = frontmost()
+        let ids = lock.withLock {
+            front = pid
+            return streams.values.filter(\.wantsActive).map(\.id)
+        }
+        for s in ids.sorted() { regate(s) }
+    }
+
     /// Checks stream `id`'s focus gate: active only while it was attached active, the extension said focused, it is
     /// live (passive toggle done, a client held) and terminal.write is still granted. A change takes effect for input
     /// at once (closing stops it here); the toggle that follows it starts on the next turn, on the flip chain.
@@ -769,7 +839,9 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         let write = grants.isGranted(holder, .terminalWrite)
         let flip: Bool? = lock.withLock {
             guard var s = streams[id] else { return nil }
-            let open = s.wantsActive && s.focused && s.passive && s.client != nil && write
+            // n1: Prosper's own check that the extension's app is frontmost (section 3, Focus), beside its claim
+            let frontmost = s.peer != nil && s.peer == front
+            let open = s.wantsActive && s.focused && frontmost && s.passive && s.client != nil && write
             guard open != s.target else { return nil }
             s.target = open
             s.dropAudited = false
@@ -803,7 +875,9 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             let size: Size? = lock.withLock {
                 guard status == 0, streams[id]?.client === client else { return nil }
                 streams[id]?.activeAtDch = true
-                streams[id]?.dropAudited = false
+                // n2: a new active period: its first written input writes the ok line (a drop burst ends at a write
+                // or a gate change, not here)
+                streams[id]?.writeAudited = false
                 return streams[id].map { Size(cols: $0.cols, rows: $0.rows) }
             }
             guard let size else {
@@ -832,9 +906,9 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
 
     /// `terminal.input{stream, data}` -> `{stream, written}`: base64 bytes for the client's pty, at most 64 KiB
     /// (failed) and 1 MiB/s per stream (rate_limited; dropped input counts too). terminal.write was checked by the
-    /// dispatch, and its revoke closes the gate. Written only while the stream is active; otherwise dropped
-    /// (`written: 0, dropped: true`) with one audit line for the burst (the first drop after a write or a flip). A
-    /// stream this extension does not hold is not_found.
+    /// dispatch, and its revoke closes the gate. Written only while the stream is active, the first write of each
+    /// active period with one ok audit line; otherwise dropped (`written: 0, dropped: true`) with one audit line for
+    /// the burst (the first drop after a write or a gate change). A stream this extension does not hold is not_found.
     func input(_ request: Request, _ holder: GrantHolder) -> Reply.Outcome {
         guard let id = request.args["stream"]?.stringValue, let text = request.args["data"]?.stringValue,
               let data = Data(base64Encoded: text), !data.isEmpty else {
@@ -844,7 +918,7 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             return .failure(ReplyError(code: .failed, message: "terminal.input is at most \(Self.inputMax) bytes a message"))
         }
         let t = now()
-        enum Take { case missing, limited, write(Client), drop(audit: Bool, session: String) }
+        enum Take { case missing, limited, write(Client, audit: Bool, session: String), drop(audit: Bool, session: String) }
         let take: Take = lock.withLock {
             guard var s = streams[id], s.ext == holder.id else { return .missing }
             if s.rateStart < 0 || t - s.rateStart >= 1 || t < s.rateStart {
@@ -855,8 +929,10 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             s.rateBytes += data.count
             if s.target, s.activeAtDch, let c = s.client {
                 s.dropAudited = false
+                let first = !s.writeAudited
+                s.writeAudited = true
                 streams[id] = s
-                return .write(c)
+                return .write(c, audit: first, session: s.session)
             }
             let first = !s.dropAudited
             s.dropAudited = true
@@ -868,8 +944,13 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             return .failure(ReplyError(code: .notFound, message: "no such terminal stream"))
         case .limited:
             return .failure(ReplyError(code: .rateLimited, message: "at most \(Self.inputPerSecond) input bytes a second per stream"))
-        case .write(let c):
+        case .write(let c, let first, let session):
             c.child.write([UInt8](data))
+            // n2: the extension typed into the session: one ok line per active period, never per keystroke
+            if first {
+                audit?.append(ext: holder.id, grant: Grant.terminalWrite.rawValue, op: Self.inputOp, session: session,
+                              outcome: "ok")
+            }
             return .success(.object(["stream": .string(id), "written": .int(data.count)]))
         case .drop(let first, let session):
             if first {
@@ -949,7 +1030,15 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     /// The XPC connection `connection` ended (ConnectionService's invalidation path): its streams close, each
     /// recorded client pid gets SIGTERM then SIGKILL 1 s later, and one audit line per extension.
     func connectionEnded(_ connection: UInt64) {
+        _ = lock.withLock { peers.removeValue(forKey: connection) }
         close({ $0.connection == connection }, .extensionExited)
+    }
+
+    /// #2662 n1: the XPC connection `connection` was accepted from process `pid` (NSXPCConnection.processIdentifier,
+    /// ExtensionXPCHost's accept). A stream it attaches goes active only while that pid is the frontmost application's.
+    func connectionOpened(_ connection: UInt64, peer pid: pid_t) {
+        guard pid > 0 else { return }
+        lock.withLock { peers[connection] = pid }
     }
 
     /// Every stream of extension `id` closes the same way (terminal.read revoked).
@@ -969,7 +1058,12 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             // #2662, section 5: an active client is flipped passive first (one toggle, bounded by the toggle itself:
             // AgentTerminalController.runPassiveToggle's DchCommand.bounded; its answer is not waited for past that),
             // then TERM, then KILL; the user's pane is told to take its size back.
-            guard s.activeAtDch, let passive = s.passiveFlip else { end(c); continue }
+            guard s.activeAtDch, let passive = s.passiveFlip else {
+                end(c)
+                // r1: the active toggle may be running (the gate held, its exit not in yet): the pane takes its size back
+                if s.target { letGo(s.key) }
+                continue
+            }
             let key = s.key
             guard toggleFirst else { end(c); letGo(key); continue }
             track { [weak self] in

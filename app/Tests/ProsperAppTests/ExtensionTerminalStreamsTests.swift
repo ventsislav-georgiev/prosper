@@ -15,6 +15,10 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
     private nonisolated static let chunk = ProsperExtensionLimits.terminalOutputChunkMaxBytes
     private nonisolated static let unacked = ProsperExtensionLimits.terminalUnackedMaxBytes
     private nonisolated static let buffer = ProsperExtensionLimits.terminalBufferMaxBytes
+    /// #2662 n1: made-up peer pids (never a process): the extension app on connection 7, another app on 8, Prosper.
+    nonisolated static let appPid: pid_t = 4242
+    nonisolated static let otherPid: pid_t = 5150
+    nonisolated static let prosperPid: pid_t = 6060
 
     /// A spawned client that is never a process: its pid is made up and only the rig's recorder ever "signals" it.
     final class FakeChild: AgentTerminalChild, @unchecked Sendable {
@@ -197,6 +201,12 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             }
         }
         func event(_ e: String) { lock.withLock { _events.append(e) } }
+        // #2662 n1: the frontmost reader: the pid it answers (the extension app on connection 7 unless a row moves it).
+        private var _front: pid_t? = ExtensionTerminalStreamsTests.appPid
+        var front: pid_t? {
+            get { lock.withLock { _front } }
+            set { lock.withLock { _front = newValue } }
+        }
         func turn(_ block: @escaping @Sendable () -> Void) { lock.withLock { _turns.append(block) } }
         /// Runs the turn's blocks (the next run-loop turn came).
         func runTurns() {
@@ -215,6 +225,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         let store: ExtensionGrantStore
         let audit: ExtensionAuditLog
         let rig: Rig
+        let center: NotificationCenter
     }
 
     private func fixture(grant: Bool = true, write: Bool = false) -> Fixture {
@@ -234,7 +245,12 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             turn: { block in rig.turn(block) },
             letGo: { key in rig.letGo(key) },
             now: { rig.now() },
-            center: center)
+            center: center,
+            frontmost: { rig.front },
+            workspace: center)
+        // #2662 n1: each connection's peer, as ExtensionXPCHost's accept records it (9 has none)
+        streams.connectionOpened(7, peer: Self.appPid)
+        streams.connectionOpened(8, peer: Self.otherPid)
         let d = ExtensionXPCDispatch(grants: store, audit: audit, handlers: streams.handlers(),
                                      connectionHandlers: streams.connectionHandlers())
         if grant {
@@ -243,7 +259,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             }
         }
         if write { XCTAssertTrue(store.setGrant(holder(), .terminalWrite, true)) }
-        return Fixture(streams: streams, dispatch: d, store: store, audit: audit, rig: rig)
+        return Fixture(streams: streams, dispatch: d, store: store, audit: audit, rig: rig, center: center)
     }
 
     private func holder(_ id: String? = nil) -> GrantHolder {
@@ -821,7 +837,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
     }
 
     private func dropLines(_ f: Fixture) -> Int {
-        f.audit.read(ext: ext, limit: 50).filter { $0.op == "terminal.input" }.count
+        f.audit.read(ext: ext, limit: 50).filter { $0.op == "terminal.input" && $0.outcome == "dropped" }.count
     }
 
     /// An active-mode stream, focused and flipped active (the turn run, the flip chain settled).
@@ -928,7 +944,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         let o = await input(f, id, [0x6C, 0x73, 0x0D])
         XCTAssertEqual(o, .success(.object(["stream": .string(id), "written": .int(3)])))
         XCTAssertEqual(f.rig.children.last?.written, [0x6C, 0x73, 0x0D])
-        XCTAssertEqual(dropLines(f), 2, "a write writes no audit line")
+        XCTAssertEqual(dropLines(f), 2, "a write writes no drop line")
 
         _ = await focus(f, id, false)
         _ = await input(f, id, [0x71])
@@ -1087,6 +1103,208 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         XCTAssertEqual(f.streams.count, 0)
         XCTAssertEqual(f.rig.signals.map(\.sig), [SIGTERM])
         XCTAssertEqual(f.audit.read(ext: ext, limit: 20).last { $0.op == "terminal.detached" }?.detail, "passive toggle failed")
+    }
+
+    // MARK: the host's own frontmost check (#2662 n1)
+
+    /// An app activated (NSWorkspace's notification on the rig's center, the reader answering `pid`).
+    private func activate(_ f: Fixture, _ pid: pid_t?, _ name: Notification.Name = NSWorkspace.didActivateApplicationNotification) {
+        f.rig.front = pid
+        f.center.post(name: name, object: nil)
+    }
+
+    private func okInputLines(_ f: Fixture) -> [ExtensionAuditLog.Entry] {
+        f.audit.read(ext: ext, limit: 50).filter { $0.op == "terminal.input" && $0.outcome == "ok" }
+    }
+
+    /// focused:true from an extension whose app is not frontmost stays passive: no flip, input dropped.
+    func testAFocusClaimWhileItsAppIsNotFrontmostStaysPassive() async {
+        let f = fixture(write: true)
+        activate(f, Self.prosperPid)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        let on = await focus(f, id, true)
+        XCTAssertEqual(on, .success(.object(["stream": .string(id), "focused": .bool(true)])), "the claim itself is taken")
+        XCTAssertEqual(f.rig.turns, 0, "no flip while another app is frontmost")
+        XCTAssertFalse(f.streams.isActive(id))
+        let o = await input(f, id, [0x61])
+        XCTAssertEqual(o, .success(.object(["stream": .string(id), "written": .int(0), "dropped": .bool(true)])))
+        XCTAssertEqual(f.rig.children.last?.written, [])
+        XCTAssertEqual(f.rig.toggles.count, 1, "only the attach's passive toggle ran")
+        // nothing frontmost at all, and a connection with no recorded peer: still shut (nil never matches nil)
+        let g = fixture(write: true)
+        activate(g, nil)
+        let none = streamID(await attach(g, attachArgs(mode: "active"), connection: 9)) ?? ""
+        _ = await focus(g, none, true)
+        XCTAssertEqual(g.rig.turns, 0, "no recorded peer: never active")
+    }
+
+    /// The extension's app becoming frontmost (the activation notification) with a focus claim flips the stream active.
+    func testBecomingFrontmostWithAFocusClaimFlipsActive() async {
+        let f = fixture(write: true)
+        activate(f, Self.prosperPid)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        let pid = f.rig.children.last.map { String($0.pid) } ?? ""
+        _ = await focus(f, id, true)
+        XCTAssertEqual(f.rig.turns, 0)
+        activate(f, Self.appPid)
+        XCTAssertEqual(f.rig.turns, 1, "the activation opens the gate")
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertTrue(f.streams.isActive(id))
+        XCTAssertEqual(f.rig.toggles.last?.args, ["--active", "api", "--pid", pid])
+        // without a focus claim the front alone opens nothing
+        let g = fixture(write: true)
+        activate(g, Self.prosperPid)
+        let quiet = streamID(await attach(g, attachArgs(mode: "active"))) ?? ""
+        activate(g, Self.appPid)
+        XCTAssertEqual(g.rig.turns, 0)
+        XCTAssertFalse(g.streams.isActive(quiet))
+    }
+
+    /// Losing the front flips the stream passive within one turn: input stops at the notification, the passive toggle
+    /// runs on the next turn. Prosper's own resign and become-active notifications check the gate too.
+    func testLosingFrontmostFlipsPassiveWithinOneTurn() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        let pid = f.rig.children.last.map { String($0.pid) } ?? ""
+        activate(f, Self.otherPid)
+        XCTAssertFalse(f.streams.isActive(id), "input stops at once")
+        let late = await input(f, id, [0x61])
+        XCTAssertEqual(late, .success(.object(["stream": .string(id), "written": .int(0), "dropped": .bool(true)])))
+        XCTAssertEqual(f.rig.turns, 1)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertEqual(f.rig.toggles.last?.args, ["--passive", "api", "--pid", pid])
+        XCTAssertEqual(f.rig.letGos, ["api"])
+
+        // Prosper resigning active (its app activated): open again
+        activate(f, Self.appPid, ExtensionTerminalStreams.appResignedActive)
+        XCTAssertEqual(f.rig.turns, 1, "didResignActive checks the gate")
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertTrue(f.streams.isActive(id))
+        // Prosper becoming active: shut
+        activate(f, Self.prosperPid, ExtensionTerminalStreams.appBecameActive)
+        XCTAssertFalse(f.streams.isActive(id), "didBecomeActive checks the gate")
+        XCTAssertEqual(f.rig.turns, 1)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertEqual(f.rig.toggles.last?.args.first, "--passive")
+    }
+
+    /// Another app frontmost (here the peer of another extension's connection) never opens this stream's gate.
+    func testADifferentAppsPidFrontmostStaysPassive() async {
+        let f = fixture(write: true)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        activate(f, Self.otherPid)
+        _ = await focus(f, id, true)
+        XCTAssertEqual(f.rig.turns, 0)
+        XCTAssertFalse(f.streams.isActive(id))
+        // a peer pid that is no process (-1) is never recorded, even when the reader answers the same
+        let g = fixture(write: true)
+        g.streams.connectionOpened(9, peer: -1)
+        activate(g, -1)
+        let bad = streamID(await attach(g, attachArgs(mode: "active"), connection: 9)) ?? ""
+        _ = await focus(g, bad, true)
+        XCTAssertEqual(g.rig.turns, 0, "a pid below 1 is not a peer")
+        // a connection that ended forgets its peer
+        let h = fixture(write: true)
+        h.streams.connectionEnded(7)
+        let after = streamID(await attach(h, attachArgs(mode: "active"))) ?? ""
+        _ = await focus(h, after, true)
+        XCTAssertEqual(h.rig.turns, 0, "the ended connection's peer is gone")
+    }
+
+    /// The reader and the names the live host uses: AppKit's own notification names, and under XCTest neither the
+    /// workspace center nor NSWorkspace is read.
+    func testTheLiveFrontmostSeamsReadNothingUnderXCTest() {
+        XCTAssertEqual(ExtensionTerminalStreams.appResignedActive, NSApplication.didResignActiveNotification)
+        XCTAssertEqual(ExtensionTerminalStreams.appBecameActive, NSApplication.didBecomeActiveNotification)
+        XCTAssertTrue(ExtensionTerminalStreams.liveWorkspaceCenter == nil)
+        XCTAssertTrue(ExtensionTerminalStreams.liveFrontmost() == nil)
+    }
+
+    /// ExtensionXPCHost's accept records each connection's peer pid for the streams (XPC glue no row can drive).
+    func testTheAcceptRecordsThePeerPid() throws {
+        let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/Extensions/ExtensionXPCService.swift")
+        let text = try String(contentsOf: src, encoding: .utf8)
+        let start = try XCTUnwrap(text.range(of: "func listener(_ listener: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {"))
+        let end = try XCTUnwrap(text.range(of: "c.invalidationHandler", range: start.upperBound..<text.endIndex))
+        let body = String(text[start.upperBound..<end.lowerBound])
+        XCTAssertTrue(body.contains("terminals?.connectionOpened(pushID, peer: c.processIdentifier)"))
+    }
+
+    // MARK: audit and close (#2662 n2, r1, r2)
+
+    /// An extension typing into a session leaves one ok line per active period: two inputs give one; passive, active
+    /// again and another input give a second.
+    func testAWrittenInputWritesOneOkLinePerActivePeriod() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        _ = await input(f, id, [0x61])
+        _ = await input(f, id, [0x62])
+        XCTAssertEqual(f.rig.children.last?.written, [0x61, 0x62])
+        XCTAssertEqual(okInputLines(f).count, 1, "one line for the active period, none per keystroke")
+        XCTAssertEqual(okInputLines(f).last?.grant, "terminal.write")
+        XCTAssertEqual(okInputLines(f).last?.session, "api")
+        _ = await focus(f, id, false)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        _ = await focus(f, id, true)
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertTrue(f.streams.isActive(id))
+        XCTAssertEqual(okInputLines(f).count, 1, "going active alone writes none")
+        _ = await input(f, id, [0x63])
+        XCTAssertEqual(okInputLines(f).count, 2, "a new active period: a second line")
+        XCTAssertEqual(dropLines(f), 0)
+    }
+
+    /// A close while the active toggle runs (the gate held, its exit not in) ends the client and lets the pane take
+    /// its size back.
+    func testACloseWhileTheActiveToggleRunsLetsGo() async {
+        let f = fixture(write: true)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        _ = await focus(f, id, true)
+        let streams = f.streams
+        f.rig.during = { rig in
+            guard rig.toggles.last?.args.first == "--active" else { return }
+            streams.connectionEnded(7)
+        }
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        await f.streams.reattachesSettled()
+        XCTAssertEqual(f.streams.count, 0)
+        XCTAssertEqual(f.rig.signals.map(\.sig), [SIGTERM])
+        XCTAssertEqual(f.rig.letGos, ["api"], "the extension's size is let go")
+    }
+
+    /// QA r2: a write ends a drop burst on its own: drops while the active toggle runs (line 1), the toggle exits 0,
+    /// a write, then an overflow takes the client away with no gate change: the next drop writes a second line.
+    func testAWriteBetweenTwoDropBurstsGivesTwoLines() async {
+        let f = fixture(write: true)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        _ = await focus(f, id, true)
+        _ = await input(f, id, [0x61])
+        _ = await input(f, id, [0x62])
+        XCTAssertEqual(dropLines(f), 1, "the drops before the toggle exits: one burst")
+        f.rig.runTurns()
+        await f.streams.flipsSettled()
+        XCTAssertEqual(dropLines(f), 1, "the toggle exiting 0 is no new burst")
+        let w = await input(f, id, [0x63])
+        XCTAssertEqual(w, .success(.object(["stream": .string(id), "written": .int(1)])))
+        guard let old = f.rig.children.last else { return XCTFail("no client") }
+        f.rig.holdWaits = true   // the reattach waits for its client's first output
+        let waits = f.rig.waits.count
+        old.feed(Self.unacked)
+        old.feed(Self.buffer + 1)
+        _ = await input(f, id, [0x64])
+        XCTAssertEqual(dropLines(f), 2, "the first drop after a write writes its line")
+        await until { f.rig.waits.count > waits }
+        f.rig.holdWaits = false
+        f.rig.fireWaits()
+        await f.streams.reattachesSettled()
     }
 
     // MARK: limits

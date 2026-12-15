@@ -75,15 +75,15 @@
   {
    "name": "gate-ignores-focus",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "let open = s.wantsActive && s.focused && s.passive && s.client != nil && write",
-   "new": "let open = s.wantsActive && s.passive && s.client != nil && write",
+   "old": "let open = s.wantsActive && s.focused && frontmost && s.passive && s.client != nil && write",
+   "new": "let open = s.wantsActive && frontmost && s.passive && s.client != nil && write",
    "expect": "killed"
   },
   {
    "name": "gate-ignores-write-grant",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "let open = s.wantsActive && s.focused && s.passive && s.client != nil && write",
-   "new": "let open = s.wantsActive && s.focused && s.passive && s.client != nil",
+   "old": "let open = s.wantsActive && s.focused && frontmost && s.passive && s.client != nil && write",
+   "new": "let open = s.wantsActive && s.focused && frontmost && s.passive && s.client != nil",
    "expect": "killed"
   },
   {
@@ -145,8 +145,8 @@
   {
    "name": "passive-close-toggles-too",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "            guard s.activeAtDch, let passive = s.passiveFlip else { end(c); continue }\n",
-   "new": "            guard let passive = s.passiveFlip else { end(c); continue }\n",
+   "old": "            guard s.activeAtDch, let passive = s.passiveFlip else {\n",
+   "new": "            guard let passive = s.passiveFlip else {\n",
    "expect": "killed"
   },
   {
@@ -187,10 +187,10 @@
   {
    "name": "drop-burst-not-reset-by-write",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "                s.dropAudited = false\n                streams[id] = s\n                return .write(c)\n",
-   "new": "                streams[id] = s\n                return .write(c)\n",
-   "expect": "survives",
-   "note": "the flip between the bursts resets it too (regate's own reset)"
+   "old": "                s.dropAudited = false\n                let first = !s.writeAudited\n",
+   "new": "                let first = !s.writeAudited\n",
+   "expect": "killed",
+   "note": "QA r2: testAWriteBetweenTwoDropBurstsGivesTwoLines (the active flip no longer resets the burst; an overflow after a write takes the client with no gate change)"
   },
   {
    "name": "input-cap-off-by-one",
@@ -288,6 +288,139 @@
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
    "old": "                if s.activeAtDch { letGo(s.key) }\n",
    "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "gate-ignores-frontmost",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let open = s.wantsActive && s.focused && frontmost && s.passive && s.client != nil && write",
+   "new": "let open = s.wantsActive && s.focused && s.passive && s.client != nil && write",
+   "expect": "killed"
+  },
+  {
+   "name": "frontmost-nil-peer-matches-nil-front",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let frontmost = s.peer != nil && s.peer == front",
+   "new": "let frontmost = s.peer == front",
+   "expect": "killed"
+  },
+  {
+   "name": "front-not-reread-on-activation",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            front = pid\n",
+   "new": "            _ = pid\n",
+   "expect": "killed"
+  },
+  {
+   "name": "activation-does-not-regate",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            return streams.values.filter(\\.wantsActive).map(\\.id)\n        }\n        for s in ids.sorted() { regate(s) }\n",
+   "new": "            return streams.values.filter(\\.wantsActive).map(\\.id)\n        }\n        _ = ids\n",
+   "expect": "killed"
+  },
+  {
+   "name": "no-workspace-activation-observer",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification,",
+   "new": "workspace.addObserver(forName: Notification.Name(\"mutant.none\"),",
+   "expect": "killed"
+  },
+  {
+   "name": "no-resign-active-observer",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "for name in [Self.appResignedActive, Self.appBecameActive] {",
+   "new": "for name in [Self.appBecameActive] {",
+   "expect": "killed"
+  },
+  {
+   "name": "no-become-active-observer",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "for name in [Self.appResignedActive, Self.appBecameActive] {",
+   "new": "for name in [Self.appResignedActive] {",
+   "expect": "killed"
+  },
+  {
+   "name": "resign-active-name-wrong",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "Notification.Name(\"NSApplicationDidResignActiveNotification\")",
+   "new": "Notification.Name(\"NSApplicationWillResignActiveNotification\")",
+   "expect": "killed"
+  },
+  {
+   "name": "first-front-not-read",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            lock.withLock { front = first }\n",
+   "new": "            _ = first\n",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-records-no-peer",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "wantsActive: active, peer: peers[connection])",
+   "new": "wantsActive: active)",
+   "expect": "killed"
+  },
+  {
+   "name": "ended-connection-keeps-its-peer",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        _ = lock.withLock { peers.removeValue(forKey: connection) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "peer-below-1-recorded",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        guard pid > 0 else { return }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "accept-records-no-peer",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "            if let pushID { terminals?.connectionOpened(pushID, peer: c.processIdentifier) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "live-workspace-center-under-xctest",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        NSClassFromString(\"XCTestCase\") == nil ? NSWorkspace.shared.notificationCenter : nil\n",
+   "new": "        NSWorkspace.shared.notificationCenter\n",
+   "expect": "killed"
+  },
+  {
+   "name": "write-audited-every-input",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                let first = !s.writeAudited\n",
+   "new": "                let first = true\n",
+   "expect": "killed"
+  },
+  {
+   "name": "write-never-audited",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            if first {\n                audit?.append(ext: holder.id, grant: Grant.terminalWrite.rawValue, op: Self.inputOp, session: session,\n                              outcome: \"ok\")\n",
+   "new": "            if false {\n                audit?.append(ext: holder.id, grant: Grant.terminalWrite.rawValue, op: Self.inputOp, session: session,\n                              outcome: \"ok\")\n",
+   "expect": "killed"
+  },
+  {
+   "name": "write-audit-not-reset-by-active-flip",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                streams[id]?.writeAudited = false\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "close-during-active-toggle-no-letgo",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                if s.target { letGo(s.key) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "close-of-passive-stream-lets-go",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                if s.target { letGo(s.key) }\n",
+   "new": "                letGo(s.key)\n",
    "expect": "killed"
   }
  ]

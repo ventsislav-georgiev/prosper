@@ -342,24 +342,28 @@ grant (PA:Extensions/ExtensionXPCService.swift:278).
 
 **(4b built: active)** #2662: active mode, the focus gate, input, focus and resize
 (PA:Extensions/ExtensionTerminalStreams.swift). `mode: "active"` needs `terminal.write` too
-(PA:Extensions/ExtensionXPCService.swift:254) and its scope (:453), and starts passive exactly as above. The gate
-(`regate`, :766) is the extension's `terminal.focus{stream, focused:true}` (its scene window is key; `focus`,
-:887), `terminal.write` still granted, and a live stream. A change stops input at once and starts the toggle on the
-next run-loop turn; flips run in order on one chain (`flip`, :798): `activeToggle` (:171) is the passive toggle
+(PA:Extensions/ExtensionXPCService.swift:254) and its scope (:512), and starts passive exactly as above. The gate
+(`regate`, :836) is the extension's `terminal.focus{stream, focused:true}` (its scene window is key; `focus`,
+:968), Prosper's own check that the extension's app is frontmost (the attaching connection's peer pid, recorded at accept by
+`connectionOpened`, :1039 and PA:Extensions/ExtensionXPCService.swift:888, is the frontmost application's pid; read
+again on every NSWorkspace activation and on Prosper's own resign and become-active, `frontChanged`, :824),
+`terminal.write` still granted, and a live stream. A change stops input at once and starts the toggle on the
+next run-loop turn; flips run in order on one chain (`flip`, :870): `activeToggle` (:177) is the passive toggle
 with the verb flipped (`--active NAME --pid PID`, or the shim's `active`). A revoke of `terminal.write` alone closes the
-gate (:374); a passive toggle that does not exit 0 ends the client (reason "passive toggle failed").
-`terminal.input` (:838) needs `terminal.write` at the dispatch; while not active it is dropped (`{written: 0,
-dropped: true}`) with one `terminal.input` line per burst (the first drop after a write or a flip). The dispatch adds
+gate (:409); a passive toggle that does not exit 0 ends the client (reason "passive toggle failed").
+`terminal.input` (:912) needs `terminal.write` at the dispatch; while not active it is dropped (`{written: 0,
+dropped: true}`) with one `terminal.input` line per burst (the first drop after a write or a gate change), and the first written input of each active period writes
+one `ok` line (grant `terminal.write`, the session), never one per keystroke. The dispatch adds
 no line of its own after terminal.input or terminal.attach (`selfAudited`, PA:Extensions/ExtensionXPCService.swift:209),
-so a refused active attach writes one line. `terminal.resize` (:910) is applied at once and kept for a reattach.
+so a refused active attach writes one line. `terminal.resize` (:991) is applied at once and kept for a reattach.
 Held size: dch follows an active client's size only at its next focus-in or resize (PA:AgentWindow/AgentTerminal.swift,
-`activated`, #1799), so when an active client goes passive (:826), is replaced after an overflow (:683) or closes
-(:960), `liveLetGo` (:181) posts `AgentTerminalController.extensionLetGo` (PA:AgentWindow/AgentTerminal.swift:676) and
+`activated`, #1799), so when an active client goes passive (:900), is replaced after an overflow (:742) or closes
+(:1049; also a close while its active toggle runs, :1064), `liveLetGo` (:187) posts `AgentTerminalController.extensionLetGo` (PA:AgentWindow/AgentTerminal.swift:676) and
 the pane showing that session live re-sends its own size the way a restore does (`extensionLetGo`, :693). A close
 follows the order above: an active client gets one passive toggle first (bounded by the toggle itself), then TERM,
-then KILL 1 s later. QA r4: an overflow before the passive toggle (:678) dropped dch's redraw. Before the attach has
+then KILL 1 s later. QA r4: an overflow before the passive toggle (:737) dropped dch's redraw. Before the attach has
 replied, the client is ended and a fresh one started inside the attach, with no push for a stream the extension does
-not know yet (:595); a known stream gets `terminal.resync` and one reattach (:587).
+not know yet (:654); a known stream gets `terminal.resync` and one reattach (:646).
 
 Prosper owns the dch client and the extension owns the pixels. The extension renders with its own libghostty.
 Atrium and Prosper pin the same fork, `ventsislav-georgiev/libghostty-spm` at `2.2.2026110702-prosper.2`
