@@ -29,7 +29,7 @@
   {"name": "F13-bad-session-arg-accepted", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
    "old": "default: return .failure(ReplyError(code: .failed, message: \"session must be a string\"))", "new": "default: return .success(nil)", "expect": "killed"},
   {"name": "H1-push-no-send-time-grant", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
-   "old": "guard let holder = lookup?(sub.record), feeds.grants.isGranted(holder, grant) else { continue }", "new": "guard let holder = lookup?(sub.record) else { continue }", "expect": "killed"},
+   "old": "guard let holder = current, feeds.grants.isGranted(holder, grant) else { continue }", "new": "guard let holder = current else { continue }", "expect": "killed"},
   {"name": "H2-push-unscoped", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
    "old": "            if let session, !feeds.scope(holder, grant).covers(session) { continue }\n", "new": "", "expect": "killed"},
   {"name": "C1-coalescer-always-sends", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
