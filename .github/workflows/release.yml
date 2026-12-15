@@ -402,6 +402,15 @@ jobs:
           if ! grep -q "flags=.*runtime" <<< "$SIGNINFO"; then
             echo "::error::$APP lacks the Hardened Runtime — bundle.sh did not take the notarize path."; exit 1
           fi
+          # #2654: extension clients pin both identifiers, and the deep seal must keep the broker's (bundle.sh
+          # --preserve-metadata=identifier), so a signing regression fails here, before notarization.
+          if ! grep -qx "Identifier=eu.illegible.prosper" <<< "$SIGNINFO"; then
+            echo "::error::$APP is not signed as eu.illegible.prosper."; exit 1
+          fi
+          BROKERINFO=$(codesign -dv "$APP/Contents/MacOS/ProsperExtensionBroker" 2>&1 || true)
+          if ! grep -qx "Identifier=eu.illegible.prosper.extensions" <<< "$BROKERINFO"; then
+            echo "::error::ProsperExtensionBroker is missing or not signed as eu.illegible.prosper.extensions: $(grep '^Identifier=' <<< "$BROKERINFO")"; exit 1
+          fi
           KEYFILE="$RUNNER_TEMP/notary_key.p8"
           echo "${KEY_P8}" | base64 --decode > "$KEYFILE"
           ZIP="$RUNNER_TEMP/notarize.zip"
