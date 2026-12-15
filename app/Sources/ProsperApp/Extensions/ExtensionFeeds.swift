@@ -47,12 +47,27 @@ final class ExtensionFeedIslandRows: @unchecked Sendable {
         notify?()
     }
 
+    /// #2659: forgets every dir not in `dirs` (the island polls it no more: a settings change, an isolated dir gone), so
+    /// its sessions leave sessions.list, prs.list and the questions scope. The listener runs once when a dir went. Called
+    /// by the island poller every tick with the dirs it reads: one lock and a scan of at most a few keys.
+    func prune(keeping dirs: [String]) {
+        let notify: (@Sendable () -> Void)? = lock.withLock {
+            let gone = byDir.keys.filter { !dirs.contains($0) }
+            guard !gone.isEmpty else { return nil }
+            for d in gone { byDir[d] = nil }
+            return listener
+        }
+        notify?()
+    }
+
     /// Each dir's array, sorted by dir.
     func snapshot() -> [Data] { lock.withLock { byDir.sorted { $0.key < $1.key }.map(\.value) } }
 }
 
 /// The questions X-ray's panel last read (XrayPanelModel.questions), by session name. A read that failed (nil) keeps
-/// the last list. Thread-safe; the listener runs on the recording thread (main).
+/// the last list. Thread-safe; the listener runs on the recording thread (main), so it only stores and calls the
+/// listener (the hub hops off main itself). A session no row has any more is dropped at read time by ExtensionFeeds
+/// (#2659), not here.
 final class ExtensionFeedXrayQuestions: @unchecked Sendable {
     static let shared = ExtensionFeedXrayQuestions()
 
@@ -212,8 +227,8 @@ struct ExtensionFeeds: Sendable {
         case .success(let s): wanted = s
         }
         let sc = scope(holder, .feedQuestions)
-        let all = sources.questions()
         let rows = sources.sessionRows()
+        let all = liveQuestions(rows: rows)
         if let wanted {
             guard sc.covers(session(named: wanted, rows: rows)) else {
                 return .failure(ReplyError(code: .outOfScope, message: "the session is outside the grant's scope"))
@@ -227,11 +242,20 @@ struct ExtensionFeeds: Sendable {
         return .success(.object(["questions": .array(list)]))
     }
 
-    /// The questions.changed data for `session`, or nil when `holder`'s scope does not cover it.
-    func questionsChanged(_ session: String, _ holder: GrantHolder) -> JSONValue? {
-        guard scope(holder, .feedQuestions).covers(self.session(named: session, rows: sources.sessionRows())) else { return nil }
+    /// #2659: the questions of the sessions some row of `rows` still names. The source keeps every session X-ray read;
+    /// one that left every row (it ended, or its dir was pruned) reads as having none.
+    func liveQuestions(rows: [JSONValue]) -> [String: [Question]] {
+        let names = Set(rows.compactMap { $0["name"]?.stringValue })
+        return sources.questions().filter { names.contains($0.key) }
+    }
+
+    /// The questions.changed data for `session`, or nil when `holder`'s scope does not cover it. `rows`: the source's
+    /// rows when the caller has them (the hub reads them once per change).
+    func questionsChanged(_ session: String, _ holder: GrantHolder, rows given: [JSONValue]? = nil) -> JSONValue? {
+        let rows = given ?? sources.sessionRows()
+        guard scope(holder, .feedQuestions).covers(self.session(named: session, rows: rows)) else { return nil }
         return .object(["session": .string(session),
-                        "questions": .array(Self.questionsJSON(sources.questions()[session] ?? [], session: nil))])
+                        "questions": .array(Self.questionsJSON(liveQuestions(rows: rows)[session] ?? [], session: nil))])
     }
 
     // MARK: prs.list
@@ -347,14 +371,24 @@ final class ExtensionFeedHub: @unchecked Sendable {
     static let dispatchSchedule: Schedule = { seconds, block in
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: block)
     }
+    /// #2659: runs a block off the recording thread. Live: async on the hub's serial utility queue.
+    typealias Hop = @Sendable (@escaping @Sendable () -> Void) -> Void
+    /// #2659: runs one push on its connection's serial queue. Live: async; rows may run it in place.
+    typealias PushRun = @Sendable (DispatchQueue, @escaping @Sendable () -> Void) -> Void
+    static let asyncPush: PushRun = { queue, block in queue.async(execute: block) }
 
     let feeds: ExtensionFeeds
     private let now: Clock
     private let schedule: Schedule
+    private let hop: Hop
+    private let pushRun: PushRun
 
     private struct Subscription {
         let record: String
+        /// The peer's sink; the live one holds its connection weakly (the host's accepted table owns it).
         let sink: ExtensionPushSink
+        /// #2659: this connection's pushes, one at a time in seq order (seq is taken and the push queued under `lock`).
+        let queue: DispatchQueue
         var events: Set<Event> = []
         var seq = 0
     }
@@ -374,10 +408,14 @@ final class ExtensionFeedHub: @unchecked Sendable {
     private var poolTicking = false                                // guarded by `lock`
 
     init(feeds: ExtensionFeeds, now: @escaping Clock = { Date().timeIntervalSince1970 },
-         schedule: @escaping Schedule = ExtensionFeedHub.dispatchSchedule) {
+         schedule: @escaping Schedule = ExtensionFeedHub.dispatchSchedule, hop: Hop? = nil,
+         pushRun: @escaping PushRun = ExtensionFeedHub.asyncPush) {
         self.feeds = feeds
         self.now = now
         self.schedule = schedule
+        let work = DispatchQueue(label: "eu.illegible.prosper.extension-feeds", qos: .utility)
+        self.hop = hop ?? { work.async(execute: $0) }
+        self.pushRun = pushRun
     }
 
     /// How a record id resolves to its holder now (the host's records); nil: the record is gone.
@@ -389,7 +427,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
     func register(record: String, sink: ExtensionPushSink) -> UInt64 {
         lock.withLock {
             nextID &+= 1
-            subs[nextID] = Subscription(record: record, sink: sink)
+            subs[nextID] = Subscription(record: record, sink: sink,
+                                        queue: DispatchQueue(label: "eu.illegible.prosper.extension-push.\(nextID)", qos: .utility))
             return nextID
         }
     }
@@ -451,10 +490,17 @@ final class ExtensionFeedHub: @unchecked Sendable {
         offerSessions()
     }
 
-    /// X-ray re-read `session`'s questions.
+    /// X-ray re-read `session`'s questions. Runs on main (XrayPanelModel.questions' didSet, through the source's
+    /// listener), so here it is one lock and a hop (#2659): no subscriber, nothing more; else the rows are read and
+    /// decoded and the push built on the hub's utility queue.
     func questionsDidChange(_ session: String) {
-        deliver(.questionsChanged, session: feeds.session(named: session, rows: feeds.sources.sessionRows())) { holder in
-            self.feeds.questionsChanged(session, holder)
+        guard lock.withLock({ subs.values.contains { $0.events.contains(.questionsChanged) } }) else { return }
+        hop { [weak self] in
+            guard let self else { return }
+            let rows = self.feeds.sources.sessionRows()
+            self.deliver(.questionsChanged, session: self.feeds.session(named: session, rows: rows)) { holder in
+                self.feeds.questionsChanged(session, holder, rows: rows)
+            }
         }
     }
 
@@ -580,13 +626,18 @@ final class ExtensionFeedHub: @unchecked Sendable {
             if let session, !feeds.scope(holder, grant).covers(session) { continue }
             if rateLimited, !takeStateSlot(sub.record) { continue }
             guard let payload = data(holder) else { continue }
-            let seq: Int? = lock.withLock {
-                guard subs[id] != nil else { return nil }
+            // #2659: the seq is taken and the push queued on the connection's serial queue under one lock, so two
+            // delivers racing on one connection leave in seq order. The encoding runs on that queue, not under the lock.
+            let sink = sub.sink
+            lock.withLock {
+                guard subs[id] != nil else { return }
                 subs[id]?.seq += 1
-                return subs[id]?.seq
+                let seq = subs[id]?.seq ?? 0
+                pushRun(sub.queue) {
+                    guard let bytes = try? Envelope.push(Push(event: event, seq: seq, data: payload)).encoded() else { return }
+                    sink.push(bytes)
+                }
             }
-            guard let seq, let bytes = try? Envelope.push(Push(event: event, seq: seq, data: payload)).encoded() else { continue }
-            sub.sink.push(bytes)
         }
     }
 

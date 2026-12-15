@@ -1,0 +1,26 @@
+{
+ "entry": 2659,
+ "filter": "ExtensionFeedsTests",
+ "mutants": [
+  {"name": "N1a-questions-no-subscriber-guard", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "guard lock.withLock({ subs.values.contains { $0.events.contains(.questionsChanged) } }) else { return }", "new": "guard true else { return }", "expect": "killed"},
+  {"name": "N1b-questions-hop-on-main", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "self.hop = hop ?? { work.async(execute: $0) }", "new": "self.hop = hop ?? { _ = work; $0() }", "expect": "killed"},
+  {"name": "N1c-questions-rows-read-twice", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "self.feeds.questionsChanged(session, holder, rows: rows)", "new": "self.feeds.questionsChanged(session, holder)", "expect": "killed"},
+  {"name": "N2a-prune-keeps-every-dir", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "for d in gone { byDir[d] = nil }", "new": "for _ in gone {}", "expect": "killed"},
+  {"name": "N2b-prune-calls-listener-when-nothing-went", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "            guard !gone.isEmpty else { return nil }\n", "new": "", "expect": "killed"},
+  {"name": "N2c-poller-never-prunes", "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "        ExtensionFeedIslandRows.shared.prune(keeping: dirs)", "new": "        _ = dirs", "expect": "killed"},
+  {"name": "N2d-live-questions-unfiltered", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "return sources.questions().filter { names.contains($0.key) }", "new": "return sources.questions()", "expect": "killed"},
+  {"name": "N2e-questions-list-unfiltered", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "let all = liveQuestions(rows: rows)", "new": "let all = sources.questions()", "expect": "killed"},
+  {"name": "N2f-questions-changed-unfiltered", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": ".array(Self.questionsJSON(liveQuestions(rows: rows)[session] ?? [], session: nil))", "new": ".array(Self.questionsJSON(sources.questions()[session] ?? [], session: nil))", "expect": "killed"},
+  {"name": "N4-pushes-on-a-concurrent-queue", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "pushRun(sub.queue) {", "new": "pushRun(DispatchQueue.global(qos: .utility)) {", "expect": "killed"}
+ ]
+}

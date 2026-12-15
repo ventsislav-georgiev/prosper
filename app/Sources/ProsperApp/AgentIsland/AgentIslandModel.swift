@@ -1358,6 +1358,7 @@ final class AgentIslandPoller: @unchecked Sendable {
     func tick(force: Bool = false) -> [AgentSession]? {
         let dirs = dirs()
         listedDirs = dirs
+        ExtensionFeedIslandRows.shared.prune(keeping: dirs)   // #2659: a dir no longer read leaves the extension feeds
         if listOnly() { return listOnlyTick(dirs, force: force) }
         listOnlyAt = nil
         let snap = scanner.scan(dirs)

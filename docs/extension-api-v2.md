@@ -297,6 +297,12 @@ clients, passive_clients, cols, rows`, plus `host` for a remote session. Two fie
 `transcript_path` and every `*_session_id`. They point into `~/.claude`, which is never exposed (section 6).
 `meta` passes through as dch sends it, so a new dch field reaches extensions without a Prosper release.
 
+`questions.list` and `questions.changed` cover only the sessions whose X-ray Questions tab Prosper has read while
+the X-ray panel was open (PA:Extensions/ExtensionFeeds.swift, `ExtensionFeedXrayQuestions`). A session whose
+questions were never opened there has none in the feed, even when it has open questions, and a later change to them
+is not pushed until X-ray reads them again. A session that no `sessions.list` row names any more (it ended, or the
+island stopped reading its socket dir) is dropped from both. A source that covers every session is not built yet.
+
 ### Actions
 
 | Op | Args | Result | Grant | Limits and checks |

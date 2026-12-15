@@ -17,12 +17,22 @@ final class ExtensionFeedsTests: XCTestCase {
         private var _rows: [JSONValue] = []
         private var _questions: [String: [Question]] = [:]
         private var _pool: CCPoolStatus?
+        private var _reads = 0, _readsOnMain = 0
         var rows: [JSONValue] { get { lock.withLock { _rows } } set { lock.withLock { _rows = newValue } } }
         var questionsBy: [String: [Question]] {
             get { lock.withLock { _questions } } set { lock.withLock { _questions = newValue } }
         }
         var pool: CCPoolStatus? { get { lock.withLock { _pool } } set { lock.withLock { _pool = newValue } } }
-        func sessionRows() -> [JSONValue] { rows }
+        /// #2659: how many times the rows were read, and how many of those on the main thread.
+        var reads: (all: Int, onMain: Int) { lock.withLock { (_reads, _readsOnMain) } }
+        func sessionRows() -> [JSONValue] {
+            let main = Thread.isMainThread
+            return lock.withLock {
+                _reads += 1
+                if main { _readsOnMain += 1 }
+                return _rows
+            }
+        }
         func questions() -> [String: [Question]] { questionsBy }
         func poolStatus() -> CCPoolStatus? { pool }
     }
@@ -308,13 +318,16 @@ final class ExtensionFeedsTests: XCTestCase {
         let box: HolderBox
     }
 
-    private func rig() -> Rig {
+    /// The rows' hub runs its hop and its pushes in place (pushes still on the connection's queue, synchronously), so
+    /// a push is in the sink when the call returns; #2659's rows pass the live ones.
+    private func rig(hop: ExtensionFeedHub.Hop? = { $0() },
+                     pushRun: @escaping ExtensionFeedHub.PushRun = { queue, block in queue.sync(execute: block) }) -> Rig {
         let s = store()
         let src = FakeSources()
         src.rows = three()
         let clock = Clock()
         let hub = ExtensionFeedHub(feeds: ExtensionFeeds(sources: src, grants: s), now: { clock.t },
-                                   schedule: { clock.schedule($0, $1) })
+                                   schedule: { clock.schedule($0, $1) }, hop: hop, pushRun: pushRun)
         let box = HolderBox(holder())
         let id = ext
         hub.setHolderLookup { $0 == id ? box.holder : nil }
@@ -484,5 +497,108 @@ final class ExtensionFeedsTests: XCTestCase {
         rows.record(Data(#" [{"name":"docs"}]"#.utf8), dir: "/Users/example/d")
         XCTAssertEqual(calls.value, 1)
         XCTAssertEqual(rows.snapshot(), [Data(#" [{"name":"docs"}]"#.utf8)])
+    }
+
+    // MARK: #2659 (QA q1660 n1-n4)
+
+    private final class Count: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func bump() { lock.withLock { n += 1 } }
+        var value: Int { lock.withLock { n } }
+    }
+
+    /// Waits (off the main queue's work: the pushes run on their own queues) until `done` holds, at most 10 s.
+    private func waitUntil(_ done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(10)
+        while !done(), Date() < deadline { usleep(2_000) }
+    }
+
+    func testNoRowsAreReadForAQuestionsChangeWithNoQuestionsSubscriber() {
+        let r = rig()
+        let (_, other) = subscribe(r, [.sessionsChanged])
+        let before = r.src.reads.all
+        r.hub.questionsDidChange("api")
+        XCTAssertEqual(r.src.reads.all, before, "no questions.changed subscriber: the rows are not read")
+        XCTAssertEqual(other.pushes.count, 0)
+        let (_, sink) = subscribe(r, [.questionsChanged])
+        r.hub.questionsDidChange("api")
+        XCTAssertEqual(r.src.reads.all, before + 1, "a subscriber: the rows are read once per change")
+        XCTAssertEqual(sink.of(.questionsChanged).count, 1)
+    }
+
+    func testAQuestionsChangeFromMainReadsTheRowsOffMain() {
+        XCTAssertTrue(Thread.isMainThread, "the row calls questionsDidChange from main, as XrayPanel's didSet does")
+        let r = rig(hop: nil)   // the live hop: the hub's utility queue
+        let (_, sink) = subscribe(r, [.questionsChanged])
+        r.src.questionsBy = ["api": [Question(qid: "q1", text: "ship?", state: "OPEN")]]
+        r.hub.questionsDidChange("api")
+        waitUntil { sink.of(.questionsChanged).count == 1 }
+        XCTAssertEqual(sink.of(.questionsChanged).count, 1)
+        XCTAssertEqual(r.src.reads.all, 1)
+        XCTAssertEqual(r.src.reads.onMain, 0, "the rows are decoded on the hub's queue, never on main")
+    }
+
+    func testAPrunedDirDropsItsRowsAndCallsTheListenerOnce() {
+        let rows = ExtensionFeedIslandRows()
+        let a = Data(#"[{"name":"api"}]"#.utf8), b = Data(#"[{"name":"api-qa"}]"#.utf8)
+        rows.record(a, dir: "/Users/example/a")
+        rows.record(b, dir: "/Users/example/b")
+        let calls = Count()
+        rows.setListener { calls.bump() }
+        rows.prune(keeping: ["/Users/example/a", "/Users/example/b"])
+        XCTAssertEqual(calls.value, 0, "every dir still read: nothing goes")
+        XCTAssertEqual(rows.snapshot(), [a, b])
+        rows.prune(keeping: ["/Users/example/a"])
+        XCTAssertEqual(rows.snapshot(), [a], "the dir no longer read goes")
+        XCTAssertEqual(calls.value, 1, "the feeds hear of it once")
+        rows.prune(keeping: ["/Users/example/a"])
+        XCTAssertEqual(calls.value, 1, "nothing more went: no call")
+    }
+
+    func testTheIslandPollerPrunesADirItNoLongerReads() {
+        // A list-only poller over a fake list: no dch, no stat of a real socket dir, no follow child.
+        let gone = "/Users/example/gone-\(UUID().uuidString)"
+        let bytes = Data("[{\"name\":\"api-\(UUID().uuidString)\"}]".utf8)
+        ExtensionFeedIslandRows.shared.record(bytes, dir: gone)
+        XCTAssertTrue(ExtensionFeedIslandRows.shared.snapshot().contains(bytes))
+        let poller = AgentIslandPoller(now: { 1_000 }, dirs: { ["/Users/example/kept"] }, list: { _, _ in [] },
+                                       followStart: { _, _, _, _ in nil }, followBinary: { "dch 0" }, listOnly: { true })
+        _ = poller.tick()
+        XCTAssertFalse(ExtensionFeedIslandRows.shared.snapshot().contains(bytes), "a dir the island no longer reads leaves the feeds")
+    }
+
+    func testQuestionsOfASessionNoRowHasAreDropped() {
+        let s = store()
+        let src = FakeSources()
+        src.rows = [row("api")]
+        src.questionsBy = ["api": [Question(qid: "q1", text: "ship?", state: "OPEN")],
+                           "api-qa": [Question(qid: "q2", text: "rerun?", state: "OPEN")]]
+        let f = ExtensionFeeds(sources: src, grants: s)
+        let h = holder()
+        s.grantFeeds(h)
+        guard case .array(let every)? = result(f.questionsList(Request(id: "1", op: .questionsList), h))?["questions"] else {
+            return XCTFail("no questions")
+        }
+        XCTAssertEqual(every.compactMap { $0["qid"]?.stringValue }, ["q1"], "api-qa left every row: its questions go")
+        let gone = Request(id: "1", op: .questionsList, args: .object(["session": .string("api-qa")]))
+        XCTAssertEqual(result(f.questionsList(gone, h))?["questions"], .array([]))
+        XCTAssertEqual(f.questionsChanged("api-qa", h)?["questions"], .array([]))
+        guard case .array(let kept)? = f.questionsChanged("api", h)?["questions"] else { return XCTFail("no questions") }
+        XCTAssertEqual(kept.count, 1, "a session a row still has keeps its questions")
+    }
+
+    func testPushesToOneConnectionLeaveInSeqOrderUnderConcurrentDelivers() {
+        let r = rig(pushRun: ExtensionFeedHub.asyncPush)   // the live per-connection queue
+        // A payload with some weight, so the encoding takes long enough for racing delivers to overtake each other.
+        r.src.questionsBy = ["api": (0..<40).map { Question(qid: "q\($0)", text: String(repeating: "a", count: 400), state: "OPEN") }]
+        let (_, sink) = subscribe(r, [.questionsChanged])
+        let n = 300
+        let hub = r.hub
+        DispatchQueue.concurrentPerform(iterations: n) { _ in hub.questionsDidChange("api") }
+        waitUntil { sink.pushes.count >= n }
+        let seqs = sink.pushes.map(\.seq)
+        XCTAssertEqual(seqs.count, n)
+        XCTAssertEqual(seqs, Array(1...n), "one connection's pushes arrive in seq order")
     }
 }
