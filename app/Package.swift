@@ -87,6 +87,17 @@ let package = Package(
         .target(
             name: "ProsperExtensionKit"
         ),
+        // #2625: mode (b) broker (docs/extension-api-v2.md section 3). Its logic is a library so rows run it; the tiny
+        // executable is the XPC glue that scripts/bundle.sh puts at Contents/MacOS/ProsperExtensionBroker with its
+        // launch agent at Contents/Library/LaunchAgents/eu.illegible.prosper.extensions.plist.
+        .target(
+            name: "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperExtensionKit"]
+        ),
+        .executableTarget(
+            name: "ProsperExtensionBroker",
+            dependencies: ["ProsperExtensionBrokerCore", "ProsperExtensionKit"]
+        ),
         // Prebuilt llama.cpp (see the note above `targets`). Pinned to release
         // b11429 by checksum; bump BOTH url and checksum together
         // (`swift package compute-checksum <zip>`).
@@ -231,7 +242,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "LuaRuntime", "CLua", "ProsperExtensionKit",
+            dependencies: ["ProsperApp", "LuaRuntime", "CLua", "ProsperExtensionKit", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperCore", package: "Core")]
         ),
     ]

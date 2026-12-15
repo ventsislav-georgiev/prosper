@@ -2309,3 +2309,14 @@ final class ExtensionRegistry: ObservableObject {
         if kept.count != all.count { defaults.set(kept, forKey: Self.phoneApprovedKey) }
     }
 }
+
+// #2625: where a mode (b) record is read. A record serves an own-window app only while it is enabled and trusted and
+// has a mode (b) identity (ModeBIdentityStore); the XPC host matches peers against exactly this list.
+extension ExtensionRegistry {
+    func modeBRecords(_ identities: ModeBIdentityStore) -> [ModeBRecord] {
+        records.compactMap { r in
+            guard r.isLive, let identity = identities.identity(r.id) else { return nil }
+            return ModeBRecord(id: r.id, title: r.manifest.`extension`.title, identity: identity, holder: r.grantHolder)
+        }
+    }
+}

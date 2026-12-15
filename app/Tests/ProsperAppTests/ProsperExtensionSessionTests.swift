@@ -1,0 +1,229 @@
+import Foundation
+import XCTest
+@testable import ProsperExtensionKit
+
+/// #2625: the mode (b) client lifecycle on fakes (no XPC, no broker): backoff 1 s doubling to 30 s on an injected clock,
+/// "host is back" cutting a wait short, a new client and a resubscribe per connection, and "refused" after three
+/// failed sends in a row.
+final class ProsperExtensionSessionTests: XCTestCase {
+
+    /// A link whose replies come from `answer` (nil: the send fails as a refused peer's does).
+    final class FakeLink: ProsperExtensionLink, @unchecked Sendable {
+        private let lock = NSLock()
+        private var ended = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var sentOps: [String] = []
+        let pushes: AsyncStream<Data>
+        private let pushContinuation: AsyncStream<Data>.Continuation
+        private let answer: @Sendable (Request) -> Reply?
+
+        struct Refused: Error {}
+
+        init(answer: @escaping @Sendable (Request) -> Reply? = { .success(id: $0.id, result: .object([:])) }) {
+            self.answer = answer
+            (pushes, pushContinuation) = AsyncStream.makeStream(of: Data.self)
+        }
+
+        var ops: [String] { lock.withLock { sentOps } }
+
+        func send(_ envelope: Data) async throws -> Data {
+            guard case .request(let r) = try Envelope.decode(envelope) else { throw Refused() }
+            lock.withLock { sentOps.append(r.op.rawValue) }
+            guard let reply = answer(r) else { throw Refused() }
+            return try Envelope.reply(reply).encoded()
+        }
+
+        func closed() async {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                let now: Bool = lock.withLock {
+                    if ended { return true }
+                    waiters.append(c)
+                    return false
+                }
+                if now { c.resume() }
+            }
+        }
+
+        func cancel() { end() }
+
+        func end() {
+            let w: [CheckedContinuation<Void, Never>] = lock.withLock {
+                guard !ended else { return [] }
+                ended = true
+                defer { waiters.removeAll() }
+                return waiters
+            }
+            pushContinuation.finish()
+            for c in w { c.resume() }
+        }
+    }
+
+    /// Hands out scripted results in order; past the script, the last one again (a new link each time for `.link`).
+    final class FakeConnector: ProsperExtensionConnector, @unchecked Sendable {
+        enum Step { case fail, link(@Sendable () -> FakeLink) }
+        private let lock = NSLock()
+        private var steps: [Step]
+        private var made: [FakeLink] = []
+        private var count = 0
+        let hostIsBack: Bool
+
+        init(_ steps: [Step], hostIsBack: Bool = false) { self.steps = steps; self.hostIsBack = hostIsBack }
+
+        var connects: Int { lock.withLock { count } }
+        var links: [FakeLink] { lock.withLock { made } }
+
+        struct NoHost: Error {}
+
+        func connect() async throws -> any ProsperExtensionLink {
+            let step: Step = lock.withLock {
+                count += 1
+                return steps.count > 1 ? steps.removeFirst() : steps[0]
+            }
+            switch step {
+            case .fail: throw NoHost()
+            case .link(let make):
+                let l = make()
+                lock.withLock { made.append(l) }
+                return l
+            }
+        }
+
+        func waitForHost() async {
+            if hostIsBack { return }
+            // Never answers by itself; returns when the session's pause cancels it.
+            while !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }
+        }
+    }
+
+    /// Records each wait; `blocks` makes a wait last until cancelled (so only "host is back" can end it).
+    final class FakeClock: ProsperExtensionClock, @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [Int] = []
+        let blocks: Bool
+        init(blocks: Bool = false) { self.blocks = blocks }
+        var waits: [Int] { lock.withLock { list } }
+        func sleep(seconds: Int) async throws {
+            lock.withLock { list.append(seconds) }
+            if blocks { while !Task.isCancelled { try await Task.sleep(nanoseconds: 5_000_000) } }
+            await Task.yield()
+        }
+    }
+
+    /// Polls the session's state for `want`, under a deadline (no stream iterator: dropping one ends an AsyncStream).
+    private func reach(_ s: ProsperExtensionSession, _ want: (ProsperExtensionSession.State) -> Bool,
+                       timeout: Double = 5) async -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if want(await s.state) { return true }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        return false
+    }
+
+    func testBackoffDoublesFromOneToThirtyAndResets() {
+        var b = ReconnectBackoff()
+        XCTAssertEqual((0..<8).map { _ in b.take() }, [1, 2, 4, 8, 16, 30, 30, 30])
+        b.reset()
+        XCTAssertEqual(b.take(), 1)
+    }
+
+    func testReconnectWaitsFollowTheBackoffOnTheInjectedClock() async {
+        let clock = FakeClock()
+        let c = FakeConnector([.fail, .fail, .fail, .fail, .fail, .fail, .fail, .link { FakeLink() }])
+        let s = ProsperExtensionSession(connector: c, clock: clock)
+        await s.start()
+        let ok = await reach(s) { $0 == .connected }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(clock.waits, [1, 2, 4, 8, 16, 30, 30])
+        await s.stop()
+    }
+
+    func testTheBackoffStartsAgainAfterAConnection() async {
+        let clock = FakeClock()
+        let c = FakeConnector([.fail, .fail, .link { FakeLink() }, .fail, .link { FakeLink() }])
+        let s = ProsperExtensionSession(connector: c, clock: clock)
+        await s.start()
+        let first = await reach(s) { $0 == .connected }
+        XCTAssertTrue(first)
+        c.links.last?.end()   // the host quit
+        let second = await reach(s) { $0 == .connected && c.connects >= 5 }
+        XCTAssertTrue(second)
+        XCTAssertEqual(clock.waits, [1, 2, 1, 2], "a connection resets the backoff: after it ends the waits start at 1 again")
+        await s.stop()
+    }
+
+    func testHostIsBackCutsTheWaitShort() async {
+        let clock = FakeClock(blocks: true)
+        let c = FakeConnector([.fail, .link { FakeLink() }], hostIsBack: true)
+        let s = ProsperExtensionSession(connector: c, clock: clock)
+        await s.start()
+        let ok = await reach(s) { $0 == .connected }
+        XCTAssertTrue(ok, "the clock never ends its wait: only the broker's push can")
+        XCTAssertEqual(clock.waits, [1])
+        await s.stop()
+    }
+
+    func testEachConnectionGetsANewClientAndResubscribes() async {
+        let c = FakeConnector([.link { FakeLink() }])
+        let s = ProsperExtensionSession(connector: c, clock: FakeClock(), events: [.sessionsChanged])
+        await s.start()
+        var it = s.connections.makeAsyncIterator()
+        let a = await it.next()
+        c.links.last?.end()
+        let b = await it.next()
+        guard let a, let b else { return XCTFail("two connections") }
+        XCTAssertFalse(a.client === b.client, "close() is final: a reconnect makes a new client")
+        XCTAssertEqual(a.streams.count, 1)
+        XCTAssertEqual(b.streams.count, 1)
+        XCTAssertEqual(c.links.count, 2)
+        XCTAssertEqual(c.links.first?.ops, ["subscribe"])
+        XCTAssertEqual(c.links.last?.ops, ["subscribe"])
+        await s.stop()
+    }
+
+    func testThreeFailedSendsInARowReportRefusedAndStop() async throws {
+        let c = FakeConnector([.link { FakeLink(answer: { _ in nil }) }])
+        let s = ProsperExtensionSession(connector: c, clock: FakeClock(), events: [.sessionsChanged])
+        await s.start()
+        let ok = await reach(s) { $0 == .refused }
+        XCTAssertTrue(ok)
+        let failed = await s.failedSends
+        XCTAssertEqual(failed, 3)
+        XCTAssertEqual(c.connects, 3, "no attempt after refused")
+        do {
+            _ = try await s.call(.sessionsList)
+            XCTFail("refused is final")
+        } catch let e as ProsperExtensionSessionError {
+            XCTAssertEqual(e, .refused)
+        }
+    }
+
+    func testAReplyResetsTheCountAndAHostErrorIsNotAFailedSend() async throws {
+        let flaky = FakeLink(answer: { r in
+            switch r.op {
+            case .sessionsList: return nil
+            case .prsList: return .failure(id: r.id, code: .notGranted, message: "no")
+            default: return .success(id: r.id, result: .int(1))
+            }
+        })
+        let c = FakeConnector([.link { flaky }])
+        let s = ProsperExtensionSession(connector: c, clock: FakeClock())
+        await s.start()
+        let ok = await reach(s) { $0 == .connected }
+        XCTAssertTrue(ok)
+        for _ in 0..<2 { _ = try? await s.call(.sessionsList) }
+        var failed = await s.failedSends
+        XCTAssertEqual(failed, 2)
+        _ = try? await s.call(.prsList)
+        failed = await s.failedSends
+        XCTAssertEqual(failed, 0, "ok:false is a reply")
+        for _ in 0..<2 { _ = try? await s.call(.sessionsList) }
+        let v = try await s.call(.ccpoolStatus)
+        XCTAssertEqual(v, .int(1))
+        failed = await s.failedSends
+        XCTAssertEqual(failed, 0)
+        let st = await s.state
+        XCTAssertEqual(st, .connected)
+        await s.stop()
+    }
+}

@@ -325,6 +325,65 @@ else
   echo "warn: $KEEPER_BIN not found — the ccpool port is not kept across a relaunch. Run scripts/build.sh $PROFILE first." >&2
 fi
 
+# #2625: the extension API v2 mode (b) broker (docs/extension-api-v2.md section 3). A launch agent Prosper registers
+# with SMAppService.agent at launch; launchd starts it on the first lookup of its Mach names. It takes Prosper's checkIn
+# only from a peer meeting `identifier "eu.illegible.prosper" and certificate leaf = H"<sha1>"`, where the sha1 is
+# the signing certificate's, computed here at signing time and never checked in (it changes when the certificate is
+# renewed). An ad-hoc build has no certificate, so it gets no pin and the broker refuses every checkIn.
+BROKER_BIN="$ROOT/app/.build/$PROFILE/ProsperExtensionBroker"
+BROKER_LABEL="eu.illegible.prosper.extensions"
+if [[ -x "$BROKER_BIN" ]]; then
+  cp "$BROKER_BIN" "$APP/Contents/MacOS/ProsperExtensionBroker"
+  HOST_LEAF_SHA1=""
+  if [[ "$IDENTITY" != "-" ]]; then
+    # find-identity prints `N) <SHA-1 of the certificate> "<name>"`; take the line whose quoted name is the identity.
+    HOST_LEAF_SHA1=$(security find-identity -v -p codesigning 2>/dev/null \
+      | awk -v n="\"$IDENTITY\"" 'index($0, n) { print tolower($2); exit }' || true)
+    [[ "$HOST_LEAF_SHA1" =~ ^[0-9a-f]{40}$ ]] || HOST_LEAF_SHA1=""
+  fi
+  if [[ -z "$HOST_LEAF_SHA1" ]]; then
+    echo "warn: no host pin for the extensions broker ($IDENTITY): every checkIn is refused, so mode (b) extensions cannot reach this build." >&2
+  fi
+  mkdir -p "$APP/Contents/Library/LaunchAgents"
+  {
+    cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$BROKER_LABEL</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/ProsperExtensionBroker</string>
+	<key>MachServices</key>
+	<dict>
+		<key>$BROKER_LABEL</key>
+		<true/>
+		<key>$BROKER_LABEL.host</key>
+		<true/>
+	</dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>eu.illegible.prosper</string>
+	</array>
+PLIST
+    if [[ -n "$HOST_LEAF_SHA1" ]]; then
+      cat <<PLIST
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PROSPER_HOST_LEAF_SHA1</key>
+		<string>$HOST_LEAF_SHA1</string>
+	</dict>
+PLIST
+    fi
+    printf '</dict>\n</plist>\n'
+  } > "$APP/Contents/Library/LaunchAgents/$BROKER_LABEL.plist"
+  codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/ProsperExtensionBroker" >/dev/null 2>&1 || \
+    echo "warn: codesign ProsperExtensionBroker failed." >&2
+else
+  echo "warn: $BROKER_BIN not found — mode (b) extensions cannot reach Prosper. Run scripts/build.sh $PROFILE first." >&2
+fi
+
 # Sign the bundled dch binary. It lives in Resources (not a --deep standard
 # code location), and DchSessionServer posix_spawns it — under hardened runtime
 # an unsigned/foreign-signed spawn is killed, so it needs this Team's signature.

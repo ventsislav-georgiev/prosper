@@ -206,6 +206,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // registry ref before any extension's system.launch handler installs rules,
         // so the keysSetRules → refresh hook can build/evict the VM as needed.
         EventTapHost.shared.registry = extensions
+        // #2625: mode (b) extensions (own-window apps over XPC): register the broker's launch agent, publish the enabled
+        // mode (b) records, open the listeners and check in with the broker. Nothing under XCTest.
+        ExtensionXPCService.start(registry: extensions)
         // Opt-out usage analytics (default ON; gated on Preferences.analyticsEnabled).
         AnalyticsService.shared.start()
         // Apply any cached supporter status (fail-open to free) and refresh it best-effort.

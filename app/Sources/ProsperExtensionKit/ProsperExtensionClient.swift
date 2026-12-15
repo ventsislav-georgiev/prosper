@@ -113,7 +113,9 @@ public actor ProsperExtensionClient {
         return out
     }
 
-    /// Ends every stream and stops reading pushes.
+    /// Ends every stream and stops reading pushes. Final: it also finishes `gaps` and stops reading the transport's
+    /// pushes, so a closed client is never reused. Make a new client per XPC connection, including on every
+    /// reconnect (`ProsperExtensionSession` does this; #2625, QA q1628 n1).
     public func close() {
         pump?.cancel()
         pump = nil

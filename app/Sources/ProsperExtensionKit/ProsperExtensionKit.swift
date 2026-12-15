@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // ProsperExtensionKit: the wire types of the extension API v2 (docs/extension-api-v2.md §4-§6), shared by Prosper
-// and every native extension. Foundation only: no AppKit, no SwiftUI, no XPC (the XPC transport is phase 1a, #2625).
+// and every native extension. Foundation only: no AppKit, no SwiftUI. The mode (b) XPC transport and reconnecting
+// session (#2625) are in XPCContract.swift and ProsperExtensionSession.swift.
 
 import Foundation
 
