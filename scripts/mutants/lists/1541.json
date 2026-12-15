@@ -12,8 +12,8 @@
   {
    "name": "M3",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "        disarmLegacyRemoteWake()\n    }\n",
-   "new": "    }\n",
+   "old": "        disarmLegacyRemoteWake()\n        onDiscovered",
+   "new": "        onDiscovered",
    "expect": "killed"
   }
  ]
