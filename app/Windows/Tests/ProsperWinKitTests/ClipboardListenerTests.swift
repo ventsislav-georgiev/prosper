@@ -598,6 +598,69 @@ final class ReentryGuardTests: XCTestCase {
     }
 }
 
+/// #2607 (QA q1601 n1): an image row's copy-back asks whether its caller still wants it on the main queue right before
+/// the write (the history list closed while the DIB converted: nothing is written). Fake source, fake codec, held
+/// worker, temp store; the real clipboard is never touched.
+@MainActor
+final class ClipboardListenerStillWantedTests: XCTestCase {
+    /// A started listener over a fake source with one image row recorded, and its reports.
+    private func imageRow() throws -> (ClipboardListener, ClipboardListenerTests.FakeSource, HeldImageWorker,
+                                       ClipboardItem, () -> [String]) {
+        let worker = HeldImageWorker()
+        let source = ClipboardListenerTests.FakeSource()
+        let store = ClipboardStore(dir: try tempFolder(),
+                                   keySource: { ClipboardCrypto.key(secret: "fake-test-secret") }, maxItems: { 500 })
+        let listener = ClipboardListener(source: source, store: store, codec: FakeImageCodec(), worker: worker)
+        XCTAssertTrue(listener.start())
+        var reports: [String] = []
+        listener.report = { reports.append($0) }
+        source.put(images: [.png: ClipboardImagesTests.png(width: 4, height: 3)])
+        listener.clipboardDidUpdate()
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        let row = try XCTUnwrap(store.items.first)
+        XCTAssertEqual(row.kind, .image)
+        return (listener, source, worker, row, { reports })
+    }
+
+    /// Wanted at the request, not any more when the DIB is back: asked once, after the conversion; nothing written,
+    /// reported, answered false.
+    func testCopyBackNoLongerWantedWritesNothing() throws {
+        let (listener, source, worker, row, reports) = try imageRow()
+        var wanted = true
+        var asked = 0
+        var answer: Bool?
+        listener.copy(row, stillWanted: { asked += 1; return wanted }) { answer = $0 }
+        XCTAssertEqual(asked, 0, "asked before the DIB came back")
+        wanted = false
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(answer, false)
+        XCTAssertTrue(source.written.isEmpty, "an image the list was closed on was written")
+        XCTAssertTrue(reports().contains { $0.contains("no longer wanted") }, "\(reports())")
+    }
+
+    /// The list's request form (`ClipboardListCopy`, the shell's `{ clipboard.copy($0, completion: $1) }`) carries
+    /// its check through: not wanted writes nothing; wanted writes the image and answers true.
+    func testRequestFormPassesItsCheckOn() throws {
+        let (listener, source, worker, row, _) = try imageRow()
+        var answer: Bool?
+        listener.copy(row, completion: ClipboardCopyRequest(stillWanted: { false }) { answer = $0 })
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        XCTAssertEqual(answer, false)
+        XCTAssertTrue(source.written.isEmpty, "the request's check was not asked")
+
+        answer = nil
+        listener.copy(row, completion: ClipboardCopyRequest(stillWanted: { true }) { answer = $0 })
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        XCTAssertEqual(answer, true)
+        XCTAssertEqual(source.written.count, 1)
+    }
+}
+
 #if os(Windows)
 /// #2569: the production store, in a temp data folder, sealed with the DPAPI device key (real Win32): a captured row
 /// is in the sealed index after a flush and reads back in a second store over the same folder.

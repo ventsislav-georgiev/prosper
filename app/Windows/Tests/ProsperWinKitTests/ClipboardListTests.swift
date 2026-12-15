@@ -60,12 +60,15 @@ final class ClipboardListTests: XCTestCase {
         var copyResult = true
         /// #2605: hold each copy's completion (an image row converting off the main queue) until `answer`.
         var holdCopies = false
-        private(set) var held: [(Bool) -> Void] = []
+        private(set) var held: [ClipboardCopyRequest] = []
         var heldCount: Int { held.count }
+        /// #2607: every request the session made, in order (answered ones too), to ask their still-wanted check.
+        private(set) var requests: [ClipboardCopyRequest] = []
 
-        func copy(_ item: ClipboardItem, _ completion: @escaping (Bool) -> Void) {
+        func copy(_ item: ClipboardItem, _ request: ClipboardCopyRequest) {
             events.append("copy \(item.preview)")
-            if holdCopies { held.append(completion) } else { completion(copyResult) }
+            requests.append(request)
+            if holdCopies { held.append(request) } else { request(copyResult) }
         }
 
         /// Answers the oldest held copy with `copied`.
@@ -384,6 +387,100 @@ final class ClipboardListTests: XCTestCase {
         XCTAssertEqual(recorder.batches.count, 1)
     }
 
+    /// #2607: a failed copy with the list open puts the failure on the status line (told through `onStatusChange`);
+    /// the next key empties it, and so does the next show. A key that fails again sets it again.
+    func testFailedCopySetsTheStatusAndTheNextKeyClearsIt() {
+        let store = FakeStore([row("first"), row("second", minutesAgo: 2)])
+        let harness = Harness()
+        harness.copyResult = false
+        let (session, _) = makeSession(store, harness: harness)
+        var told = 0
+        session.onStatusChange = { told += 1 }
+        session.willShow()
+        XCTAssertTrue(session.status == nil)
+        XCTAssertEqual(told, 0, "an unchanged empty status was told")
+        session.key(.enter)
+        XCTAssertEqual(session.lastOutcome, .copyFailed)
+        XCTAssertEqual(session.status, ClipboardListSession.copyFailedStatus)
+        XCTAssertEqual(told, 1)
+        session.key(.down)
+        XCTAssertTrue(session.status == nil, "the next key left the failure on screen")
+        XCTAssertEqual(told, 2)
+        session.key(.enter)
+        XCTAssertEqual(session.status, ClipboardListSession.copyFailedStatus, "a second failure did not show")
+        session.willShow()
+        XCTAssertTrue(session.status == nil, "the next show kept the old failure")
+        session.key(.enter)
+        session.clearStatus()
+        XCTAssertTrue(session.status == nil, "clearStatus (the window's typed key) kept the failure")
+    }
+
+    /// #2607: a held copy that fails with the list still open shows on the status line; one that fails after the list
+    /// was closed (#2607 n1: the listener skipped the write) is reported as nothing copied and shows nothing.
+    func testHeldCopyFailingAfterTheListClosedSetsNoStatus() {
+        let store = FakeStore([row("image row")])
+        let harness = Harness()
+        harness.holdCopies = true
+        let (session, _) = makeSession(store, harness: harness)
+        session.willShow()
+        session.key(.enter)
+        harness.answer(false)
+        XCTAssertEqual(session.status, ClipboardListSession.copyFailedStatus, "a failure in the open list")
+        session.willShow()
+        session.key(.enter)
+        session.didHide()
+        harness.answer(false)
+        XCTAssertEqual(session.lastOutcome, .copyFailed)
+        XCTAssertTrue(session.status == nil, "a closed list's skipped copy showed a failure")
+        XCTAssertTrue(harness.reports.last?.contains("nothing copied") == true, "\(harness.reports)")
+    }
+
+    /// #2607 (QA q1601 n1): the copy's still-wanted check holds while its show lasts and ends with it: at `didHide`
+    /// (Esc, lost focus) and at the next show, so the listener writes no image row the user closed the list on.
+    func testCopyIsStillWantedOnlyWhileItsShowLasts() {
+        let store = FakeStore([row("image row")])
+        let harness = Harness()
+        harness.holdCopies = true
+        let (session, _) = makeSession(store, harness: harness)
+        session.willShow()
+        session.key(.enter)
+        XCTAssertEqual(harness.requests.last?.stillWanted(), true, "not wanted in its own show")
+        session.didHide()
+        XCTAssertEqual(harness.requests.last?.stillWanted(), false, "still wanted after the list hid")
+
+        session.willShow()
+        session.key(.enter)
+        XCTAssertEqual(harness.requests.count, 2)
+        XCTAssertEqual(harness.requests.last?.stillWanted(), true)
+        session.willShow()
+        XCTAssertEqual(harness.requests.last?.stillWanted(), false, "still wanted in the next show")
+        XCTAssertEqual(harness.requests.first?.stillWanted(), false)
+    }
+
+    /// #2607 (QA q1601 n2): only Enter waits for a pending copy. Delete of the row being copied removes it at once (the
+    /// copy's own blob read then fails: a harmless copyFailed, shown on the status line), and Enter works again.
+    func testDeleteWhileACopyIsPendingRemovesTheRow() {
+        let store = FakeStore([row("image row"), row("text row", minutesAgo: 2)])
+        let harness = Harness()
+        harness.holdCopies = true
+        let (session, _) = makeSession(store, harness: harness)
+        session.willShow()
+        let item = session.model.selectedItem ?? row("missing")
+        XCTAssertEqual(session.key(.enter), .copyAndPaste(item))
+        XCTAssertTrue(session.copyPending)
+        XCTAssertEqual(session.key(.delete), .deleted(item), "Delete was blocked while the copy ran")
+        XCTAssertEqual(store.deleteCalls, [item.id])
+        XCTAssertFalse(session.model.rows.contains { $0.id == item.id })
+        XCTAssertTrue(session.copyPending, "the delete ended the pending copy")
+        harness.answer(false)
+        XCTAssertEqual(session.lastOutcome, .copyFailed)
+        XCTAssertEqual(store.pastedCalls, [])
+        XCTAssertEqual(session.status, ClipboardListSession.copyFailedStatus)
+        XCTAssertFalse(session.copyPending)
+        XCTAssertEqual(session.key(.enter), .copyAndPaste(session.model.selectedItem ?? row("missing")))
+        XCTAssertEqual(harness.heldCount, 1, "Enter after the failed copy did not copy the next row")
+    }
+
     /// #2605 (QA q1598 n1): the focus wait is 50 ms of wall clock: with each Sleep(5) taking 15.6 ms (Windows' default
     /// timer resolution) it pauses 4 times, not 10 (the old count of the milliseconds asked held about 160 ms).
     func testFocusWaitIsAWallClockDeadline() {
@@ -685,16 +782,21 @@ final class ClipboardListTests: XCTestCase {
         XCTAssertEqual(ClipboardListKeys.key(virtualKey: ClipboardListKeys.letterP, context: control), .togglePin)
     }
 
-    /// The window at 96 DPI on a 1920x1080 work area: 720 wide, centred, the search, the kind row and 12 row lines;
-    /// at 192 DPI every length doubles; on a short work area it stays inside it.
+    /// The window at 96 DPI on a 1920x1080 work area: 720 wide, centred, the search, the kind row, 12 row lines and
+    /// (#2607) the status line under the last row, the footer; at 192 DPI every length doubles; on a short work area
+    /// it stays inside it.
     func testLayoutScalesAndStaysInsideTheWorkArea() {
         let work = LauncherRect(x: 0, y: 0, width: 1920, height: 1080)
         let layout = ClipboardListLayout.make(workArea: work, dpi: 96)
         XCTAssertEqual(layout.window.width, 720)
         XCTAssertEqual(layout.window.x, 600)
         XCTAssertEqual(layout.rows.count, ClipboardListModel.maxVisibleRows)
-        XCTAssertEqual(layout.window.height, 3 * 12 + 14 * 28)
+        XCTAssertEqual(layout.window.height, 3 * 12 + 15 * 28)
         XCTAssertEqual(layout.filter.y, 12 + 12 + 28)
+        XCTAssertEqual(layout.status.y, (layout.rows.last?.y ?? 0) + 28, "the status line is not under the last row")
+        XCTAssertEqual(layout.status.y + layout.status.height, layout.window.height - 12, "not the footer")
+        XCTAssertEqual(layout.status.x, 12)
+        XCTAssertEqual(layout.status.width, 720 - 2 * 12)
         let double = ClipboardListLayout.make(workArea: work, dpi: 192)
         XCTAssertEqual(double.window.height, 2 * layout.window.height)
         XCTAssertEqual(double.fontHeight, 2 * layout.fontHeight)

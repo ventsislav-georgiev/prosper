@@ -29,6 +29,8 @@
 //     superseded: an image whose encode is still running when the user copies text is recorded, before that text.
 //     The privacy decision and the clipboard read stay on main in the open section. n3: a copy-back whose DIB comes
 //     back after the clipboard changed writes nothing. n4: the copy-back's blob read and decryption run in its job.
+//   - #2607 (QA q1601 n1): nor does one whose caller stopped wanting it (the history list was closed while the DIB
+//     converted): `copy(_:stillWanted:completion:)` asks right before the write.
 //
 // Every Win32 call sits behind `ClipboardSource` (Win32ClipboardSource below); the tests drive the listener with a fake
 // source and never touch the real clipboard. The listener, the DROPFILES codec and the privacy mapping are plain Swift
@@ -48,6 +50,24 @@ public enum ClipboardContent: Sendable, Equatable {
     case files([String])
     /// #2572: an image, as the registered "PNG" format and CF_DIB (converted from the PNG by the codec).
     case image(png: Data, dib: [UInt8])
+}
+
+/// #2607 (QA q1601 n1): one history-list copy-back request (`ClipboardListCopy`): whether the list still wants the
+/// row (asked on the main queue right before an image row's write; false once that show of the list ended) and the
+/// answer. Called like the completion it carries (`request(true)`), so a fake copy answers it as a closure.
+public struct ClipboardCopyRequest {
+    public let stillWanted: () -> Bool
+    public let completion: (Bool) -> Void
+
+    public init(stillWanted: @escaping () -> Bool = { true }, completion: @escaping (Bool) -> Void) {
+        self.stillWanted = stillWanted
+        self.completion = completion
+    }
+
+    /// The answer: true when the row is on the clipboard.
+    public func callAsFunction(_ copied: Bool) {
+        completion(copied)
+    }
 }
 
 /// #2569: the seam around every Win32 clipboard call. The read calls are made only between a successful `open()` and
@@ -223,8 +243,9 @@ public final class ClipboardListener {
     }
     /// #2606: one worker job's answer for main: the sealed row (nil: nothing to insert) and what to report.
     typealias Sealed = (item: ClipboardItem?, problem: String?)
-    /// #2604: copy-backs waiting for their DIB, by id.
-    private var pendingCopies: [Int: (Bool) -> Void] = [:]
+    /// #2604: copy-backs waiting for their DIB, by id. #2607: each with its still-wanted check
+    /// (`copy(_:stillWanted:completion:)`).
+    private var pendingCopies: [Int: (stillWanted: () -> Bool, completion: (Bool) -> Void)] = [:]
     private var nextWorkID = 0
     /// #2604, #2606: jobs handed to the worker (captures and copy-back conversions) whose result has not come back to
     /// main.
@@ -357,6 +378,12 @@ public final class ClipboardListener {
     /// #2604: spins the main run loop (which serves the main queue) until no work is in flight on the worker (#2606:
     /// captures too) or `timeout` passes; false on the timeout. The self-tests and the tests only: the shell never
     /// waits for the worker.
+    ///
+    /// #2607 (QA q1602 n2): never call it from inside a main-queue block (a `DispatchQueue.main.async` body, or code
+    /// that block calls). Dispatch does not drain the main queue again while one of its blocks runs, so the worker's
+    /// answers, which come back as main-queue blocks, never run and this waits out `timeout` and answers false. Its
+    /// callers are the self-tests (Win32ClipboardSelfTest, ClipboardImages, the shell's `--selftest`) and the tests,
+    /// each on the main thread outside any main-queue block.
     @discardableResult
     public func waitForImageWork(timeout: TimeInterval) -> Bool {
         let deadline = Date(timeIntervalSinceNow: timeout)
@@ -407,7 +434,11 @@ public final class ClipboardListener {
     /// #2606 n4: the blob's read and decryption run in the job, behind the captures already queued. n3: the sequence
     /// number is read at the request; when it moved by the time the DIB is back (the user copied something meanwhile,
     /// or a capture of Prosper's own write did), nothing is written over that clip: reported, and the answer is false.
-    public func copy(_ item: ClipboardItem, completion: @escaping (Bool) -> Void) {
+    /// #2607 (QA q1601 n1): `stillWanted` is asked on the main queue right before an image row's write; false (the
+    /// history list was closed or shown again while the DIB converted) writes nothing, reported, and the answer is
+    /// false. A row that answers at once is written while its caller still waits, so it is not asked.
+    public func copy(_ item: ClipboardItem, stillWanted: @escaping () -> Bool = { true },
+                     completion: @escaping (Bool) -> Void) {
         guard item.kind == .image else { return completion(copy(item)) }
         guard let blob = item.blobFile else {
             report("clipboard copy-back: the image row has no PNG that converts to a DIB")
@@ -415,7 +446,7 @@ public final class ClipboardListener {
         }
         let id = nextWorkID
         nextWorkID += 1
-        pendingCopies[id] = completion
+        pendingCopies[id] = (stillWanted, completion)
         imageWorkInFlight += 1
         let codec = self.codec, store = self.store, sequence = source.sequenceNumber()
         worker.run { [self] in
@@ -427,17 +458,28 @@ public final class ClipboardListener {
         }
     }
 
+    /// #2607: the history list's copy-back (`ClipboardListCopy`): `copy(_:stillWanted:completion:)` with the request's
+    /// check and answer, so the shell's `{ clipboard.copy($0, completion: $1) }` passes the list's check on unchanged.
+    public func copy(_ item: ClipboardItem, completion request: ClipboardCopyRequest) {
+        copy(item, stillWanted: request.stillWanted, completion: request.completion)
+    }
+
     /// #2604: a copy-back's DIB, on the main queue: the write, then its completion. #2606 n3: no write when the
-    /// sequence number moved since the request.
+    /// sequence number moved since the request. #2607: none when the caller no longer wants it.
     private func finishCopy(id: Int, png: Data?, dib: [UInt8]?, sequence: Int) {
         imageWorkInFlight -= 1
-        guard let completion = pendingCopies.removeValue(forKey: id) else { return }
+        guard let pending = pendingCopies.removeValue(forKey: id) else { return }
+        let completion = pending.completion
         guard let png, let dib else {
             report("clipboard copy-back: the image row has no PNG that converts to a DIB")
             return completion(false)
         }
         guard source.sequenceNumber() == sequence else {
             report("clipboard copy-back: the clipboard changed while the image converted; not written over it")
+            return completion(false)
+        }
+        guard pending.stillWanted() else {
+            report("clipboard copy-back: the image row's copy is no longer wanted (the list was closed); not written")
             return completion(false)
         }
         completion(copy(.image(png: png, dib: dib)))

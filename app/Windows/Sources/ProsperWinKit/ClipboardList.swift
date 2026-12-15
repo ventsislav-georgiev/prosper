@@ -7,6 +7,8 @@
 // plain Delete with the search empty or the caret at its end (#2598, QA q1589 n1; elsewhere it edits the search); Tab
 // steps the kind filter; Esc and losing focus hide. #2600 (QA q1589): the rows are read again while the list is shown
 // (n4); Enter into an elevated window copies only (n2) and waits briefly for the target's focus before Ctrl+V (n3).
+// #2607: a copy that fails with the list open shows on the window's status line (its footer, left, transient) until
+// the next key or show; an image row's copy whose list was closed meanwhile is not written (QA q1601 n1).
 //
 //   ClipboardListStore     the store seam: the rows, pin, delete (ClipboardStore conforms; tests pass a fake).
 //   ClipboardListModel     the list's logic, with no window: query, filter, groups, rows, selection, keys to actions.
@@ -409,8 +411,10 @@ public enum ClipboardPasteOutcome: Equatable, Sendable {
 
 /// #2605: the history list's copy-back seam: `ClipboardListener.copy(_:completion:)` (main.swift) or a fake. It calls
 /// its completion once, on the main queue: at once for a text or file row, after the off-main conversion for an image
-/// row; true when the row is on the clipboard.
-public typealias ClipboardListCopy = @MainActor (ClipboardItem, @escaping (Bool) -> Void) -> Void
+/// row; true when the row is on the clipboard. #2607 (QA q1601 n1): the completion is a `ClipboardCopyRequest`, which
+/// also carries the session's still-wanted check (false once the show that asked has ended); the listener asks it right
+/// before an image row's write. It is called as a closure (`$1(true)`), so the existing call sites read the same.
+public typealias ClipboardListCopy = @MainActor (ClipboardItem, ClipboardCopyRequest) -> Void
 
 /// #2571: the list's show and Enter paths, with no window.
 @MainActor
@@ -468,6 +472,14 @@ public final class ClipboardListSession {
     public var hideWindow: () -> Void = {}
     /// Where failures are told (main.swift: stderr).
     public var report: (String) -> Void = { _ in }
+    /// #2607: the list window's status line (its footer, left, transient): the last failure that left the list open,
+    /// shown until the next key or the next show; nil is an empty line.
+    public private(set) var status: String?
+    /// #2607: told after `status` changed (the window redraws its status line).
+    public var onStatusChange: () -> Void = {}
+    /// #2607: the status after a copy that failed in this show (the list stays open).
+    public nonisolated static let copyFailedStatus =
+        "Copy failed: the clipboard was busy or changed, or the row's data is gone. Enter tries again."
 
     /// `copy` is W4's copy-back (#2605: `ClipboardListener.copy(_:completion:)`, which converts an image row off the
     /// main queue); `system` the Win32 paste calls or a recorder.
@@ -481,11 +493,25 @@ public final class ClipboardListSession {
     public var copyPending: Bool { pendingCopy == showGeneration }
 
     /// Before the list activates: remembers the foreground window (not the list itself) and resets the model.
+    /// #2607: the status line is emptied.
     public func willShow() {
         showGeneration &+= 1
         let front = system.foregroundWindow()
         pasteTarget = front != 0 && front != ownWindow ? front : nil
+        clearStatus()
         model.willShow()
+    }
+
+    /// #2607: the status line emptied (the next key, the next show; the window calls it for every key the search edit
+    /// gets, a typed character too).
+    public func clearStatus() {
+        setStatus(nil)
+    }
+
+    private func setStatus(_ text: String?) {
+        guard text != status else { return }
+        status = text
+        onStatusChange()
     }
 
     /// SetForegroundWindow on the list itself was refused at show (QA q1583 n2): a list without the keyboard would
@@ -497,16 +523,21 @@ public final class ClipboardListSession {
     }
 
     /// #2605: the list window was hidden (Esc, the hotkey, lost focus, or Enter's own hide): a copy still running
-    /// from this show answers into a show that has ended and pastes nothing.
+    /// from this show answers into a show that has ended and pastes nothing. #2607 (QA q1601 n1): the bump also clears
+    /// that copy's still-wanted check (`ClipboardCopyRequest.stillWanted`), so an image row still converting is not
+    /// written to the clipboard at all.
     public func didHide() {
         showGeneration &+= 1
     }
 
     /// A key from the window: the model's action, and for Esc the hide, for Enter the copy and paste. #2605: Enter
     /// while this show's copy has not answered (an image row converting) is ignored: `.none`, and the rows are not
-    /// read again under the copy.
+    /// read again under the copy. #2607: every key empties the status line first (a failure it causes sets it again).
+    /// QA q1601 n2: only Enter waits for a pending copy; Delete of the row being copied removes it (the copy's own
+    /// blob read then fails, a harmless copyFailed).
     @discardableResult
     public func key(_ key: ClipboardListKey) -> ClipboardListAction {
+        clearStatus()
         if key == .enter, copyPending { return .none }
         let action = model.action(for: key)
         switch action {
@@ -532,23 +563,34 @@ public final class ClipboardListSession {
         let generation = showGeneration
         pendingCopy = generation
         var answered: ClipboardPasteOutcome?
-        copy(item) { [weak self] copied in
+        // #2607 (QA q1601 n1): the copy is wanted only while the show that asked lasts; `didHide` and `willShow` bump
+        // the generation, so the listener writes no image row the user closed the list on.
+        let request = ClipboardCopyRequest(stillWanted: { [weak self] in self?.showGeneration == generation }) {
+            [weak self] copied in
             guard let self else { return }
             let outcome = self.copyAnswered(item, copied: copied, generation: generation)
             answered = outcome
             self.lastOutcome = outcome
             self.onOutcome(outcome)
         }
+        copy(item, request)
         return answered
     }
 
     /// #2605: the copy of `item` started in show `generation` answered `copied`: a failure is reported with the list
     /// left open; a success moves the row to the top and pastes, unless that show has ended (the list was hidden or
-    /// shown again meanwhile): then the row stays on the clipboard unpasted, reported.
+    /// shown again meanwhile): then the row stays on the clipboard unpasted, reported. #2607: a failure in the show
+    /// still on screen also goes to the status line; one from an ended show (#2607 n1: the listener's skipped write
+    /// among them) is reported only, as nothing copied.
     private func copyAnswered(_ item: ClipboardItem, copied: Bool, generation: Int) -> ClipboardPasteOutcome {
         if pendingCopy == generation { pendingCopy = nil }
         guard copied else {
+            guard generation == showGeneration else {
+                report("clipboard list: the list was closed before the row's copy ended; nothing copied")
+                return .copyFailed
+            }
             report("clipboard list: copying the row failed")
+            setStatus(Self.copyFailedStatus)
             return .copyFailed
         }
         model.movePastedToTop(item)
@@ -696,13 +738,16 @@ public final class ClipboardPasteRecorder: ClipboardPasteSystem {
 }
 
 /// #2571: the list window's geometry on one monitor. At 96 DPI: 720 wide (narrower on a small work area), 12-pixel
-/// padding, 28-pixel lines: the search line, the kind row, then `ClipboardListModel.maxVisibleRows` row lines; centred
-/// horizontally, its top a sixth down the work area, kept inside the work area when it fits.
+/// padding, 28-pixel lines: the search line, the kind row, then `ClipboardListModel.maxVisibleRows` row lines, then
+/// (#2607) the status line, the window's footer; centred horizontally, its top a sixth down the work area, kept inside
+/// the work area when it fits.
 public struct ClipboardListLayout: Equatable, Sendable {
     public let window: LauncherRect
     public let edit: LauncherRect
     public let filter: LauncherRect
     public let rows: [LauncherRect]
+    /// #2607: the status line, under the last row line (empty unless a failure is shown).
+    public let status: LauncherRect
     /// CreateFontW's cHeight: negative, a character height in pixels.
     public let fontHeight: Int32
 
@@ -714,7 +759,7 @@ public struct ClipboardListLayout: Equatable, Sendable {
         let count = Int64(ClipboardListModel.maxVisibleRows)
         let workWidth = max(Int64(workArea.width), 0), workHeight = max(Int64(workArea.height), 0)
         let width = max(min(scaled(720), workWidth - 2 * margin), 4 * padding)
-        let height = 3 * padding + (2 + count) * line
+        let height = 3 * padding + (3 + count) * line
         let x = Int64(workArea.x) + (workWidth - width) / 2
         let room = max(workHeight - height, 0)
         let y = Int64(workArea.y) + min(workHeight / 6, room)
@@ -728,6 +773,7 @@ public struct ClipboardListLayout: Equatable, Sendable {
             edit: lineRect(padding),
             filter: lineRect(2 * padding + line),
             rows: (0..<count).map { lineRect(2 * padding + (2 + $0) * line) },
+            status: lineRect(2 * padding + (2 + count) * line),
             fontHeight: clamp(-scaled(17)))
     }
 }
@@ -795,8 +841,8 @@ public final class Win32ClipboardPasteSystem: ClipboardPasteSystem {
 }
 
 /// #2571: the list window. WS_POPUP, WS_EX_TOPMOST, WS_EX_TOOLWINDOW; an EDIT child for the search, a STATIC for the
-/// kind row and one STATIC per row line. Created hidden, per-monitor DPI aware (v2) as the launcher popup is;
-/// `show()` places it on the monitor under the cursor and activates it.
+/// kind row, one STATIC per row line and (#2607) one STATIC for the status line under them. Created hidden, per-monitor
+/// DPI aware (v2) as the launcher popup is; `show()` places it on the monitor under the cursor and activates it.
 @MainActor
 public final class ClipboardListWindow {
     static var current: ClipboardListWindow?
@@ -812,6 +858,8 @@ public final class ClipboardListWindow {
     private let edit: HWND
     private let filterLine: HWND
     private let rowLines: [HWND]
+    /// #2607: the session's status (`ClipboardListSession.status`), the footer line.
+    private let statusLine: HWND
     private let editProc: WNDPROC?
     private var font: HFONT?
     private var fontDpi: UINT = 0
@@ -851,7 +899,8 @@ public final class ClipboardListWindow {
         let rows = (0..<ClipboardListModel.maxVisibleRows).compactMap {
             child("STATIC", style: lineStyle, parent: window, id: 3 + $0)
         }
-        guard let edit, let filter, rows.count == ClipboardListModel.maxVisibleRows else {
+        let status = child("STATIC", style: lineStyle, parent: window, id: 3 + ClipboardListModel.maxVisibleRows)
+        guard let edit, let filter, rows.count == ClipboardListModel.maxVisibleRows, let status else {
             report("clipboard list: creating the list's controls failed, error \(GetLastError())")
             _ = DestroyWindow(window)
             return nil
@@ -859,11 +908,13 @@ public final class ClipboardListWindow {
         let old = SetWindowLongPtrW(edit, Win32.gwlpWndProc,
                                     unsafeBitCast(clipboardListEditProc as WNDPROC, to: LONG_PTR.self))
         let list = ClipboardListWindow(session: session, window: window, edit: edit, filterLine: filter, rowLines: rows,
+                                       statusLine: status,
                                        editProc: old == 0 ? nil : unsafeBitCast(old, to: WNDPROC.self), report: report)
         current = list
         session.ownWindow = Int(bitPattern: window)
         session.hideWindow = { [weak list] in list?.hide() }
         session.model.onChange = { [weak list] in list?.drawLines() }
+        session.onStatusChange = { [weak list] in list?.drawStatus() }
         return list
     }
 
@@ -875,12 +926,13 @@ public final class ClipboardListWindow {
     }
 
     private init(session: ClipboardListSession, window: HWND, edit: HWND, filterLine: HWND, rowLines: [HWND],
-                 editProc: WNDPROC?, report: @escaping (String) -> Void) {
+                 statusLine: HWND, editProc: WNDPROC?, report: @escaping (String) -> Void) {
         self.session = session
         self.window = window
         self.edit = edit
         self.filterLine = filterLine
         self.rowLines = rowLines
+        self.statusLine = statusLine
         self.editProc = editProc
         self.report = report
     }
@@ -906,8 +958,10 @@ public final class ClipboardListWindow {
         for (control, rect) in zip(rowLines, layout.rows) {
             _ = MoveWindow(control, rect.x, rect.y, rect.width, rect.height, true)
         }
+        _ = MoveWindow(statusLine, layout.status.x, layout.status.y, layout.status.width, layout.status.height, true)
         applyFont(dpi: dpi, height: layout.fontHeight)
         drawLines()
+        drawStatus()
         let frame = layout.window
         visible = true
         if SetTimer(window, Self.refreshTimerId, Self.refreshMilliseconds, nil) == 0 {
@@ -957,6 +1011,11 @@ public final class ClipboardListWindow {
         }
     }
 
+    /// #2607: the session's status into the footer STATIC (emptied when there is none).
+    func drawStatus() {
+        _ = (session.status ?? "").withCString(encodedAs: UTF16.self) { SetWindowTextW(statusLine, $0) }
+    }
+
     /// EN_CHANGE: the edit's text to the model.
     func textChanged() {
         let length = GetWindowTextLengthW(edit)
@@ -979,7 +1038,7 @@ public final class ClipboardListWindow {
             report("clipboard list: CreateFontW failed; the controls keep the system font")
             return
         }
-        for control in [edit, filterLine] + rowLines {
+        for control in [edit, filterLine] + rowLines + [statusLine] {
             _ = SendMessageW(control, Win32.wmSetFont, WPARAM(UInt(bitPattern: made)), 1)
         }
         if let font { _ = DeleteObject(HGDIOBJ(font)) }
@@ -1013,6 +1072,8 @@ public final class ClipboardListWindow {
 
     /// The list's keys, taken from the edit control; nil passes a message on to the control.
     fileprivate func handleEdit(_ message: UINT, _ wParam: WPARAM) -> LRESULT? {
+        // #2607: any key empties the status line, a key the edit keeps (a typed character) too.
+        if message == Win32.wmKeyDownMsg { session.clearStatus() }
         if message == Win32.wmKeyDownMsg, let key = Self.listKey(wParam, context: keyContext()) {
             session.key(key)
             return 0
