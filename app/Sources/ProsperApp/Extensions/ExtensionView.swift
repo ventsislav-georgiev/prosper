@@ -132,8 +132,12 @@ struct ListItem: Decodable, Equatable, Identifiable {
     /// code fences, inline bold/italic/code) instead of plain text — used by
     /// QuickChat for the local model's rich-text answers.
     let markdown: Bool?
+    /// #2621: in a live panel, a node drawn under the row's text (a v1 view ignores it, as it ignores unknown keys).
+    var content: PanelSlot? = nil
 
     var allActions: [ExtensionAction] { actions ?? [] }
+    /// #2621: the row's panel node as a list (empty outside a panel, or when the limits dropped it).
+    var panelNodes: [PanelNode] { content?.node.map { [$0] } ?? [] }
     var isLoading: Bool { loading ?? false }
     var isMarkdown: Bool { markdown ?? false }
 }
@@ -143,6 +147,8 @@ struct DetailNode: Decodable, Equatable {
     /// Markdown body, rendered natively.
     let markdown: String
     let actions: [ExtensionAction]?
+    /// #2621: in a live panel, nodes drawn under the markdown (a v1 view ignores them).
+    var children: PanelChildren? = nil
 
     var allActions: [ExtensionAction] { actions ?? [] }
 }

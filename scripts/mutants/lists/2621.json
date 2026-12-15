@@ -1,0 +1,202 @@
+{
+  "entry": 2621,
+  "filter": "ExtensionPanelNodesTests|ExtensionPanelNodesFlowTests|ExtensionPanelsTests|ExtensionPanelHostTests",
+  "mutants": [
+    {
+      "name": "depth-off-by-one",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "if depth >= Self.maxDepth { droppedDeep",
+      "new": "if depth > Self.maxDepth { droppedDeep",
+      "expect": "killed"
+    },
+    {
+      "name": "count-off-by-one",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "if nodes >= Self.maxNodes { droppedOver",
+      "new": "if nodes > Self.maxNodes { droppedOver",
+      "expect": "killed"
+    },
+    {
+      "name": "string-uncut",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "func text(_ s: String) -> String { cut(s, Self.maxString, &cutStrings) }",
+      "new": "func text(_ s: String) -> String { s }",
+      "expect": "killed"
+    },
+    {
+      "name": "id-uncut",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "func id(_ s: String) -> String { cut(s, Self.maxID, &cutIDs) }",
+      "new": "func id(_ s: String) -> String { s }",
+      "expect": "killed"
+    },
+    {
+      "name": "string-counts-bytes",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "if s.utf8.count <= limit || s.count <= limit { return s }",
+      "new": "if s.utf8.count <= limit { return s }",
+      "expect": "killed"
+    },
+    {
+      "name": "records-unbudgeted",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "guard b.nodes < PanelBudget.maxNodes else {",
+      "new": "guard true else {",
+      "expect": "killed"
+    },
+    {
+      "name": "records-uncounted",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "            b.nodes += 1\n            let rc = ",
+      "new": "            let rc = ",
+      "expect": "killed"
+    },
+    {
+      "name": "node-uncounted",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "        b.nodes += 1\n        b.depth += 1\n",
+      "new": "        b.depth += 1\n",
+      "expect": "killed"
+    },
+    {
+      "name": "depth-not-restored",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "        defer { b.depth -= 1 }\n",
+      "new": "\n",
+      "expect": "killed"
+    },
+    {
+      "name": "link-any-scheme",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "scheme == \"http\" || scheme == \"https\" else { return false }",
+      "new": "!scheme.isEmpty else { return false }",
+      "expect": "killed"
+    },
+    {
+      "name": "link-no-host-check",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "return !(url.host() ?? \"\").isEmpty",
+      "new": "return true",
+      "expect": "killed"
+    },
+    {
+      "name": "link-decode-unchecked",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "guard let url = URL(string: raw), PanelLinks.allowed(url) else",
+      "new": "guard let url = URL(string: raw) else",
+      "expect": "killed"
+    },
+    {
+      "name": "link-click-unchecked",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "        guard PanelLinks.allowed(url) else { return }\n        openLink(url)",
+      "new": "        openLink(url)",
+      "expect": "killed"
+    },
+    {
+      "name": "markdown-links-kept",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "for r in bad { a[r].link = nil }",
+      "new": "for _ in bad {}",
+      "expect": "killed"
+    },
+    {
+      "name": "markdown-always",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "markdown ? .rich(PanelMarkdown.attributed(text)) : .plain(text)",
+      "new": ".rich(PanelMarkdown.attributed(text))",
+      "expect": "killed"
+    },
+    {
+      "name": "button-drops-value",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "onAction(button.action, button.value, [:])",
+      "new": "onAction(button.action, nil, [:])",
+      "expect": "killed"
+    },
+    {
+      "name": "unknown-token-falls-back",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "        guard try has(k) else { return fallback }\n        let raw = try c.decode(String.self, forKey: PanelKey(k))\n        guard let t = T(rawValue: raw) else {",
+      "new": "        guard try has(k) else { return fallback }\n        let raw = try c.decode(String.self, forKey: PanelKey(k))\n        guard let t = T(rawValue: raw) ?? Optional(fallback) else {",
+      "expect": "killed"
+    },
+    {
+      "name": "cell-width-unbounded",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "(1...(cols - x)).contains(w)",
+      "new": "(1...cols).contains(w)",
+      "expect": "killed"
+    },
+    {
+      "name": "cells-may-overlap",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "guard !taken[row * cols + col] else",
+      "new": "guard true else",
+      "expect": "killed"
+    },
+    {
+      "name": "board-side-unbounded",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "guard (1...Self.maxSide).contains(cols), (1...Self.maxSide).contains(rows) else",
+      "new": "guard cols > 0, rows > 0 else",
+      "expect": "killed"
+    },
+    {
+      "name": "v1-slot-throws",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "guard let b = PanelBudget.of(decoder) else { node = nil; return }",
+      "new": "guard let b = PanelBudget.of(decoder) else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: \"m\")) }",
+      "expect": "killed"
+    },
+    {
+      "name": "v1-children-read",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "        guard PanelBudget.of(decoder) != nil else { nodes = []; return }\n",
+      "new": "\n",
+      "expect": "killed"
+    },
+    {
+      "name": "empty-object-children",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "if let keyed = try? decoder.container(keyedBy: PanelKey.self), keyed.allKeys.isEmpty { nodes = []; return }",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "empty-object-records",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "guard try has(k), !PanelChildren.isEmptyObject(c, PanelKey(k)) else { return [] }",
+      "new": "guard try has(k) else { return [] }",
+      "expect": "killed"
+    },
+    {
+      "name": "value-whole-number-as-float",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "if d == d.rounded(), abs(d) < 1e15 { return String(Int64(d)) }",
+      "new": "",
+      "expect": "killed"
+    },
+    {
+      "name": "empty-id-accepted",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "        guard !s.isEmpty else { throw fail(\"\\(k) must not be empty\") }\n",
+      "new": "\n",
+      "expect": "killed"
+    },
+    {
+      "name": "form-root-accepted",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "case \"list\", \"detail\", \"grid\": tree = .view(try ExtensionViewNode(from: decoder))",
+      "new": "case \"list\", \"detail\", \"grid\", \"form\": tree = .view(try ExtensionViewNode(from: decoder))",
+      "expect": "killed"
+    },
+    {
+      "name": "cut-not-logged",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+      "old": "if let cut = decoded.cut { log(key.extensionID, \"panel \\(key.viewID): \\(cut)\") }",
+      "new": "",
+      "expect": "killed"
+    }
+  ]
+}

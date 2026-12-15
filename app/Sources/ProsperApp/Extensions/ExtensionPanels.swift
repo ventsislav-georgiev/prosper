@@ -1,11 +1,12 @@
 import AppKit
 import Foundation
+import os
 import SwiftUI
 
 // #2619 (docs/extension-api-v2.md section 8, phase 2a): Lua live panels. An extension declares
 // `[[contributes.views]] kind = "panel"` and owns one window per such view: host.panel.open / update / close push
-// v1 trees (list, detail, grid) into it, row and button actions come back as the `panel.action` event, a close by the
-// person as `panel.closed`, and an optional manifest hotkey toggles it. ExtensionPanels holds the state and every
+// v1 trees (list, detail, grid) and, since #2621, boards and panel node kinds (ExtensionPanelNodes.swift) into it,
+// row and button actions come back as the `panel.action` event, a close by the person as `panel.closed`, and an optional manifest hotkey toggles it. ExtensionPanels holds the state and every
 // rule; the window itself is behind ExtensionPanelPresenting, so no row ever puts one on screen.
 
 // MARK: - Manifest fields
@@ -145,9 +146,9 @@ protocol ExtensionPanelPresenting: AnyObject {
     /// Show `key`'s window with `node`, creating it on first use. `frame` nil keeps the window where it is (it is
     /// already up). `activate`: a person asked for it (a command, the hotkey): activate Prosper and make the panel
     /// key; false: order it in without activating Prosper or taking the keys.
-    func show(_ key: ExtensionPanelKey, title: String, node: ExtensionViewNode, frame: NSRect?, activate: Bool)
+    func show(_ key: ExtensionPanelKey, title: String, node: ExtensionPanelTree, frame: NSRect?, activate: Bool)
     /// Replace the tree of `key`'s window, which is up.
-    func render(_ key: ExtensionPanelKey, node: ExtensionViewNode)
+    func render(_ key: ExtensionPanelKey, node: ExtensionPanelTree)
     /// Close `key`'s window without telling the extension (host.panel.close, disable, uninstall).
     func hide(_ key: ExtensionPanelKey)
     /// True while `key`'s window is the key window (the hotkey then hides it).
@@ -176,6 +177,12 @@ final class ExtensionPanels {
     /// True while the extension is loaded and live (reconcile sends panel.closed only then). AppDelegate wires the
     /// registry.
     var isLoaded: @MainActor (_ extensionID: String) -> Bool = { _ in false }
+    /// #2621: one line to the extension's log (a tree the limits cut). The live one is the extensions' os_log
+    /// category, the line prefixed with the extension id as host.log's are; rows pass a recorder.
+    var log: @MainActor (_ extensionID: String, _ line: String) -> Void = { ext, line in
+        ExtensionPanels.extensionLog.warning("\(ext, privacy: .public): \(line, privacy: .public)")
+    }
+    static let extensionLog = Logger(subsystem: "com.prosper.app", category: "extension")
     /// nil (headless, before wiring): the state still changes, nothing is shown.
     var presenter: ExtensionPanelPresenting?
     /// The visible frames: the active screen's and every screen's; nil when there is no screen.
@@ -187,9 +194,9 @@ final class ExtensionPanels {
 
     private struct State {
         var open: Bool
-        var tree: ExtensionViewNode
+        var tree: ExtensionPanelTree
         var lastShown: TimeInterval
-        var pending: ExtensionViewNode?
+        var pending: ExtensionPanelTree?
         var flushScheduled: Bool
     }
     private var states: [ExtensionPanelKey: State] = [:]
@@ -209,20 +216,23 @@ final class ExtensionPanels {
     func isOpen(_ key: ExtensionPanelKey) -> Bool { states[key]?.open == true }
 
     /// The tree `key`'s panel shows (or last showed); nil when it never opened or its extension went off.
-    func tree(_ key: ExtensionPanelKey) -> ExtensionViewNode? { states[key]?.tree }
+    func tree(_ key: ExtensionPanelKey) -> ExtensionPanelTree? { states[key]?.tree }
 
     // MARK: host.panel.*
 
-    /// The roots a panel takes in this phase (#2619): v1's list, detail and grid. nil for anything else.
-    static func decodeTree(_ json: String) -> ExtensionViewNode? {
-        guard let node = try? ExtensionViewNode.decode(json: json) else { return nil }
-        switch node {
-        case .list, .detail, .grid: return node
-        case .form, .loading, .converter, .chart: return nil
-        }
-    }
+    /// The roots a panel takes: v1's list, detail and grid (#2619) and the board (#2621), with the panel node kinds
+    /// inside them. nil for anything else, or a tree with an unknown kind, a missing field or a bad token.
+    static func decodeTree(_ json: String) -> ExtensionPanelTree? { ExtensionPanelTree.decode(json: json)?.tree }
 
-    static let badTree = "panel tree must be a list, detail or grid view"
+    static let badTree = "panel tree must be a list, detail, grid or board view of known node kinds and fields"
+
+    /// #2621: the tree to show, or nil after logging nothing (a bad tree is the call's error, not a log line). A tree
+    /// the limits cut writes one line to the extension's log.
+    private func decodeLogged(_ json: String, _ key: ExtensionPanelKey) -> ExtensionPanelTree? {
+        guard let decoded = ExtensionPanelTree.decode(json: json) else { return nil }
+        if let cut = decoded.cut { log(key.extensionID, "panel \(key.viewID): \(cut)") }
+        return decoded.tree
+    }
 
     /// The view when `viewID` names a panel of `extensionID`, else the error host.panel.* returns.
     private func panelView(_ extensionID: String, _ viewID: String) -> Result<ViewContribution, PanelError> {
@@ -241,8 +251,8 @@ final class ExtensionPanels {
         case .failure(let e): return e.message
         case .success(let found): v = found
         }
-        guard let node = Self.decodeTree(nodeJSON) else { return Self.badTree }
         let key = ExtensionPanelKey(extensionID: extensionID, viewID: viewID)
+        guard let node = decodeLogged(nodeJSON, key) else { return Self.badTree }
         let wasOpen = isOpen(key)
         states[key] = State(open: true, tree: node, lastShown: now(), pending: nil,
                             flushScheduled: states[key]?.flushScheduled ?? false)
@@ -254,8 +264,8 @@ final class ExtensionPanels {
     /// a burst is the one shown). A closed panel ignores it. nil on success (applied, queued or ignored), else the error.
     func update(extensionID: String, viewID: String, nodeJSON: String) -> String? {
         if case .failure(let e) = panelView(extensionID, viewID) { return e.message }
-        guard let node = Self.decodeTree(nodeJSON) else { return Self.badTree }
         let key = ExtensionPanelKey(extensionID: extensionID, viewID: viewID)
+        guard let node = decodeLogged(nodeJSON, key) else { return Self.badTree }
         guard var s = states[key], s.open else { return nil }
         let t = now()
         if !s.flushScheduled, t - s.lastShown >= Self.minUpdateInterval {
@@ -329,8 +339,8 @@ final class ExtensionPanels {
     }
 
     /// What a panel shows when the hotkey opens it before the extension ever filled it.
-    static func placeholder(_ v: ViewContribution) -> ExtensionViewNode {
-        .spinner(v.title, subtitle: "Waiting for the extension")
+    static func placeholder(_ v: ViewContribution) -> ExtensionPanelTree {
+        .view(.spinner(v.title, subtitle: "Waiting for the extension"))
     }
 
     /// The presenter's report: the person closed the window (close button, Esc, Cmd-W). Fires `panel.closed` once;
@@ -432,7 +442,7 @@ final class LiveExtensionPanelPresenter: ExtensionPanelPresenting {
 
     init(panels: ExtensionPanels) { self.panels = panels }
 
-    func show(_ key: ExtensionPanelKey, title: String, node: ExtensionViewNode, frame: NSRect?, activate: Bool) {
+    func show(_ key: ExtensionPanelKey, title: String, node: ExtensionPanelTree, frame: NSRect?, activate: Bool) {
         let win = windows[key] ?? makeWindow(key)
         win.title = title
         render(key, node: node)
@@ -445,9 +455,9 @@ final class LiveExtensionPanelPresenter: ExtensionPanelPresenting {
         }
     }
 
-    func render(_ key: ExtensionPanelKey, node: ExtensionViewNode) {
+    func render(_ key: ExtensionPanelKey, node: ExtensionPanelTree) {
         let content = AnyView(Themed {
-            ExtensionRenderedView(node: node, onAction: { [weak self] id, value, _ in
+            ExtensionPanelTreeView(tree: node, onAction: { [weak self] id, value, _ in
                 self?.panels?.action(key, id: id, value: value)
             })
         })

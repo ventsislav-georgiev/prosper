@@ -147,6 +147,8 @@ private struct ListRender: View {
                         if let sub = item.subtitle {
                             Text(sub).font(Neon.font(.caption)).foregroundColor(Neon.textSecondary)
                         }
+                        // #2621: a live panel row's own node (none in a v1 view).
+                        PanelInlineNodes(nodes: item.panelNodes, onAction: onAction)
                     }
                     Spacer()
                     if let acc = item.accessory {
@@ -185,6 +187,9 @@ private struct DetailRender: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                     .padding(sz(12))
+                // #2621: a live panel's nodes under the markdown (none in a v1 view).
+                PanelInlineNodes(nodes: node.children?.nodes ?? [], onAction: onAction)
+                    .padding(.horizontal, sz(12))
             }
             if !node.allActions.isEmpty {
                 ActionBar(actions: node.allActions) { id, value in onAction(id, value, [:]) }
@@ -225,6 +230,7 @@ private struct GridRender: View {
                         if let sub = item.subtitle {
                             Text(sub).font(Neon.font(.caption2)).foregroundColor(Neon.textSecondary)
                         }
+                        PanelInlineNodes(nodes: item.panelNodes, onAction: onAction)   // #2621
                     }
                     .frame(maxWidth: .infinity).padding(sz(8))
                     .background(

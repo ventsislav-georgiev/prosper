@@ -25,14 +25,14 @@ private final class PanelPresenterRecorder: ExtensionPanelPresenting {
         case hide(String)
     }
     var calls: [Call] = []
-    var nodes: [ExtensionViewNode] = []
+    var nodes: [ExtensionPanelTree] = []
     var focused: Set<String> = []
 
-    func show(_ key: ExtensionPanelKey, title: String, node: ExtensionViewNode, frame: NSRect?, activate: Bool) {
+    func show(_ key: ExtensionPanelKey, title: String, node: ExtensionPanelTree, frame: NSRect?, activate: Bool) {
         calls.append(.show(key.viewID, frame, activate))
         nodes.append(node)
     }
-    func render(_ key: ExtensionPanelKey, node: ExtensionViewNode) {
+    func render(_ key: ExtensionPanelKey, node: ExtensionPanelTree) {
         calls.append(.render(key.viewID))
         nodes.append(node)
     }
@@ -244,7 +244,7 @@ final class ExtensionPanelsTests: XCTestCase {
         clock.t += 1
         XCTAssertTrue(panels.update(extensionID: ext, viewID: "board", nodeJSON: listTree("two")) == nil)
         XCTAssertEqual(presenter.calls.last, .render("board"))
-        XCTAssertEqual(presenter.nodes.last, try ExtensionViewNode.decode(json: listTree("two")))
+        XCTAssertEqual(presenter.nodes.last, .view(try ExtensionViewNode.decode(json: listTree("two"))))
         panels.close(extensionID: ext, viewID: "board")
         XCTAssertEqual(presenter.calls.last, .hide("board"))
         XCTAssertFalse(panels.isOpen(key))
@@ -270,7 +270,8 @@ final class ExtensionPanelsTests: XCTestCase {
                        "unknown view \"board\"", "another extension's view is unknown")
         XCTAssertEqual(panels.open(extensionID: ext, viewID: "side", nodeJSON: listJSON, activate: true),
                        "view \"side\" is not a panel")
-        for tree in [#"{"type":"form","fields":[]}"#, #"{"type":"loading"}"#, "not json", #"{"type":"board"}"#] {
+        for tree in [#"{"type":"form","fields":[]}"#, #"{"type":"loading"}"#, "not json", #"{"type":"board"}"#,
+                     #"{"type":"board","cols":1,"rows":1,"cells":[{"x":0,"y":0,"child":{"type":"nope"}}]}"#] {
             XCTAssertEqual(panels.open(extensionID: ext, viewID: "board", nodeJSON: tree, activate: true),
                            ExtensionPanels.badTree, tree)
         }
@@ -279,7 +280,8 @@ final class ExtensionPanelsTests: XCTestCase {
         XCTAssertEqual(panels.update(extensionID: ext, viewID: "side", nodeJSON: listJSON), "view \"side\" is not a panel")
         XCTAssertEqual(panels.update(extensionID: ext, viewID: "board", nodeJSON: "{}"), ExtensionPanels.badTree)
         XCTAssertEqual(presenter.calls, [])
-        for tree in [listJSON, #"{"type":"detail","markdown":"x"}"#, #"{"type":"grid","items":[]}"#] {
+        for tree in [listJSON, #"{"type":"detail","markdown":"x"}"#, #"{"type":"grid","items":[]}"#,
+                     #"{"type":"board","cols":1,"rows":1,"cells":{}}"#] {
             XCTAssertTrue(ExtensionPanels.decodeTree(tree) != nil, tree)
         }
     }
@@ -294,7 +296,7 @@ final class ExtensionPanelsTests: XCTestCase {
         clock.t += 1
         XCTAssertTrue(panels.update(extensionID: ext, viewID: "board", nodeJSON: listTree("two")) == nil)
         XCTAssertEqual(presenter.calls.count, 2, "show and hide only")
-        XCTAssertEqual(panels.tree(key), try ExtensionViewNode.decode(json: listTree("one")))
+        XCTAssertEqual(panels.tree(key), .view(try ExtensionViewNode.decode(json: listTree("one"))))
         XCTAssertEqual(clock.scheduled.count, 0)
     }
 
@@ -314,12 +316,12 @@ final class ExtensionPanelsTests: XCTestCase {
         clock.runScheduled()
         XCTAssertEqual(presenter.calls.last, .render("board"))
         XCTAssertEqual(presenter.calls.count, 2)
-        XCTAssertEqual(presenter.nodes.last, try ExtensionViewNode.decode(json: listTree("two")), "the latest wins")
+        XCTAssertEqual(presenter.nodes.last, .view(try ExtensionViewNode.decode(json: listTree("two"))), "the latest wins")
         clock.t = 100.25
         _ = panels.update(extensionID: ext, viewID: "board", nodeJSON: listTree("three"))
         XCTAssertEqual(presenter.calls.count, 3, "past the interval: at once")
         XCTAssertEqual(clock.scheduled.count, 0)
-        XCTAssertEqual(presenter.nodes.last, try ExtensionViewNode.decode(json: listTree("three")))
+        XCTAssertEqual(presenter.nodes.last, .view(try ExtensionViewNode.decode(json: listTree("three"))))
     }
 
     /// A flush that comes after the panel closed shows nothing.
@@ -397,7 +399,7 @@ final class ExtensionPanelsTests: XCTestCase {
         _ = panels.open(extensionID: ext, viewID: "board", nodeJSON: listTree("kept"), activate: false)
         panels.userClosed(key)
         panels.toggle(extensionID: ext, viewID: "board")
-        XCTAssertEqual(presenter.nodes.last, try ExtensionViewNode.decode(json: listTree("kept")))
+        XCTAssertEqual(presenter.nodes.last, .view(try ExtensionViewNode.decode(json: listTree("kept"))))
         XCTAssertEqual(presenter.calls.last, .show("board", NSRect(x: 400, y: 228, width: 640, height: 420), true))
     }
 
@@ -584,6 +586,22 @@ final class ExtensionPanelHostTests: XCTestCase {
         XCTAssertTrue(calls.dropFirst().first?.hasPrefix("update board ") == true)
         XCTAssertEqual(calls.dropFirst(2).first, "close board")
         XCTAssertEqual(calls.last, #"update board {"type":"grid","items":[]}"#)
+    }
+
+    /// #2621: a board built as a Lua table (empty tables, integers, booleans) reaches the services as JSON that decodes
+    /// to the board it describes.
+    func testABoardFromLuaDecodes() throws {
+        let svc = PanelServicesRecorder()
+        let rt = try lua(svc)
+        let board = #"{ type = "board", cols = 2, rows = 1, cells = { { x = 0, y = 0, title = "Main", child = { type = "stack", children = {} } }, { x = 1, y = 0, w = 1, h = 1, child = { type = "disclosure", title = "More", expanded = true, children = { { type = "button", title = "Go", action = "go" } } } } } }"#
+        XCTAssertEqual(try run(rt, "return tostring(host.panel.open(\"board\", \(board)))"), "true")
+        let json = String(svc.calls.first?.split(separator: " ", maxSplits: 4).last ?? "")
+        XCTAssertEqual(ExtensionPanelTree.decode(json: json)?.tree, .board(BoardNode(title: nil, cols: 2, rows: 1, cells: [
+            BoardCell(x: 0, y: 0, w: 1, h: 1, title: "Main", child: .stack(PanelStack(axis: .vertical, spacing: .medium, children: []))),
+            BoardCell(x: 1, y: 0, w: 1, h: 1, title: nil, child: .disclosure(PanelDisclosure(
+                title: "More", expanded: true,
+                children: [.button(PanelButton(title: "Go", action: "go", value: nil, tone: .neutral))]))),
+        ])), json)
     }
 
     /// The panel takes the keys only for a person's call, and opts.activate = false keeps even that quiet.

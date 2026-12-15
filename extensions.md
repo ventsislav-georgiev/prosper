@@ -205,7 +205,7 @@ anchor = "top"          # optional: "top" drops down at the top centre of the ac
 
 Only `kind = "panel"` is wired. A `sidebar` or `overlay` view still loads, with one warning line in the extension's load log, and does nothing. A `size` that is not `WxH`, an unknown `anchor` and a `hotkey` that does not parse (or has no modifier) are ignored with one warning line each; a size below 320x240 is raised to it.
 
-- `host.panel.open(id, tree [, opts])` → `true | nil, err` opens the panel's window with `tree`, or raises it with the tree replaced. `err` names an unknown view id, a view that is not a panel, or a tree that is not a `list`, `detail` or `grid` (`host.ui.list{…}`, `host.ui.detail{…}`, `host.ui.grid{…}` or their `host.ui.render` string). The panel takes the keyboard only when a person at this Mac started the call: a palette run, a hotkey press, or a Prosper button the person clicked. Opened from a timer, an event, the iPhone's Remote Terminal, an agent's `actions.run` or the Settings › Shortcuts listing, it appears without activating Prosper. `opts = { activate = false }` keeps it quiet even from a person's run.
+- `host.panel.open(id, tree [, opts])` → `true | nil, err` opens the panel's window with `tree`, or raises it with the tree replaced. `err` names an unknown view id, a view that is not a panel, or a tree that is not a `list`, `detail`, `grid` (`host.ui.list{…}`, `host.ui.detail{…}`, `host.ui.grid{…}` or their `host.ui.render` string) or `board`, or that holds an unknown node kind, a missing field or a bad token (see "Panel trees" below). The panel takes the keyboard only when a person at this Mac started the call: a palette run, a hotkey press, or a Prosper button the person clicked. Opened from a timer, an event, the iPhone's Remote Terminal, an agent's `actions.run` or the Settings › Shortcuts listing, it appears without activating Prosper. `opts = { activate = false }` keeps it quiet even from a person's run.
 - `host.panel.update(id, tree)` → `true | nil, err` replaces the tree. Updates are applied at most 10 times a second, and the latest one wins. While the panel is closed an update is dropped (it still returns `true`).
 - `host.panel.close(id)` closes the panel. It sends no `panel.closed`.
 
@@ -217,6 +217,65 @@ Events come through `[[contributes.events]]`, like the other events (section 5),
 | `panel.closed` | `{ view }` | the person closed the panel (close button, Esc, ⌘W, or its hotkey while it is in front) |
 
 The hotkey shows the panel and makes it key, raises it if it is up behind other windows, or closes it if it is in front. Shown by the hotkey before the extension ever opened it, the panel shows a spinner until the next `host.panel.update`. Each panel's size and position are saved per extension and view. Turning the extension off, revoking its trust or uninstalling it closes its panels; reinstalling or reloading it keeps an open panel up, showing the last tree until the next update.
+
+#### Panel trees
+
+A panel's root is a `list`, `detail` or `grid` (as in `host.ui`) or a `board`. Inside them go the panel node kinds below:
+
+- a list or grid item's `content` is one node, drawn under the item's text;
+- a detail's `children` is a list of nodes, drawn under its markdown;
+- a board cell's `child` is one node;
+- `stack`, `card`, `disclosure` and `flow` hold a `children` list.
+
+Outside a panel (a view command, `host.window`) these fields are ignored. Every field is a value or a named token, never points or colours: Prosper draws each node in the current theme.
+
+- `spacing`: `none`, `small`, `medium` or `large`.
+- `tone`: `neutral` (the default), `positive`, `warning` or `critical`.
+- `emphasis`: `subtle`, `normal` (the default) or `strong`.
+- `state`: `idle`, `working`, `blocked` or `done`, the words dch uses for a session.
+
+A `board` is a grid of `cols` x `rows` squares, each from 1 to 12. Its `cells` each take a rectangle of the grid: `x` and `y` count from 0, and `w` and `h` (default 1) are in squares. Each cell has an optional `title` and an optional `child`. A cell that leaves the grid or overlaps another cell is an error.
+
+```lua
+host.panel.open("board", {
+    type = "board", title = "Sessions", cols = 3, rows = 2,
+    cells = {
+        { x = 0, y = 0, w = 2, h = 2, title = "Running", child = { type = "stack", children = {
+            { type = "session", name = "api", state = "working", detail = "running tests" },
+            { type = "session", name = "api-qa", state = "blocked" },
+        } } },
+        { x = 2, y = 0, title = "Open", child = { type = "value", value = 3, label = "questions", tone = "warning" } },
+        { x = 2, y = 1, child = { type = "button", title = "Refresh", action = "refresh" } },
+    },
+})
+```
+
+The node kinds, one example each:
+
+| Kind | Fields | Example |
+| ---- | ------ | ------- |
+| `stack` | `children`, `axis` (`vertical` default, or `horizontal`), `spacing` (default `medium`) | `{ type = "stack", axis = "horizontal", spacing = "small", children = { … } }` |
+| `text` | `text`, `markdown` (default `false`) | `{ type = "text", text = "Deploy **paused**", markdown = true }` |
+| `value` | `value` (text or a number), `label`, `tone` | `{ type = "value", value = 42, label = "open PRs", tone = "positive" }` |
+| `meta` | `text`: a small secondary line | `{ type = "meta", text = "updated 2 min ago" }` |
+| `header` | `title`, `subtitle` | `{ type = "header", title = "api", subtitle = "main" }` |
+| `card` | `children`, `title`, `emphasis`, `accent` (a session name: its accent colour on the edge), `tone` | `{ type = "card", title = "Review", accent = "api", tone = "warning", children = { … } }` |
+| `session` | `name`, `state`, `detail` | `{ type = "session", name = "api", state = "working", detail = "tests" }` |
+| `badge` | `text`, `tone` | `{ type = "badge", text = "3 failing", tone = "critical" }` |
+| `state` | `state`, `label` (default: the state's own word) | `{ type = "state", state = "blocked" }` |
+| `status` | `text`, `tone`: a dot and a line | `{ type = "status", text = "CI green", tone = "positive" }` |
+| `link` | `url` (http or https only), `title` (default: the URL) | `{ type = "link", title = "Docs", url = "https://example.com/docs" }` |
+| `empty` | `title`, `text` | `{ type = "empty", title = "Nothing here", text = "No sessions are running" }` |
+| `divider` | none | `{ type = "divider" }` |
+| `disclosure` | `title`, `children`, `expanded` (default `false`) | `{ type = "disclosure", title = "Details", children = { … } }` |
+| `gate` | `title`, `stages`: `{ title, state }` with `pending` (default), `active`, `passed` or `failed` | `{ type = "gate", stages = { { title = "build", state = "passed" }, { title = "review", state = "active" } } }` |
+| `button` | `title`, `action` (an id), `value`, `tone` | `{ type = "button", title = "Refresh", action = "refresh", value = "api" }` |
+| `detail` | `rows`: `{ label, value }` | `{ type = "detail", rows = { { label = "Branch", value = "main" }, { label = "Ahead", value = 2 } } }` |
+| `flow` | `children`, `spacing` (default `small`): children left to right, wrapping | `{ type = "flow", children = { { type = "badge", text = "a" }, { type = "badge", text = "b" } } }` |
+
+A `button` press sends `panel.action` with `{ view, action, value? }`. A `link` click opens the page in the browser. Text is always shown as written. A `text` node is read as markdown only with `markdown = true`, and then only inline markdown; a markdown link that is not http(s) is shown as plain text.
+
+A tree has limits: 8 levels deep (the root is the first), 200 nodes (gate stages and detail rows count as nodes), 4,000 characters per string and 64 per `action` id. A tree over them is cut, not refused. Nodes past the depth or past the 200th are dropped, and longer strings and ids are truncated. One line about it goes to the extension's log, and the rest is shown. An unknown kind, a missing or mistyped field, or an unknown token is refused instead: `open` and `update` return `nil, err`.
 
 A clock panel, updated by a durable timer:
 

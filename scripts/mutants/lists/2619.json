@@ -38,13 +38,6 @@
    "expect": "killed"
   },
   {
-   "name": "tree-accepts-form",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
-   "old": "case .form, .loading, .converter, .chart: return nil",
-   "new": "case .form, .loading, .converter, .chart: return node",
-   "expect": "killed"
-  },
-  {
    "name": "toggle-never-hides",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
    "old": "if presenter?.isFocused(key) == true {",
