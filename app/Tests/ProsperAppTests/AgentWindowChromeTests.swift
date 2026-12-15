@@ -961,12 +961,16 @@ extension AgentWindowD1Tests {
             let size = CGSize(width: 1000, height: 680)
             for dark in [true, false] {
                 ThemeRuntime.palette = dark ? saved.1 : Self.lightPalette
-                for backing: CGFloat in [1, 2] {
+                for backing: CGFloat in [1, 2] { try quietAttempt([ThemeStore.shared.objectWillChange, m.objectWillChange]) { attempt in
+                    // #2602 (CI flake, light-x1 backdrop alpha 0.91 while the other three renders passed): a render that a
+                    // publish of the theme store or the model reached is redone on a new host (quietAttempt); the checks
+                    // below run for the kept render only, and the message names the attempt and the settle.
                     ThemeRuntime.opacity = 0.35
-                    let tag = "\(dark ? "dark" : "light")-x\(Int(backing))"
+                    let tag = "\(dark ? "dark" : "light")-x\(Int(backing)), attempt \(attempt)"
                     let rep = try renderOver(AgentWindowRootView(model: m, scrolls: false), size: size, canvas: .clear,
                                              dark: dark, backing: backing)
-                    try saveTo860(rep, "881-terminal-o0.35-\(tag)")
+                    let settle = Self.lastSettle
+                    try saveTo860(rep, "881-terminal-o0.35-\(dark ? "dark" : "light")-x\(Int(backing))")
                     // The lower half of the detail column (well under the header), one backing pixel in.
                     let px = 1 / backing
                     let area = CGRect(x: AgentWindowModel.fullSidebarWidth + 1 + px, y: size.height / 2, width: size.width - AgentWindowModel.fullSidebarWidth - 1 - 2 * px,
@@ -979,13 +983,16 @@ extension AgentWindowD1Tests {
                             seen += 1
                         }
                     }
-                    XCTAssertGreaterThan(pt2(seen, rep, size), 700 * 330, "the terminal area (\(tag))")
-                    XCTAssertEqual(lowest, 255, "opacity 0.35: the terminal is opaque at every pixel (\(tag))")
+                    let area2 = pt2(seen, rep, size), low = lowest
                     // The header's top-left padding is the backdrop: see-through at the low opacity (r1: alpha
                     // 0.38 there, the header band's faint fill over the 0.35 backdrop).
                     let backdrop = try XCTUnwrap(pixel(rep, CGPoint(x: AgentWindowModel.fullSidebarWidth + 1 + 5, y: 4), in: size))
-                    XCTAssertLessThan(backdrop.alphaComponent, 0.5, "the body's backdrop fades (\(tag))")
-                }
+                    return [{
+                        XCTAssertGreaterThan(area2, 700 * 330, "the terminal area (\(tag))")
+                        XCTAssertEqual(low, 255, "opacity 0.35: the terminal is opaque at every pixel (\(tag))")
+                        XCTAssertLessThan(backdrop.alphaComponent, 0.5, "the body's backdrop fades (\(tag), \(self.rgba(backdrop)); \(settle))")
+                    }]
+                } }
             }
         }
     }

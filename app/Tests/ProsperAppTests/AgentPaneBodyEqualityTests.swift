@@ -44,46 +44,82 @@ extension AgentWindowD1Tests {
     /// no surviving pane but the ones whose focus moved.
     @MainActor
     func testPaneSwitchAndOpenCloseEvaluateOnlyChangedPanes() {
+        paneSwitchRow(strayAt: nil)
+    }
+
+    /// #2602: CI's failure made on purpose: a theme store publish (what a theme select's late asset Task sends) in the first
+    /// attempt's first switch redraws all three panes, the empty one too, and that attempt is dropped; the second keeps the rule.
+    @MainActor
+    func testPaneSwitchRowRedoesTheAttemptAStrayThemePublishReached() {
+        let (kept, stray, all) = paneSwitchRow(strayAt: 1)
+        XCTAssertEqual(kept, 2, "the attempt the stray publish reached is redone")
+        XCTAssertEqual(all.count, 3)
+        XCTAssertEqual(stray, all, "the stray publish redraws every pane (CI's failure)")
+    }
+
+    /// The counting row's body (#2602: a fresh rig per attempt; an attempt a theme store publish reached is redone,
+    /// quietAttempt; the body counts are checked for the kept attempt only, the model's own answers in every attempt).
+    /// `strayAt`: the attempt whose first switch also gets a theme store publish (nil: none). Returns the attempt kept, the
+    /// panes the stray step drew and the stray attempt's panes.
+    @MainActor
+    @discardableResult
+    func paneSwitchRow(strayAt: Int?) -> (kept: Int, stray: Set<UUID>, all: Set<UUID>) {
+        var stray = Set<UUID>(), all = Set<UUID>(), kept = 0
         withPaneMenu(true) {
-            let (_, m, win, spin) = paneBodyRig([paneTarget("api"), paneTarget("web"), nil])
-            defer { win.contentView = nil; win.close(); m.close() }
-            let ids = m.layout.order
-            XCTAssertEqual(ids.count, 3, "three panes")
-            guard ids.count == 3, let empty = ids.last else { return }
-            withPaneBodies { take in
-                var prev = m.layout.focused
-                for n in ["web", "api", "web"] {
-                    m.select(paneRowID(n))
+            kept = quietAttempt { attempt in
+                let (_, m, win, spin) = paneBodyRig([paneTarget("api"), paneTarget("web"), nil])
+                defer { win.contentView = nil; win.close(); m.close() }
+                let ids = m.layout.order
+                XCTAssertEqual(ids.count, 3, "three panes")
+                guard ids.count == 3, let empty = ids.last else { return [] }
+                var checks: [() -> Void] = []
+                let tag = "attempt \(attempt)"
+                withPaneBodies { take in
+                    var prev = m.layout.focused
+                    for (i, n) in ["web", "api", "web"].enumerated() {
+                        m.select(paneRowID(n))
+                        let strayHere = attempt == strayAt && i == 0
+                        if strayHere { ThemeStore.shared.objectWillChange.send() }
+                        spin()
+                        let now = m.layout.focused, p = prev, drawn = Set(take())
+                        if strayHere { (stray, all) = (drawn, Set(ids)) }
+                        XCTAssertNotEqual(now, prev, "a shown session focuses its pane: \(n)")
+                        checks.append { XCTAssertEqual(drawn, [p, now], "only the old and the new focus redraw: \(n) (\(tag))") }
+                        prev = now
+                    }
+                    m.select(paneRowID("docs"))   // an unshown session goes into the focused pane
                     spin()
-                    let now = m.layout.focused
-                    XCTAssertNotEqual(now, prev, "a shown session focuses its pane: \(n)")
-                    XCTAssertEqual(Set(take()), [prev, now], "only the old and the new focus redraw: \(n)")
-                    prev = now
+                    let docs = Set(take()), p = prev
+                    checks.append { XCTAssertEqual(docs, [p], "only the focused pane redraws for a new session in it (\(tag))") }
+                    m.objectWillChange.send()   // a bare publish: nothing drawn changed
+                    spin()
+                    let bare = take()
+                    checks.append { XCTAssertEqual(bare, [], "a bare publish evaluates no pane body (\(tag))") }
+                    XCTAssertTrue(m.layout.order.contains(empty), "the empty pane is still there")
+
+                    let before = m.layout.focused, survivors = Set(m.layout.order)
+                    XCTAssertTrue(m.perform(.split(.columns)), "split, not refused")
+                    spin()
+                    let split = Set(take()).intersection(survivors), splitFocus = m.layout.focused
+                    XCTAssertEqual(m.layout.order.count, 4)
+                    checks.append {
+                        XCTAssertTrue(split.isSubset(of: [before, splitFocus]), "a split redraws no other survivor: \(split) (\(tag))")
+                        XCTAssertTrue(split.contains(before), "the pane that lost the focus redraws (probe live) (\(tag))")
+                    }
+
+                    let closing = m.layout.focused, left = Set(m.layout.order).subtracting([closing])
+                    XCTAssertTrue(m.perform(.closePane), "close the new pane")
+                    spin()
+                    let closed = Set(take()).intersection(left), closeFocus = m.layout.focused
+                    checks.append {
+                        XCTAssertTrue(closed.isSubset(of: [closeFocus]), "a close redraws only the pane that took the focus: \(closed) (\(tag))")
+                    }
                 }
-                m.select(paneRowID("docs"))   // an unshown session goes into the focused pane
-                spin()
-                XCTAssertEqual(Set(take()), [prev], "only the focused pane redraws for a new session in it")
-                m.objectWillChange.send()   // a bare publish: nothing drawn changed
-                spin()
-                XCTAssertEqual(take(), [], "a bare publish evaluates no pane body")
-                XCTAssertTrue(m.layout.order.contains(empty), "the empty pane is still there")
-
-                let before = m.layout.focused, survivors = Set(m.layout.order)
-                XCTAssertTrue(m.perform(.split(.columns)), "split, not refused")
-                spin()
-                let split = Set(take()).intersection(survivors)
-                XCTAssertEqual(m.layout.order.count, 4)
-                XCTAssertTrue(split.isSubset(of: [before, m.layout.focused]), "a split redraws no other survivor: \(split)")
-                XCTAssertTrue(split.contains(before), "the pane that lost the focus redraws (probe live)")
-
-                let closing = m.layout.focused, left = Set(m.layout.order).subtracting([closing])
-                XCTAssertTrue(m.perform(.closePane), "close the new pane")
-                spin()
-                let closed = Set(take()).intersection(left)
-                XCTAssertTrue(closed.isSubset(of: [m.layout.focused]), "a close redraws only the pane that took the focus: \(closed)")
+                XCTAssertFalse(win.isVisible, "never shown")
+                return checks
             }
-            XCTAssertFalse(win.isVisible, "never shown")
         }
+        return (kept, stray, all)
     }
 
     /// Every drawn value still redraws its pane through the equalities: the session's state in an unfocused pane, the

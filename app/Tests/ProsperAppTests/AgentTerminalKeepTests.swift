@@ -581,6 +581,10 @@ final class AgentTerminalKeepTests: XCTestCase {
         let resigns = va.surfaceResigns
         sent = []
         active(0)
+        // #2602 (CI flake, [] after one 50 ms turn in a row the loaded runner stalled for 8.6 s): the pair comes from one
+        // main-queue hop (setPassive's DispatchQueue.main.async to activated). Wait for it with a deadline, then one more
+        // turn, so a third focus call still shows in the exact match below.
+        wait("the restore's focus pair", timeout: 5) { sent.count >= 2 }
         spin()
         XCTAssertEqual(sent, [false, true], "the app switch's pair: focus-out then focus-in")
         XCTAssertEqual(va.surfaceResigns, resigns, "no NSView resign on the first responder")

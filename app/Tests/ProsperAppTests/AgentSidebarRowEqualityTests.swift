@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
@@ -15,6 +16,34 @@ extension AgentWindowD1Tests {
         AgentSidebarRowView.bodyProbe = { seen.append($0) }
         defer { AgentSidebarRowView.bodyProbe = nil }
         try body { defer { seen = [] }; return seen }
+    }
+
+    /// #2602 (CI flake): every sidebar row and pane body observes ThemeStore.shared itself (their liveTheme, which no `==`
+    /// sees), so one store publish re-runs them all. An earlier row leaves such a publish pending: a theme select's asset
+    /// Task hops back to the main actor later and assigns `images` even when there are none (ThemeStore.select), and on a
+    /// loaded runner it lands inside the next counting row (s2 -> s6 drew all six rows after the retheme rows). Runs
+    /// `attempt` (which builds its own rig) up to `tries` times while counting the publishes of `publishers`; an attempt
+    /// that saw one is dropped and redone, and only the kept attempt's `checks` run. The last attempt is kept whatever it
+    /// saw, so a row is never weaker than one plain run. Returns the attempt number kept (1-based). `publishers` nil: the
+    /// theme store's alone.
+    @MainActor
+    @discardableResult
+    func quietAttempt(_ publishers: [ObservableObjectPublisher]? = nil, tries: Int = 3,
+                      _ attempt: (_ n: Int) throws -> [() -> Void]) rethrows -> Int {
+        final class Count { var n = 0 }
+        let watched = publishers ?? [ThemeStore.shared.objectWillChange]
+        var n = 0
+        while true {
+            n += 1
+            let seen = Count()
+            let subs = watched.map { $0.sink { _ in seen.n += 1 } }
+            let checks = try withExtendedLifetime(subs) { try attempt(n) }   // counting until the attempt returns
+            if seen.n == 0 || n >= tries {
+                if n > 1 { print("#2602 quietAttempt: kept attempt \(n) of \(tries) (\(seen.n) publish(es) in it)") }
+                checks.forEach { $0() }
+                return n
+            }
+        }
     }
 
     /// The real sidebar hosted offscreen over `names` (idle, no group), the model visible; closed by the caller's defer.
@@ -35,27 +64,91 @@ extension AgentWindowD1Tests {
     /// row, 6 per switch in lag1778a's probe: the row's openPR closure made every row unequal).
     @MainActor
     func testSessionSwitchRedrawsOnlyTheTwoRowsWhoseSelectionChanged() {
+        sessionSwitchRow(strayAt: nil)
+    }
+
+    /// #2602: CI's s2 -> s6 failure made on purpose: a theme store publish (what a theme select's late asset Task sends)
+    /// in the first attempt's s2 -> s6 switch redraws all six rows, and that attempt is dropped; the second keeps the rule.
+    @MainActor
+    func testSessionSwitchRowRedoesTheAttemptAStrayThemePublishReached() {
+        let (kept, stray) = sessionSwitchRow(strayAt: 1)
+        XCTAssertEqual(kept, 2, "the attempt the stray publish reached is redone")
+        XCTAssertEqual(Set(stray), ["s1", "s2", "s3", "s4", "s5", "s6"], "the stray publish redraws every row (CI's failure): \(stray)")
+    }
+
+    /// The counting row's body (#2602: a fresh rig per attempt; an attempt a theme store publish reached is redone,
+    /// quietAttempt). `strayAt`: the attempt whose s2 -> s6 switch also gets a theme store publish (nil: none). Returns
+    /// the attempt kept and the bodies the stray step drew.
+    @MainActor
+    @discardableResult
+    func sessionSwitchRow(strayAt: Int?) -> (kept: Int, stray: [String]) {
+        var stray: [String] = []
+        var kept = 0
         withCachePrefs {
-            let names = ["s1", "s2", "s3", "s4", "s5", "s6"]
-            let (_, m, win, spin) = rowRig(names)
-            defer { win.contentView = nil; win.close(); m.close() }
-            withRowBodies { take in
-                m.click(live("s1"))
-                spin()
-                _ = take()   // the first draw (and whatever selection the model started with)
-                var prev = "s1"
-                for n in ["s4", "s2", "s6", "s1"] {
-                    m.click(live(n))
+            kept = quietAttempt { attempt in
+                let names = ["s1", "s2", "s3", "s4", "s5", "s6"]
+                let (_, m, win, spin) = rowRig(names)
+                defer { win.contentView = nil; win.close(); m.close() }
+                var checks: [() -> Void] = []
+                withRowBodies { take in
+                    m.click(live("s1"))
                     spin()
-                    XCTAssertEqual(m.selection, live(n))
-                    let bodies = take()
-                    XCTAssertEqual(Set(bodies), [prev, n], "only the old and the new selection redraw: \(prev) -> \(n)")
-                    XCTAssertEqual(bodies.count, 2, "one body each: \(prev) -> \(n), drew \(bodies)")
-                    prev = n
+                    _ = take()   // the first draw (and whatever selection the model started with)
+                    var prev = "s1"
+                    for n in ["s4", "s2", "s6", "s1"] {
+                        m.click(live(n))
+                        let strayHere = attempt == strayAt && n == "s6"
+                        if strayHere { ThemeStore.shared.objectWillChange.send() }
+                        spin()
+                        XCTAssertEqual(m.selection, live(n))
+                        let bodies = take(), p = prev
+                        if strayHere { stray = bodies }
+                        checks.append {
+                            XCTAssertEqual(Set(bodies), [p, n], "only the old and the new selection redraw: \(p) -> \(n) (attempt \(attempt))")
+                            XCTAssertEqual(bodies.count, 2, "one body each: \(p) -> \(n), drew \(bodies) (attempt \(attempt))")
+                        }
+                        prev = n
+                    }
                 }
+                XCTAssertFalse(win.isVisible, "never shown")
+                return checks
             }
-            XCTAssertFalse(win.isVisible, "never shown")
         }
+        return (kept, stray)
+    }
+
+    /// #2602: quietAttempt keeps the first attempt no watched publish reached and runs only its checks; a publish in
+    /// every attempt keeps the last (never fewer checks than one plain run); a publisher not watched changes nothing.
+    @MainActor
+    func testQuietAttemptRedoesOnlyAnAttemptAPublishReached() {
+        let p = ObservableObjectPublisher(), other = ObservableObjectPublisher()
+        var ran: [Int] = []
+        XCTAssertEqual(quietAttempt([p]) { n in [{ ran.append(n) }] }, 1, "a quiet attempt is kept")
+        XCTAssertEqual(ran, [1])
+        ran = []
+        XCTAssertEqual(quietAttempt([p]) { n in
+            if n == 1 { p.send() }
+            return [{ ran.append(n) }]
+        }, 2, "a publish in the first attempt: the second is kept")
+        XCTAssertEqual(ran, [2], "only the kept attempt's checks run")
+        ran = []
+        XCTAssertEqual(quietAttempt([p], tries: 3) { n in
+            p.send()
+            return [{ ran.append(n) }]
+        }, 3, "a publish in every attempt: the last is kept")
+        XCTAssertEqual(ran, [3])
+        ran = []
+        XCTAssertEqual(quietAttempt([p]) { n in
+            other.send()
+            return [{ ran.append(n) }]
+        }, 1, "an unwatched publisher")
+        XCTAssertEqual(ran, [1])
+        ran = []
+        XCTAssertEqual(quietAttempt { n in
+            if n == 1 { ThemeStore.shared.objectWillChange.send() }
+            return [{ ran.append(n) }]
+        }, 2, "nil watches the theme store")
+        XCTAssertEqual(ran, [2])
     }
 
     /// Every drawn change still redraws its row through the equality: a state change (title line, detail, age), a new
