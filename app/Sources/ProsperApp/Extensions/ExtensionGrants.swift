@@ -94,8 +94,8 @@ struct GrantEntry: Codable, Sendable, Equatable {
 final class ExtensionGrantStore: @unchecked Sendable {
     static let shared = ExtensionGrantStore()
 
-    /// Posted on `center` whenever a grant an extension held is taken away (revoke, revokeAll, setGrant off; the
-    /// registry's uninstall, untrust and forgetStoredTrust call revokeAll).
+    /// Posted on `center` whenever a grant an extension held is taken away (revoke, revokeAll, dropUnrequested, setGrant
+    /// off; the registry's uninstall, untrust and forgetStoredTrust call revokeAll, its installLocal dropUnrequested).
     /// userInfo: "id" (String), "grants" ([String], the grant names taken away). Streams and subscriptions observe it.
     static let didRevoke = Notification.Name("ExtensionGrantStore.didRevoke")
     /// Posted on `center` when a grant's scope changes (setScope). userInfo: "id" (String), "grants" ([String], the one
@@ -108,6 +108,9 @@ final class ExtensionGrantStore: @unchecked Sendable {
     private let lock = NSLock()
     /// id -> grant name -> entry. Names are kept as strings so a grant a newer Prosper wrote survives a round trip.
     private var table: [String: [String: GrantEntry]]   // guarded by `lock`
+    /// #2649: id -> how many times its entries were dropped wholesale (revokeAll, dropUnrequested), in memory only (an
+    /// Undo does not outlive the app either). ctl's Undo of a revoke restores only while it is unchanged.
+    private var generations: [String: Int] = [:]   // guarded by `lock`
 
     init(defaults: UserDefaults = Preferences.defaults, center: NotificationCenter = .default) {
         self.defaults = defaults
@@ -148,6 +151,9 @@ final class ExtensionGrantStore: @unchecked Sendable {
 
     /// The grant names stored for `id`, sorted.
     func storedGrants(_ id: String) -> [String] { lock.withLock { (table[id] ?? [:]).keys.sorted() } }
+
+    /// #2649: the count `restore(_:_:_:ifGeneration:)` compares; it moves whenever `id`'s entries are dropped wholesale.
+    func generation(_ id: String) -> Int { lock.withLock { generations[id] ?? 0 } }
 
     // MARK: writes
 
@@ -237,15 +243,47 @@ final class ExtensionGrantStore: @unchecked Sendable {
         let held: [String] = lock.withLock {
             let row = table.removeValue(forKey: id) ?? [:]
             persistLocked()
+            generations[id, default: 0] &+= 1   // #2649: an Undo from before this never puts an entry back
             return row.filter { $0.value.granted }.keys.sorted()
         }
         if !held.isEmpty { postRevoke(id, held) }
         return held
     }
 
+    /// #2649 (QA n2): at an update, drops the stored entries (granted state, first-use answer, scope) of the grants the
+    /// new manifest no longer requests, so a later version that asks again starts with no grant and asks again. A name
+    /// this Prosper does not know is kept (a newer Prosper wrote it). Posts `didRevoke` with the dropped grants that
+    /// were held, when there were any, and returns them.
+    @discardableResult
+    func dropUnrequested(_ id: String, requested: [Grant]) -> [String] {
+        let held: [String] = lock.withLock {
+            let row = table[id] ?? [:]
+            let gone = row.keys.filter { name in Grant(rawValue: name).map { !requested.contains($0) } ?? false }
+            guard !gone.isEmpty else { return [] }
+            var kept = row
+            for name in gone { kept[name] = nil }
+            table[id] = kept.isEmpty ? nil : kept
+            persistLocked()
+            generations[id, default: 0] &+= 1
+            return gone.filter { row[$0]?.granted == true }.sorted()
+        }
+        if !held.isEmpty { postRevoke(id, held) }
+        return held
+    }
+
     /// Puts back an entry exactly as it was (ctl's Undo of a revoke); nil removes it. No notification: nothing is taken.
-    func restore(_ id: String, _ grant: Grant, _ entry: GrantEntry?) {
-        mutate(id) { row in row[grant.rawValue] = entry }
+    /// #2649 (QA n3): only while `id`'s generation is still `generation`: after an uninstall, untrust, forget or an
+    /// update that dropped entries in between, nothing is put back (false), so a re-trust or reinstall starts with none.
+    @discardableResult
+    func restore(_ id: String, _ grant: Grant, _ entry: GrantEntry?, ifGeneration generation: Int) -> Bool {
+        lock.withLock {
+            guard (generations[id] ?? 0) == generation else { return false }
+            var row = table[id] ?? [:]
+            row[grant.rawValue] = entry
+            table[id] = row.isEmpty ? nil : row
+            persistLocked()
+            return true
+        }
     }
 
     // MARK: private

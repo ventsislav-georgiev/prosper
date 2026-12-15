@@ -181,9 +181,11 @@ enum ControlExtensions {
 
     /// extensions.revoke{id, grant}: takes one held grant away, as the Grants section's switch will. A built-in holds
     /// every grant by being built in (nothing to revoke); a grant not held is refused so the log never shows a no-op.
-    /// Undo (a person's click) puts the entry back as it was.
-    static func revoke(_ args: [String: ControlJSON]) throws -> ControlChange {
-        let rec = try record(args)
+    /// Undo (a person's click) puts the entry back as it was, only while the extension is still installed and trusted
+    /// and its grants were not dropped since (#2649, QA n3: an uninstall, untrust, forget, or an update that dropped
+    /// entries); otherwise it restores nothing and says so in a notice.
+    static func revoke(_ args: [String: ControlJSON], changes: ControlChanges) throws -> ControlChange {
+        let rec = try record(args), reg = try loaded()
         let name = try ControlSessions.required(args, "grant")
         guard let grant = Grant(rawValue: name) else {
             throw ControlError("unknown grant '\(OutsideText.shown(name, max: 64))' (one of: "
@@ -195,11 +197,18 @@ enum ControlExtensions {
         guard store.isGranted(rec.grantHolder, grant) else { throw ControlError("\(title) does not hold \(grant.rawValue)") }
         let before = store.entry(rec.id, grant)
         store.revoke(rec.id, grant)
-        let log = auditLog(), id = rec.id
+        let log = auditLog(), id = rec.id, generation = store.generation(rec.id)
         log.append(ext: id, grant: grant.rawValue, op: "revoke", outcome: "ok", detail: .reason("by an agent (ctl)"))
         return ControlChange(summary: "\(title): \(grant.rawValue) revoked", result: try grants(["id": .string(id)]),
                              verb: "revoked \(grant.rawValue)", object: title) {
-            store.restore(id, grant, before)
+            // #2649 (QA n3): the record may be gone, untrusted, or untrusted and trusted again since: a re-trust or
+            // reinstall starts with no grant, so nothing is put back then.
+            guard let now = reg.record(id: id), now.trusted,
+                  store.restore(id, grant, before, ifGeneration: generation) else {
+                changes.presentFailure(command: "extensions.revoke", title: "\(title): \(grant.rawValue) not restored",
+                                       why: "it was uninstalled, untrusted or updated since the revoke", session: nil)
+                return
+            }
             log.append(ext: id, grant: grant.rawValue, op: "restore", outcome: "ok", detail: .reason("Undo of a ctl revoke"))
         }
     }
@@ -268,10 +277,10 @@ extension ControlRegistry {
                                   summary: "One extension's grants: id, trusted, builtIn, requested (the names its manifest asks for), and grants [{grant, kind (feed, action, passive, system), requested, granted (held now, every session; an untrusted extension holds none, a built-in holds all), scope {kind (all, groups, names), values}, answer (action grants: allowed, refused or null until the first use is answered)}].",
                                   args: id, mutates: false) { _, args in try ControlExtensions.grants(args) })
         r.register(.change(name: "extensions.revoke",
-                           summary: "Take one grant away from an extension, effective at once: it is turned off and an action grant's first-use answer is cleared. Refused for a built-in (it holds every grant) and for a grant the extension does not hold. Logged in the audit log; Undo puts it back as it was. Reply: the extension's grants, as extensions.grants.",
+                           summary: "Take one grant away from an extension, effective at once: it is turned off and an action grant's first-use answer is cleared. Refused for a built-in (it holds every grant) and for a grant the extension does not hold. Logged in the audit log; Undo puts it back as it was while the extension stays installed and trusted (after an uninstall, untrust or update in between it restores nothing). Reply: the extension's grants, as extensions.grants.",
                            args: ["id": ControlArg(type: "string", required: true, summary: "an id from extensions.list"),
-                                  "grant": ControlArg(type: "string", required: true, summary: "a grant name, e.g. feed.sessions or act.answer (extensions.grants lists them)")]) { _, args in
-            try ControlExtensions.revoke(args)
+                                  "grant": ControlArg(type: "string", required: true, summary: "a grant name, e.g. feed.sessions or act.answer (extensions.grants lists them)")]) { reg, args in
+            try ControlExtensions.revoke(args, changes: reg.changes)
         })
         r.register(ControlCommand(name: "extensions.audit",
                                   summary: "The extensions' audit log, oldest first: entries [{ts, ext, grant, op, session, outcome, detail}]. Message text is never logged, only its length.",

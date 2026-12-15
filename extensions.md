@@ -719,17 +719,17 @@ An unknown name, an entry that is not a string, or a `grants` that is not a list
 The rules:
 
 - An untrusted extension holds no grant. A bundled extension holds every grant.
-- The feed grants you request are granted together, in one step, when the extension is turned on.
-- Each action grant (`act.*` and `terminal.write`) starts off. It is asked once per extension, at its first use, and the answer covers every session until it is revoked.
+- The feed grants you request are granted together, in one step, when the extension is turned on. (This takes effect in a later release.)
+- Each action grant (`act.*` and `terminal.write`) starts off. It is asked once per extension, at its first use, and the answer covers every session until it is revoked. (The first-use ask takes effect in a later release.)
 - `system.helper` is its own switch and implies no other grant.
 - Each grant has a scope: every session (the default), some dch groups, or some sessions by name.
-- Uninstalling or untrusting an extension drops every grant it held, first-use answers included. Its audit lines stay.
-- An update that asks for a grant the installed version did not ask for is held for review, as an update with a new permission is. Grants held before stay granted.
+- Uninstalling or untrusting an extension drops every grant it held, first-use answers included, and logs one revocation per grant. Its older audit lines stay.
+- An update that asks for a grant the installed version did not ask for is held for review, as an update with a new permission is. Grants held before and still asked for stay granted. A grant the update no longer asks for is dropped, with its first-use answer and scope, so a later version that asks for it again starts with it off.
 - `host.dch.sessions()` (API v1) needs no grant.
 
-Prosper writes grant events (an action, a terminal mode change, a feed subscription, a revocation) to an audit log, `~/Library/Application Support/Prosper/extension-audit.jsonl`. It keeps 10,000 lines, and then one older file. Each line is `{ts, ext, grant, op, session?, outcome, detail?}`. Message text is never logged, only its length.
+Prosper writes grant events to an audit log: a revocation (by an agent, or by an uninstall, untrust or update, named in the line), and in a later release also each action, terminal mode change and feed subscription. The log is `~/Library/Application Support/Prosper/extension-audit.jsonl`. It keeps 10,000 lines, and then one older file. Each line is `{ts, ext, grant, op, session?, outcome, detail?}`. Message text is never logged, only its length.
 
-For agents: `ctl extensions.grants {"id": …}` lists what an extension requests and holds; `ctl extensions.revoke {"id": …, "grant": …}` takes one grant away (Undo puts it back); `ctl extensions.audit {"id"?: …, "limit"?: …}` reads the audit log, oldest first (100 lines unless `limit` says otherwise, at most 10,000).
+For agents: `ctl extensions.grants {"id": …}` lists what an extension requests and holds; `ctl extensions.revoke {"id": …, "grant": …}` takes one grant away (Undo puts it back while the extension is still installed and trusted; after an uninstall, untrust or update in between it restores nothing); `ctl extensions.audit {"id"?: …, "limit"?: …}` reads the audit log, oldest first (100 lines unless `limit` says otherwise, at most 10,000).
 
 ---
 

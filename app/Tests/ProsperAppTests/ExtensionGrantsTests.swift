@@ -378,11 +378,74 @@ final class ExtensionGrantsTests: XCTestCase {
         s.answerFirstUse(h, .actAnswer, allow: true)
         let before = s.entry(ext, .actAnswer)
         s.revoke(ext, .actAnswer)
-        s.restore(ext, .actAnswer, before)
+        let gen = s.generation(ext)
+        XCTAssertTrue(s.restore(ext, .actAnswer, before, ifGeneration: gen))
         XCTAssertEqual(s.entry(ext, .actAnswer), before)
         XCTAssertTrue(s.isGranted(h, .actAnswer))
-        s.restore(ext, .actAnswer, nil)
+        XCTAssertTrue(s.restore(ext, .actAnswer, nil, ifGeneration: gen))
         XCTAssertTrue(s.entry(ext, .actAnswer) == nil)
+    }
+
+    /// #2649 (QA n3): a revokeAll or an update's drop in between moves the generation, and a restore from before puts
+    /// nothing back.
+    func testRestoreFromBeforeARevokeAllOrADropPutsNothingBack() {
+        let (s, d) = store()
+        let h = holder([.actAnswer, .feedSessions])
+        s.answerFirstUse(h, .actAnswer, allow: true)
+        let before = s.entry(ext, .actAnswer)
+        s.revoke(ext, .actAnswer)
+        let gen = s.generation(ext)
+        s.revokeAll(ext)
+        XCTAssertNotEqual(s.generation(ext), gen, "a revokeAll moves it")
+        XCTAssertFalse(s.restore(ext, .actAnswer, before, ifGeneration: gen))
+        XCTAssertTrue(s.entry(ext, .actAnswer) == nil, "nothing put back")
+        XCTAssertFalse(s.isGranted(h, .actAnswer))
+
+        s.answerFirstUse(h, .actAnswer, allow: true)
+        let gen2 = s.generation(ext)
+        s.dropUnrequested(ext, requested: [.feedSessions])
+        XCTAssertNotEqual(s.generation(ext), gen2, "a drop that took an entry moves it")
+        XCTAssertFalse(s.restore(ext, .actAnswer, before, ifGeneration: gen2))
+        XCTAssertTrue(s.entry(ext, .actAnswer) == nil)
+        let gen3 = s.generation(ext)
+        s.grantFeeds(h)
+        s.dropUnrequested(ext, requested: [.feedSessions])
+        XCTAssertEqual(s.generation(ext), gen3, "a drop that took nothing leaves it")
+        XCTAssertEqual(s.generation("com.example.other"), 0)
+        s.dropUnrequested(ext, requested: [])
+        XCTAssertTrue(d.object(forKey: ExtensionGrantStore.defaultsKey) == nil, "the last row dropped: key removed")
+    }
+
+    /// #2649 (QA n2): the entries of grants no longer requested go, answers and scopes included; the held ones among
+    /// them are posted and returned; a name this Prosper does not know stays.
+    func testDropUnrequestedDropsOnlyTheGrantsNoLongerRequested() throws {
+        let center = NotificationCenter()
+        let d = scratchDefaults("grants-drop")
+        let seeded: [String: [String: GrantEntry]] = [ext: ["feed.future": GrantEntry(granted: true)]]
+        d.set(try JSONEncoder().encode(seeded), forKey: ExtensionGrantStore.defaultsKey)
+        let s = ExtensionGrantStore(defaults: d, center: center)
+        let log = observe(center)
+        let h = holder([.feedSessions, .feedQuestions, .actAnswer, .terminalWrite])
+        s.grantFeeds(h)
+        s.answerFirstUse(h, .actAnswer, allow: true)
+        s.answerFirstUse(h, .terminalWrite, allow: false)
+        s.setScope(h, .feedQuestions, .names(["api"]))
+        XCTAssertEqual(s.dropUnrequested(ext, requested: [.feedSessions, .terminalWrite]), ["act.answer", "feed.questions"])
+        XCTAssertEqual(s.storedGrants(ext), ["feed.future", "feed.sessions", "terminal.write"])
+        XCTAssertEqual(s.entry(ext, .terminalWrite)?.answer, false, "a grant still requested keeps its answer")
+        XCTAssertEqual(log.all.count, 1)
+        XCTAssertEqual(log.all.last?.grants, ["act.answer", "feed.questions"])
+        let again = holder([.feedSessions, .feedQuestions, .actAnswer, .terminalWrite])
+        XCTAssertFalse(s.isGranted(again, .actAnswer), "asked again: not held")
+        XCTAssertTrue(s.needsFirstUse(again, .actAnswer), "and asked again at first use")
+        XCTAssertEqual(s.scope(ext, .feedQuestions), .all, "the old scope went with it")
+        XCTAssertEqual(ExtensionGrantStore(defaults: d, center: NotificationCenter()).storedGrants(ext),
+                       ["feed.future", "feed.sessions", "terminal.write"], "the drop is saved")
+
+        XCTAssertEqual(s.dropUnrequested(ext, requested: [.feedSessions]), [], "terminal.write was refused: not held")
+        XCTAssertEqual(s.storedGrants(ext), ["feed.future", "feed.sessions"])
+        XCTAssertEqual(log.all.count, 1, "nothing held went: no notification")
+        XCTAssertEqual(s.dropUnrequested("com.example.none", requested: []), [])
     }
 
     // MARK: the registry: its store, uninstall and untrust
@@ -409,6 +472,7 @@ final class ExtensionGrantsTests: XCTestCase {
         let center = NotificationCenter()
         let s = ExtensionGrantStore(defaults: scratchDefaults("grants-reg"), center: center)
         reg.grantStore = s
+        reg.grantAudit = ExtensionAuditLog(directory: tempDir())   // #2649: the revocations' lines, read as reg.grantAudit
         let log = observe(center)
         if let rec = reg.record(id: ext) {
             s.grantFeeds(rec.grantHolder)
@@ -425,6 +489,22 @@ final class ExtensionGrantsTests: XCTestCase {
         XCTAssertTrue(d.data(forKey: ExtensionGrantStore.defaultsKey) != nil, "kept on the registry's defaults")
         let app = ExtensionRegistry(systemDir: nil, userDir: tempDir(), hostVersion: "2.0.0", defaults: Preferences.defaults)
         XCTAssertTrue(app.grantStore === ExtensionGrantStore.shared, "the app's registry and ctl use one store")
+        // #2649: under XCTest the app's audit log is nil, so no row writes Application Support
+        XCTAssertTrue(ExtensionRegistry.appGrantAudit == nil, "no real audit log under XCTest")
+        XCTAssertTrue(app.grantAudit == nil)
+    }
+
+    /// #2649: the app's registry (the shared store) logs to the app's audit log; one with its own store logs nowhere.
+    func testOnlyTheAppsRegistryLogsToTheAppsAuditLog() {
+        let saved = ExtensionRegistry.appGrantAudit
+        defer { ExtensionRegistry.appGrantAudit = saved }
+        let scratch = ExtensionAuditLog(directory: tempDir())
+        ExtensionRegistry.appGrantAudit = scratch
+        let app = ExtensionRegistry(systemDir: nil, userDir: tempDir(), hostVersion: "2.0.0", defaults: Preferences.defaults)
+        XCTAssertTrue(app.grantAudit === scratch)
+        let own = ExtensionRegistry(systemDir: nil, userDir: tempDir(), hostVersion: "2.0.0",
+                                    defaults: scratchDefaults("grants-ownaudit"))
+        XCTAssertTrue(own.grantAudit == nil, "a registry with its own store never writes the app's log")
     }
 
     func testUninstallDropsEveryGrantAndPostsTheRevocation() async throws {
@@ -436,6 +516,19 @@ final class ExtensionGrantsTests: XCTestCase {
         XCTAssertEqual(log.all.count, 1)
         XCTAssertEqual(log.all.last?.id, ext)
         XCTAssertEqual(log.all.last?.grants, ["act.answer", "feed.sessions"])
+        assertRevokeLines(reg, ["act.answer", "feed.sessions"], reason: "uninstall")
+    }
+
+    /// #2649 (QA n1): the registry's audit log holds exactly one revoke line per grant in `grants`, for `id`, its detail
+    /// the cause.
+    private func assertRevokeLines(_ reg: ExtensionRegistry, _ grants: [String], reason: String, id: String? = nil,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        let lines = reg.grantAudit?.read(limit: 50) ?? []
+        XCTAssertEqual(lines.map(\.grant), grants, file: file, line: line)
+        XCTAssertEqual(lines.map(\.op), grants.map { _ in "revoke" }, file: file, line: line)
+        XCTAssertEqual(lines.map(\.ext), grants.map { _ in id ?? ext }, file: file, line: line)
+        XCTAssertEqual(lines.map(\.outcome), grants.map { _ in "ok" }, file: file, line: line)
+        XCTAssertEqual(lines.map(\.detail), grants.map { _ -> String? in reason }, file: file, line: line)
     }
 
     func testUntrustDropsEveryGrantAndAReTrustStartsWithNone() throws {
@@ -445,6 +538,7 @@ final class ExtensionGrantsTests: XCTestCase {
         XCTAssertEqual(s.storedGrants(ext), [])
         XCTAssertEqual(log.all.count, 1)
         XCTAssertEqual(log.all.last?.grants, ["act.answer", "feed.sessions"])
+        assertRevokeLines(reg, ["act.answer", "feed.sessions"], reason: "untrust")
         try reg.trust(id: ext)
         guard let rec = reg.record(id: ext) else { return XCTFail("gone") }
         XCTAssertFalse(s.isGranted(rec.grantHolder, .feedSessions), "trust again: nothing comes back by itself")
@@ -461,6 +555,31 @@ final class ExtensionGrantsTests: XCTestCase {
         XCTAssertEqual(log.all.last?.id, "com.example.gone")
         reg.forgetStoredTrust(id: ext)
         XCTAssertEqual(s.storedGrants(ext), ["act.answer", "feed.sessions"], "an id with a record keeps its grants")
+        assertRevokeLines(reg, ["feed.prs"], reason: "forget", id: "com.example.gone")
+    }
+
+    /// #2649 (QA n2): an update that no longer requests a grant drops its entry (one revoke line, reason update), so a
+    /// later update asking for it again starts with no grant and asks again; a grant still requested keeps its entry.
+    func testUpdateDroppingAGrantDropsItsEntryAndAskingAgainStartsOver() throws {
+        let reg = try installedRegistry()
+        let (s, log) = heldGrants(reg)
+        let fewer = try manifestDir(#"grants = ["feed.sessions"]"#, version: "1.1.0")
+        XCTAssertNoThrow(try reg.installLocal(from: fewer, review: { _, _ in false }))
+        XCTAssertEqual(reg.record(id: ext)?.manifest.extension.version, "1.1.0")
+        XCTAssertEqual(s.storedGrants(ext), ["feed.sessions"], "act.answer's entry and its answer are gone")
+        XCTAssertEqual(log.all.last?.grants, ["act.answer"], "a held grant taken away is a revocation")
+        assertRevokeLines(reg, ["act.answer"], reason: "update")
+
+        let again = try manifestDir(#"grants = ["feed.sessions", "act.answer"]"#, version: "1.2.0")
+        var asked: [[String]] = []
+        XCTAssertNoThrow(try reg.installLocal(from: again, review: { _, added in asked.append(added); return true }))
+        XCTAssertEqual(asked, [["act.answer"]], "asked for again: reviewed as new")
+        guard let rec = reg.record(id: ext) else { return XCTFail("gone after the update") }
+        XCTAssertFalse(s.isGranted(rec.grantHolder, .actAnswer), "not held at once")
+        XCTAssertTrue(s.needsFirstUse(rec.grantHolder, .actAnswer), "the first-use answer is asked again")
+        XCTAssertTrue(s.isGranted(rec.grantHolder, .feedSessions), "a grant requested throughout stays")
+        XCTAssertEqual(log.all.count, 1, "an update that drops nothing posts nothing")
+        assertRevokeLines(reg, ["act.answer"], reason: "update")
     }
 
     // MARK: update holds

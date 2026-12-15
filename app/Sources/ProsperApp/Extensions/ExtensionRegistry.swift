@@ -1391,6 +1391,19 @@ final class ExtensionRegistry: ObservableObject {
     lazy var grantStore: ExtensionGrantStore =
         defaults === Preferences.defaults ? .shared : ExtensionGrantStore(defaults: defaults)
 
+    /// #2649 (QA n1): where the revocations uninstall, untrust, forgetStoredTrust and an update make are logged: the app's
+    /// audit log for the app's store (`appGrantAudit`), nil (not logged) for a registry with its own store. Rows set
+    /// their own.
+    lazy var grantAudit: ExtensionAuditLog? = grantStore === ExtensionGrantStore.shared ? Self.appGrantAudit : nil
+    /// Seam: the app's audit log, nil under XCTest so no row writes Application Support; rows put a tempDir() one here.
+    static var appGrantAudit: ExtensionAuditLog? = NSClassFromString("XCTestCase") == nil ? ExtensionAuditLog.shared : nil
+
+    /// #2649: one `revoke` line per grant a revokeAll or dropUnrequested took (the held ones it returned), `reason`
+    /// naming the cause (uninstall, untrust, forget, update). Never message text.
+    private func auditDroppedGrants(_ id: String, _ grants: [String], reason: String) {
+        for g in grants { grantAudit?.append(ext: id, grant: g, op: "revoke", outcome: "ok", detail: .reason(reason)) }
+    }
+
     /// Uninstall a user extension. System extensions cannot be uninstalled
     /// (only disabled) — see ADR-002 system-extension semantics.
     /// #870 (spec 2.7): an extension with managed-config pieces goes through the Remove sheet first;
@@ -1418,7 +1431,8 @@ final class ExtensionRegistry: ObservableObject {
         // so an update of a privileged extension keeps its privilege.)
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
-        grantStore.revokeAll(id)   // #2624: so is every grant (posts didRevoke when one was held); the audit lines stay
+        // #2624: so is every grant (posts didRevoke when one was held); the audit lines stay. #2649: one line per grant.
+        auditDroppedGrants(id, grantStore.revokeAll(id), reason: "uninstall")
         // Same teardown as disabling. `discover()` below only rebuilds the record
         // list — it does not reach into the host, so without this an uninstalled
         // extension's key rules, menubar items, watches and timers all outlive it.
@@ -1548,6 +1562,10 @@ final class ExtensionRegistry: ObservableObject {
         discover()
         guard let record = record(id: loaded.id) else { throw ExtensionError.notFound(loaded.id) }
         refusedUpdates.release(id: loaded.id)   // #1704: an installed update no longer waits for review
+        // #2649 (QA n2): a grant this version no longer requests loses its stored entry, so asking for it again later
+        // starts with no grant and no first-use answer.
+        auditDroppedGrants(loaded.id, grantStore.dropUnrequested(loaded.id, requested: record.manifest.requestedGrants),
+                           reason: "update")
         if old != nil {
             onEnabledChanged?()   // as reset: the new manifest's shortcuts, themes and live flags
             replayLaunch(id: loaded.id)   // as a re-enable: only the launch handler re-takes what the teardown released
@@ -2151,7 +2169,8 @@ final class ExtensionRegistry: ObservableObject {
         // explicit re-grant.
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
-        grantStore.revokeAll(id)   // #2624: an untrusted record holds nothing; a re-trust starts with no grant
+        // #2624: an untrusted record holds nothing; a re-trust starts with no grant. #2649: one audit line per grant.
+        auditDroppedGrants(id, grantStore.revokeAll(id), reason: "untrust")
         // #1038: same teardown as disable, after trust is off: no VM is left to release what it held.
         teardown(record)
         panelCloser?(id)   // #2619: as disable: an untrusted extension's panels close, no event
@@ -2170,7 +2189,7 @@ final class ExtensionRegistry: ObservableObject {
         if ids.remove(id) != nil { persistTrusted(ids) }
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
-        grantStore.revokeAll(id)   // #2624: nor its grants
+        auditDroppedGrants(id, grantStore.revokeAll(id), reason: "forget")   // #2624: nor its grants
     }
 
     // MARK: - Privilege (system tier) gate

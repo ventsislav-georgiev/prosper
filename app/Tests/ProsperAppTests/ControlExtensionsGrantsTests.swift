@@ -68,6 +68,9 @@ final class ControlExtensionsGrantsTests: XCTestCase {
             store.grantFeeds(GrantHolder(id: stranger.id, trusted: true, isSystem: false, requested: [.feedSessions]))
         }
         let s = store!, a = audit!
+        // #2649: the registry's untrust and uninstall drop grants in the same store ctl reads, logged in the same log
+        reg.grantStore = s
+        reg.grantAudit = a
         ControlExtensions.registry = { reg }
         ControlExtensions.grantStore = { s }
         ControlExtensions.auditLog = { a }
@@ -163,6 +166,77 @@ final class ControlExtensionsGrantsTests: XCTestCase {
         XCTAssertEqual(store.entry("com.example.board", .actAnswer)?.answer, true, "with its answer")
         XCTAssertEqual(audit.read(limit: 10).last?.op, "restore")
         XCTAssertEqual(revoked.count, 1, "a restore posts no revocation")
+        XCTAssertEqual(notices.count, 1, "a restore that worked says nothing more")
+    }
+
+    /// Revokes act.answer from the board through ctl; returns the ctl registry and the change's id.
+    private func revokeAnswer() async throws -> (ControlRegistry, Int) {
+        let reg = registry()
+        let reply = await call(reg, "extensions.revoke", ["id": .string("com.example.board"), "grant": .string("act.answer")])
+        XCTAssertTrue(reply.ok, "\(reply)")
+        return (reg, reg.changes.entries.last?.id ?? -1)
+    }
+
+    /// The board's act.answer as a revoke left it (off, unanswered), the notice saying nothing was restored, no restore line.
+    private func assertNothingRestored(_ ext: ExtensionRegistry, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(store.entry("com.example.board", .actAnswer)?.granted ?? false, false, file: file, line: line)
+        XCTAssertTrue(store.entry("com.example.board", .actAnswer)?.answer == nil, "no old answer back", file: file, line: line)
+        if let rec = ext.record(id: "com.example.board") {
+            XCTAssertFalse(store.isGranted(rec.grantHolder, .actAnswer), file: file, line: line)
+        }
+        XCTAssertTrue(notices.last?.contains("act.answer not restored") == true, "\(notices)", file: file, line: line)
+        XCTAssertFalse(audit.read(limit: 50).contains { $0.op == "restore" }, "no restore line", file: file, line: line)
+    }
+
+    /// #2649 (QA n3): untrust then trust again between the revoke and its Undo: a re-trust starts with no grant, so the
+    /// Undo puts nothing back and says so.
+    func testUndoAfterUntrustAndReTrustRestoresNothing() async throws {
+        let ext = try fixture()
+        let (reg, change) = try await revokeAnswer()
+        try ext.untrust(id: "com.example.board")
+        try ext.trust(id: "com.example.board")
+        XCTAssertTrue(reg.changes.undo(change))
+        assertNothingRestored(ext)
+        XCTAssertEqual(store.storedGrants("com.example.board"), [], "nothing came back, feeds included")
+        guard let rec = ext.record(id: "com.example.board") else { return XCTFail("gone") }
+        XCTAssertTrue(store.needsFirstUse(rec.grantHolder, .actAnswer), "asked again at first use")
+    }
+
+    /// #2649 (QA n3): the record still untrusted at Undo time: nothing put back.
+    func testUndoWhileUntrustedRestoresNothing() async throws {
+        let ext = try fixture()
+        let (reg, change) = try await revokeAnswer()
+        // untrusted without the registry's untrust (no revokeAll): only the trust check stands in the way
+        ext.record(id: "com.example.board")?.trusted = false
+        XCTAssertTrue(reg.changes.undo(change))
+        assertNothingRestored(ext)
+        XCTAssertEqual(store.storedGrants("com.example.board"), ["act.answer", "feed.questions", "feed.sessions"],
+                       "the other entries untouched")
+    }
+
+    /// #2649 (QA n3): the record gone at Undo time (its folder moved away, no uninstall): nothing put back.
+    func testUndoWhenTheRecordIsGoneRestoresNothing() async throws {
+        let ext = try fixture()
+        let (reg, change) = try await revokeAnswer()
+        guard let dir = ext.directory(id: "com.example.board") else { return XCTFail("no folder") }
+        try FileManager.default.moveItem(at: dir, to: tempDir().appendingPathComponent("board", isDirectory: true))
+        ext.discover()
+        XCTAssertTrue(ext.record(id: "com.example.board") == nil, "the record is gone")
+        XCTAssertTrue(reg.changes.undo(change))
+        assertNothingRestored(ext)
+    }
+
+    /// #2649 (QA n1): an uninstall writes one revoke line per grant it dropped, reason uninstall.
+    func testUninstallLogsOneRevokeLinePerHeldGrant() async throws {
+        let ext = try fixture()
+        try await ext.uninstall(id: "com.example.board")
+        let lines = audit.read(ext: "com.example.board", limit: 50)
+        XCTAssertEqual(lines.map(\.grant), ["act.answer", "feed.questions", "feed.sessions"])
+        XCTAssertEqual(lines.map(\.detail), [String?](repeating: "uninstall", count: 3))
+        XCTAssertEqual(lines.map(\.op), [String](repeating: "revoke", count: 3))
+        let reply = await call(registry(), "extensions.audit", ["id": .string("com.example.board")])
+        guard case .object(let o)? = reply.result, case .array(let rows)? = o["entries"] else { return XCTFail("\(reply)") }
+        XCTAssertEqual(rows.count, 3, "ctl extensions.audit reads them")
     }
 
     func testRevokeRefusalsChangeNothing() async throws {
