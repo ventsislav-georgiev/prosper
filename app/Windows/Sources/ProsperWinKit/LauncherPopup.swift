@@ -18,8 +18,8 @@ import ProsperCore
 import WinSDK
 #endif
 
-/// The launcher's emoji preferences on Windows: `SettingsKeys.Defaults`.
-/// shortcut: settings.json is not read on Windows yet (W10); these are the defaults until it is.
+/// The launcher's emoji preferences on Windows. #2608 (QA q1608 n1): settings.json's emoji keys
+/// (`WindowsSettings.launcherPreferences`); `SettingsKeys.Defaults` when built with no arguments.
 public struct WindowsLauncherPreferences: LauncherPreferences {
     public var emojiSuggestionsEnabled: Bool
     public var emojiGender: EmojiGender
@@ -122,7 +122,9 @@ public final class LauncherModel {
     /// #2605: the scan in flight was already logged as stalled.
     private var stallReported = false
 
-    private let preferences: any LauncherPreferences
+    /// #2608: read by every `update`; settings.json's emoji keys, set again after the file changes
+    /// (`WindowsLiveSettings.apply`).
+    public var preferences: any LauncherPreferences
     /// Nil: no currency step (the self-test and the tests; the shell passes one).
     private let currency: CurrencyService?
     private let host: CommandRouterCore.HostProvider

@@ -437,6 +437,7 @@ func startSnippets(owner: Int, settings: WindowsSettings) -> KeyboardHookRouter?
         return nil
     }
     keyboard.report = { Console.error("prosper: \($0)") }
+    keyboard.restoresClipboard = settings.snippetsRestoreClipboard  // #2608 (QA q1608 n1)
     let router = WindowsSnippets.router(library: WindowsSnippetLibrary(file: folder.snippetsFile),
                                         preferences: settings.snippetPreferences, keyboard: keyboard,
                                         focus: { Win32Focus.read() })
@@ -464,7 +465,7 @@ func dataFolder() throws -> DataFolder {
 /// value crosses into the main actor). Nil (logged) when the data folder does not resolve or
 /// AddClipboardFormatListener fails; the shell runs on without history.
 @MainActor
-func startClipboard(owner: Int) -> ClipboardListener? {
+func startClipboard(owner: Int, settings: WindowsSettingsFile?) -> ClipboardListener? {
     let folder: DataFolder
     do {
         folder = try dataFolder().create()
@@ -473,7 +474,7 @@ func startClipboard(owner: Int) -> ClipboardListener? {
         return nil
     }
     let listener = ClipboardListener(source: Win32ClipboardSource(owner: HWND(bitPattern: owner)),
-                                     store: ClipboardListener.makeStore(in: folder))
+                                     store: ClipboardListener.makeStore(in: folder, settings: settings))
     listener.report = { Console.error("prosper: \($0)") }
     guard listener.start() else {
         Console.error("prosper: clipboard history off, AddClipboardFormatListener failed, error \(GetLastError())")
@@ -504,7 +505,8 @@ final class Launcher {
 /// the uninstaller). No data folder: no currency step (logged). A cache a lost write only refetches, written at each
 /// set, so nothing needs a flush at WM_ENDSESSION (QA q1578).
 @MainActor
-func startLauncher(clipboard: ClipboardListener?, folder: DataFolder?) -> Launcher? {
+func startLauncher(clipboard: ClipboardListener?, folder: DataFolder?,
+                   preferences: WindowsLauncherPreferences) -> Launcher? {
     let report: @Sendable (String) -> Void = { Console.error("prosper: \($0)") }
     var currency: CurrencyService?
     if let folder {
@@ -512,7 +514,7 @@ func startLauncher(clipboard: ClipboardListener?, folder: DataFolder?) -> Launch
     } else {
         report("launcher: currency conversion off, no data folder for its rate cache")
     }
-    let model = LauncherModel(currency: currency)
+    let model = LauncherModel(preferences: preferences, currency: currency)
     model.report = report  // #2605 (QA q1598 n3): a Start-menu scan that runs past 30 s is logged once
     guard let popup = LauncherPopup.create(model: model, listener: clipboard, report: report) else { return nil }
     return Launcher(popup: popup)
@@ -641,7 +643,7 @@ func runShell() -> Int32 {
         Console.error("prosper: clipboard history off (settings.json \(SettingsKeys.clipboardHistoryEnabled) false)")
     }
     let clipboard: ClipboardListener? = settings.clipboardHistoryEnabled
-        ? MainActor.assumeIsolated({ startClipboard(owner: owner) }) : nil
+        ? MainActor.assumeIsolated({ startClipboard(owner: owner, settings: settingsFile) }) : nil
     if let clipboard {
         loop.handlers[Win32.wmClipboardUpdate] = { _, _ in
             MainActor.assumeIsolated { _ = clipboard.clipboardDidUpdate() }
@@ -660,7 +662,9 @@ func runShell() -> Int32 {
     loop.handlers[Win32.wmHotKey] = { wParam, _ in
         MainActor.assumeIsolated { _ = hotKeys.handleHotKey(wParam: UInt64(wParam)) }
     }
-    let launcher = MainActor.assumeIsolated { startLauncher(clipboard: clipboard, folder: folder) }
+    let launcher = MainActor.assumeIsolated {
+        startLauncher(clipboard: clipboard, folder: folder, preferences: settings.launcherPreferences)
+    }
     var openLauncher: (() -> Void)?
     if let launcher {
         openLauncher = { MainActor.assumeIsolated { launcher.popup.show() } }
@@ -675,15 +679,23 @@ func runShell() -> Int32 {
     }
     MainActor.assumeIsolated { bindHotKeys(settings, hotKeys: hotKeys, launcher: launcher, history: history) }
     // #2579: settings.json is read again when its bytes change, polled every 2 s on the loop's window; a change
-    // rebinds the hotkeys. The other keys are read at launch (the clipboard and snippet services start from them).
+    // rebinds the hotkeys. #2608: and (WindowsLiveSettings.apply, on this, the main, thread) trims the clipboard
+    // store to a lowered history cap and sets the launcher's emoji keys. The other keys are read at launch (the
+    // clipboard and snippet services start from them); a change of one is logged by name (QA q1608 n4).
     let settingsTimer: UINT_PTR = 0x5354  // 'ST'; the loop window's only timer in the shell
     if let settingsFile {
         loop.handlers[Win32.wmTimer] = { wParam, _ in
             guard wParam == settingsTimer else { return }
             MainActor.assumeIsolated {
+                let before = settingsFile.settings
                 guard settingsFile.reloadIfChanged() else { return }
-                Console.error("prosper: settings.json changed; hotkeys applied, other settings apply at the next start")
-                bindHotKeys(settingsFile.settings, hotKeys: hotKeys, launcher: launcher, history: history)
+                let after = settingsFile.settings
+                Console.error("prosper: settings.json changed; hotkeys, the history cap and the emoji keys applied")
+                bindHotKeys(after, hotKeys: hotKeys, launcher: launcher, history: history)
+                if let restart = WindowsLiveSettings.apply(from: before, to: after, store: clipboard?.store,
+                                                           launcher: launcher?.popup.model) {
+                    Console.error("prosper: \(restart)")
+                }
             }
         }
         if SetTimer(loop.hwnd, settingsTimer, 2_000, nil) == 0 {

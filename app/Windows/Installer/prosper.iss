@@ -64,6 +64,12 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 ; {autoprograms} is the user's Start-menu Programs folder in a per-user install.
 Name: "{autoprograms}\Prosper"; Filename: "{app}\Prosper.exe"; WorkingDir: "{app}"
 
+[Registry]
+; #2608 (QA q1608 n2): the tray's "Start at login" writes the HKCU Run value "Prosper" (LoginItem.swift). ValueType none
+; writes nothing at install; uninsdeletevalue deletes the value at uninstall, so Windows does not try to start a
+; removed Prosper.exe at the next sign-in. Only the value goes, never the Run key.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Prosper"; ValueType: none; Flags: uninsdeletevalue
+
 [Run]
 ; Offered on the last page of an interactive install; a silent install (CI, /VERYSILENT) never starts the app.
 Filename: "{app}\Prosper.exe"; Description: "Start Prosper"; Flags: nowait postinstall skipifsilent

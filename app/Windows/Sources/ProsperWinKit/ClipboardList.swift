@@ -477,9 +477,9 @@ public final class ClipboardListSession {
     public private(set) var status: String?
     /// #2607: told after `status` changed (the window redraws its status line).
     public var onStatusChange: () -> Void = {}
-    /// #2607: the status after a copy that failed in this show (the list stays open).
-    public nonisolated static let copyFailedStatus =
-        "Copy failed: the clipboard was busy or changed, or the row's data is gone. Enter tries again."
+    /// #2607: the status after a copy that failed in this show (the list stays open). #2608 (QA q1606 n1): short, so
+    /// a narrow work area's end ellipsis never cuts "Enter to retry".
+    public nonisolated static let copyFailedStatus = "Copy failed — Enter to retry"
 
     /// `copy` is W4's copy-back (#2605: `ClipboardListener.copy(_:completion:)`, which converts an image row off the
     /// main queue); `system` the Win32 paste calls or a recorder.

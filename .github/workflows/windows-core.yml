@@ -356,6 +356,9 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "installed Prosper.exe --selftest exited $($p.ExitCode)" }
           if (-not $stdout.StartsWith('selftest ok:')) { throw "installed Prosper.exe --selftest printed '$stdout'" }
 
+          # #2608 (QA q1608 n2): the tray's "Start at login" value, as LoginItem writes it; the uninstaller must delete it.
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          Set-ItemProperty -LiteralPath $run -Name 'Prosper' -Value ('"' + (Join-Path $dir 'Prosper.exe') + '" --background')
           $uninst = Join-Path $dir 'unins000.exe'
           if (-not (Test-Path -LiteralPath $uninst -PathType Leaf)) { throw "no uninstaller at '$uninst'" }
           $p = Start-Process -FilePath $uninst -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
@@ -365,6 +368,7 @@ jobs:
           if (Test-Path -LiteralPath $dir) { Get-ChildItem -LiteralPath $dir -Recurse | ForEach-Object FullName; throw "'$dir' is still there after the uninstall" }
           if (Test-Path -LiteralPath $lnk) { throw "the Start-menu entry '$lnk' is still there after the uninstall" }
           if (Test-Path -LiteralPath $key) { throw "the Uninstall key '$key' is still there after the uninstall" }
+          if ($null -ne (Get-ItemProperty -LiteralPath $run -Name 'Prosper' -ErrorAction SilentlyContinue)) { throw "the Run value 'Prosper' is still there after the uninstall" }
           if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Prosper')) { throw "the real %LOCALAPPDATA%\Prosper was created" }
           Write-Host "installed, self-tested and uninstalled: $dir"
           exit 0

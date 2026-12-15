@@ -210,6 +210,9 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     /// must own the clipboard for SetClipboardData to work); nil types every body. #2603: it also lists the formats
     /// present (`ClipboardFormatListing`).
     public var clipboard: (any ClipboardSource & ClipboardFormatListing)?
+    /// #2608 (QA q1608 n1): whether a long paste puts the previous clipboard back (settings.json's
+    /// snippetsRestoreClipboard, set by main.swift's `startSnippets` at launch).
+    public var restoresClipboard = SettingsKeys.Defaults.snippetsRestoreClipboard
     private let scheduleAfter: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void
 
     /// `send` performs a batch and returns how many events went in (Windows: SendInput); `schedule` runs work after
@@ -313,7 +316,9 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
                 self.report("snippet: SendInput inserted \(inserted) of \(keys.count) events")
             }
             // #2599: put back whether or not the Ctrl+V went in (a paste that inserted nothing still took the clip).
-            if let saved {
+            // #2608 (QA q1608 n1): only when settings.json's snippetsRestoreClipboard is on (the Mac's
+            // `Preferences.snippetsRestoreClipboard`); off leaves the snippet on the clipboard.
+            if let saved, self.restoresClipboard {
                 self.scheduleAfter(Self.restoreDelay) { [weak self] in
                     self?.restoreClipboard(saved.previous, ifSequence: saved.sequence)
                 }

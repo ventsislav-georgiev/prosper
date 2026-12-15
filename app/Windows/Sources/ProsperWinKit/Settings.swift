@@ -7,10 +7,15 @@
 //     `WindowsHotKey.resolve` maps it). Unknown keys are left alone.
 //   - Read at launch and on change: the shell polls `reloadIfChanged()` on a timer; a change of the file's bytes
 //     decodes it again. A value of the wrong type reads as its default and is reported; a file that is not a JSON
-//     object (a half-written save) keeps the settings read before it and is reported once.
-//   - Written once, at first launch (`createIfMissing`, synchronously): a document with every key at its Windows
-//     value, so "Open settings file" opens something to edit. Nothing else writes it, so nothing is pending at
-//     WM_ENDSESSION (QA q1578: start at login is the registry, written at the click).
+//     object (a half-written save) keeps the settings read before it and is reported once. #2608 (QA q1608 n3): so
+//     does a file that exists but cannot be read (an editor holding it without share-read); only a missing file is
+//     the defaults.
+//   - Live (#2608): the hotkeys rebind, the clipboard history cap trims the store and the launcher's emoji keys
+//     apply (`WindowsLiveSettings.apply`); the other keys apply at the next start, and a change of one is logged by
+//     name (`WindowsSettings.restartKeys`, QA q1608 n4).
+//   - Written once, at first launch (`createIfMissing`, synchronously, #2608 n5: atomically): a document with every
+//     key at its Windows value, so "Open settings file" opens something to edit. Nothing else writes it, so nothing
+//     is pending at WM_ENDSESSION (QA q1578: start at login is the registry, written at the click).
 //
 // Plain Foundation: the rows run on the Mac and on the runner over temp folders.
 import Foundation
@@ -134,6 +139,29 @@ public struct WindowsSettings: Equatable, Sendable {
                                   ignoredExes: snippetsIgnoredExes ?? SecureFocus.defaultIgnoredExes)
     }
 
+    /// #2608 (QA q1608 n1): the launcher's emoji preferences from the file (the launcher's model reads them on every
+    /// query; `WindowsLiveSettings.apply` sets them again after a change).
+    public var launcherPreferences: WindowsLauncherPreferences {
+        WindowsLauncherPreferences(emojiSuggestionsEnabled: emojiSuggestionsEnabled, emojiGender: emojiGender,
+                                   emojiSkinTone: emojiSkinTone)
+    }
+
+    /// #2608 (QA q1608 n4): the keys whose change between `old` and `new` applies only at the next start (the
+    /// clipboard listener and the snippet hook are started from them), in settings.json's spelling. The hotkeys, the
+    /// history cap and the emoji keys apply live and are never listed.
+    public static func restartKeys(from old: WindowsSettings, to new: WindowsSettings) -> [String] {
+        var keys: [String] = []
+        if old.clipboardHistoryEnabled != new.clipboardHistoryEnabled { keys.append(SettingsKeys.clipboardHistoryEnabled) }
+        if old.snippetsEnabled != new.snippetsEnabled { keys.append(SettingsKeys.snippetsEnabled) }
+        if old.snippetsAutoExpand != new.snippetsAutoExpand { keys.append(SettingsKeys.snippetsAutoExpand) }
+        if old.snippetsExpandOnWordBoundary != new.snippetsExpandOnWordBoundary {
+            keys.append(SettingsKeys.snippetsExpandOnWordBoundary)
+        }
+        if old.snippetsRestoreClipboard != new.snippetsRestoreClipboard { keys.append(SettingsKeys.snippetsRestoreClipboard) }
+        if old.snippetsIgnoredExes != new.snippetsIgnoredExes { keys.append(SettingsKeys.snippetsIgnoredBundleIds) }
+        return keys
+    }
+
     /// The Windows hotkeys for the launcher and the clipboard history list (`WindowsHotKey.resolve`: nothing stored
     /// or the Mac's default gives Windows' default; an unmappable combo gives it too, with a problem).
     public var resolvedHotKeys: (launcher: WindowsHotKey, clipboardHistory: WindowsHotKey, problems: [String]) {
@@ -216,27 +244,46 @@ public final class WindowsSettingsFile {
     public private(set) var settings = WindowsSettings()
     /// Where problems are told (main.swift: stderr).
     public var report: (String) -> Void = { _ in }
-    /// The bytes last read; nil when the file was missing (or never read).
-    private var lastBytes: Data?
-    private var everRead = false
+    /// What one read of the file found.
+    private enum Read: Equatable {
+        case missing
+        /// #2608 (QA q1608 n3): the file is there but reading it failed (held without share-read, a folder).
+        case unreadable
+        case bytes(Data)
+    }
+
+    /// The last read; nil before the first.
+    private var lastRead: Read?
 
     public init(url: URL) {
         self.url = url
     }
 
-    /// Reads the file when its bytes differ from the last read (always on the first call). True when `settings`
-    /// changed. Missing: the defaults. Not a JSON object: the settings read before stay, reported. Each problem is
-    /// reported once per distinct content.
+    /// Reads the file when what a read finds differs from the last one (always on the first call). True when
+    /// `settings` changed. Missing: the defaults. #2608 (QA q1608 n3): there but unreadable, or not a JSON object:
+    /// the settings read before stay, reported. Each problem is reported once per distinct content.
     @discardableResult
     public func reloadIfChanged() -> Bool {
-        let bytes = try? Data(contentsOf: url)
-        if everRead, bytes == lastBytes { return false }
-        everRead = true
-        lastBytes = bytes
+        let read: Read
+        if let bytes = try? Data(contentsOf: url) {
+            read = .bytes(bytes)
+        } else {
+            // Asked after the failed read: a file deleted in between reads as missing, never as unreadable.
+            read = FileManager.default.fileExists(atPath: url.path) ? .unreadable : .missing
+        }
+        if read == lastRead { return false }
+        lastRead = read
         let before = settings
-        guard let bytes else {
+        let bytes: Data
+        switch read {
+        case .missing:
             settings = WindowsSettings()
             return settings != before
+        case .unreadable:
+            report("settings.json: the file could not be read; keeping the settings read before it")
+            return false
+        case .bytes(let data):
+            bytes = data
         }
         guard let object = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else {
             report("settings.json: not a JSON object; keeping the settings read before it")
@@ -249,7 +296,8 @@ public final class WindowsSettingsFile {
     }
 
     /// First launch: writes `WindowsSettings.defaultDocument()` when no file is there (an existing file, valid or
-    /// not, is never replaced). True when it wrote; a failed write is reported.
+    /// not, is never replaced). True when it wrote; a failed write is reported. #2608 (QA q1608 n5): written atomically
+    /// (a temporary file renamed over the name), so the 2 s poll never reads a half-written default document.
     @discardableResult
     public func createIfMissing() -> Bool {
         guard !FileManager.default.fileExists(atPath: url.path) else { return false }
@@ -257,11 +305,38 @@ public final class WindowsSettingsFile {
             let data = try JSONSerialization.data(withJSONObject: WindowsSettings.defaultDocument(),
                                                   options: [.prettyPrinted, .sortedKeys])
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url)
+            try data.write(to: url, options: .atomic)
             return true
         } catch {
             report("settings.json: writing the default file failed: \(error)")
             return false
         }
+    }
+}
+
+extension WindowsSettingsFile {
+    /// #2608 (QA q1608 n1): the clipboard store's cap, read from the file's current settings each time the store asks
+    /// (it asks on every insert and in `applyMaxItemsChange`), so the cap from settings.json bounds the store.
+    public func maxItemsSource() -> () -> Int {
+        { [weak self] in self?.settings.clipboardHistoryMaxItems ?? WindowsSettings().clipboardHistoryMaxItems }
+    }
+}
+
+/// #2608: what a settings.json change applies while Prosper runs (the hotkeys are `bindHotKeys`' in main.swift).
+@MainActor
+public enum WindowsLiveSettings {
+    /// Applies `new` (read after `old`) to the running services, on the main actor (the shell calls it from the loop
+    /// thread's settings timer): the clipboard history cap trims `store` now (the oldest unpinned rows past a lowered
+    /// cap go, with their blobs; pinned rows stay; the store's cap closure is `WindowsSettingsFile.maxItemsSource`, so
+    /// it already reads `new`), and the launcher's emoji preferences are set.
+    /// Returns the log line naming the changed keys that apply only at the next start, nil when there are none.
+    public static func apply(from old: WindowsSettings, to new: WindowsSettings, store: ClipboardStore?,
+                             launcher: LauncherModel?) -> String? {
+        // Unconditional: a cap that did not drop evicts nothing (the store applies it on every insert already).
+        store?.applyMaxItemsChange()
+        launcher?.preferences = new.launcherPreferences
+        let restart = WindowsSettings.restartKeys(from: old, to: new)
+        guard !restart.isEmpty else { return nil }
+        return "settings.json: \(restart.joined(separator: ", ")) apply at the next start of Prosper"
     }
 }

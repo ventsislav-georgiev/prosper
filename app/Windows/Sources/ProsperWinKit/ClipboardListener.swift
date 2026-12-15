@@ -673,10 +673,12 @@ public final class ClipboardListener {
     /// one place (QA q1571 n3): `WindowsDeviceKey.keySource` reads device.key only when the store asks, and the store
     /// keeps the one SymmetricKey its first successful call returns (ClipboardStore.key()); nothing here keeps the
     /// bytes or the secret. index.json is written once per burst; `flush()` writes a pending one (the shell calls it
-    /// at WM_ENDSESSION and at quit).
-    public static func makeStore(in folder: DataFolder) -> ClipboardStore {
+    /// at WM_ENDSESSION and at quit). #2608 (QA q1608 n1): the cap is `settings`' clipboardHistoryMaxItems, read on
+    /// every use (`WindowsSettingsFile.maxItemsSource`), so a lowered cap trims the store through
+    /// `WindowsLiveSettings.apply`; nil `settings` (no data folder for it, the self-test) is the default cap.
+    public static func makeStore(in folder: DataFolder, settings: WindowsSettingsFile? = nil) -> ClipboardStore {
         ClipboardStore(dir: folder.clipboardDir, keySource: WindowsDeviceKey.keySource(at: folder.deviceKeyFile),
-                       maxItems: { SettingsKeys.Defaults.clipboardHistoryMaxItems },
+                       maxItems: settings?.maxItemsSource() ?? { SettingsKeys.Defaults.clipboardHistoryMaxItems },
                        persistDelay: ClipboardStore.burstDelay)
     }
 }
