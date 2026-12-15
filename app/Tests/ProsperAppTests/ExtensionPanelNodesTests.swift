@@ -270,6 +270,39 @@ final class ExtensionPanelNodesTests: XCTestCase {
         XCTAssertTrue(try cutLine(#"{"type":"button","title":"Go","action":"\#(id64)"}"#) == nil)
     }
 
+    /// #2648: the limits count Unicode scalars, not Characters: one grapheme carrying 200,000 combining marks
+    /// (1 Character, 400,001 bytes) is cut to 4,000 scalars, and an id the same way to 64; CJK text keeps 4,000.
+    func testCombiningMarkBombIsCutByScalars() throws {
+        let marks = String(repeating: "\u{0301}", count: 200_000)
+        let bomb = "a" + marks
+        XCTAssertEqual(bomb.count, 1)
+        XCTAssertEqual(bomb.utf8.count, 400_001)
+        guard case .text(let t) = try node(#"{"type":"text","text":"\#(bomb)"}"#) else { throw NotFound() }
+        XCTAssertEqual(t.text.unicodeScalars.count, 4_000)
+        XCTAssertEqual(t.text.utf8.count, 1 + 3_999 * 2)
+        XCTAssertTrue(t.text == "a" + String(repeating: "\u{0301}", count: 3_999))
+        XCTAssertEqual(try cutLine(#"{"type":"text","text":"\#(bomb)"}"#),
+                       "tree cut to the panel limits: 1 string(s) cut to 4000 characters")
+
+        let idBomb = "i" + String(repeating: "\u{0301}", count: 1_000)
+        guard case .button(let b) = try node(#"{"type":"button","title":"Go","action":"\#(idBomb)"}"#) else {
+            throw NotFound()
+        }
+        XCTAssertEqual(b.action.unicodeScalars.count, 64)
+        XCTAssertEqual(try cutLine(#"{"type":"button","title":"Go","action":"\#(idBomb)"}"#),
+                       "tree cut to the panel limits: 1 id(s) cut to 64 characters")
+
+        let cjk = String(repeating: "漢", count: 4_000)   // 12,000 UTF-8 bytes, 4,000 scalars
+        XCTAssertEqual(try node(#"{"type":"text","text":"\#(cjk)"}"#), .text(PanelText(text: cjk, markdown: false)))
+        XCTAssertTrue(try cutLine(#"{"type":"text","text":"\#(cjk)"}"#) == nil)
+        guard case .text(let c) = try node(#"{"type":"text","text":"\#(cjk)字"}"#) else { throw NotFound() }
+        XCTAssertTrue(c.text == cjk)
+
+        // The error message's echo of an unknown token uses the same cut.
+        XCTAssertEqual(PanelBudget.prefix(bomb, 64).unicodeScalars.count, 64)
+        XCTAssertEqual(PanelBudget.prefix("ab", 64), "ab")
+    }
+
     /// Every cut in one tree makes one line, its parts in a fixed order.
     func testOneLineForEveryCut() throws {
         let long = String(repeating: "a", count: 4_001)

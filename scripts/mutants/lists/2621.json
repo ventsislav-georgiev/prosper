@@ -33,8 +33,22 @@
     {
       "name": "string-counts-bytes",
       "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
-      "old": "if s.utf8.count <= limit || s.count <= limit { return s }",
+      "old": "if s.utf8.count <= limit || s.unicodeScalars.count <= limit { return s }",
       "new": "if s.utf8.count <= limit { return s }",
+      "expect": "killed"
+    },
+    {
+      "name": "cut-counts-characters",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "if s.utf8.count <= limit || s.unicodeScalars.count <= limit { return s }",
+      "new": "if s.utf8.count <= limit || s.count <= limit { return s }",
+      "expect": "killed"
+    },
+    {
+      "name": "prefix-by-characters",
+      "file": "app/Sources/ProsperApp/Extensions/ExtensionPanelNodes.swift",
+      "old": "String(String.UnicodeScalarView(s.unicodeScalars.prefix(limit)))",
+      "new": "String(s.prefix(limit))",
       "expect": "killed"
     },
     {

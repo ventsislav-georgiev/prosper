@@ -47,11 +47,19 @@ final class PanelBudget: @unchecked Sendable {   // one decode, one thread: it r
     /// `s` cut to maxID characters.
     func id(_ s: String) -> String { cut(s, Self.maxID, &cutIDs) }
 
+    // #2648: a "character" here is a Unicode scalar, not a Character (grapheme): one grapheme may carry any number of
+    // combining marks, so a Character count let a single 400 KB grapheme through. A scalar cut may end a grapheme
+    // early (a base letter keeps fewer marks) but never splits a scalar, and plain or CJK text counts the same.
     private func cut(_ s: String, _ limit: Int, _ counter: inout Int) -> String {
-        // A string of at most `limit` UTF-8 bytes holds at most `limit` characters: no count of a long string needed.
-        if s.utf8.count <= limit || s.count <= limit { return s }
+        // A string of at most `limit` UTF-8 bytes holds at most `limit` scalars: no count of a long string needed.
+        if s.utf8.count <= limit || s.unicodeScalars.count <= limit { return s }
         counter += 1
-        return String(s.prefix(limit))
+        return Self.prefix(s, limit)
+    }
+
+    /// The first `limit` Unicode scalars of `s` (all of it when shorter).
+    static func prefix(_ s: String, _ limit: Int) -> String {
+        String(String.UnicodeScalarView(s.unicodeScalars.prefix(limit)))
     }
 
     /// True when the next node may be kept; else counts it as dropped (past the depth, or past the count).
@@ -187,14 +195,18 @@ private struct PanelFields {
     func token<T: RawRepresentable>(_ k: String, _ fallback: T) throws -> T where T.RawValue == String {
         guard try has(k) else { return fallback }
         let raw = try c.decode(String.self, forKey: PanelKey(k))
-        guard let t = T(rawValue: raw) else { throw fail("\(k) \"\(raw.prefix(PanelBudget.maxID))\" is not a known name") }
+        guard let t = T(rawValue: raw) else {
+            throw fail("\(k) \"\(PanelBudget.prefix(raw, PanelBudget.maxID))\" is not a known name")
+        }
         return t
     }
 
     func requiredToken<T: RawRepresentable>(_ k: String, _: T.Type) throws -> T where T.RawValue == String {
         guard try has(k) else { throw fail("\(k) is required") }
         let raw = try c.decode(String.self, forKey: PanelKey(k))
-        guard let t = T(rawValue: raw) else { throw fail("\(k) \"\(raw.prefix(PanelBudget.maxID))\" is not a known name") }
+        guard let t = T(rawValue: raw) else {
+            throw fail("\(k) \"\(PanelBudget.prefix(raw, PanelBudget.maxID))\" is not a known name")
+        }
         return t
     }
 
