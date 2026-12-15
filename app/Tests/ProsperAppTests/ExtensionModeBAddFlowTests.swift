@@ -16,7 +16,7 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
     private let team = "ABCDE12345"
     private let hashA = String(repeating: "ab", count: 20)
     private let requested: [Grant] = [.feedSessions, .terminalRead, .actAnswer, .terminalWrite]
-    private static let fixed = Date(timeIntervalSince1970: 1_800_000_000)
+    private nonisolated static let fixed = Date(timeIntervalSince1970: 1_800_000_000)   // read from the Sendable now closure
 
     private func holder(trusted: Bool = true, _ requested: [Grant]? = nil) -> GrantHolder {
         GrantHolder(id: ext, trusted: trusted, isSystem: false, requested: requested ?? self.requested)

@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class ExtensionActionsTests: XCTestCase {
     private let ext = "com.example.board"
-    private static let fixed = Date(timeIntervalSince1970: 1_800_000_000)
+    private nonisolated static let fixed = Date(timeIntervalSince1970: 1_800_000_000)   // read from the Sendable now closure
 
     /// The app side the handler reaches: the live sessions, the Open qids, and the answers it was asked to run.
     final class FakeSinks: ExtensionActionSinks, @unchecked Sendable {
