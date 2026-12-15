@@ -39,6 +39,9 @@
 //                            part (clipboardSelfTest) overwrites the real clipboard twice (the test text, then the
 //                            copy-back), so whatever was on the clipboard before is gone. Run it on a CI runner or
 //                            expect to lose the current clip.
+//                            QA q1571 n2: a bare run (no PROSPER_DATA_ROOT) creates the real %LOCALAPPDATA%\Prosper
+//                            data folder and its device.key (dataKeySelfTest). Set PROSPER_DATA_ROOT to a temp folder
+//                            (CI sets it under RUNNER_TEMP) to keep the machine untouched.
 //
 // Anything else prints the usage to stderr and exits 64. Nothing at top level awaits: an `await` here would make this
 // an async main, whose thread parks in dispatch_main() and would never run the loop.
@@ -163,7 +166,7 @@ func runSelfTest() -> Int32 {
 }
 
 /// #2568, the self-test's data part: create the data folder under PROSPER_DATA_ROOT when set (CI sets RUNNER_TEMP), else
-/// under the real %LOCALAPPDATA%, then fetch or create device.key twice; both reads must give the same 32 bytes. Nil
+/// under the real %LOCALAPPDATA%\Prosper, then fetch or create device.key twice; both reads must give the same 32 bytes. Nil
 /// when it passed, else what failed.
 func dataKeySelfTest() -> String? {
     do {

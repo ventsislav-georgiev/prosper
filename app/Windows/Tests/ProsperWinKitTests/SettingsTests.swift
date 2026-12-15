@@ -3,7 +3,7 @@ import ProsperCore
 import XCTest
 @testable import ProsperWinKit
 
-/// #2579 (W10): settings.json over temp folders; nothing touches the real %LOCALAPPDATA%.
+/// #2579 (W10): settings.json over temp folders; nothing touches the real %LOCALAPPDATA%\Prosper.
 @MainActor
 final class WindowsSettingsTests: XCTestCase {
     nonisolated(unsafe) private var bound: TestBound?

@@ -65,7 +65,7 @@ let package = Package(
             ]
         ),
         // Rows for ProsperWinKit, run by `swift test` here on the Windows runner with real Win32 (DPAPI, temp folders
-        // only, never the real %LOCALAPPDATA%). On the Mac the Win32 rows compile out and one row skips.
+        // only, never the real %LOCALAPPDATA%\Prosper). On the Mac the Win32 rows compile out and one row skips.
         .testTarget(
             name: "ProsperWinKitTests",
             dependencies: [

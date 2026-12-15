@@ -7,7 +7,7 @@
 //   snippets.json   (W9; the Mac's ~/.config/prosper/snippets.json)
 //   device.key      the DPAPI-sealed device key (WindowsDeviceKey.swift)
 //
-// The parent is a seam: tests and `Prosper.exe --selftest` pass a temp folder, never the real %LOCALAPPDATA%. The
+// The parent is a seam: tests and `Prosper.exe --selftest` pass a temp folder, never the real %LOCALAPPDATA%\Prosper. The
 // paths are plain Foundation, so the type builds on the Mac too; only `localAppData()` and `standard()` are Win32.
 import Foundation
 
