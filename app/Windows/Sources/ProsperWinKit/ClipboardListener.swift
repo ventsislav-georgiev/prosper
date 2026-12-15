@@ -677,7 +677,8 @@ public final class ClipboardListener {
     /// every use (`WindowsSettingsFile.maxItemsSource`), so a lowered cap trims the store through
     /// `WindowsLiveSettings.apply`; nil `settings` (no data folder for it, the self-test) is the default cap.
     /// #2610 (QA q1610 n1): once the store has loaded, `settings.keepStoredHistory` raises a fallback cap (no valid
-    /// cap read yet in this run) to the stored history's size, so a bad cap at startup never trims it. `keySource` is
+    /// cap read yet in this run) to the stored history's size, so a bad cap at startup never trims it; #2612: also
+    /// after a load deferred for a device key unreadable at start (`ClipboardStore.onDeferredLoad`). `keySource` is
     /// a seam (the rows run on the Mac, where DPAPI fails closed); the shell passes none. #2593: `persistDelay` is the
     /// burst delay, `ClipboardIndexHold.heldDelay` in a held test run (main.swift startClipboard).
     public static func makeStore(in folder: DataFolder, settings: WindowsSettingsFile? = nil,
@@ -688,10 +689,14 @@ public final class ClipboardListener {
                                    keySource: keySource ?? WindowsDeviceKey.keySource(at: folder.deviceKeyFile),
                                    maxItems: cap ?? { SettingsKeys.Defaults.clipboardHistoryMaxItems },
                                    persistDelay: persistDelay)
-        if let settings, settings.keepStoredHistory(unpinnedRows: store.items.filter { !$0.pinned }.count) {
+        guard let settings else { return store }
+        let keep: (Int) -> Void = { [weak settings] unpinnedRows in
             // The source keeps the last cap it gave for when `settings` is gone: give the raised one now.
-            _ = cap?()
+            if settings?.keepStoredHistory(unpinnedRows: unpinnedRows) == true { _ = cap?() }
         }
+        keep(store.items.filter { !$0.pinned }.count)
+        // #2612 (QA q1611 n3): a load deferred for an unreadable key raises the same way, before its merge is trimmed.
+        store.onDeferredLoad = keep
         return store
     }
 }

@@ -32,6 +32,12 @@ public final class ClipboardStore {
     /// (Windows) redraws from it; the Mac observes the `@Published` properties instead and leaves it nil.
     public var onChange: (() -> Void)?
 
+    /// #2612 (QA q1611 n3): told the unpinned rows' count, on main, when a deferred load (#1285: the key was unreadable
+    /// at init, so index.json is read at the first persist with the key) has merged the disk history in, before the cap
+    /// trims it: the app may raise its cap there (Windows: `WindowsSettingsFile.keepStoredHistory`). The load at init
+    /// is not told: the app reads `items` after init. Nil (the Mac) changes nothing.
+    public var onDeferredLoad: ((_ unpinnedRows: Int) -> Void)?
+
     /// Max retained *unpinned* entries; oldest evicted (and blobs deleted)
     /// beyond this. Pinned entries are never evicted and don't count toward it.
     /// User-configurable (Settings → General), defaults to 500.
@@ -455,6 +461,7 @@ public final class ClipboardStore {
                 }
                 items += kept
                 sort()
+                onDeferredLoad?(items.filter { !$0.pinned }.count)   // #2612: before the cap trims the merge
                 evictIfNeeded()
             }
             unreadIndex = false

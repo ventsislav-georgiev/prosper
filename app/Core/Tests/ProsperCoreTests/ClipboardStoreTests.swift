@@ -167,6 +167,32 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "a persist removes the marker")
     }
 
+    /// #2612 (QA q1611 n3): with the key unreadable at init the index is read at the first persist with the key; that
+    /// merge tells `onDeferredLoad` its unpinned rows before the cap trims it, so a cap the app raises there keeps every
+    /// stored row. The load at init and later persists do not tell it.
+    func testADeferredLoadTellsTheAppBeforeTheCapTrims() throws {
+        let d = storeDir(), key = SymmetricKey(size: .bits256)
+        let first = store(d, key: key)
+        for text in ["one", "two", "three", "four"] { first.addText(text) }
+        if let oldest = first.items.last { first.togglePin(oldest) }
+        struct NoKey: Error {}
+        let reads = ClipboardLock(initialState: 0)
+        var cap = 2
+        var told: [Int] = []
+        let later = ClipboardStore(dir: d, keySource: {
+            if reads.withLock({ (n: inout Int) -> Bool in n += 1; return n == 1 }) { throw NoKey() }
+            return key
+        }, maxItems: { cap })
+        later.onDeferredLoad = { rows in told.append(rows); cap = rows }
+        XCTAssertTrue(later.items.isEmpty, "the index was read without the key")
+        later.addText("five")
+        XCTAssertEqual(told, [4], "the merge did not tell its unpinned rows (pinned rows never count)")
+        XCTAssertEqual(later.items.count, 5, "the cap trimmed the merge before the app was told")
+        XCTAssertEqual(later.items.filter(\.pinned).map { later.text(for: $0) }, ["one"])
+        later.addText("six")
+        XCTAssertEqual(told, [4], "a persist after the merge told it again")
+    }
+
     /// #2564: the off-Darwin marker write (run here on every platform): a regular 0600 file with the bytes, and no
     /// temp file left beside it; a second write replaces the first.
     func testMarkerNoFollowWritesARegular0600File() throws {

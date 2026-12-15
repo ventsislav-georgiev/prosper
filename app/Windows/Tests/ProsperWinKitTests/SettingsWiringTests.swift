@@ -340,6 +340,45 @@ final class WindowsSettingsWiringTests: XCTestCase {
         XCTAssertEqual(store.items.count, overDefault)
     }
 
+    /// A key source's reads: the first fails, as DPAPI's device key unreadable at start; later ones give the fake key.
+    private final class FirstReadFails: @unchecked Sendable {
+        struct Unreadable: Error {}
+        private let lock = NSLock()
+        private var reads = 0
+        /// Counts this read; true for the first.
+        func fails() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            reads += 1
+            return reads == 1
+        }
+    }
+
+    /// #2612 (QA q1611 n3): the device key unreadable at the restart defers the load to the first persist with the
+    /// key; under a quoted cap that merge keeps every stored row too: the cap is raised to the merged unpinned rows
+    /// before the store applies it, reported.
+    func testADeferredLoadWithAQuotedCapKeepsTheStoredHistory() throws {
+        let folder = try storedHistory(overDefault, pinned: 2)
+        try Data(#"{"clipboardHistoryMaxItems": "2000"}"#.utf8).write(to: folder.settingsFile)
+        let file = WindowsSettingsFile(url: folder.settingsFile)
+        let lines = Lines()
+        file.report = { lines.all.append($0) }
+        file.reloadIfChanged()
+        let reads = FirstReadFails(), fake = Self.fakeKey
+        let store = ClipboardListener.makeStore(in: folder, settings: file, keySource: {
+            if reads.fails() { throw FirstReadFails.Unreadable() }
+            return try fake()
+        })
+        XCTAssertTrue(store.items.isEmpty, "the history loaded with the key unreadable; the row proves nothing")
+        XCTAssertEqual(file.settings.clipboardHistoryMaxItems, SettingsKeys.Defaults.clipboardHistoryMaxItems)
+        insertNew(store)
+        let merged = overDefault - 2 + 1
+        XCTAssertEqual(store.items.count, overDefault + 1, "the deferred load trimmed the stored history")
+        XCTAssertEqual(file.settings.clipboardHistoryMaxItems, merged, "the cap is not the merged unpinned rows")
+        XCTAssertEqual(lines.all.last, "settings.json: no valid clipboardHistoryMaxItems read yet; keeping the "
+                       + "\(merged) stored clipboard rows as the history cap until one is")
+        XCTAssertTrue(texts(store).contains("fake clip 2"), "the oldest unpinned row went")
+    }
+
     /// The cap key absent, or no settings.json at all (the shell writes one first; this is the reader's rule), at
     /// restart: the stored history stays too.
     func testARestartWithAnAbsentCapOrNoFileKeepsTheStoredHistory() throws {

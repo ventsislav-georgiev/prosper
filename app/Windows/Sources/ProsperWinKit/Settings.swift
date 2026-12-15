@@ -328,7 +328,7 @@ public final class WindowsSettingsFile {
     /// fallback cap. Before any valid cap was read in this run (the key quoted, absent or out of Int's range, the file
     /// missing or unreadable), the cap becomes the stored size clamped to 10...5000 when that is above the current
     /// (default) cap, and that is reported. A valid cap read before is the user's and stays, a lower one included.
-    /// True when it raised the cap. `ClipboardListener.makeStore` calls it once, after the store loaded.
+    /// True when it raised the cap. `ClipboardListener.makeStore` calls it after the store loaded and again from a deferred load (#2612).
     @discardableResult
     public func keepStoredHistory(unpinnedRows: Int) -> Bool {
         guard !capWasRead else { return false }
