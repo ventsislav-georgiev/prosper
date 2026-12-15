@@ -510,8 +510,8 @@ Decided 2026-12-15:
    only (as proposed)?
 3. **Author.** Is macOS 15 (Prosper's floor) acceptable for the scene target, or is macOS 26 firm?
 4. **Author.** Do you need screen, tmux or local-shell sessions inside Prosper, or only dch sessions?
-5. **Author.** Will you keep your plugin protocol inside the sandboxed scene, or move those adapters to Lua v2
-   extensions?
+5. **Author.** Which native mode does Atrium start in: own windows (plugins run as today) or hosted scenes (the
+   plugin host runs in the resident helper)? Plugins work in both (section 9).
 6. **Author.** Which ledger fields does your ledger square need beyond `{id, project, text, asked_at, state}`?
 7. **Author.** Are Atrium's settings fine in your container, or should they show in Prosper's Settings page scene from
    phase 1?
