@@ -42,6 +42,10 @@
 //                            QA q1571 n2: a bare run (no PROSPER_DATA_ROOT) creates the real %LOCALAPPDATA%\Prosper
 //                            data folder and its device.key (dataKeySelfTest). Set PROSPER_DATA_ROOT to a temp folder
 //                            (CI sets it under RUNNER_TEMP) to keep the machine untouched.
+//   Prosper.exe --selftest-updater <feed-url> <public-key>
+//                            (#2615) WinSparkle's init, one check without UI against a local feed with no newer item,
+//                            and its cleanup (Updater.checkSelfTest); prints "updater check ok: ..." and exits 0, else
+//                            "updater check failed: ..." and 1. windows-core.yml serves the feed and runs it.
 //
 // Anything else prints the usage to stderr and exits 64. Nothing at top level awaits: an `await` here would make this
 // an async main, whose thread parks in dispatch_main() and would never run the loop.
@@ -163,6 +167,18 @@ func runSelfTest() -> Int32 {
     if problems.isEmpty { problems.append("the loop ended with code \(code)") }
     Console.out("selftest failed: " + problems.joined(separator: "; "))
     return 1
+}
+
+/// #2615, `--selftest-updater <feed-url> <public-key>` (Updater.checkSelfTest): prints UpdaterSelfTest.okLine and
+/// returns 0 when WinSparkle's init, check and cleanup passed, else prints "updater check failed: <why>" and returns 1.
+func runUpdaterSelfTest(feedURL: String, publicKey: String) -> Int32 {
+    if let problem = Updater.checkSelfTest(feedURL: feedURL, publicKey: publicKey,
+                                           log: { Console.error("prosper: " + $0) }) {
+        Console.out("updater check failed: " + problem)
+        return 1
+    }
+    Console.out(UpdaterSelfTest.okLine)
+    return 0
 }
 
 /// #2568, the self-test's data part: create the data folder under PROSPER_DATA_ROOT when set (CI sets RUNNER_TEMP), else
@@ -799,8 +815,10 @@ if arguments.isEmpty || arguments == [LoginItem.backgroundArgument] {
     exit(runShell())
 } else if arguments == ["--selftest"] {
     exit(runSelfTest())
+} else if arguments.count == 3, arguments.first == UpdaterSelfTest.argument {
+    exit(runUpdaterSelfTest(feedURL: arguments[1], publicKey: arguments[2]))
 } else {
-    Console.error("usage: Prosper.exe [--selftest | --background]")
+    Console.error("usage: Prosper.exe [--selftest | --background | \(UpdaterSelfTest.argument) <feed-url> <public-key>]")
     exit(64)
 }
 #else

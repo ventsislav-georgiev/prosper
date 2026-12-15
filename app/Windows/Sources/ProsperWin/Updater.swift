@@ -14,6 +14,9 @@
 //   WM_ENDSESSION path.
 // - QA q1575: `--selftest` loads the DLL from the exe's folder, resolves every entry point and has WinSparkle accept
 //   the EdDSA key, without win_sparkle_init (no thread, no network, no registry write); the ok line ends "updater".
+// - #2615 (QA q1615/q1617 n2): `--selftest-updater <feed-url> <public-key>` (checkSelfTest, UpdaterSelfTest) runs
+//   win_sparkle_init, one check without UI against a local signed feed with no newer item, and win_sparkle_cleanup;
+//   windows-core.yml serves the feed and runs it. The shell's updater stays off in a test run (PROSPER_DATA_ROOT).
 #if os(Windows)
 import Foundation
 import ProsperWinKit
@@ -40,6 +43,11 @@ struct WinSparkleAPI {
     let setCheckInterval: IntCall
     let setShutdownRequestCallback: CallbackCall
     let checkUpdateWithUI: VoidCall
+    // #2615: the self-test check (checkSelfTest).
+    let checkUpdateWithoutUI: VoidCall
+    let setDidFindUpdateCallback: CallbackCall
+    let setDidNotFindUpdateCallback: CallbackCall
+    let setErrorCallback: CallbackCall
 }
 
 /// Why WinSparkle could not be used.
@@ -99,9 +107,14 @@ final class Updater {
         let setCheckInterval = entry(UpdaterConfig.Symbol.setCheckInterval, API.IntCall.self)
         let setShutdownRequestCallback = entry(UpdaterConfig.Symbol.setShutdownRequestCallback, API.CallbackCall.self)
         let checkUpdateWithUI = entry(UpdaterConfig.Symbol.checkUpdateWithUI, API.VoidCall.self)
+        let checkUpdateWithoutUI = entry(UpdaterConfig.Symbol.checkUpdateWithoutUI, API.VoidCall.self)
+        let setDidFindUpdateCallback = entry(UpdaterConfig.Symbol.setDidFindUpdateCallback, API.CallbackCall.self)
+        let setDidNotFindUpdateCallback = entry(UpdaterConfig.Symbol.setDidNotFindUpdateCallback, API.CallbackCall.self)
+        let setErrorCallback = entry(UpdaterConfig.Symbol.setErrorCallback, API.CallbackCall.self)
         guard missing.isEmpty, let initialize, let cleanup, let setAppcastURL, let setEdDSAPublicKey, let setAppDetails,
               let setAppBuildVersion, let setRegistryPath, let setAutomaticCheck, let setCheckInterval,
-              let setShutdownRequestCallback, let checkUpdateWithUI else {
+              let setShutdownRequestCallback, let checkUpdateWithUI, let checkUpdateWithoutUI,
+              let setDidFindUpdateCallback, let setDidNotFindUpdateCallback, let setErrorCallback else {
             _ = FreeLibrary(module)
             return .failure(UpdaterProblem(message: "\(path) lacks \(missing.joined(separator: ", "))"))
         }
@@ -110,7 +123,10 @@ final class Updater {
                                 setAppBuildVersion: setAppBuildVersion, setRegistryPath: setRegistryPath,
                                 setAutomaticCheck: setAutomaticCheck, setCheckInterval: setCheckInterval,
                                 setShutdownRequestCallback: setShutdownRequestCallback,
-                                checkUpdateWithUI: checkUpdateWithUI)
+                                checkUpdateWithUI: checkUpdateWithUI, checkUpdateWithoutUI: checkUpdateWithoutUI,
+                                setDidFindUpdateCallback: setDidFindUpdateCallback,
+                                setDidNotFindUpdateCallback: setDidNotFindUpdateCallback,
+                                setErrorCallback: setErrorCallback)
         return .success(Updater(path: path, module: module, api: api))
     }
 
@@ -186,6 +202,77 @@ final class Updater {
             }
             return nil
         }
+    }
+
+    /// #2615: what WinSparkle's check callbacks reported (C functions called on its check thread: no context).
+    static let checkRecord = UpdaterCheckRecord()
+
+    /// #2615 (QA q1615/q1617 n2), `--selftest-updater`: WinSparkle.dll from Prosper.exe's folder, configured with the
+    /// local `feedURL`, the throwaway `publicKey` (it must accept it), UpdaterSelfTest's version and registry key, no
+    /// automatic checks (so win_sparkle_init starts no checker and asks nothing), and the three check callbacks; then
+    /// win_sparkle_init, one win_sparkle_check_update_without_ui, a wait of up to UpdaterSelfTest.deadlineMilliseconds
+    /// for a callback, a count of this process's visible windows, and win_sparkle_cleanup (`stop`). The verdict is
+    /// logged before the cleanup, so a cleanup that hangs still shows it. The real feed, key and registry key are never
+    /// used. Nil when it passed, else what failed.
+    static func checkSelfTest(feedURL: String, publicKey: String, log: (String) -> Void) -> String? {
+        if let problem = UpdaterSelfTest.argumentsProblem(feedURL: feedURL, publicKey: publicKey) { return problem }
+        guard let build = UpdaterConfig.buildVersion(UpdaterSelfTest.version) else {
+            return "\(UpdaterSelfTest.version) has no build version"
+        }
+        let updater: Updater
+        switch load() {
+        case .failure(let problem):
+            return problem.message
+        case .success(let loaded):
+            updater = loaded
+        }
+        let api = updater.api
+        feedURL.withCString { api.setAppcastURL($0) }
+        guard publicKey.withCString({ api.setEdDSAPublicKey($0) }) == 1 else {
+            updater.unload()
+            return "WinSparkle refused the throwaway EdDSA public key"
+        }
+        UpdaterConfig.companyName.withCString(encodedAs: UTF16.self) { company in
+            UpdaterSelfTest.appName.withCString(encodedAs: UTF16.self) { app in
+                UpdaterSelfTest.version.withCString(encodedAs: UTF16.self) { api.setAppDetails(company, app, $0) }
+            }
+        }
+        build.withCString(encodedAs: UTF16.self) { api.setAppBuildVersion($0) }
+        UpdaterSelfTest.registryPath.withCString { api.setRegistryPath($0) }
+        api.setAutomaticCheck(0)
+        api.setDidNotFindUpdateCallback({ Updater.checkRecord.add(.noUpdate) })
+        api.setDidFindUpdateCallback({ Updater.checkRecord.add(.updateFound) })
+        api.setErrorCallback({ Updater.checkRecord.add(.error) })
+        api.initialize()
+        updater.started = true
+        log("updater check: \(updater.path) started on \(feedURL) as \(UpdaterSelfTest.version) (build \(build))")
+        api.checkUpdateWithoutUI()
+        let deadline = GetTickCount64() + UpdaterSelfTest.deadlineMilliseconds
+        while checkRecord.snapshot().isEmpty, GetTickCount64() < deadline { Sleep(50) }
+        let outcomes = checkRecord.snapshot()
+        let windows = visibleWindowCount()
+        let verdict = UpdaterSelfTest.verdict(outcomes: outcomes, visibleWindows: windows)
+        log("updater check: " + (verdict ?? "no update, no visible window") + "; calling win_sparkle_cleanup")
+        updater.stop()
+        log("updater check: win_sparkle_cleanup returned")
+        return verdict
+    }
+
+    /// #2615: how many top-level windows of this process are visible (FindWindowExW over the desktop's children;
+    /// message-only windows are not among them). At most 100 000 windows are looked at.
+    static func visibleWindowCount() -> Int {
+        let me = GetCurrentProcessId()
+        var count = 0
+        var after: HWND? = nil
+        var seen = 0
+        while seen < 100_000, let window = FindWindowExW(nil, after, nil, nil) {
+            seen += 1
+            var owner: DWORD = 0
+            _ = GetWindowThreadProcessId(window, &owner)
+            if owner == me, IsWindowVisible(window) { count += 1 }
+            after = window
+        }
+        return count
     }
 
     /// version.txt next to Prosper.exe (its first bytes, UpdaterConfig.readVersionFile), nil when absent.

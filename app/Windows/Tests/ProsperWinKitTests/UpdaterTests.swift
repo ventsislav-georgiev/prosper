@@ -318,7 +318,8 @@ final class WindowsUpdaterTests: XCTestCase {
     /// uses is named once.
     func testTheLoadFlagsAndEntryPoints() {
         XCTAssertEqual(UpdaterConfig.loadLibraryFlags, 0x100 | 0x800)
-        XCTAssertEqual(Set(UpdaterConfig.symbols).count, 11)
+        XCTAssertEqual(Set(UpdaterConfig.symbols).count, 15)
+        XCTAssertEqual(UpdaterConfig.symbols.count, 15)
         XCTAssertTrue(UpdaterConfig.symbols.allSatisfy { $0.hasPrefix("win_sparkle_") })
         XCTAssertEqual(UpdaterConfig.checkIntervalSeconds, 86_400)
         XCTAssertEqual(UpdaterConfig.registryPath, #"Software\Prosper\WinSparkle"#)
@@ -349,9 +350,11 @@ final class WindowsUpdaterTests: XCTestCase {
             let at = body.firstIndex { $0.contains(call) }
             XCTAssertTrue(at != nil && initialize != nil && at! < initialize!, "\(call) is not before win_sparkle_init")
         }
-        XCTAssertEqual(source.filter { $0.contains("api.initialize()") }.count, 1)
+        // #2615: the other init and key check are the self-test check's (testTheSelfTestCheckRunsInitCheckAndCleanup).
+        XCTAssertEqual(source.filter { $0.contains("api.initialize()") }, ["api.initialize()", "api.initialize()"])
         XCTAssertEqual(source.filter { $0.contains("== 1") },
-                       ["UpdaterConfig.edPublicKey.withCString { api.setEdDSAPublicKey($0) } == 1"])
+                       ["UpdaterConfig.edPublicKey.withCString { api.setEdDSAPublicKey($0) } == 1",
+                        "guard publicKey.withCString({ api.setEdDSAPublicKey($0) }) == 1 else {"])
         XCTAssertTrue(source.contains("let loaded = path.withCString(encodedAs: UTF16.self) { LoadLibraryExW($0, nil, UpdaterConfig.loadLibraryFlags) }"))
     }
 
@@ -545,5 +548,241 @@ final class WindowsUpdaterTests: XCTestCase {
         let parentAt = iss.firstIndex(of: parent)
         XCTAssertTrue(section != nil && parentAt != nil && keyAt != nil && section! < parentAt! && parentAt! < keyAt!,
                       "the WinSparkle key entries are not in [Registry], parent first")
+    }
+
+    // MARK: - #2615: the self-test check (`--selftest-updater`)
+
+    /// A throwaway 32-byte public key (not the release key).
+    private static let throwawayKey = Data(repeating: 7, count: 32).base64EncodedString()
+
+    /// Only a loopback http feed with a file path, and only a 32-byte base64 key that is not the release key.
+    func testTheSelfTestCheckTakesOnlyALocalFeedAndAThrowawayKey() {
+        let key = Self.throwawayKey
+        for good in ["http://127.0.0.1:49152/appcast-windows.xml", "http://localhost:8080/feed.xml"] {
+            XCTAssertTrue(UpdaterSelfTest.argumentsProblem(feedURL: good, publicKey: key) == nil, good)
+        }
+        for bad in [UpdaterConfig.stableAppcastURL, UpdaterConfig.betaAppcastURL, "https://127.0.0.1:49152/a.xml",
+                    "file:///C:/feed/appcast.xml", "http://127.0.0.1/appcast.xml", "http://127.0.0.1:49152/",
+                    "http://127.0.0.1:49152", "http://10.0.0.1:49152/a.xml", "http://example.com:80/a.xml",
+                    "http://user:pw@127.0.0.1:49152/a.xml", "http://user@127.0.0.1:49152/a.xml",
+                    "http://127.0.0.1.example.com:80/a.xml", ""] {
+            XCTAssertEqual(UpdaterSelfTest.argumentsProblem(feedURL: bad, publicKey: key),
+                           "the feed \(bad) is not an http://127.0.0.1:<port>/<file> URL (a local feed only)", bad)
+        }
+        let feed = "http://127.0.0.1:49152/appcast-windows.xml"
+        for bad in ["", "not base64", Data(repeating: 7, count: 31).base64EncodedString(),
+                    Data(repeating: 7, count: 33).base64EncodedString()] {
+            XCTAssertEqual(UpdaterSelfTest.argumentsProblem(feedURL: feed, publicKey: bad),
+                           "the public key is not a 32-byte base64 Ed25519 public key", bad)
+        }
+        XCTAssertEqual(UpdaterSelfTest.argumentsProblem(feedURL: feed, publicKey: UpdaterConfig.edPublicKey),
+                       "the public key is the release key, not a throwaway one")
+    }
+
+    /// Passes only on exactly one "no update" callback and no visible window; no callback is the deadline.
+    func testTheSelfTestCheckVerdict() {
+        XCTAssertTrue(UpdaterSelfTest.verdict(outcomes: [.noUpdate], visibleWindows: 0) == nil)
+        XCTAssertEqual(UpdaterSelfTest.verdict(outcomes: [], visibleWindows: 0),
+                       "the check did not call back within 30 s")
+        XCTAssertEqual(UpdaterSelfTest.verdict(outcomes: [.updateFound], visibleWindows: 0),
+                       "the check reported an update, expected no update")
+        XCTAssertEqual(UpdaterSelfTest.verdict(outcomes: [.error], visibleWindows: 0),
+                       "the check reported an error, expected no update")
+        XCTAssertEqual(UpdaterSelfTest.verdict(outcomes: [.noUpdate, .error], visibleWindows: 0),
+                       "the check reported no update, an error, expected no update")
+        XCTAssertEqual(UpdaterSelfTest.verdict(outcomes: [.noUpdate], visibleWindows: 1),
+                       "1 visible window(s) of Prosper.exe after the check")
+        XCTAssertEqual(UpdaterSelfTest.verdict(outcomes: [], visibleWindows: 2),
+                       "the check did not call back within 30 s")
+        XCTAssertEqual(UpdaterSelfTest.deadlineMilliseconds, 30_000)
+    }
+
+    /// The callbacks come from WinSparkle's thread: every one is kept, in order, and a snapshot is a copy.
+    func testTheCheckRecordKeepsEveryCallback() {
+        let record = UpdaterCheckRecord()
+        XCTAssertEqual(record.snapshot(), [])
+        record.add(.noUpdate)
+        let first = record.snapshot()
+        record.add(.error)
+        XCTAssertEqual(first, [.noUpdate])
+        XCTAssertEqual(record.snapshot(), [.noUpdate, .error])
+        DispatchQueue.concurrentPerform(iterations: 200) { _ in record.add(.updateFound) }
+        XCTAssertEqual(record.snapshot().count, 202)
+        XCTAssertEqual(record.snapshot().filter { $0 == .updateFound }.count, 200)
+    }
+
+    /// The check reports the feed item's own version, so WinSparkle finds it not newer (its comparison gives 0) and
+    /// offers nothing; its settings key is its own, outside the real install's Software\Prosper.
+    func testTheSelfTestCheckIsNeverOfferedTheFeedsItem() {
+        let build = UpdaterConfig.buildVersion(UpdaterSelfTest.version)
+        XCTAssertEqual(build, "1.0.0.999")
+        XCTAssertEqual(Self.compare(build ?? "", build ?? "x"), 0)
+        XCTAssertFalse(UpdaterConfig.isPrerelease(UpdaterSelfTest.version), "a pre-release writes no stable feed")
+        XCTAssertEqual(UpdaterSelfTest.registryPath, #"Software\ProsperSelfTest\WinSparkle"#)
+        XCTAssertFalse(UpdaterSelfTest.registryPath.hasPrefix(#"Software\Prosper\"#))
+        XCTAssertNotEqual(UpdaterSelfTest.registryPath, UpdaterConfig.registryPath)
+        XCTAssertEqual(UpdaterSelfTest.argument, "--selftest-updater")
+    }
+
+    /// The test mode: arguments checked first; WinSparkle configured with the given feed and key (a refused key
+    /// unloads), UpdaterSelfTest's version and key, automatic checks off and the three callbacks, all before init;
+    /// then one check without UI, the wait, the verdict, and cleanup through `stop`. It never names the real feed, key
+    /// or registry key, nor anything that shows UI or quits the app.
+    func testTheSelfTestCheckRunsInitCheckAndCleanup() throws {
+        let source = try lines("app", "Windows", "Sources", "ProsperWin", "Updater.swift")
+        guard let start = source.firstIndex(of:
+                "static func checkSelfTest(feedURL: String, publicKey: String, log: (String) -> Void) -> String? {"),
+              let end = source[start...].firstIndex(of: "return verdict") else {
+            return XCTFail("Updater.checkSelfTest not found")
+        }
+        let body = Array(source[(start + 1)..<end])
+        XCTAssertEqual(body.first,
+                       "if let problem = UpdaterSelfTest.argumentsProblem(feedURL: feedURL, publicKey: publicKey) { return problem }")
+        let ordered = [
+            "guard let build = UpdaterConfig.buildVersion(UpdaterSelfTest.version) else {",
+            "switch load() {",
+            "feedURL.withCString { api.setAppcastURL($0) }",
+            "guard publicKey.withCString({ api.setEdDSAPublicKey($0) }) == 1 else {",
+            "updater.unload()",
+            #"return "WinSparkle refused the throwaway EdDSA public key""#,
+            "UpdaterSelfTest.version.withCString(encodedAs: UTF16.self) { api.setAppDetails(company, app, $0) }",
+            "build.withCString(encodedAs: UTF16.self) { api.setAppBuildVersion($0) }",
+            "UpdaterSelfTest.registryPath.withCString { api.setRegistryPath($0) }",
+            "api.setAutomaticCheck(0)",
+            "api.setDidNotFindUpdateCallback({ Updater.checkRecord.add(.noUpdate) })",
+            "api.setDidFindUpdateCallback({ Updater.checkRecord.add(.updateFound) })",
+            "api.setErrorCallback({ Updater.checkRecord.add(.error) })",
+            "api.initialize()",
+            "updater.started = true",
+            "api.checkUpdateWithoutUI()",
+            "let deadline = GetTickCount64() + UpdaterSelfTest.deadlineMilliseconds",
+            "while checkRecord.snapshot().isEmpty, GetTickCount64() < deadline { Sleep(50) }",
+            "let outcomes = checkRecord.snapshot()",
+            "let windows = visibleWindowCount()",
+            "let verdict = UpdaterSelfTest.verdict(outcomes: outcomes, visibleWindows: windows)",
+            "updater.stop()",
+        ]
+        var previous = -1
+        for row in ordered {
+            XCTAssertEqual(body.filter { $0 == row }.count, 1, row)
+            let at = body.firstIndex(of: row) ?? -1
+            XCTAssertTrue(at > previous, "\(row) is out of order")
+            previous = at
+        }
+        for banned in ["UpdaterConfig.appcastURL", "UpdaterConfig.edPublicKey", "UpdaterConfig.registryPath",
+                       "setAutomaticCheck(1)", "setCheckInterval", "checkUpdateWithUI", "setShutdownRequestCallback",
+                       "start(version:"] {
+            XCTAssertFalse(body.contains { $0.contains(banned) }, "the self-test check uses \(banned)")
+        }
+        // The visible-window count: every top-level window, this process's visible ones counted.
+        guard let count = source.firstIndex(of: "static func visibleWindowCount() -> Int {"),
+              let countEnd = source[count...].firstIndex(of: "return count") else {
+            return XCTFail("Updater.visibleWindowCount not found")
+        }
+        let countBody = Array(source[(count + 1)..<countEnd])
+        for row in ["let me = GetCurrentProcessId()",
+                    "while seen < 100_000, let window = FindWindowExW(nil, after, nil, nil) {",
+                    "_ = GetWindowThreadProcessId(window, &owner)",
+                    "if owner == me, IsWindowVisible(window) { count += 1 }",
+                    "after = window"] {
+            XCTAssertEqual(countBody.filter { $0 == row }.count, 1, row)
+        }
+        // The DLL's four extra entry points are resolved by `load` like the others (a DLL lacking one is not used).
+        for (field, symbol) in [("checkUpdateWithoutUI", "checkUpdateWithoutUI"),
+                                ("setDidFindUpdateCallback", "setDidFindUpdateCallback"),
+                                ("setDidNotFindUpdateCallback", "setDidNotFindUpdateCallback"),
+                                ("setErrorCallback", "setErrorCallback")] {
+            XCTAssertEqual(source.filter { $0.hasPrefix("let \(field) = entry(UpdaterConfig.Symbol.\(symbol), ") }.count, 1,
+                           field)
+            XCTAssertTrue(source.contains { $0.hasPrefix("let \(field): ") }, field)
+        }
+    }
+
+    /// main.swift runs the check only for `--selftest-updater <feed> <key>`, prints the ok line the workflow compares
+    /// on a pass and "updater check failed: ..." with exit 1 otherwise.
+    func testTheShellRunsTheSelfTestCheckOnItsArgument() throws {
+        let main = try lines("app", "Windows", "Sources", "ProsperWin", "main.swift")
+        let branch = "} else if arguments.count == 3, arguments.first == UpdaterSelfTest.argument {"
+        guard let at = main.firstIndex(of: branch), at + 1 < main.count else { return XCTFail("no --selftest-updater branch") }
+        XCTAssertEqual(main.filter { $0 == branch }.count, 1)
+        XCTAssertEqual(main[at + 1], "exit(runUpdaterSelfTest(feedURL: arguments[1], publicKey: arguments[2]))")
+        XCTAssertEqual(main.filter { $0.contains("Updater.checkSelfTest(") },
+                       ["if let problem = Updater.checkSelfTest(feedURL: feedURL, publicKey: publicKey,"])
+        guard let run = main.firstIndex(of: "func runUpdaterSelfTest(feedURL: String, publicKey: String) -> Int32 {"),
+              run + 8 < main.count else {
+            return XCTFail("runUpdaterSelfTest not found")
+        }
+        XCTAssertEqual(Array(main[(run + 2)...(run + 8)]), [
+            #"log: { Console.error("prosper: " + $0) }) {"#,
+            #"Console.out("updater check failed: " + problem)"#,
+            "return 1",
+            "}",
+            "Console.out(UpdaterSelfTest.okLine)",
+            "return 0",
+            "}",
+        ])
+    }
+
+    /// windows-core.yml: after the self-test, a step signs a one-item feed of UpdaterSelfTest.version with a throwaway
+    /// key, serves it on the loopback, runs the check on it within a deadline and compares the ok line; the server must
+    /// have served the feed and WinSparkle must have written LastCheckTime under the test key, which is deleted in a
+    /// finally; the real install's key must not exist.
+    func testTheWorkflowRunsTheSelfTestCheckOnALocalSignedFeed() throws {
+        let workflow = try lines(".github", "workflows", "windows-core.yml")
+        let name = "- name: Prosper.exe --selftest-updater (a local signed feed)"
+        guard let step = workflow.firstIndex(of: name),
+              let next = workflow[(step + 1)...].firstIndex(where: { $0.hasPrefix("- name: ") }) else {
+            return XCTFail("the --selftest-updater step not found")
+        }
+        XCTAssertEqual(workflow.filter { $0 == name }.count, 1)
+        let selfTest = workflow.firstIndex(of: "- name: Prosper.exe --selftest")
+        XCTAssertTrue(selfTest != nil && selfTest! < step, "the check runs after Prosper.exe and WinSparkle.dll are in place")
+        XCTAssertEqual(workflow[next], "- name: Upload prosper-smoke")
+        let body = Array(workflow[(step + 1)..<next])
+        XCTAssertEqual(body.first, "timeout-minutes: 3")
+        func index(_ row: String) -> Int? {
+            XCTAssertEqual(body.filter { $0 == row }.count, 1, row)
+            return body.firstIndex(of: row)
+        }
+        func indexPrefix(_ prefix: String) -> Int? {
+            XCTAssertEqual(body.filter { $0.hasPrefix(prefix) }.count, 1, prefix)
+            return body.firstIndex { $0.hasPrefix(prefix) }
+        }
+        let feedLine = index(#"$feed = "http://127.0.0.1:$port/appcast-windows.xml""#)
+        let sample = "http://127.0.0.1:49152/appcast-windows.xml"
+        XCTAssertTrue(UpdaterSelfTest.argumentsProblem(feedURL: sample, publicKey: Self.throwawayKey) == nil)
+        let signed = index("--url \"http://127.0.0.1:$port/Prosper-Setup-selftest.exe\" --out (Join-Path $feedDir 'appcast-windows.xml') `")
+        XCTAssertTrue(body.contains("(Join-Path $env:GITHUB_WORKSPACE 'scripts\\windows_appcast.py') --installer $installer --version '\(UpdaterSelfTest.version)' `"),
+                      "the feed's item is not UpdaterSelfTest.version")
+        XCTAssertTrue(body.contains("--beta-out (Join-Path $feedDir 'appcast-windows-beta.xml') --public-key $public"))
+        XCTAssertEqual(body.filter { $0.contains("SPARKLE_PRIVATE_KEY") }, [
+            "$env:SPARKLE_PRIVATE_KEY = [Convert]::ToBase64String($privateDer, 16, 32)",
+            "Remove-Item -LiteralPath 'Env:SPARKLE_PRIVATE_KEY' -ErrorAction SilentlyContinue",
+        ])
+        let server = indexPrefix("$server = Start-Process -FilePath $python -ArgumentList '-I', '-u', '-m', 'http.server', \"$port\", '--bind', '127.0.0.1', ")
+        let run = indexPrefix("$p = Start-Process -FilePath $exe -ArgumentList '\(UpdaterSelfTest.argument)', $feed, $public ")
+        let wait = index("if (-not $p.WaitForExit(90000)) {")
+        XCTAssertTrue(90_000 > UpdaterSelfTest.deadlineMilliseconds, "the step's wait is shorter than the check's deadline")
+        let ok = index("if ($stdout -ne '\(UpdaterSelfTest.okLine)') { throw \"Prosper.exe --selftest-updater printed '$stdout'\" }")
+        let exitCode = index("if ($p.ExitCode -ne 0) { throw \"Prosper.exe --selftest-updater exited $($p.ExitCode)\" }")
+        let served = index(#"if ($served -notmatch '"GET /appcast-windows\.xml HTTP/1\.[01]" 200') { throw "http.server did not serve the feed to WinSparkle" }"#)
+        let lastCheck = indexPrefix("if ($null -eq $settings -or $null -eq $settings.LastCheckTime) { throw ")
+        // Two finally blocks: the key's environment variable, then the server and the registry key.
+        XCTAssertEqual(body.filter { $0 == "} finally {" }.count, 2)
+        let finally = body.lastIndex(of: "} finally {")
+        let removed = index("Remove-Item -LiteralPath $selfTestKey -Recurse -Force -ErrorAction SilentlyContinue")
+        let real = index("if (Test-Path -LiteralPath $realKey) { throw \"the real install's '$realKey' was written\" }")
+        let order = [feedLine, signed, server, run, wait, exitCode, ok, served, lastCheck, removed, real]
+        XCTAssertTrue(order.allSatisfy { $0 != nil }, "a row of the step is missing")
+        let found = order.compactMap { $0 }
+        XCTAssertEqual(found, found.sorted(), "the step's rows are out of order")
+        XCTAssertTrue(finally != nil && removed != nil && lastCheck != nil && lastCheck! < finally! && finally! < removed!,
+                      "the test key is not deleted in the finally after the checks")
+        XCTAssertTrue(body.contains("if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }"))
+        // The keys the step names are the shell's: the test key's parent, and the real install's key.
+        XCTAssertTrue(body.contains("$selfTestKey = 'HKCU:\\Software\\ProsperSelfTest'"))
+        XCTAssertTrue(body.contains("$settings = Get-ItemProperty -LiteralPath \"$selfTestKey\\WinSparkle\" -ErrorAction SilentlyContinue"))
+        XCTAssertEqual("HKCU:\\Software\\ProsperSelfTest" + "\\WinSparkle", "HKCU:\\" + UpdaterSelfTest.registryPath)
+        XCTAssertTrue(body.contains("$realKey = 'HKCU:\\\(UpdaterConfig.registryPath)'"))
     }
 }

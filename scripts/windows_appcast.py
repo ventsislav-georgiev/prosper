@@ -131,7 +131,8 @@ class _Scratch:
 
     def write(self, name, data, mode=0o600):
         path = os.path.join(self.path, name)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        # O_BINARY (Windows only): without it the fd is text mode and LF bytes are written as CRLF (#2615).
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         return path

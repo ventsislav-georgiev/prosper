@@ -211,6 +211,128 @@ jobs:
           if ($stderr -notmatch 'main-queue pump: dispatch handle') { throw "Prosper.exe --selftest used the fallback pump: '$stderr'" }
           exit 0
 
+      # #2615 (QA q1615/q1617 n2): one real run of WinSparkle's init, check and cleanup, which --selftest stops short of
+      # (it never calls win_sparkle_init). A throwaway Ed25519 key (openssl, as release.yml's dry run) signs a stand-in
+      # installer into a one-item feed through windows_appcast.py --public-key; the item's version is the one the check
+      # reports (UpdaterSelfTest.version), so nothing is newer and nothing is offered. WinSparkle reads only http and
+      # https feeds, so Python's http.server serves the feed on 127.0.0.1 for the run, stopped by its pid after it.
+      # `Prosper.exe --selftest-updater <feed> <public key>` (Updater.checkSelfTest) inits WinSparkle on that feed and
+      # key, automatic checks off, its settings under HKCU\Software\ProsperSelfTest\WinSparkle; runs one check without
+      # UI, waits up to 30 s for the "no update" callback, finds no visible window of its own, cleans up and exits 0.
+      # The server must have served the feed, WinSparkle must have written LastCheckTime there (it does once the feed
+      # parsed, before it compares versions); the key is deleted in any case, and the real install's
+      # Software\Prosper\WinSparkle must not exist.
+      - name: Prosper.exe --selftest-updater (a local signed feed)
+        timeout-minutes: 3
+        run: |
+          # Ed25519 `pkeyutl -rawin` (windows_appcast.py) needs OpenSSL 3; the image's own OpenSSL may be 1.1.
+          $openssl = $null
+          foreach ($candidate in @('C:\Program Files\Git\mingw64\bin\openssl.exe', 'C:\Program Files\Git\usr\bin\openssl.exe',
+                                   'C:\Program Files\OpenSSL\bin\openssl.exe')) {
+            if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+            $sslVersion = "$(& $candidate version)"
+            Write-Host "${candidate}: $sslVersion"
+            if ($sslVersion -match '^OpenSSL [3-9]\.') { $openssl = $candidate; break }
+          }
+          if (-not $openssl) { throw 'no OpenSSL 3 openssl.exe (Git for Windows ships one)' }
+          $python = (Get-Command python -ErrorAction Stop).Source
+          Write-Host "python: $python ($(& $python --version))"
+          $dist = Join-Path $env:RUNNER_TEMP 'prosper-smoke'
+          $exe = Join-Path $dist 'Prosper.exe'
+          $feedDir = Join-Path $env:RUNNER_TEMP 'prosper-updater-feed'
+          $selfTestKey = 'HKCU:\Software\ProsperSelfTest'
+          $realKey = 'HKCU:\Software\Prosper\WinSparkle'
+          if (Test-Path -LiteralPath $selfTestKey) { throw "'$selfTestKey' exists before the run" }
+          New-Item -ItemType Directory -Force -Path $feedDir | Out-Null
+
+          # The throwaway key: PKCS#8 DER is a 16-byte prefix + the 32-byte seed, SPKI DER a 12-byte prefix + the
+          # 32-byte public key (release.yml's dry run). The private half exists only in this step.
+          $keyDer = Join-Path $env:RUNNER_TEMP 'prosper-updater-key.der'
+          $pubDer = Join-Path $env:RUNNER_TEMP 'prosper-updater-pub.der'
+          & $openssl genpkey -algorithm ed25519 -outform DER -out $keyDer
+          if ($LASTEXITCODE -ne 0) { throw "openssl genpkey exited $LASTEXITCODE" }
+          & $openssl pkey -inform DER -in $keyDer -pubout -outform DER -out $pubDer
+          if ($LASTEXITCODE -ne 0) { throw "openssl pkey -pubout exited $LASTEXITCODE" }
+          $privateDer = [IO.File]::ReadAllBytes($keyDer)
+          $publicDer = [IO.File]::ReadAllBytes($pubDer)
+          Remove-Item -LiteralPath $keyDer, $pubDer
+          if ($privateDer.Length -ne 48 -or $publicDer.Length -ne 44) { throw "unexpected Ed25519 key encoding ($($privateDer.Length) and $($publicDer.Length) bytes)" }
+          $public = [Convert]::ToBase64String($publicDer, 12, 32)
+
+          # A free loopback port: a listener on port 0, read and released.
+          $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          $probe.Start(); $port = $probe.LocalEndpoint.Port; $probe.Stop()
+          $feed = "http://127.0.0.1:$port/appcast-windows.xml"
+
+          $installer = Join-Path $feedDir 'Prosper-Setup-selftest.exe'
+          [IO.File]::WriteAllText($installer, 'not an installer: the item is never newer, so never downloaded')
+          $env:SPARKLE_PRIVATE_KEY = [Convert]::ToBase64String($privateDer, 16, 32)
+          $env:OPENSSL = $openssl
+          try {
+            & $python -I -B `
+              (Join-Path $env:GITHUB_WORKSPACE 'scripts\windows_appcast.py') --installer $installer --version '1.0.0' `
+              --url "http://127.0.0.1:$port/Prosper-Setup-selftest.exe" --out (Join-Path $feedDir 'appcast-windows.xml') `
+              --beta-out (Join-Path $feedDir 'appcast-windows-beta.xml') --public-key $public
+            if ($LASTEXITCODE -ne 0) { throw "windows_appcast.py exited $LASTEXITCODE" }
+          } finally {
+            Remove-Item -LiteralPath 'Env:SPARKLE_PRIVATE_KEY' -ErrorAction SilentlyContinue
+          }
+          Write-Host "feed: $(Get-Content -Raw -LiteralPath (Join-Path $feedDir 'appcast-windows.xml'))"
+          [IO.File]::WriteAllText((Join-Path $feedDir 'ready.txt'), 'ready')
+
+          $serverOut = Join-Path $env:RUNNER_TEMP 'prosper-updater-server.out'
+          $serverErr = Join-Path $env:RUNNER_TEMP 'prosper-updater-server.err'
+          $out = Join-Path $env:RUNNER_TEMP 'prosper-updater.out'
+          $err = Join-Path $env:RUNNER_TEMP 'prosper-updater.err'
+          $server = Start-Process -FilePath $python -ArgumentList '-I', '-u', '-m', 'http.server', "$port", '--bind', '127.0.0.1', '--directory', $feedDir `
+            -NoNewWindow -PassThru -RedirectStandardOutput $serverOut -RedirectStandardError $serverErr
+          $null = $server.Handle
+          try {
+            # Ready when it serves ready.txt (not the feed: the feed's one GET must be WinSparkle's).
+            $deadline = (Get-Date).AddSeconds(15)
+            $ready = $false
+            while (-not $ready) {
+              if ($server.HasExited) { throw "http.server exited $($server.ExitCode): $(Get-Content -Raw -LiteralPath $serverErr -ErrorAction SilentlyContinue)" }
+              if ((Get-Date) -gt $deadline) { throw "http.server did not answer on 127.0.0.1:$port within 15 s" }
+              try {
+                $ready = (Invoke-WebRequest -Uri "http://127.0.0.1:$port/ready.txt" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200
+              } catch {
+                Start-Sleep -Milliseconds 250
+              }
+            }
+
+            $savedPath = $env:Path
+            $env:Path = 'C:\Windows\System32'
+            $p = Start-Process -FilePath $exe -ArgumentList '--selftest-updater', $feed, $public -WorkingDirectory $dist -NoNewWindow -PassThru `
+              -RedirectStandardOutput $out -RedirectStandardError $err
+            $env:Path = $savedPath
+            $null = $p.Handle
+            if (-not $p.WaitForExit(90000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              throw "Prosper.exe --selftest-updater was still running after 90 s; stderr: $(Get-Content -Raw -LiteralPath $err -ErrorAction SilentlyContinue)"
+            }
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+            [void]$server.WaitForExit(10000)
+            $stdout = "$(Get-Content -Raw -LiteralPath $out)".Trim()
+            $stderr = "$(Get-Content -Raw -LiteralPath $err)".Trim()
+            $served = "$(Get-Content -Raw -LiteralPath $serverErr -ErrorAction SilentlyContinue)".Trim()
+            Write-Host "stdout: $stdout"
+            Write-Host "stderr: $stderr"
+            Write-Host "http.server: $served"
+            if ($p.ExitCode -ne 0) { throw "Prosper.exe --selftest-updater exited $($p.ExitCode)" }
+            if ($stdout -ne 'updater check ok: init, check, no update, no window, cleanup') { throw "Prosper.exe --selftest-updater printed '$stdout'" }
+            if ($served -notmatch '"GET /appcast-windows\.xml HTTP/1\.[01]" 200') { throw "http.server did not serve the feed to WinSparkle" }
+            $settings = Get-ItemProperty -LiteralPath "$selfTestKey\WinSparkle" -ErrorAction SilentlyContinue
+            Write-Host "WinSparkle's settings: $(($settings | Out-String).Trim())"
+            if ($null -eq $settings -or $null -eq $settings.LastCheckTime) { throw "WinSparkle wrote no LastCheckTime under '$selfTestKey\WinSparkle'" }
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+            Remove-Item -LiteralPath $selfTestKey -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path -LiteralPath $selfTestKey) { throw "'$selfTestKey' is still there after its removal" }
+          if (Test-Path -LiteralPath $realKey) { throw "the real install's '$realKey' was written" }
+          exit 0
+
       # prosper-smoke.exe, Prosper.exe (#2567) and the Swift runtime DLLs they share.
       - name: Upload prosper-smoke
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0

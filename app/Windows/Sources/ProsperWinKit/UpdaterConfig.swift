@@ -78,12 +78,18 @@ public enum UpdaterConfig {
         public static let setCheckInterval = "win_sparkle_set_update_check_interval"
         public static let setShutdownRequestCallback = "win_sparkle_set_shutdown_request_callback"
         public static let checkUpdateWithUI = "win_sparkle_check_update_with_ui"
+        /// #2615: the check `--selftest-updater` runs (UpdaterSelfTest) and the callbacks it waits on.
+        public static let checkUpdateWithoutUI = "win_sparkle_check_update_without_ui"
+        public static let setDidFindUpdateCallback = "win_sparkle_set_did_find_update_callback"
+        public static let setDidNotFindUpdateCallback = "win_sparkle_set_did_not_find_update_callback"
+        public static let setErrorCallback = "win_sparkle_set_error_callback"
     }
 
     public static let symbols = [
         Symbol.initialize, Symbol.cleanup, Symbol.setAppcastURL, Symbol.setEdDSAPublicKey, Symbol.setAppDetails,
         Symbol.setAppBuildVersion, Symbol.setRegistryPath, Symbol.setAutomaticCheck, Symbol.setCheckInterval,
-        Symbol.setShutdownRequestCallback, Symbol.checkUpdateWithUI,
+        Symbol.setShutdownRequestCallback, Symbol.checkUpdateWithUI, Symbol.checkUpdateWithoutUI,
+        Symbol.setDidFindUpdateCallback, Symbol.setDidNotFindUpdateCallback, Symbol.setErrorCallback,
     ]
 
     /// What the shell does with the updater at launch.
@@ -169,5 +175,77 @@ public enum UpdaterConfig {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         return try? handle.read(upToCount: versionFileMaxBytes + 1) ?? Data()
+    }
+}
+
+/// #2615 (QA q1615/q1617 n2): `Prosper.exe --selftest-updater <feed-url> <public-key>`, the one run of WinSparkle's
+/// init, check and cleanup on the runner (windows-core.yml). The feed is a local one (http on the loopback only: never
+/// the real feeds), whose item windows_appcast.py signs with a throwaway key; the key is that key's public half (never
+/// the release key). The check reports `version`, the version of the feed's item, so nothing is newer and nothing is
+/// offered. WinSparkle's settings go to `registryPath` under HKCU, never the real install's key; the step deletes it.
+public enum UpdaterSelfTest {
+    public static let argument = "--selftest-updater"
+    /// The version the check reports and windows-core.yml's feed item carries (`--version`): an equal version.
+    public static let version = "1.0.0"
+    /// WinSparkle's names for the test (its dialogs would show them; none is shown).
+    public static let appName = "Prosper Self-Test"
+    /// HKCU\Software\ProsperSelfTest\WinSparkle: a key of its own, outside Software\Prosper (the real install's).
+    public static let registryPath = #"Software\ProsperSelfTest\WinSparkle"#
+    /// How long the check may take to call back (a local feed answers in milliseconds).
+    public static let deadlineMilliseconds: UInt64 = 30_000
+    /// stdout when it passed; windows-core.yml compares it.
+    public static let okLine = "updater check ok: init, check, no update, no window, cleanup"
+
+    /// What one of WinSparkle's check callbacks reported.
+    public enum Outcome: String, Sendable {
+        case noUpdate = "no update"
+        case updateFound = "an update"
+        case error = "an error"
+    }
+
+    /// Nil when the arguments are a loopback http feed with a path and a 32-byte base64 public key that is not the
+    /// release key; else why not (nothing is loaded then).
+    public static func argumentsProblem(feedURL: String, publicKey: String) -> String? {
+        guard let url = URLComponents(string: feedURL), url.scheme == "http",
+              let host = url.host, host == "127.0.0.1" || host == "localhost", url.port != nil,
+              url.path.count > 1, url.user == nil, url.password == nil else {
+            return "the feed \(feedURL) is not an http://127.0.0.1:<port>/<file> URL (a local feed only)"
+        }
+        guard Data(base64Encoded: publicKey)?.count == 32 else {
+            return "the public key is not a 32-byte base64 Ed25519 public key"
+        }
+        if publicKey == UpdaterConfig.edPublicKey { return "the public key is the release key, not a throwaway one" }
+        return nil
+    }
+
+    /// Nil when the check called back exactly once, with "no update", and no window of the process is visible; else
+    /// what was wrong. No callback means the deadline passed.
+    public static func verdict(outcomes: [Outcome], visibleWindows: Int) -> String? {
+        if outcomes.isEmpty { return "the check did not call back within \(deadlineMilliseconds / 1_000) s" }
+        if outcomes != [.noUpdate] {
+            return "the check reported " + outcomes.map(\.rawValue).joined(separator: ", ") + ", expected no update"
+        }
+        if visibleWindows != 0 { return "\(visibleWindows) visible window(s) of Prosper.exe after the check" }
+        return nil
+    }
+}
+
+/// #2615: the outcomes WinSparkle's callbacks report, from its check thread; read by the waiting thread.
+public final class UpdaterCheckRecord: @unchecked Sendable {
+    private let lock = NSLock()
+    private var outcomes: [UpdaterSelfTest.Outcome] = []
+
+    public init() {}
+
+    public func add(_ outcome: UpdaterSelfTest.Outcome) {
+        lock.lock()
+        outcomes.append(outcome)
+        lock.unlock()
+    }
+
+    public func snapshot() -> [UpdaterSelfTest.Outcome] {
+        lock.lock()
+        defer { lock.unlock() }
+        return outcomes
     }
 }
