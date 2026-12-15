@@ -1379,8 +1379,14 @@ struct AgentWindowRootView: View {
                 .allowsHitTesting(model.stats == nil)
                 .disabled(model.stats != nil)
                 .overlay { if let stats = model.stats { AgentStatsView(stats: stats, close: { model.closeStats() }) } }
+                // #2629: the extensions' first-use strip (docs/extension-api-v2.md section 6), over the top of the
+                // window so no pane resizes; it draws nothing while no question waits. After Stats: always answerable.
+                .overlay(alignment: .top) { ExtensionFirstUseStrip(model: firstUse) }
         }
     }
+
+    /// #2629: the app's first-use strip model (rows pass their own).
+    var firstUse: ExtensionFirstUseModel = .shared
 
     // #860: Settings' surfaces, at the live opacity and frost: the rail's NeonSidebarSurface and
     // the content column's SettingsBackground. Both observe the store, so an opacity or frost

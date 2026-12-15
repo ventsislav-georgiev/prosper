@@ -307,7 +307,7 @@ island stopped reading its socket dir) is dropped from both. A source that cover
 
 | Op | Args | Result | Grant | Limits and checks |
 | --- | --- | --- | --- | --- |
-| `questions.answer` | `{session, qid, text}` | `{delivered:true}` or an error | `act.answer` | runs X-ray's own answer path, `dch --xray <n> --answer <qid> - --json --notify <asker>` with the text on stdin (PA:AgentWindow/XrayAnswer.swift:9-12); text ≤ 16 KB; ≤ 10/min; the qid must be open in the latest `questions.list` |
+| `questions.answer` | `{session, qid, text}` | `{delivered:true}` or an error | `act.answer` | runs X-ray's own answer path, `dch --xray <n> --answer <qid> - --json --notify <asker>` with the text on stdin (PA:AgentWindow/XrayAnswer.swift:9-12); text ≤ 4000 bytes (X-ray's own cap); ≤ 10/min; the qid must be open in the latest `questions.list` |
 | `sessions.start` | `{name, cwd, harness: claude\|codex\|shell, group?, host?}` | `{name}` | `act.sessions.start` | the same path as `ctl sessions.new` (PA:Control/ControlSessions.swift:424); `cwd` must be an existing directory and not a secret path; ≤ 6/min. No free-form command: an arbitrary argv would be the System Access tier under another name |
 | `sessions.stop` | `{name}` | `{stopped:true}` | `act.sessions.stop` | named sessions only, never all (PA:AgentIsland/AgentIslandActions.swift:1110-1111); ≤ 6/min; no undo, which the enable sheet says |
 | `terminal.attach` | section 5 | a stream id | `terminal.read`, plus `terminal.write` for active | section 5 |

@@ -34,6 +34,8 @@ tag from the now-released section and put it on the new top draft.
   no undo) and lets that app connect to Prosper. Only apps the Marketplace built read "From the Marketplace"; any
   other app is marked "Not from the Marketplace" (with its developer team when it has one), and an app whose
   signature does not match the team it claims is refused. (#2625, #2653)
+- Extensions: an extension's app you have allowed can answer an agent's open question for you, sending the same
+  answer X-ray's Questions tab sends; the first time it tries, the Agents window asks once whether to allow it. (#2629)
 - Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when
   another account has room, even one a little behind on its weekly pace. (#2647)
 - Agent Sessions: when two Prosper builds run at once, such as a dev build beside the installed app, only one moves

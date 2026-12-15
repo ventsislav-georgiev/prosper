@@ -221,6 +221,65 @@ extension XrayPanelModel {
     }
 }
 
+/// #2629: X-ray's answer path for an extension's `questions.answer` (ExtensionActions through LiveExtensionActionSinks):
+/// each live session's target and Open questions as an X-ray panel last read them (the reads that also fill the
+/// `questions.list` feed, XrayPanelModel.questions), and Send's own dch run: `--answer <qid> -` with the text on stdin,
+/// `--notify` the asker when it is a live session, X-ray's gate (the header's answer:true and a dch at answerDch) and
+/// X-ray's text check. dch tells the asker; the panel's next poll shows the question answered.
+@MainActor
+final class XrayAnswerRoutes {
+    static let shared = XrayAnswerRoutes()
+
+    struct Route: Equatable {
+        let target: XrayTarget
+        let answerable: Bool
+        /// The Open questions' askers by qid ("" when the row names none).
+        var open: [String: String]
+    }
+
+    private(set) var routes: [String: Route] = [:]
+
+    /// A live session's read (never an ended History record): its Open questions replace the last read's.
+    func record(_ target: XrayTarget, _ q: XrayTasks) {
+        guard !target.record else { return }
+        var open: [String: String] = [:]
+        for t in q.tasks where XrayPanelModel.isOpen(t) { open[t.id] = t.asker ?? "" }
+        routes[target.name] = Route(target: target, answerable: q.answerable, open: open)
+    }
+
+    /// Whether `qid` is Open in the last read of `session`.
+    func isOpen(_ session: String, _ qid: String) -> Bool { routes[session]?.open[qid] != nil }
+
+    /// Send's run for an extension's answer. `live`: the live session names `--notify` may name (else the session).
+    func answer(session: String, qid: String, text: String, live: Set<String>) async -> ExtensionAnswerResult {
+        guard let r = routes[session], let asker = r.open[qid] else { return .notFound("the question is not open") }
+        guard r.answerable, XrayPanels.probed.map({ DchCommand.isAtLeast($0.version, XrayPanelModel.answerDch) }) == true,
+              let dch = XrayPanels.dch() else { return .unsupported("answering is off for this session") }
+        guard XrayPanelModel.qidOK(qid) else { return .failed("dch does not take this qid") }
+        if let c = XrayPanelModel.answerCheck(text) { return .failed(c.isEmpty ? "the answer is empty" : c) }
+        let notify = XrayPanelModel.notifyTarget(asker: asker.isEmpty ? nil : asker, drawer: r.target, live: live)
+        let args = r.target.answerArgs(qid, notify: notify), env = r.target.env, run = XrayPanels.run
+        let input = Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8)
+        let out = await XrayPanels.stdin.withValue(input) { await run(dch, args, env) }
+        let res = XrayAnswerResult.parse(out.out)
+        switch out.status {
+        case 0:
+            routes[session]?.open[qid] = nil   // answered: a second answer before the next read is not_found
+            return .delivered
+        case 5:
+            routes[session]?.open[qid] = nil
+            return .notFound(res?.why == "no_question" ? "no such question any more" : "already answered elsewhere")
+        case 1 where res?.why == "no_command" || XrayPanelModel.host(of: r.target) != nil:
+            return .unsupported("answering is off: no answer_command")
+        case 3:
+            return .failed("the answer command failed")
+        case 2: return .failed("dch refused the request")
+        case 1: return .failed("dch found no such session")
+        default: return .failed("dch did not answer")
+        }
+    }
+}
+
 /// The editor under the Questions rows: the chips, the field, Send and Cancel, and the one status line in its own slot.
 /// With the editor closed, a status line (the 6 s "Told") keeps the same slot alone.
 struct XrayAnswerEditor: View {

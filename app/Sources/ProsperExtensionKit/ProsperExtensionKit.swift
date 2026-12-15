@@ -35,7 +35,7 @@ public enum ProsperExtensionLimits {
     // ccpool.status / ccpool.changed
     public static let ccpoolMaxPerSecond = 1
     // questions.answer
-    public static let answerTextMaxBytes = 16 * 1024
+    public static let answerTextMaxBytes = 4000   // X-ray's own answer cap (XrayPanelModel.answerMax), #2629
     public static let answersMaxPerMinute = 10
     // sessions.start / sessions.stop
     public static let sessionsStartMaxPerMinute = 6

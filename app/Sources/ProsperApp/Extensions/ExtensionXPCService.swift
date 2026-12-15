@@ -184,11 +184,19 @@ struct ExtensionXPCDispatch: Sendable {
     var connectionHandlers: [Op: ConnectionHandler] = [:]
 
     /// #2626: the dispatch with the feed handlers (sessions.list, questions.list, prs.list, ccpool.status) and the
-    /// hub's subscribe.
-    static func feeds(grants: ExtensionGrantStore, audit: ExtensionAuditLog?, hub: ExtensionFeedHub) -> ExtensionXPCDispatch {
-        ExtensionXPCDispatch(grants: grants, audit: audit, handlers: hub.feeds.handlers(),
+    /// hub's subscribe. #2629: plus the action handlers (questions.answer) when `actions` is given.
+    static func feeds(grants: ExtensionGrantStore, audit: ExtensionAuditLog?, hub: ExtensionFeedHub,
+                      actions: ExtensionActions? = nil) -> ExtensionXPCDispatch {
+        ExtensionXPCDispatch(grants: grants, audit: audit,
+                             handlers: hub.feeds.handlers().merging(actions?.handlers() ?? [:]) { feed, _ in feed },
                              connectionHandlers: [.subscribe: { request, _, id in hub.subscribe(request, connection: id) }])
     }
+
+    /// #2629: the action ops whose handler gates itself (ExtensionActions): the first-use strip is asked there, after the
+    /// op's arguments, scope and rate pass, and the handler writes the op's one audit line (with its session and the
+    /// answer's length). For these the dispatch lets an action grant that still waits for its first-use answer through
+    /// to the handler and writes no line of its own after it; a grant answered Don't Allow or revoked is still refused here.
+    static let selfGated: Set<Op> = [.questionsAnswer]
 
     /// The grant a push event needs (section 4 feeds, section 5 terminal). nil: an event this host does not know.
     static func grant(for event: Event) -> Grant? {
@@ -258,6 +266,9 @@ struct ExtensionXPCDispatch: Sendable {
         case .success(let g): needed = g
         }
         for g in needed where !grants.isGranted(holder, g) {
+            // #2629: a first use the op's own handler asks for (selfGated) is not a refusal yet
+            if g.isAction, Self.selfGated.contains(request.op), handlers[request.op] != nil,
+               grants.needsFirstUse(holder, g) { continue }
             if g.isAction {
                 audit?.append(ext: holder.id, grant: g.rawValue, op: request.op.rawValue, outcome: "refused",
                               detail: .reason("not granted"))
@@ -272,7 +283,7 @@ struct ExtensionXPCDispatch: Sendable {
         } else {
             return .failure(ReplyError(code: .unsupported, message: "\(request.op.rawValue) is not served yet"))
         }
-        if let action = needed.first(where: { $0.isAction }) {
+        if !Self.selfGated.contains(request.op), let action = needed.first(where: { $0.isAction }) {
             let ok: Bool
             if case .success = out { ok = true } else { ok = false }
             audit?.append(ext: holder.id, grant: action.rawValue, op: request.op.rawValue, outcome: ok ? "ok" : "failed")
@@ -626,8 +637,13 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
     /// (never under XCTest), so the sources' listeners are set only in the app.
     static let shared: ExtensionXPCHost = {
         let hub = ExtensionFeedHub(feeds: ExtensionFeeds(sources: LiveExtensionFeedSources(), grants: .shared))
-        let host = ExtensionXPCHost(dispatch: .feeds(grants: .shared, audit: NSClassFromString("XCTestCase") == nil
-                                                     ? ExtensionAuditLog.shared : nil, hub: hub), hub: hub)
+        let audit = NSClassFromString("XCTestCase") == nil ? ExtensionAuditLog.shared : nil
+        // #2629: questions.answer through X-ray's answer path, its first use asked on the Agents window's strip
+        let actions = ExtensionActions(grants: .shared, audit: audit, sinks: LiveExtensionActionSinks(feeds: hub.feeds),
+                                       firstUse: { holder, grant in
+                                           await ExtensionFirstUseModel.shared.requestFirstUse(holder: holder, grant: grant)
+                                       })
+        let host = ExtensionXPCHost(dispatch: .feeds(grants: .shared, audit: audit, hub: hub, actions: actions), hub: hub)
         hub.setHolderLookup { [weak host] id in host?.holder(id) }
         ExtensionFeedIslandRows.shared.setListener { [weak hub] in hub?.sessionsDidChange() }
         ExtensionFeedXrayQuestions.shared.setListener { [weak hub] session in hub?.questionsDidChange(session) }
@@ -845,9 +861,13 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
             c.remoteObjectInterface = NSXPCInterface(with: ProsperExtensionPushXPC.self)
             // #2626: the connection's pushes go to its peer's push proxy; its feed id rides on every envelope it sends.
             let pushID = hub?.register(record: record.id, sink: XPCPushSink(c))
-            c.exportedObject = ConnectionService(id: record.id, host: self, dispatch: dispatch, connection: pushID)
+            // #2629: the connection's requests in flight end with it (a first-use ask waiting on the strip answers false)
+            let inFlight = ExtensionRequestTasks()
+            c.exportedObject = ConnectionService(id: record.id, host: self, dispatch: dispatch, connection: pushID,
+                                                 inFlight: inFlight)
             let key = ObjectIdentifier(c), id = record.id
             c.invalidationHandler = { @Sendable [weak self] in
+                inFlight.cancelAll()
                 self?.forget(key, record: id)
                 if let pushID { self?.hub?.unregister(pushID) }
             }
@@ -899,15 +919,17 @@ private final class ConnectionService: NSObject, ProsperExtensionHostXPC, @unche
     private weak var host: ExtensionXPCHost?
     private let dispatch: ExtensionXPCDispatch
     private let connection: UInt64?
+    private let inFlight: ExtensionRequestTasks
 
-    init(id: String, host: ExtensionXPCHost, dispatch: ExtensionXPCDispatch, connection: UInt64?) {
-        self.id = id; self.host = host; self.dispatch = dispatch; self.connection = connection
+    init(id: String, host: ExtensionXPCHost, dispatch: ExtensionXPCDispatch, connection: UInt64?,
+         inFlight: ExtensionRequestTasks) {
+        self.id = id; self.host = host; self.dispatch = dispatch; self.connection = connection; self.inFlight = inFlight
     }
 
     func send(_ envelope: Data, reply: @escaping @Sendable (Data) -> Void) {
         let holder = host?.holder(id)
         let dispatch = self.dispatch, connection = self.connection
-        Task.detached { reply(await dispatch.handle(envelope, holder: holder, connection: connection)) }
+        inFlight.run { reply(await dispatch.handle(envelope, holder: holder, connection: connection)) }
     }
 }
 
@@ -938,6 +960,8 @@ enum ExtensionXPCService {
     /// under XCTest.
     static func start(registry: ExtensionRegistry, underXCTest: Bool = NSClassFromString("XCTestCase") != nil) {
         guard !underXCTest else { return }
+        // #2629: the first-use strip names an extension by its registry title
+        ExtensionFirstUseModel.shared.useTitles(of: registry)
         lifecycle = ModeBBrokerLifecycle(registrar: SMAppServiceBrokerRegistrar(), host: ExtensionXPCHost.shared,
                                          underXCTest: underXCTest)
         refresh(registry)

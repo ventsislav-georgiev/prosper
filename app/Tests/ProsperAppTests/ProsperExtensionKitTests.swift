@@ -218,7 +218,7 @@ final class ProsperExtensionKitTests: XCTestCase {
         XCTAssertEqual(ProsperExtensionLimits.questionTextMaxBytes, 8_192)
         XCTAssertEqual(ProsperExtensionLimits.questionsMaxPerSession, 200)
         XCTAssertEqual(ProsperExtensionLimits.prsMaxPerSession, 100)
-        XCTAssertEqual(ProsperExtensionLimits.answerTextMaxBytes, 16_384)
+        XCTAssertEqual(ProsperExtensionLimits.answerTextMaxBytes, 4000)
         XCTAssertEqual(ProsperExtensionLimits.terminalOutputChunkMaxBytes, 65_536)
         XCTAssertEqual(ProsperExtensionLimits.terminalBufferMaxBytes, 4_194_304)
         XCTAssertEqual(ProsperExtensionLimits.terminalSizeRange, 1...1_000)

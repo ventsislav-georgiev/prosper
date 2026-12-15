@@ -1026,6 +1026,7 @@ final class XrayPanelModel: ObservableObject {
             // #2626: the extension feeds' questions (a live session's read; a History record is not a session)
             if questions != oldValue, let q = questions, !target.record {
                 ExtensionFeedXrayQuestions.shared.record(target.name, q.feedQuestions)
+                XrayAnswerRoutes.shared.record(target, q)   // #2629: where an extension's questions.answer goes
             }
         }
     }

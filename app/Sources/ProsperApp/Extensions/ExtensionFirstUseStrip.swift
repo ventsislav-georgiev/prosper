@@ -6,6 +6,8 @@ import SwiftUI
 // The answer is stored as the action grant's first-use answer (ExtensionGrantStore.answerFirstUse, which writes it
 // through setGrant) and logged as the Grants section logs a grant change. No action op exists yet: phase 3 (#2629) calls
 // `requestFirstUse(holder:grant:)` before it runs an action and mounts the strip; rows drive it directly.
+// #2629: mounted once, at the top of every Agents window (AgentWindowRootView), over the panes so no terminal resizes;
+// questions.answer (ExtensionActions) is the first op that asks.
 
 @MainActor
 final class ExtensionFirstUseModel: ObservableObject {
@@ -35,7 +37,8 @@ final class ExtensionFirstUseModel: ObservableObject {
 
     private struct Waiting {
         let ask: Ask
-        var answers: [CheckedContinuation<Bool, Never>]
+        /// #2629: each caller by its token, so a cancelled one leaves alone.
+        var answers: [(token: UUID, c: CheckedContinuation<Bool, Never>)]
     }
     private var queue: [Waiting] = []
 
@@ -44,22 +47,50 @@ final class ExtensionFirstUseModel: ObservableObject {
         self.log = log
     }
 
+    /// #2629: the strip names an extension by its registry title (the id when the registry has no such record).
+    func useTitles(of registry: ExtensionRegistry) {
+        titleFor = { [weak registry] id in registry?.record(id: id)?.manifest.`extension`.title }
+    }
+
+    /// How many callers wait on the strip now (rows).
+    var waitingCount: Int { queue.reduce(0) { $0 + $1.answers.count } }
+
     /// The entry point an action op calls before it runs: true when the extension may use `grant`. An action grant
     /// still waiting for its answer (ExtensionGrantStore.needsFirstUse) shows the strip and waits for the person; a
     /// second call for the same extension and grant while it is shown waits for the same answer. Anything else
     /// (answered, not requested, untrusted, built-in, not an action grant) is answered by the store at once.
+    /// #2629: questions are queued and shown one at a time. A caller whose task is cancelled (its connection ended, so
+    /// the host cancels its requests, ExtensionRequestTasks) gets false at once and stores no answer; when it was the
+    /// last caller of its question, the question leaves the strip.
     func requestFirstUse(holder: GrantHolder, grant: Grant) async -> Bool {
         guard store.needsFirstUse(holder, grant) else { return store.isGranted(holder, grant) }
-        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            if let i = queue.firstIndex(where: { $0.ask.holder.id == holder.id && $0.ask.grant == grant }) {
-                queue[i].answers.append(c)
-            } else {
-                queue.append(Waiting(ask: Ask(id: UUID(), holder: holder, grant: grant,
-                                              text: Self.text(title: titleFor(holder.id) ?? holder.id, grant)),
-                                     answers: [c]))
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+                // Cancelled before this ran: onCancel already ran and found nothing to withdraw.
+                guard !Task.isCancelled else { return c.resume(returning: false) }
+                if let i = queue.firstIndex(where: { $0.ask.holder.id == holder.id && $0.ask.grant == grant }) {
+                    queue[i].answers.append((token, c))
+                } else {
+                    queue.append(Waiting(ask: Ask(id: UUID(), holder: holder, grant: grant,
+                                                  text: Self.text(title: titleFor(holder.id) ?? holder.id, grant)),
+                                         answers: [(token, c)]))
+                }
+                current = queue.first?.ask
             }
-            current = queue.first?.ask
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.withdraw(token) }
         }
+    }
+
+    /// #2629: the cancelled caller `token` gets false; its question goes when nobody else waits on it.
+    private func withdraw(_ token: UUID) {
+        guard let i = queue.firstIndex(where: { w in w.answers.contains { $0.token == token } }) else { return }
+        guard let j = queue[i].answers.firstIndex(where: { $0.token == token }) else { return }
+        let c = queue[i].answers.remove(at: j).c
+        if queue[i].answers.isEmpty { queue.remove(at: i) }
+        current = queue.first?.ask
+        c.resume(returning: false)
     }
 
     /// Allow or Don't Allow on the strip: the answer is stored once (a later one is refused by the store until a revoke
@@ -73,7 +104,7 @@ final class ExtensionFirstUseModel: ObservableObject {
                         detail: .reason(allow ? Self.allowReason : Self.refuseReason))
         }
         let granted = store.isGranted(h, g)
-        for c in w.answers { c.resume(returning: granted) }
+        for a in w.answers { a.c.resume(returning: granted) }
         current = queue.first?.ask
     }
 
