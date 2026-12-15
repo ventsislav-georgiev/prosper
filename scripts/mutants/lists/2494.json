@@ -74,21 +74,21 @@
   },
   {
    "name": "B11",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "return SessionBackends.current.isLive(AgentSessionKey(dir: dir, name: name))",
    "new": "return sessionLive(\"\\(dir)/\\(name).sock\")",
    "expect": "killed"
   },
   {
    "name": "B12",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
    "old": "if listOnly() { return listOnlyTick(dirs, force: force) }",
    "new": "_ = listOnly()",
    "expect": "killed"
   },
   {
    "name": "B13",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
    "old": "listOnlyAt.map({ t - $0 >= AgentPollGate.floor })",
    "new": "listOnlyAt.map({ t - $0 >= 0 })",
    "expect": "killed"
@@ -137,21 +137,21 @@
   },
   {
    "name": "B21",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "create: command, force: attach, scrollback: nil)",
    "new": "create: command, force: false, scrollback: nil)",
    "expect": "killed"
   },
   {
    "name": "B22",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "if let shim = SessionBackends.shim { return shim.list(dir: remoteSocketDir()) ?? [] }",
    "new": "if SessionBackends.shim != nil { return [] }",
    "expect": "killed"
   },
   {
    "name": "B23",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "_ = shim.kill(AgentSessionKey(dir: remoteSocketDir(), name: name)); return }",
    "new": "_ = shim.kill(AgentSessionKey(dir: remoteSocketDir(), name: name + \"x\")); return }",
    "expect": "killed"

@@ -11,7 +11,7 @@
   },
   {
    "name": "ignore-subagents",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "agents: min(DchListRow.runningSubagents(o[\"subagents\"]) ?? DchSessionMeta.count(o[\"agents\"]) ?? 0,",
    "new": "agents: min(DchSessionMeta.count(o[\"agents\"]) ?? 0,",
    "expect": "killed"
@@ -25,7 +25,7 @@
   },
   {
    "name": "no-cap",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "                                          DchListRow.maxAgents),\n",
    "new": "                                          Int.max),\n",
    "expect": "killed"

@@ -53,7 +53,7 @@
   },
   {
    "name": "candidates-dch-standard",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "controlCandidates(bundled: EngineHost.current.tools.dch?.path,",
    "new": "controlCandidates(bundled: EngineHost.standard.tools.dch?.path,",
    "expect": "killed"

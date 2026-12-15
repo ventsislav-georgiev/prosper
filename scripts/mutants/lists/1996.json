@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "parse-drop",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "shells: DchShell.list(o[\"shells\"]),\n                              agent: DchListRow.agent(o[\"agent\"]),",
    "new": "shells: DchShell.list(o[\"shells\"]),",
    "expect": "killed"

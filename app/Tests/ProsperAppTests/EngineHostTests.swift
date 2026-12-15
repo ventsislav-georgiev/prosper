@@ -933,7 +933,7 @@ final class EngineHostTests: XCTestCase {
             "Harness/JSONLProtocol.swift": "JSONL com.prosper.app",
             "Server/DchChat.swift": "DchServer com.prosper.app",
             "Server/DchClipboard.swift": "clipboard eu.illegible.prosper",
-            "Server/DchConnection.swift": "DchServer com.prosper.app",
+            "Server/DchCommand.swift": "DchServer com.prosper.app",   // #2642: DchCommand left DchConnection.swift
             "Server/DchOwnerCheck.swift": "DchServer com.prosper.app",
             "Server/DchSessionServer.swift": "DchServer com.prosper.app",
             "Server/ProsperLLMServer.swift": "LLMServer com.prosper.app",

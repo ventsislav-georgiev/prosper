@@ -116,7 +116,7 @@
   },
   {
    "name": "s2-isolate-site-reads-the-app",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "isolateOverride ?? EngineSettings.current.isolateRemoteSessions",
    "new": "isolateOverride ?? Preferences.isolateRemoteSessions",
    "expect": "killed",

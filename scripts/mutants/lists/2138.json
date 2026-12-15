@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "q-parse-drop",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "questions: DchListRow.questionsCount(o[\"questions\"]),",
    "new": "questions: nil,",
    "expect": "killed",

@@ -67,7 +67,7 @@
   },
   {
    "name": "gate-refusal-empty",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "        guard let dch, isAtLeast(dch.version, need) else { return .refused(\"needs dch \\(versionString(need))\") }\n",
    "new": "        guard let dch, isAtLeast(dch.version, need) else { return .refused(\"\") }\n",
    "expect": "killed"

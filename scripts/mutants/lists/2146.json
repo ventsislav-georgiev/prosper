@@ -28,7 +28,7 @@
   },
   {
    "name": "parse-drop-subagents",
-   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
    "old": "harness: harness, subagents: DchSubagent.list(o[\"subagents\"]),\n",
    "new": "harness: harness,\n",
    "expect": "killed",

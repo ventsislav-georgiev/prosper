@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "cut-line-kept",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
    "old": "        f.lines = AgentRemoteFollowLines()   // a line the exit cut short is dropped, never completed by a late chunk\n",
    "new": "",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "no-backoff",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
    "old": "        f.retryAt = t + f.delay\n",
    "new": "        f.retryAt = t\n",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "no-poll-fallback",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
    "old": "        if streamed.remove(dir) != nil { gate = AgentPollGate() }\n        let t = now()\n",
    "new": "        let t = now()\n",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "poll-never-stops",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
    "old": "(force || !streamed.contains($0))",
    "new": "(force || true)",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "force-skips-stream",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
    "old": "(force || !streamed.contains($0))",
    "new": "(!streamed.contains($0))",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "no-kill-on-binary",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
    "old": " || f.binary != binary { endFollow(dir) }",
    "new": " { endFollow(dir) }",
    "expect": "killed",
