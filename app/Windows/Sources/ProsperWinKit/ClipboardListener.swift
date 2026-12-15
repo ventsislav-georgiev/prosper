@@ -676,10 +676,21 @@ public final class ClipboardListener {
     /// at WM_ENDSESSION and at quit). #2608 (QA q1608 n1): the cap is `settings`' clipboardHistoryMaxItems, read on
     /// every use (`WindowsSettingsFile.maxItemsSource`), so a lowered cap trims the store through
     /// `WindowsLiveSettings.apply`; nil `settings` (no data folder for it, the self-test) is the default cap.
-    public static func makeStore(in folder: DataFolder, settings: WindowsSettingsFile? = nil) -> ClipboardStore {
-        ClipboardStore(dir: folder.clipboardDir, keySource: WindowsDeviceKey.keySource(at: folder.deviceKeyFile),
-                       maxItems: settings?.maxItemsSource() ?? { SettingsKeys.Defaults.clipboardHistoryMaxItems },
-                       persistDelay: ClipboardStore.burstDelay)
+    /// #2610 (QA q1610 n1): once the store has loaded, `settings.keepStoredHistory` raises a fallback cap (no valid
+    /// cap read yet in this run) to the stored history's size, so a bad cap at startup never trims it. `keySource` is
+    /// a seam (the rows run on the Mac, where DPAPI fails closed); the shell passes none.
+    public static func makeStore(in folder: DataFolder, settings: WindowsSettingsFile? = nil,
+                                 keySource: ClipboardCrypto.KeySource? = nil) -> ClipboardStore {
+        let cap = settings?.maxItemsSource()
+        let store = ClipboardStore(dir: folder.clipboardDir,
+                                   keySource: keySource ?? WindowsDeviceKey.keySource(at: folder.deviceKeyFile),
+                                   maxItems: cap ?? { SettingsKeys.Defaults.clipboardHistoryMaxItems },
+                                   persistDelay: ClipboardStore.burstDelay)
+        if let settings, settings.keepStoredHistory(unpinnedRows: store.items.filter { !$0.pinned }.count) {
+            // The source keeps the last cap it gave for when `settings` is gone: give the raised one now.
+            _ = cap?()
+        }
+        return store
     }
 }
 

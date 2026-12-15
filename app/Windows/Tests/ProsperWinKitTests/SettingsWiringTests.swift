@@ -265,6 +265,166 @@ final class WindowsSettingsWiringTests: XCTestCase {
         XCTAssertEqual(texts(kept).last, "fake clip early")
     }
 
+    // MARK: - #2610 (QA q1610 n1): a bad cap at startup never trims the stored history to the default
+
+    /// A fake key, so a store's index is saved and read back on the Mac (DPAPI fails closed there).
+    private static let fakeKey: ClipboardCrypto.KeySource = { ClipboardCrypto.key(secret: "fake-test-secret") }
+
+    /// What a settings file reported.
+    private final class Lines { var all: [String] = [] }
+
+    /// The run before a restart: under a good cap of 2000, `rows` rows ("fake clip 0" oldest), the `pinned` oldest
+    /// pinned, saved. Returns the data folder.
+    private func storedHistory(_ rows: Int, pinned: Int = 0, _ label: String = #function) throws -> DataFolder {
+        let (folder, file) = try settings(#"{"clipboardHistoryMaxItems": 2000}"#, label)
+        let store = ClipboardListener.makeStore(in: folder, settings: file, keySource: Self.fakeKey)
+        add(rows, to: store)
+        for _ in 0..<pinned {
+            guard let oldest = store.items.last(where: { !$0.pinned }) else { break }
+            store.togglePin(oldest)
+        }
+        store.flush()
+        XCTAssertEqual(store.items.count, rows)
+        return folder
+    }
+
+    /// The restart, as the shell does it: settings.json now holds `json` (nil: no file), read once, then the store.
+    private func restart(_ folder: DataFolder, _ json: String?) throws -> (WindowsSettingsFile, ClipboardStore, Lines) {
+        if let json {
+            try Data(json.utf8).write(to: folder.settingsFile)
+        } else {
+            try FileManager.default.removeItem(at: folder.settingsFile)
+        }
+        let file = WindowsSettingsFile(url: folder.settingsFile)
+        let lines = Lines()
+        file.report = { lines.all.append($0) }
+        file.reloadIfChanged()
+        let store = ClipboardListener.makeStore(in: folder, settings: file, keySource: Self.fakeKey)
+        return (file, store, lines)
+    }
+
+    private func insertNew(_ store: ClipboardStore) {
+        store.insertCaptured(store.sealCapture(.text("fake clip new", encrypt: true),
+                                               date: Date(timeIntervalSince1970: 1_800_000_000)))
+        store.flush()
+    }
+
+    /// The QA ride: a quoted cap at restart over a history past the default keeps it. The cap is the unpinned rows'
+    /// count (pinned rows never count), reported; the next insert drops only the oldest unpinned row, and a later
+    /// save without the cap key keeps the cap.
+    func testARestartWithAQuotedCapKeepsTheStoredHistory() throws {
+        let folder = try storedHistory(overDefault, pinned: 2)
+        let unpinned = overDefault - 2
+        let (file, store, lines) = try restart(folder, #"{"clipboardHistoryMaxItems": "2000"}"#)
+        XCTAssertEqual(store.items.count, overDefault, "the stored history did not load")
+        XCTAssertEqual(file.settings.clipboardHistoryMaxItems, unpinned, "the cap is not the stored unpinned rows")
+        XCTAssertEqual(lines.all, [
+            "settings.json: clipboardHistoryMaxItems is not a whole number; keeping the history cap at "
+                + "\(SettingsKeys.Defaults.clipboardHistoryMaxItems)",
+            "settings.json: no valid clipboardHistoryMaxItems read yet; keeping the \(unpinned) stored clipboard rows "
+                + "as the history cap until one is",
+        ])
+        insertNew(store)
+        XCTAssertEqual(store.items.count, overDefault, "the first insert after the restart trimmed the history")
+        XCTAssertEqual(store.items.first(where: { !$0.pinned }).flatMap { store.text(for: $0) }, "fake clip new",
+                       "pinned rows sort first; the newest unpinned row is the new clip")
+        XCTAssertFalse(texts(store).contains("fake clip 2"), "the oldest unpinned row was kept past the cap")
+        XCTAssertTrue(texts(store).contains("fake clip 3"))
+        XCTAssertTrue(texts(store).contains("fake clip 0") && texts(store).contains("fake clip 1"), "a pinned row went")
+
+        try Data(#"{"snippetsAutoExpand": true}"#.utf8).write(to: file.url)
+        let before = file.settings
+        XCTAssertTrue(file.reloadIfChanged())
+        XCTAssertEqual(file.settings.clipboardHistoryMaxItems, unpinned, "a later save without the cap fell back")
+        _ = WindowsLiveSettings.apply(from: before, to: file.settings, store: store, launcher: nil)
+        XCTAssertEqual(store.items.count, overDefault)
+    }
+
+    /// The cap key absent, or no settings.json at all (the shell writes one first; this is the reader's rule), at
+    /// restart: the stored history stays too.
+    func testARestartWithAnAbsentCapOrNoFileKeepsTheStoredHistory() throws {
+        for (label, json) in [("absent", #"{"snippetsAutoExpand": false}"#), ("nofile", nil)] as [(String, String?)] {
+            let folder = try storedHistory(overDefault, label)
+            let (file, store, _) = try restart(folder, json)
+            XCTAssertEqual(file.settings.clipboardHistoryMaxItems, overDefault, label)
+            insertNew(store)
+            XCTAssertEqual(store.items.count, overDefault, "\(label): the first insert trimmed the history")
+        }
+    }
+
+    /// A valid cap is the user's: read at restart it trims the stored history at the next insert (nothing raised,
+    /// nothing reported); read after a quoted one, it trims at once.
+    func testAValidLowerCapStillTrimsAfterARestart() throws {
+        let direct = try storedHistory(12, "direct")
+        let (file, store, lines) = try restart(direct, #"{"clipboardHistoryMaxItems": 10}"#)
+        XCTAssertTrue(file.capWasRead)
+        XCTAssertEqual(file.settings.clipboardHistoryMaxItems, 10, "a valid cap read at restart was raised")
+        XCTAssertEqual(lines.all, [])
+        insertNew(store)
+        XCTAssertEqual(store.items.count, 10, "a valid lower cap at restart did not trim")
+
+        let later = try storedHistory(overDefault, "later")
+        let (laterFile, laterStore, _) = try restart(later, #"{"clipboardHistoryMaxItems": "2000"}"#)
+        XCTAssertFalse(laterFile.capWasRead)
+        XCTAssertEqual(laterStore.items.count, overDefault)
+        try Data(#"{"clipboardHistoryMaxItems": 10}"#.utf8).write(to: laterFile.url)
+        let before = laterFile.settings
+        XCTAssertTrue(laterFile.reloadIfChanged())
+        XCTAssertTrue(laterFile.capWasRead)
+        _ = WindowsLiveSettings.apply(from: before, to: laterFile.settings, store: laterStore, launcher: nil)
+        laterStore.flush()
+        XCTAssertEqual(laterStore.items.count, 10, "a valid lower cap after a quoted one did not trim")
+        XCTAssertEqual(texts(laterStore).last, "fake clip \(overDefault - 10)")
+    }
+
+    /// A fresh store, or one under the default, with a quoted cap: the default cap, nothing reported beyond the
+    /// quoted key, and the default bounds the history as it grows.
+    func testAFreshOrSmallStoreWithAQuotedCapStartsAtTheDefault() throws {
+        let fresh = try DataFolder(parent: try tempFolder()).create()
+        let (file, store, lines) = try restart(fresh, #"{"clipboardHistoryMaxItems": "2000"}"#)
+        XCTAssertEqual(file.settings, WindowsSettings())
+        XCTAssertEqual(lines.all.count, 1, "a fresh store raised or lowered the cap")
+        XCTAssertTrue(store.items.isEmpty)
+
+        let small = try storedHistory(12, "small")
+        let (smallFile, smallStore, smallLines) = try restart(small, #"{"clipboardHistoryMaxItems": "2000"}"#)
+        XCTAssertEqual(smallFile.settings.clipboardHistoryMaxItems, SettingsKeys.Defaults.clipboardHistoryMaxItems,
+                       "a history under the default lowered the cap to its size")
+        XCTAssertEqual(smallLines.all.count, 1)
+        add(overDefault, to: smallStore)
+        smallStore.flush()
+        XCTAssertEqual(smallStore.items.count, SettingsKeys.Defaults.clipboardHistoryMaxItems)
+    }
+
+    /// The raised cap is clamped to 10...5000 like any cap, and a cap read before is never raised.
+    func testKeepStoredHistoryClampsAndYieldsToAReadCap() throws {
+        XCTAssertEqual(WindowsSettings.clampedCap(9000), 5000)
+        XCTAssertEqual(WindowsSettings.clampedCap(3), 10)
+        XCTAssertEqual(WindowsSettings.clampedCap(700), 700)
+        let (_, quoted) = try settings(#"{"clipboardHistoryMaxItems": "2000"}"#, "quoted")
+        XCTAssertTrue(quoted.keepStoredHistory(unpinnedRows: 9000))
+        XCTAssertEqual(quoted.settings.clipboardHistoryMaxItems, 5000)
+        let (_, valid) = try settings(#"{"clipboardHistoryMaxItems": 300}"#, "valid")
+        XCTAssertFalse(valid.keepStoredHistory(unpinnedRows: 900))
+        XCTAssertEqual(valid.settings.clipboardHistoryMaxItems, 300)
+    }
+
+    /// The store's cap source gives the raised cap after the settings file object is gone.
+    func testTheRaisedCapOutlivesTheSettingsFileObject() throws {
+        let folder = try storedHistory(overDefault)
+        var store: ClipboardStore?
+        weak var gone: WindowsSettingsFile?
+        do {
+            let (file, made, _) = try restart(folder, #"{"clipboardHistoryMaxItems": "2000"}"#)
+            gone = file
+            store = made
+        }
+        XCTAssertTrue(gone == nil, "the settings file object outlived its scope; the row proves nothing")
+        let kept = try XCTUnwrap(store)
+        insertNew(kept)
+        XCTAssertEqual(kept.items.count, overDefault, "the cap source fell back to the cap before the raise")
+    }
+
     /// An unreadable file at the first read is the defaults, reported.
     func testAnUnreadableFileAtLaunchIsTheDefaultsReported() throws {
         let url = try tempFolder().appendingPathComponent("settings.json", isDirectory: false)

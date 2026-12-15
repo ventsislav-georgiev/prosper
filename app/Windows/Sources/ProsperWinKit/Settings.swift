@@ -11,7 +11,8 @@
 //     does a file that exists but cannot be read (an editor holding it without share-read); only a missing file is
 //     the defaults. #2609 (QA q1609 n1): the clipboard history cap never falls back to the default once a valid cap
 //     was read in this run: an absent or invalid cap key, or a missing file, keeps the last valid cap (a fallback
-//     would trim the history).
+//     would trim the history). #2610 (QA q1610 n1): before any valid cap in this run (a bad edit, then a restart),
+//     the cap is the stored history's size clamped to 10...5000 when above the default (`keepStoredHistory`).
 //   - Live (#2608): the hotkeys rebind, the clipboard history cap trims the store and the launcher's emoji keys
 //     apply (`WindowsLiveSettings.apply`); the other keys apply at the next start, and a change of one is logged by
 //     name (`WindowsSettings.restartKeys`, QA q1608 n4).
@@ -72,12 +73,9 @@ public struct WindowsSettings: Equatable, Sendable {
         bool(SettingsKeys.snippetsRestoreClipboard) { settings.snippetsRestoreClipboard = $0 }
         bool(SettingsKeys.emojiSuggestionsEnabled) { settings.emojiSuggestionsEnabled = $0 }
 
-        if let value = object[SettingsKeys.clipboardHistoryMaxItems] {
-            // A whole number in Int's range first (a JSON number is a Double: 1e300 or 2.5 would trap or truncate in
-            // Int(_:)), then clamped like the Mac's read.
-            if let count = SettingsJSON.integer(value) {
-                let range = SettingsKeys.Defaults.clipboardHistoryMaxRange
-                settings.clipboardHistoryMaxItems = min(max(count, range.lowerBound), range.upperBound)
+        if object[SettingsKeys.clipboardHistoryMaxItems] != nil {
+            if let cap = validCap(in: object) {
+                settings.clipboardHistoryMaxItems = cap
             } else {
                 problems.append("settings.json: \(SettingsKeys.clipboardHistoryMaxItems) is not a whole number; "
                                 + "keeping the history cap at \(capFallback)")
@@ -113,6 +111,20 @@ public struct WindowsSettings: Equatable, Sendable {
         settings.launcherHotKey = hotKey(SettingsKeys.launcherHotKey)
         settings.clipboardHotKey = hotKey(SettingsKeys.clipboardHotKey)
         return (settings, problems)
+    }
+
+    /// The history cap `object` holds, clamped like the Mac's read; nil when the key is absent or not a whole number
+    /// in Int's range (a JSON number is a Double: 1e300 or 2.5 would trap or truncate in Int(_:)).
+    static func validCap(in object: [String: Any]) -> Int? {
+        guard let value = object[SettingsKeys.clipboardHistoryMaxItems], let count = SettingsJSON.integer(value)
+        else { return nil }
+        return clampedCap(count)
+    }
+
+    /// `count` inside `SettingsKeys.Defaults.clipboardHistoryMaxRange` (10...5000).
+    static func clampedCap(_ count: Int) -> Int {
+        let range = SettingsKeys.Defaults.clipboardHistoryMaxRange
+        return min(max(count, range.lowerBound), range.upperBound)
     }
 
     /// The document a new settings.json holds: every key at its Windows value.
@@ -261,6 +273,9 @@ public final class WindowsSettingsFile {
 
     /// The last read; nil before the first.
     private var lastRead: Read?
+    /// #2610 (QA q1610 n1): a read in this run held a valid history cap (the file's cap is then the user's; before
+    /// one, the cap is a fallback that `keepStoredHistory` may raise to the stored history's size).
+    public private(set) var capWasRead = false
 
     public init(url: URL) {
         self.url = url
@@ -301,10 +316,28 @@ public final class WindowsSettingsFile {
             return false
         }
         // #2609: `settings`' cap only ever changes to a valid cap read from the file, so it is the last valid one.
+        // #2610: or, before any, the stored history's size (`keepStoredHistory`), so a bad cap keeps that too.
         let decoded = WindowsSettings.decode(object, capFallback: before.clipboardHistoryMaxItems)
         for problem in decoded.problems { report(problem) }
+        if WindowsSettings.validCap(in: object) != nil { capWasRead = true }
         settings = decoded.settings
         return settings != before
+    }
+
+    /// #2610 (QA q1610 n1): the clipboard store's history at start, `unpinnedRows` rows, is never trimmed by a
+    /// fallback cap. Before any valid cap was read in this run (the key quoted, absent or out of Int's range, the file
+    /// missing or unreadable), the cap becomes the stored size clamped to 10...5000 when that is above the current
+    /// (default) cap, and that is reported. A valid cap read before is the user's and stays, a lower one included.
+    /// True when it raised the cap. `ClipboardListener.makeStore` calls it once, after the store loaded.
+    @discardableResult
+    public func keepStoredHistory(unpinnedRows: Int) -> Bool {
+        guard !capWasRead else { return false }
+        let kept = WindowsSettings.clampedCap(unpinnedRows)
+        guard kept > settings.clipboardHistoryMaxItems else { return false }
+        settings.clipboardHistoryMaxItems = kept
+        report("settings.json: no valid \(SettingsKeys.clipboardHistoryMaxItems) read yet; keeping the \(kept) stored "
+               + "clipboard rows as the history cap until one is")
+        return true
     }
 
     /// First launch: writes `WindowsSettings.defaultDocument()` when no file is there (an existing file, valid or
