@@ -65,6 +65,40 @@ enum ExtensionGrantText {
     }
 }
 
+/// #2653 (QA q1648 n1): what a feed grant's scope editor shows: the picker's kind and the list text. The picker moves
+/// before Apply, so the draft can show Groups or Names while the store holds All; a refused Apply (an empty list, or a
+/// store refusal) and leaving the editor without applying put it back on the stored scope.
+struct GrantScopeDraft: Equatable {
+    var kind: ExtensionGrantsModel.ScopeKind
+    var text: String
+
+    init(_ scope: GrantScope) {
+        switch scope {
+        case .all: kind = .all
+        case .groups: kind = .groups
+        case .names: kind = .names
+        }
+        text = scope.values.joined(separator: ", ")
+    }
+
+    /// The picker: the kind is shown at once; All applies at once.
+    @MainActor
+    mutating func choose(_ new: ExtensionGrantsModel.ScopeKind, _ model: ExtensionGrantsModel, _ grant: Grant) {
+        kind = new
+        if new == .all { apply(model, grant) }
+    }
+
+    /// Apply (or Return): a refusal puts the draft back on the stored scope.
+    @MainActor
+    mutating func apply(_ model: ExtensionGrantsModel, _ grant: Grant) {
+        guard !model.setScope(grant, kind, text) else { return }
+        self = GrantScopeDraft(model.store.scope(model.holder.id, grant))
+    }
+
+    /// The editor goes away without an Apply: back on the stored scope.
+    mutating func leave(stored: GrantScope) { self = GrantScopeDraft(stored) }
+}
+
 /// #2635: one line of the record's audit list, as shown. Lengths only: a message's text never reaches it.
 struct ExtensionAuditRow: Equatable, Identifiable {
     let id: Int
@@ -193,7 +227,10 @@ final class ExtensionGrantsModel: ObservableObject {
 
     /// The scope picker of a feed grant. Groups or names come as one comma-separated text; an empty list is refused
     /// (the store refuses it too: it would read as "no session" with the grant still on).
-    func setScope(_ grant: Grant, _ kind: ScopeKind, _ text: String = "") {
+    /// #2653 (QA q1648 n1): true when the scope now stored is the one asked for; false on a refusal, so the editor puts
+    /// its picker back on the stored scope.
+    @discardableResult
+    func setScope(_ grant: Grant, _ kind: ScopeKind, _ text: String = "") -> Bool {
         let values = Self.values(text)
         let scope: GrantScope
         switch kind {
@@ -203,18 +240,19 @@ final class ExtensionGrantsModel: ObservableObject {
         }
         if kind != .all, values.isEmpty {
             status = kind == .groups ? "Give at least one group name" : "Give at least one session name"
-            return
+            return false
         }
         let before = store.scope(holder.id, grant)
         guard store.setScope(holder, grant, scope) else {
             status = refusal(grant)
-            return
+            return false
         }
         if before != scope {
             log?.append(ext: holder.id, grant: grant.rawValue, op: "scope", outcome: "ok", detail: .reason(scope.kindName))
             status = "\(grant.rawValue): \(ExtensionGrantText.scope(scope))"
         }
         reload()
+        return true
     }
 
     /// An action grant's reset: the first-use answer is cleared (asked again at the next use); a held grant is turned

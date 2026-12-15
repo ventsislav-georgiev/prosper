@@ -23,6 +23,13 @@ struct ExtensionsPane: View {
 
     @State private var checkingUpdates = false
     @State private var showGitHubLink = false
+    /// #2653: "Add an app…" (mode (b)): the app panel, the checks, the enable sheet and the identity write.
+    @StateObject private var addApp: ModeBAddFlow
+
+    init(registry: ExtensionRegistry) {
+        self.registry = registry
+        _addApp = StateObject(wrappedValue: ModeBAddFlow.live(registry: registry))
+    }
 
     // Per-section collapse state, persisted across opens (user > system > themes).
     // Themes start expanded: they are the section users browse, not manage.
@@ -77,6 +84,9 @@ struct ExtensionsPane: View {
                         Text(status).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
                     }
                     Spacer()
+                    Button("Add an App…") { addApp.add() }
+                        .rowAction()
+                        .help("Let an installed, trusted extension's own app connect to Prosper: pick the app, review its grants, then Enable")
                     Button("Install from GitHub Link…") { showGitHubLink = true }
                         .rowAction()
                         .help("Install an extension or agent kit from a https://github.com/<owner>/<repo> link; it installs untrusted")
@@ -87,6 +97,10 @@ struct ExtensionsPane: View {
                             .rowAction()
                             .help("Poll GitHub- and marketplace-installed extensions for newer versions and update them")
                     }
+                }
+                if let status = addApp.status {   // #2653: the add flow's refusal or outcome
+                    Text(verbatim: status).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 NeonDivider()
                 installedList(userRecords, emptyText: "No user extensions installed yet.")
@@ -126,6 +140,9 @@ struct ExtensionsPane: View {
         }
         .sheet(isPresented: $showGitHubLink) {
             GitHubLinkSheet(registry: registry, close: { showGitHubLink = false })
+        }
+        .sheet(item: Binding(get: { addApp.pending }, set: { if $0 == nil { addApp.cancel() } })) { c in
+            ModeBEnableSheet(model: c.model, onEnable: { addApp.enable() }, onCancel: { addApp.cancel() })
         }
     }
 
@@ -259,9 +276,11 @@ struct ExtensionRow: View {
          fetchVersion: @escaping @Sendable (String) async -> String? = { await MarketClient.publishedVersion(id: $0) },
          publishCall: @escaping @Sendable (MarketClient.PublishManifest, String, String, MarketClient.Preview?) async throws -> Void
              = { try await MarketClient.publish(manifest: $0, blobBase64: $1, kind: $2, preview: $3) },
-         workRoot: URL = FileManager.default.temporaryDirectory) {
+         workRoot: URL = FileManager.default.temporaryDirectory, identities: ModeBIdentityStore = .shared) {
         self.registry = registry
         self.record = record
+        self.identities = identities
+        _appIdentity = State(initialValue: identities.identity(record.id))
         self.fetchVersion = fetchVersion
         self.publishCall = publishCall
         self.workRoot = workRoot
@@ -283,6 +302,9 @@ struct ExtensionRow: View {
     @StateObject private var confirmation = PublishConfirmation()
     /// #2635: the record's grants (switches, scopes, Revoke All, the audit list).
     @StateObject private var grants: ExtensionGrantsModel
+    /// #2653: where the record's mode (b) app identity is kept (the shared store; a row passes its own) and the one shown.
+    let identities: ModeBIdentityStore
+    @State private var appIdentity: ModeBIdentity?
 
     private var meta: ExtensionMeta { record.manifest.extension }
     /// #1174: the row shows the Publish button; the open list closes when this turns false.
@@ -350,6 +372,11 @@ struct ExtensionRow: View {
             }
 
             // #2635: only for a record that requests or holds grants (a v1 extension shows nothing new)
+            // #2653: the mode (b) app that Add an App… linked to this record, and its Remove
+            if let appIdentity {
+                ModeBAppLine(identity: appIdentity) { ModeBAddFlow.remove(record.id, identities: identities) }
+            }
+
             if grants.shown {
                 ExtensionGrantsSection(model: grants)
             }
@@ -400,6 +427,11 @@ struct ExtensionRow: View {
         .closesPublishList(confirmation, offered: offered)
         .task(id: record.id) { await refreshPublishedVersion() }
         .onChange(of: record.grantHolder) { _, holder in grants.update(holder: holder) }
+        // #2653: an Enable or a Remove shows at once; the store posts on the caller's thread, so the read hops to main.
+        .onReceive(NotificationCenter.default.publisher(for: ModeBIdentityStore.didChange).receive(on: DispatchQueue.main)) { n in
+            guard (n.object as AnyObject?) === identities, n.userInfo?["id"] as? String == record.id else { return }
+            appIdentity = identities.identity(record.id)
+        }
         .onReceive(NotificationCenter.default.publisher(for: Self.published)) { n in
             if n.userInfo?["id"] as? String == record.id, let v = n.userInfo?["version"] as? String { publishedVersion = v }
         }

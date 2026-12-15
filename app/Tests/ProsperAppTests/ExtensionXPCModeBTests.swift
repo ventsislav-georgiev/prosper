@@ -421,7 +421,7 @@ final class ExtensionXPCModeBTests: XCTestCase {
         XCTAssertEqual(m.source, "Team ABCDE12345")
         XCTAssertEqual(m.reads.map(\.grant), [.feedSessions, .terminalRead])
         XCTAssertEqual(m.writes.map(\.grant), [.actSessionsStop, .terminalWrite])
-        XCTAssertEqual(m.writes.map(\.text), ["can stop sessions (no undo)", "can type into your sessions"])
+        XCTAssertEqual(m.writes.map(\.text), ["can stop sessions", "can type into your sessions"])   // #2653: ExtensionGrantText.line
         XCTAssertEqual(m.reads.filter(\.on).count, 0)
         XCTAssertEqual(ModeBEnableSheetModel.enable(r, grants: store), [.feedSessions])
         m = ModeBEnableSheetModel(record: r, grants: store)

@@ -29,6 +29,9 @@ tag from the now-released section and put it on the new top draft.
   keeps the grants each extension holds and drops them all when you uninstall or untrust it. Settings > Extensions
   shows each grant with a switch and its scope, Revoke All and the recent audit lines, and agents can read, revoke
   and audit grants through ctl. (#2624, #2635)
+- Extensions: an extension can come with its own Mac app. Add an App… in Settings > Extensions takes the app of an
+  installed, trusted extension, shows the grants it asks for (actions ask at first use) and lets that app connect to
+  Prosper; an app with no developer team is marked "Not from the Marketplace". (#2625, #2653)
 - Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when
   another account has room, even one a little behind on its weekly pace. (#2647)
 - Agent Sessions: when two Prosper builds run at once, such as a dev build beside the installed app, only one moves

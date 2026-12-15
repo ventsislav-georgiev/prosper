@@ -1,21 +1,35 @@
+import AppKit
 import ProsperExtensionKit
+import Security
 import SwiftUI
+import UniformTypeIdentifiers
 
 // #2625: the enable sheet for a mode (b) record (docs/extension-api-v2.md section 6, "The user's view"), kept minimal:
 // the name, the bundle id and the team (or "Not from the Marketplace" for a side-load), and the grants it asks for
 // with one line each, the write grants set apart. Read from the #2624 grant store; Enable grants the requested feeds in
 // one click (ExtensionGrantStore.grantFeeds). Action grants stay off until their first use. The full Grants section is
 // #2635's, not this sheet's.
+// #2653: the lines are #2635's ExtensionGrantText.line, an action grant still waiting for its answer reads "asks at
+// first use", and the title and bundle id are outside data (OutsideText.shown, Text(verbatim:)). ModeBAddFlow is the
+// Settings > Extensions "Add an app…" flow that shows the sheet and writes the record's identity.
 
 struct ModeBEnableSheetModel: Equatable {
     struct Line: Equatable {
         let grant: Grant
+        /// ExtensionGrantText.line (#2635): the Grants section's own text.
         let text: String
         /// Held now (ExtensionGrantStore.isGranted).
         let on: Bool
+        /// An action grant not answered yet (ExtensionGrantStore.needsFirstUse): shown as `firstUseNote`.
+        let firstUse: Bool
     }
 
+    static let firstUseNote = "asks at first use"
+    static let titleMax = 80
+
+    /// Cleaned and cut (OutsideText.shown): the manifest's title is outside data.
     let title: String
+    /// Cleaned (OutsideText.shown): the app's own Info.plist wrote it.
     let bundleID: String
     /// "Team <id>" for a Marketplace record, "Not from the Marketplace" for a side-load.
     let source: String
@@ -25,14 +39,15 @@ struct ModeBEnableSheetModel: Equatable {
     let writes: [Line]
 
     init(record: ModeBRecord, grants: ExtensionGrantStore) {
-        title = record.title
-        bundleID = record.identity.appBundleID
+        title = OutsideText.shown(record.title, max: Self.titleMax)
+        bundleID = OutsideText.shown(record.identity.appBundleID, max: 255)
         switch record.identity.route {
-        case .marketplace: source = "Team \(record.identity.teamID ?? "unknown")"
+        case .marketplace: source = "Team \(OutsideText.shown(record.identity.teamID ?? "unknown", max: 20))"
         case .sideLoad: source = "Not from the Marketplace"
         }
         let lines = record.holder.requested.map {
-            Line(grant: $0, text: Self.plain($0), on: grants.isGranted(record.holder, $0))
+            Line(grant: $0, text: ExtensionGrantText.line($0), on: grants.isGranted(record.holder, $0),
+                 firstUse: grants.needsFirstUse(record.holder, $0))
         }
         reads = lines.filter { !Self.isWrite($0.grant) }
         writes = lines.filter { Self.isWrite($0.grant) }
@@ -40,24 +55,6 @@ struct ModeBEnableSheetModel: Equatable {
 
     /// A write grant: it changes something (an action, typing into a session, running a helper).
     static func isWrite(_ g: Grant) -> Bool { g.kind == .action || g.kind == .system }
-
-    /// One line of plain language per grant.
-    static func plain(_ g: Grant) -> String {
-        switch g {
-        case .feedSessions: return "can see your sessions"
-        case .feedQuestions: return "can read the questions your sessions ask"
-        case .feedPRs: return "can see the pull requests of your sessions"
-        case .feedFiles: return "can read the files your sessions mention"
-        case .feedLedger: return "can read your ledger's questions"
-        case .feedCCPool: return "can see the account pool's status"
-        case .terminalRead: return "can watch your sessions' terminals"
-        case .actAnswer: return "can answer questions for you"
-        case .actSessionsStart: return "can start sessions"
-        case .actSessionsStop: return "can stop sessions (no undo)"
-        case .terminalWrite: return "can type into your sessions"
-        case .systemHelper: return "can run its own helper program"
-        }
-    }
 
     /// Enable: the requested feeds in one click. Returns the grants turned on.
     @discardableResult
@@ -72,43 +69,291 @@ struct ModeBEnableSheet: View {
     let onCancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Enable \(model.title)?").font(.headline)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.bundleID).font(.system(.caption, design: .monospaced))
-                Text(model.source).font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: sz(12)) {
+            Text(verbatim: "Enable \(model.title)?").font(Neon.font(.headline)).foregroundStyle(Neon.textPrimary)
+            VStack(alignment: .leading, spacing: sz(2)) {
+                Text(verbatim: model.bundleID).font(Neon.font(.caption, design: .monospaced))
+                    .foregroundStyle(Neon.textPrimary)
+                Text(verbatim: model.source).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
             }
             if !model.reads.isEmpty {
                 section("It asks to read", model.reads)
             }
             if !model.writes.isEmpty {
-                Divider()
+                NeonDivider()
                 section("It asks to act (each is confirmed once, at its first use)", model.writes)
             }
             if model.reads.isEmpty && model.writes.isEmpty {
-                Text("It asks for no grants.").font(.caption).foregroundStyle(.secondary)
+                Text("It asks for no grants.").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
             }
             HStack {
                 Spacer()
-                Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
-                Button("Enable", action: onEnable).keyboardShortcut(.defaultAction)
+                Button("Cancel", action: onCancel).buttonStyle(.neon).keyboardShortcut(.cancelAction)
+                Button("Enable", action: onEnable).buttonStyle(.neon).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(16)
-        .frame(width: 380)
+        .padding(sz(16))
+        .frame(width: sz(380))
+        .background(SettingsBackground())
     }
 
     private func section(_ heading: String, _ lines: [ModeBEnableSheetModel.Line]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(heading).font(.subheadline.weight(.semibold))
+        VStack(alignment: .leading, spacing: sz(4)) {
+            Text(heading).font(Neon.font(.subheadline, weight: .semibold)).foregroundStyle(Neon.textPrimary)
             ForEach(lines, id: \.grant) { line in
-                HStack(spacing: 6) {
+                HStack(spacing: sz(6)) {
                     Image(systemName: line.on ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(line.on ? Color.accentColor : Color.secondary)
-                    Text(line.text)
+                        .foregroundStyle(line.on ? Color.accentColor : Neon.textSecondary)
+                        .accessibilityHidden(true)
+                    Text(verbatim: line.text).foregroundStyle(Neon.textPrimary)
+                    if line.firstUse {
+                        Text(verbatim: ModeBEnableSheetModel.firstUseNote).foregroundStyle(Neon.textSecondary)
+                    }
                 }
-                .font(.callout)
+                .font(Neon.font(.callout))
+                .accessibilityElement(children: .combine)
             }
+        }
+    }
+}
+
+// MARK: - #2653: Settings > Extensions, "Add an app…"
+
+/// What the signature seam reads from an app bundle: its signing identifier, its team (nil: ad-hoc) and its cdhash
+/// values as 40 lowercase hex digits (ExtensionPeerRequirement.validCDHash).
+struct ModeBAppSignature: Equatable, Sendable {
+    let identifier: String
+    let teamID: String?
+    let cdhashes: [String]
+}
+
+/// #2653: the mode (b) enable flow (docs/extension-api-v2.md section 3 mode (b), section 7 route 2), kept minimal. The
+/// person picks an app (a seam: rows never open a panel); its Info.plist gives the bundle id and the ProsperExtension
+/// dict (section 2: a mode (b) app's manifest); its signature (a seam over SecStaticCode) gives the identity: a team id
+/// makes a route marketplace identity (team plus bundle id), an ad-hoc build a side-load pinned to its cdhash values
+/// ("Not from the Marketplace"). The record is the installed, trusted extension with the manifest's id
+/// (ExtensionRegistry.modeBRecords); the sheet shows it, Enable writes the identity through ModeBIdentityStore.set (its
+/// didChange makes the XPC lifecycle register the broker on the first record) and grants the feeds; Remove clears it.
+@MainActor
+final class ModeBAddFlow: ObservableObject {
+    /// What the sheet is shown for.
+    struct Candidate: Equatable, Identifiable {
+        let record: ModeBRecord
+        let model: ModeBEnableSheetModel
+        var id: String { record.id }
+    }
+
+    /// The installed extension an app names: its title and its grant holder (registry record, trust and requests).
+    typealias Lookup = @MainActor (String) -> (title: String, holder: GrantHolder)?
+
+    nonisolated static let manifestKey = "ProsperExtension"
+    /// An Info.plist larger than this is not read (outside data).
+    nonisolated static let plistMaxBytes = 1 << 20
+    static let enableReason = "enable sheet in Settings"
+
+    let identities: ModeBIdentityStore
+    let grants: ExtensionGrantStore
+    let log: ExtensionAuditLog?
+    private let pick: @MainActor () -> URL?
+    private let signature: (URL) -> ModeBAppSignature?
+    private let lookup: Lookup
+
+    @Published private(set) var pending: Candidate?
+    /// The last refusal or outcome, shown under the action; nil: no line.
+    @Published private(set) var status: String?
+
+    init(identities: ModeBIdentityStore, grants: ExtensionGrantStore, log: ExtensionAuditLog?,
+         pick: @escaping @MainActor () -> URL?, signature: @escaping (URL) -> ModeBAppSignature?, lookup: @escaping Lookup) {
+        self.identities = identities
+        self.grants = grants
+        self.log = log
+        self.pick = pick
+        self.signature = signature
+        self.lookup = lookup
+    }
+
+    /// The app's flow: the registry's records, its grant store and audit log, the shared identity store, the real panel
+    /// and the real signature read.
+    static func live(registry: ExtensionRegistry) -> ModeBAddFlow {
+        ModeBAddFlow(identities: .shared, grants: registry.grantStore, log: registry.grantAudit,
+                     pick: { ModeBAddFlow.openPanel() }, signature: { ModeBAddFlow.readSignature($0) },
+                     lookup: { [weak registry] id in
+                         registry?.record(id: id).map { (title: $0.manifest.extension.title, holder: $0.grantHolder) }
+                     })
+    }
+
+    /// "Add an app…": the panel, then `prepare`. A cancelled panel changes nothing.
+    func add() {
+        guard let app = pick() else { return }
+        prepare(app)
+    }
+
+    /// Reads and checks the app; on success the sheet is shown (`pending`), on a refusal `status` says why. Nothing is
+    /// written here.
+    func prepare(_ app: URL) {
+        pending = nil
+        switch Self.candidate(app, signature: signature, lookup: lookup) {
+        case .success(let record):
+            status = nil
+            pending = Candidate(record: record, model: ModeBEnableSheetModel(record: record, grants: grants))
+        case .failure(let refusal):
+            status = refusal.text
+        }
+    }
+
+    /// Enable: the identity through ModeBIdentityStore.set, then the requested feeds (one audit line each, as the Grants
+    /// section writes a grant).
+    func enable() {
+        guard let c = pending else { return }
+        pending = nil
+        identities.set(c.record.identity, for: c.record.id)
+        for g in ModeBEnableSheetModel.enable(c.record, grants: grants) {
+            log?.append(ext: c.record.id, grant: g.rawValue, op: "grant", outcome: "ok", detail: .reason(Self.enableReason))
+        }
+        status = "Enabled \(c.model.title): \(c.model.source)"
+    }
+
+    /// Cancel: nothing is written.
+    func cancel() { pending = nil }
+
+    /// Remove: the record's identity is cleared (the record stays installed; its grants stay with it).
+    func remove(_ id: String) {
+        Self.remove(id, identities: identities)
+        status = "Removed the app of \(OutsideText.shown(id, max: 80))"
+    }
+
+    static func remove(_ id: String, identities: ModeBIdentityStore) {
+        guard identities.identity(id) != nil else { return }
+        identities.set(nil, for: id)
+    }
+
+    // MARK: checks (pure over the seams)
+
+    enum Refusal: Error, Equatable {
+        case notAnApp
+        case noManifest
+        case bundleID(String)
+        case unsigned
+        case identifierMismatch
+        case notPinnable
+        case notInstalled(String)
+        case untrusted(String)
+
+        var text: String {
+            switch self {
+            case .notAnApp: return "Not added: that is not an app with a readable Info.plist."
+            case .noManifest: return "Not added: the app has no ProsperExtension entry with an id in its Info.plist."
+            case .bundleID(let id):
+                return "Not added: the bundle id \(OutsideText.shown(id, max: 80)) cannot be used (Prosper's own ids are refused)."
+            case .unsigned: return "Not added: the app's signature could not be read or is not valid."
+            case .identifierMismatch: return "Not added: the app's signature names another identifier than its bundle id."
+            case .notPinnable: return "Not added: the app's team id or code hash cannot be pinned."
+            case .notInstalled(let id):
+                return "Not added: no installed extension has the id \(OutsideText.shown(id, max: 80)). Install its extension first."
+            case .untrusted(let title): return "Not added: trust \(OutsideText.shown(title, max: 80)) first."
+            }
+        }
+    }
+
+    /// The app as read: its bundle id and the ProsperExtension dict's id and grants (section 2).
+    struct AppManifest: Equatable {
+        let bundleID: String
+        let extensionID: String
+        let grants: [String]
+    }
+
+    /// Reads `<app>/Contents/Info.plist` (at most `plistMaxBytes`).
+    nonisolated static func manifest(_ app: URL) -> Result<AppManifest, Refusal> {
+        let plist = app.appendingPathComponent("Contents/Info.plist")
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: plist.path))?[.size] as? Int,
+              size <= plistMaxBytes, let data = try? Data(contentsOf: plist),
+              let dict = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              let bundleID = dict["CFBundleIdentifier"] as? String else { return .failure(.notAnApp) }
+        guard let ext = dict[manifestKey] as? [String: Any], let id = ext["id"] as? String,
+              !id.trimmingCharacters(in: .whitespaces).isEmpty else { return .failure(.noManifest) }
+        return .success(AppManifest(bundleID: bundleID, extensionID: id, grants: ext["grants"] as? [String] ?? []))
+    }
+
+    /// The identity a signature gives: a team makes a route marketplace identity, none a side-load on its cdhashes.
+    nonisolated static func identity(bundleID: String, _ sig: ModeBAppSignature) -> ModeBIdentity {
+        if let team = sig.teamID, !team.isEmpty {
+            return ModeBIdentity(appBundleID: bundleID, route: .marketplace, teamID: team)
+        }
+        return ModeBIdentity(appBundleID: bundleID, route: .sideLoad, cdhashes: sig.cdhashes)
+    }
+
+    /// Every check, in order; the record the sheet is shown for.
+    static func candidate(_ app: URL, signature: (URL) -> ModeBAppSignature?, lookup: Lookup) -> Result<ModeBRecord, Refusal> {
+        let m: AppManifest
+        switch manifest(app) {
+        case .success(let v): m = v
+        case .failure(let r): return .failure(r)
+        }
+        guard ExtensionPeerRequirement.validBundleID(m.bundleID) else { return .failure(.bundleID(m.bundleID)) }
+        guard let sig = signature(app) else { return .failure(.unsigned) }
+        guard sig.identifier == m.bundleID else { return .failure(.identifierMismatch) }
+        let identity = identity(bundleID: m.bundleID, sig)
+        guard ExtensionPeerRequirement.text(for: identity) != nil else { return .failure(.notPinnable) }
+        guard let found = lookup(m.extensionID) else { return .failure(.notInstalled(m.extensionID)) }
+        guard found.holder.trusted else { return .failure(.untrusted(found.title)) }
+        return .success(ModeBRecord(id: m.extensionID, title: found.title, identity: identity, holder: found.holder))
+    }
+
+    // MARK: the live seams (never run by a row)
+
+    /// The real panel over /Applications, apps only. Under XCTest nothing is shown.
+    static func openPanel() -> URL? {
+        guard NSClassFromString("XCTestCase") == nil else { return nil }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.prompt = "Add"
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    /// The app's signature through SecStaticCode: checked valid (strict, every architecture, nested code), then its
+    /// identifier, team and cdhash (kSecCodeInfoUnique: the primary code directory's hash, 20 bytes). nil: unsigned or
+    /// invalid.
+    nonisolated static func readSignature(_ app: URL) -> ModeBAppSignature? {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+        let strict = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
+        guard SecStaticCodeCheckValidity(code, strict, nil) == errSecSuccess else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let d = info as? [String: Any], let identifier = d[kSecCodeInfoIdentifier as String] as? String else { return nil }
+        let team = d[kSecCodeInfoTeamIdentifier as String] as? String
+        let unique = (d[kSecCodeInfoUnique as String] as? Data).map { [$0] } ?? []
+        let hashes = unique.map { $0.prefix(20).map { String(format: "%02x", $0) }.joined() }
+        return ModeBAppSignature(identifier: identifier, teamID: team, cdhashes: hashes)
+    }
+}
+
+/// #2653: the app of a record, under its row in Settings > Extensions: the bundle id and the source, and Remove.
+struct ModeBAppLine: View {
+    let identity: ModeBIdentity
+    let onRemove: () -> Void
+
+    static func text(_ identity: ModeBIdentity) -> String {
+        let source: String
+        switch identity.route {
+        case .marketplace: source = "Team \(OutsideText.shown(identity.teamID ?? "unknown", max: 20))"
+        case .sideLoad: source = "Not from the Marketplace"
+        }
+        return "App: \(OutsideText.shown(identity.appBundleID, max: 255)) (\(source))"
+    }
+
+    var body: some View {
+        HStack(spacing: sz(12)) {
+            Text(verbatim: Self.text(identity)).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                .lineLimit(1).truncationMode(.middle)
+            Spacer()
+            Button("Remove App", action: onRemove).rowAction()
+                .help("Forget this app: it can no longer connect to Prosper. The extension and its grants stay.")
         }
     }
 }

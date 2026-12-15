@@ -112,52 +112,39 @@ private struct GrantRowView: View {
 }
 
 /// A feed grant's scope: All applies at once; Groups or Names take a comma-separated list, applied on Return or Apply.
+/// #2653 (QA q1648 n1): the picker and text are a GrantScopeDraft, put back on the stored scope when an Apply is refused
+/// and when the editor goes away without an Apply.
 private struct GrantScopeEditor: View {
     @ObservedObject var model: ExtensionGrantsModel
     let row: ExtensionGrantRow
-    @State private var kind: ExtensionGrantsModel.ScopeKind
-    @State private var text: String
+    @State private var draft: GrantScopeDraft
 
     init(model: ExtensionGrantsModel, row: ExtensionGrantRow) {
         self.model = model
         self.row = row
-        _kind = State(initialValue: Self.kind(row.scope))
-        _text = State(initialValue: row.scope.values.joined(separator: ", "))
-    }
-
-    static func kind(_ s: GrantScope) -> ExtensionGrantsModel.ScopeKind {
-        switch s {
-        case .all: return .all
-        case .groups: return .groups
-        case .names: return .names
-        }
+        _draft = State(initialValue: GrantScopeDraft(row.scope))
     }
 
     var body: some View {
         HStack(spacing: sz(8)) {
             Text("Scope").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
-            Picker("Scope", selection: Binding(get: { kind }, set: { new in
-                kind = new
-                if new == .all { model.setScope(row.grant, .all) }
-            })) {
+            Picker("Scope", selection: Binding(get: { draft.kind }, set: { draft.choose($0, model, row.grant) })) {
                 ForEach(ExtensionGrantsModel.ScopeKind.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             .accessibilityLabel("\(row.grant.rawValue) scope")
-            if kind != .all {
-                TextField(kind == .groups ? "web, api" : "api, api-qa", text: $text)
+            if draft.kind != .all {
+                TextField(draft.kind == .groups ? "web, api" : "api, api-qa", text: $draft.text)
                     .onSubmit(apply)
                     .frame(width: sz(200))
-                    .accessibilityLabel(kind == .groups ? "Groups, comma-separated" : "Session names, comma-separated")
+                    .accessibilityLabel(draft.kind == .groups ? "Groups, comma-separated" : "Session names, comma-separated")
                 Button("Apply", action: apply).rowAction()
             }
             Spacer(minLength: 0)
         }
-        .onChange(of: row.scope) { _, s in
-            kind = Self.kind(s)
-            text = s.values.joined(separator: ", ")
-        }
+        .onChange(of: row.scope) { _, s in draft = GrantScopeDraft(s) }
+        .onDisappear { draft.leave(stored: row.scope) }
     }
 
-    private func apply() { model.setScope(row.grant, kind, text) }
+    private func apply() { draft.apply(model, row.grant) }
 }
