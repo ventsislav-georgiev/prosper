@@ -259,6 +259,14 @@
    "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants (writes firstUse)"
   },
   {
+   "name": "join-keeps-native-trust",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            syncNativeTrust(loaded.id, false)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testUninstallingAnUntrustedJoinedLuaHalfLeavesTheNativeRecordUntrusted"
+  },
+  {
    "name": "prepare-keeps-nothing",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
    "old": "            let keeping = replaced == nil ? [] : (lookup(record.id)?.holder.requested ?? [])\n",

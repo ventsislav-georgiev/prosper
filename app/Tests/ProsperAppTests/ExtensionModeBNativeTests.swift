@@ -487,6 +487,19 @@ final class ExtensionModeBNativeTests: XCTestCase {
         XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil, "a re-trust does not regain the file")
     }
 
+    /// #2665 (QA q1706 r1): a Lua half that joins an added app cuts the app's trust off too; uninstalling that half
+    /// before it is trusted leaves the native-only record untrusted, off the peer list.
+    func testUninstallingAnUntrustedJoinedLuaHalfLeavesTheNativeRecordUntrusted() async throws {
+        let f = try registry()
+        try addNative(f)
+        XCTAssertTrue(f.reg.nativeOnlyRecords().first?.holder.trusted == true)
+        _ = try f.reg.installLocal(from: try luaSource(grants: ["feed.ledger"]))
+        try await f.reg.uninstall(id: ext)
+        XCTAssertEqual(f.reg.nativeOnlyRecords().count, 1)
+        XCTAssertTrue(f.reg.nativeOnlyRecords().first?.holder.trusted == false)
+        XCTAssertEqual(f.reg.modeBRecords(f.reg.modeBIdentities).count, 0)
+    }
+
     /// The native-only record the uninstall keeps holds feed.ledger: its path stays, and its watch runs on.
     func testAnUninstallThatKeepsANativeRecordHoldingFeedLedgerKeepsThePath() async throws {
         let f = try registry()

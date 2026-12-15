@@ -1636,6 +1636,8 @@ final class ExtensionRegistry: ObservableObject {
             // Settings > Extensions says why the app's row went.
             auditDroppedGrants(loaded.id, grantStore.revokeAll(loaded.id), reason: Self.joinedReason)
             ledgerPaths.clearUnlessHeld(loaded.id, grants: grantStore)
+            // The app half is cut off with the record: a later uninstall of an untrusted Lua half must not bring it back trusted.
+            syncNativeTrust(loaded.id, false)
             let notice = Self.joinedAppNotice(record.manifest.extension.title)
             uninstallNotices = Array((uninstallNotices + [notice]).suffix(Self.maxUninstallNotices))
             lastJoinNotice = (loaded.id, notice)
