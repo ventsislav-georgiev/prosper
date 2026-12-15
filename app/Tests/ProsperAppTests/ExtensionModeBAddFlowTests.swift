@@ -150,7 +150,7 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
     }
 
     /// QA q1661 n1: only Prosper's own team (which only a Marketplace build carries, route 1) makes a route marketplace
-    /// identity, shown with its team.
+    /// identity, shown as from the Marketplace (#2653 sourceText).
     func testProsperTeamAppIsMarketplace() throws {
         let host = ProsperExtensionXPC.hostTeamID
         let f = fixture(pick: try app(), signature: ModeBAppSignature(identifier: appID, teamID: host, cdhashes: [hashA],
@@ -162,7 +162,7 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         XCTAssertEqual(c.model.source, "From the Marketplace")
         f.flow.enable()
         XCTAssertEqual(f.identities.identity(ext), market)
-        XCTAssertEqual(ModeBAppLine.text(market), "App: \(appID), Team \(host)")
+        XCTAssertEqual(ModeBAppLine.text(market), "App: \(appID), From the Marketplace")   // #2653: the line shows the source
     }
 
     /// QA q1661 n2: a team the code does not meet the pin of (a self-signed certificate naming any team, Prosper's
