@@ -7,9 +7,10 @@ import Foundation
 import ProsperWinKit  // Win32 (the spelled-out constants; #2568 moved them to ProsperWinKit/Win32.swift)
 import WinSDK
 
-/// Writes to the standard handles with WriteFile. A GUI-subsystem exe has no console: when its parent redirected
-/// stdout or stderr (CI's Start-Process, a pipe) the inherited handle is used; when it has none, the parent's console
-/// is attached (a command prompt that started it) and written through CONOUT$; with neither, the text is dropped.
+/// Writes to the standard handles. A GUI-subsystem exe has no console: when its parent redirected stdout or stderr
+/// (CI's Start-Process, a pipe) the inherited handle is used; when it has none, the parent's console is attached (a
+/// command prompt that started it) and written through CONOUT$; with neither, the text is dropped. #2611: a console
+/// handle takes UTF-16 through WriteConsoleW; a file or pipe takes UTF-8 through WriteFile.
 enum Console {
     static func out(_ line: String) { write(line + "\n", stdHandle: DWORD(bitPattern: -11)) }  // STD_OUTPUT_HANDLE
     static func error(_ line: String) { write(line + "\n", stdHandle: DWORD(bitPattern: -12)) }  // STD_ERROR_HANDLE
@@ -29,10 +30,10 @@ enum Console {
                 triedConsole = true
                 // ATTACH_PARENT_PROCESS = (DWORD)-1. #2585 (QA q1566 n3): CONOUT$ is opened the way the console docs
                 // ("Console Handles") open it: GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                // OPEN_EXISTING. The text written is UTF-8, so the console's output code page is set to CP_UTF8
-                // (65001) once attached; without it the console decodes the bytes in its OEM code page.
+                // OPEN_EXISTING. #2611 (QA q1611 n1): the console's output code page is left alone. It belongs to
+                // the parent cmd, and a SetConsoleOutputCP(CP_UTF8) here outlived Prosper there, so later programs
+                // that print in the OEM code page showed mojibake; the text goes in as UTF-16 instead (below).
                 if AttachConsole(DWORD(bitPattern: -1)) {
-                    _ = SetConsoleOutputCP(UINT(65001))  // CP_UTF8
                     consoleOut = "CONOUT$".withCString(encodedAs: UTF16.self) {
                         CreateFileW($0, DWORD(0xC000_0000), DWORD(0x0000_0003), nil, DWORD(3), 0, nil)
                     }
@@ -41,6 +42,16 @@ enum Console {
             handle = consoleOut
         }
         guard isUsable(handle) else { return }
+        // #2611: a real console (CONOUT$, or a std handle that is one) answers GetConsoleMode and takes the text as
+        // UTF-16 through WriteConsoleW, which needs no code page. A file or a pipe (CI's --selftest redirects stdout
+        // and stderr to files and reads "selftest ok:" from them) fails GetConsoleMode and gets UTF-8 through WriteFile.
+        var mode: DWORD = 0
+        if GetConsoleMode(handle, &mode) {
+            var units = Array(text.utf16)
+            var charsWritten: DWORD = 0
+            _ = WriteConsoleW(handle, &units, DWORD(units.count), &charsWritten, nil)
+            return
+        }
         var bytes = Array(text.utf8)
         var written: DWORD = 0
         _ = WriteFile(handle, &bytes, DWORD(bytes.count), &written, nil)
