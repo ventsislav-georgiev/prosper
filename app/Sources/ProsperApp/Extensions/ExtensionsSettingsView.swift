@@ -265,6 +265,9 @@ struct ExtensionRow: View {
         self.fetchVersion = fetchVersion
         self.publishCall = publishCall
         self.workRoot = workRoot
+        // #2635: the Grants section's model, over the registry's own store and audit log (ctl's on the app's registry)
+        _grants = StateObject(wrappedValue: ExtensionGrantsModel(holder: record.grantHolder, store: registry.grantStore,
+                                                                 log: registry.grantAudit))
     }
     /// #919 S2: the temp folder a kit publish unpacks its own blob in; a row passes its tempDir().
     let workRoot: URL
@@ -278,6 +281,8 @@ struct ExtensionRow: View {
     @State private var rowError: String?
     /// #1141: what a publish would send, shown under the actions until its own action publishes.
     @StateObject private var confirmation = PublishConfirmation()
+    /// #2635: the record's grants (switches, scopes, Revoke All, the audit list).
+    @StateObject private var grants: ExtensionGrantsModel
 
     private var meta: ExtensionMeta { record.manifest.extension }
     /// #1174: the row shows the Publish button; the open list closes when this turns false.
@@ -344,6 +349,11 @@ struct ExtensionRow: View {
                           + " on the iPhone's Commands screen. An update that changes these commands turns this off again.")
             }
 
+            // #2635: only for a record that requests or holds grants (a v1 extension shows nothing new)
+            if grants.shown {
+                ExtensionGrantsSection(model: grants)
+            }
+
             HStack(spacing: sz(12)) {
                 Button("Reveal in Finder") {
                     if let dir = registry.directory(id: record.id) {
@@ -389,6 +399,7 @@ struct ExtensionRow: View {
         .padding(.vertical, sz(4))
         .closesPublishList(confirmation, offered: offered)
         .task(id: record.id) { await refreshPublishedVersion() }
+        .onChange(of: record.grantHolder) { _, holder in grants.update(holder: holder) }
         .onReceive(NotificationCenter.default.publisher(for: Self.published)) { n in
             if n.userInfo?["id"] as? String == record.id, let v = n.userInfo?["version"] as? String { publishedVersion = v }
         }
@@ -782,7 +793,8 @@ private struct RowActionStyle: ButtonStyle {
     }
 }
 
-private extension View {
+// #2635: internal, so the record's Grants section (ExtensionGrantsSection.swift) uses the same row actions.
+extension View {
     func rowAction(prominent: Bool = false) -> some View {
         buttonStyle(RowActionStyle(prominent: prominent))
             .onHover { inside in

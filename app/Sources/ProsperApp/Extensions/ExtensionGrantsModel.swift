@@ -1,0 +1,314 @@
+import Combine
+import Foundation
+import ProsperExtensionKit
+
+/// #2635: one row of a record's Grants section in Settings > Extensions, built from the same data as ctl
+/// extensions.grants (ControlExtensions.grants): every grant the manifest requests or the store holds an entry for.
+struct ExtensionGrantRow: Equatable, Identifiable {
+    let grant: Grant
+    var id: String { grant.rawValue }
+    var kind: Grant.Kind { grant.kind }
+    /// The manifest asks for it (a stored entry of a grant it no longer asks for is shown, never switchable).
+    let requested: Bool
+    /// What the record holds now, every session (store.isGranted: untrusted holds none, a built-in holds all).
+    let granted: Bool
+    /// The stored scope (.all for a built-in, as ctl shows it).
+    let scope: GrantScope
+    /// An action grant's first-use answer: true allowed, false refused, nil not answered yet. nil for any other kind.
+    let answer: Bool?
+    /// The switch is shown: a trusted user extension that requests the grant.
+    let switchable: Bool
+
+    /// The plain-language line of section 6's enable sheet.
+    var line: String { ExtensionGrantText.line(grant) }
+}
+
+/// #2635: the texts of the Grants section. One line of plain language per grant (section 6, the user's view); the
+/// write grants read as what they let the extension do to your sessions.
+enum ExtensionGrantText {
+    static func line(_ g: Grant) -> String {
+        switch g {
+        case .feedSessions: return "see your sessions"
+        case .feedQuestions: return "see your sessions' questions"
+        case .feedPRs: return "see your sessions' pull requests"
+        case .feedFiles: return "read the files your sessions mention"
+        case .feedLedger: return "read the ledger's questions"
+        case .feedCCPool: return "see the ccpool status"
+        case .actAnswer: return "can answer questions in your sessions"
+        case .actSessionsStart: return "can start sessions"
+        case .actSessionsStop: return "can stop sessions"
+        case .terminalRead: return "watch your session terminals"
+        case .terminalWrite: return "can type into your sessions"
+        case .systemHelper: return "run its helper with System Access"
+        }
+    }
+
+    static let builtIn = "Built in: holds every grant"
+    static let untrusted = "Untrusted: holds no grant until you trust it"
+    static let noGrant = "Holds no grant"
+
+    /// A scope as one short phrase: "every session", "groups: web, api", "sessions: api".
+    static func scope(_ s: GrantScope) -> String {
+        switch s {
+        case .all: return "every session"
+        case .groups(let v): return "groups: " + v.map { OutsideText.shown($0, max: 40) }.joined(separator: ", ")
+        case .names(let v): return "sessions: " + v.map { OutsideText.shown($0, max: 40) }.joined(separator: ", ")
+        }
+    }
+
+    static func answer(_ a: Bool?) -> String {
+        switch a {
+        case true?: return "First use: allowed"
+        case false?: return "First use: refused"
+        case nil: return "First use: not asked yet"
+        }
+    }
+}
+
+/// #2635: one line of the record's audit list, as shown. Lengths only: a message's text never reaches it.
+struct ExtensionAuditRow: Equatable, Identifiable {
+    let id: Int
+    let text: String
+}
+
+/// #2635: the Grants section of one record (docs/extension-api-v2.md section 6, the user's view): a switch per grant, a
+/// scope per feed grant, the first-use answer of an action grant with its reset, Revoke all, what the record can reach,
+/// and the record's last audit lines. Every change goes through the grant store and writes the audit line ctl writes
+/// (op, outcome "ok", a reason naming Settings). Rows pass a scratch store, a tempDir() log and their own center.
+@MainActor
+final class ExtensionGrantsModel: ObservableObject {
+    enum ScopeKind: String, CaseIterable, Identifiable {
+        case all, groups, names
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .all: return "All"
+            case .groups: return "Groups"
+            case .names: return "Names"
+            }
+        }
+    }
+
+    static let auditLimit = 20
+    /// The most groups or names one scope keeps, and the longest one.
+    nonisolated static let scopeMaxValues = 50
+    nonisolated static let scopeValueMax = 80
+    static let switchReason = "in Settings"
+    static let revokeAllReason = "Revoke all in Settings"
+    static let resetReason = "first-use answer reset in Settings"
+
+    let store: ExtensionGrantStore
+    /// nil: changes are not logged and the list is empty (a registry with its own store, as ExtensionRegistry.grantAudit).
+    let log: ExtensionAuditLog?
+    private(set) var holder: GrantHolder
+    private let timeZone: TimeZone
+
+    @Published private(set) var rows: [ExtensionGrantRow] = []
+    @Published private(set) var audit: [ExtensionAuditRow] = []
+    /// The last action's outcome, for the footer status line; nil: no line at all (no blank row is reserved).
+    @Published private(set) var status: String?
+
+    private var bag: Set<AnyCancellable> = []
+
+    init(holder: GrantHolder, store: ExtensionGrantStore, log: ExtensionAuditLog?,
+         center: NotificationCenter = .default, timeZone: TimeZone = .current) {
+        self.holder = holder
+        self.store = store
+        self.log = log
+        self.timeZone = timeZone
+        // A revoke or scope change made elsewhere (ctl, the registry's untrust or uninstall, an update) shows at once.
+        // Moved to main before any closure of this (main-actor) type runs: the store posts on the caller's thread, and
+        // later phases revoke off main (a main-isolated closure called off main traps under Swift 6).
+        center.publisher(for: ExtensionGrantStore.didRevoke)
+            .merge(with: center.publisher(for: ExtensionGrantStore.didChangeScope))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] n in
+                MainActor.assumeIsolated {
+                    guard let self, (n.object as AnyObject?) === self.store,
+                          n.userInfo?["id"] as? String == self.holder.id else { return }
+                    self.reload()
+                }
+            }
+            .store(in: &bag)
+        reload()
+    }
+
+    /// The record changed (trust, update): rebuild from it.
+    func update(holder new: GrantHolder) {
+        guard new != holder else { return }
+        holder = new
+        status = nil
+        reload()
+    }
+
+    /// The section shows: something to list, or a built-in that asks for grants.
+    var shown: Bool { !rows.isEmpty }
+
+    /// The footer's "what it can reach" line.
+    var reach: String {
+        if holder.isSystem { return ExtensionGrantText.builtIn }
+        if !holder.trusted { return ExtensionGrantText.untrusted }
+        let held = rows.filter(\.granted)
+        guard !held.isEmpty else { return ExtensionGrantText.noGrant }
+        return "Can " + held.map { r in
+            let what = r.line.hasPrefix("can ") ? String(r.line.dropFirst(4)) : r.line
+            return r.scope == .all ? what : "\(what) (\(ExtensionGrantText.scope(r.scope)))"
+        }.joined(separator: "; ")
+    }
+
+    /// Revoke all is offered: a user extension holding at least one grant (an untrusted one holds none: isGranted).
+    var canRevokeAll: Bool { !holder.isSystem && rows.contains(where: \.granted) }
+
+    func reload() {
+        let stored = store.storedGrants(holder.id).compactMap { Grant(rawValue: $0) }
+        let switchable = holder.trusted && !holder.isSystem
+        rows = Grant.allCases.filter { holder.requested.contains($0) || stored.contains($0) }.map { g in
+            let e = store.entry(holder.id, g), requested = holder.requested.contains(g)
+            return ExtensionGrantRow(grant: g, requested: requested, granted: store.isGranted(holder, g),
+                                     scope: holder.isSystem ? .all : (e?.scope ?? .all),
+                                     answer: g.isAction && !holder.isSystem ? e?.answer : nil,
+                                     switchable: switchable && requested)
+        }
+        audit = auditRows()
+    }
+
+    // MARK: actions
+
+    /// The switch. On: granted (an action grant's answer becomes "allowed"); off: refused, logged as a revoke when held.
+    func setOn(_ grant: Grant, _ on: Bool) {
+        let was = store.isGranted(holder, grant)
+        guard store.setGrant(holder, grant, on) else {
+            status = refusal(grant)
+            return
+        }
+        if on, !was {
+            log?.append(ext: holder.id, grant: grant.rawValue, op: "grant", outcome: "ok", detail: .reason(Self.switchReason))
+            status = "\(grant.rawValue) granted"
+        } else if !on, was {
+            log?.append(ext: holder.id, grant: grant.rawValue, op: "revoke", outcome: "ok", detail: .reason(Self.switchReason))
+            status = "\(grant.rawValue) revoked"
+        }
+        reload()
+    }
+
+    /// The scope picker of a feed grant. Groups or names come as one comma-separated text; an empty list is refused
+    /// (the store refuses it too: it would read as "no session" with the grant still on).
+    func setScope(_ grant: Grant, _ kind: ScopeKind, _ text: String = "") {
+        let values = Self.values(text)
+        let scope: GrantScope
+        switch kind {
+        case .all: scope = .all
+        case .groups: scope = .groups(values)
+        case .names: scope = .names(values)
+        }
+        if kind != .all, values.isEmpty {
+            status = kind == .groups ? "Give at least one group name" : "Give at least one session name"
+            return
+        }
+        let before = store.scope(holder.id, grant)
+        guard store.setScope(holder, grant, scope) else {
+            status = refusal(grant)
+            return
+        }
+        if before != scope {
+            log?.append(ext: holder.id, grant: grant.rawValue, op: "scope", outcome: "ok", detail: .reason(scope.kindName))
+            status = "\(grant.rawValue): \(ExtensionGrantText.scope(scope))"
+        }
+        reload()
+    }
+
+    /// An action grant's reset: the first-use answer is cleared (asked again at the next use); a held grant is turned
+    /// off by it, logged as a revoke.
+    func resetAnswer(_ grant: Grant) {
+        // Only setGrant on an action grant writes an answer (ExtensionGrants.swift setGrant), so a stored answer is the test.
+        guard store.entry(holder.id, grant)?.answer != nil else {
+            status = "\(grant.rawValue) has no answer to reset"
+            return
+        }
+        if store.revoke(holder.id, grant) {
+            log?.append(ext: holder.id, grant: grant.rawValue, op: "revoke", outcome: "ok", detail: .reason(Self.resetReason))
+        } else {
+            log?.append(ext: holder.id, grant: grant.rawValue, op: "reset", outcome: "ok", detail: .reason(Self.resetReason))
+        }
+        status = "\(grant.rawValue) asks again at its next use"
+        reload()
+    }
+
+    /// Revoke all: the store drops every entry of the record; one "revoke" line per grant that was held.
+    func revokeAll() {
+        guard holder.trusted, !holder.isSystem else {
+            status = holder.isSystem ? ExtensionGrantText.builtIn : ExtensionGrantText.untrusted
+            return
+        }
+        let held = store.revokeAll(holder.id)
+        for g in held {
+            log?.append(ext: holder.id, grant: g, op: "revoke", outcome: "ok", detail: .reason(Self.revokeAllReason))
+        }
+        status = held.isEmpty ? "Nothing was held" : "Revoked \(held.count) grant\(held.count == 1 ? "" : "s")"
+        reload()
+    }
+
+    // MARK: helpers
+
+    private func refusal(_ grant: Grant) -> String {
+        if holder.isSystem { return ExtensionGrantText.builtIn }
+        if !holder.trusted { return ExtensionGrantText.untrusted }
+        return "\(grant.rawValue) is not requested by this extension"
+    }
+
+    /// The comma-separated groups or names: trimmed, empties dropped, duplicates dropped (first kept), each cut to
+    /// `scopeValueMax`, at most `scopeMaxValues`.
+    nonisolated static func values(_ text: String) -> [String] {
+        var out: [String] = []
+        for part in text.split(separator: ",") {
+            let v = OutsideText.shown(part.trimmingCharacters(in: .whitespacesAndNewlines), max: scopeValueMax)
+                .trimmingCharacters(in: .whitespaces)
+            guard !v.isEmpty, !out.contains(v) else { continue }
+            out.append(v)
+            if out.count == scopeMaxValues { break }
+        }
+        return out
+    }
+
+    /// Ops whose detail is a host-made reason; any other op's detail is shown only when it is a length.
+    nonisolated static let reasonOps: Set<String> = ["grant", "revoke", "restore", "scope", "reset"]
+
+    /// One audit entry as shown: time, op, grant, session, outcome, and a detail that is a length ("length N") or,
+    /// for a grant change, its reason. Every field is outside data once on disk, so each is cleaned and cut again.
+    nonisolated static func line(_ e: ExtensionAuditLog.Entry, timeZone: TimeZone) -> String {
+        let c = { (s: String) in OutsideText.shown(s, max: 60) }
+        var parts = [time(e.ts, timeZone), c(e.op), c(e.grant)]
+        if let s = e.session { parts.append(c(s)) }
+        parts.append(c(e.outcome))
+        if let d = e.detail {
+            if isLength(d) { parts.append(d) } else if reasonOps.contains(e.op) { parts.append(c(d)) }
+        }
+        return parts.joined(separator: "  ")
+    }
+
+    /// "length N", N a run of digits (what ExtensionAuditLog.Detail.text writes).
+    nonisolated static func isLength(_ d: String) -> Bool {
+        guard d.hasPrefix("length ") else { return false }
+        let n = d.dropFirst(7)
+        return !n.isEmpty && n.count <= 12 && n.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    /// "2026-12-15 14:03" in `zone`; a timestamp that does not parse is shown cleaned and cut.
+    nonisolated static func time(_ ts: String, _ zone: TimeZone) -> String {
+        let parse = ISO8601DateFormatter()
+        parse.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = parse.date(from: ts) else { return OutsideText.shown(ts, max: 32) }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return f.string(from: date)
+    }
+
+    private func auditRows() -> [ExtensionAuditRow] {
+        guard let log else { return [] }
+        let entries = log.read(ext: holder.id, limit: Self.auditLimit)
+        // newest first
+        return entries.reversed().enumerated().map { ExtensionAuditRow(id: $0.offset, text: Self.line($0.element, timeZone: timeZone)) }
+    }
+}

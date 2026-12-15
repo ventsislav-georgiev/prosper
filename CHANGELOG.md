@@ -26,8 +26,9 @@ tag from the now-released section and put it on the new top draft.
   badges, states, links, gates, buttons and more, drawn in Prosper's theme. A tree that is too big is trimmed, with
   a note in the extension's log. (#2621)
 - Extensions: an extension can list the grants it needs (`grants` in the manifest's `[extension]` table). Prosper
-  keeps the grants each extension holds and drops them all when you uninstall or untrust it, and agents can read,
-  revoke and audit grants through ctl. (#2624)
+  keeps the grants each extension holds and drops them all when you uninstall or untrust it. Settings > Extensions
+  shows each grant with a switch and its scope, Revoke All and the recent audit lines, and agents can read, revoke
+  and audit grants through ctl. (#2624, #2635)
 - Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when
   another account has room, even one a little behind on its weekly pace. (#2647)
 - Agent Sessions: when two Prosper builds run at once, such as a dev build beside the installed app, only one moves

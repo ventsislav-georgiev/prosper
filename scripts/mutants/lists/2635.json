@@ -1,0 +1,237 @@
+{
+ "entry": 2635,
+ "filter": "ExtensionGrantsModelTests",
+ "mutants": [
+  {
+   "name": "rows-stored-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "filter { holder.requested.contains($0) || stored.contains($0) }",
+   "new": "filter { holder.requested.contains($0) }",
+   "expect": "killed"
+  },
+  {
+   "name": "switch-on-unrequested",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "switchable: switchable && requested)",
+   "new": "switchable: switchable)",
+   "expect": "killed"
+  },
+  {
+   "name": "switch-for-untrusted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "let switchable = holder.trusted && !holder.isSystem",
+   "new": "let switchable = !holder.isSystem",
+   "expect": "killed"
+  },
+  {
+   "name": "answer-shown-for-builtin",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "answer: g.isAction && !holder.isSystem ? e?.answer : nil,",
+   "new": "answer: g.isAction ? e?.answer : nil,",
+   "expect": "killed"
+  },
+  {
+   "name": "builtin-scope-stored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "scope: holder.isSystem ? .all : (e?.scope ?? .all),",
+   "new": "scope: e?.scope ?? .all,",
+   "expect": "killed"
+  },
+  {
+   "name": "grant-line-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        if on, !was {",
+   "new": "        if on, was {",
+   "expect": "killed"
+  },
+  {
+   "name": "revoke-line-unheld",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        } else if !on, was {",
+   "new": "        } else if !on {",
+   "expect": "killed"
+  },
+  {
+   "name": "switch-refusal-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "guard store.setGrant(holder, grant, on) else {",
+   "new": "guard store.setGrant(holder, grant, on) || true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "scope-empty-unchecked",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "if kind != .all, values.isEmpty {",
+   "new": "if false {",
+   "expect": "killed"
+  },
+  {
+   "name": "scope-line-always",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        if before != scope {",
+   "new": "        if true {",
+   "expect": "killed"
+  },
+  {
+   "name": "reset-without-answer",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "guard store.entry(holder.id, grant)?.answer != nil else {",
+   "new": "guard store.entry(holder.id, grant) != nil else {",
+   "expect": "killed"
+  },
+  {
+   "name": "reset-op-swapped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        if store.revoke(holder.id, grant) {",
+   "new": "        if !store.revoke(holder.id, grant) {",
+   "expect": "killed"
+  },
+  {
+   "name": "revokeall-untrusted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "guard holder.trusted, !holder.isSystem else {",
+   "new": "guard !holder.isSystem else {",
+   "expect": "killed"
+  },
+  {
+   "name": "revokeall-builtin",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "guard holder.trusted, !holder.isSystem else {",
+   "new": "guard holder.trusted else {",
+   "expect": "killed"
+  },
+  {
+   "name": "revokeall-unlogged",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "            log?.append(ext: holder.id, grant: g, op: \"revoke\", outcome: \"ok\", detail: .reason(Self.revokeAllReason))\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "reload-any-store",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "guard let self, (n.object as AnyObject?) === self.store,",
+   "new": "guard let self,",
+   "expect": "killed"
+  },
+  {
+   "name": "reload-any-id",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "n.userInfo?[\"id\"] as? String == self.holder.id else { return }",
+   "new": "true else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "audit-detail-unfiltered",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "if isLength(d) { parts.append(d) } else if reasonOps.contains(e.op) { parts.append(c(d)) }",
+   "new": "parts.append(c(d))",
+   "expect": "killed"
+  },
+  {
+   "name": "length-any-digit",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "n.allSatisfy { $0.isASCII && $0.isNumber }",
+   "new": "n.allSatisfy { $0.isNumber }",
+   "expect": "killed"
+  },
+  {
+   "name": "audit-oldest-first",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "entries.reversed().enumerated()",
+   "new": "entries.enumerated()",
+   "expect": "killed"
+  },
+  {
+   "name": "update-keeps-status",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        status = nil\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "update-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "guard new != holder else { return }",
+   "new": "guard new == holder else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "scope-values-duplicated",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "guard !v.isEmpty, !out.contains(v) else { continue }",
+   "new": "guard !v.isEmpty else { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "scope-values-uncapped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "            if out.count == scopeMaxValues { break }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "revokeall-offered-builtin",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "var canRevokeAll: Bool { !holder.isSystem && rows.contains(where: \\.granted) }",
+   "new": "var canRevokeAll: Bool { rows.contains(where: \\.granted) }",
+   "expect": "killed"
+  },
+  {
+   "name": "reach-builtin-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "    var reach: String {\n        if holder.isSystem { return ExtensionGrantText.builtIn }\n",
+   "new": "    var reach: String {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "reach-untrusted-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        if !holder.trusted { return ExtensionGrantText.untrusted }\n        let held",
+   "new": "        let held",
+   "expect": "killed"
+  },
+  {
+   "name": "reach-scope-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "return r.scope == .all ? what : \"\\(what) (\\(ExtensionGrantText.scope(r.scope)))\"",
+   "new": "return what",
+   "expect": "killed"
+  },
+  {
+   "name": "section-rows-for-builtin",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsSection.swift",
+   "old": "            if !model.holder.isSystem {\n                ForEach(model.rows) { row in",
+   "new": "            if true {\n                ForEach(model.rows) { row in",
+   "expect": "killed"
+  },
+  {
+   "name": "section-status-line-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsSection.swift",
+   "old": "            if let status = model.status {",
+   "new": "            if let status = model.status, false {",
+   "expect": "killed"
+  },
+  {
+   "name": "row-section-unwired",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionsSettingsView.swift",
+   "old": "            if grants.shown {\n                ExtensionGrantsSection(model: grants)\n            }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "row-section-always",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionsSettingsView.swift",
+   "old": "            if grants.shown {\n",
+   "new": "            if true {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "row-holder-unwired",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionsSettingsView.swift",
+   "old": "        .onChange(of: record.grantHolder) { _, holder in grants.update(holder: holder) }\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}
