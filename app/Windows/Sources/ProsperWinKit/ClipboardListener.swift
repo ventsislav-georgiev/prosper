@@ -18,6 +18,10 @@
 //     conceal like the formats above; CF_UNICODETEXT is capped by GlobalSize before decoding; every copy-back also
 //     sets ExcludeClipboardContentFromMonitorProcessing and both Can* formats as DWORD 0, and reads its sequence
 //     number before CloseClipboard.
+//   - #2604 (QA q1595 n1): no image conversion runs on the main queue. The privacy decision and the one copy of the
+//     image's bytes stay in the open section on main; the PNG encode runs on `ClipboardImages.imageWorker` and is
+//     recorded on main (`finishCapture`); a copy-back's DIB is converted there too and written on main
+//     (`copy(_:completion:)`).
 //
 // Every Win32 call sits behind `ClipboardSource` (Win32ClipboardSource below); the tests drive the listener with a fake
 // source and never touch the real clipboard. The listener, the DROPFILES codec and the privacy mapping are plain Swift
@@ -82,6 +86,9 @@ public protocol ClipboardSource: AnyObject {
     /// #2572: the image format's first `maxBytes` bytes (fewer when its GlobalSize is smaller); nil when there is
     /// none or it does not lock.
     func imageBytes(_ format: ClipboardImageFormat, maxBytes: Int) -> [UInt8]?
+    /// #2604: the same bytes after `leading` zero bytes, in one array: the one copy of an image the listener makes
+    /// (`ClipboardImages.leadingBytes(for:)` of room for a DIB's file header). Nil as above.
+    func imageBytes(_ format: ClipboardImageFormat, maxBytes: Int, leading: Int) -> [UInt8]?
 }
 
 /// #2572: a source with no image formats (a clipboard that only takes text, as the launcher's copy fakes are).
@@ -89,12 +96,37 @@ extension ClipboardSource {
     public func hasImage(_ format: ClipboardImageFormat) -> Bool { false }
     public func imageByteCount(_ format: ClipboardImageFormat) -> Int? { nil }
     public func imageBytes(_ format: ClipboardImageFormat, maxBytes: Int) -> [UInt8]? { nil }
+    /// #2604: for fakes: `imageBytes(_:maxBytes:)` with the room prepended (a second copy; Win32ClipboardSource reads
+    /// into one array).
+    public func imageBytes(_ format: ClipboardImageFormat, maxBytes: Int, leading: Int) -> [UInt8]? {
+        imageBytes(format, maxBytes: maxBytes).map { [UInt8](repeating: 0, count: max(leading, 0)) + $0 }
+    }
 }
 
-/// #2572: one image read inside the open section, converted after CloseClipboard.
-struct PendingImage {
-    var format: ClipboardImageFormat
-    var bytes: [UInt8]
+/// #2572: one image read inside the open section, converted after CloseClipboard. #2604: a class, so its bytes are
+/// handed to the worker without a copy: main never reads them after the read, and the worker `take`s them once.
+final class PendingImage: @unchecked Sendable {
+    let format: ClipboardImageFormat
+    /// The pixel size its header states.
+    let width: Int, height: Int
+    /// The clipboard bytes' count (GlobalSize; the room before them not counted), for the report.
+    let byteCount: Int
+    private var bytes: [UInt8]
+
+    init(format: ClipboardImageFormat, width: Int, height: Int, byteCount: Int, bytes: [UInt8]) {
+        self.format = format
+        self.width = width
+        self.height = height
+        self.byteCount = byteCount
+        self.bytes = bytes
+    }
+
+    /// The bytes, once (later calls get none): the only reference, so the codec writes the file header in place.
+    func take() -> [UInt8] {
+        var out: [UInt8] = []
+        swap(&out, &bytes)
+        return out
+    }
 }
 
 /// One read inside one open section: C2's snapshot, the CF_UNICODETEXT length in units when it was over
@@ -164,6 +196,8 @@ public final class ClipboardListener {
     private let source: any ClipboardSource
     /// #2572: the image conversion (WIC on Windows).
     private let codec: any ClipboardImageCodec
+    /// #2604: where the codec runs (never the main queue).
+    private let worker: any ClipboardImageWorker
     /// C2's policy: the concealed markers, the caps, skipHistoryChange (Prosper's own writes).
     private var policy = ClipboardCapture()
     /// The sequence number last read; an update with the same number reads nothing.
@@ -171,11 +205,32 @@ public final class ClipboardListener {
     /// Where failures are told (main.swift: stderr).
     public var report: (String) -> Void = { _ in }
 
+    /// #2604: a capture whose image is converting on the worker: what C2 decided, kept on main for the result.
+    private struct PendingCapture {
+        var id: Int
+        var width: Int, height: Int
+        /// C2's fallback text (the text beside the image, not blank); with `oversizeUnits` only its preview.
+        var fallbackText: String?
+        var oversizeUnits: Int?
+        var format: ClipboardImageFormat
+        var byteCount: Int
+        var date: Date
+    }
+    /// #2604: the one capture still converting; a newer change that records a row replaces it (`clipboardDidUpdate`).
+    private var pendingCapture: PendingCapture?
+    /// #2604: copy-backs waiting for their DIB, by id.
+    private var pendingCopies: [Int: (Bool) -> Void] = [:]
+    private var nextWorkID = 0
+    /// #2604: conversions handed to the worker whose result has not come back to main (superseded ones included).
+    public private(set) var imageWorkInFlight = 0
+
     public init(source: any ClipboardSource, store: ClipboardStore,
-                codec: any ClipboardImageCodec = ClipboardImages.platformCodec()) {
+                codec: any ClipboardImageCodec = ClipboardImages.platformCodec(),
+                worker: any ClipboardImageWorker = ClipboardImages.imageWorker) {
         self.source = source
         self.store = store
         self.codec = codec
+        self.worker = worker
     }
 
     /// Starts listening. The clip already on the clipboard is not captured (the Mac's `start` does the same). False
@@ -196,6 +251,11 @@ public final class ClipboardListener {
     /// q1556 W4 b) the sequence number moved during the read, so what was read may mix two clips: it is dropped and
     /// the number left unseen, and the WM_CLIPBOARDUPDATE the newer clip sends reads it once more. Round 2 (QA q1588
     /// n1): only a second move in a row drops it; a first move is read again at once (`readChecked`).
+    ///
+    /// #2604 (QA q1595 n1): an image to record is decided at once on its header (C2's "image, encode later", with the
+    /// text beside it as the fallback) and converted on the worker; `finishCapture` records it on the main queue. Any
+    /// decision that records a row (a newer change's) supersedes a capture still converting, so rows keep copy order;
+    /// one that records nothing (a concealed clip, Prosper's own write) leaves it to finish.
     @discardableResult
     public func clipboardDidUpdate() -> CaptureDecision? {
         guard source.sequenceNumber() != lastSequence else { return nil }
@@ -203,25 +263,21 @@ public final class ClipboardListener {
             report("clipboard busy after \(Self.openRetries + 1) attempts; change not read")
             return nil
         }
-        guard var read = outcome else {
+        guard let read = outcome else {
             report("clipboard changed during the read; dropped, the next update reads it")
             return nil
         }
         lastSequence = read.snapshot.changeCount
-        // #2572: the image's PNG, converted now that the clipboard is closed. A failed conversion records no image:
-        // the snapshot loses it and C2 decides on what is left (the text beside it, as the Mac's failed encode falls
-        // through to the text, ClipboardMonitor.read), and it is reported.
-        if let pending = read.image {
-            if let converted = codec.png(from: pending.bytes, format: pending.format) {
-                read.snapshot.image = ClipboardSnapshot.Image(pixelWidth: converted.width, pixelHeight: converted.height,
-                                                              width: converted.width, height: converted.height,
-                                                              png: converted.png)
-            } else {
-                report("clipboard image (\(pending.format.rawValue), \(pending.bytes.count) bytes) did not convert "
-                       + "to PNG; not recorded")
-            }
-        }
         var decision = policy.decide(read.snapshot)
+        if decision.record != nil { pendingCapture = nil }
+        if case .encodeImage(let width, let height, let fallback)? = decision.record {
+            // `read` builds an encode-later image only with its bytes (`ImageRead.convert`).
+            if let image = read.image {
+                convert(image, width: width, height: height, fallbackText: fallback, oversizeUnits: read.oversizeUnits,
+                        date: Date())
+            }
+            return decision
+        }
         // q1579 n2: an oversize CF_UNICODETEXT, decided by C2 on its preview, is recorded as C2's oversize text row
         // (byteCount and preview, no blob), never as the preview's text.
         // QA q1588 n2: byteCount here is GlobalSize / 2, the UTF-16 unit count of the allocation (its NUL and any slack
@@ -236,6 +292,66 @@ public final class ClipboardListener {
             for payload in payloads { store.insertCaptured(store.sealCapture(payload, date: date)) }
         }
         return decision
+    }
+
+    /// #2604: hands `image` to the worker as the pending capture; the result comes back to `finishCapture` on the
+    /// main queue. Only the worker touches the bytes from here (`PendingImage.take`).
+    private func convert(_ image: PendingImage, width: Int, height: Int, fallbackText: String?, oversizeUnits: Int?,
+                         date: Date) {
+        let id = nextWorkID
+        nextWorkID += 1
+        pendingCapture = PendingCapture(id: id, width: width, height: height, fallbackText: fallbackText,
+                                        oversizeUnits: oversizeUnits, format: image.format, byteCount: image.byteCount,
+                                        date: date)
+        imageWorkInFlight += 1
+        let codec = self.codec
+        worker.run { [self] in
+            // The bytes are freed when the inner closure returns, before the result goes to main.
+            let converted: ClipboardPNG? = {
+                var bytes = image.take()
+                return codec.png(from: &bytes, format: image.format)
+            }()
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.finishCapture(id: id, converted: converted) } }
+        }
+    }
+
+    /// #2604: a conversion's result, on the main queue. Recorded only while it is still the pending capture (else a
+    /// newer recorded change superseded it: nothing is recorded, reported). The PNG becomes C2's image row; a failed
+    /// conversion records C2's fallback, the text beside the image (as the Mac's failed encode falls through to the
+    /// text, ClipboardMonitor.read; an oversize text as C2's oversize row, q1579 n2), or nothing, and is reported.
+    private func finishCapture(id: Int, converted: ClipboardPNG?) {
+        imageWorkInFlight -= 1
+        guard let capture = pendingCapture, capture.id == id else {
+            report("clipboard image superseded by a newer change before it converted; not recorded")
+            return
+        }
+        pendingCapture = nil
+        let payload: ClipboardStore.CapturePayload?
+        if let converted {
+            payload = ClipboardCapture.imagePayload(png: converted.png, width: converted.width, height: converted.height)
+        } else {
+            report("clipboard image (\(capture.format.rawValue), \(capture.byteCount) bytes) did not convert to PNG; "
+                   + "not recorded")
+            if let oversize = capture.oversizeUnits, let preview = capture.fallbackText {
+                payload = .oversizeText(byteCount: oversize, preview: String(preview.prefix(140)))
+            } else {
+                payload = ClipboardCapture.imagePayload(png: nil, width: capture.width, height: capture.height,
+                                                        fallbackText: capture.fallbackText)
+            }
+        }
+        if let payload { store.insertCaptured(store.sealCapture(payload, date: capture.date)) }
+    }
+
+    /// #2604: spins the main run loop (which serves the main queue) until no image work is in flight or `timeout`
+    /// passes; false on the timeout. The self-test and the tests only: the shell never waits for a conversion.
+    @discardableResult
+    public func waitForImageWork(timeout: TimeInterval) -> Bool {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while imageWorkInFlight > 0 {
+            if Date() >= deadline { return false }
+            _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+        }
+        return true
     }
 
     /// Copy-back: puts `content` on the clipboard with the own-write formats (`writeOwn`) and records the sequence
@@ -271,9 +387,45 @@ public final class ClipboardListener {
         return (true, failed)
     }
 
+    /// #2604: copy-back of a history row with an image row's DIB converted on the worker: `completion` gets `copy`'s
+    /// answer on the main queue, at once (before this returns) for a row that is not an image, after the conversion
+    /// for an image row, whose write then runs on the main queue. False for a row with no stored PNG, a PNG that does
+    /// not convert to a DIB (both reported) or a failed copy.
+    public func copy(_ item: ClipboardItem, completion: @escaping (Bool) -> Void) {
+        guard item.kind == .image else { return completion(copy(item)) }
+        guard let png = store.imageData(for: item) else {
+            report("clipboard copy-back: the image row has no PNG that converts to a DIB")
+            return completion(false)
+        }
+        let id = nextWorkID
+        nextWorkID += 1
+        pendingCopies[id] = completion
+        imageWorkInFlight += 1
+        let codec = self.codec
+        worker.run { [self] in
+            let dib = codec.dib(fromPNG: png)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.finishCopy(id: id, png: png, dib: dib) } }
+        }
+    }
+
+    /// #2604: a copy-back's DIB, on the main queue: the write, then its completion.
+    private func finishCopy(id: Int, png: Data, dib: [UInt8]?) {
+        imageWorkInFlight -= 1
+        guard let completion = pendingCopies.removeValue(forKey: id) else { return }
+        guard let dib else {
+            report("clipboard copy-back: the image row has no PNG that converts to a DIB")
+            return completion(false)
+        }
+        completion(copy(.image(png: png, dib: dib)))
+    }
+
     /// Copy-back of a history row: a textual row's text, a file row's path, (#2572) an image row's PNG and its CF_DIB.
     /// False when there is nothing to put (an oversize row, a blob that is gone, a PNG that does not convert to a DIB:
     /// reported) or the copy failed.
+    ///
+    /// shortcut: (#2604) an image row's DIB is still converted here, on the calling thread: the history list's Enter
+    /// (ClipboardListSession's synchronous `copy`, wired in main.swift) calls this form and pastes right after it.
+    /// Moving the list to `copy(_:completion:)` changes ClipboardList.swift and main.swift, outside this entry.
     @discardableResult
     public func copy(_ item: ClipboardItem) -> Bool {
         guard let content = Self.content(of: item, in: store, codec: codec) else {
@@ -352,6 +504,7 @@ public final class ClipboardListener {
     /// #2572: the image step (`readImage`) either ends the read (an image over C2's pixel cap, or one this change does
     /// not record) or hands its bytes over to be converted after CloseClipboard; the text is then read too, as the
     /// row a failed conversion falls back to (the Mac reads it for the same reason when it encodes later, #2363).
+    /// #2604: the image to convert goes into the snapshot as C2's encode-later image of its header's size.
     private func read(sequence: Int) -> ClipboardRead {
         var snapshot = ClipboardSnapshot(changeCount: sequence, markers: privacyMarkers())
         if ClipboardCapture.isConcealed(snapshot.markers) { return ClipboardRead(snapshot: snapshot) }
@@ -364,6 +517,8 @@ public final class ClipboardListener {
             return ClipboardRead(snapshot: snapshot)
         case .convert(let image):
             pending = image
+            snapshot.image = ClipboardSnapshot.Image(pixelWidth: image.width, pixelHeight: image.height,
+                                                     width: image.width, height: image.height, encodeLater: true)
         case .nothing:
             break
         }
@@ -414,8 +569,11 @@ public final class ClipboardListener {
                        + "-byte cap; not read")
                 return .nothing
             }
-            guard let bytes = source.imageBytes(format, maxBytes: byteCount) else { continue }
-            return .convert(PendingImage(format: format, bytes: bytes))
+            // #2604: the one copy, with room for a DIB's file header (the codec writes it there, no second copy).
+            guard let bytes = source.imageBytes(format, maxBytes: byteCount,
+                                                leading: ClipboardImages.leadingBytes(for: format)) else { continue }
+            return .convert(PendingImage(format: format, width: size.width, height: size.height, byteCount: byteCount,
+                                         bytes: bytes))
         }
         return .nothing
     }
@@ -636,11 +794,22 @@ public final class Win32ClipboardSource: ClipboardSource {
     }
 
     public func imageBytes(_ image: ClipboardImageFormat, maxBytes: Int) -> [UInt8]? {
+        imageBytes(image, maxBytes: maxBytes, leading: 0)
+    }
+
+    /// #2604: one allocation of `leading` + the bytes, the clipboard's copied in once behind the zeroed room.
+    public func imageBytes(_ image: ClipboardImageFormat, maxBytes: Int, leading: Int) -> [UInt8]? {
         let id = formatID(image)
         guard id != 0 else { return nil }
-        return withLocked(GetClipboardData(id)) { raw, size -> [UInt8] in
-            [UInt8](UnsafeRawBufferPointer(start: raw, count: min(size, max(maxBytes, 0))))
-        }
+        return withLocked(GetClipboardData(id)) { raw, size -> [UInt8]? in
+            let count = min(size, max(maxBytes, 0)), room = max(leading, 0)
+            guard count <= Int.max - room else { return nil }
+            var bytes = [UInt8](repeating: 0, count: room + count)
+            if count > 0 {
+                bytes.withUnsafeMutableBytes { $0.baseAddress!.advanced(by: room).copyMemory(from: raw, byteCount: count) }
+            }
+            return bytes
+        } ?? nil
     }
 
     public func pause(milliseconds: Int) { Sleep(DWORD(clamping: milliseconds)) }
