@@ -22,6 +22,13 @@
 //     image's bytes stay in the open section on main; the PNG encode runs on `ClipboardImages.imageWorker` and is
 //     recorded on main (`finishCapture`); a copy-back's DIB is converted there too and written on main
 //     (`copy(_:completion:)`).
+//   - #2606 (QA q1599 n1): every recorded capture (text, files, an image) goes to that one serial worker in copy
+//     order, as the Mac's ClipboardMonitor.capture submits every payload to its captureQueue (#2363): the worker
+//     encodes an image (or takes the payload as it is), then seals it (ClipboardStore.sealCapture: the blob's
+//     encryption and disk write), and main only inserts the sealed rows, in the order they were copied. Nothing is
+//     superseded: an image whose encode is still running when the user copies text is recorded, before that text.
+//     The privacy decision and the clipboard read stay on main in the open section. n3: a copy-back whose DIB comes
+//     back after the clipboard changed writes nothing. n4: the copy-back's blob read and decryption run in its job.
 //
 // Every Win32 call sits behind `ClipboardSource` (Win32ClipboardSource below); the tests drive the listener with a fake
 // source and never touch the real clipboard. The listener, the DROPFILES codec and the privacy mapping are plain Swift
@@ -205,23 +212,22 @@ public final class ClipboardListener {
     /// Where failures are told (main.swift: stderr).
     public var report: (String) -> Void = { _ in }
 
-    /// #2604: a capture whose image is converting on the worker: what C2 decided, kept on main for the result.
-    private struct PendingCapture {
-        var id: Int
+    /// #2606: what C2 decided for an image the worker encodes: the row it records when the encode fails.
+    struct ImageCapture: Sendable {
         var width: Int, height: Int
         /// C2's fallback text (the text beside the image, not blank); with `oversizeUnits` only its preview.
         var fallbackText: String?
         var oversizeUnits: Int?
         var format: ClipboardImageFormat
         var byteCount: Int
-        var date: Date
     }
-    /// #2604: the one capture still converting; a newer change that records a row replaces it (`clipboardDidUpdate`).
-    private var pendingCapture: PendingCapture?
+    /// #2606: one worker job's answer for main: the sealed row (nil: nothing to insert) and what to report.
+    typealias Sealed = (item: ClipboardItem?, problem: String?)
     /// #2604: copy-backs waiting for their DIB, by id.
     private var pendingCopies: [Int: (Bool) -> Void] = [:]
     private var nextWorkID = 0
-    /// #2604: conversions handed to the worker whose result has not come back to main (superseded ones included).
+    /// #2604, #2606: jobs handed to the worker (captures and copy-back conversions) whose result has not come back to
+    /// main.
     public private(set) var imageWorkInFlight = 0
 
     public init(source: any ClipboardSource, store: ClipboardStore,
@@ -253,9 +259,10 @@ public final class ClipboardListener {
     /// n1): only a second move in a row drops it; a first move is read again at once (`readChecked`).
     ///
     /// #2604 (QA q1595 n1): an image to record is decided at once on its header (C2's "image, encode later", with the
-    /// text beside it as the fallback) and converted on the worker; `finishCapture` records it on the main queue. Any
-    /// decision that records a row (a newer change's) supersedes a capture still converting, so rows keep copy order;
-    /// one that records nothing (a concealed clip, Prosper's own write) leaves it to finish.
+    /// text beside it as the fallback) and converted on the worker.
+    /// #2606 (QA q1599 n1): every recorded row goes to the worker (`submit`), the image's encode and every payload's
+    /// seal alike, and comes back to main in copy order; none supersedes another, so no image is dropped. The decision
+    /// is returned before any row is in the store.
     @discardableResult
     public func clipboardDidUpdate() -> CaptureDecision? {
         guard source.sequenceNumber() != lastSequence else { return nil }
@@ -269,12 +276,13 @@ public final class ClipboardListener {
         }
         lastSequence = read.snapshot.changeCount
         var decision = policy.decide(read.snapshot)
-        if decision.record != nil { pendingCapture = nil }
+        let date = Date()
         if case .encodeImage(let width, let height, let fallback)? = decision.record {
             // `read` builds an encode-later image only with its bytes (`ImageRead.convert`).
             if let image = read.image {
-                convert(image, width: width, height: height, fallbackText: fallback, oversizeUnits: read.oversizeUnits,
-                        date: Date())
+                capture(image, ImageCapture(width: width, height: height, fallbackText: fallback,
+                                            oversizeUnits: read.oversizeUnits, format: image.format,
+                                            byteCount: image.byteCount), date: date)
             }
             return decision
         }
@@ -288,62 +296,67 @@ public final class ClipboardListener {
             decision.record = .payloads([.oversizeText(byteCount: oversize, preview: String(preview.prefix(140)))])
         }
         if case .payloads(let payloads)? = decision.record {
-            let date = Date()
-            for payload in payloads { store.insertCaptured(store.sealCapture(payload, date: date)) }
+            let store = self.store
+            for payload in payloads { submit { (store.sealCapture(payload, date: date), nil) } }
         }
         return decision
     }
 
-    /// #2604: hands `image` to the worker as the pending capture; the result comes back to `finishCapture` on the
-    /// main queue. Only the worker touches the bytes from here (`PendingImage.take`).
-    private func convert(_ image: PendingImage, width: Int, height: Int, fallbackText: String?, oversizeUnits: Int?,
-                         date: Date) {
-        let id = nextWorkID
-        nextWorkID += 1
-        pendingCapture = PendingCapture(id: id, width: width, height: height, fallbackText: fallbackText,
-                                        oversizeUnits: oversizeUnits, format: image.format, byteCount: image.byteCount,
-                                        date: date)
+    /// #2606: hands `work` to the worker, behind every job handed before it; its row joins the store on main
+    /// (`insertSealed`). The worker runs jobs one at a time in order and each answers main with one main-queue block,
+    /// so rows reach the store in the order they were submitted (the Mac's captureQueue, #2363).
+    private func submit(_ work: @escaping @Sendable () -> Sealed) {
         imageWorkInFlight += 1
-        let codec = self.codec
         worker.run { [self] in
-            // The bytes are freed when the inner closure returns, before the result goes to main.
+            let sealed = work()
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.insertSealed(sealed) } }
+        }
+    }
+
+    /// #2606: a job's row, on the main queue: its problem reported, its row inserted (C2's dedupe against the newest
+    /// row is `insertCaptured`'s).
+    private func insertSealed(_ sealed: Sealed) {
+        imageWorkInFlight -= 1
+        if let problem = sealed.problem { report(problem) }
+        store.insertCaptured(sealed.item)
+    }
+
+    /// #2604, #2606: hands `image` to the worker, which encodes it and seals the row (`imageRow`). Only the worker
+    /// touches the bytes from here (`PendingImage.take`).
+    private func capture(_ image: PendingImage, _ capture: ImageCapture, date: Date) {
+        let codec = self.codec, store = self.store
+        submit {
+            // The bytes are freed when the inner closure returns, before the seal.
             let converted: ClipboardPNG? = {
                 var bytes = image.take()
                 return codec.png(from: &bytes, format: image.format)
             }()
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.finishCapture(id: id, converted: converted) } }
+            let row = Self.imageRow(converted, capture)
+            return (row.payload.flatMap { store.sealCapture($0, date: date) }, row.problem)
         }
     }
 
-    /// #2604: a conversion's result, on the main queue. Recorded only while it is still the pending capture (else a
-    /// newer recorded change superseded it: nothing is recorded, reported). The PNG becomes C2's image row; a failed
-    /// conversion records C2's fallback, the text beside the image (as the Mac's failed encode falls through to the
-    /// text, ClipboardMonitor.read; an oversize text as C2's oversize row, q1579 n2), or nothing, and is reported.
-    private func finishCapture(id: Int, converted: ClipboardPNG?) {
-        imageWorkInFlight -= 1
-        guard let capture = pendingCapture, capture.id == id else {
-            report("clipboard image superseded by a newer change before it converted; not recorded")
-            return
-        }
-        pendingCapture = nil
-        let payload: ClipboardStore.CapturePayload?
+    /// #2604: an encode's row. The PNG becomes C2's image row; a failed encode records C2's fallback, the text beside
+    /// the image (as the Mac's failed encode falls through to the text, ClipboardMonitor.read; an oversize text as C2's
+    /// oversize row, q1579 n2), or nothing, and is reported. #2606: on the worker.
+    nonisolated static func imageRow(_ converted: ClipboardPNG?, _ capture: ImageCapture)
+        -> (payload: ClipboardStore.CapturePayload?, problem: String?) {
         if let converted {
-            payload = ClipboardCapture.imagePayload(png: converted.png, width: converted.width, height: converted.height)
-        } else {
-            report("clipboard image (\(capture.format.rawValue), \(capture.byteCount) bytes) did not convert to PNG; "
-                   + "not recorded")
-            if let oversize = capture.oversizeUnits, let preview = capture.fallbackText {
-                payload = .oversizeText(byteCount: oversize, preview: String(preview.prefix(140)))
-            } else {
-                payload = ClipboardCapture.imagePayload(png: nil, width: capture.width, height: capture.height,
-                                                        fallbackText: capture.fallbackText)
-            }
+            return (ClipboardCapture.imagePayload(png: converted.png, width: converted.width, height: converted.height),
+                    nil)
         }
-        if let payload { store.insertCaptured(store.sealCapture(payload, date: capture.date)) }
+        let problem = "clipboard image (\(capture.format.rawValue), \(capture.byteCount) bytes) did not convert to "
+            + "PNG; not recorded"
+        if let oversize = capture.oversizeUnits, let preview = capture.fallbackText {
+            return (.oversizeText(byteCount: oversize, preview: String(preview.prefix(140))), problem)
+        }
+        return (ClipboardCapture.imagePayload(png: nil, width: capture.width, height: capture.height,
+                                              fallbackText: capture.fallbackText), problem)
     }
 
-    /// #2604: spins the main run loop (which serves the main queue) until no image work is in flight or `timeout`
-    /// passes; false on the timeout. The self-test and the tests only: the shell never waits for a conversion.
+    /// #2604: spins the main run loop (which serves the main queue) until no work is in flight on the worker (#2606:
+    /// captures too) or `timeout` passes; false on the timeout. The self-tests and the tests only: the shell never
+    /// waits for the worker.
     @discardableResult
     public func waitForImageWork(timeout: TimeInterval) -> Bool {
         let deadline = Date(timeIntervalSinceNow: timeout)
@@ -388,12 +401,15 @@ public final class ClipboardListener {
     }
 
     /// #2604: copy-back of a history row with an image row's DIB converted on the worker: `completion` gets `copy`'s
-    /// answer on the main queue, at once (before this returns) for a row that is not an image, after the conversion
-    /// for an image row, whose write then runs on the main queue. False for a row with no stored PNG, a PNG that does
-    /// not convert to a DIB (both reported) or a failed copy.
+    /// answer on the main queue, at once (before this returns) for a row that is not an image or (#2606) an image row
+    /// with no blob, after the conversion for an image row, whose write then runs on the main queue. False for a row
+    /// with no stored PNG, a PNG that does not convert to a DIB (both reported) or a failed copy.
+    /// #2606 n4: the blob's read and decryption run in the job, behind the captures already queued. n3: the sequence
+    /// number is read at the request; when it moved by the time the DIB is back (the user copied something meanwhile,
+    /// or a capture of Prosper's own write did), nothing is written over that clip: reported, and the answer is false.
     public func copy(_ item: ClipboardItem, completion: @escaping (Bool) -> Void) {
         guard item.kind == .image else { return completion(copy(item)) }
-        guard let png = store.imageData(for: item) else {
+        guard let blob = item.blobFile else {
             report("clipboard copy-back: the image row has no PNG that converts to a DIB")
             return completion(false)
         }
@@ -401,49 +417,52 @@ public final class ClipboardListener {
         nextWorkID += 1
         pendingCopies[id] = completion
         imageWorkInFlight += 1
-        let codec = self.codec
+        let codec = self.codec, store = self.store, sequence = source.sequenceNumber()
         worker.run { [self] in
-            let dib = codec.dib(fromPNG: png)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self.finishCopy(id: id, png: png, dib: dib) } }
+            let png = store.readBlob(blob)
+            let dib = png.flatMap { codec.dib(fromPNG: $0) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.finishCopy(id: id, png: png, dib: dib, sequence: sequence) }
+            }
         }
     }
 
-    /// #2604: a copy-back's DIB, on the main queue: the write, then its completion.
-    private func finishCopy(id: Int, png: Data, dib: [UInt8]?) {
+    /// #2604: a copy-back's DIB, on the main queue: the write, then its completion. #2606 n3: no write when the
+    /// sequence number moved since the request.
+    private func finishCopy(id: Int, png: Data?, dib: [UInt8]?, sequence: Int) {
         imageWorkInFlight -= 1
         guard let completion = pendingCopies.removeValue(forKey: id) else { return }
-        guard let dib else {
+        guard let png, let dib else {
             report("clipboard copy-back: the image row has no PNG that converts to a DIB")
+            return completion(false)
+        }
+        guard source.sequenceNumber() == sequence else {
+            report("clipboard copy-back: the clipboard changed while the image converted; not written over it")
             return completion(false)
         }
         completion(copy(.image(png: png, dib: dib)))
     }
 
-    /// Copy-back of a history row: a textual row's text, a file row's path, (#2572) an image row's PNG and its CF_DIB.
-    /// False when there is nothing to put (an oversize row, a blob that is gone, a PNG that does not convert to a DIB:
-    /// reported) or the copy failed.
-    ///
-    /// shortcut: (#2604) an image row's DIB is still converted here, on the calling thread: the history list's Enter
-    /// (ClipboardListSession's synchronous `copy`, wired in main.swift) calls this form and pastes right after it.
-    /// Moving the list to `copy(_:completion:)` changes ClipboardList.swift and main.swift, outside this entry.
+    /// Copy-back of a history row: a textual row's text, a file row's path. False when there is nothing to put (an
+    /// oversize row, a blob that is gone) or the copy failed.
+    /// #2606 (supervisor scope addition, with #2605 moving the history list's Enter to `copy(_:completion:)`): an image
+    /// row is refused here, reported, false: its blob read and DIB conversion run only on the worker, through
+    /// `copy(_:completion:)`, so nothing converts an image on the calling (main) thread.
     @discardableResult
     public func copy(_ item: ClipboardItem) -> Bool {
-        guard let content = Self.content(of: item, in: store, codec: codec) else {
-            if item.kind == .image { report("clipboard copy-back: the image row has no PNG that converts to a DIB") }
+        if item.kind == .image {
+            report("clipboard copy-back: an image row is copied only through copy(_:completion:); not written")
             return false
         }
+        guard let content = Self.content(of: item, in: store) else { return false }
         return copy(content)
     }
 
-    /// What copying `item` back puts on the clipboard; nil for a row whose text or image is gone (an oversize row has
-    /// none) or (#2572) whose PNG the codec does not convert to CF_DIB.
-    static func content(of item: ClipboardItem, in store: ClipboardStore,
-                        codec: any ClipboardImageCodec) -> ClipboardContent? {
+    /// What copying a textual or file row back puts on the clipboard; nil for a row whose text is gone (an oversize
+    /// row has none) and for any other kind (#2606: an image row goes through `copy(_:completion:)`).
+    static func content(of item: ClipboardItem, in store: ClipboardStore) -> ClipboardContent? {
         if item.kind.isTextual { return store.text(for: item).map(ClipboardContent.text) }
         if item.kind == .file, let path = item.sourcePath { return .files([nativePath(path)]) }
-        if item.kind == .image, let png = store.imageData(for: item), let dib = codec.dib(fromPNG: png) {
-            return .image(png: png, dib: dib)
-        }
         return nil
     }
 

@@ -3,6 +3,17 @@ import ProsperCore
 @testable import ProsperWinKit
 import XCTest
 
+/// #2606: one update, then the wait for the worker (5 s): every recorded row is sealed there and joins the store on the
+/// main queue afterwards.
+@MainActor
+@discardableResult
+func settledUpdate(_ listener: ClipboardListener, file: StaticString = #filePath, line: UInt = #line)
+    -> CaptureDecision? {
+    let decision = listener.clipboardDidUpdate()
+    XCTAssertTrue(listener.waitForImageWork(timeout: 5), "the worker did not finish", file: file, line: line)
+    return decision
+}
+
 /// #2569 (W4): the clipboard listener over a fake ClipboardSource, in temp folders; the real clipboard is never touched
 /// (Prosper.exe --selftest covers it on the runner). Classification and the privacy skip are ProsperCore's (C2); these
 /// rows show the listener's snapshot reaches them. They run on the Mac as well as on the Windows runner, except the
@@ -152,7 +163,7 @@ final class ClipboardListenerTests: XCTestCase {
         ]
         for (text, kind) in cases {
             source.put(text: text)
-            let decision = listener.clipboardDidUpdate()
+            let decision = settledUpdate(listener)
             XCTAssertTrue(decision?.kind == .text && decision?.record != nil, "\(text) was not recorded as a text change")
             XCTAssertEqual(listener.store.items.first?.kind, kind, text)
             XCTAssertTrue(listener.store.items.first.map { listener.store.text(for: $0) } == text, text)
@@ -160,7 +171,7 @@ final class ClipboardListenerTests: XCTestCase {
         XCTAssertEqual(listener.store.items.count, cases.count)
 
         source.put(text: "text beside the files is ignored", files: [Self.filePath("report.txt"), Self.filePath("notes.md")])
-        let decision = listener.clipboardDidUpdate()
+        let decision = settledUpdate(listener)
         XCTAssertTrue(decision?.kind == .file, "files did not decide .file")
         XCTAssertEqual(listener.store.items.count, cases.count + 2)
         let fileRows = listener.store.items.filter { $0.kind == .file }
@@ -186,7 +197,7 @@ final class ClipboardListenerTests: XCTestCase {
             let source = FakeSource()
             let listener = try makeListener(source, "privacy\(format.keys.first ?? "")")
             source.put(text: "fake-password-123", formats: format)
-            let decision = listener.clipboardDidUpdate()
+            let decision = settledUpdate(listener)
             XCTAssertTrue(decision != nil, "\(format) read nothing")
             XCTAssertTrue(decision?.kind == nil && decision?.record == nil, "\(format) did not skip")
             XCTAssertEqual(listener.store.items.count, 0, "\(format) was recorded")
@@ -199,7 +210,7 @@ final class ClipboardListenerTests: XCTestCase {
         let source = FakeSource()
         let listener = try makeListener(source)
         source.put(text: "allowed clip", formats: [ClipboardListener.canIncludeInHistoryFormat: 1])
-        let decision = listener.clipboardDidUpdate()
+        let decision = settledUpdate(listener)
         XCTAssertTrue(decision?.kind == .text && decision?.record != nil, "a non-zero CanIncludeInClipboardHistory skipped")
         XCTAssertEqual(listener.store.items.count, 1)
     }
@@ -210,10 +221,10 @@ final class ClipboardListenerTests: XCTestCase {
         let source = FakeSource()
         let listener = try makeListener(source)
         source.put(text: "cloud allowed clip", formats: [ClipboardListener.canUploadToCloudFormat: 1])
-        XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil, "a non-zero CanUploadToCloudClipboard skipped")
+        XCTAssertTrue(settledUpdate(listener)?.record != nil, "a non-zero CanUploadToCloudClipboard skipped")
         source.put(text: "both allowed clip", formats: [ClipboardListener.canUploadToCloudFormat: 7,
                                                          ClipboardListener.canIncludeInHistoryFormat: 1])
-        XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil, "two non-zero Can* formats skipped")
+        XCTAssertTrue(settledUpdate(listener)?.record != nil, "two non-zero Can* formats skipped")
         XCTAssertEqual(listener.store.items.count, 2)
     }
 
@@ -228,7 +239,7 @@ final class ClipboardListenerTests: XCTestCase {
             let listener = try makeListener(source, "ignored\(exe)")
             source.ownerExe = exe
             source.put(text: "fake-password-456")
-            let decision = listener.clipboardDidUpdate()
+            let decision = settledUpdate(listener)
             XCTAssertTrue(decision != nil && decision?.kind == nil && decision?.record == nil, "\(exe) did not skip")
             XCTAssertEqual(listener.store.items.count, 0, "\(exe) was recorded")
             XCTAssertEqual(source.textReads + source.fileReads, 0, "\(exe): the ignored owner's clip was read")
@@ -238,7 +249,7 @@ final class ClipboardListenerTests: XCTestCase {
             let listener = try makeListener(source, "owner\(exe ?? "none")")
             source.ownerExe = exe
             source.put(text: "ordinary clip")
-            XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil, "\(exe ?? "no owner") skipped")
+            XCTAssertTrue(settledUpdate(listener)?.record != nil, "\(exe ?? "no owner") skipped")
             XCTAssertEqual(listener.store.items.count, 1)
             XCTAssertEqual(source.ownerReads, 1)
         }
@@ -254,7 +265,7 @@ final class ClipboardListenerTests: XCTestCase {
         listener.report = { reports.append($0) }
         source.put(text: "delayed-render clip")
         source.duringTextRead = { if source.textReads == 1 { source.sequence += 1 } }
-        let decision = listener.clipboardDidUpdate()
+        let decision = settledUpdate(listener)
         XCTAssertTrue(decision?.kind == .text && decision?.record != nil, "the delayed-render clip was not recorded")
         XCTAssertEqual(source.textReads, 2, "the moved read was not read again exactly once")
         XCTAssertEqual(listener.rereads, 1)
@@ -263,7 +274,7 @@ final class ClipboardListenerTests: XCTestCase {
         XCTAssertEqual(source.opens, 1, "the re-read opened the clipboard again")
         XCTAssertEqual(source.closes, 1)
         XCTAssertEqual(reports, [])
-        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "the delayed-render clip was read on a later update")
+        XCTAssertTrue(settledUpdate(listener) == nil, "the delayed-render clip was read on a later update")
         XCTAssertEqual(listener.store.items.count, 1)
     }
 
@@ -276,7 +287,7 @@ final class ClipboardListenerTests: XCTestCase {
         listener.report = { reports.append($0) }
         source.put(text: "unsettled clip")
         source.duringTextRead = { source.sequence += 1 }
-        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "a read the number moved under twice was not dropped")
+        XCTAssertTrue(settledUpdate(listener) == nil, "a read the number moved under twice was not dropped")
         XCTAssertEqual(listener.store.items.count, 0, "the unsettled read was recorded")
         XCTAssertEqual(source.textReads, 2)
         XCTAssertEqual(reports.count, 1)
@@ -284,11 +295,11 @@ final class ClipboardListenerTests: XCTestCase {
         XCTAssertEqual(source.closes, 1)
 
         source.duringTextRead = nil
-        let next = listener.clipboardDidUpdate()
+        let next = settledUpdate(listener)
         XCTAssertTrue(next?.record != nil, "the clip was not read on the next update")
         XCTAssertEqual(listener.store.items.count, 1)
         XCTAssertTrue(listener.store.items.first.map { listener.store.text(for: $0) } == "unsettled clip")
-        XCTAssertTrue(listener.clipboardDidUpdate() == nil, "the clip was read twice")
+        XCTAssertTrue(settledUpdate(listener) == nil, "the clip was read twice")
     }
 
     /// #2594 round 2: with no move the clip is read once (one text read, one decode, no re-read).
@@ -296,7 +307,7 @@ final class ClipboardListenerTests: XCTestCase {
         let source = FakeSource()
         let listener = try makeListener(source)
         source.put(text: "settled clip")
-        XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil)
+        XCTAssertTrue(settledUpdate(listener)?.record != nil)
         XCTAssertEqual(source.textReads, 1)
         XCTAssertEqual(source.decodeRequests.count, 1)
         XCTAssertEqual(listener.rereads, 0)
@@ -312,7 +323,7 @@ final class ClipboardListenerTests: XCTestCase {
         let large = String(repeating: "fake large clip preview ", count: 20)
         source.put(text: large)
         source.textBytesOverride = units * 2
-        let decision = listener.clipboardDidUpdate()
+        let decision = settledUpdate(listener)
         XCTAssertEqual(source.decodeRequests, [ClipboardListener.previewUnits], "the oversize clip was decoded past its preview")
         XCTAssertTrue(decision?.kind == .text, "the oversize clip did not decide .text")
         XCTAssertTrue(decision?.record == .payloads([.oversizeText(byteCount: units, preview: String(large.prefix(140)))]),
@@ -323,7 +334,7 @@ final class ClipboardListenerTests: XCTestCase {
 
         source.put(text: "clip at the cap")
         source.textBytesOverride = ClipboardListener.maxTextUnits * 2
-        let atCap = listener.clipboardDidUpdate()
+        let atCap = settledUpdate(listener)
         XCTAssertEqual(source.decodeRequests.last, ClipboardListener.maxTextUnits)
         XCTAssertTrue(atCap?.record == .payloads([.text("clip at the cap", encrypt: true)]), "the clip at the cap was not text")
     }
@@ -339,7 +350,7 @@ final class ClipboardListenerTests: XCTestCase {
             source.put(text: short)
             source.textBytesOverride = allocationBytes
             source.decodeRequests.removeAll()
-            let decision = listener.clipboardDidUpdate()
+            let decision = settledUpdate(listener)
             XCTAssertEqual(source.decodeRequests, [ClipboardListener.previewUnits], "\(short.count) units: not one preview decode")
             XCTAssertTrue(decision?.record == .payloads([.text(short, encrypt: true)]),
                           "\(short.count) units ending at a NUL were not plain text")
@@ -349,7 +360,7 @@ final class ClipboardListenerTests: XCTestCase {
         let full = String(repeating: "f", count: ClipboardListener.previewUnits)
         source.put(text: full)
         source.textBytesOverride = allocationBytes
-        let oversize = listener.clipboardDidUpdate()
+        let oversize = settledUpdate(listener)
         XCTAssertTrue(oversize?.record == .payloads([.oversizeText(byteCount: allocationBytes / 2,
                                                                    preview: String(full.prefix(140)))]),
                       "a preview of exactly previewUnits was not the oversize row")
@@ -371,7 +382,7 @@ final class ClipboardListenerTests: XCTestCase {
         let close = source.calls.lastIndex(of: "close") ?? -1
         XCTAssertTrue(open < write && write < lastSet && lastSet < close, "not one open section: \(source.calls)")
         XCTAssertEqual(source.calls.filter { $0 == "open" }.count, 1)
-        let own = listener.clipboardDidUpdate()
+        let own = settledUpdate(listener)
         XCTAssertTrue(own != nil && own?.kind == nil && own?.record == nil, "Prosper's own write was not concealed")
         XCTAssertEqual(source.textReads, 0)
     }
@@ -391,7 +402,7 @@ final class ClipboardListenerTests: XCTestCase {
         XCTAssertTrue(sequenceRead.map { $0 > lastSet } == true, "no sequence read between the sets and close: \(source.calls)")
         XCTAssertTrue(source.calls.last == "close", "the sequence number was read after close: \(source.calls)")
 
-        let other = listener.clipboardDidUpdate()
+        let other = settledUpdate(listener)
         XCTAssertTrue(other?.record != nil, "the writer after the close was skipped as Prosper's own")
         XCTAssertEqual(listener.store.items.count, 1)
     }
@@ -402,21 +413,21 @@ final class ClipboardListenerTests: XCTestCase {
         let source = FakeSource()
         let listener = try makeListener(source)
         source.put(text: "first clip")
-        listener.clipboardDidUpdate()
+        settledUpdate(listener)
         source.put(text: "second clip")
-        listener.clipboardDidUpdate()
+        settledUpdate(listener)
         XCTAssertEqual(listener.store.items.count, 2)
         guard let older = listener.store.items.last else { return XCTFail("no rows") }
 
         XCTAssertTrue(listener.copy(older))
         XCTAssertEqual(source.written, [.text("first clip")])
-        let own = listener.clipboardDidUpdate()
+        let own = settledUpdate(listener)
         XCTAssertTrue(own != nil, "the copy-back's update read nothing")
         XCTAssertTrue(own?.record == nil, "Prosper's own copy-back was recorded")
         XCTAssertEqual(listener.store.items.count, 2)
 
         source.put(text: "third clip")
-        listener.clipboardDidUpdate()
+        settledUpdate(listener)
         XCTAssertEqual(listener.store.items.count, 3, "a later copy by another app was skipped")
     }
 
@@ -426,7 +437,7 @@ final class ClipboardListenerTests: XCTestCase {
         let listener = try makeListener(source)
         let path = Self.filePath("report.txt")
         source.put(files: [path])
-        listener.clipboardDidUpdate()
+        settledUpdate(listener)
         guard let row = listener.store.items.first, row.kind == .file else { return XCTFail("no file row") }
         XCTAssertTrue(listener.copy(row))
         XCTAssertEqual(source.written.count, 1)
@@ -445,7 +456,7 @@ final class ClipboardListenerTests: XCTestCase {
         let listener = try makeListener(source)
         source.put(text: "clip behind a busy clipboard")
         source.busyOpens = 3
-        let decision = listener.clipboardDidUpdate()
+        let decision = settledUpdate(listener)
         XCTAssertTrue(decision?.record != nil, "the clip was not recorded after the retries")
         XCTAssertEqual(source.opens, 4)
         XCTAssertEqual(source.pauses, [10, 20, 30])
@@ -462,12 +473,12 @@ final class ClipboardListenerTests: XCTestCase {
         listener.report = { reports.append($0) }
         source.put(text: "clip behind a held clipboard")
         source.busyOpens = 1_000
-        XCTAssertTrue(listener.clipboardDidUpdate() == nil)
+        XCTAssertTrue(settledUpdate(listener) == nil)
         XCTAssertEqual(source.opens, ClipboardListener.openRetries + 1)
         XCTAssertEqual(source.closes, 0)
         XCTAssertEqual(reports.count, 1)
         source.busyOpens = 0
-        XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil, "the unseen change was not read on the next update")
+        XCTAssertTrue(settledUpdate(listener)?.record != nil, "the unseen change was not read on the next update")
         XCTAssertEqual(listener.store.items.count, 1)
     }
 
@@ -478,14 +489,67 @@ final class ClipboardListenerTests: XCTestCase {
         source.put(text: "on the clipboard before Prosper started")
         let listener = try makeListener(source)
         XCTAssertTrue(source.listening)
-        XCTAssertTrue(listener.clipboardDidUpdate() == nil)
+        XCTAssertTrue(settledUpdate(listener) == nil)
         source.put(text: "a new clip")
-        XCTAssertTrue(listener.clipboardDidUpdate() != nil)
-        XCTAssertTrue(listener.clipboardDidUpdate() == nil)
+        XCTAssertTrue(settledUpdate(listener) != nil)
+        XCTAssertTrue(settledUpdate(listener) == nil)
         XCTAssertEqual(source.opens, 1)
         XCTAssertEqual(listener.store.items.count, 1)
         listener.stop()
         XCTAssertFalse(source.listening)
+    }
+
+    /// #2606 (QA q1599 n1): a text and a file row are sealed on the worker, never inside the update on main: with the
+    /// worker holding its jobs the update returns its decision, yet no row and no blob exist; once the worker ran,
+    /// the rows are in the store in copy order (newest first) with the text's blob on disk.
+    func testTextAndFileAreSealedOnTheWorkerNotOnMain() throws {
+        let worker = HeldImageWorker()
+        let source = FakeSource()
+        let dir = try tempFolder()
+        let store = ClipboardStore(dir: dir, keySource: { ClipboardCrypto.key(secret: "fake-test-secret") },
+                                   maxItems: { 500 })
+        let listener = ClipboardListener(source: source, store: store, worker: worker)
+        XCTAssertTrue(listener.start())
+        func blobs() -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter(ClipboardStore.isBlobName)
+        }
+        source.put(text: "fake text sealed off main")
+        let text = listener.clipboardDidUpdate()
+        XCTAssertTrue(text?.kind == .text && text?.record != nil, "the text was not decided")
+        source.put(files: [Self.filePath("report.txt")])
+        let file = listener.clipboardDidUpdate()
+        XCTAssertTrue(file?.kind == .file && file?.record != nil, "the file was not decided")
+        XCTAssertEqual(worker.held, 2, "not one worker job per recorded row")
+        XCTAssertEqual(listener.store.items.count, 0, "a row was sealed and inserted on main")
+        XCTAssertEqual(blobs(), [], "a blob was written on main")
+        XCTAssertEqual(listener.imageWorkInFlight, 2)
+
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        XCTAssertEqual(listener.store.items.map(\.kind), [.file, .text])
+        XCTAssertEqual(blobs().count, 1, "the text's blob was not written")
+        XCTAssertTrue(listener.store.items.last.map { listener.store.text(for: $0) } == "fake text sealed off main")
+    }
+
+    /// #2606: over the real worker thread, many quick copies each come back once. (Not their order: the store sorts by
+    /// the copy's date, which a coarse clock can tie.)
+    func testQuickCopiesKeepCopyOrderOverTheWorkerThread() throws {
+        let worker = ClipboardImageThread(name: "Prosper clipboard images (test)")
+        addTeardownBlock { worker.stop() }
+        let source = FakeSource()
+        let store = ClipboardStore(dir: try tempFolder(), keySource: { ClipboardCrypto.key(secret: "fake-test-secret") },
+                                   maxItems: { 500 })
+        let listener = ClipboardListener(source: source, store: store, worker: worker)
+        XCTAssertTrue(listener.start())
+        let texts = (0..<20).map { "fake quick copy \($0)" }
+        for text in texts {
+            source.put(text: text)
+            XCTAssertTrue(listener.clipboardDidUpdate()?.record != nil, text)
+        }
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        let stored = listener.store.items.compactMap { listener.store.text(for: $0) }
+        XCTAssertEqual(stored.count, texts.count)
+        XCTAssertEqual(Set(stored), Set(texts))
     }
 
     /// The DROPFILES builder round-trips paths (spaces, non-ASCII, an empty list), with a 20-byte header whose pFiles
@@ -545,7 +609,7 @@ final class ClipboardListenerStoreTests: XCTestCase {
         let listener = ClipboardListener(source: source, store: ClipboardListener.makeStore(in: folder))
         listener.start()
         source.put(text: "https://example.com/sealed")
-        listener.clipboardDidUpdate()
+        settledUpdate(listener)
         listener.store.flush()
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.deviceKeyFile.path), "no device.key")
         let index = folder.clipboardDir.appendingPathComponent("index.json")

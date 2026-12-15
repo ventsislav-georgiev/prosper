@@ -16,8 +16,9 @@
 //     bottom-up, #2604 n4: flattened onto white), through ClipboardListener.writeOwn, so the own-write formats follow.
 //
 // #2604 (QA q1595 n1): no conversion runs on the main queue. Both directions run on `ClipboardImages.imageWorker`, one
-// dedicated thread that initializes COM for itself (CoInitializeEx, apartment-threaded, as runShell does for the
-// loop thread); the listener records or writes the result on the main queue (ClipboardListener.swift). Every
+// dedicated thread that initializes COM for itself (#2606 n2: CoInitializeEx with COINIT_MULTITHREADED, as the thread
+// never pumps messages); the listener records or writes the result on the main queue (ClipboardListener.swift).
+// #2606: every recorded capture, text and files too, is sealed there in copy order (blob encryption, disk write). Every
 // interface is called by vtable slot, as UIAutomationFocus does, so nothing depends on the importer bringing
 // wincodec.h into Swift.
 import Foundation
@@ -65,12 +66,14 @@ public protocol ClipboardImageCodec: Sendable {
 }
 
 /// #2604: where image conversions run, off the main queue. `run` returns at once; jobs run one at a time, in order.
+/// #2606: the listener's captures run here too, and rely on that order for copy order.
 public protocol ClipboardImageWorker: AnyObject, Sendable {
     func run(_ job: @escaping @Sendable () -> Void)
 }
 
 /// #2604: one dedicated thread, started by the first job, that runs jobs in order. On Windows it initializes COM for
-/// itself first (CoInitializeEx, apartment-threaded, as runShell does for the loop thread; a failure leaves WIC's
+/// itself first (#2606 n2: CoInitializeEx(COINIT_MULTITHREADED): the thread waits on a condition and never pumps
+/// messages, so it must not be a single-threaded apartment, whose COM calls into it need a pump; a failure leaves WIC's
 /// factory uncreated, so each conversion fails and the listener reports it). `stop` ends the thread once its queue is
 /// empty (tests; the shell's worker lives as long as the process).
 public final class ClipboardImageThread: ClipboardImageWorker, @unchecked Sendable {
@@ -107,7 +110,7 @@ public final class ClipboardImageThread: ClipboardImageWorker, @unchecked Sendab
 
     private func loop() {
         #if os(Windows)
-        let com = CoInitializeEx(nil, Win32.coinitApartmentThreaded)
+        let com = CoInitializeEx(nil, Win32.coinitMultithreaded)
         defer { if com >= 0 { CoUninitialize() } }
         #endif
         while true {
@@ -435,6 +438,13 @@ public enum ClipboardImages {
         withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) }
     }
 }
+
+#if os(Windows)
+extension Win32 {
+    /// #2606 n2: COINIT_MULTITHREADED (objbase.h), the image worker's apartment.
+    static let coinitMultithreaded: DWORD = 0x0
+}
+#endif
 
 /// The Mac build's codec: no WIC, so nothing converts (the listener then records no image, as a failed decode).
 final class UnavailableImageCodec: ClipboardImageCodec {

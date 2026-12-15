@@ -363,6 +363,8 @@ func clipboardSelfTest(owner: Int) -> String? {
     guard decision.kind == .text, decision.record != nil else {
         return "clipboard: the test text decided \(String(describing: decision.kind)), recorded \(decision.record != nil)"
     }
+    // #2606: the row is sealed on the image worker and joins the store on this (the main) queue afterwards.
+    guard listener.waitForImageWork(timeout: 10) else { return "clipboard: the test text was not sealed within 10 s" }
     guard store.items.count == before + 1, let row = store.items.first, row.kind == .text,
           store.text(for: row) == text else {
         return "clipboard: the store holds \(store.items.count) rows (was \(before)), the newest is not the test text"

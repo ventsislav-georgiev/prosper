@@ -95,6 +95,8 @@ public enum Win32Clipboard {
         guard let decision else {
             return "delayed render: the listener read nothing (\(reports.joined(separator: ", ")))"
         }
+        // #2606: the row is sealed on the image worker and joins the store on this (the main) queue afterwards.
+        guard listener.waitForImageWork(timeout: 10) else { return "delayed render: the text was not sealed within 10 s" }
         guard decision.kind == .text, decision.record != nil, store.items.count == 1, let row = store.items.first,
               row.kind == .text, store.text(for: row) == text else {
             return "delayed render: the rendered text was not recorded (decided \(String(describing: decision.kind)), "

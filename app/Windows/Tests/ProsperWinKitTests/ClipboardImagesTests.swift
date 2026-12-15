@@ -87,6 +87,14 @@ final class HeldImageWorker: ClipboardImageWorker, @unchecked Sendable {
     }
 }
 
+/// #2606 n4: the threads a store's blob reads ran on (true: the main thread), from its onBlobRead seam.
+final class BlobReadLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var onMain: [Bool] = []
+    func add(_ main: Bool) { lock.lock(); onMain.append(main); lock.unlock() }
+    var entries: [Bool] { lock.lock(); defer { lock.unlock() }; return onMain }
+}
+
 /// #2572 (W8): clipboard images. The listener rows drive ClipboardListener over ClipboardListenerTests' fake source
 /// and a fake codec, in temp folders (the real clipboard and WIC are never touched; `Prosper.exe --selftest` "images"
 /// covers them on the runner). They run on the Mac and on the Windows runner. #2604: conversions run on a worker, so
@@ -253,10 +261,11 @@ final class ClipboardImageCaptureTests: XCTestCase {
         XCTAssertEqual(codec.dibCallsOnMain, [false], "the copy-back's decode ran on the main thread")
     }
 
-    /// #2604: a capture still converting when a newer change records a row records nothing (reported), so rows keep
-    /// copy order; a newer image replaces it the same way. A newer change that records nothing (a concealed clip)
-    /// leaves it to finish.
-    func testSupersededConversionRecordsNothing() throws {
+    /// #2606 (QA q1599 n1): nothing supersedes a capture still converting. An image, then text copied before the
+    /// encode ended: both are recorded, the image first (copy order: the text is the newest row), and the text's seal
+    /// waits behind the encode on the one worker. Two images in a row: both. A concealed change after an image
+    /// records nothing and leaves the image to finish.
+    func testImageThenTextBeforeTheEncodeEndsRecordsBothInCopyOrder() throws {
         let worker = HeldImageWorker()
         let source = FakeSource(), codec = FakeCodec()
         let (listener, reports) = try listen(source, codec, worker: worker)
@@ -266,13 +275,16 @@ final class ClipboardImageCaptureTests: XCTestCase {
         source.put(text: "copied while the image converted")
         let newer = listener.clipboardDidUpdate()
         XCTAssertTrue(newer?.kind == .text && newer?.record != nil)
+        XCTAssertEqual(worker.held, 2, "the text was not queued behind the image")
+        XCTAssertEqual(listener.store.items.count, 0, "the text was recorded ahead of the image")
         XCTAssertTrue(worker.release())
         XCTAssertTrue(listener.waitForImageWork(timeout: 5))
-        XCTAssertEqual(listener.store.items.map(\.kind), [.text], "the superseded image was recorded")
+        XCTAssertEqual(listener.store.items.map(\.preview), ["copied while the image converted", "Image 4×3"],
+                       "the image was dropped or the rows are out of copy order")
         XCTAssertEqual(codec.pngCalls.count, 1)
-        XCTAssertTrue(reports.lines.contains { $0.contains("superseded") }, "\(reports.lines)")
+        XCTAssertEqual(reports.lines, [])
 
-        // A newer image: only it is recorded.
+        // Two images in a row: both are recorded.
         source.put(images: [.png: ClipboardImagesTests.png(width: 6, height: 1)])
         listener.clipboardDidUpdate()
         source.put(images: [.png: ClipboardImagesTests.png(width: 7, height: 1)])
@@ -280,9 +292,10 @@ final class ClipboardImageCaptureTests: XCTestCase {
         XCTAssertEqual(worker.held, 2)
         XCTAssertTrue(worker.release())
         XCTAssertTrue(listener.waitForImageWork(timeout: 5))
-        XCTAssertEqual(listener.store.items.map(\.preview), ["Image 7×1", "copied while the image converted"])
+        XCTAssertEqual(listener.store.items.map(\.preview),
+                       ["Image 7×1", "Image 6×1", "copied while the image converted", "Image 4×3"])
 
-        // A concealed change after it does not supersede: the image is recorded.
+        // A concealed change after it records nothing: the image is recorded.
         source.put(images: [.png: ClipboardImagesTests.png(width: 5, height: 2)])
         listener.clipboardDidUpdate()
         source.put(text: "fake password", formats: [ClipboardListener.excludeFormat: nil])
@@ -291,7 +304,62 @@ final class ClipboardImageCaptureTests: XCTestCase {
         XCTAssertTrue(worker.release())
         XCTAssertTrue(listener.waitForImageWork(timeout: 5))
         XCTAssertEqual(listener.store.items.first?.preview, "Image 5×2", "a concealed change dropped the image")
-        XCTAssertEqual(listener.store.items.count, 3)
+        XCTAssertEqual(listener.store.items.count, 5)
+    }
+
+    /// #2606 n3: a copy-back whose DIB comes back after the clipboard changed (the user copied meanwhile) writes
+    /// nothing over that clip: reported, answered false. With the number unmoved the same copy-back writes.
+    func testCopyBackSkipsTheWriteWhenTheClipboardChangedMeanwhile() throws {
+        let worker = HeldImageWorker()
+        let source = FakeSource(), codec = FakeCodec()
+        let (listener, reports) = try listen(source, codec, worker: worker)
+        source.put(images: [.png: ClipboardImagesTests.png(width: 4, height: 3)])
+        listener.clipboardDidUpdate()
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        let row = try XCTUnwrap(listener.store.items.first)
+
+        var answer: Bool?
+        listener.copy(row) { answer = $0 }
+        source.put(text: "fake clip the user copied while the DIB converted")
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        XCTAssertEqual(answer, false, "the copy-back wrote over a newer clip")
+        XCTAssertTrue(source.written.isEmpty, "the copy-back wrote over a newer clip")
+        XCTAssertEqual(source.clipText, "fake clip the user copied while the DIB converted")
+        XCTAssertTrue(reports.lines.contains { $0.contains("changed while the image converted") }, "\(reports.lines)")
+
+        listener.copy(row) { answer = $0 }
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        XCTAssertEqual(answer, true)
+        XCTAssertEqual(source.written.count, 1)
+    }
+
+    /// #2606 n4: the copy-back's blob read and decryption run in the worker's job, never on the main thread: nothing
+    /// is read before the worker runs, and the read it makes is off main.
+    func testCopyBackReadsTheBlobOnTheWorker() throws {
+        let reads = BlobReadLog()
+        let worker = HeldImageWorker()
+        let source = FakeSource(), codec = FakeCodec()
+        let store = ClipboardStore(dir: try tempFolder(), onBlobRead: { _ in reads.add(Thread.isMainThread) },
+                                   keySource: { ClipboardCrypto.key(secret: "fake-test-secret") }, maxItems: { 500 })
+        let listener = ClipboardListener(source: source, store: store, codec: codec, worker: worker)
+        XCTAssertTrue(listener.start())
+        source.put(images: [.png: ClipboardImagesTests.png(width: 4, height: 3)])
+        listener.clipboardDidUpdate()
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        let row = try XCTUnwrap(store.items.first)
+        let before = reads.entries.count
+
+        var answer: Bool?
+        listener.copy(row) { answer = $0 }
+        XCTAssertEqual(reads.entries.count, before, "the blob was read on main, before the job ran")
+        XCTAssertTrue(worker.release())
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
+        XCTAssertEqual(answer, true)
+        XCTAssertEqual(reads.entries.dropFirst(before).map { $0 }, [false], "the blob was not read once, off main")
     }
 
     /// Copy-back of an image row puts its PNG and the codec's CF_DIB, then every own-write format, and the update
@@ -344,6 +412,8 @@ final class ClipboardImageCaptureTests: XCTestCase {
 
         source.put(text: "a text row")
         listener.clipboardDidUpdate()
+        XCTAssertTrue(worker.release())  // #2606: the text row is sealed on the worker too
+        XCTAssertTrue(listener.waitForImageWork(timeout: 5))
         let textRow = try XCTUnwrap(listener.store.items.first)
         var textAnswer: Bool?
         listener.copy(textRow) { textAnswer = $0 }
@@ -352,16 +422,24 @@ final class ClipboardImageCaptureTests: XCTestCase {
         XCTAssertEqual(source.written.last, .text("a text row"))
     }
 
-    /// The synchronous copy-back (the history list's) still writes an image row's PNG and DIB.
-    func testSynchronousCopyBackWritesTheImage() throws {
+    /// #2606 (scope addition): the synchronous copy-back refuses an image row (reported, false, nothing written, no
+    /// conversion on the calling thread); `copy(_:completion:)` is its only path. A text row still copies at once.
+    func testSynchronousCopyBackRefusesAnImageRow() throws {
         let source = FakeSource(), codec = FakeCodec()
-        let (listener, _) = try listen(source, codec)
+        let (listener, reports) = try listen(source, codec)
         source.put(images: [.png: ClipboardImagesTests.png(width: 4, height: 3)])
         update(listener)
         let row = try XCTUnwrap(listener.store.items.first)
-        let png = try XCTUnwrap(listener.store.imageData(for: row))
-        XCTAssertTrue(listener.copy(row))
-        XCTAssertEqual(source.written.last, .image(png: png, dib: FakeCodec.dib))
+        XCTAssertFalse(listener.copy(row), "the synchronous copy-back wrote an image row")
+        XCTAssertTrue(source.written.isEmpty)
+        XCTAssertTrue(codec.dibCalls.isEmpty, "the synchronous copy-back converted the image")
+        XCTAssertTrue(reports.lines.contains { $0.contains("only through copy(_:completion:)") }, "\(reports.lines)")
+
+        source.put(text: "a text row beside it")
+        update(listener)
+        let textRow = try XCTUnwrap(listener.store.items.first)
+        XCTAssertTrue(listener.copy(textRow))
+        XCTAssertEqual(source.written.last, .text("a text row beside it"))
     }
 
     /// A change history does not record (Prosper's own write whose own-write formats did not set, so only the
@@ -372,7 +450,7 @@ final class ClipboardImageCaptureTests: XCTestCase {
         source.put(images: [.png: ClipboardImagesTests.png(width: 4, height: 3)])
         update(listener)
         let row = try XCTUnwrap(listener.store.items.first)
-        XCTAssertTrue(listener.copy(row))
+        XCTAssertEqual(copyBack(listener, row), true)
         source.formats = [:]  // as if no own-write format had set
         source.imageCalls = []
         let own = update(listener)
@@ -383,7 +461,8 @@ final class ClipboardImageCaptureTests: XCTestCase {
     }
 
     /// A row whose PNG does not convert to CF_DIB puts nothing on the clipboard and is reported; so does an image row
-    /// whose blob is gone (answered at once, no worker job).
+    /// whose blob is gone (#2606 n4: found so in the job, which reads the blob; the codec is not called) and one with
+    /// no blob at all (answered at once, no worker job).
     func testCopyBackWithoutADIBWritesNothing() throws {
         let source = FakeSource(), codec = FakeCodec()
         let (listener, reports) = try listen(source, codec)
@@ -395,13 +474,22 @@ final class ClipboardImageCaptureTests: XCTestCase {
         XCTAssertTrue(source.written.isEmpty)
         XCTAssertTrue(reports.lines.contains { $0.contains("converts to a DIB") }, "\(reports.lines)")
 
+        codec.fails = false
+        reports.lines = []
         let gone = ClipboardItem(id: Foundation.UUID(), kind: .image, createdAt: Date(), preview: "Image 4×3", byteCount: 10,
                                  blobFile: "gone.png", sourcePath: nil, fileName: nil, title: nil)
+        XCTAssertEqual(copyBack(listener, gone), false)
+        XCTAssertEqual(codec.dibCalls.count, 1, "a row with no PNG was handed to the codec")
+        XCTAssertTrue(source.written.isEmpty)
+        XCTAssertTrue(reports.lines.contains { $0.contains("converts to a DIB") }, "\(reports.lines)")
+
+        let noBlob = ClipboardItem(id: Foundation.UUID(), kind: .image, createdAt: Date(), preview: "Image 4×3",
+                                   byteCount: 10, blobFile: nil, sourcePath: nil, fileName: nil, title: nil)
         var answer: Bool?
-        listener.copy(gone) { answer = $0 }
+        listener.copy(noBlob) { answer = $0 }
         XCTAssertEqual(answer, false)
         XCTAssertEqual(listener.imageWorkInFlight, 0)
-        XCTAssertEqual(codec.dibCalls.count, 1, "a row with no PNG was handed to the codec")
+        XCTAssertEqual(codec.dibCalls.count, 1)
     }
 
     /// A failed conversion records no row and is reported; the sequence number is still seen (no re-read).
@@ -696,6 +784,19 @@ final class ClipboardImagesTests: XCTestCase {
         XCTAssertFalse(entries.contains { $0.onMain }, "a job ran on the main thread")
     }
 
+    /// #2606 n2: the image worker's thread never pumps messages, so it joins the multithreaded apartment, not an STA
+    /// (Windows-only code, so its source is checked; the self-test "images" runs it on the runner).
+    func testImageThreadJoinsTheMultithreadedApartment() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources").appendingPathComponent("ProsperWinKit")
+            .appendingPathComponent("ClipboardImages.swift")
+        let lines = try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isNewline)
+        let calls = lines.filter { $0.contains("CoInitializeEx(nil") }
+        XCTAssertEqual(calls.count, 1, "\(calls)")
+        XCTAssertTrue(calls.first?.contains("Win32.coinitMultithreaded") == true, "\(calls)")
+        XCTAssertTrue(lines.contains { $0.contains("static let coinitMultithreaded: DWORD = 0x0") })
+    }
+
     /// An image row reads "Image, W x H, about N KB"; an oversize image row and a renamed one keep their text.
     @MainActor
     func testImageRowText() {
@@ -718,7 +819,8 @@ final class ClipboardImagesTests: XCTestCase {
 }
 
 #if os(Windows)
-/// #2572: the WIC rows, on the Windows runner only (COM initialized here, as the image worker's thread does).
+/// #2572: the WIC rows, on the Windows runner only (COM initialized here; #2606 n2: the image worker's own thread
+/// joins the multithreaded apartment, the self-test "images" covers it).
 final class ClipboardImagesWICTests: XCTestCase {
     private var comInitialized = false
 
