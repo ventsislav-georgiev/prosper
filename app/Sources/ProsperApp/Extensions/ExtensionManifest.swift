@@ -1,4 +1,5 @@
 import Foundation
+import ProsperExtensionKit
 
 /// Parsed `extension.toml` — the static contract an extension declares before any
 /// of its Lua code runs. Everything the host needs to populate the palette,
@@ -10,6 +11,61 @@ struct ExtensionManifest: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case `extension`
         case contributes
+    }
+
+    /// #2624: the known grants `[extension] grants` asks for, in manifest order, each once ([] when none).
+    var requestedGrants: [Grant] { `extension`.grants?.requested ?? [] }
+    /// #2624: one load-log line per ignored grants value (an unknown name, a non-string, a value that is not a list).
+    var grantWarnings: [String] { `extension`.grants?.warnings ?? [] }
+}
+
+/// #2624: `[extension] grants`, the extension API v2 grants an extension asks for (docs/extension-api-v2.md section 6),
+/// an array of grant names beside `[extension] permissions` (macOS privacy names). Decoding never fails: a value that
+/// is not a list, a non-string entry and an unknown name are each a warning and are ignored, and the rest loads.
+struct ManifestGrants: Codable, Sendable, Equatable {
+    /// The string entries as the manifest gives them (outside data).
+    var names: [String] = []
+    /// `grants` is present but not an array.
+    var notAList = false
+    /// The count of entries that are not strings.
+    var unreadable = 0
+
+    init(names: [String]) { self.names = names }
+
+    /// The decoder is at the `grants` value. A string or a table there is not a list (TOMLDecoder hands a string to
+    /// this init on the parent table's decoder, a table on its own keyed one: neither has an unkeyed container).
+    init(from decoder: Decoder) throws {
+        guard var u = try? decoder.unkeyedContainer() else { notAList = true; return }
+        while !u.isAtEnd {
+            // Entry's init never throws, so each decode steps past one entry whatever its type.
+            guard let e = try? u.decode(Entry.self) else { break }
+            if let s = e.name { names.append(s) } else { unreadable += 1 }
+        }
+    }
+
+    /// One `grants` entry: its string, or nil for any other value.
+    private struct Entry: Decodable {
+        let name: String?
+        init(from decoder: Decoder) throws { name = try? decoder.singleValueContainer().decode(String.self) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(contentsOf: names)
+    }
+
+    /// The known names in manifest order, each once.
+    var requested: [Grant] {
+        var seen = Set<Grant>()
+        return names.compactMap { Grant(rawValue: $0) }.filter { seen.insert($0).inserted }
+    }
+
+    var warnings: [String] {
+        if notAList { return ["[extension] grants is not a list of grant names; no grants requested"] }
+        var out = names.filter { Grant(rawValue: $0) == nil }
+            .map { "grant \"\(OutsideText.shown($0, max: 64))\" is unknown; ignored" }
+        if unreadable > 0 { out.append("[extension] grants: \(unreadable) entr\(unreadable == 1 ? "y is" : "ies are") not a name; ignored") }
+        return out
     }
 }
 
@@ -36,6 +92,8 @@ struct ExtensionMeta: Codable, Sendable, Equatable {
     /// Currently only `"full-disk-access"` is recognized — required by the
     /// bookmarks extension's Safari source and optional for everything else.
     let permissions: [String]?
+    /// #2624: the extension API v2 grants it asks for (`ManifestGrants`; read through `ExtensionManifest.requestedGrants`).
+    let grants: ManifestGrants?
     /// Where auto-update polls for a newer version. An author can declare it; if
     /// absent and the extension was installed from GitHub, the host writes the
     /// origin URL here on install so update checks know where to look. A pinned

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ProsperExtensionKit
 
 /// #1811: extensions.list / enable / disable and themes.list / set. Enable and disable call the same
 /// `ExtensionRegistry.setEnabled` the Extensions pane toggle does, and refuse an untrusted extension as the pane's
@@ -136,6 +137,97 @@ enum ControlExtensions {
                              note: "No Undo: a published version stays live")
     }
 
+    // MARK: - #2624 grants and audit
+
+    /// Seams: the app's grant store and audit log; rows put their own here.
+    static var grantStore: () -> ExtensionGrantStore = { .shared }
+    static var auditLog: () -> ExtensionAuditLog = { .shared }
+    static let auditDefaultLimit = 100
+
+    private static func record(_ args: [String: ControlJSON]) throws -> ExtensionRecord {
+        let id = try ControlSessions.required(args, "id")
+        guard let rec = try loaded().record(id: id) else {
+            throw ControlError("unknown extension '\(OutsideText.shown(id, max: 80))' (extensions.list lists them)")
+        }
+        return rec
+    }
+
+    private static func scopeJSON(_ s: GrantScope) -> ControlJSON {
+        .object(["kind": .string(s.kindName), "values": .array(s.values.map { .string(OutsideText.shown($0, max: 80)) })])
+    }
+
+    /// extensions.grants{id}: the record's trust, what it requests, and one row per requested or stored grant:
+    /// {grant, kind, requested, granted (what the record holds now, every session), scope, answer (action grants)}.
+    static func grants(_ args: [String: ControlJSON]) throws -> ControlJSON {
+        let rec = try record(args), store = grantStore(), holder = rec.grantHolder
+        let stored = store.storedGrants(rec.id).compactMap { Grant(rawValue: $0) }
+        let shown = Grant.allCases.filter { holder.requested.contains($0) || stored.contains($0) }
+        return .object([
+            "id": .string(rec.id), "trusted": .bool(rec.trusted), "builtIn": .bool(rec.isSystem),
+            "requested": .array(holder.requested.map { .string($0.rawValue) }),
+            "grants": .array(shown.map { g in
+                let e = store.entry(rec.id, g)
+                var o: [String: ControlJSON] = [
+                    "grant": .string(g.rawValue), "kind": .string(g.kind.rawValue),
+                    "requested": .bool(holder.requested.contains(g)),
+                    "granted": .bool(store.isGranted(holder, g)),
+                    "scope": scopeJSON(rec.isSystem ? .all : (e?.scope ?? .all)),
+                ]
+                if g.isAction { o["answer"] = e?.answer.map { .string($0 ? "allowed" : "refused") } ?? .null }
+                return .object(o)
+            }),
+        ])
+    }
+
+    /// extensions.revoke{id, grant}: takes one held grant away, as the Grants section's switch will. A built-in holds
+    /// every grant by being built in (nothing to revoke); a grant not held is refused so the log never shows a no-op.
+    /// Undo (a person's click) puts the entry back as it was.
+    static func revoke(_ args: [String: ControlJSON]) throws -> ControlChange {
+        let rec = try record(args)
+        let name = try ControlSessions.required(args, "grant")
+        guard let grant = Grant(rawValue: name) else {
+            throw ControlError("unknown grant '\(OutsideText.shown(name, max: 64))' (one of: "
+                               + Grant.allCases.map(\.rawValue).joined(separator: ", ") + ")")
+        }
+        let title = ExtensionRowText.title(rec.manifest.extension.title, id: rec.id)
+        guard !rec.isSystem else { throw ControlError("\(title) is built in: it holds every grant and none can be revoked") }
+        let store = grantStore()
+        guard store.isGranted(rec.grantHolder, grant) else { throw ControlError("\(title) does not hold \(grant.rawValue)") }
+        let before = store.entry(rec.id, grant)
+        store.revoke(rec.id, grant)
+        let log = auditLog(), id = rec.id
+        log.append(ext: id, grant: grant.rawValue, op: "revoke", outcome: "ok", detail: .reason("by an agent (ctl)"))
+        return ControlChange(summary: "\(title): \(grant.rawValue) revoked", result: try grants(["id": .string(id)]),
+                             verb: "revoked \(grant.rawValue)", object: title) {
+            store.restore(id, grant, before)
+            log.append(ext: id, grant: grant.rawValue, op: "restore", outcome: "ok", detail: .reason("Undo of a ctl revoke"))
+        }
+    }
+
+    /// extensions.audit{id?, limit?}: the audit log's last `limit` lines (default 100, 1...10,000), oldest first.
+    static func audit(_ args: [String: ControlJSON]) throws -> ControlJSON {
+        // The registry's validate has checked the types (id a string, limit a number) before this runs.
+        var id: String?
+        if case .string(let s)? = args["id"] { id = s }
+        var limit = auditDefaultLimit
+        if case .number(let n)? = args["limit"] {
+            guard n.isFinite, n == n.rounded(), n >= 1, n <= Double(ExtensionAuditLog.defaultMaxLines) else {
+                throw ControlError("argument 'limit' must be a whole number from 1 to \(ExtensionAuditLog.defaultMaxLines)")
+            }
+            limit = Int(n)
+        }
+        let lines = auditLog().read(ext: id, limit: limit).map { e -> ControlJSON in
+            // The file is outside data once written (another process may edit it): every field is cleaned again.
+            let c = ExtensionAuditLog.cut
+            var o: [String: ControlJSON] = ["ts": .string(c(e.ts)), "ext": .string(c(e.ext)), "grant": .string(c(e.grant)),
+                                            "op": .string(c(e.op)), "outcome": .string(c(e.outcome))]
+            if let s = e.session { o["session"] = .string(c(s)) }
+            if let d = e.detail { o["detail"] = .string(c(d)) }
+            return .object(o)
+        }
+        return .object(["entries": .array(lines)])
+    }
+
     static func themes() -> ControlJSON {
         let store = ThemeStore.shared
         let reg = registry()
@@ -171,6 +263,21 @@ extension ControlRegistry {
         r.register(ControlKits.change("extensions.publish",
                                       "Publish an installed, trusted user extension or agent kit to the Marketplace at its local version, as its Publish button does, with the person's signed-in account. Refused when not signed in, when that version is already live, or when the folder can't be published. Reply: id, version, members (the packed files). No Undo: a published version stays live.",
                                       id) { try await ControlExtensions.publish($0) })
+        // #2624: the grants model (docs/extension-api-v2.md section 6).
+        r.register(ControlCommand(name: "extensions.grants",
+                                  summary: "One extension's grants: id, trusted, builtIn, requested (the names its manifest asks for), and grants [{grant, kind (feed, action, passive, system), requested, granted (held now, every session; an untrusted extension holds none, a built-in holds all), scope {kind (all, groups, names), values}, answer (action grants: allowed, refused or null until the first use is answered)}].",
+                                  args: id, mutates: false) { _, args in try ControlExtensions.grants(args) })
+        r.register(.change(name: "extensions.revoke",
+                           summary: "Take one grant away from an extension, effective at once: it is turned off and an action grant's first-use answer is cleared. Refused for a built-in (it holds every grant) and for a grant the extension does not hold. Logged in the audit log; Undo puts it back as it was. Reply: the extension's grants, as extensions.grants.",
+                           args: ["id": ControlArg(type: "string", required: true, summary: "an id from extensions.list"),
+                                  "grant": ControlArg(type: "string", required: true, summary: "a grant name, e.g. feed.sessions or act.answer (extensions.grants lists them)")]) { _, args in
+            try ControlExtensions.revoke(args)
+        })
+        r.register(ControlCommand(name: "extensions.audit",
+                                  summary: "The extensions' audit log, oldest first: entries [{ts, ext, grant, op, session, outcome, detail}]. Message text is never logged, only its length.",
+                                  args: ["id": ControlArg(type: "string", summary: "only this extension's lines (an id from extensions.list); every extension's when absent"),
+                                         "limit": ControlArg(type: "number", summary: "the last this many lines, 1 to 10000 (default 100)")],
+                                  mutates: false) { _, args in try ControlExtensions.audit(args) })
         r.register(ControlCommand(name: "themes.list",
                                   summary: "Every theme: id, title, appearance (dark/light), builtIn, extension, current.",
                                   args: [:], mutates: false) { _, _ in ControlExtensions.themes() })

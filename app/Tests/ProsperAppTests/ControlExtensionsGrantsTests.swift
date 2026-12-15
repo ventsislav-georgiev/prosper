@@ -1,0 +1,258 @@
+import AppKit
+import Foundation
+import ProsperExtensionKit
+import XCTest
+@testable import ProsperApp
+
+/// #2624: ctl extensions.grants / revoke / audit over a fake registry (temp dirs, scratch defaults), a scratch grant
+/// store and an audit log in a tempDir(), through ControlExtensions' seams.
+@MainActor
+final class ControlExtensionsGrantsTests: XCTestCase {
+    private var notices: [String] = []
+    private var store: ExtensionGrantStore!
+    private var audit: ExtensionAuditLog!
+    private let revokes = GrantLists()
+    private var revoked: [[String]] { revokes.all }
+
+    private func write(_ root: URL, _ sub: String, id: String, system: Bool, grants: [String]) throws {
+        let dir = root.appendingPathComponent(sub, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try """
+        [extension]
+        id          = "\(id)"
+        name        = "\(sub.split(separator: "/").last ?? "x")"
+        title       = "Title \(sub.split(separator: "/").last ?? "x")"
+        description = "Test fixture"
+        version     = "1.0.0"
+        author      = "example"
+        system      = \(system)
+        grants      = [\(grants.map { "\"\($0)\"" }.joined(separator: ", "))]
+
+        [extension.host]
+        min_version = "2.0.0"
+        api_level   = 1
+
+        [extension.entry]
+        main = "init.lua"
+        """.write(to: dir.appendingPathComponent("extension.toml"), atomically: true, encoding: .utf8)
+        try "return {}".write(to: dir.appendingPathComponent("init.lua"), atomically: true, encoding: .utf8)
+    }
+
+    /// A built-in, a trusted user extension (feeds granted, act.answer answered) and an untrusted one.
+    @discardableResult
+    private func fixture() throws -> ExtensionRegistry {
+        let root = tempDir()
+        try write(root, "system/core", id: "com.example.core", system: true, grants: [])
+        try write(root, "user/board", id: "com.example.board", system: false,
+                  grants: ["feed.sessions", "feed.questions", "act.answer", "terminal.write"])
+        try write(root, "user/stranger", id: "com.example.stranger", system: false, grants: ["feed.sessions"])
+        let defaults = scratchDefaults("ctlgrants")
+        defaults.set([String](), forKey: "trustedExtensionIDs")
+        let reg = ExtensionRegistry(systemDir: root.appendingPathComponent("system"),
+                                    userDir: root.appendingPathComponent("user"), hostVersion: "2.0.0", defaults: defaults)
+        reg.discover()
+        try reg.trust(id: "com.example.board")
+        let center = NotificationCenter()
+        let seen = revokes
+        _ = center.addObserver(forName: ExtensionGrantStore.didRevoke, object: nil, queue: nil) { n in
+            seen.add(n.userInfo?["grants"] as? [String] ?? [])
+        }
+        store = ExtensionGrantStore(defaults: scratchDefaults("ctlgrants-store"), center: center)
+        audit = ExtensionAuditLog(directory: tempDir())
+        if let board = reg.record(id: "com.example.board") {
+            store.grantFeeds(board.grantHolder)
+            store.answerFirstUse(board.grantHolder, .actAnswer, allow: true)
+        }
+        if let stranger = reg.record(id: "com.example.stranger") {
+            // stored while it was trusted once: an untrusted record still holds nothing
+            store.grantFeeds(GrantHolder(id: stranger.id, trusted: true, isSystem: false, requested: [.feedSessions]))
+        }
+        let s = store!, a = audit!
+        ControlExtensions.registry = { reg }
+        ControlExtensions.grantStore = { s }
+        ControlExtensions.auditLog = { a }
+        addTeardownBlock { @MainActor in
+
+            ControlExtensions.registry = { (NSApp?.delegate as? AppDelegate)?.extensionRegistry }
+            ControlExtensions.grantStore = { .shared }
+            ControlExtensions.auditLog = { .shared }
+        }
+        return reg
+    }
+
+    private func registry() -> ControlRegistry {
+        var r = ControlRegistry()
+        ControlRegistry.registerExtensions(&r)
+        let changes = ControlChanges()
+        changes.present = { [weak self] text, _, _ in self?.notices.append(text.text) }
+        r.changes = changes
+        return r
+    }
+
+    private func call(_ reg: ControlRegistry, _ cmd: String, _ args: [String: ControlJSON] = [:]) async -> ControlReply {
+        await reg.reply(to: try! JSONEncoder().encode(ControlRequest(cmd: cmd, args: args)))
+    }
+
+    private func grantRows(_ reply: ControlReply) -> [String: [String: ControlJSON]] {
+        guard case .object(let o)? = reply.result, case .array(let list)? = o["grants"] else { return [:] }
+        var out: [String: [String: ControlJSON]] = [:]
+        for case .object(let g) in list { if case .string(let n)? = g["grant"] { out[n] = g } }
+        return out
+    }
+
+    // MARK: extensions.grants
+
+    func testGrantsListsTheRequestedGrantsWithStateKindScopeAndAnswer() async throws {
+        try fixture()
+        store.setScope(GrantHolder(id: "com.example.board", trusted: true, isSystem: false, requested: [.feedQuestions]),
+                       .feedQuestions, .groups(["web"]))
+        let reply = await call(registry(), "extensions.grants", ["id": .string("com.example.board")])
+        XCTAssertTrue(reply.ok, "\(reply)")
+        guard case .object(let o)? = reply.result else { return XCTFail("\(reply)") }
+        XCTAssertEqual(o["trusted"], .bool(true))
+        XCTAssertEqual(o["builtIn"], .bool(false))
+        XCTAssertEqual(o["requested"], .array([.string("feed.sessions"), .string("feed.questions"), .string("act.answer"),
+                                               .string("terminal.write")]))
+        let rows = grantRows(reply)
+        XCTAssertEqual(rows.keys.sorted(), ["act.answer", "feed.questions", "feed.sessions", "terminal.write"])
+        XCTAssertEqual(rows["feed.sessions"], ["grant": .string("feed.sessions"), "kind": .string("feed"), "requested": .bool(true),
+                                               "granted": .bool(true), "scope": .object(["kind": .string("all"), "values": .array([])])])
+        XCTAssertEqual(rows["feed.questions"]?["scope"], .object(["kind": .string("groups"), "values": .array([.string("web")])]))
+        XCTAssertEqual(rows["act.answer"]?["answer"], .string("allowed"))
+        XCTAssertEqual(rows["act.answer"]?["kind"], .string("action"))
+        XCTAssertEqual(rows["terminal.write"]?["granted"], .bool(false))
+        XCTAssertEqual(rows["terminal.write"]?["answer"], .null, "not answered yet")
+        XCTAssertTrue(notices.isEmpty, "a read changes nothing")
+    }
+
+    func testGrantsOfAnUntrustedAndABuiltInExtension() async throws {
+        try fixture()
+        let reg = registry()
+        let stranger = await call(reg, "extensions.grants", ["id": .string("com.example.stranger")])
+        XCTAssertEqual(grantRows(stranger)["feed.sessions"]?["granted"], .bool(false), "untrusted holds nothing, stored or not")
+        let core = await call(reg, "extensions.grants", ["id": .string("com.example.core")])
+        guard case .object(let o)? = core.result else { return XCTFail("\(core)") }
+        XCTAssertEqual(o["builtIn"], .bool(true))
+        XCTAssertEqual(grantRows(core).count, 0, "a built-in requests nothing here; it holds all implicitly")
+        let unknown = await call(reg, "extensions.grants", ["id": .string("com.example.nope")])
+        XCTAssertTrue(unknown.error?.contains("unknown extension") == true, "\(unknown)")
+        let missing = await call(reg, "extensions.grants")
+        XCTAssertFalse(missing.ok)
+    }
+
+    // MARK: extensions.revoke
+
+    func testRevokeTakesTheGrantPostsLogsAndUndoPutsItBack() async throws {
+        let ext = try fixture()
+        let reg = registry()
+        let reply = await call(reg, "extensions.revoke", ["id": .string("com.example.board"), "grant": .string("act.answer")])
+        XCTAssertTrue(reply.ok, "\(reply)")
+        guard let board = ext.record(id: "com.example.board") else { return XCTFail("gone") }
+        XCTAssertFalse(store.isGranted(board.grantHolder, .actAnswer))
+        XCTAssertTrue(store.isGranted(board.grantHolder, .feedSessions), "only that grant")
+        XCTAssertEqual(grantRows(reply)["act.answer"]?["granted"], .bool(false), "the reply is the grants after")
+        XCTAssertEqual(revoked, [["act.answer"]], "the revocation notification went out")
+        XCTAssertEqual(audit.read(limit: 10).last?.op, "revoke")
+        XCTAssertEqual(audit.read(limit: 10).last?.grant, "act.answer")
+        XCTAssertEqual(audit.read(limit: 10).last?.ext, "com.example.board")
+        XCTAssertEqual(reg.changes.entries.last?.command, "extensions.revoke")
+        XCTAssertEqual(notices.count, 1)
+
+        XCTAssertTrue(reg.changes.undo(reg.changes.entries.last?.id ?? -1))
+        XCTAssertTrue(store.isGranted(board.grantHolder, .actAnswer), "Undo restores it")
+        XCTAssertEqual(store.entry("com.example.board", .actAnswer)?.answer, true, "with its answer")
+        XCTAssertEqual(audit.read(limit: 10).last?.op, "restore")
+        XCTAssertEqual(revoked.count, 1, "a restore posts no revocation")
+    }
+
+    func testRevokeRefusalsChangeNothing() async throws {
+        try fixture()
+        let reg = registry()
+        let cases: [([String: ControlJSON], String)] = [
+            (["id": .string("com.example.board"), "grant": .string("feed.everything")], "unknown grant"),
+            (["id": .string("com.example.board"), "grant": .string("terminal.write")], "does not hold terminal.write"),
+            (["id": .string("com.example.board"), "grant": .string("feed.prs")], "does not hold feed.prs"),
+            (["id": .string("com.example.stranger"), "grant": .string("feed.sessions")], "does not hold feed.sessions"),
+            (["id": .string("com.example.core"), "grant": .string("feed.sessions")], "is built in"),
+            (["id": .string("com.example.nope"), "grant": .string("feed.sessions")], "unknown extension"),
+            (["id": .string("com.example.board")], "argument 'grant'"),
+        ]
+        for (args, want) in cases {
+            let reply = await call(reg, "extensions.revoke", args)
+            XCTAssertFalse(reply.ok, want)
+            XCTAssertTrue(reply.error?.contains(want) == true, "\(want): \(reply)")
+        }
+        XCTAssertTrue(reg.changes.entries.isEmpty)
+        XCTAssertTrue(notices.isEmpty)
+        XCTAssertTrue(revoked.isEmpty)
+        XCTAssertEqual(audit.read(limit: 10).count, 0, "a refusal is not logged as a revoke")
+        XCTAssertEqual(store.entry("com.example.stranger", .feedSessions)?.granted, true, "its stored row untouched")
+    }
+
+    // MARK: extensions.audit
+
+    func testAuditReadsTheLogFilteredAndLimited() async throws {
+        try fixture()
+        audit.append(ext: "com.example.board", grant: "act.answer", op: "questions.answer", session: "api", outcome: "ok",
+                     detail: .text("some answer"))
+        audit.append(ext: "com.example.other", grant: "feed.prs", op: "subscribe", outcome: "ok")
+        audit.append(ext: "com.example.board", grant: "feed.sessions", op: "subscribe", outcome: "refused")
+        let reg = registry()
+        let all = await call(reg, "extensions.audit")
+        guard case .object(let o)? = all.result, case .array(let rows)? = o["entries"] else { return XCTFail("\(all)") }
+        XCTAssertEqual(rows.count, 3)
+        guard case .object(let first)? = rows.first else { return XCTFail("\(rows)") }
+        XCTAssertEqual(first["session"], .string("api"))
+        XCTAssertEqual(first["detail"], .string("length 11"))
+        XCTAssertEqual(first["outcome"], .string("ok"))
+
+        let board = await call(reg, "extensions.audit", ["id": .string("com.example.board"), "limit": .number(1)])
+        guard case .object(let b)? = board.result, case .array(let brows)? = b["entries"] else { return XCTFail("\(board)") }
+        XCTAssertEqual(brows.count, 1)
+        guard case .object(let last)? = brows.last else { return XCTFail("\(brows)") }
+        XCTAssertEqual(last["grant"], .string("feed.sessions"))
+        XCTAssertTrue(last["session"] == nil, "absent stays absent")
+        XCTAssertTrue(notices.isEmpty)
+    }
+
+    func testAuditDefaultLimitIsAHundred() async throws {
+        try fixture()
+        for i in 0..<105 { audit.append(ext: "e", grant: "g", op: "op\(i)", outcome: "ok") }
+        let reply = await call(registry(), "extensions.audit")
+        guard case .object(let o)? = reply.result, case .array(let rows)? = o["entries"] else { return XCTFail("\(reply)") }
+        XCTAssertEqual(rows.count, 100)
+        guard case .object(let last)? = rows.last else { return XCTFail("\(rows)") }
+        XCTAssertEqual(last["op"], .string("op104"))
+    }
+
+    func testAuditRefusesABadLimitAndId() async throws {
+        try fixture()
+        let reg = registry()
+        for bad in [ControlJSON.number(0), .number(-1), .number(1.5), .number(10_001), .string("5")] {
+            let reply = await call(reg, "extensions.audit", ["limit": bad])
+            XCTAssertTrue(reply.error?.contains("argument 'limit'") == true, "\(bad): \(reply)")
+        }
+        let max = await call(reg, "extensions.audit", ["limit": .number(10_000)])
+        XCTAssertTrue(max.ok, "\(max)")
+        let badID = await call(reg, "extensions.audit", ["id": .number(3)])
+        XCTAssertTrue(badID.error?.contains("argument 'id'") == true, "\(badID)")
+    }
+
+    func testDescribeMarksRevokeAsTheOnlyWrite() {
+        let cmds = registry().commands
+        XCTAssertEqual(cmds["extensions.revoke"]?.mutates, true)
+        XCTAssertEqual(cmds["extensions.grants"]?.mutates, false)
+        XCTAssertEqual(cmds["extensions.audit"]?.mutates, false)
+        XCTAssertEqual(cmds["extensions.revoke"]?.args["grant"]?.required, true)
+        XCTAssertEqual(cmds["extensions.grants"]?.args["id"]?.required, true)
+        XCTAssertEqual(cmds["extensions.audit"]?.args["id"]?.required, false)
+    }
+}
+
+/// The grant lists `didRevoke` carried, in order (posted on whatever thread revokes).
+private final class GrantLists: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [[String]] = []
+    var all: [[String]] { lock.withLock { list } }
+    func add(_ g: [String]) { lock.withLock { list.append(g) } }
+}

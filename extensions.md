@@ -68,6 +68,7 @@ end
 | `system` | `true` only for bundled extensions — editable + **resettable**, never uninstallable. You never set this. |
 | `default_disabled` | Ship **opt-in**: the extension is live only after the user turns it on. Use it whenever mere activation changes system behaviour or adds chrome. Bundled examples: [`menubar`](app/Sources/ProsperApp/Resources/extensions/menubar/), [`inputswitch`](app/Sources/ProsperApp/Resources/extensions/inputswitch/), [`url-dispatcher`](app/Sources/ProsperApp/Resources/extensions/url-dispatcher/). |
 | `permissions` | macOS privacy grants the extension can use, surfaced in Settings → Extensions. Only `"full-disk-access"` is recognized today ([`bookmarks`](app/Sources/ProsperApp/Resources/extensions/bookmarks/) needs it for its Safari source; degrades gracefully without). |
+| `grants` | Extension API v2 grants the extension asks for, e.g. `["feed.sessions", "act.answer"]`. See [Grants](#grants). |
 | `update_url` | Where auto-update polls. Optional — a GitHub install writes its origin here automatically. A pinned ref (`/tree/v1.2.3`) never updates; a branch/root install tracks it. |
 
 ### `[extension.host]` — version gate
@@ -686,6 +687,49 @@ end
 ```
 
 Worked examples: [`url-dispatcher`](app/Sources/ProsperApp/Resources/extensions/url-dispatcher/) and [`hammerspoon-compat`](app/Examples/extensions/hammerspoon-compat/). User-facing key/media/app shortcuts live natively in **Settings → Shortcuts → Key Mappings** — no hard-coded combos; configure your own, including remapping/swallowing *incoming* media keys. They feed the same `host.keys.set_rules` engine under the reserved owner `com.prosper.shortcuts` ([`ShortcutRulesStore.swift`](app/Sources/ProsperApp/Extensions/ShortcutRulesStore.swift)).
+
+### Grants
+
+Grants are the extension API v2 permissions ([docs/extension-api-v2.md](docs/extension-api-v2.md) section 6). They sit next to Trust and System Access and never widen the Lua tiers above. Declare the ones your extension wants in its manifest's `[extension]` table, beside `permissions`:
+
+```toml
+[extension]
+id = "io.github.example.board"
+# ...
+grants = ["feed.sessions", "feed.questions", "act.answer"]
+```
+
+An unknown name, an entry that is not a string, or a `grants` that is not a list is ignored with one line in Prosper's load log; the rest of the extension loads.
+
+| Grant | What it allows |
+| ----- | -------------- |
+| `feed.sessions` | the v2 session list and its change and state pushes |
+| `feed.questions` | the open questions sessions are waiting on |
+| `feed.prs` | the pull requests and refs sessions work on |
+| `feed.files` | opening the files sessions name |
+| `feed.ledger` | the ledger's questions |
+| `feed.ccpool` | the ccpool status |
+| `act.answer` | answering a session's question |
+| `act.sessions.start` | starting sessions |
+| `act.sessions.stop` | stopping sessions |
+| `terminal.read` | watching a session's terminal |
+| `terminal.write` | typing into a session's terminal |
+| `system.helper` | System Access for a native extension: Prosper runs its resident helper |
+
+The rules:
+
+- An untrusted extension holds no grant. A bundled extension holds every grant.
+- The feed grants you request are granted together, in one step, when the extension is turned on.
+- Each action grant (`act.*` and `terminal.write`) starts off. It is asked once per extension, at its first use, and the answer covers every session until it is revoked.
+- `system.helper` is its own switch and implies no other grant.
+- Each grant has a scope: every session (the default), some dch groups, or some sessions by name.
+- Uninstalling or untrusting an extension drops every grant it held, first-use answers included. Its audit lines stay.
+- An update that asks for a grant the installed version did not ask for is held for review, as an update with a new permission is. Grants held before stay granted.
+- `host.dch.sessions()` (API v1) needs no grant.
+
+Prosper writes grant events (an action, a terminal mode change, a feed subscription, a revocation) to an audit log, `~/Library/Application Support/Prosper/extension-audit.jsonl`. It keeps 10,000 lines, and then one older file. Each line is `{ts, ext, grant, op, session?, outcome, detail?}`. Message text is never logged, only its length.
+
+For agents: `ctl extensions.grants {"id": …}` lists what an extension requests and holds; `ctl extensions.revoke {"id": …, "grant": …}` takes one grant away (Undo puts it back); `ctl extensions.audit {"id"?: …, "limit"?: …}` reads the audit log, oldest first (100 lines unless `limit` says otherwise, at most 10,000).
 
 ---
 

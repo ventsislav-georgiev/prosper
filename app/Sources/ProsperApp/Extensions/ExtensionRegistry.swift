@@ -641,7 +641,7 @@ final class ExtensionRegistry: ObservableObject {
             seen.insert(loaded.id)
             if !loaded.isSystem {
                 for w in (loaded.manifest.contributes?.phoneWarnings ?? []) + (loaded.manifest.contributes?.settingsSectionWarnings ?? [])
-                    + (loaded.manifest.contributes?.viewWarnings ?? []) {
+                    + (loaded.manifest.contributes?.viewWarnings ?? []) + loaded.manifest.grantWarnings {   // #2624
                     log.warning("extension \(loaded.id, privacy: .public): \(w, privacy: .public)")
                 }
             }
@@ -1386,6 +1386,11 @@ final class ExtensionRegistry: ObservableObject {
     /// the uninstall hook.
     var managedConfig: ManagedConfigProvider?
 
+    /// #2624: the grants store uninstall and untrust empty (revokeAll). The app's registry, on Preferences.defaults,
+    /// shares `ExtensionGrantStore.shared` with ctl; a registry on other defaults (a test) gets its own store on them.
+    lazy var grantStore: ExtensionGrantStore =
+        defaults === Preferences.defaults ? .shared : ExtensionGrantStore(defaults: defaults)
+
     /// Uninstall a user extension. System extensions cannot be uninstalled
     /// (only disabled) — see ADR-002 system-extension semantics.
     /// #870 (spec 2.7): an extension with managed-config pieces goes through the Remove sheet first;
@@ -1413,6 +1418,7 @@ final class ExtensionRegistry: ObservableObject {
         // so an update of a privileged extension keeps its privilege.)
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
+        grantStore.revokeAll(id)   // #2624: so is every grant (posts didRevoke when one was held); the audit lines stay
         // Same teardown as disabling. `discover()` below only rebuilds the record
         // list — it does not reach into the host, so without this an uninstalled
         // extension's key rules, menubar items, watches and timers all outlive it.
@@ -1516,7 +1522,11 @@ final class ExtensionRegistry: ObservableObject {
         if let old = record(id: loaded.id), old.trusted,
            (old.manifest.contributes?.kit != nil) == (loaded.manifest.contributes?.kit != nil) {
             let had = Set(old.manifest.extension.declaredPermissions)
+            // #2624: a grant the installed version did not request is held the same way, named as written; a grant held
+            // before is not touched (the grant store is keyed by id and an update never writes it).
+            let hadGrants = Set(old.manifest.requestedGrants)
             let added = loaded.manifest.extension.declaredPermissions.filter { !had.contains($0) }
+                + loaded.manifest.requestedGrants.filter { !hadGrants.contains($0) }.map(\.rawValue)
             if !added.isEmpty, !(review ?? reviewNewPermissions)(loaded.manifest.extension.title, added) {
                 throw ExtensionError.newPermissionsDeclined(id: OutsideText.shown(loaded.id), added: added)
             }
@@ -2141,6 +2151,7 @@ final class ExtensionRegistry: ObservableObject {
         // explicit re-grant.
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
+        grantStore.revokeAll(id)   // #2624: an untrusted record holds nothing; a re-trust starts with no grant
         // #1038: same teardown as disable, after trust is off: no VM is left to release what it held.
         teardown(record)
         panelCloser?(id)   // #2619: as disable: an untrusted extension's panels close, no event
@@ -2159,6 +2170,7 @@ final class ExtensionRegistry: ObservableObject {
         if ids.remove(id) != nil { persistTrusted(ids) }
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
+        grantStore.revokeAll(id)   // #2624: nor its grants
     }
 
     // MARK: - Privilege (system tier) gate

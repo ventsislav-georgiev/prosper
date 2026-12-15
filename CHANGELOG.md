@@ -27,6 +27,9 @@ tag from the now-released section and put it on the new top draft.
 - Extensions: a live panel can now show a board, a grid of cells holding stacks, text, values, cards, sessions,
   badges, states, links, gates, buttons and more, drawn in Prosper's theme. A tree that is too big is trimmed, with
   a note in the extension's log. (#2621)
+- Extensions: an extension can list the grants it needs (`grants` in the manifest's `[extension]` table). Prosper
+  keeps the grants each extension holds, drops them all when you uninstall or untrust it, writes grant use to an
+  audit log, and agents can read, revoke and audit grants through ctl. (#2624)
 
 ## v2.198.0
 
