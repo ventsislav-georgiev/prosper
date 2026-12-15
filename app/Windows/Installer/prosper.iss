@@ -24,6 +24,15 @@
 #ifndef OutputDir
   #define OutputDir "."
 #endif
+; #2595 (W12b): the updater. WinSparkle.dll (fetched and sha256-checked by windows-core.yml) and version.txt (the
+; package version, which the shell reports to WinSparkle) are staged next to Prosper.exe; an installer without either
+; would run with updates off, so it is not built.
+#if !FileExists(AddBackslash(StageDir) + "WinSparkle.dll")
+  #error WinSparkle.dll is not in StageDir: windows-core.yml stages it next to Prosper.exe
+#endif
+#if !FileExists(AddBackslash(StageDir) + "version.txt")
+  #error version.txt is not in StageDir: windows-core.yml writes it next to Prosper.exe
+#endif
 
 [Setup]
 ; AppId names the install in the Uninstall registry key; it never changes, or an update installs a second copy.
@@ -69,6 +78,11 @@ Name: "{autoprograms}\Prosper"; Filename: "{app}\Prosper.exe"; WorkingDir: "{app
 ; writes nothing at install; uninsdeletevalue deletes the value at uninstall, so Windows does not try to start a
 ; removed Prosper.exe at the next sign-in. Only the value goes, never the Run key.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Prosper"; ValueType: none; Flags: uninsdeletevalue
+; #2595: WinSparkle's settings key (UpdaterConfig.registryPath: last check time, a skipped version), written by the
+; updater, never at install (dontcreatekey). The uninstaller deletes it, then Software\Prosper when nothing else is in it
+; (uninstall runs the entries in reverse order, so the parent comes first here).
+Root: HKCU; Subkey: "Software\Prosper"; Flags: dontcreatekey uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Prosper\WinSparkle"; Flags: dontcreatekey uninsdeletekey
 
 [Run]
 ; Offered on the last page of an interactive install; a silent install (CI, /VERYSILENT) never starts the app.

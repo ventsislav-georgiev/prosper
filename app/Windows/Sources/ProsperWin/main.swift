@@ -27,9 +27,11 @@
 //                            (#2598) reads both Start-menu Programs folders through SHGetKnownFolderPath and scans
 //                            them, capped (StartMenuCatalog.selfTest), and (#2572) puts a 4x3 DIB on the real
 //                            clipboard, records it as a PNG image row through WIC and copies it back as PNG and
-//                            CF_DIB (ClipboardImages.selfTest).
+//                            CF_DIB (ClipboardImages.selfTest), and (#2595, QA q1575) loads WinSparkle.dll from the
+//                            exe's folder, resolves its entry points and has it accept the EdDSA public key, with no
+//                            win_sparkle_init (Updater.selfTest).
 //                            When all of it passed it prints "selftest ok: message, mainactor, mainqueue, datakey,
-//                            snippets, clipboard, launcher, history, apps, images" and exits
+//                            snippets, clipboard, launcher, history, apps, images, updater" and exits
 //                            0, else (or after 10 s) it prints what did not, and exits 1. Output goes to the inherited
 //                            stdout (Console in MessageLoop.swift); windows-core.yml redirects it to a file and checks
 //                            the line.
@@ -51,7 +53,7 @@ import WinSDK
 /// another thread is reported, not a data race. #2574: "launcher" is the LauncherModel's answer, awaited on the loop.
 final class SelfTestRecord: @unchecked Sendable {
     static let names = ["message", "mainactor", "mainqueue", "launcher"]
-    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps, images"
+    static let okLine = "selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps, images, updater"
     private let lock = NSLock()
     private var threads: [String: DWORD] = [:]
 
@@ -150,6 +152,7 @@ func runSelfTest() -> Int32 {
     if let problem = MainActor.assumeIsolated({ ClipboardImages.selfTest(owner: owner, log: { Console.error("prosper: " + $0) }) }) {
         problems.append(problem)
     }
+    if let problem = Updater.selfTest(log: { Console.error("prosper: " + $0) }) { problems.append(problem) }
     if code == 0, problems.isEmpty {
         Console.out(SelfTestRecord.okLine)
         return 0
@@ -619,6 +622,33 @@ func startLoginItem() -> LoginItem? {
     return item
 }
 
+/// #2595: WinSparkle on the shipped package's version (version.txt next to Prosper.exe), its shutdown request posted
+/// to the loop's window (`window`). Nil (logged) in a test run (PROSPER_DATA_ROOT set), without a usable version.txt
+/// (a development build), when the DLL does not load or lacks an entry point, or when it refuses the EdDSA key; the
+/// shell runs on without updates and the tray has no "Check for updates".
+func startUpdater(window: HWND) -> Updater? {
+    let plan = UpdaterConfig.plan(environment: ProcessInfo.processInfo.environment, versionFile: Updater.versionFile())
+    guard case .start(let version, let build) = plan else {
+        if case .off(let reason) = plan { Console.error("prosper: updater off: \(reason)") }
+        return nil
+    }
+    let updater: Updater
+    switch Updater.load() {
+    case .failure(let problem):
+        Console.error("prosper: updater off: \(problem.message)")
+        return nil
+    case .success(let loaded):
+        updater = loaded
+    }
+    if let problem = updater.start(version: version, build: build, window: window) {
+        Console.error("prosper: updater off: \(problem)")
+        updater.unload()
+        return nil
+    }
+    Console.error("prosper: updater on: \(version) (build \(build)), \(UpdaterConfig.appcastURL)")
+    return updater
+}
+
 /// The app: the loop with the tray icon, the clipboard listener, the snippet hook and the launcher until "Quit
 /// Prosper". Returns the exit code.
 func runShell() -> Int32 {
@@ -715,6 +745,13 @@ func runShell() -> Int32 {
     if let settingsFile {
         extras.onOpenSettings = { MainActor.assumeIsolated { openSettingsFile(settingsFile) } }
     }
+    // #2595: the updater. WinSparkle's shutdown request (before it runs a downloaded installer) quits the loop as the
+    // tray's Quit does. QA q1578: it adds nothing to `flush`; WinSparkle writes its own registry values as it checks.
+    let updater = startUpdater(window: loop.hwnd)
+    if let updater {
+        loop.handlers[Updater.shutdownRequestMessage] = { _, _ in loop.quit(0) }
+        extras.onCheckForUpdates = { updater.checkWithUI() }
+    }
     let tray = Tray.add(onQuit: { loop.quit(0) }, onEndSession: flush, onLauncher: openLauncher,
                         onClipboardHistory: openHistory, extras: extras, drainMainQueue: { loop.pump.drain() })
     let snippets = MainActor.assumeIsolated { startSnippets(owner: owner, settings: settings) }
@@ -726,6 +763,7 @@ func runShell() -> Int32 {
     if let history { MainActor.assumeIsolated { history.destroy() } }
     if let clipboard { MainActor.assumeIsolated { clipboard.stop() } }
     if snippets != nil { MainActor.assumeIsolated { KeyboardHook.uninstall() } }
+    updater?.stop()
     tray?.remove()
     return code
 }

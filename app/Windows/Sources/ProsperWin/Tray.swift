@@ -1,7 +1,7 @@
 // The notification-area (tray) icon (#2567, docs/windows-app-design.md section 4 "Tray icon"): the default
 // application icon with a right-click menu: "Launcher" (#2574), "Clipboard history" (#2571), each when the shell
-// wires it, (#2579) "Start at login" (checked while on) and "Open settings file", and "Quit Prosper". Later slices add
-// the other items.
+// wires it, (#2579) "Start at login" (checked while on) and "Open settings file", (#2595) "Check for updates" when the
+// updater runs, and "Quit Prosper".
 //
 // The icon is owned by a hidden top-level window of its own, not the loop's message-only window: a message-only window
 // cannot become the foreground window, which TrackPopupMenu needs to dismiss the menu on an outside click, and it does
@@ -27,6 +27,8 @@ final class Tray {
     static let startAtLoginCommand: UINT = 1004
     /// #2579: the "Open settings file" item, shown when `extras.onOpenSettings` is set.
     static let openSettingsCommand: UINT = 1005
+    /// #2595: the "Check for updates" item, shown when `extras.onCheckForUpdates` is set.
+    static let checkForUpdatesCommand: UINT = 1006
 
     private let hwnd: HWND
     private var data: NOTIFYICONDATAW
@@ -138,6 +140,7 @@ final class Tray {
             if command == Tray.clipboardHistoryCommand, let onClipboardHistory { onClipboardHistory() }
             if command == Tray.startAtLoginCommand, let startAtLogin = extras.startAtLogin { startAtLogin.toggle() }
             if command == Tray.openSettingsCommand, let onOpenSettings = extras.onOpenSettings { onOpenSettings() }
+            if command == Tray.checkForUpdatesCommand, let onCheckForUpdates = extras.onCheckForUpdates { onCheckForUpdates() }
             return 0
         }
         if message == Win32.wmQueryEndSession {
@@ -187,6 +190,8 @@ final class Tray {
             append(menu, "Start at login", Tray.startAtLoginCommand, flags: startAtLogin.isOn() ? 0x8 : 0x0)  // MF_CHECKED
         }
         if extras.onOpenSettings != nil { append(menu, "Open settings file", Tray.openSettingsCommand) }
+        // #2595: "Check for updates", only when the updater runs (a packaged build, not a test run).
+        if extras.onCheckForUpdates != nil { append(menu, "Check for updates", Tray.checkForUpdatesCommand) }
         let appended = "Quit Prosper".withCString(encodedAs: UTF16.self) {
             AppendMenuW(menu, 0x0, UINT_PTR(Tray.quitCommand), $0)  // MF_STRING
         }
@@ -218,6 +223,8 @@ struct TrayExtras {
     var startAtLogin: (isOn: () -> Bool, toggle: () -> Void)?
     /// "Open settings file"; nil leaves the item out.
     var onOpenSettings: (() -> Void)?
+    /// #2595: "Check for updates" (the updater's check, with its own window); nil leaves the item out (updater off).
+    var onCheckForUpdates: (() -> Void)?
 }
 
 func trayWindowProc(_ hwnd: HWND?, _ message: UINT, _ wParam: WPARAM, _ lParam: LPARAM) -> LRESULT {

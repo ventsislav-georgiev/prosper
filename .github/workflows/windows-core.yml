@@ -73,6 +73,40 @@ jobs:
           swift --version
           Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*" -Directory | ForEach-Object FullName
 
+      # #2595 (W12b, docs/windows-app-design.md section 5): WinSparkle, the updater DLL the shell loads (Updater.swift),
+      # from its official GitHub release, pinned by the sha256 of the release zip like Sparkle's in release.yml: a zip
+      # that is not the pinned one fails here, before anything is built. The computed sha256 is printed either way. The
+      # x64 WinSparkle.dll in it (an x64 PE, checked) goes to RUNNER_TEMP\winsparkle-x64; the steps below copy it next
+      # to Prosper.exe (the self-test folder and the package stage). First here so a bad pin fails in a minute.
+      - name: Fetch WinSparkle (pinned)
+        env:
+          WINSPARKLE_VERSION: '0.9.4'
+          # sha256 of the GitHub release asset WinSparkle-<version>.zip (vslavik/winsparkle).
+          WINSPARKLE_SHA256: 6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976
+        run: |
+          $name = "WinSparkle-$env:WINSPARKLE_VERSION.zip"
+          $url = "https://github.com/vslavik/winsparkle/releases/download/v$env:WINSPARKLE_VERSION/$name"
+          $zip = Join-Path $env:RUNNER_TEMP $name
+          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          Write-Host "${name}: $((Get-Item -LiteralPath $zip).Length) bytes, sha256 $sha"
+          if ($sha -ne $env:WINSPARKLE_SHA256) { throw "$name has sha256 $sha, not the pinned WINSPARKLE_SHA256 '$env:WINSPARKLE_SHA256'" }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'winsparkle-zip'
+          Expand-Archive -LiteralPath $zip -DestinationPath $unpacked -Force
+          $all = @(Get-ChildItem -LiteralPath $unpacked -Recurse -Filter 'WinSparkle.dll')
+          $x64 = @($all | Where-Object { $_.Directory.FullName -match '\\x64\\Release$' })
+          if ($x64.Count -ne 1) { throw "expected one x64\Release\WinSparkle.dll in $name, found: $(($all | ForEach-Object FullName) -join '; ')" }
+          # IMAGE_FILE_MACHINE_AMD64 (0x8664) in the PE header: e_lfanew at 0x3C, the machine 4 bytes past it.
+          $bytes = [System.IO.File]::ReadAllBytes($x64[0].FullName)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          if ($machine -ne 0x8664) { throw "$($x64[0].FullName) is machine 0x$($machine.ToString('X4')), not x64 (0x8664)" }
+          $dir = Join-Path $env:RUNNER_TEMP 'winsparkle-x64'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item -LiteralPath $x64[0].FullName -Destination $dir
+          $dll = Join-Path $dir 'WinSparkle.dll'
+          Write-Host "WinSparkle.dll (x64): $((Get-Item -LiteralPath $dll).Length) bytes, sha256 $((Get-FileHash -Algorithm SHA256 -LiteralPath $dll).Hash.ToLowerInvariant())"
+
       - name: Build and test
         working-directory: app/Core
         run: swift test
@@ -138,6 +172,8 @@ jobs:
           $bin = (swift build -c release --show-bin-path | Select-Object -Last 1).Trim()
           $dist = Join-Path $env:RUNNER_TEMP 'prosper-smoke'
           Copy-Item -LiteralPath (Join-Path $bin 'Prosper.exe') -Destination $dist
+          # #2595: the pinned WinSparkle.dll next to it; the self-test below loads it from there.
+          Copy-Item -LiteralPath (Join-Path (Join-Path $env:RUNNER_TEMP 'winsparkle-x64') 'WinSparkle.dll') -Destination $dist
           Get-ChildItem -LiteralPath $dist -Filter 'Prosper.exe' | ForEach-Object { '{0,12} {1}' -f $_.Length, $_.Name }
 
       # #2568 (W3): ProsperWinKit's rows (app/Windows/Tests/ProsperWinKitTests) with real Win32: the DPAPI device key
@@ -169,7 +205,7 @@ jobs:
           Write-Host "stdout: $stdout"
           Write-Host "stderr: $stderr"
           if ($p.ExitCode -ne 0) { throw "Prosper.exe --selftest exited $($p.ExitCode)" }
-          if ($stdout -ne 'selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps, images') { throw "Prosper.exe --selftest printed '$stdout'" }
+          if ($stdout -ne 'selftest ok: message, mainactor, mainqueue, datakey, snippets, clipboard, launcher, history, apps, images, updater') { throw "Prosper.exe --selftest printed '$stdout'" }
           # The pump must wait on libdispatch's main-queue handle; the 16 ms RunLoop fallback passing here would hide a
           # lost hook (#2567).
           if ($stderr -notmatch 'main-queue pump: dispatch handle') { throw "Prosper.exe --selftest used the fallback pump: '$stderr'" }
@@ -219,8 +255,12 @@ jobs:
       # msvcp, which the Swift runtime links and section 5 ships app-locally). A name in none of them is a Windows
       # system DLL (KERNEL32, USER32, api-ms-win-crt-*, ...) and is skipped. A DLL loaded only with LoadLibrary is not
       # seen here; the self-test from the install folder below, with PATH cut to System32, is what proves the set.
+      # #2595: plus WinSparkle.dll (loaded with LoadLibraryExW, so the walk cannot see it) and version.txt, the package
+      # version the shell reports to WinSparkle (UpdaterConfig.versionFileName: one line, UTF-8 without a BOM).
       - name: Stage Prosper for packaging
         working-directory: app/Windows
+        env:
+          PROSPER_VERSION: ${{ steps.winver.outputs.version }}
         run: |
           $bin = (swift build -c release --show-bin-path | Select-Object -Last 1).Trim()
           $exe = Join-Path $bin 'Prosper.exe'
@@ -270,6 +310,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item -LiteralPath $exe -Destination $stage
           foreach ($src in $taken.Values) { Copy-Item -LiteralPath $src -Destination $stage }
+          Copy-Item -LiteralPath (Join-Path (Join-Path $env:RUNNER_TEMP 'winsparkle-x64') 'WinSparkle.dll') -Destination $stage
+          if (-not $env:PROSPER_VERSION) { throw 'no package version for version.txt' }
+          [System.IO.File]::WriteAllText((Join-Path $stage 'version.txt'), "$env:PROSPER_VERSION`n", [System.Text.UTF8Encoding]::new($false))
           $all = @(Get-ChildItem -LiteralPath $runtime -Filter '*.dll').Count
           $fromRuntime = @($taken.Values | Where-Object { (Split-Path -Parent $_) -eq $runtime }).Count
           Write-Host "Staged $($taken.Count) DLLs, $fromRuntime of the $all in the Swift runtime folder; skipped as system: $($system -join ', ')"
@@ -355,6 +398,10 @@ jobs:
           Write-Host "stderr: $stderr"
           if ($p.ExitCode -ne 0) { throw "installed Prosper.exe --selftest exited $($p.ExitCode)" }
           if (-not $stdout.StartsWith('selftest ok:')) { throw "installed Prosper.exe --selftest printed '$stdout'" }
+          # #2595: the installed WinSparkle.dll loaded (the ok line's "updater") and the installed version.txt parses
+          # to this package's version, which the shell hands WinSparkle.
+          $gives = "updater: version.txt gives $env:PROSPER_VERSION (build "
+          if (-not $stderr.Contains($gives)) { throw "installed Prosper.exe --selftest did not log '$gives...'" }
 
           # #2608 (QA q1608 n2): the tray's "Start at login" value, as LoginItem writes it; the uninstaller must delete it.
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -498,6 +545,9 @@ jobs:
             throw "PostMessageW(WM_CLOSE) failed, error $code"
           }
           Assert-Exited $run 10 'WM_CLOSE'
+          # #2595: PROSPER_DATA_ROOT (a test run) keeps the updater off: no WinSparkle thread, registry key or live feed.
+          $closeErr = "$(Get-Content -Raw -LiteralPath $run.Err -ErrorAction SilentlyContinue)"
+          if (-not $closeErr.Contains('prosper: updater off: PROSPER_DATA_ROOT is set')) { throw "the updater was not off in a test run; stderr: $closeErr" }
 
           # WM_ENDSESSION FALSE (the close was cancelled) keeps it running; QUERYENDSESSION, then ENDSESSION TRUE ends it.
           $run = Start-Prosper 'endsession'
@@ -545,6 +595,7 @@ jobs:
           if (Test-Path -LiteralPath $lnk) { throw "the Start-menu entry '$lnk' is still there after the uninstall" }
           if (Test-Path -LiteralPath $key) { throw "the Uninstall key '$key' is still there after the uninstall" }
           if (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Prosper')) { throw "the real %LOCALAPPDATA%\Prosper was created" }
+          if (Test-Path -LiteralPath 'HKCU:\Software\Prosper\WinSparkle') { throw "WinSparkle's registry key was written in a test run" }
           Write-Host "updated over a running Prosper and uninstalled: $dir"
           exit 0
 
