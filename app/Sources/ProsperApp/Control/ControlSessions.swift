@@ -194,7 +194,10 @@ enum ControlSessions {
     /// its session is that Mac's). `images` go through the prompt's image paste path (written as PNGs, their paths
     /// after the prompt), then Start; that write runs off main, so a failure after the reply is a notice and the form
     /// is cancelled.
-    static func new(_ args: [String: ControlJSON], changes: ControlChanges = .shared) throws -> ControlChange {
+    /// #2629 3b: `group` (an extension's sessions.start only; ctl passes none) is the form's Group pick, and a pick the
+    /// form would not send as `--group` (an older dch, a name dch reads as a flag) is refused, so the session never lands
+    /// in a group its caller's grant scope did not name.
+    static func new(_ args: [String: ControlJSON], changes: ControlChanges = .shared, group: String? = nil) throws -> ControlChange {
         let (m, _) = try window()
         guard m.newSession == nil else { throw ControlError(formOpen) }
         let agent = try required(args, "agent"), prompt = string(args, "prompt"), host = string(args, "host")
@@ -224,6 +227,10 @@ enum ControlSessions {
             return ControlError(why ?? "New session refused")
         }
         if let host { m.setNewSessionHost(host) }
+        if let group {
+            m.setNewSessionGroup(group)
+            guard m.newSessionGroupArg == group else { throw refuse("no group \(OutsideText.shown(group, max: 60)) to start in") }
+        }
         if let cwd = string(args, "cwd") { m.setNewSessionFolder(cwd) }
         // claude: the form's own command when it runs a Claude (the person's saved flags), else plain claude.
         switch agent {

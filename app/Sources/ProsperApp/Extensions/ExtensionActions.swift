@@ -6,7 +6,11 @@ import ProsperExtensionKit
 // trusted from the client"): the arguments, the text's size, the grant's scope, the rate, then the once-per-extension
 // first-use strip (section 6, ExtensionFirstUseModel), then the qid must be Open in the latest read, and only then does
 // X-ray's own answer path run (XrayAnswerRoutes). Each call writes one audit line with its session; the answer's text
-// is logged as its length only (section 6, Audit log). sessions.start and sessions.stop are phase 3b.
+// is logged as its length only (section 6, Audit log).
+// #2629 3b: `sessions.start {name, cwd, harness, group?, host?}` behind `act.sessions.start` (the path `ctl sessions.new`
+// takes, ControlSessions.new) and `sessions.stop {name}` behind `act.sessions.stop` (one named session, the island's
+// single-session stop through ControlSessions.run(.stop)). Same order as questions.answer: arguments, scope, rate, the
+// first-use strip, the grant at that moment, then the effect in its own task; one audit line per call.
 
 /// What an answer's run ended with (XrayAnswerRoutes.answer).
 enum ExtensionAnswerResult: Sendable, Equatable {
@@ -26,6 +30,19 @@ protocol ExtensionActionSinks: Sendable {
     func isOpen(session: String, qid: String) async -> Bool
     /// X-ray's answer path: `dch --xray <session> --answer <qid> - --json --notify <asker>`, `text` on stdin.
     func answer(session: String, qid: String, text: String) async -> ExtensionAnswerResult
+    /// #2629 3b: `ctl sessions.new`'s path (ControlSessions.new) with `agent` = `harness`; `cwd` already checked.
+    func start(name: String, cwd: String, harness: String, group: String?, host: String?) async -> ExtensionSessionResult
+    /// #2629 3b: the island's stop of the one live session named exactly `name` (never all).
+    func stop(name: String) async -> ExtensionSessionResult
+}
+
+/// #2629 3b: what a start or a stop ended with.
+enum ExtensionSessionResult: Sendable, Equatable {
+    /// Done; the session's name (a start: the name it started under).
+    case done(String)
+    /// No live session has that name (a stop): `not_found`.
+    case notFound(String)
+    case failed(String)
 }
 
 /// The live sinks: the island's rows (as the feeds read them) and X-ray's answer routes.
@@ -45,6 +62,40 @@ struct LiveExtensionActionSinks: ExtensionActionSinks {
     func answer(session: String, qid: String, text: String) async -> ExtensionAnswerResult {
         let live = Set(feeds.rows().compactMap { $0["name"]?.stringValue })
         return await XrayAnswerRoutes.shared.answer(session: session, qid: qid, text: text, live: live)
+    }
+
+    /// The `ctl sessions.new` path: the New session form filled and started (ControlSessions.new); no notice is shown.
+    func start(name: String, cwd: String, harness: String, group: String?, host: String?) async -> ExtensionSessionResult {
+        await MainActor.run {
+            var args: [String: ControlJSON] = ["agent": .string(harness), "name": .string(name), "cwd": .string(cwd)]
+            if let host { args["host"] = .string(host) }
+            do {
+                let change = try ControlSessions.new(args, group: group)
+                if case .string(let started) = change.result { return .done(started) }
+                return .done(name)
+            } catch let e as ControlError {
+                return .failed(e.message)
+            } catch {
+                return .failed("the session did not start")
+            }
+        }
+    }
+
+    /// The island's stop for one session (ControlSessions.run(.stop): the menu's gate, then the window model's
+    /// stopSession or AgentIslandController.stop, which stop that one name). Only an exact live name: never a title, never all.
+    func stop(name: String) async -> ExtensionSessionResult {
+        await MainActor.run {
+            guard let st = try? ControlSessions.store() else { return .failed(ControlSessions.islandOff) }
+            guard st.sessions.contains(where: { $0.name == name }) else { return .notFound("no live session has that name") }
+            do {
+                _ = try ControlSessions.run(.stop, ["name": .string(name)])
+                return .done(name)
+            } catch let e as ControlError {
+                return .failed(e.message)
+            } catch {
+                return .failed("the session did not stop")
+            }
+        }
     }
 }
 
@@ -116,13 +167,22 @@ final class ExtensionRequestTasks: @unchecked Sendable {
     private func done(_ key: UUID) { _ = lock.withLock { tasks.removeValue(forKey: key) } }
 }
 
-/// The action handlers ExtensionXPCDispatch runs (questions.answer). The dispatch lets an action grant that still waits
-/// for its first-use answer through to these (ExtensionXPCDispatch.selfGated); everything else is checked here.
+/// The action handlers ExtensionXPCDispatch runs (questions.answer, sessions.start, sessions.stop). The dispatch lets an
+/// action grant that still waits for its first-use answer through to these (ExtensionXPCDispatch.selfGated); everything
+/// else is checked here.
 struct ExtensionActions: Sendable {
     /// Section 4: the answer's text in UTF-8 bytes, at most X-ray's own cap (the SDK publishes the same number).
     static let maxAnswerBytes = ProsperExtensionLimits.answerTextMaxBytes
     /// Section 4: at most 10 answers a minute per extension.
     static let answersPerMinute = 10
+    /// #2629 3b, section 4: at most 6 starts and 6 stops a minute per extension (the SDK publishes the same numbers).
+    static let startsPerMinute = ProsperExtensionLimits.sessionsStartMaxPerMinute
+    static let stopsPerMinute = ProsperExtensionLimits.sessionsStopMaxPerMinute
+    /// #2629 3b: what sessions.start runs: `ctl sessions.new`'s agents, nothing free-form (section 4: an argv would be
+    /// the System Access tier under another name).
+    static let harnesses = Set(ControlSessions.agents)
+    /// #2629 (QA q1672 n1): the audit reason of a first use nobody answered before the strip's deadline.
+    static let firstUseTimeoutReason = "first_use_timeout"
 
     let grants: ExtensionGrantStore
     let audit: ExtensionAuditLog?
@@ -130,20 +190,46 @@ struct ExtensionActions: Sendable {
     /// The first-use strip (ExtensionFirstUseModel.requestFirstUse); true: the extension may use the grant.
     let firstUse: @Sendable (GrantHolder, Grant) async -> Bool
     let answerRate: ExtensionActionRate
+    let startRate: ExtensionActionRate
+    let stopRate: ExtensionActionRate
 
     init(grants: ExtensionGrantStore, audit: ExtensionAuditLog?, sinks: ExtensionActionSinks,
          firstUse: @escaping @Sendable (GrantHolder, Grant) async -> Bool,
-         answerRate: ExtensionActionRate = ExtensionActionRate(limit: ExtensionActions.answersPerMinute)) {
+         answerRate: ExtensionActionRate = ExtensionActionRate(limit: ExtensionActions.answersPerMinute),
+         startRate: ExtensionActionRate = ExtensionActionRate(limit: ExtensionActions.startsPerMinute),
+         stopRate: ExtensionActionRate = ExtensionActionRate(limit: ExtensionActions.stopsPerMinute)) {
         self.grants = grants
         self.audit = audit
         self.sinks = sinks
         self.firstUse = firstUse
         self.answerRate = answerRate
+        self.startRate = startRate
+        self.stopRate = stopRate
     }
 
     func handlers() -> [Op: ExtensionXPCDispatch.Handler] {
         let actions = self
-        return [.questionsAnswer: { request, holder in await actions.answer(request, holder) }]
+        return [
+            .questionsAnswer: { request, holder in await actions.answer(request, holder) },
+            .sessionsStart: { request, holder in await actions.start(request, holder) },
+            .sessionsStop: { request, holder in await actions.stop(request, holder) },
+        ]
+    }
+
+    /// The first-use strip while `grant` still waits for its answer, then the grant as it is now (the answer, a revoke
+    /// or a scope change meanwhile) for `subject`. nil: go on; else the not_granted message and the audit reason
+    /// (first_use_timeout when the strip gave up with no answer stored and the caller is still here).
+    private func gate(_ holder: GrantHolder, _ grant: Grant, _ subject: GrantSession) async -> (message: String, reason: String)? {
+        let refused = (message: "\(grant.rawValue) is not granted", reason: ErrorCode.notGranted.rawValue)
+        if grants.needsFirstUse(holder, grant) {
+            guard await firstUse(holder, grant) else {
+                guard grants.needsFirstUse(holder, grant), !Task.isCancelled else { return refused }
+                return (message: "\(grant.rawValue) is not granted: nobody answered the first-use question in time",
+                        reason: Self.firstUseTimeoutReason)
+            }
+        }
+        guard grants.isGranted(holder, grant, session: subject) else { return refused }
+        return nil
     }
 
     // MARK: questions.answer
@@ -159,13 +245,13 @@ struct ExtensionActions: Sendable {
         guard let session = request.args["session"]?.stringValue, !session.isEmpty,
               let qid = request.args["qid"]?.stringValue, !qid.isEmpty,
               let text = request.args["text"]?.stringValue else {
-            return refuse(holder, op, session: request.args["session"]?.stringValue, .failed, Self.argsMessage)
+            return refuse(holder, grant, op, session: request.args["session"]?.stringValue, .failed, Self.argsMessage)
         }
         func line(_ outcome: String, _ detail: ExtensionAuditLog.Detail) {
             audit?.append(ext: holder.id, grant: grant.rawValue, op: op, session: session, outcome: outcome, detail: detail)
         }
-        func refused(_ code: ErrorCode, _ message: String) -> Reply.Outcome {
-            refuse(holder, op, session: session, code, message)
+        func refused(_ code: ErrorCode, _ message: String, reason: String? = nil) -> Reply.Outcome {
+            refuse(holder, grant, op, session: session, code, message, reason: reason)
         }
         guard text.utf8.count <= Self.maxAnswerBytes else {
             return refused(.tooLarge, "the answer is over \(Self.maxAnswerBytes) bytes")
@@ -177,13 +263,7 @@ struct ExtensionActions: Sendable {
             return refused(.outOfScope, "the session is outside the grant's scope")
         }
         guard answerRate.take(holder.id) else { return refused(.rateLimited, "at most \(Self.answersPerMinute) answers a minute") }
-        if grants.needsFirstUse(holder, grant) {
-            guard await firstUse(holder, grant) else { return refused(.notGranted, "\(grant.rawValue) is not granted") }
-        }
-        // The answer, a revoke or a scope change meanwhile: the grant as it is now.
-        guard grants.isGranted(holder, grant, session: subject) else {
-            return refused(.notGranted, "\(grant.rawValue) is not granted")
-        }
+        if let no = await gate(holder, grant, subject) { return refused(.notGranted, no.message, reason: no.reason) }
         guard await sinks.isOpen(session: session, qid: qid) else {
             return refused(.notFound, "the question is not open")
         }
@@ -206,11 +286,117 @@ struct ExtensionActions: Sendable {
         }
     }
 
-    /// A refusal before anything ran: its audit line ("refused", the code as the reason) and the error.
-    private func refuse(_ holder: GrantHolder, _ op: String, session: String?, _ code: ErrorCode,
-                        _ message: String) -> Reply.Outcome {
-        audit?.append(ext: holder.id, grant: Grant.actAnswer.rawValue, op: op, session: session, outcome: "refused",
-                      detail: .reason(code.rawValue))
+    // MARK: sessions.start (#2629 3b)
+
+    static let startArgsMessage = "sessions.start needs {name, cwd, harness} as strings, group and host strings when given"
+    static let harnessMessage = "harness is claude, codex or shell"
+    /// One message for a missing, non-folder or secret cwd: a secret path is refused exactly like a missing one
+    /// (SecretPaths' rule), so the reply never says that it exists.
+    static let folderMessage = "cwd is not an existing folder"
+
+    /// An optional string argument: absent or null is nil; a non-empty string is itself; anything else is `.none`.
+    private static func optional(_ v: JSONValue?) -> String?? {
+        guard let v, v != .null else { return .some(nil) }
+        guard let s = v.stringValue, !s.isEmpty else { return .none }
+        return .some(s)
+    }
+
+    /// The folder a start may run in, resolved: an absolute path with no unseen scalar that is an existing directory
+    /// and not a secret path (SecretPaths.denies, the host's one deny-list, judged on the resolved file). nil: refused.
+    /// The resolved path is what starts, so the folder checked is the folder used.
+    static func startFolder(_ cwd: String) -> String? {
+        guard cwd.hasPrefix("/"), !cwd.unicodeScalars.contains(where: OutsideText.isUnseen) else { return nil }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else { return nil }
+        guard !SecretPaths.denies(cwd), let real = SecretPaths.resolve(cwd) else { return nil }
+        return real
+    }
+
+    /// `sessions.start {name, cwd, harness, group?, host?}` -> `{name}` or a typed error, in this order: the arguments
+    /// and the harness (failed), the folder (failed), the new session's scope (out_of_scope: a group scope needs a
+    /// group it names), the rate (rate_limited), the first-use strip and the grant at that moment (not_granted), then
+    /// `ctl sessions.new`'s path. One audit line per call.
+    func start(_ request: Request, _ holder: GrantHolder) async -> Reply.Outcome {
+        let op = request.op.rawValue, grant = Grant.actSessionsStart, a = request.args
+        guard let name = a["name"]?.stringValue, !name.isEmpty,
+              let cwd = a["cwd"]?.stringValue, !cwd.isEmpty,
+              let harness = a["harness"]?.stringValue,
+              case .some(let group) = Self.optional(a["group"]),
+              case .some(let host) = Self.optional(a["host"]) else {
+            return refuse(holder, grant, op, session: a["name"]?.stringValue, .failed, Self.startArgsMessage)
+        }
+        func refused(_ code: ErrorCode, _ message: String, reason: String? = nil) -> Reply.Outcome {
+            refuse(holder, grant, op, session: name, code, message, reason: reason)
+        }
+        guard Self.harnesses.contains(harness) else { return refused(.failed, Self.harnessMessage) }
+        guard let folder = Self.startFolder(cwd) else { return refused(.failed, Self.folderMessage) }
+        let subject = GrantSession(name: name, groups: group.map { [$0] } ?? [])
+        let scope: GrantScope = holder.isSystem ? .all : grants.scope(holder.id, grant)
+        guard scope.covers(subject) else {
+            return refused(.outOfScope, "the new session is outside the grant's scope")
+        }
+        guard startRate.take(holder.id) else { return refused(.rateLimited, "at most \(Self.startsPerMinute) starts a minute") }
+        if let no = await gate(holder, grant, subject) { return refused(.notGranted, no.message, reason: no.reason) }
+        // Its own task: the caller's cancel (its connection ended) never stops a start half way.
+        let sinks = self.sinks
+        let result = await Task { await sinks.start(name: name, cwd: folder, harness: harness, group: group, host: host) }.value
+        return finish(holder, grant, op, session: name, result) { .object(["name": .string($0)]) }
+    }
+
+    // MARK: sessions.stop (#2629 3b)
+
+    static let stopArgsMessage = "sessions.stop needs {name} as a string"
+
+    /// `sessions.stop {name}` -> `{stopped:true}` or a typed error, in this order: the argument (failed), a live session
+    /// of that name (not_found), its scope (out_of_scope), the rate (rate_limited), the first-use strip and the grant at
+    /// that moment (not_granted), then the island's stop of that one session. Named only: there is no "all".
+    func stop(_ request: Request, _ holder: GrantHolder) async -> Reply.Outcome {
+        let op = request.op.rawValue, grant = Grant.actSessionsStop
+        guard let name = request.args["name"]?.stringValue, !name.isEmpty else {
+            return refuse(holder, grant, op, session: request.args["name"]?.stringValue, .failed, Self.stopArgsMessage)
+        }
+        func refused(_ code: ErrorCode, _ message: String, reason: String? = nil) -> Reply.Outcome {
+            refuse(holder, grant, op, session: name, code, message, reason: reason)
+        }
+        guard let subject = await sinks.session(named: name) else {
+            return refused(.notFound, "no live session has that name")
+        }
+        let scope: GrantScope = holder.isSystem ? .all : grants.scope(holder.id, grant)
+        guard scope.covers(subject) else {
+            return refused(.outOfScope, "the session is outside the grant's scope")
+        }
+        guard stopRate.take(holder.id) else { return refused(.rateLimited, "at most \(Self.stopsPerMinute) stops a minute") }
+        if let no = await gate(holder, grant, subject) { return refused(.notGranted, no.message, reason: no.reason) }
+        let sinks = self.sinks
+        let result = await Task { await sinks.stop(name: name) }.value
+        return finish(holder, grant, op, session: name, result) { _ in .object(["stopped": .bool(true)]) }
+    }
+
+    /// A start's or a stop's one line after it ran ("ok", or "failed" with the reason) and its reply.
+    private func finish(_ holder: GrantHolder, _ grant: Grant, _ op: String, session: String,
+                        _ result: ExtensionSessionResult, _ value: (String) -> JSONValue) -> Reply.Outcome {
+        func line(_ outcome: String, _ detail: ExtensionAuditLog.Detail? = nil) {
+            audit?.append(ext: holder.id, grant: grant.rawValue, op: op, session: session, outcome: outcome, detail: detail)
+        }
+        switch result {
+        case .done(let name):
+            line("ok")
+            return .success(value(name))
+        case .notFound(let m):
+            line("failed", .reason(m))
+            return .failure(ReplyError(code: .notFound, message: m))
+        case .failed(let m):
+            line("failed", .reason(m))
+            return .failure(ReplyError(code: .failed, message: m))
+        }
+    }
+
+    /// A refusal before anything ran: its audit line ("refused", the code, or `reason` when given, as the reason) and
+    /// the error.
+    private func refuse(_ holder: GrantHolder, _ grant: Grant, _ op: String, session: String?, _ code: ErrorCode,
+                        _ message: String, reason: String? = nil) -> Reply.Outcome {
+        audit?.append(ext: holder.id, grant: grant.rawValue, op: op, session: session, outcome: "refused",
+                      detail: .reason(reason ?? code.rawValue))
         return .failure(ReplyError(code: code, message: message))
     }
 }

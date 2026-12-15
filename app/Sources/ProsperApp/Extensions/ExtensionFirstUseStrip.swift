@@ -31,6 +31,12 @@ final class ExtensionFirstUseModel: ObservableObject {
     let log: ExtensionAuditLog?
     /// The record's title for an id; nil: the id is shown.
     var titleFor: @MainActor (String) -> String? = { _ in nil }
+    /// #2629 (QA q1672 n1): how long one caller waits for an answer. The strip shows only in an Agents window, so with
+    /// none open a caller would wait (holding its rate slot) until one opens or its connection ends. Past the deadline
+    /// the caller gets false and nothing is stored, as a withdraw; its question goes when it was the last caller.
+    /// Rows set it short.
+    nonisolated static let defaultDeadline: Duration = .seconds(120)
+    var deadline: Duration = ExtensionFirstUseModel.defaultDeadline
 
     /// The question shown now (the first one waiting); nil: no strip.
     @Published private(set) var current: Ask?
@@ -41,6 +47,8 @@ final class ExtensionFirstUseModel: ObservableObject {
         var answers: [(token: UUID, c: CheckedContinuation<Bool, Never>)]
     }
     private var queue: [Waiting] = []
+    /// #2629: each waiting caller's deadline, by its token; cancelled once the caller is answered or withdrawn.
+    private var timers: [UUID: Task<Void, Never>] = [:]
 
     init(store: ExtensionGrantStore, log: ExtensionAuditLog?) {
         self.store = store
@@ -77,14 +85,22 @@ final class ExtensionFirstUseModel: ObservableObject {
                                          answers: [(token, c)]))
                 }
                 current = queue.first?.ask
+                // #2629 (QA q1672 n1): nobody answered in time: this caller gets false, nothing is stored.
+                let wait = deadline
+                timers[token] = Task { @MainActor [weak self] in
+                    guard (try? await Task.sleep(for: wait)) != nil else { return }   // cancelled: answered or withdrawn
+                    self?.withdraw(token)
+                }
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.withdraw(token) }
         }
     }
 
-    /// #2629: the cancelled caller `token` gets false; its question goes when nobody else waits on it.
+    /// #2629: the cancelled (or, QA q1672 n1, timed out) caller `token` gets false and nothing is stored; its question
+    /// goes when nobody else waits on it.
     private func withdraw(_ token: UUID) {
+        timers.removeValue(forKey: token)?.cancel()
         guard let i = queue.firstIndex(where: { w in w.answers.contains { $0.token == token } }) else { return }
         guard let j = queue[i].answers.firstIndex(where: { $0.token == token }) else { return }
         let c = queue[i].answers.remove(at: j).c
@@ -104,7 +120,10 @@ final class ExtensionFirstUseModel: ObservableObject {
                         detail: .reason(allow ? Self.allowReason : Self.refuseReason))
         }
         let granted = store.isGranted(h, g)
-        for a in w.answers { a.c.resume(returning: granted) }
+        for a in w.answers {
+            timers.removeValue(forKey: a.token)?.cancel()
+            a.c.resume(returning: granted)
+        }
         current = queue.first?.ask
     }
 

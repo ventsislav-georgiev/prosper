@@ -184,7 +184,7 @@ struct ExtensionXPCDispatch: Sendable {
     var connectionHandlers: [Op: ConnectionHandler] = [:]
 
     /// #2626: the dispatch with the feed handlers (sessions.list, questions.list, prs.list, ccpool.status) and the
-    /// hub's subscribe. #2629: plus the action handlers (questions.answer) when `actions` is given.
+    /// hub's subscribe. #2629: plus the action handlers (questions.answer, sessions.start, sessions.stop) when `actions` is given.
     static func feeds(grants: ExtensionGrantStore, audit: ExtensionAuditLog?, hub: ExtensionFeedHub,
                       actions: ExtensionActions? = nil) -> ExtensionXPCDispatch {
         ExtensionXPCDispatch(grants: grants, audit: audit,
@@ -196,7 +196,7 @@ struct ExtensionXPCDispatch: Sendable {
     /// op's arguments, scope and rate pass, and the handler writes the op's one audit line (with its session and the
     /// answer's length). For these the dispatch lets an action grant that still waits for its first-use answer through
     /// to the handler and writes no line of its own after it; a grant answered Don't Allow or revoked is still refused here.
-    static let selfGated: Set<Op> = [.questionsAnswer]
+    static let selfGated: Set<Op> = [.questionsAnswer, .sessionsStart, .sessionsStop]   // 3b: start, stop
 
     /// The grant a push event needs (section 4 feeds, section 5 terminal). nil: an event this host does not know.
     static func grant(for event: Event) -> Grant? {
@@ -638,7 +638,8 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
     static let shared: ExtensionXPCHost = {
         let hub = ExtensionFeedHub(feeds: ExtensionFeeds(sources: LiveExtensionFeedSources(), grants: .shared))
         let audit = NSClassFromString("XCTestCase") == nil ? ExtensionAuditLog.shared : nil
-        // #2629: questions.answer through X-ray's answer path, its first use asked on the Agents window's strip
+        // #2629: questions.answer through X-ray's answer path, sessions.start/stop through ctl sessions.new's and the
+        // island's single stop (LiveExtensionActionSinks), their first use asked on the Agents window's strip
         let actions = ExtensionActions(grants: .shared, audit: audit, sinks: LiveExtensionActionSinks(feeds: hub.feeds),
                                        firstUse: { holder, grant in
                                            await ExtensionFirstUseModel.shared.requestFirstUse(holder: holder, grant: grant)

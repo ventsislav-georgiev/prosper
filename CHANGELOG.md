@@ -34,8 +34,10 @@ tag from the now-released section and put it on the new top draft.
   no undo) and lets that app connect to Prosper. Only apps the Marketplace built read "From the Marketplace"; any
   other app is marked "Not from the Marketplace" (with its developer team when it has one), and an app whose
   signature does not match the team it claims is refused. (#2625, #2653)
-- Extensions: an extension's app you have allowed can answer an agent's open question for you, sending the same
-  answer X-ray's Questions tab sends; the first time it tries, the Agents window asks once whether to allow it. (#2629)
+- Extensions: an extension's app you have allowed can answer an agent's open question for you (the same answer
+  X-ray's Questions tab sends), start a Claude, Codex or shell session in a folder on this Mac, and stop one session
+  by name, within the sessions its grant covers. The first time it tries each, the Agents window asks once; the
+  question gives up after two minutes with no answer. (#2629)
 - Extensions: Lua extensions can read your sessions, their open questions and pull requests, and the account pool
   status, and hear when they change, once you grant them access in the extension's Grants. (#2622)
 - Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when

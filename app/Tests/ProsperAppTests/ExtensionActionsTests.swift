@@ -32,6 +32,29 @@ final class ExtensionActionsTests: XCTestCase {
                 return result
             }
         }
+
+        // #2629 3b
+        struct Start: Equatable { let name, cwd, harness: String; let group, host: String? }
+        private var _starts: [Start] = []
+        private var _stops: [String] = []
+        var startResult: ExtensionSessionResult?
+        var stopResult: ExtensionSessionResult = .done("")
+        var starts: [Start] { lock.withLock { _starts } }
+        var stops: [String] { lock.withLock { _stops } }
+
+        func start(name: String, cwd: String, harness: String, group: String?, host: String?) async -> ExtensionSessionResult {
+            lock.withLock {
+                _starts.append(Start(name: name, cwd: cwd, harness: harness, group: group, host: host))
+                return startResult ?? .done(name)
+            }
+        }
+        func stop(name: String) async -> ExtensionSessionResult {
+            lock.withLock {
+                _stops.append(name)
+                if case .done = stopResult { return .done(name) }
+                return stopResult
+            }
+        }
     }
 
     /// A clock rows move by hand.
@@ -51,15 +74,18 @@ final class ExtensionActionsTests: XCTestCase {
         let clock: Clock
     }
 
-    private func fixture(rate: Int = ExtensionActions.answersPerMinute) -> Fixture {
+    private func fixture(rate: Int = ExtensionActions.answersPerMinute, deadline: Duration? = nil) -> Fixture {
         let store = ExtensionGrantStore(defaults: scratchDefaults("ext-actions"), center: NotificationCenter())
         let audit = ExtensionAuditLog(directory: tempDir(), now: { Self.fixed })
         let strip = ExtensionFirstUseModel(store: store, log: audit)
         strip.titleFor = { $0 == "com.example.board" ? "Board" : nil }
+        if let deadline { strip.deadline = deadline }
         let sinks = FakeSinks(), clock = Clock()
         let actions = ExtensionActions(grants: store, audit: audit, sinks: sinks,
                                        firstUse: { h, g in await strip.requestFirstUse(holder: h, grant: g) },
-                                       answerRate: ExtensionActionRate(limit: rate, now: { clock.now }))
+                                       answerRate: ExtensionActionRate(limit: rate, now: { clock.now }),
+                                       startRate: ExtensionActionRate(limit: ExtensionActions.startsPerMinute, now: { clock.now }),
+                                       stopRate: ExtensionActionRate(limit: ExtensionActions.stopsPerMinute, now: { clock.now }))
         let d = ExtensionXPCDispatch(grants: store, audit: audit, handlers: actions.handlers())
         return Fixture(dispatch: d, store: store, audit: audit, strip: strip, sinks: sinks, clock: clock)
     }
@@ -72,8 +98,8 @@ final class ExtensionActionsTests: XCTestCase {
         .object(["session": .string(session), "qid": .string(qid), "text": .string(text)])
     }
 
-    private func bytes(_ a: JSONValue) -> Data {
-        (try? Envelope.request(Request(id: "r1", op: .questionsAnswer, args: a)).encoded()) ?? Data()
+    private func bytes(_ a: JSONValue, op: Op = .questionsAnswer) -> Data {
+        (try? Envelope.request(Request(id: "r1", op: op, args: a)).encoded()) ?? Data()
     }
 
     private func outcome(_ reply: Data) -> Reply.Outcome? {
@@ -90,9 +116,9 @@ final class ExtensionActionsTests: XCTestCase {
 
     /// An ask whose strip must never show (answered already, or refused before it): a strip shown anyway (a failure)
     /// is answered Don't Allow so the task never waits for ever.
-    private func askNoStrip(_ f: Fixture, _ a: JSONValue, holder h: GrantHolder? = nil,
+    private func askNoStrip(_ f: Fixture, _ a: JSONValue, holder h: GrantHolder? = nil, op: Op = .questionsAnswer,
                             file: StaticString = #filePath, line: UInt = #line) async -> Reply.Outcome? {
-        let d = f.dispatch, data = bytes(a), who = h ?? holder()
+        let d = f.dispatch, data = bytes(a, op: op), who = h ?? holder()
         let task = Task.detached { await d.handle(data, holder: who) }
         await drainMain()
         XCTAssertTrue(f.strip.current == nil, "no first-use strip", file: file, line: line)
@@ -422,23 +448,420 @@ final class ExtensionActionsTests: XCTestCase {
         }
     }
 
-    /// The dispatch lets a pending first use through only for a self-gated op with a handler: sessions.stop (3b, no
-    /// gate of its own) is still refused before its handler.
+    /// The dispatch lets a pending first use through only for a self-gated op with a handler (3b: sessions.start and
+    /// sessions.stop are self-gated too; the live wiring registers all three handlers); a self-gated op with no handler
+    /// is refused before anything runs.
     func testOnlySelfGatedOpsPassAPendingFirstUse() async {
-        XCTAssertEqual(ExtensionXPCDispatch.selfGated, [.questionsAnswer])
+        XCTAssertEqual(ExtensionXPCDispatch.selfGated, [.questionsAnswer, .sessionsStart, .sessionsStop])
         let store = ExtensionGrantStore(defaults: scratchDefaults("ext-actions-gate"), center: NotificationCenter())
-        let ran = ReplyBox()
-        let d = ExtensionXPCDispatch(grants: store, audit: nil, handlers: [
-            .sessionsStop: { _, _ in ran.set(Data([1])); return .success(.null) },
-        ])
+        let actions = ExtensionActions(grants: store, audit: nil, sinks: FakeSinks(), firstUse: { _, _ in false })
+        XCTAssertEqual(Set(actions.handlers().keys), [.questionsAnswer, .sessionsStart, .sessionsStop])
+        let hub = ExtensionFeedHub(feeds: ExtensionFeeds(sources: LiveExtensionFeedSources(), grants: store))
+        let live = ExtensionXPCDispatch.feeds(grants: store, audit: nil, hub: hub, actions: actions)
+        for op in [Op.questionsAnswer, .sessionsStart, .sessionsStop] {
+            XCTAssertTrue(live.handlers[op] != nil, "\(op.rawValue) is served")
+        }
+        let d = ExtensionXPCDispatch(grants: store, audit: nil, handlers: [:])
         let h = GrantHolder(id: ext, trusted: true, isSystem: false, requested: [.actSessionsStop, .actAnswer])
-        let stop = outcome(await d.handle((try? Envelope.request(Request(id: "s", op: .sessionsStop,
-                                                                          args: .object(["name": .string("api")]))).encoded()) ?? Data(),
-                                          holder: h))
-        XCTAssertEqual(code(stop), .notGranted)
-        XCTAssertTrue(ran.value == nil)
+        let stop = outcome(await d.handle(bytes(.object(["name": .string("api")]), op: .sessionsStop), holder: h))
+        XCTAssertEqual(code(stop), .notGranted, "no stop handler: refused, not unsupported")
         let answer = outcome(await d.handle(bytes(args()), holder: h))
         XCTAssertEqual(code(answer), .notGranted, "no answer handler: refused, not unsupported")
+    }
+
+    // MARK: sessions.start and sessions.stop (#2629 3b)
+
+    private func sessionHolder(_ id: String? = nil, trusted: Bool = true) -> GrantHolder {
+        GrantHolder(id: id ?? ext, trusted: trusted, isSystem: false, requested: [.actSessionsStart, .actSessionsStop, .actAnswer])
+    }
+
+    private func startArgs(_ name: String = "api-new", cwd: String, harness: JSONValue = .string("claude"),
+                           group: String? = nil, host: String? = nil) -> JSONValue {
+        var o: [String: JSONValue] = ["name": .string(name), "cwd": .string(cwd), "harness": harness]
+        if let group { o["group"] = .string(group) }
+        if let host { o["host"] = .string(host) }
+        return .object(o)
+    }
+
+    private func stopArgs(_ name: String = "api") -> JSONValue { .object(["name": .string(name)]) }
+
+    private static let stopped: Reply.Outcome = .success(.object(["stopped": .bool(true)]))
+    private static func started(_ name: String = "api-new") -> Reply.Outcome { .success(.object(["name": .string(name)])) }
+
+    private func start(_ f: Fixture, _ a: JSONValue, file: StaticString = #filePath, line: UInt = #line) async -> Reply.Outcome? {
+        await askNoStrip(f, a, holder: sessionHolder(), op: .sessionsStart, file: file, line: line)
+    }
+
+    private func stop(_ f: Fixture, _ name: String = "api", file: StaticString = #filePath, line: UInt = #line) async -> Reply.Outcome? {
+        await askNoStrip(f, stopArgs(name), holder: sessionHolder(), op: .sessionsStop, file: file, line: line)
+    }
+
+    /// Waits (by the clock, at most `seconds`) until the strip is clear; a question still shown then (a failure) is
+    /// answered Don't Allow so no caller waits for ever: a mutant fails on the assertion, never on a hang.
+    private func waitClear(_ m: ExtensionFirstUseModel, _ why: String, seconds: Double = 5,
+                           file: StaticString = #filePath, line: UInt = #line) async {
+        let end = Date().addingTimeInterval(seconds)
+        while m.current != nil, Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(m.current == nil, why, file: file, line: line)
+        while m.current != nil { m.answer(allow: false) }
+    }
+
+    /// Granted: the start goes through the sink once with its name, the resolved folder, the harness, group and host;
+    /// the reply is {name}; one audit line, the dispatch writing none of its own.
+    func testGrantedStartRunsTheCtlPathWithOneAuditLine() async {
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        let dir = tempDir().path
+        let before = f.audit.read(ext: ext, limit: 10).count
+        let o = await start(f, startArgs(cwd: dir, harness: .string("codex"), group: "web", host: "example-host"))
+        XCTAssertEqual(o, Self.started())
+        XCTAssertEqual(f.sinks.starts.count, 1)
+        XCTAssertEqual(f.sinks.starts.last, FakeSinks.Start(name: "api-new", cwd: SecretPaths.resolve(dir) ?? "", harness: "codex",
+                                                             group: "web", host: "example-host"))
+        let lines = f.audit.read(ext: ext, limit: 10)
+        XCTAssertEqual(lines.count, before + 1, "one line per start")
+        XCTAssertEqual(lines.last?.op, "sessions.start")
+        XCTAssertEqual(lines.last?.grant, "act.sessions.start")
+        XCTAssertEqual(lines.last?.session, "api-new")
+        XCTAssertEqual(lines.last?.outcome, "ok")
+        // The sink's name is the reply's (a start may land under another name), and its failure is `failed`.
+        f.sinks.startResult = .done("api-new-2")
+        let renamed = await start(f, startArgs(cwd: dir))
+        XCTAssertEqual(renamed, Self.started("api-new-2"))
+        f.sinks.startResult = .failed("the New session form is open")
+        let failed = await start(f, startArgs(cwd: dir))
+        XCTAssertEqual(code(failed), .failed)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.outcome, "failed")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "the New session form is open")
+    }
+
+    /// Refused: Don't Allow (or untrusted) is refused by the dispatch, no strip, nothing started, a refused line.
+    func testRefusedStartAndStopRunNothing() async {
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: false))
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStop, allow: false))
+        let s = await start(f, startArgs(cwd: tempDir().path))
+        XCTAssertEqual(code(s), .notGranted)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.op, "sessions.start")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.outcome, "refused")
+        let t = await stop(f)
+        XCTAssertEqual(code(t), .notGranted)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.op, "sessions.stop")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.outcome, "refused")
+        let u = await askNoStrip(f, stopArgs(), holder: sessionHolder("com.example.other", trusted: false), op: .sessionsStop)
+        XCTAssertEqual(code(u), .notGranted)
+        XCTAssertTrue(f.sinks.starts.isEmpty)
+        XCTAssertTrue(f.sinks.stops.isEmpty)
+    }
+
+    /// Out of scope, before the strip: a group scope starts only in its groups (no group given is out of scope), a
+    /// names scope only its names; nothing asked, nothing started, the refusal logged with the new session's name.
+    func testStartOutsideTheScopeIsOutOfScope() async {
+        let f = fixture()
+        let dir = tempDir().path
+        XCTAssertTrue(f.store.setScope(sessionHolder(), .actSessionsStart, .groups(["web"])))
+        let none = await start(f, startArgs(cwd: dir))
+        XCTAssertEqual(code(none), .outOfScope, "no group under a group scope")
+        let other = await start(f, startArgs(cwd: dir, group: "ops"))
+        XCTAssertEqual(code(other), .outOfScope)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.session, "api-new")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "out_of_scope")
+        XCTAssertTrue(f.store.entry(ext, .actSessionsStart)?.answer == nil, "still unanswered: nothing was asked")
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        XCTAssertTrue(f.store.setScope(sessionHolder(), .actSessionsStart, .groups(["web"])))
+        let web = await start(f, startArgs(cwd: dir, group: "web"))
+        XCTAssertEqual(web, Self.started())
+        XCTAssertTrue(f.store.setScope(sessionHolder(), .actSessionsStart, .names(["api-qa"])))
+        let named = await start(f, startArgs("api-new", cwd: dir))
+        XCTAssertEqual(code(named), .outOfScope)
+        let qa = await start(f, startArgs("api-qa", cwd: dir))
+        XCTAssertEqual(qa, Self.started("api-qa"))
+        XCTAssertEqual(f.sinks.starts.map(\.name), ["api-new", "api-qa"])
+    }
+
+    /// At most 6 starts a minute per extension; refusals before the rate (a bad folder) take none.
+    func testStartIsRateLimited() async {
+        XCTAssertEqual(ExtensionActions.startsPerMinute, 6)
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        let dir = tempDir().path
+        let bad = await start(f, startArgs(cwd: dir + "/missing"))
+        XCTAssertEqual(code(bad), .failed)
+        for i in 0..<6 {
+            let o = await start(f, startArgs("api-\(i)", cwd: dir))
+            XCTAssertEqual(o, Self.started("api-\(i)"))
+        }
+        let limited = await start(f, startArgs("api-6", cwd: dir))
+        XCTAssertEqual(code(limited), .rateLimited)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "rate_limited")
+        f.clock.advance(60)
+        let later = await start(f, startArgs("api-7", cwd: dir))
+        XCTAssertEqual(later, Self.started("api-7"))
+        XCTAssertEqual(f.sinks.starts.count, 7)
+    }
+
+    /// The harness is one of three values: anything else (a command, an argv, a number, missing) is `failed`, before
+    /// the strip; so are a missing name or cwd and a group or host that is not a string.
+    func testABadHarnessOrArgumentFails() async {
+        let f = fixture()
+        let dir = tempDir().path
+        for bad: JSONValue in [.string("bash"), .string("/bin/sh"), .string("claude --dangerously-skip-permissions"),
+                               .array([.string("claude")]), .int(1), .string("")] {
+            let o = await start(f, startArgs(cwd: dir, harness: bad))
+            XCTAssertEqual(code(o), .failed, "\(bad)")
+            XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "failed")
+        }
+        let noName = await start(f, .object(["cwd": .string(dir), "harness": .string("claude")]))
+        XCTAssertEqual(code(noName), .failed)
+        let noCwd = await start(f, .object(["name": .string("api-new"), "harness": .string("claude")]))
+        XCTAssertEqual(code(noCwd), .failed)
+        let numGroup = await start(f, .object(["name": .string("api-new"), "cwd": .string(dir), "harness": .string("claude"),
+                                               "group": .int(2)]))
+        XCTAssertEqual(code(numGroup), .failed)
+        let emptyHost = await start(f, .object(["name": .string("api-new"), "cwd": .string(dir), "harness": .string("claude"),
+                                                "host": .string("")]))
+        XCTAssertEqual(code(emptyHost), .failed)
+        XCTAssertTrue(f.sinks.starts.isEmpty)
+        XCTAssertTrue(f.store.entry(ext, .actSessionsStart)?.answer == nil, "nothing was asked")
+        XCTAssertEqual(ExtensionActions.harnesses, ["claude", "codex", "shell"])
+        // null group and host are absent.
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        let nulls = await start(f, .object(["name": .string("api-new"), "cwd": .string(dir), "harness": .string("shell"),
+                                            "group": .null, "host": .null]))
+        XCTAssertEqual(nulls, Self.started())
+        XCTAssertTrue(f.sinks.starts.last?.group == nil && f.sinks.starts.last?.host == nil)
+    }
+
+    /// cwd: a missing path, a file, a relative path, a secret folder (SecretPaths' list under a temp home), a folder
+    /// below one, a link to one, and a name with an unseen scalar are all `failed` with one message (a secret path is
+    /// refused exactly like a missing one); a plain folder starts, resolved.
+    func testStartRefusesAMissingFileOrSecretFolder() async throws {
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        let home = tempDir()
+        let saved = SecretPaths.home
+        SecretPaths.home = home.path
+        defer { SecretPaths.home = saved }
+        let fm = FileManager.default
+        let ssh = home.appendingPathComponent(".ssh"), inner = ssh.appendingPathComponent("inner")
+        let file = home.appendingPathComponent("notes.txt"), link = home.appendingPathComponent("keys")
+        let ok = home.appendingPathComponent("api"), unseen = home.appendingPathComponent("a\u{202E}b")
+        try fm.createDirectory(at: inner, withIntermediateDirectories: true)
+        try fm.createDirectory(at: ok, withIntermediateDirectories: true)
+        try fm.createDirectory(at: unseen, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+        try fm.createSymbolicLink(at: link, withDestinationURL: ssh)
+        let cases: [(String, String)] = [
+            (home.appendingPathComponent("missing").path, "missing"), (file.path, "a file"), (".", "relative"),
+            (ssh.path, "a secret folder"), (inner.path, "below a secret folder"), (link.path, "a link to a secret folder"),
+            (unseen.path, "an unseen scalar"),
+        ]
+        for (cwd, why) in cases {
+            let o = await start(f, startArgs(cwd: cwd))
+            XCTAssertEqual(code(o), .failed, why)
+            if case .failure(let e)? = o { XCTAssertEqual(e.message, ExtensionActions.folderMessage, why) }
+        }
+        XCTAssertTrue(f.sinks.starts.isEmpty)
+        let good = await start(f, startArgs(cwd: ok.path))
+        XCTAssertEqual(good, Self.started())
+        XCTAssertEqual(f.sinks.starts.last?.cwd, SecretPaths.resolve(ok.path))
+    }
+
+    /// Granted stop: the island's stop of that one name, {stopped:true}, one audit line with the session.
+    func testGrantedStopStopsThatSessionWithOneAuditLine() async {
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStop, allow: true))
+        let before = f.audit.read(ext: ext, limit: 10).count
+        let o = await stop(f, "api-qa")
+        XCTAssertEqual(o, Self.stopped)
+        XCTAssertEqual(f.sinks.stops, ["api-qa"])
+        let lines = f.audit.read(ext: ext, limit: 10)
+        XCTAssertEqual(lines.count, before + 1, "one line per stop")
+        XCTAssertEqual(lines.last?.op, "sessions.stop")
+        XCTAssertEqual(lines.last?.grant, "act.sessions.stop")
+        XCTAssertEqual(lines.last?.session, "api-qa")
+        XCTAssertEqual(lines.last?.outcome, "ok")
+        f.sinks.stopResult = .failed("api-qa is busy: try again")
+        let busy = await stop(f, "api-qa")
+        XCTAssertEqual(code(busy), .failed)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.outcome, "failed")
+        f.sinks.stopResult = .notFound("gone")
+        let gone = await stop(f, "api-qa")
+        XCTAssertEqual(code(gone), .notFound, "gone between the lookup and the stop")
+    }
+
+    /// Unknown target: not_found before the scope, the rate and the strip; an empty or missing name is `failed`.
+    func testStopOfAnUnknownSessionIsNotFound() async {
+        let f = fixture()
+        let o = await stop(f, "nope")
+        XCTAssertEqual(code(o), .notFound)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "not_found")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.session, "nope")
+        let all = await stop(f, "--all")
+        XCTAssertEqual(code(all), .notFound, "there is no all")
+        let empty = await stop(f, "")
+        XCTAssertEqual(code(empty), .failed)
+        let missing = await askNoStrip(f, .object([:]), holder: sessionHolder(), op: .sessionsStop)
+        XCTAssertEqual(code(missing), .failed)
+        XCTAssertTrue(f.sinks.stops.isEmpty)
+        XCTAssertTrue(f.store.entry(ext, .actSessionsStop)?.answer == nil, "nothing was asked")
+    }
+
+    /// Out of scope: a session the act.sessions.stop scope does not cover, before the strip.
+    func testStopOutsideTheScopeIsOutOfScope() async {
+        let f = fixture()
+        XCTAssertTrue(f.store.setScope(sessionHolder(), .actSessionsStop, .groups(["web"])))
+        let qa = await stop(f, "api-qa")
+        XCTAssertEqual(code(qa), .outOfScope, "api-qa is in no group")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "out_of_scope")
+        XCTAssertTrue(f.store.entry(ext, .actSessionsStop)?.answer == nil, "nothing was asked")
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStop, allow: true))
+        XCTAssertTrue(f.store.setScope(sessionHolder(), .actSessionsStop, .groups(["web"])))
+        let api = await stop(f, "api")
+        XCTAssertEqual(api, Self.stopped, "api is in the web group")
+        XCTAssertEqual(f.sinks.stops, ["api"])
+    }
+
+    /// At most 6 stops a minute per extension.
+    func testStopIsRateLimited() async {
+        XCTAssertEqual(ExtensionActions.stopsPerMinute, 6)
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStop, allow: true))
+        for _ in 0..<6 {
+            let o = await stop(f)
+            XCTAssertEqual(o, Self.stopped)
+        }
+        let limited = await stop(f)
+        XCTAssertEqual(code(limited), .rateLimited)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "rate_limited")
+        f.clock.advance(60)
+        let later = await stop(f)
+        XCTAssertEqual(later, Self.stopped)
+        XCTAssertEqual(f.sinks.stops.count, 7)
+    }
+
+    /// First use, Allow then Don't Allow, for each op: the strip asks before any effect, Allow runs it and stores the
+    /// answer, Don't Allow is not_granted with a refused line and is stored.
+    func testStartAndStopFirstUseAllowAndDontAllow() async {
+        let dir = tempDir().path
+        for (op, a, grant) in [(Op.sessionsStart, startArgs(cwd: dir), Grant.actSessionsStart),
+                               (Op.sessionsStop, stopArgs(), Grant.actSessionsStop)] {
+            for allow in [true, false] {
+                let f = fixture()
+                let d = f.dispatch, data = bytes(a, op: op), h = sessionHolder()
+                let task = Task.detached { await d.handle(data, holder: h) }
+                await waitForStrip(f.strip)
+                XCTAssertEqual(f.strip.current?.grant, grant)
+                XCTAssertTrue(f.sinks.starts.isEmpty && f.sinks.stops.isEmpty, "nothing runs before the answer")
+                f.strip.answer(allow: allow)
+                let o = outcome(await task.value)
+                XCTAssertTrue(f.store.entry(ext, grant)?.answer == allow)
+                let last = f.audit.read(ext: ext, limit: 10).last
+                XCTAssertEqual(last?.op, op.rawValue)
+                if allow {
+                    XCTAssertEqual(o, op == .sessionsStart ? Self.started() : Self.stopped)
+                    XCTAssertEqual(f.sinks.starts.count + f.sinks.stops.count, 1)
+                    XCTAssertEqual(last?.outcome, "ok")
+                } else {
+                    XCTAssertEqual(code(o), .notGranted)
+                    XCTAssertTrue(f.sinks.starts.isEmpty && f.sinks.stops.isEmpty)
+                    XCTAssertEqual(last?.outcome, "refused")
+                    XCTAssertEqual(last?.detail, "not_granted")
+                }
+            }
+        }
+    }
+
+    /// The grant is read again after the strip for start and stop: a yes with no grant stored runs nothing.
+    func testStartAndStopReadTheGrantAgainAfterTheStrip() async {
+        let store = ExtensionGrantStore(defaults: scratchDefaults("ext-actions-reread-3b"), center: NotificationCenter())
+        let sinks = FakeSinks()
+        let actions = ExtensionActions(grants: store, audit: nil, sinks: sinks, firstUse: { _, _ in true })
+        let d = ExtensionXPCDispatch(grants: store, audit: nil, handlers: actions.handlers())
+        let s = outcome(await d.handle(bytes(startArgs(cwd: tempDir().path), op: .sessionsStart), holder: sessionHolder()))
+        XCTAssertEqual(code(s), .notGranted)
+        let t = outcome(await d.handle(bytes(stopArgs(), op: .sessionsStop), holder: sessionHolder()))
+        XCTAssertEqual(code(t), .notGranted)
+        XCTAssertTrue(sinks.starts.isEmpty && sinks.stops.isEmpty)
+    }
+
+    // MARK: the first-use deadline (QA q1672 n1)
+
+    /// The deadline is 120 s in the app.
+    func testTheFirstUseDeadlineIs120Seconds() {
+        XCTAssertEqual(ExtensionFirstUseModel.defaultDeadline, .seconds(120))
+        let m = ExtensionFirstUseModel(store: ExtensionGrantStore(defaults: scratchDefaults("ext-actions-deadline"),
+                                                                  center: NotificationCenter()), log: nil)
+        XCTAssertEqual(m.deadline, .seconds(120))
+    }
+
+    /// Nobody answers in time: the caller gets false, nothing is stored, the question leaves the strip with its last
+    /// caller, and the call is not_granted with a refused line whose reason is first_use_timeout; a later call asks again.
+    func testAFirstUseNobodyAnswersTimesOut() async {
+        let f = fixture(deadline: .milliseconds(100))
+        let d = f.dispatch, data = bytes(stopArgs(), op: .sessionsStop), h = sessionHolder()
+        let task = Task.detached { await d.handle(data, holder: h) }
+        await waitForStrip(f.strip)
+        await waitClear(f.strip, "the question left with its last caller at the deadline")
+        let o = outcome(await task.value)
+        XCTAssertEqual(code(o), .notGranted)
+        XCTAssertTrue(f.sinks.stops.isEmpty)
+        XCTAssertTrue(f.store.entry(ext, .actSessionsStop)?.answer == nil, "nothing stored")
+        XCTAssertEqual(f.strip.waitingCount, 0)
+        let last = f.audit.read(ext: ext, limit: 10).last
+        XCTAssertEqual(last?.op, "sessions.stop")
+        XCTAssertEqual(last?.outcome, "refused")
+        XCTAssertEqual(last?.detail, ExtensionActions.firstUseTimeoutReason)
+        // A later call asks again (a long deadline now, so the answer below is never raced by it).
+        f.strip.deadline = .seconds(120)
+        let again = Task.detached { await d.handle(data, holder: h) }
+        await waitForStrip(f.strip)
+        f.strip.answer(allow: true)
+        XCTAssertEqual(outcome(await again.value), Self.stopped)
+        XCTAssertEqual(f.sinks.stops, ["api"])
+    }
+
+    /// The strip alone: a timed-out caller resolves false and stores nothing; an answer before the deadline wins and
+    /// the deadline does nothing after it.
+    func testTheStripsDeadlineResolvesFalse() async {
+        let f = fixture(deadline: .milliseconds(100))
+        let m = f.strip, h = holder()
+        let late = Task { await m.requestFirstUse(holder: h, grant: .actAnswer) }
+        await waitForStrip(m)
+        await waitClear(m, "timed out")
+        let lv = await late.value
+        XCTAssertFalse(lv)
+        XCTAssertTrue(f.store.entry(ext, .actAnswer)?.answer == nil, "nothing stored")
+        let inTime = Task { await m.requestFirstUse(holder: h, grant: .actAnswer) }
+        await waitForStrip(m)
+        m.answer(allow: true)
+        let iv = await inTime.value
+        XCTAssertTrue(iv)
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(f.store.entry(ext, .actAnswer)?.answer == true, "the deadline after an answer changes nothing")
+    }
+
+    /// The ctl path refuses a group the form would not send as --group (an older dch here), so a start never lands in
+    /// a group the caller did not name; the form closes and nothing spawns.
+    func testCtlNewRefusesAGroupTheFormWouldNotSend() throws {
+        let g = AgentSessionGroupMoveTests()
+        let st = g.store([]), rec = AgentSessionGroupMoveTests.Launches(), c = g.controller(st, rec)
+        let m = g.groupModel(st, c)
+        defer { m.close() }
+        let saved = (ControlSessions.model, ControlSessions.islandStore, ControlSessions.showWindow)
+        defer { (ControlSessions.model, ControlSessions.islandStore, ControlSessions.showWindow) = saved }
+        ControlSessions.model = { m }
+        ControlSessions.islandStore = { st }
+        ControlSessions.showWindow = { nil }
+        st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 195, 9])
+        let a: [String: ControlJSON] = ["agent": .string("shell"), "name": .string("api"), "cwd": .string("/Users/example/api")]
+        AgentWindowD1Tests().withNewSessionPrefs {
+            XCTAssertThrowsError(try ControlSessions.new(a, group: "Work")) { e in
+                XCTAssertEqual((e as? ControlError)?.message, "no group Work to start in")
+            }
+        }
+        XCTAssertTrue(m.newSession == nil, "a refusal closes the form")
+        XCTAssertEqual(rec.args.count, 0)
     }
 
     // MARK: X-ray's answer route
