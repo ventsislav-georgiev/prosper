@@ -459,16 +459,18 @@ final class ExtensionFeedHub: @unchecked Sendable {
     }
 
     func unregister(_ id: UInt64) {
-        let ledgerIdle: String? = lock.withLock {
+        let ledgerRecord: String? = lock.withLock {
             let gone = subs.removeValue(forKey: id)
             resetIfIdleLocked()
-            // #2663: the record's last ledger.changed subscriber went: its file is watched no more
-            guard let gone, gone.events.contains(.ledgerChanged),
-                  !subs.values.contains(where: { $0.record == gone.record && $0.events.contains(.ledgerChanged) })
-            else { return nil }
+            guard let gone, gone.events.contains(.ledgerChanged) else { return nil }
             return gone.record
         }
-        if let ledgerIdle { feeds.ledger.unwatch(record: ledgerIdle) }
+        // #2663: the record's last ledger.changed subscriber went: its file is watched no more. #2663 (QA q1692 r1):
+        // "the last" is decided under the ledger's lock, where the stop happens, so a subscribe of the record landing
+        // after this connection left keeps (or restarts) the watch.
+        if let ledgerRecord {
+            feeds.ledger.unwatch(record: ledgerRecord, wanted: { self.hasLedgerSubscriber(ledgerRecord) })
+        }
         feeds.files.connectionEnded(id)   // #2631: its file handles stop counting
     }
 
@@ -518,7 +520,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
         // #2663: the record's ledger file is watched while a connection of it subscribes to ledger.changed
         if events.contains(.ledgerChanged) {
             let record = done.record
-            feeds.ledger.watch(record: record) { [weak self] in self?.ledgerDidChange(record: record) }
+            feeds.ledger.watch(record: record, onChange: { [weak self] in self?.ledgerDidChange(record: record) },
+                               wanted: { self.hasLedgerSubscriber(record) })
         }
         return .success(.object(["events": .array(done.all.map { .string($0.rawValue) })]))
     }
@@ -595,9 +598,7 @@ final class ExtensionFeedHub: @unchecked Sendable {
     /// feed.ledger at send time. The extension pulls ledger.questions again.
     func ledgerDidChange(record: String) {
         let gen: UInt64? = lock.withLock {
-            guard subs.values.contains(where: { $0.record == record && $0.events.contains(.ledgerChanged) }) else {
-                return nil
-            }
+            guard hasLedgerSubscriberLocked(record) else { return nil }
             let g = (ledgerGen[record] ?? 0) &+ 1
             ledgerGen[record] = g
             return g
@@ -607,6 +608,14 @@ final class ExtensionFeedHub: @unchecked Sendable {
             guard let self, self.lock.withLock({ self.ledgerGen[record] == gen }) else { return }
             self.deliver(.ledgerChanged, session: nil, record: record) { _ in .object([:]) }
         }
+    }
+
+    /// #2663: a connection of record `record` is subscribed to ledger.changed now. Read by the ledger under its own
+    /// lock (QA q1692 r1), so it takes `lock` and nothing else.
+    func hasLedgerSubscriber(_ record: String) -> Bool { lock.withLock { hasLedgerSubscriberLocked(record) } }
+
+    private func hasLedgerSubscriberLocked(_ record: String) -> Bool {
+        subs.values.contains { $0.record == record && $0.events.contains(.ledgerChanged) }
     }
 
     // MARK: private

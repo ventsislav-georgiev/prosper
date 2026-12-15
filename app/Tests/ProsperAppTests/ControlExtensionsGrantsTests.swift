@@ -105,6 +105,24 @@ final class ControlExtensionsGrantsTests: XCTestCase {
 
     // MARK: extensions.grants
 
+    /// #2663 (QA q1692 n1): a scope an older build stored for feed.ccpool (no session scope) shows as all in ctl, as it
+    /// does in Settings; feed.questions' stored scope still shows.
+    func testGrantsShowsAScopeStoredForCCPoolAsAll() async throws {
+        try fixture()
+        let d = scratchDefaults("ctlgrants-stored")
+        let table: [String: [String: GrantEntry]] = ["com.example.board": [
+            "feed.ccpool": GrantEntry(granted: true, scope: .groups(["web"])),
+            "feed.questions": GrantEntry(granted: true, scope: .groups(["web"])),
+        ]]
+        d.set(try JSONEncoder().encode(table), forKey: ExtensionGrantStore.defaultsKey)
+        let s = ExtensionGrantStore(defaults: d, center: NotificationCenter())
+        ControlExtensions.grantStore = { s }
+        let reply = await call(registry(), "extensions.grants", ["id": .string("com.example.board")])
+        let rows = grantRows(reply)
+        XCTAssertEqual(rows["feed.ccpool"]?["scope"], .object(["kind": .string("all"), "values": .array([])]))
+        XCTAssertEqual(rows["feed.questions"]?["scope"], .object(["kind": .string("groups"), "values": .array([.string("web")])]))
+    }
+
     func testGrantsListsTheRequestedGrantsWithStateKindScopeAndAnswer() async throws {
         try fixture()
         store.setScope(GrantHolder(id: "com.example.board", trusted: true, isSystem: false, requested: [.feedQuestions]),

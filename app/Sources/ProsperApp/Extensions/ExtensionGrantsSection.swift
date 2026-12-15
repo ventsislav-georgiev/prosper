@@ -91,7 +91,7 @@ private struct GrantRowView: View {
                     Text(row.granted ? "On" : "Off").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
                 }
             }
-            if row.switchable, row.kind == .feed {
+            if row.editsScope {
                 GrantScopeEditor(model: model, row: row)
             }
             if row.grant == .feedLedger, model.showsLedgerFile {

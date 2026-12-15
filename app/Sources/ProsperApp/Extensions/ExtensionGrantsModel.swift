@@ -18,6 +18,9 @@ struct ExtensionGrantRow: Equatable, Identifiable {
     let answer: Bool?
     /// The switch is shown: a trusted user extension that requests the grant.
     let switchable: Bool
+    /// #2663 (QA q1692 n1): the scope editor is shown: a switchable feed grant that a session scope can narrow (not
+    /// feed.ledger or feed.ccpool, which carry no session).
+    var editsScope: Bool { switchable && kind == .feed && grant.hasSessionScope }
 
     /// The plain-language line of section 6's enable sheet.
     var line: String { ExtensionGrantText.line(grant) }
@@ -208,7 +211,7 @@ final class ExtensionGrantsModel: ObservableObject {
         rows = Grant.allCases.filter { holder.requested.contains($0) || stored.contains($0) }.map { g in
             let e = store.entry(holder.id, g), requested = holder.requested.contains(g)
             return ExtensionGrantRow(grant: g, requested: requested, granted: store.isGranted(holder, g),
-                                     scope: holder.isSystem ? .all : (e?.scope ?? .all),
+                                     scope: holder.isSystem ? .all : store.scope(holder.id, g),
                                      answer: g.isAction && !holder.isSystem ? e?.answer : nil,
                                      switchable: switchable && requested)
         }
@@ -241,6 +244,11 @@ final class ExtensionGrantsModel: ObservableObject {
     /// its picker back on the stored scope.
     @discardableResult
     func setScope(_ grant: Grant, _ kind: ScopeKind, _ text: String = "") -> Bool {
+        // #2663 (QA q1692 n1): feed.ledger and feed.ccpool carry no session (the store refuses them too)
+        guard grant.hasSessionScope else {
+            status = "\(grant.rawValue) covers no session, so it takes no scope"
+            return false
+        }
         let values = Self.values(text)
         let scope: GrantScope
         switch kind {

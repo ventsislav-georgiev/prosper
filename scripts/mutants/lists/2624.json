@@ -54,7 +54,7 @@
   {
    "name": "M08-scope-ignored",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
-   "old": "        return e.scope.covers(session)",
+   "old": "        return scope(holder.id, grant).covers(session)",
    "new": "        _ = session\n        return true",
    "expect": "killed"
   },

@@ -226,6 +226,63 @@ final class ExtensionGrantsModelTests: XCTestCase {
         XCTAssertEqual(u.log.read(limit: 10).count + s.log.read(limit: 10).count, 0)
     }
 
+    // MARK: #2663 (QA q1692 n1): no session scope for feed.ledger and feed.ccpool
+
+    /// The rows of feed.ledger and feed.ccpool show no scope editor (nothing would apply its groups or names); the
+    /// row of feed.sessions still does; nothing does on a record that cannot be switched. A scope set from the model or
+    /// the store for those two is refused and stores nothing.
+    func testLedgerAndCCPoolRowsHaveNoScopeEditorAndTakeNoScope() {
+        let h = holder([.feedSessions, .feedLedger, .feedCCPool])
+        let f = fixture(h, seed: false)
+        f.store.grantFeeds(h)
+        f.model.reload()
+        XCTAssertEqual(f.model.rows.map(\.id), ["feed.sessions", "feed.ledger", "feed.ccpool"])
+        XCTAssertEqual(f.model.rows.map(\.switchable), [true, true, true])
+        XCTAssertEqual(f.model.rows.map(\.editsScope), [true, false, false], "the editor only where a scope applies")
+        XCTAssertTrue(Grant.feedSessions.hasSessionScope)
+        XCTAssertFalse(Grant.feedLedger.hasSessionScope)
+        XCTAssertFalse(Grant.feedCCPool.hasSessionScope)
+
+        XCTAssertFalse(f.model.setScope(.feedLedger, .names, "api"))
+        XCTAssertEqual(f.model.status, "feed.ledger covers no session, so it takes no scope")
+        XCTAssertFalse(f.store.setScope(h, .feedCCPool, .groups(["web"])), "the store refuses it too")
+        XCTAssertTrue(f.store.entry(ext, .feedCCPool)?.scope == .all, "nothing stored")
+        XCTAssertTrue(f.store.entry(ext, .feedLedger)?.scope == .all)
+        XCTAssertTrue(f.model.setScope(.feedSessions, .names, "api"), "feed.sessions still takes one")
+        XCTAssertEqual(row(f.model, .feedSessions)?.scope, .names(["api"]))
+
+        let untrusted = fixture(holder(trusted: false, [.feedSessions, .feedLedger]), seed: false)
+        XCTAssertTrue(untrusted.model.rows.allSatisfy { !$0.editsScope }, "no editor without a switch")
+    }
+
+    /// A scope an older build stored for feed.ledger or feed.ccpool is ignored everywhere it is read: the store's
+    /// scope, isGranted with a session it does not cover, the row and the footer. feed.sessions' stored scope still holds.
+    func testAScopeStoredBeforeForLedgerOrCCPoolIsIgnored() throws {
+        let d = scratchDefaults("grantsmodel-stored")
+        let table: [String: [String: GrantEntry]] = [ext: [
+            "feed.sessions": GrantEntry(granted: true, scope: .names(["api"])),
+            "feed.ledger": GrantEntry(granted: true, scope: .names(["api"])),
+            "feed.ccpool": GrantEntry(granted: true, scope: .groups(["web"])),
+        ]]
+        d.set(try JSONEncoder().encode(table), forKey: ExtensionGrantStore.defaultsKey)
+        let center = NotificationCenter()
+        let store = ExtensionGrantStore(defaults: d, center: center)
+        let h = holder([.feedSessions, .feedLedger, .feedCCPool])
+        XCTAssertTrue(store.entry(ext, .feedLedger)?.scope == .names(["api"]), "the stored value is there, raw")
+        XCTAssertEqual(store.scope(ext, .feedLedger), .all)
+        XCTAssertEqual(store.scope(ext, .feedCCPool), .all)
+        XCTAssertEqual(store.scope(ext, .feedSessions), .names(["api"]))
+        let other = GrantSession(name: "api-qa", groups: ["ops"])
+        XCTAssertTrue(store.isGranted(h, .feedLedger, session: other), "no stored scope narrows feed.ledger")
+        XCTAssertTrue(store.isGranted(h, .feedCCPool, session: other), "nor feed.ccpool")
+        XCTAssertFalse(store.isGranted(h, .feedSessions, session: other), "feed.sessions' scope still applies")
+
+        let model = ExtensionGrantsModel(holder: h, store: store, log: ExtensionAuditLog(directory: tempDir(), now: { Self.fixed }),
+                                         center: center, timeZone: utc)
+        XCTAssertEqual(model.rows.map(\.scope), [.names(["api"]), .all, .all])
+        XCTAssertEqual(model.reach, "Can see your sessions (sessions: api); read the ledger's questions; see the ccpool status")
+    }
+
     func testTheFooterListsWhatTheRecordCanReach() {
         let f = fixture()
         f.model.setScope(.feedQuestions, .groups, "web")

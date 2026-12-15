@@ -36,13 +36,13 @@ final class ExtensionLedgerTests: XCTestCase {
 
     private final class FakeWatcher: ExtensionLedgerWatcher, @unchecked Sendable {
         private let lock = NSLock()
-        private var _watches: [(key: String, paths: [String])] = []
+        private var _watches: [(key: String, target: ExtensionLedgerWatchTarget)] = []
         private var _stops: [String] = []
         private var _onChange: [String: @Sendable () -> Void] = [:]
-        var watches: [(key: String, paths: [String])] { lock.withLock { _watches } }
+        var watches: [(key: String, target: ExtensionLedgerWatchTarget)] { lock.withLock { _watches } }
         var stops: [String] { lock.withLock { _stops } }
-        func watch(key: String, paths: [String], onChange: @escaping @Sendable () -> Void) {
-            lock.withLock { _watches.append((key, paths)); _onChange[key] = onChange }
+        func watch(key: String, target: ExtensionLedgerWatchTarget, onChange: @escaping @Sendable () -> Void) {
+            lock.withLock { _watches.append((key, target)); _onChange[key] = onChange }
         }
         func stop(key: String) { lock.withLock { _stops.append(key); _onChange[key] = nil } }
         /// One change of `key`'s files, as FSEvents would report it; false when `key` is not watched.
@@ -376,7 +376,7 @@ final class ExtensionLedgerTests: XCTestCase {
         XCTAssertEqual(hub.events(conn), [.ledgerChanged])
         _ = await d.outcome(subscribe, holder: otherHolder, connection: otherConn)
         let real = try XCTUnwrap(r.paths.path(ext))
-        XCTAssertEqual(r.watcher.watches.first { $0.key == ext }?.paths, [real, real + "-wal"], "the db and its -wal")
+        XCTAssertEqual(r.watcher.watches.first { $0.key == ext }?.target, ExtensionLedgerWatchTarget(real), "the db and its -wal")
         XCTAssertTrue(r.ledger.isWatched(ext))
 
         // a real write into the WAL, then the burst of change events it makes
@@ -415,15 +415,145 @@ final class ExtensionLedgerTests: XCTestCase {
         let r = rig()
         let first = makeLedger([], name: "a.sqlite3"), second = makeLedger([], name: "b.sqlite3")
         XCTAssertTrue(r.paths.set(ext, first))
-        r.ledger.watch(record: ext) {}
+        r.ledger.watch(record: ext, onChange: {})
         XCTAssertTrue(r.paths.set(ext, second))
         let real = try XCTUnwrap(SecretPaths.resolve(second))
-        XCTAssertEqual(r.watcher.watches.last?.paths, [real, real + "-wal"])
+        XCTAssertEqual(r.watcher.watches.last?.target, ExtensionLedgerWatchTarget(real))
         XCTAssertEqual(r.watcher.watches.count, 2)
         XCTAssertTrue(r.paths.set(ext, nil))
         XCTAssertEqual(r.watcher.stops, [ext], "no file: no watch")
         XCTAssertTrue(r.paths.set("com.example.unwatched", first))
         XCTAssertEqual(r.watcher.watches.count, 2, "a record nobody subscribed for is not watched")
+    }
+
+    // MARK: QA q1692 r1: the watch decision and the watcher call under one lock
+
+    /// The record's last subscriber leaves, then a new connection of it subscribes: the watch is live again.
+    func testTheLastUnregisterThenASubscribeLeavesTheWatchLive() async {
+        let r = rig()
+        XCTAssertTrue(r.paths.set(ext, makeLedger([])))
+        let clock = r.clock
+        let hub = ExtensionFeedHub(feeds: r.feeds, now: { clock.t }, schedule: { clock.schedule($0, $1) },
+                                   pushRun: { _, b in b() })
+        let d = ExtensionXPCDispatch.feeds(grants: r.store, audit: nil, hub: hub)
+        let subscribe = Request(id: "2", op: .subscribe, args: .object(["events": .array([.string("ledger.changed")])]))
+        let first = hub.register(record: ext, sink: Sink(), holder: { [h = r.holder] in h })
+        _ = await d.outcome(subscribe, holder: r.holder, connection: first)
+        XCTAssertTrue(r.ledger.isWatched(ext))
+        hub.unregister(first)
+        XCTAssertFalse(r.ledger.isWatched(ext), "the last subscriber left")
+        XCTAssertEqual(r.watcher.stops, [ext])
+        let second = hub.register(record: ext, sink: Sink(), holder: { [h = r.holder] in h })
+        _ = await d.outcome(subscribe, holder: r.holder, connection: second)
+        XCTAssertTrue(r.ledger.isWatched(ext), "the new subscriber's watch is live")
+        XCTAssertEqual(r.watcher.watches.filter { $0.key == ext }.count, 2, "watched again")
+        XCTAssertEqual(r.watcher.stops, [ext], "and not stopped after")
+        XCTAssertTrue(r.watcher.fire(ext), "the fake holds the live watch")
+    }
+
+    /// One of two connections of a record leaves: the hub's recheck (under the ledger's lock) finds the other, so the
+    /// watch stays. Red when the hub's `wanted` answers false.
+    func testAConnectionLeavingWhileAnotherOfTheRecordSubscribesKeepsTheWatch() async {
+        let r = rig()
+        XCTAssertTrue(r.paths.set(ext, makeLedger([])))
+        let hub = ExtensionFeedHub(feeds: r.feeds, pushRun: { _, b in b() })
+        let d = ExtensionXPCDispatch.feeds(grants: r.store, audit: nil, hub: hub)
+        let subscribe = Request(id: "2", op: .subscribe, args: .object(["events": .array([.string("ledger.changed")])]))
+        let a = hub.register(record: ext, sink: Sink(), holder: { [h = r.holder] in h })
+        let b = hub.register(record: ext, sink: Sink(), holder: { [h = r.holder] in h })
+        _ = await d.outcome(subscribe, holder: r.holder, connection: a)
+        _ = await d.outcome(subscribe, holder: r.holder, connection: b)
+        XCTAssertEqual(r.watcher.watches.count, 1, "one watch per record")
+        XCTAssertTrue(hub.hasLedgerSubscriber(ext))
+        hub.unregister(a)
+        XCTAssertTrue(r.ledger.isWatched(ext), "b still subscribes")
+        XCTAssertTrue(r.watcher.stops.isEmpty)
+        hub.unregister(b)
+        XCTAssertFalse(r.ledger.isWatched(ext))
+        XCTAssertFalse(hub.hasLedgerSubscriber(ext))
+        XCTAssertEqual(r.watcher.stops, [ext])
+    }
+
+    /// The interleaving QA found, played on the ledger: the hub decided "last subscriber gone", a subscribe of the record
+    /// landed (its watch found the record watched and left it), then the unwatch runs. Its recheck under the lock sees
+    /// the subscriber and keeps the watch. And a watch whose subscriber is already gone again starts nothing.
+    func testTheUnwatchAndTheWatchRecheckTheSubscribersUnderTheLock() {
+        let r = rig()
+        XCTAssertTrue(r.paths.set(ext, makeLedger([])))
+        r.ledger.watch(record: ext, onChange: {})
+        r.ledger.watch(record: ext, onChange: {}, wanted: { true })   // the late subscribe: already watched
+        XCTAssertEqual(r.watcher.watches.count, 1)
+        r.ledger.unwatch(record: ext, wanted: { true })               // a subscriber is there now
+        XCTAssertTrue(r.ledger.isWatched(ext), "kept: a subscriber came back before the stop")
+        XCTAssertTrue(r.watcher.stops.isEmpty)
+        r.ledger.unwatch(record: ext, wanted: { false })
+        XCTAssertFalse(r.ledger.isWatched(ext))
+        XCTAssertEqual(r.watcher.stops, [ext])
+        r.ledger.watch(record: ext, onChange: {}, wanted: { false })  // the subscriber left before the watch ran
+        XCTAssertFalse(r.ledger.isWatched(ext), "no watch left behind for a subscriber that is gone")
+        XCTAssertEqual(r.watcher.watches.count, 1)
+    }
+
+    // MARK: QA q1692 r2 and r4: the live watcher
+
+    /// r4: a ledger at /x/y/ledger.sqlite3 is watched as its folder /x/y, kept to the database and its -wal.
+    func testTheWatchTargetIsTheFolderKeptToTheDatabaseAndItsWAL() {
+        let t = ExtensionLedger.watchTarget("/x/y/ledger.sqlite3")
+        XCTAssertEqual(t.folder, "/x/y")
+        XCTAssertEqual(t.names, ["ledger.sqlite3", "ledger.sqlite3-wal"])
+        XCTAssertTrue(t.touches(["/x/y/ledger.sqlite3-wal"], more: 0), "the -wal, made after the watch started")
+        XCTAssertTrue(t.touches(["/x/y/notes.txt", "/x/y/ledger.sqlite3"], more: 0), "the database")
+        XCTAssertTrue(t.touches(["/private/x/y/ledger.sqlite3-wal"], more: 0), "FSEvents' /private spelling")
+        XCTAssertTrue(t.touches(["/X/Y/ledger.sqlite3"], more: 0), "the volume's case")
+        XCTAssertFalse(t.touches(["/x/y/notes.txt"], more: 0), "another file of the folder")
+        XCTAssertFalse(t.touches(["/x/y/ledger.sqlite3-shm", "/x/y/ledger.sqlite3-journal"], more: 0))
+        XCTAssertFalse(t.touches(["/x/y/sub/ledger.sqlite3"], more: 0), "a subfolder's file of the same name")
+        XCTAssertFalse(t.touches([], more: 0))
+        XCTAssertTrue(t.touches(["/x/y/notes.txt"], more: 3), "paths past the cap may hold the ledger's")
+    }
+
+    /// Collects the live watcher's operations (its `run` seam) so a row runs them on main itself.
+    private final class Ops: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _ops: [@MainActor @Sendable () -> Void] = []
+        private var _fired = 0
+        var count: Int { lock.withLock { _ops.count } }
+        var fired: Int { lock.withLock { _fired } }
+        func add(_ op: @escaping @MainActor @Sendable () -> Void) { lock.withLock { _ops.append(op) } }
+        func fire() { lock.withLock { _fired += 1 } }
+        func take() -> [@MainActor @Sendable () -> Void] { lock.withLock { let o = _ops; _ops = []; return o } }
+    }
+
+    /// r2: watch and stop go through one run path in call order (a Clear quickly followed by a set ends watched). r4:
+    /// the live watch is on the folder and only the ledger's names reach onChange. ExtensionFSWatch.shared on a temp
+    /// folder, its events given through its `deliver` seam and its flush run in place (its `schedule` seam).
+    @MainActor
+    func testTheLiveWatcherRunsWatchAndStopInCallOrderOnTheFolder() throws {
+        let fs = ExtensionFSWatch.shared
+        let savedSchedule = fs.schedule
+        let key = "com.example.live-ledger", id = LiveExtensionLedgerWatcher.watchID(key)
+        defer {
+            fs.removeAll(extensionID: id)
+            fs.schedule = savedSchedule
+        }
+        fs.schedule = { _, work in MainActor.assumeIsolated { work() } }
+        let folder = try XCTUnwrap(SecretPaths.resolve(tempDir("ledger-live").path))
+        let target = ExtensionLedgerWatchTarget(folder + "/ledger.sqlite3")
+        let ops = Ops()
+        let w = LiveExtensionLedgerWatcher(run: { ops.add($0) })
+        w.watch(key: key, target: target, onChange: { ops.fire() })
+        w.stop(key: key)                                    // Clear
+        w.watch(key: key, target: target, onChange: { ops.fire() })   // then set
+        XCTAssertEqual(ops.count, 3, "every operation on the one path, none started on its own")
+        XCTAssertFalse(fs.deliver([folder + "/ledger.sqlite3"], extensionID: id, path: folder), "nothing ran yet")
+        for op in ops.take() { op() }
+        XCTAssertTrue(fs.deliver([folder + "/notes.txt"], extensionID: id, path: folder), "the folder is watched")
+        XCTAssertEqual(ops.fired, 0, "another file of the folder")
+        XCTAssertTrue(fs.deliver([folder + "/ledger.sqlite3-wal"], extensionID: id, path: folder))
+        XCTAssertEqual(ops.fired, 1, "the -wal, which did not exist when the watch started")
+        w.stop(key: key)
+        for op in ops.take() { op() }
+        XCTAssertFalse(fs.deliver([folder + "/ledger.sqlite3"], extensionID: id, path: folder), "stopped")
     }
 
     // MARK: Settings

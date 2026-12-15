@@ -171,7 +171,7 @@ enum ControlExtensions {
                     "grant": .string(g.rawValue), "kind": .string(g.kind.rawValue),
                     "requested": .bool(holder.requested.contains(g)),
                     "granted": .bool(store.isGranted(holder, g)),
-                    "scope": scopeJSON(rec.isSystem ? .all : (e?.scope ?? .all)),
+                    "scope": scopeJSON(rec.isSystem ? .all : store.scope(rec.id, g)),
                 ]
                 if g.isAction { o["answer"] = e?.answer.map { .string($0 ? "allowed" : "refused") } ?? .null }
                 return .object(o)

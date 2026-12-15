@@ -76,31 +76,68 @@ final class ExtensionLedgerPaths: @unchecked Sendable {
 
 // MARK: - the watcher
 
+/// #2663 (QA q1692 r4): what a ledger's watch looks at: the folder that holds it, kept to two names of it, the database
+/// and its -wal. A watch on the -wal itself may never fire when that file appears (SQLite makes it at the first write
+/// after a checkpoint), so the folder is watched and its changes are filtered.
+struct ExtensionLedgerWatchTarget: Sendable, Equatable {
+    let folder: String
+    let names: Set<String>
+
+    /// `path`: the ledger as stored (resolved, so its folder is spelled as SecretPaths.canonical spells it).
+    init(_ path: String) {
+        let ns = path as NSString
+        folder = ns.deletingLastPathComponent
+        names = [ns.lastPathComponent, ns.lastPathComponent + "-wal"]
+    }
+
+    /// A window's changed paths touch the ledger: one of them is one of `names` right in `folder` (FSEvents spells it
+    /// with /private, which SecretPaths.folded drops as the stored path did; compared case-insensitively, as the volume
+    /// is), or the window had paths past its cap (`more`), which may be the ledger's.
+    func touches(_ paths: [String], more: Int) -> Bool {
+        if more > 0 { return true }
+        return paths.contains { p in
+            let ns = p as NSString
+            return names.contains(ns.lastPathComponent)
+                && SecretPaths.folded(ns.deletingLastPathComponent).caseInsensitiveCompare(folder) == .orderedSame
+        }
+    }
+}
+
 /// Where the ledger feed watches a record's file. Rows pass a fake; the app's is ExtensionFSWatch (FSEvents).
 protocol ExtensionLedgerWatcher: Sendable {
-    /// Watches `paths` under `key` (replacing what `key` watched); `onChange` runs on any change of one of them.
-    func watch(key: String, paths: [String], onChange: @escaping @Sendable () -> Void)
+    /// Watches `target` under `key` (replacing what `key` watched); `onChange` runs on a change that touches it.
+    func watch(key: String, target: ExtensionLedgerWatchTarget, onChange: @escaping @Sendable () -> Void)
     func stop(key: String)
 }
 
-/// The live watcher: one host-side ExtensionFSWatch watch per path (the database file and its -wal), on the main actor,
-/// under an extension id of its own so `stop` takes every one of them away at once.
+/// The live watcher: one host-side ExtensionFSWatch watch on the ledger's folder, filtered to its two names, under an
+/// extension id of its own so `stop` takes it away.
+/// #2663 (QA q1692 r2): every watch and stop runs through `run`, one FIFO path onto the main actor (the main queue),
+/// in the order they were called, so a Clear quickly followed by a set ends watched. ExtensionLedger calls them under
+/// its lock, so that order is the order of its decisions.
 struct LiveExtensionLedgerWatcher: ExtensionLedgerWatcher {
+    typealias Run = @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void
+    static let mainQueue: Run = { op in DispatchQueue.main.async { MainActor.assumeIsolated { op() } } }
+
+    /// Seam: where the operations run, in call order. Live: async on the main queue; rows collect them.
+    let run: Run
+
+    init(run: @escaping Run = LiveExtensionLedgerWatcher.mainQueue) { self.run = run }
+
     static func watchID(_ key: String) -> String { "ledger\u{1}" + key }
 
-    func watch(key: String, paths: [String], onChange: @escaping @Sendable () -> Void) {
+    func watch(key: String, target: ExtensionLedgerWatchTarget, onChange: @escaping @Sendable () -> Void) {
         let id = Self.watchID(key)
-        Task { @MainActor in
+        run {
             ExtensionFSWatch.shared.removeAll(extensionID: id)
-            for p in paths {
-                ExtensionFSWatch.shared.watch(extensionID: id, path: p, handler: "", onChange: { onChange() })
-            }
+            ExtensionFSWatch.shared.watch(extensionID: id, path: target.folder, handler: "",
+                                          onPaths: { paths, more in if target.touches(paths, more: more) { onChange() } })
         }
     }
 
     func stop(key: String) {
         let id = Self.watchID(key)
-        Task { @MainActor in ExtensionFSWatch.shared.removeAll(extensionID: id) }
+        run { ExtensionFSWatch.shared.removeAll(extensionID: id) }
     }
 }
 
@@ -246,39 +283,52 @@ final class ExtensionLedger: @unchecked Sendable {
 
     // MARK: ledger.changed
 
-    /// The files a change of the ledger at `path` touches: the database and its write-ahead log.
-    static func watchedPaths(_ path: String) -> [String] { [path, path + "-wal"] }
+    /// What a change of the ledger at `path` touches: its folder, kept to the database and its write-ahead log.
+    static func watchTarget(_ path: String) -> ExtensionLedgerWatchTarget { ExtensionLedgerWatchTarget(path) }
+
+    // #2663 (QA q1692 r1): watch and unwatch decide AND act under `lock`, and each rechecks the caller's subscribers
+    // (`wanted`) there, so a subscribe and the last unregister of one record cannot interleave between a decision and
+    // its watcher call: whichever takes `lock` second sees the other's subscriber table and the watch the first left.
+    // Lock order: this lock, then the caller's (`wanted` takes the hub's), then the paths' (startWatchLocked). Nothing
+    // holds the hub's or the paths' lock while it takes this one.
 
     /// Record `record` has a ledger.changed subscriber: its file (when one is set and allowed) is watched, and each
-    /// change calls `onChange`. A record already watched is left as it is.
-    func watch(record: String, onChange: @escaping @Sendable () -> Void) {
-        let fresh: Bool = lock.withLock {
-            guard watched[record] == nil else { return false }
+    /// change calls `onChange`. A record already watched is left as it is; so is one whose subscriber is gone again by
+    /// the time this runs (`wanted` false, read under the lock).
+    func watch(record: String, onChange: @escaping @Sendable () -> Void, wanted: () -> Bool = { true }) {
+        lock.withLock {
+            guard watched[record] == nil, wanted() else { return }
             watched[record] = onChange
-            return true
+            startWatchLocked(record, onChange)
         }
-        if fresh { startWatch(record, onChange) }
     }
 
-    /// Record `record` has no ledger.changed subscriber left: its watch stops.
-    func unwatch(record: String) {
-        let was = lock.withLock { watched.removeValue(forKey: record) != nil }
-        if was { watcher.stop(key: record) }
+    /// Record `record` may have no ledger.changed subscriber left: its watch stops, unless `wanted` (read under the
+    /// lock) says one subscribed since.
+    func unwatch(record: String, wanted: () -> Bool = { false }) {
+        lock.withLock {
+            guard watched[record] != nil, !wanted() else { return }
+            watched[record] = nil
+            watcher.stop(key: record)
+        }
     }
 
     func isWatched(_ record: String) -> Bool { lock.withLock { watched[record] != nil } }
 
     private func rewatch(_ record: String) {
-        guard let onChange = lock.withLock({ watched[record] }) else { return }
-        startWatch(record, onChange)
+        lock.withLock {
+            guard let onChange = watched[record] else { return }
+            startWatchLocked(record, onChange)
+        }
     }
 
-    private func startWatch(_ record: String, _ onChange: @escaping @Sendable () -> Void) {
+    /// Under `lock`: the watcher told to watch the record's file, or to stop when none is set or it is refused now.
+    private func startWatchLocked(_ record: String, _ onChange: @escaping @Sendable () -> Void) {
         guard let stored = paths.path(record), let path = ExtensionLedgerPaths.allowed(stored) else {
             watcher.stop(key: record)
             return
         }
-        watcher.watch(key: record, paths: Self.watchedPaths(path), onChange: onChange)
+        watcher.watch(key: record, target: Self.watchTarget(path), onChange: onChange)
     }
 
     // MARK: private

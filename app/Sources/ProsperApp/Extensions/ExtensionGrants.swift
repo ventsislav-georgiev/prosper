@@ -22,6 +22,16 @@ extension Grant {
 
     /// An action grant (`act.*`, `terminal.write`): starts off and is confirmed once per extension at first use.
     var isAction: Bool { kind == .action }
+
+    /// #2663 (QA q1692 n1): a session scope (groups or names) can narrow the grant. feed.ledger (a ledger's questions,
+    /// any project) and feed.ccpool (the pool's status) carry no session, so nothing could apply such a scope: their
+    /// scope is all, whatever is stored, it cannot be set, and Settings shows no scope editor for them.
+    var hasSessionScope: Bool {
+        switch self {
+        case .feedLedger, .feedCCPool: return false
+        default: return true
+        }
+    }
 }
 
 /// What the store needs to know about an extension: its id, its trust, whether it is bundled, and what it requests.
@@ -133,7 +143,7 @@ final class ExtensionGrantStore: @unchecked Sendable {
         if holder.isSystem { return true }
         guard holder.requested.contains(grant), let e = entry(holder.id, grant), e.granted else { return false }
         guard let session else { return true }
-        return e.scope.covers(session)
+        return scope(holder.id, grant).covers(session)
     }
 
     /// The stored entry (nil: never set). Raw: no trust or system rule applied.
@@ -141,7 +151,12 @@ final class ExtensionGrantStore: @unchecked Sendable {
         lock.withLock { table[id]?[grant.rawValue] }
     }
 
-    func scope(_ id: String, _ grant: Grant) -> GrantScope { entry(id, grant)?.scope ?? .all }
+    /// The scope `grant` is held with: the stored one, or all when none is stored or the grant has no session scope
+    /// (#2663, QA q1692 n1: a scope stored for feed.ledger or feed.ccpool by an older build is ignored).
+    func scope(_ id: String, _ grant: Grant) -> GrantScope {
+        guard grant.hasSessionScope else { return .all }
+        return entry(id, grant)?.scope ?? .all
+    }
 
     /// An action grant still waiting for its one first-use answer (requested, not answered, the holder can hold it).
     func needsFirstUse(_ holder: GrantHolder, _ grant: Grant) -> Bool {
@@ -202,9 +217,10 @@ final class ExtensionGrantStore: @unchecked Sendable {
     /// Sets the scope of a stored or new entry (its granted state stays). Untrusted, system or not requested: false.
     /// An empty group or name list is refused: it would read as "no session" with the grant still shown on.
     /// A scope that changes posts `didChangeScope` (narrowed or widened alike: open feeds re-filter their rows).
+    /// #2663 (QA q1692 n1): a grant with no session scope (feed.ledger, feed.ccpool) takes none: false.
     @discardableResult
     func setScope(_ holder: GrantHolder, _ grant: Grant, _ scope: GrantScope) -> Bool {
-        guard holder.trusted, !holder.isSystem, holder.requested.contains(grant) else { return false }
+        guard holder.trusted, !holder.isSystem, holder.requested.contains(grant), grant.hasSessionScope else { return false }
         if scope != .all, scope.values.isEmpty { return false }
         let changed = mutate(holder.id) { row -> Bool in
             var e = row[grant.rawValue] ?? GrantEntry(granted: false)

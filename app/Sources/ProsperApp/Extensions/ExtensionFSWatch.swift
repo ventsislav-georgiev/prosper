@@ -272,6 +272,9 @@ final class ExtensionFSWatch {
         let handler: String
         /// A host-side watch (#870 managed-config refresh): called instead of a Lua handler.
         let onChange: (@MainActor () -> Void)?
+        /// #2663 (QA q1692 r4): a host-side watch told the window's changed paths and the count past the cap (the
+        /// ledger feed watches a folder and keeps two names of it). Called instead of `onChange` and the handler.
+        let onPaths: (@MainActor ([String], Int) -> Void)?
         /// #921: the watcher is below the system tier, so changes under a secret path are dropped.
         let hideSecrets: Bool
         var stream: FSEventStreamRef?
@@ -282,11 +285,12 @@ final class ExtensionFSWatch {
         var more = 0
         var flushScheduled = false
         init(key: String, extensionID: String, handler: String, onChange: (@MainActor () -> Void)? = nil,
-             hideSecrets: Bool = false) {
+             onPaths: (@MainActor ([String], Int) -> Void)? = nil, hideSecrets: Bool = false) {
             self.key = key
             self.extensionID = extensionID
             self.handler = handler
             self.onChange = onChange
+            self.onPaths = onPaths
             self.hideSecrets = hideSecrets
         }
     }
@@ -343,15 +347,17 @@ final class ExtensionFSWatch {
         }
     }
 
-    /// Start (or replace) a watch on `path` for `extensionID`, firing `handler`.
+    /// Start (or replace) a watch on `path` for `extensionID`, firing `handler`. `onPaths` (#2663): a host-side watch
+    /// told the changed paths; nil for every other caller, which behave as before.
     func watch(extensionID: String, path: String, handler: String, onChange: (@MainActor () -> Void)? = nil,
-               hideSecrets: Bool = false) {
+               onPaths: (@MainActor ([String], Int) -> Void)? = nil, hideSecrets: Bool = false) {
         let p = Self.resolved(path), k = "\(extensionID)\u{1}\(p)", t = Self.textKey(extensionID, path)
         // The same text watched before a symlink in it was retargeted is replaced too (R983-1-q1).
         if let old = Self.live.withLock({ $0.keyOfText[t] }) { remove(old) }
         remove(k) // replace any existing watch on this path, under any spelling
 
-        let entry = Entry(key: k, extensionID: extensionID, handler: handler, onChange: onChange, hideSecrets: hideSecrets)
+        let entry = Entry(key: k, extensionID: extensionID, handler: handler, onChange: onChange, onPaths: onPaths,
+                          hideSecrets: hideSecrets)
         var ctx = FSEventStreamContext(
             version: 0,
             info: Unmanaged.passUnretained(entry).toOpaque(),
@@ -456,7 +462,7 @@ final class ExtensionFSWatch {
         entry.more = 0
         let k = entry.key
         guard entries[k] === entry, !Self.unwatching.withLock({ $0[k] != nil }) else { return }
-        if let onChange = entry.onChange { onChange() } else {
+        if let onPaths = entry.onPaths { onPaths(paths, more) } else if let onChange = entry.onChange { onChange() } else {
             invoke?(entry.extensionID, entry.handler, Self.payloadJSON(paths, more: more),
                     FSWatchRun(key: k, generation: entry.generation))
         }

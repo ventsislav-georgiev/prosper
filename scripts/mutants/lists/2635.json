@@ -33,8 +33,8 @@
   {
    "name": "builtin-scope-stored",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
-   "old": "scope: holder.isSystem ? .all : (e?.scope ?? .all),",
-   "new": "scope: e?.scope ?? .all,",
+   "old": "scope: holder.isSystem ? .all : store.scope(holder.id, g),",
+   "new": "scope: store.entry(holder.id, g)?.scope ?? .all,",
    "expect": "killed"
   },
   {
