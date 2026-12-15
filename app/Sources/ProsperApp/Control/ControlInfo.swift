@@ -18,6 +18,8 @@ enum ControlInfo {
         return AgentDiagnostics.text(prosper: AppInfo.shortVersion, dch: "", version: nil, counts: [:], errors: [])
     }
     static var probe: @MainActor () async -> AppUpdater.Probe? = { await AppUpdater.shared.probeForUpdate() }
+    /// #2641: this process's single-owner role (nil before the lock started).
+    static var engineRole: @MainActor () -> EngineRole? = { EngineOwnerGate.shared.role }
     static var install: @MainActor () async -> AppUpdater.Install = { await AppUpdater.shared.installNow() }
 
     // MARK: - notify
@@ -86,7 +88,18 @@ enum ControlInfo {
         return secretShaped.stringByReplacingMatches(in: text, range: r, withTemplate: "[removed]")
     }
 
-    static func diagnostics() -> ControlJSON { .object(["text": .string(scrub(diagnosticsText()))]) }
+    static func diagnostics() -> ControlJSON {
+        .object(["text": .string(scrub(diagnosticsText())), "engineRole": engineRoleJSON(engineRole())])
+    }
+
+    /// #2641: the single-owner role ({"role": "owner" | "follower" | "unstarted", "ownerPid": the holder's pid or null}).
+    static func engineRoleJSON(_ role: EngineRole?) -> ControlJSON {
+        switch role {
+        case .owner?: return .object(["role": .string("owner"), "ownerPid": .number(Double(getpid()))])
+        case .follower(let pid)?: return .object(["role": .string("follower"), "ownerPid": pid.map { ControlJSON.number(Double($0)) } ?? .null])
+        case nil: return .object(["role": .string("unstarted"), "ownerPid": .null])
+        }
+    }
 
     // MARK: - updates.check
 
@@ -149,7 +162,7 @@ extension ControlRegistry {
         ]) { _, a in try ControlInfo.notify(a) })
         r.register(ControlCommand(name: "stats.get", summary: "System Stats headline numbers (cpu, memory, disk, network, gpu, power, battery, temperature); only the modules that are on.",
                                   args: [:], mutates: false) { _, _ in ControlInfo.stats() })
-        r.register(ControlCommand(name: "diagnostics", summary: "The Agent Sessions Diagnostics text: versions, tier counts, last parse errors (secret-shaped text removed).",
+        r.register(ControlCommand(name: "diagnostics", summary: "The Agent Sessions Diagnostics text: versions, tier counts, last parse errors (secret-shaped text removed); engineRole: this Prosper's single-owner role and the owner's pid.",
                                   args: [:], mutates: false) { _, _ in ControlInfo.diagnostics() })
         r.register(ControlCommand(name: "updates.check", summary: "Ask whether a newer Prosper exists. Check only: nothing is downloaded or installed.",
                                   args: [:], mutates: false,

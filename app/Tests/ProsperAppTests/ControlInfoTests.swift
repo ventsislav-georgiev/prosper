@@ -136,6 +136,25 @@ final class ControlInfoTests: XCTestCase {
         XCTAssertTrue(t.contains("Prosper 1.0") && t.contains("Tiers: specific=1") && t.contains("[removed]"), t)
     }
 
+    /// #2641: engineRole carries this Prosper's single-owner role and the owner's pid (its own when it owns).
+    func testDiagnosticsCarriesTheEngineRole() async {
+        let saved = ControlInfo.engineRole
+        defer { ControlInfo.engineRole = saved }
+        ControlInfo.diagnosticsText = { "Prosper 1.0" }
+        let rows: [(EngineRole?, ControlJSON)] = [
+            (.owner, .object(["role": .string("owner"), "ownerPid": .number(Double(getpid()))])),
+            (.follower(ownerPID: 4242), .object(["role": .string("follower"), "ownerPid": .number(4242)])),
+            (.follower(ownerPID: nil), .object(["role": .string("follower"), "ownerPid": .null])),
+            (nil, .object(["role": .string("unstarted"), "ownerPid": .null])),
+        ]
+        for (role, want) in rows {
+            ControlInfo.engineRole = { role }
+            let r = await call("diagnostics")
+            XCTAssertEqual(obj(r)["engineRole"], want, "\(String(describing: role))")
+            XCTAssertEqual(obj(r)["text"], .string("Prosper 1.0"))
+        }
+    }
+
     func testDiagnosticsKeepsAnOrdinaryReport() {
         let text = AgentDiagnostics.text(prosper: "1.0", dch: "1.23.0", version: "2.0.1", counts: [:], errors: ["2.0.1: unknown block"])
         XCTAssertEqual(ControlInfo.scrub(text), text)

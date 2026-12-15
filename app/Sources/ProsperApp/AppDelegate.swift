@@ -110,6 +110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // quicklink form, shortcut recorder). Set before any window appears.
         installEditMenu()
 
+        // #2641: the single-owner lock (docs/prosper-as-library.md §2.5), before the session poller starts (the island's
+        // reload below): only the owner moves dch masters, writes the dch config and answers permission prompts.
+        startEngineOwnerLock()
+
         // `prosper agent <prompt>` CLI: listen for kicks from CLI invocations and
         // drain prompts queued while the app was down. See AgentCLI.
         AgentCLI.observeAndDrain()
@@ -1279,6 +1283,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CodexHarness.killLiveGroupsBlocking(grace: 1)
         // #2163: the island's and the window's `dch --ls-json --follow` children, each by its own pid.
         AgentRemoteFollowChild.stopAll()
+        // #2641: a follower Prosper may take the lock at once (it watches this pid's exit too).
+        EngineOwnerLock.shared?.close()
         // Release every extension's native resources (power assertions, pmset lid
         // override) so a "disable sleep" can never outlive the app.
         for record in extensions.records {
@@ -1292,6 +1298,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Sparkle's install-on-quit) has already run, so cut exit() short before
         // the static-destructor pass. The kernel reclaims Metal/heap state anyway.
         atexit { _exit(0) }
+    }
+
+    /// #2641: takes the session-owner lock (or follows its holder) for this Prosper. A follower promoted later resumes
+    /// the owner-only work at once (the master move check runs once). Never under XCTest: no row touches the real lock
+    /// or posts a distributed notification.
+    private func startEngineOwnerLock() {
+        guard NSClassFromString("XCTestCase") == nil, EngineOwnerLock.shared == nil else { return }
+        let lock = EngineOwnerLock(bundleID: Bundle.main.bundleIdentifier, version: AppInfo.shortVersion,
+                                   channel: DistributedEngineYieldChannel())
+        EngineOwnerLock.shared = lock
+        lock.start()
+        // After start: the first role needs no resume (the island is not built yet; its reload runs the gated work).
+        lock.onRoleChange = { role in
+            if role == .owner { AgentIslandController.shared.engineOwnerPromoted() }
+        }
     }
 
     // MARK: - Actions

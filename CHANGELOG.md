@@ -32,6 +32,9 @@ tag from the now-released section and put it on the new top draft.
   revoke and audit grants through ctl. (#2624)
 - Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when
   another account has room, even one a little behind on its weekly pace. (#2647)
+- Agent Sessions: when two Prosper builds run at once, such as a dev build beside the installed app, only one moves
+  sessions onto the bundled dch, writes the dch config and answers permission prompts. The installed Prosper always
+  takes that role, and `ctl diagnostics` shows which build has it. (#2641)
 
 ## v2.198.0
 

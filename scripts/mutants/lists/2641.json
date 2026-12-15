@@ -1,0 +1,334 @@
+{
+ "entry": 2641,
+ "filter": "EngineOwnerLockTests|ControlInfoTests/testDiagnosticsCarriesTheEngineRole|AgentPoolGuardTests|CCPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "mutants": [
+  {
+   "name": "2641-gate-follower-allows",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        if first { skipped(work, pid) }\n        return false\n",
+   "new": "        if first { skipped(work, pid) }\n        return true\n",
+   "expect": "killed",
+   "note": "testTheGateAllowsTheOwnerAndBeforeStartAndLogsEachSkipOnce: a follower is allowed"
+  },
+  {
+   "name": "2641-gate-logs-every-skip",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        if first { skipped(work, pid) }",
+   "new": "        if true { skipped(work, pid) }",
+   "expect": "killed",
+   "note": "testTheGateAllowsTheOwnerAndBeforeStartAndLogsEachSkipOnce: 9 lines, not 3"
+  },
+  {
+   "name": "2641-gate-promotion-keeps-logged",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "            if role == .owner { $0.logged = [] }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheGateAllowsTheOwnerAndBeforeStartAndLogsEachSkipOnce: no fourth line after a promotion"
+  },
+  {
+   "name": "2641-flock-failure-ignored",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard flock(file.fd, LOCK_EX | LOCK_NB) == 0 else { return false }",
+   "new": "        _ = flock(file.fd, LOCK_EX | LOCK_NB)",
+   "expect": "killed",
+   "note": "testASecondLockInTheSameProcessFails: the second lock reads owner"
+  },
+  {
+   "name": "2641-no-record-write",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        writeRecord()\n        stopFollowing()\n",
+   "new": "        stopFollowing()\n",
+   "expect": "killed",
+   "note": "testASecondLockInTheSameProcessFails: no record (and the follower's ownerPID is nil)"
+  },
+  {
+   "name": "2641-folder-mode-755",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "attributes: [.posixPermissions: 0o700])",
+   "new": "attributes: [.posixPermissions: 0o755])",
+   "expect": "killed",
+   "note": "testASecondLockInTheSameProcessFails: folder mode 0755"
+  },
+  {
+   "name": "2641-close-keeps-fd",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "            _ = flock(file.fd, LOCK_UN)\n            Darwin.close(file.fd)\n            file.fd = -1\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheLockIsReleasedOnCloseAndOnDeinit: the next lock cannot take it after close"
+  },
+  {
+   "name": "2641-deinit-keeps-fd",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "    deinit { if fd >= 0 { Darwin.close(fd) } }",
+   "new": "    deinit { }",
+   "expect": "killed",
+   "note": "testTheLockIsReleasedOnCloseAndOnDeinit: the lock after the holder's deinit follows"
+  },
+  {
+   "name": "2641-start-twice",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "    func start() {\n        guard role == nil else { return }\n",
+   "new": "    func start() {\n",
+   "expect": "killed",
+   "note": "testTheLockIsReleasedOnCloseAndOnDeinit: a closed lock starts again as owner"
+  },
+  {
+   "name": "2641-retry-when-closed",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "    func retry() {\n        guard cancelRetry != nil else { return }\n",
+   "new": "    func retry() {\n",
+   "expect": "killed",
+   "note": "testTheLockIsReleasedOnCloseAndOnDeinit: a closed lock's retry takes the lock"
+  },
+  {
+   "name": "2641-retry-ignores-yield",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        if let y = yieldedTo, isAlive(y) { return }   // never take it back from the release build while it runs\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAYieldIsHonouredByANonReleaseHolder: the dev build retakes the lock on its retry"
+  },
+  {
+   "name": "2641-no-exit-watch",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "            cancelWatch = watchExit(owner) { [weak self] in self?.ownerExited(owner) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAFollowerIsPromotedAfterTheOwnerReleases (viaExit) and testASecondLockInTheSameProcessFails: nothing watched"
+  },
+  {
+   "name": "2641-no-retry-timer",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "            cancelRetry = every(Self.retryInterval) { [weak self] in self?.retry() }\n",
+   "new": "            cancelRetry = {}\n",
+   "expect": "killed",
+   "note": "testASecondLockInTheSameProcessFails (intervals) and testAFollowerIsPromotedAfterTheOwnerReleases (tick)"
+  },
+  {
+   "name": "2641-retry-armed-each-time",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        if cancelRetry == nil {\n            cancelRetry = every(",
+   "new": "        if true {\n            cancelRetry = every(",
+   "expect": "killed",
+   "note": "testAFollowerIsPromotedAfterTheOwnerReleases: the retry is armed twice"
+  },
+  {
+   "name": "2641-own-pid-is-owner",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "owner = holder.map(\\.pid).flatMap { $0 != me ? $0 : nil }",
+   "new": "owner = holder.map(\\.pid)",
+   "expect": "killed",
+   "note": "testAnUnreadableRecordLeavesTheOwnerUnknown: its own pid named as owner"
+  },
+  {
+   "name": "2641-dev-asks-too",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard isRelease, holder?.bundleId != Self.releaseBundleID, let channel else { return }",
+   "new": "        guard holder?.bundleId != Self.releaseBundleID, let channel else { return }",
+   "expect": "killed",
+   "note": "testAYieldIsIgnoredByAReleaseHolder: a dev follower posts"
+  },
+  {
+   "name": "2641-asks-a-release-holder",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard isRelease, holder?.bundleId != Self.releaseBundleID, let channel else { return }",
+   "new": "        guard isRelease, let channel else { return }",
+   "expect": "killed",
+   "note": "testAReleaseFollowerNeverAsksAReleaseHolder: it posts"
+  },
+  {
+   "name": "2641-no-quick-retry",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        quickRetry(Self.yieldRetries)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAYieldIsHonouredByANonReleaseHolder: no quick retry queued"
+  },
+  {
+   "name": "2641-quick-retry-unbounded",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard left > 0 else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testQuickRetriesAreBoundedAndStopOnClose: a sixth delay is queued"
+  },
+  {
+   "name": "2641-quick-retry-when-closed",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "            guard let self, self.cancelRetry != nil else { return }",
+   "new": "            guard let self else { return }",
+   "expect": "killed",
+   "note": "testQuickRetriesAreBoundedAndStopOnClose: the closed lock takes it on the pending quick retry"
+  },
+  {
+   "name": "2641-exit-keeps-yielded",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        if yieldedTo == owner { yieldedTo = nil }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAYieldIsHonouredByANonReleaseHolder: the exit event while kill(0) still finds the pid promotes nothing"
+  },
+  {
+   "name": "2641-release-holder-yields",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard from != pid, role == .owner, !isRelease else { return }",
+   "new": "        guard from != pid, role == .owner else { return }",
+   "expect": "killed",
+   "note": "testAYieldIsIgnoredByAReleaseHolder: the release holder follows"
+  },
+  {
+   "name": "2641-own-pid-yields",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard from != pid, role == .owner, !isRelease else { return }",
+   "new": "        guard role == .owner, !isRelease else { return }",
+   "expect": "killed",
+   "note": "testAYieldIsIgnoredByAReleaseHolder: a request with its own pid demotes it"
+  },
+  {
+   "name": "2641-follower-yields",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard from != pid, role == .owner, !isRelease else { return }",
+   "new": "        guard from != pid, !isRelease else { return }",
+   "expect": "killed",
+   "note": "testAYieldIsIgnoredByAReleaseHolder: the follower's ownerPID becomes the asker"
+  },
+  {
+   "name": "2641-yield-keeps-lock",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        _ = flock(file.fd, LOCK_UN)   // -1 (unlocked owner): EBADF, nothing held\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAYieldIsHonouredByANonReleaseHolder: the release build's quick retry cannot take it"
+  },
+  {
+   "name": "2641-unopenable-follows",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "            setRole(.owner)\n            return true\n        }\n        guard flock",
+   "new": "            return false\n        }\n        guard flock",
+   "expect": "killed",
+   "note": "testAnUnopenableLockRunsAsOwner"
+  },
+  {
+   "name": "2641-record-pid-1",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "Data(buf[0..<n])), rec.pid > 1 else { return nil }",
+   "new": "Data(buf[0..<n])) else { return nil }",
+   "expect": "killed",
+   "note": "testAnUnreadableRecordLeavesTheOwnerUnknown: pid 1 named as owner"
+  },
+  {
+   "name": "2641-record-unbounded",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard n > 0, n <= Self.maxRecordBytes else { return nil }",
+   "new": "        guard n > 0 else { return nil }",
+   "expect": "killed",
+   "note": "testAnUnreadableRecordLeavesTheOwnerUnknown: the 5000-byte record (truncated read, still JSON) names 4242"
+  },
+  {
+   "name": "2641-pid-text-zero",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "let v = Int32(text), v > 1 else { return nil }",
+   "new": "let v = Int32(text), v >= 0 else { return nil }",
+   "expect": "killed",
+   "note": "testYieldPidParsing: 0 and 1 parse"
+  },
+  {
+   "name": "2641-pid-text-plus",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "guard text.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),   // Int32(\"+5\") would parse\n",
+   "new": "guard\n",
+   "expect": "killed",
+   "note": "testYieldPidParsing: +5 parses"
+  },
+  {
+   "name": "2641-role-not-announced",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        onRoleChange(r)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheLockIsReleasedOnCloseAndOnDeinit and testAFollowerIsPromotedAfterTheOwnerReleases: roles empty"
+  },
+  {
+   "name": "2641-gate-not-set",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        gate.set(r)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheLockSetsItsGate"
+  },
+  {
+   "name": "2641-master-move-ungated",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "guard !sessions.isEmpty, backendIsDefault(), engineOwner(.masterMove) else { return }",
+   "new": "guard !sessions.isEmpty, backendIsDefault() else { return }",
+   "expect": "killed",
+   "note": "testTheMasterMoveRunsOnlyForTheOwner: the follower restarts the master"
+  },
+  {
+   "name": "2641-config-ungated",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        guard engineOwner(.dchConfig) else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheDchConfigIsWrittenOnlyByTheOwner: the follower writes the file"
+  },
+  {
+   "name": "2641-prompt-entry-ungated",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        guard engineOwner(.promptAnswer) else {\n",
+   "new": "        guard true else {\n",
+   "expect": "killed",
+   "note": "testPromptsAreAnsweredOnlyByTheOwner: the follower holds the row (checking)"
+  },
+  {
+   "name": "2641-prompt-letgo-keeps-hold",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "            guard autoAllow[key] != nil else { return }\n            autoAllow[key] = nil\n            dropAllowedNote(key)\n",
+   "new": "            guard autoAllow[key] != nil else { return }\n",
+   "expect": "killed",
+   "note": "testAHeldRowIsLetGoAfterAYield: still held after the verify"
+  },
+  {
+   "name": "2641-prompt-send-ungated",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "{ on() && owner(.promptAnswer) && claude.withLock",
+   "new": "{ on() && claude.withLock",
+   "expect": "killed",
+   "note": "testAYieldDuringACheckStopsTheSend: 1 is typed"
+  },
+  {
+   "name": "2641-promotion-no-follow",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        followBundledDch(store.sessions)\n        autoAllowChanged()\n",
+   "new": "        autoAllowChanged()\n",
+   "expect": "killed",
+   "note": "testPromotionRunsTheMasterMoveCheck: no restart"
+  },
+  {
+   "name": "2641-promotion-no-resume",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        followBundledDch(store.sessions)\n        autoAllowChanged()\n",
+   "new": "        followBundledDch(store.sessions)\n",
+   "expect": "killed",
+   "note": "testTheDchConfigIsWrittenOnlyByTheOwner and testPromptsAreAnsweredOnlyByTheOwner: promotion writes and answers nothing"
+  },
+  {
+   "name": "2641-diag-no-field",
+   "file": "app/Sources/ProsperApp/Control/ControlInfo.swift",
+   "old": ", \"engineRole\": engineRoleJSON(engineRole())])",
+   "new": "])",
+   "expect": "killed",
+   "note": "ControlInfoTests/testDiagnosticsCarriesTheEngineRole: no engineRole"
+  },
+  {
+   "name": "2641-diag-owner-pid-null",
+   "file": "app/Sources/ProsperApp/Control/ControlInfo.swift",
+   "old": "\"ownerPid\": .number(Double(getpid()))])",
+   "new": "\"ownerPid\": .null])",
+   "expect": "killed",
+   "note": "ControlInfoTests/testDiagnosticsCarriesTheEngineRole: the owner row's pid"
+  }
+ ]
+}

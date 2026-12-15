@@ -5,8 +5,8 @@
   {
    "name": "B1",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "guard !sessions.isEmpty, backendIsDefault() else { return }",
-   "new": "guard !sessions.isEmpty else { return }",
+   "old": "guard !sessions.isEmpty, backendIsDefault(), engineOwner(.masterMove) else { return }",
+   "new": "guard !sessions.isEmpty, engineOwner(.masterMove) else { return }",
    "expect": "killed"
   },
   {

@@ -47,8 +47,8 @@
   {
    "name": "scrub_off",
    "file": "app/Sources/ProsperApp/Control/ControlInfo.swift",
-   "old": "diagnostics() -> ControlJSON { .object([\"text\": .string(scrub(diagnosticsText()))]) }",
-   "new": "diagnostics() -> ControlJSON { .object([\"text\": .string(diagnosticsText())]) }",
+   "old": ".object([\"text\": .string(scrub(diagnosticsText())), \"engineRole\"",
+   "new": ".object([\"text\": .string(diagnosticsText()), \"engineRole\"",
    "expect": "killed"
   },
   {

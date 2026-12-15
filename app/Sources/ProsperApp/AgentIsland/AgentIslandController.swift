@@ -2237,6 +2237,10 @@ final class AgentIslandController {
     var spawnShim: @MainActor () -> DchShimBackend? = { SessionBackends.shim }
     /// #2494 (Q1): whether the session backend is the bundled dch; a dch shim never gets the master move.
     var backendIsDefault: @MainActor () -> Bool = { SessionBackends.current.isDefault }
+    /// #2641 seam: whether this process is the session owner for one kind of owner-only work (the master move, the dch
+    /// config write, Always allow). EngineOwnerGate: true before the lock started (so under XCTest); a follower logs each
+    /// kind once. Read on main and, right before an automatic send, on `queue`.
+    var engineOwner: @Sendable (EngineOwnerWork) -> Bool = { EngineOwnerGate.shared.allows($0) }
     var runFollow: @Sendable (_ path: String, _ args: [String], _ env: [String: String]) -> Data? = {
         DchCommand.runIsland(args: $1, env: $2, path: $0, timeout: DchActionRunner.restartBound)
     }
@@ -2248,8 +2252,9 @@ final class AgentIslandController {
     /// #2378: every local master older than the dch Prosper ships moves onto it (masters only; agents keep running).
     /// Probes the bundled and control binaries once (off main) for followTarget, then runs followJobs' restarts with it off the poll queue and logs dch's
     /// master lines (a master that could not move says why there). A row tried at this version is not tried again.
-    private func followBundledDch(_ sessions: [AgentSession]) {
-        guard !sessions.isEmpty, backendIsDefault() else { return }
+    /// #2641: the session owner only (internal for the gate's row).
+    func followBundledDch(_ sessions: [AgentSession]) {
+        guard !sessions.isEmpty, backendIsDefault(), engineOwner(.masterMove) else { return }
         guard let bin = followBin else {
             followBin = .some(nil)   // probing; a list meanwhile waits for the answer
             let probe = bundledDch, control = controlDch
@@ -2326,6 +2331,8 @@ final class AgentIslandController {
     /// plain X.Y.Z, or a dir's `--ls-json` times out or does not parse (DchConfigWriter.holdsTrue): false is written
     /// meanwhile, and checkAutoAllow syncs again when the newest list's masters move in or out of that set.
     func syncDchConfig() {
+        // #2641: the session owner only, the file and a shim's config-set alike (two writers overwrite each other's lines).
+        guard engineOwner(.dchConfig) else { return }
         // #2495: with a dch shim its `config-set` carries the same values, only the keys its `config_keys` lists (F3; no dch
         // config file is read or written, the file's group lines are never adopted); the rest is not sent (Settings says so).
         let shimSeam = actionShim
@@ -2582,6 +2589,15 @@ final class AgentIslandController {
         layout()
     }
 
+    /// #2641: this process became the session owner (a follower promoted): the master move check runs once on the newest
+    /// list, then what a toggle runs (the dch config, the blocked rows' checks, the cards). With the island not built
+    /// (store nil, as at launch, where the lock starts first) nothing: its reload does all of it.
+    func engineOwnerPromoted() {
+        guard let store else { return }
+        followBundledDch(store.sessions)
+        autoAllowChanged()
+    }
+
     /// The row's activity now (the held-back list's when collapsed).
     private func activity(_ key: AgentSessionKey) -> TimeInterval {
         (deferred ?? store?.sessions)?.first { $0.key == key }?.activity ?? 0
@@ -2593,6 +2609,16 @@ final class AgentIslandController {
     private func startAutoAllow(_ key: AgentSessionKey, answered: Bool, screen: (text: String, act: TimeInterval)? = nil,
                                 retaken: Bool = false) {
         guard autoAllowOn() else { return autoAllowChanged() }   // QA #581 F3: switched off meanwhile
+        // #2641: every way in (a fresh check, a re-read, the verify) passes here: a follower answers nothing, as with the
+        // setting off. A row held until now is let go (Needs input and its card); the owner's island answers it.
+        guard engineOwner(.promptAnswer) else {
+            guard autoAllow[key] != nil else { return }
+            autoAllow[key] = nil
+            dropAllowedNote(key)
+            publish()
+            refreshCards()
+            return layout()
+        }
         // #935 (QA #849 INFO-2): every way in asks first. A session the newest list names no Claude Code in is
         // never checked or held: its card and Needs input, as with the setting off; one held until now
         // (a re-read, the verify, a stand-down, a taken-back re-run) is left to the human.
@@ -2624,7 +2650,8 @@ final class AgentIslandController {
         // a session whose newest list no longer names a Claude Code is left to the human.
         // #781 rider: and a list of its dir read now, on this queue, must still name one (the newest poll is up to 2 s old).
         let relist = claudeNow
-        let isOn: @Sendable () -> Bool = { on() && claude.withLock { $0.contains(key) } && relist(key) }
+        let owner = engineOwner   // #2641: a yield while the check is on the queue stops the send
+        let isOn: @Sendable () -> Bool = { on() && owner(.promptAnswer) && claude.withLock { $0.contains(key) } && relist(key) }
         let recent = (allowed[key] ?? []).filter { t.timeIntervalSince($0.at) < Self.loopWindow }.map(\.prompt)
         // #792: a fresh blocked stretch only; the re-read after Prosper's own answer stays Prosper's.
         let master = answered ? "" : store?.sessions.first { $0.key == key }?.version ?? ""
