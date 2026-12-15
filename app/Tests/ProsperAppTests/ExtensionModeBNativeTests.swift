@@ -203,8 +203,8 @@ final class ExtensionModeBNativeTests: XCTestCase {
     }
 
     /// A Lua extension of the same id installed later forms ONE record: the Lua record, one Trust switch (it lands
-    /// untrusted, so the record waits for Trust), one grant set holding the union; the install keeps the app's grants.
-    /// Uninstalling the Lua half then leaves the native-only record with the app's grants.
+    /// untrusted, so the record waits for Trust), one grant set holding the union; #2665: the first join resets the
+    /// app's grants. Uninstalling the Lua half then leaves the native-only record with the app's grants.
     func testALaterLuaInstallFormsOneRecordAndItsUninstallLeavesTheNativeOne() async throws {
         let f = try registry()
         try addNative(f)
@@ -212,7 +212,7 @@ final class ExtensionModeBNativeTests: XCTestCase {
         XCTAssertEqual(rec.manifest.extension.native, NativeHalf(app: appID), "[extension.native] is read")
         XCTAssertEqual(f.reg.nativeOnlyRecords().count, 0, "one record: the Lua row")
         XCTAssertEqual(f.reg.modeBRecords(f.reg.modeBIdentities).count, 0, "the Lua half is not trusted yet")
-        XCTAssertTrue(held(f, .feedPRs), "the install keeps the app's grants")
+        XCTAssertFalse(held(f, .feedPRs), "#2665: the first join resets the app's grants")
         try f.reg.trust(id: ext)
         let recs = f.reg.modeBRecords(f.reg.modeBIdentities)
         XCTAssertEqual(recs.count, 1)
@@ -319,7 +319,9 @@ final class ExtensionModeBNativeTests: XCTestCase {
             XCTAssertEqual(e.localizedDescription, "Not installed: \(ext): \(bundle) Nothing was changed.")
         }
         // an update: the installed half (no table) stays when the new version names another app
-        _ = try f.reg.installLocal(from: try luaSource())
+        let joined = try f.reg.installLocal(from: try luaSource())
+        try f.reg.trust(id: ext)
+        _ = f.reg.grantStore.grantFeeds(f.reg.grantHolder(for: joined))   // #2665: the join reset the app's; on again
         XCTAssertThrowsError(try f.reg.installLocal(from: try luaSource(grants: ["feed.ccpool"], native: "app = \"io.example.Other\"")))
         XCTAssertEqual(f.reg.record(id: ext)?.manifest.requestedGrants, [.feedQuestions, .feedSessions])
         XCTAssertTrue(held(f, .feedPRs), "the app keeps its grants")
@@ -492,8 +494,9 @@ final class ExtensionModeBNativeTests: XCTestCase {
         fl.add()
         _ = try XCTUnwrap(fl.pending, fl.status ?? "")
         fl.enable()
-        _ = try f.reg.installLocal(from: try luaSource(grants: ["feed.ledger"]))
+        let rec = try f.reg.installLocal(from: try luaSource(grants: ["feed.ledger"]))
         try f.reg.trust(id: ext)
+        _ = f.reg.grantStore.grantFeeds(f.reg.grantHolder(for: rec))   // #2665: the join reset the app's; on again
         XCTAssertTrue(held(f, .feedLedger))
         let w = try setLedgerPath(f)
         try await f.reg.uninstall(id: ext)
@@ -575,6 +578,7 @@ final class ExtensionModeBNativeTests: XCTestCase {
         let rec = try f.reg.installLocal(from: try luaSource())
         try f.reg.trust(id: ext)
         XCTAssertEqual(f.reg.grantHolder(for: rec).requested, [.feedQuestions, .feedSessions, .feedPRs, .actAnswer])
+        _ = f.reg.grantStore.grantFeeds(f.reg.grantHolder(for: rec))   // #2665: the join reset the app's; on again
         let grants = await ctl(f, "extensions.grants", ["id": .string(ext)])
         XCTAssertEqual(requested(grants), [.string("feed.questions"), .string("feed.sessions"), .string("feed.prs"),
                                            .string("act.answer")])
@@ -584,5 +588,191 @@ final class ExtensionModeBNativeTests: XCTestCase {
         let list = await ctl(f, "extensions.list", [:])
         guard case .object(let o)? = list.result, case .array(let rows)? = o["extensions"] else { return XCTFail("\(list)") }
         XCTAssertEqual(rows.count, 1, "one record")
+    }
+
+    // MARK: #2665 (QA q1699 r1-r3): a later Lua half inherits nothing; replacing an added app
+
+    private let otherID = "io.example.Other"
+    private let hashB = String(repeating: "cd", count: 20)
+    private var appHolder: GrantHolder {
+        GrantHolder(id: ext, trusted: true, isSystem: false, requested: [.feedSessions, .feedPRs, .terminalRead])
+    }
+
+    /// An added app (ad-hoc) holding feed.sessions (scoped) and terminal.read, plus a ledger path. Returns its watcher.
+    @discardableResult
+    private func addHoldingApp(_ f: Fixture, grants: [Any] = ["feed.sessions", "terminal.read"],
+                               signature: ModeBAppSignature? = nil) throws -> StopWatcher {
+        let fl = flow(f, pick: try app(grants: grants), signature: signature ?? adHocSig)
+        fl.add()
+        _ = try XCTUnwrap(fl.pending, fl.status ?? "")
+        fl.enable()
+        XCTAssertTrue(f.reg.grantStore.setGrant(appHolder, .terminalRead, true))
+        XCTAssertTrue(f.reg.grantStore.setScope(appHolder, .feedSessions, .names(["api"])))
+        XCTAssertTrue(held(f, .feedSessions))
+        XCTAssertTrue(held(f, .terminalRead))
+        return try setLedgerPath(f)
+    }
+
+    private func revokes(_ f: Fixture, _ reason: String) -> [String] {
+        f.log.read(ext: ext, limit: 50).filter { $0.op == "revoke" && $0.detail == reason }.map(\.grant).sorted()
+    }
+
+    /// r1, r2: a Lua extension of the app's id with no [extension.native] installed after the app: nothing is granted
+    /// after the install nor after Trust (one "joined" audit line per grant, scopes gone), the ledger path goes, and
+    /// Settings > Extensions says why the app's row went.
+    func testALuaHalfJoiningAnAppStartsWithNoGrant() throws {
+        let f = try registry()
+        let w = try addHoldingApp(f)
+        let rec = try f.reg.installLocal(from: try luaSource())
+        XCTAssertFalse(rec.trusted, "it waits for Trust")
+        XCTAssertFalse(held(f, .feedSessions), "the install takes the app's grants")
+        XCTAssertFalse(held(f, .terminalRead))
+        XCTAssertEqual(f.reg.grantStore.storedGrants(ext), [], "their scopes go too")
+        XCTAssertEqual(revokes(f, ExtensionRegistry.joinedReason), ["feed.sessions", "terminal.read"])
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil)
+        XCTAssertEqual(w.stops, [ext])
+        XCTAssertEqual(f.reg.uninstallNotices, ["Board's app was connected on its own; it now belongs to the extension and its "
+                                                + "grants were reset: it works again once the extension is trusted and its "
+                                                + "grants are switched on."])
+        XCTAssertEqual(ExtensionRegistry.joinedAppNotice("Bo\u{202E}ard"), ExtensionRegistry.joinedAppNotice("Board"),
+                       "the title is outside data")
+        XCTAssertEqual(f.reg.joinNotice(installed: ext), f.reg.uninstallNotices.last, "the install result carries it")
+        XCTAssertTrue(f.reg.joinNotice(installed: "com.example.other") == nil)
+        try f.reg.trust(id: ext)
+        let union = f.reg.grantHolder(for: rec)
+        XCTAssertFalse(f.reg.grantStore.isGranted(union, .feedSessions), "Trust grants nothing")
+        XCTAssertFalse(f.reg.grantStore.isGranted(union, .terminalRead))
+        XCTAssertEqual(f.reg.modeBRecords(f.reg.modeBIdentities).count, 1)
+    }
+
+    /// r1: an Uninstall keeps the stored trust; a Lua install that joins the app again does not take it.
+    func testALuaHalfRejoiningAfterAnUninstallWaitsForTrust() async throws {
+        let f = try registry()
+        try addNative(f)
+        _ = try f.reg.installLocal(from: try luaSource())
+        try f.reg.trust(id: ext)
+        try await f.reg.uninstall(id: ext)
+        let native = try XCTUnwrap(f.reg.nativeOnlyRecords().first)
+        _ = f.reg.grantStore.grantFeeds(native.holder)
+        XCTAssertTrue(held(f, .feedPRs))
+        let rec = try f.reg.installLocal(from: try luaSource())
+        XCTAssertFalse(rec.trusted, "the trust stored before the uninstall is not taken")
+        XCTAssertFalse(held(f, .feedPRs))
+        XCTAssertEqual(f.reg.modeBRecords(f.reg.modeBIdentities).count, 0)
+    }
+
+    /// r1: an update of an already joined Lua half keeps the record's grants and trust, and says nothing.
+    func testALuaUpdateOfAJoinedHalfKeepsTheGrants() throws {
+        let f = try registry()
+        try addHoldingApp(f)
+        let rec = try f.reg.installLocal(from: try luaSource())
+        try f.reg.trust(id: ext)
+        XCTAssertTrue(f.reg.grantStore.setGrant(f.reg.grantHolder(for: rec), .terminalRead, true))
+        _ = f.reg.grantStore.grantFeeds(f.reg.grantHolder(for: rec))
+        let notices = f.reg.uninstallNotices.count
+        let joined = revokes(f, ExtensionRegistry.joinedReason).count
+        let again = try f.reg.installLocal(from: try luaSource())
+        XCTAssertTrue(again.trusted)
+        XCTAssertTrue(held(f, .feedQuestions))
+        XCTAssertTrue(held(f, .feedSessions))
+        XCTAssertTrue(held(f, .terminalRead))
+        XCTAssertEqual(f.reg.uninstallNotices.count, notices, "no notice for an update")
+        XCTAssertTrue(f.reg.joinNotice(installed: ext) == nil, "nor in the install result")
+        XCTAssertEqual(revokes(f, ExtensionRegistry.joinedReason).count, joined)
+    }
+
+    /// r3 (a, b): Add an App… with another app carrying the same id: the sheet names the app it replaces; Enable takes
+    /// every grant the old app held (scopes too, one "app replaced" line each) and the ledger path, then grants the new
+    /// app's feeds as a fresh add.
+    func testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants() throws {
+        let f = try registry()
+        let w = try addHoldingApp(f, grants: ["feed.sessions", "terminal.read", "act.answer"])
+        let withAction = GrantHolder(id: ext, trusted: true, isSystem: false, requested: [.actAnswer])
+        XCTAssertTrue(f.reg.grantStore.answerFirstUse(withAction, .actAnswer, allow: true))
+        let other = flow(f, pick: try app(grants: ["feed.sessions", "terminal.read", "act.answer"], bundleID: otherID),
+                         signature: ModeBAppSignature(identifier: otherID, teamID: nil, cdhashes: [hashB]))
+        other.add()
+        let c = try XCTUnwrap(other.pending, other.status ?? "")
+        XCTAssertEqual(c.model.replaces, "Replaces \(appID)")
+        // review (5): the lines read as Enable leaves them: nothing on, the action grant asks again
+        XCTAssertEqual(c.model.reads.map(\.grant), [.feedSessions, .terminalRead])
+        XCTAssertEqual(c.model.reads.map(\.on), [false, false], "the old app's grants are not shown as on")
+        XCTAssertEqual(c.model.writes.map(\.on), [false])
+        XCTAssertEqual(c.model.writes.map(\.firstUse), [true])
+        other.enable()
+        XCTAssertEqual(f.reg.modeBIdentities.identity(ext)?.appBundleID, otherID)
+        XCTAssertFalse(held(f, .terminalRead), "the old app's grant goes")
+        XCTAssertFalse(held(f, .actAnswer))
+        XCTAssertEqual(f.reg.grantStore.scope(ext, .feedSessions), .all, "its scope too")
+        XCTAssertEqual(revokes(f, ModeBAddFlow.replaceReason), ["act.answer", "feed.sessions", "terminal.read"])
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil)
+        XCTAssertEqual(w.stops, [ext])
+        XCTAssertTrue(held(f, .feedSessions), "Enable grants the new app's feeds")
+    }
+
+    /// r3 (b): the same bundle id signed by another team replaces the app too; the line names its old source.
+    func testAnotherTeamsBuildOfTheSameBundleIDReplacesTheApp() throws {
+        let f = try registry()
+        try addHoldingApp(f)   // ad-hoc
+        let fl = flow(f, pick: try app(grants: ["feed.sessions", "terminal.read"]), signature: teamSig)
+        fl.add()
+        let c = try XCTUnwrap(fl.pending, fl.status ?? "")
+        XCTAssertEqual(c.model.replaces, "Replaces \(appID) (Not from the Marketplace)")
+        fl.enable()
+        XCTAssertFalse(held(f, .terminalRead))
+        XCTAssertEqual(revokes(f, ModeBAddFlow.replaceReason), ["feed.sessions", "terminal.read"])
+        let sig = ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: team, cdhashes: [hashA])
+        XCTAssertTrue(ModeBAddFlow.sameApp(sig, ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: team, cdhashes: [hashB])),
+                      "a team build: the team is the pin, not the hash")
+        XCTAssertFalse(ModeBAddFlow.sameApp(ModeBIdentity(appBundleID: appID, route: .sideLoad, cdhashes: [hashA]),
+                                            ModeBIdentity(appBundleID: appID, route: .sideLoad, cdhashes: [hashB])),
+                       "an ad-hoc build: the hash is the pin")
+        XCTAssertFalse(ModeBAddFlow.sameApp(sig, ModeBIdentity(appBundleID: otherID, route: .sideLoad, teamID: team, cdhashes: [hashA])))
+    }
+
+    /// r3 (c): the same app (bundle id and team) added again with a narrower manifest: the sheet replaces nothing; the
+    /// grants the new manifest does not ask for go (one "app updated" line each), the kept one keeps its scope.
+    func testReaddingTheSameAppWithANarrowerManifestDropsTheExtraGrants() throws {
+        let f = try registry()
+        try addHoldingApp(f, grants: ["feed.sessions", "feed.prs", "terminal.read"], signature: teamSig)
+        XCTAssertTrue(held(f, .feedPRs))
+        let rebuilt = ModeBAppSignature(identifier: appID, teamID: team, cdhashes: [hashB], teamVerified: true)
+        let fl = flow(f, pick: try app(grants: ["feed.sessions"]), signature: rebuilt)
+        fl.add()
+        let c = try XCTUnwrap(fl.pending, fl.status ?? "")
+        XCTAssertTrue(c.model.replaces == nil, "the same app replaces nothing")
+        XCTAssertEqual(c.model.reads.map(\.grant), [.feedSessions], "review (5): only the grant it keeps")
+        XCTAssertEqual(c.model.reads.map(\.on), [true])
+        fl.enable()
+        XCTAssertFalse(held(f, .feedPRs), "no longer asked for")
+        XCTAssertFalse(held(f, .terminalRead))
+        XCTAssertTrue(f.reg.grantStore.entry(ext, .feedPRs) == nil)
+        XCTAssertTrue(held(f, .feedSessions))
+        XCTAssertEqual(f.reg.grantStore.scope(ext, .feedSessions), .names(["api"]), "a kept grant keeps its scope")
+        XCTAssertEqual(revokes(f, ModeBAddFlow.updateReason), ["feed.prs", "terminal.read"])
+    }
+
+    /// r3 (b) with a Lua half installed: another app takes only the grants the Lua half does not request (as Remove).
+    func testAnotherAppOverAJoinedRecordKeepsTheLuaHalfsGrants() throws {
+        let f = try registry()
+        let rec = try f.reg.installLocal(from: try luaSource())
+        XCTAssertEqual(f.reg.uninstallNotices, [], "no app to join: no notice")
+        try f.reg.trust(id: ext)
+        let fl = flow(f, pick: try app(), signature: adHocSig)
+        fl.add()
+        fl.enable()
+        _ = f.reg.grantStore.grantFeeds(f.reg.grantHolder(for: rec))
+        XCTAssertTrue(held(f, .feedQuestions))
+        XCTAssertTrue(held(f, .feedPRs))
+        let other = flow(f, pick: try app(grants: ["feed.sessions"], bundleID: otherID),
+                         signature: ModeBAppSignature(identifier: otherID, teamID: nil, cdhashes: [hashB]))
+        other.add()
+        XCTAssertEqual(other.pending?.model.replaces, "Replaces \(appID)")
+        XCTAssertEqual(other.pending?.model.reads.map(\.on), [true, true], "review (5): the Lua half's own grants stay on")
+        other.enable()
+        XCTAssertTrue(held(f, .feedQuestions), "the Lua half's own grant stays")
+        XCTAssertTrue(held(f, .feedSessions))
+        XCTAssertFalse(held(f, .feedPRs), "only the old app asked for it")
+        XCTAssertEqual(revokes(f, ModeBAddFlow.replaceReason), ["feed.prs"])
     }
 }

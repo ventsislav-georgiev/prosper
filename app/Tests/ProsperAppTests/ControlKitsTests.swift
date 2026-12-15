@@ -175,6 +175,21 @@ final class ControlKitsTests: XCTestCase {
         XCTAssertTrue(notices.last?.contains(" installed\nby an agent\n") == true, "\(notices)")
         XCTAssertTrue(r.changes.entries.last?.summary.contains("\(files.count) config file change") == true, "the log line counts them")
         XCTAssertFalse(notices.last?.contains(" · ") == true, "a first install has Undo: no note")
+        XCTAssertTrue(out["notice"] == nil, "#2665: no app joined: no notice key")
+    }
+
+    /// #2665 (review): kits.install of an id an app was added under on its own (a native-only record) joins it; the
+    /// reply's `notice` says the app's grants were reset (the text Settings shows).
+    func testAnInstallThatJoinsAnAddedAppCarriesTheNotice() async throws {
+        let e = try kitPaneEnv()
+        let (reg, _) = installEnv(e)
+        let native = ModeBNativeManifest(title: "App", grantNames: ["feed.sessions"], apiLevel: 2, minProsper: nil, trusted: true)
+        reg.modeBIdentities.set(ModeBIdentity(appBundleID: "io.example.Kit", route: .sideLoad,
+                                              cdhashes: [String(repeating: "ab", count: 20)], native: native), for: Self.ext)
+        let reply = await call(registry(), "kits.install", ["source": .string(try source(e))])
+        XCTAssertTrue(reply.ok, reply.error ?? "")
+        let rec = try XCTUnwrap(reg.record(id: Self.ext))
+        XCTAssertEqual(object(reply)["notice"], .string(ExtensionRegistry.joinedAppNotice(rec.manifest.extension.title)))
     }
 
     func testARefusedSelectionWritesNothingAndPutsTheInstallBack() async throws {

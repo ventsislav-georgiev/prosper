@@ -110,11 +110,13 @@ but the other does not still belong to the one record, and the enable sheet list
 PA:Extensions/ExtensionModeBEnableSheet.swift); with no Lua half it is a native-only record with its own row, Trust and
 grants, unknown grant names listed as issues (PA:Extensions/ExtensionsSettingsView.swift `NativeAppRow`,
 PA:Extensions/ExtensionRegistry.swift `nativeOnlyRecords`, `setNativeTrust`); with one, the Lua record's Trust is the
-switch and its grant set is the union (`grantHolder(for:)`), kept across an install or update of the Lua half.
+switch and its grant set is the union (`grantHolder(for:)`), kept across an update of the Lua half.
 Uninstalling the Lua half leaves the native-only record with the app's grants; Remove App leaves the Lua record with
 its own. The same union is what the Lua feeds hold (`reconcileLuaFeeds`, re-run when the identities change) and what
 `ctl extensions.grants`, `revoke` and `list` show, native-only records included (PA:Control/ControlExtensions.swift
-`subject`, `rows`).)
+`subject`, `rows`).) A Lua half that first joins an app connected on its own starts with nothing: the app's grants,
+ledger file and stored trust are reset, so the record waits for Trust and each grant is asked or switched on again
+(built, #2665, PA:Extensions/ExtensionRegistry.swift `installLocal`).
 
 ## 3. Native extension points (ExtensionKit)
 

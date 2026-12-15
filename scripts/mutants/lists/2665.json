@@ -1,0 +1,270 @@
+{
+ "entry": 2665,
+ "filter": "ExtensionModeBNativeTests|ControlKitsTests/testAnInstallThatJoinsAnAddedAppCarriesTheNotice|ControlKitsTests/testInstallFromAFolderClosesTheSelectionStoresTheSettingAndAppliesOnce",
+ "mutants": [
+  {
+   "name": "join-on-update-too",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        let joins = old == nil && modeBIdentities.identity(loaded.id)?.native != nil\n",
+   "new": "        let joins = modeBIdentities.identity(loaded.id)?.native != nil\n",
+   "expect": "killed",
+   "note": "testALuaUpdateOfAJoinedHalfKeepsTheGrants"
+  },
+  {
+   "name": "join-without-app",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        let joins = old == nil && modeBIdentities.identity(loaded.id)?.native != nil\n",
+   "new": "        let joins = old == nil\n",
+   "expect": "killed",
+   "note": "testAnotherAppOverAJoinedRecordKeepsTheLuaHalfsGrants (no notice without an app)"
+  },
+  {
+   "name": "join-never",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        let joins = old == nil && modeBIdentities.identity(loaded.id)?.native != nil\n",
+   "new": "        let joins = false && modeBIdentities.identity(loaded.id)?.native != nil\n",
+   "expect": "killed",
+   "note": "testALuaHalfJoiningAnAppStartsWithNoGrant"
+  },
+  {
+   "name": "join-keeps-stored-trust",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            if ids.remove(loaded.id) != nil { persistTrusted(ids) }\n",
+   "new": "            _ = ids\n",
+   "expect": "killed",
+   "note": "testALuaHalfRejoiningAfterAnUninstallWaitsForTrust"
+  },
+  {
+   "name": "join-keeps-grants",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            auditDroppedGrants(loaded.id, grantStore.revokeAll(loaded.id), reason: Self.joinedReason)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testALuaHalfJoiningAnAppStartsWithNoGrant"
+  },
+  {
+   "name": "join-keeps-ledger-path",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            ledgerPaths.clearUnlessHeld(loaded.id, grants: grantStore)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testALuaHalfJoiningAnAppStartsWithNoGrant (path and stops)"
+  },
+  {
+   "name": "join-no-notice",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            uninstallNotices = Array((uninstallNotices + [notice]).suffix(Self.maxUninstallNotices))\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testALuaHalfJoiningAnAppStartsWithNoGrant"
+  },
+  {
+   "name": "notice-text",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            + \"grants were reset: it works again once the extension is trusted and its grants are switched on.\"\n",
+   "new": "            + \"grants were kept: it works again once the extension is trusted and its grants are switched on.\"\n",
+   "expect": "killed",
+   "note": "testALuaHalfJoiningAnAppStartsWithNoGrant"
+  },
+  {
+   "name": "notice-raw-title",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        \"\\(OutsideText.shown(title, max: 80))'s app was connected",
+   "new": "        \"\\(title)'s app was connected",
+   "expect": "killed",
+   "note": "testALuaHalfJoiningAnAppStartsWithNoGrant (outside-data title)"
+  },
+  {
+   "name": "sheet-no-replace-note",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        replaces = replacing.map { Self.replaceText($0, by: record.identity) }\n",
+   "new": "        replaces = nil\n",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants"
+  },
+  {
+   "name": "prepare-never-replaces",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "            let replaced = identities.identity(record.id).flatMap { Self.sameApp($0, record.identity) ? nil : $0 }\n",
+   "new": "            let replaced: ModeBIdentity? = nil\n",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants"
+  },
+  {
+   "name": "prepare-same-app-replaces",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "            let replaced = identities.identity(record.id).flatMap { Self.sameApp($0, record.identity) ? nil : $0 }\n",
+   "new": "            let replaced = identities.identity(record.id).flatMap { Self.sameApp($0, record.identity) ? $0 : $0 }\n",
+   "expect": "killed",
+   "note": "testReaddingTheSameAppWithANarrowerManifestDropsTheExtraGrants"
+  },
+  {
+   "name": "replace-text-no-source",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        return old.appBundleID == new.appBundleID ? \"Replaces",
+   "new": "        return false ? \"Replaces",
+   "expect": "killed",
+   "note": "testAnotherTeamsBuildOfTheSameBundleIDReplacesTheApp"
+  },
+  {
+   "name": "enable-no-reset",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        if let old { resetGrants(c.record, over: old) }\n",
+   "new": "        _ = old\n",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants, testReaddingTheSameAppWithANarrowerManifestDropsTheExtraGrants"
+  },
+  {
+   "name": "same-app-always",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        a.appBundleID == b.appBundleID && a.teamID == b.teamID && (a.teamID != nil || a.cdhashes == b.cdhashes)\n",
+   "new": "        true\n",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants"
+  },
+  {
+   "name": "same-app-ignores-bundle",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        a.appBundleID == b.appBundleID && a.teamID == b.teamID && (a.teamID != nil || a.cdhashes == b.cdhashes)\n",
+   "new": "        a.teamID == b.teamID && (a.teamID != nil || a.cdhashes == b.cdhashes)\n",
+   "expect": "killed",
+   "note": "testAnotherTeamsBuildOfTheSameBundleIDReplacesTheApp (sameApp with another bundle id)"
+  },
+  {
+   "name": "same-app-ignores-team",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        a.appBundleID == b.appBundleID && a.teamID == b.teamID && (a.teamID != nil || a.cdhashes == b.cdhashes)\n",
+   "new": "        a.appBundleID == b.appBundleID && (a.teamID != nil || a.cdhashes == b.cdhashes)\n",
+   "expect": "killed",
+   "note": "testAnotherTeamsBuildOfTheSameBundleIDReplacesTheApp (ad-hoc then team build: replaces nil)"
+  },
+  {
+   "name": "same-app-ignores-cdhash",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        a.appBundleID == b.appBundleID && a.teamID == b.teamID && (a.teamID != nil || a.cdhashes == b.cdhashes)\n",
+   "new": "        a.appBundleID == b.appBundleID && a.teamID == b.teamID\n",
+   "expect": "killed",
+   "note": "testAnotherTeamsBuildOfTheSameBundleIDReplacesTheApp (two ad-hoc builds)"
+  },
+  {
+   "name": "same-app-revokes-all",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "            taken = grants.dropUnrequested(id, requested: record.holder.requested)\n",
+   "new": "            taken = grants.revokeAll(id)\n",
+   "expect": "killed",
+   "note": "testReaddingTheSameAppWithANarrowerManifestDropsTheExtraGrants (kept scope)"
+  },
+  {
+   "name": "other-app-ignores-lua-half",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "            taken = lookup(id).map { grants.dropUnrequested(id, requested: $0.holder.requested) } ?? grants.revokeAll(id)\n",
+   "new": "            taken = grants.revokeAll(id)\n",
+   "expect": "killed",
+   "note": "testAnotherAppOverAJoinedRecordKeepsTheLuaHalfsGrants"
+  },
+  {
+   "name": "other-app-keeps-all",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "            taken = lookup(id).map { grants.dropUnrequested(id, requested: $0.holder.requested) } ?? grants.revokeAll(id)\n",
+   "new": "            taken = []\n",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants"
+  },
+  {
+   "name": "reset-reasons-swapped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": ".reason(same ? Self.updateReason : Self.replaceReason)",
+   "new": ".reason(same ? Self.replaceReason : Self.updateReason)",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants"
+  },
+  {
+   "name": "reset-keeps-ledger-path",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        ledgerPaths?.clearUnlessHeld(id, grants: grants)\n    }\n\n    /// #2665: two identities",
+   "new": "    }\n\n    /// #2665: two identities",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants"
+  },
+  {
+   "name": "join-notice-not-recorded",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            lastJoinNotice = (loaded.id, notice)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testALuaHalfJoiningAnAppStartsWithNoGrant, ControlKitsTests/testAnInstallThatJoinsAnAddedAppCarriesTheNotice"
+  },
+  {
+   "name": "join-notice-not-reset",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        lastJoinNotice = nil   // #2665: only this install's join is reported\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testALuaUpdateOfAJoinedHalfKeepsTheGrants (the update reports no join)"
+  },
+  {
+   "name": "join-notice-any-id",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        guard let n = lastJoinNotice, n.id == id else { return nil }\n",
+   "new": "        guard let n = lastJoinNotice else { return nil }\n",
+   "expect": "killed",
+   "note": "testALuaHalfJoiningAnAppStartsWithNoGrant (another id: nil)"
+  },
+  {
+   "name": "ctl-reply-no-notice",
+   "file": "app/Sources/ProsperApp/Control/ControlKits.swift",
+   "old": "result: Self.withNotice(done.json, joined), verb: \"installed\"",
+   "new": "result: done.json, verb: \"installed\"",
+   "expect": "killed",
+   "note": "ControlKitsTests/testAnInstallThatJoinsAnAddedAppCarriesTheNotice"
+  },
+  {
+   "name": "ctl-reply-notice-always",
+   "file": "app/Sources/ProsperApp/Control/ControlKits.swift",
+   "old": "        let joined = reg.joinNotice(installed: id)   // #2665",
+   "new": "        let joined: String? = reg.joinNotice(installed: id) ?? \"joined\"   // #2665",
+   "expect": "killed",
+   "note": "ControlKitsTests/testInstallFromAFolderClosesTheSelectionStoresTheSettingAndAppliesOnce (no notice key)"
+  },
+  {
+   "name": "ctl-with-notice-drops-it",
+   "file": "app/Sources/ProsperApp/Control/ControlKits.swift",
+   "old": "        o[\"notice\"] = .string(notice)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ControlKitsTests/testAnInstallThatJoinsAnAddedAppCarriesTheNotice"
+  },
+  {
+   "name": "sheet-lines-never-fresh",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "            let fresh = replacing != nil && !keeping.contains(g)\n",
+   "new": "            let fresh = false\n",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants (old grants shown on)"
+  },
+  {
+   "name": "sheet-lines-ignore-keeping",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "            let fresh = replacing != nil && !keeping.contains(g)\n",
+   "new": "            let fresh = replacing != nil\n",
+   "expect": "killed",
+   "note": "testAnotherAppOverAJoinedRecordKeepsTheLuaHalfsGrants (Lua grants shown on)"
+  },
+  {
+   "name": "sheet-fresh-no-first-use",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "firstUse: fresh ? (g.isAction && h.trusted && !h.isSystem) :",
+   "new": "firstUse: fresh ? false :",
+   "expect": "killed",
+   "note": "testAddingAnotherAppOverAnAddedOneNamesItAndResetsTheGrants (writes firstUse)"
+  },
+  {
+   "name": "prepare-keeps-nothing",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "            let keeping = replaced == nil ? [] : (lookup(record.id)?.holder.requested ?? [])\n",
+   "new": "            let keeping: [Grant] = []\n",
+   "expect": "killed",
+   "note": "testAnotherAppOverAJoinedRecordKeepsTheLuaHalfsGrants"
+  }
+ ]
+}

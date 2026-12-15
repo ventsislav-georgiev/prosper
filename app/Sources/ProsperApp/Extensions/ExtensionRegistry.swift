@@ -1485,9 +1485,26 @@ final class ExtensionRegistry: ObservableObject {
     }
 
     /// OQ-144: what an uninstall left in a person's file (blocks Prosper had no record of), shown in Extensions settings
-    /// until dismissed.
+    /// until dismissed. #2665: and an install that joined an added app (`joinedAppNotice`).
     @Published private(set) var uninstallNotices: [String] = []
     static let maxUninstallNotices = 5
+
+    /// #2665 (QA q1699 r2): the install result when a Lua half joins an app that was connected on its own: the app's row
+    /// goes until Trust. `title`: the Lua manifest's (outside data).
+    static func joinedAppNotice(_ title: String) -> String {
+        "\(OutsideText.shown(title, max: 80))'s app was connected on its own; it now belongs to the extension and its "
+            + "grants were reset: it works again once the extension is trusted and its grants are switched on."
+    }
+    /// #2665: the audit reason of the grants a joining Lua half drops.
+    static let joinedReason = "joined"
+    /// #2665 (review): the last installLocal's join notice and its id; nil when that install joined no app (or failed).
+    private var lastJoinNotice: (id: String, text: String)?
+    /// #2665 (review): the join notice of the install that just returned `id`'s record (ctl kits.install's reply); nil
+    /// when it joined no app.
+    func joinNotice(installed id: String) -> String? {
+        guard let n = lastJoinNotice, n.id == id else { return nil }
+        return n.text
+    }
     func dismissUninstallNotice(at index: Int) {
         if uninstallNotices.indices.contains(index) { uninstallNotices.remove(at: index) }
     }
@@ -1549,6 +1566,7 @@ final class ExtensionRegistry: ObservableObject {
     /// #1866 n185: `admit` sees the candidate right after its load, before anything on disk changes; a throw refuses it.
     @discardableResult
     func installLocal(from sourceDir: URL, review: PermissionReview? = nil, admit: Admit? = nil) throws -> ExtensionRecord {
+        lastJoinNotice = nil   // #2665: only this install's join is reported
         // Validate first so a bad download never lands in the extensions dir.
         let loaded = try ExtensionLoader.load(
             directory: sourceDir, isSystem: false, hostVersion: hostVersion)
@@ -1597,6 +1615,14 @@ final class ExtensionRegistry: ObservableObject {
         // copy changes nothing, and before discover. Enabled, trusted and privileged stay (discover reads them by id).
         let old = record(id: loaded.id)
         if let old { teardown(old) }
+        // #2665 (QA q1699 r1): a Lua half arriving where only an added app was (no record of the id before: an install,
+        // never an update of a joined half) inherits nothing the person gave the app: its stored trust goes before
+        // discover reads it (an Uninstall keeps it), and below every grant and the ledger path.
+        let joins = old == nil && modeBIdentities.identity(loaded.id)?.native != nil
+        if joins {
+            var ids = trustedIDs()
+            if ids.remove(loaded.id) != nil { persistTrusted(ids) }
+        }
         // #1495: an id that changes kind (kit or not) in either direction does not inherit trust or privilege: same
         // store calls as untrust, before discover reads them.
         if let old, (old.loaded.manifest.contributes?.kit != nil) != (loaded.manifest.contributes?.kit != nil) {
@@ -1605,6 +1631,15 @@ final class ExtensionRegistry: ObservableObject {
         discover()
         guard let record = record(id: loaded.id) else { throw ExtensionError.notFound(loaded.id) }
         refusedUpdates.release(id: loaded.id)   // #1704: an installed update no longer waits for review
+        if joins {
+            // #2665 (QA q1699 r1, r2): the joined record starts with nothing granted (one "joined" audit line each), and
+            // Settings > Extensions says why the app's row went.
+            auditDroppedGrants(loaded.id, grantStore.revokeAll(loaded.id), reason: Self.joinedReason)
+            ledgerPaths.clearUnlessHeld(loaded.id, grants: grantStore)
+            let notice = Self.joinedAppNotice(record.manifest.extension.title)
+            uninstallNotices = Array((uninstallNotices + [notice]).suffix(Self.maxUninstallNotices))
+            lastJoinNotice = (loaded.id, notice)
+        }
         // #2649 (QA n2): a grant this version no longer requests loses its stored entry, so asking for it again later
         // starts with no grant and no first-use answer.
         // #2658: an added app's grants belong to the same record (the union), so they are not dropped.

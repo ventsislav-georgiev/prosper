@@ -310,6 +310,7 @@ enum ControlKits {
             }
         } catch let e as ControlError { throw e } catch { throw ControlError("not installed: \(error)") }
         let id = rec.id, fresh = !before.contains(id), wasTrusted = rec.trusted
+        let joined = reg.joinNotice(installed: id)   // #2665: the install joined an app connected on its own
         let putBack: @MainActor @Sendable () async -> Void = {
             // trust first: the registry's trust list outlives an uninstall (a reinstall of the id would come back trusted),
             // and an uninstall that stops (config it kept) leaves the record as it was trusted
@@ -337,13 +338,20 @@ enum ControlKits {
                     }
                 }
             }
-            return ControlChange(summary: summary, result: done.json, verb: "installed", object: "\(title(rec)) \(rec.manifest.extension.version)",
+            return ControlChange(summary: summary, result: Self.withNotice(done.json, joined), verb: "installed", object: "\(title(rec)) \(rec.manifest.extension.version)",
                                  note: done.first ? nil : "No Undo: it was applied before", undo: undo,
                                  body: agent.slots.joined(separator: "\n"))
         } catch {
             await putBack()
             throw error
         }
+    }
+
+    /// #2665 (review): `json` (an object) with `notice` added when there is one; otherwise as it is.
+    static func withNotice(_ json: ControlJSON, _ notice: String?) -> ControlJSON {
+        guard let notice, case .object(var o) = json else { return json }
+        o["notice"] = .string(notice)
+        return .object(o)
     }
 
     /// kits.apply: an installed kit named by id; Trust granted first when it lacks it (the Trust button's call).
@@ -416,7 +424,7 @@ extension ControlRegistry {
         r.register(ControlCommand(name: "kits.list", summary: "Every installed agent kit: id, title, version, trusted, applied, live, updateAvailable, pieces (id, kind, on), settings (key, value), notes, refused, drifted (applied piece ids changed or removed outside Prosper; kits.repair puts them back).",
                                   args: [:], mutates: false, run: { _, _ in throw ControlError("kits.list reads off main: send it through the control channel") },
                                   runAsync: { _, _ in try await ControlKits.list() }))
-        r.register(ControlKits.change("kits.install", "Install an agent kit from https://github.com/<owner>/<repo> (or .../tree/<tag>) or an absolute folder, trust it, write its selection and settings, and apply it; the config file changes it is asked about are approved for this call (listed in the reply with the Claude Code slots they write). Refuses an id already installed. Undo (a kit not applied before) removes what it applied and uninstalls it.",
+        r.register(ControlKits.change("kits.install", "Install an agent kit from https://github.com/<owner>/<repo> (or .../tree/<tag>) or an absolute folder, trust it, write its selection and settings, and apply it; the config file changes it is asked about are approved for this call (listed in the reply with the Claude Code slots they write). Refuses an id already installed. When the install joins an app connected on its own (same id), the reply carries notice: its grants were reset. Undo (a kit not applied before) removes what it applied and uninstalls it.",
                                       ["source": ControlArg(type: "string", required: true, summary: "https://github.com/<owner>/<repo> or an absolute folder"),
                                        "settings": settings, "off": off]) { try await ControlKits.install($0) })
         r.register(ControlKits.change("kits.apply", "Apply or update an installed kit, with a changed selection or settings (trusts it first if needed). No undo.",

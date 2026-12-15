@@ -37,14 +37,21 @@ struct ModeBEnableSheetModel: Equatable {
     let reads: [Line]
     /// Actions, typing and the helper: set apart.
     let writes: [Line]
+    /// #2665 (QA q1699 r3): "Replaces <bundle id>" when the id already has another app's identity (replaceText); nil: none.
+    let replaces: String?
 
-    init(record: ModeBRecord, grants: ExtensionGrantStore) {
+    /// #2665 (review): `replacing` another app, the lines read as Enable leaves them: every grant off and unanswered
+    /// except those in `keeping` (an installed Lua half's own requests, which the replace keeps).
+    init(record: ModeBRecord, grants: ExtensionGrantStore, replacing: ModeBIdentity? = nil, keeping: [Grant] = []) {
         title = OutsideText.shown(record.title, max: Self.titleMax)
         bundleID = OutsideText.shown(record.identity.appBundleID, max: 255)
         source = Self.sourceText(record.identity)
-        let lines = record.holder.requested.map {
-            Line(grant: $0, text: ExtensionGrantText.line($0), on: grants.isGranted(record.holder, $0),
-                 firstUse: grants.needsFirstUse(record.holder, $0))
+        replaces = replacing.map { Self.replaceText($0, by: record.identity) }
+        let h = record.holder
+        let lines = h.requested.map { g in
+            let fresh = replacing != nil && !keeping.contains(g)
+            return Line(grant: g, text: ExtensionGrantText.line(g), on: !fresh && grants.isGranted(h, g),
+                        firstUse: fresh ? (g.isAction && h.trusted && !h.isSystem) : grants.needsFirstUse(h, g))
         }
         reads = lines.filter { !Self.isWrite($0.grant) }
         writes = lines.filter { Self.isWrite($0.grant) }
@@ -59,6 +66,13 @@ struct ModeBEnableSheetModel: Equatable {
         case .marketplace: return "From the Marketplace"
         case .sideLoad: return team.map { "Not from the Marketplace (Team \($0))" } ?? "Not from the Marketplace"
         }
+    }
+
+    /// #2665: the line naming the app an Enable replaces: its bundle id, and its source when the bundle id is the same
+    /// (another team or build of it).
+    static func replaceText(_ old: ModeBIdentity, by new: ModeBIdentity) -> String {
+        let id = OutsideText.shown(old.appBundleID, max: 255)
+        return old.appBundleID == new.appBundleID ? "Replaces \(id) (\(sourceText(old)))" : "Replaces \(id)"
     }
 
     /// A write grant: it changes something (an action, typing into a session, running a helper).
@@ -83,6 +97,9 @@ struct ModeBEnableSheet: View {
                 Text(verbatim: model.bundleID).font(Neon.font(.caption, design: .monospaced))
                     .foregroundStyle(Neon.textPrimary)
                 Text(verbatim: model.source).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                if let replaces = model.replaces {
+                    Text(verbatim: replaces).font(Neon.font(.caption)).foregroundStyle(Neon.magenta)
+                }
             }
             if !model.reads.isEmpty {
                 section("It asks to read", model.reads)
@@ -278,7 +295,12 @@ final class ModeBAddFlow: ObservableObject {
         switch Self.candidate(app, signature: signature, lookup: lookup, nativeHalf: nativeHalf, hostVersion: hostVersion) {
         case .success(let record):
             status = nil
-            pending = Candidate(record: record, model: ModeBEnableSheetModel(record: record, grants: grants))
+            // #2665 (QA q1699 r3): the sheet names the app it replaces
+            let replaced = identities.identity(record.id).flatMap { Self.sameApp($0, record.identity) ? nil : $0 }
+            // #2665 (review): and shows the grants as Enable leaves them (resetGrants): a replace keeps only a Lua half's own
+            let keeping = replaced == nil ? [] : (lookup(record.id)?.holder.requested ?? [])
+            pending = Candidate(record: record, model: ModeBEnableSheetModel(record: record, grants: grants, replacing: replaced,
+                                                                             keeping: keeping))
         case .failure(let refusal):
             status = refusal.text
         }
@@ -289,7 +311,9 @@ final class ModeBAddFlow: ObservableObject {
     func enable() {
         guard let c = pending else { return }
         pending = nil
+        let old = identities.identity(c.record.id)   // read now: the store may have changed since the sheet opened
         identities.set(c.record.identity, for: c.record.id)
+        if let old { resetGrants(c.record, over: old) }
         for g in ModeBEnableSheetModel.enable(c.record, grants: grants) {
             log?.append(ext: c.record.id, grant: g.rawValue, op: "grant", outcome: "ok", detail: .reason(Self.enableReason))
         }
@@ -298,6 +322,34 @@ final class ModeBAddFlow: ObservableObject {
 
     /// Cancel: nothing is written.
     func cancel() { pending = nil }
+
+    static let replaceReason = "app replaced"
+    static let updateReason = "app updated"
+
+    /// #2665 (QA q1699 r3): the same app (sameApp) keeps only the grants its new manifest asks for (the record's, the
+    /// union with a Lua half); another app starts as a fresh add: every grant goes, or with a Lua half installed every
+    /// grant its own manifest does not request (as Remove). One `revoke` audit line per held grant taken; the ledger
+    /// path goes unless feed.ledger is still held.
+    private func resetGrants(_ record: ModeBRecord, over old: ModeBIdentity) {
+        let id = record.id
+        let same = Self.sameApp(old, record.identity)
+        let taken: [String]
+        if same {
+            taken = grants.dropUnrequested(id, requested: record.holder.requested)
+        } else {
+            taken = lookup(id).map { grants.dropUnrequested(id, requested: $0.holder.requested) } ?? grants.revokeAll(id)
+        }
+        for g in taken {
+            log?.append(ext: id, grant: g, op: "revoke", outcome: "ok", detail: .reason(same ? Self.updateReason : Self.replaceReason))
+        }
+        ledgerPaths?.clearUnlessHeld(id, grants: grants)
+    }
+
+    /// #2665: two identities are the same app when the bundle id and the team match and, for an ad-hoc build (no team,
+    /// pinned to its code hashes), the code hashes do too.
+    nonisolated static func sameApp(_ a: ModeBIdentity, _ b: ModeBIdentity) -> Bool {
+        a.appBundleID == b.appBundleID && a.teamID == b.teamID && (a.teamID != nil || a.cdhashes == b.cdhashes)
+    }
 
     /// Remove: the record's identity is cleared. #2658: a Lua half that is installed stays, with the grants its own
     /// manifest requests; a native-only record goes with every grant.
