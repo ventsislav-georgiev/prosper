@@ -89,6 +89,11 @@ jobs:
     strategy:
       # Every shard reports its own reds; shard 1 also saves the build tree.
       fail-fast: false
+      # The xcode-27 preview pool hands this account about 2 runners at once, and since 2026-12-15 a job left queued
+      # for 15 minutes is cancelled ("not acquired by Runner of type hosted"): shards 1 and 4 went unrun on 4 main runs
+      # in a row. Two at a time keeps the rest waiting inside the matrix, where no acquire timeout applies.
+      # shortcut: raise or drop this when the pool gives more runners again (check a run's started_at spread).
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4, 5] # strategy.job-total is the shard count; add a number to add a shard
     name: test (shard ${{ matrix.shard }}/${{ strategy.job-total }})
