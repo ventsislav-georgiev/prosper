@@ -377,6 +377,11 @@ handler = "install_rules"
 | `timer.fired` | `{ id }` | a scheduled `host.timer` fired |
 | `panel.action` | `{ view, action, value? }` | an action in one of this extension's panels (`host.panel`, section 3) |
 | `panel.closed` | `{ view }` | the person closed one of this extension's panels |
+| `sessions.changed` | `{ rows }` | the session list changed (at most 4 a second); needs `feed.sessions` (see "Feeds in Lua" under Grants, section 9) |
+| `sessions.state` | `{ name, from, to, reason, at }` | a session's state moved; needs `feed.sessions` |
+| `questions.changed` | `{ session, questions }` | X-ray re-read a session's questions; needs `feed.questions` |
+| `prs.changed` | `{ session, prs }` | a session's open pull requests changed; needs `feed.prs` |
+| `ccpool.changed` | `{ running, port, current?, accounts }` | the pool status changed (at most once a second); needs `feed.ccpool` |
 
 A `system.launch` handler must be safe to run more than once: schedule timers by id, set key rules and menu items as a whole, and rebuild state from `host.prefs` rather than counting runs.
 
@@ -726,6 +731,43 @@ The rules:
 - Uninstalling or untrusting an extension drops every grant it held, first-use answers included, and logs one revocation per grant. Its older audit lines stay.
 - An update that asks for a grant the installed version did not ask for is held for review, as an update with a new permission is. Grants held before and still asked for stay granted. A grant the update no longer asks for is dropped, with its first-use answer and scope, so a later version that asks for it again starts with it off.
 - `host.dch.sessions()` (API v1) needs no grant.
+
+#### Feeds in Lua
+
+A Lua extension reads the feeds with `host.feed.*` and gets their changes as `[[contributes.events]]` handlers. The shapes are the native ones ([docs/extension-api-v2.md](docs/extension-api-v2.md) section 4), as Lua tables for a call and as a JSON string for an event (decode it with `host.json.decode`). Each needs its own grant, requested in the manifest and held now.
+
+| Function | Returns | Grant |
+| -------- | ------- | ----- |
+| `host.feed.sessions()` | `{ rows = { row, … } }`: every session in the grant's scope, as dch lists it, without `transcript_path` or any `*_session_id`; at most 2,000 rows, strings cut to 4,096 characters | `feed.sessions` |
+| `host.feed.questions{ session? }` | with `session`: `{ session, questions = { {qid, text, asker, options, asked_at, state}, … } }`; without: `{ questions }`, each question carrying its `session`. At most 200 a session, text cut to 8,192 characters | `feed.questions` |
+| `host.feed.prs{ session? }` | with `session`: `{ session, prs = { {url, repo, number, title, state, mergeable, checks}, … } }` from the row's `meta.prs`; without: `{ prs }`, each carrying its `session`. At most 100 a session | `feed.prs` |
+| `host.feed.ccpool()` | `{ running, port, current?, accounts = { {label, state, until?}, … } }`, the same as `host.ccpool.status()` | `feed.ccpool` |
+
+A call without the grant returns `nil, "not_granted"`; so does one from an extension that is off or untrusted. A `session` outside the grant's scope returns `nil, "out_of_scope"`; without a `session`, the sessions outside the scope are left out. A `session` that is not a string returns `nil, "failed"`.
+
+```toml
+[extension]
+id = "io.github.example.board"
+# ...
+grants = ["feed.sessions"]
+
+[[contributes.events]]
+event   = "sessions.changed"
+handler = "on_sessions"
+```
+
+```lua
+function on_sessions(payload)
+    local list = host.json.decode(payload)
+    host.panel.update("board", host.ui.list{ items = (function()
+        local items = {}
+        for _, r in ipairs(list.rows) do items[#items + 1] = { id = r.name, title = r.name } end
+        return items
+    end)() })
+end
+```
+
+The events are `sessions.changed`, `sessions.state`, `questions.changed`, `prs.changed` and `ccpool.changed` (section 5 lists their payloads). Each is checked when it is sent: after a revoke, or once the extension is off, untrusted or uninstalled, no more arrive, and a narrowed scope narrows them as it narrows a call. Turning the extension on (or a reload) subscribes it again.
 
 Prosper writes grant events to an audit log: a revocation (by an agent, or by an uninstall, untrust or update, named in the line), and in a later release also each action, terminal mode change and feed subscription. The log is `~/Library/Application Support/Prosper/extension-audit.jsonl`. It keeps 10,000 lines, and then one older file. Each line is `{ts, ext, grant, op, session?, outcome, detail?}`. Message text is never logged, only its length.
 

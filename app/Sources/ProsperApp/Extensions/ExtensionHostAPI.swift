@@ -194,6 +194,9 @@ protocol ExtensionHostServices: AnyObject, Sendable {
     func panelOpen(extensionID: String, viewID: String, nodeJSON: String, activate: Bool) -> String?
     func panelUpdate(extensionID: String, viewID: String, nodeJSON: String) -> String?
     func panelClose(extensionID: String, viewID: String)
+    // #2622 host.feed.* and the feed events: the v2 feeds a Lua extension reads with its grants (ExtensionLuaFeeds).
+    // nil: a host with no feeds (every call answers not_granted, no push is subscribed).
+    var luaFeeds: ExtensionLuaFeeds? { get }
     // Open the Prosper Settings window at this extension's settings pane
     // (`host.settings.open(sectionID, anchor)`). `sectionID` nil → the extension's
     // first section; `anchor` is a section TITLE inside that pane to scroll to and
@@ -347,6 +350,9 @@ extension ExtensionHostServices {
         ExtensionHost.panelsUnavailable
     }
     func panelClose(extensionID: String, viewID: String) {}
+
+    /// #2622 default: the app's feeds (the mode (b) host's hub); nil under XCTest, so a fake reaches no live source.
+    var luaFeeds: ExtensionLuaFeeds? { ExtensionLuaFeeds.app }
 
     /// Default: no settings window (test / minimal hosts). The live host opens the
     /// real Prosper Settings window at the extension's pane.
@@ -536,6 +542,7 @@ struct ExtensionHost {
         "__h_screen_all", "__h_screen_lid", "__h_dch_sessions", "__h_ccpool_status", "__h_app_frontmost", "__h_app_windows",
         "__h_kbd_current", "__h_kbd_layouts", "__h_url_default", "__h_fs_exists", "__h_fs_attrs",
         "__h_fallback_list", "__h_fallback_mode_get", "__h_fs_read", "__h_menus_list",
+        "__h_feed",   // #2622: host.feed.* reads the feeds; it holds, shows and writes nothing
     ]
 
     /// #1238: what a retired call gets from each refused host function: the value the function gives when it
@@ -1125,6 +1132,17 @@ struct ExtensionHost {
         lua.register("__h_dch_sessions") { rt in rt.push(services.dchSessionsJSON()); return 1 }
         // #915: the account pool, read-only and label-level; open to every extension and kit (spec 3.5).
         lua.register("__h_ccpool_status") { rt in rt.push(ExtensionPoolStatus.json()); return 1 }
+        // #2622: the v2 feeds (op, session?) -> json | nil, code. The grants decide, not the tier: an extension that
+        // is not live, or lacks the op's grant, gets not_granted; a named session outside the scope out_of_scope.
+        lua.register("__h_feed") { rt in
+            guard let feeds = services.luaFeeds else {
+                rt.pushNil(); rt.push(ExtensionLuaFeeds.notGranted); return 2
+            }
+            let out = feeds.call(extensionID: extID, op: rt.stringArgument(1) ?? "",
+                                 session: rt.stringArgument(2))
+            if let json = out.json { rt.push(json); return 1 }
+            rt.pushNil(); rt.push(out.error ?? ExtensionLuaFeeds.failed); return 2
+        }
 
         // --- caffeinate / power (automation: holds system resources + pmset) ---
         if automation {
@@ -1815,6 +1833,32 @@ struct ExtensionHost {
         end,
     }
     __h_ccpool_status = nil
+
+    -- The v2 feeds (#2622, docs/extension-api-v2.md section 4), behind the grants the manifest requests:
+    --   host.feed.sessions()            -> { rows = { SessionRow, ... } }                     (feed.sessions)
+    --   host.feed.questions{session?}   -> { session=, questions = {...} } | { questions }    (feed.questions)
+    --   host.feed.prs{session?}         -> { session=, prs = {...} } | { prs }                (feed.prs)
+    --   host.feed.ccpool()              -> { running=, port=, current=, accounts = {...} }     (feed.ccpool)
+    -- Without the grant: nil, "not_granted"; a session outside the grant's scope: nil, "out_of_scope".
+    local raw_feed = __h_feed
+    local function feed(op, opts)
+        local session
+        if opts ~= nil then
+            if type(opts) ~= "table" then return nil, "failed" end
+            session = opts.session
+            if session ~= nil and type(session) ~= "string" then return nil, "failed" end
+        end
+        local raw, err = raw_feed(op, session)
+        if raw == nil then return nil, err end
+        return json_decode(raw)
+    end
+    host.feed = {
+        sessions  = function() return feed("sessions.list") end,
+        questions = function(opts) return feed("questions.list", opts) end,
+        prs       = function(opts) return feed("prs.list", opts) end,
+        ccpool    = function() return feed("ccpool.status") end,
+    }
+    __h_feed = nil
 
     -- Power / battery / network / screen (Hammerspoon openlid parity). Reads are
     -- open; the caffeinate writes are privileged (no-op stubs otherwise). Captured

@@ -707,6 +707,7 @@ final class ExtensionRegistry: ObservableObject {
         rulesVersion &+= 1
         fallbackSearchLive = record(id: FallbackSearchStore.extensionID)?.isLive ?? false
         snippetsLive = record(id: SnippetStore.extensionID)?.isLive ?? false
+        reconcileLuaFeeds()   // #2622: enable, load and trust register; disable, uninstall and untrust unregister
         cachedCommandEntries = nil   // live command set changed → drop discovery memo
         commandByID.removeAll(keepingCapacity: true)
         matchRoutes.removeAll(keepingCapacity: true)
@@ -720,6 +721,21 @@ final class ExtensionRegistry: ObservableObject {
                     matchRoutes.append((regex, command, record))
                 }
             }
+        }
+    }
+
+    /// #2622: the live extensions' holders and feed subscriptions (ExtensionLuaFeeds) as the records are now. A
+    /// push reaches the extension's own `[[contributes.events]]` handlers for that event, on its lane, through the
+    /// same path as panel.action (deliverPanelEvent). Nothing when the services have no feeds (rows, minimal hosts).
+    private func reconcileLuaFeeds() {
+        guard let feeds = services.luaFeeds else { return }
+        let entries = records.filter(\.isLive).map { r in
+            ExtensionLuaFeeds.Entry(holder: r.grantHolder,
+                                    events: ExtensionLuaFeeds.feedEvents(r.manifest.contributes?.allEvents ?? []))
+        }
+        feeds.reconcile(entries) { [weak self] id, event, json in
+            guard let registry = self else { return }
+            Task { @MainActor in await registry.deliverPanelEvent(extensionID: id, event: event, payloadJSON: json) }
         }
     }
 

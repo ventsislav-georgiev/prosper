@@ -36,6 +36,8 @@ tag from the now-released section and put it on the new top draft.
   signature does not match the team it claims is refused. (#2625, #2653)
 - Extensions: an extension's app you have allowed can answer an agent's open question for you, sending the same
   answer X-ray's Questions tab sends; the first time it tries, the Agents window asks once whether to allow it. (#2629)
+- Extensions: Lua extensions can read your sessions, their open questions and pull requests, and the account pool
+  status, and hear when they change, once you grant them access in the extension's Grants. (#2622)
 - Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when
   another account has room, even one a little behind on its weekly pace. (#2647)
 - Agent Sessions: when two Prosper builds run at once, such as a dev build beside the installed app, only one moves

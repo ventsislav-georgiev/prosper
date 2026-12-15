@@ -397,6 +397,9 @@ final class ExtensionFeedHub: @unchecked Sendable {
         let sink: ExtensionPushSink
         /// #2659: this connection's pushes, one at a time in seq order (seq is taken and the push queued under `lock`).
         let queue: DispatchQueue
+        /// #2622: the connection's own holder lookup (a Lua extension's, ExtensionLuaFeeds); nil: the host's
+        /// `setHolderLookup` one (mode (b) records).
+        let holder: (@Sendable () -> GrantHolder?)?
         var events: Set<Event> = []
         var seq = 0
     }
@@ -431,12 +434,14 @@ final class ExtensionFeedHub: @unchecked Sendable {
 
     // MARK: connections
 
-    /// A new connection of record `record`; its id is what `subscribe` and `unregister` take.
-    func register(record: String, sink: ExtensionPushSink) -> UInt64 {
+    /// A new connection of record `record`; its id is what `subscribe` and `unregister` take. `holder` (#2622, a Lua
+    /// extension's sink): where this connection's holder is read at send time instead of the host's lookup.
+    func register(record: String, sink: ExtensionPushSink, holder: (@Sendable () -> GrantHolder?)? = nil) -> UInt64 {
         lock.withLock {
             nextID &+= 1
             subs[nextID] = Subscription(record: record, sink: sink,
-                                        queue: DispatchQueue(label: "eu.illegible.prosper.extension-push.\(nextID)", qos: .utility))
+                                        queue: DispatchQueue(label: "eu.illegible.prosper.extension-push.\(nextID)", qos: .utility),
+                                        holder: holder)
             return nextID
         }
     }
@@ -630,7 +635,10 @@ final class ExtensionFeedHub: @unchecked Sendable {
             (subs.filter { $0.value.events.contains(event) }.sorted { $0.key < $1.key }, holderOf)
         }
         for (id, sub) in targets {
-            guard let holder = lookup?(sub.record), feeds.grants.isGranted(holder, grant) else { continue }   // revoked
+            // #2622: a connection with its own lookup (a Lua extension) never falls back to the host's.
+            let current: GrantHolder?
+            if let own = sub.holder { current = own() } else { current = lookup?(sub.record) }
+            guard let holder = current, feeds.grants.isGranted(holder, grant) else { continue }   // revoked
             if let session, !feeds.scope(holder, grant).covers(session) { continue }
             if rateLimited, !takeStateSlot(sub.record) { continue }
             guard let payload = data(holder) else { continue }

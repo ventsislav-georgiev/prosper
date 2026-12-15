@@ -117,6 +117,7 @@ final class ExtensionRetiredCallTests: XCTestCase {
         "__h_screen_all", "__h_screen_lid", "__h_dch_sessions", "__h_ccpool_status", "__h_app_frontmost",
         "__h_app_windows", "__h_kbd_current", "__h_kbd_layouts", "__h_url_default", "__h_fs_exists",
         "__h_fs_attrs", "__h_fallback_list", "__h_fallback_mode_get", "__h_fs_read", "__h_menus_list",
+        "__h_feed",   // #2622
     ]
 
     /// The releasing host functions (A2): a retired call's release after a revive would drop the live take.
@@ -145,7 +146,7 @@ final class ExtensionRetiredCallTests: XCTestCase {
     func testEveryHostFunctionIsClassed() throws {
         XCTAssertEqual(Set(ExtensionHost.retiredRefusals.keys), Set(Self.gated.keys))
         XCTAssertEqual(ExtensionHost.retiredReads, Self.reads, "the read set moved")
-        XCTAssertEqual(Self.reads.count, 45)
+        XCTAssertEqual(Self.reads.count, 46)
         XCTAssertTrue(ExtensionHost.retiredReads.isDisjoint(with: Self.gated.keys), "a function is both read and refused")
         XCTAssertTrue(Set(Self.releases).isSubset(of: Self.gated.keys), "a releasing function is not refused")
         for (privileged, trusted) in [(true, true), (false, true), (false, false)] {
