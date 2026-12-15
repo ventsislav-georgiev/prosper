@@ -16,8 +16,13 @@ enum Broker {
     static let state = BrokerState<NSXPCListenerEndpoint>()
     static let hostRequirement =
         BrokerHostPin.requirement(pin: BrokerHostPin.pin(environment: ProcessInfo.processInfo.environment))
+    /// #2657: the CFBundleVersion of the app bundle this binary was launched from (Contents/MacOS is inside the app, so
+    /// Bundle.main is Prosper.app). Read at launch, below, before an update can replace the bundle, so a broker still
+    /// running the old binary reports the old build.
+    static let launchBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
 }
 if Broker.hostRequirement == nil { Broker.log.error("\(BrokerHostGate.noPinMessage, privacy: .public)") }
+Broker.log.notice("broker build \(Broker.launchBuild ?? "none", privacy: .public)")   // reads launchBuild now
 
 /// An endpoint crossing into an @Sendable reply.
 struct Box: @unchecked Sendable { let endpoint: NSXPCListenerEndpoint }
@@ -48,37 +53,44 @@ final class ClientSession: NSObject, ProsperBrokerClientXPC, @unchecked Sendable
 
 final class HostSide: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {
-        guard BrokerHostGate.accepts(requirement: Broker.hostRequirement), let requirement = Broker.hostRequirement else {
+        let pinned = BrokerHostGate.accepts(requirement: Broker.hostRequirement)
+        if pinned, let requirement = Broker.hostRequirement {
+            // The system checks the peer against the requirement before any message reaches the exported object.
+            c.setCodeSigningRequirement(requirement)
+        } else {
+            // #2657: taken unpinned only so that checkIn can answer the refusal (BrokerHostSession takes no endpoint
+            // and no quit without a pin); before, the connection was refused and Prosper retried every 30 s.
             Broker.log.error("checkIn refused: \(BrokerHostGate.noPinMessage, privacy: .public)")
-            return false
         }
-        // The system checks the peer against the requirement before any message reaches the exported object.
-        c.setCodeSigningRequirement(requirement)
-        let session = HostSession()
+        let session = HostSession(BrokerHostSession(state: Broker.state, pinned: pinned, launchBuild: Broker.launchBuild) {
+            // Let the reply-less quit message finish, then end; launchd starts the binary now on disk on the next lookup.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { exit(0) }
+        })
         c.exportedInterface = NSXPCInterface(with: ProsperBrokerHostXPC.self)
         c.exportedObject = session
-        c.invalidationHandler = { @Sendable in session.ended() }
-        c.interruptionHandler = { @Sendable in session.ended() }
+        c.invalidationHandler = { @Sendable in session.core.ended() }
+        c.interruptionHandler = { @Sendable in session.core.ended() }
         c.resume()
         return true
     }
 }
 
-/// One host connection: the generation of its checkIn, so its end drops only its own endpoint.
+/// One host connection, the XPC face of BrokerHostSession: the generation of its checkIn, so its end drops only its
+/// own endpoint.
 final class HostSession: NSObject, ProsperBrokerHostXPC, @unchecked Sendable {
-    private let lock = NSLock()
-    private var generation: Int?
+    let core: BrokerHostSession<NSXPCListenerEndpoint>
+    init(_ core: BrokerHostSession<NSXPCListenerEndpoint>) { self.core = core }
 
     func checkIn(_ endpoint: NSXPCListenerEndpoint, reply: @escaping @Sendable (Bool) -> Void) {
-        let gen = Broker.state.checkIn(endpoint)
-        lock.withLock { generation = gen }
-        Broker.log.notice("host checked in (generation \(gen))")
-        reply(true)
+        let took = core.checkIn(endpoint)
+        Broker.log.notice("host checkIn \(took ? "taken" : "refused: no pin", privacy: .public)")
+        reply(took)
     }
 
-    func ended() {
-        guard let gen = lock.withLock({ generation }) else { return }
-        Broker.state.hostLeft(generation: gen)
+    func build(reply: @escaping @Sendable (String?) -> Void) { reply(core.build) }
+
+    func quit() {
+        if core.quit() { Broker.log.notice("quit asked by the host: exiting for the new binary") }
     }
 }
 

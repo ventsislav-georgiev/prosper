@@ -12,6 +12,9 @@ import ServiceManagement
 // through ExtensionXPCDispatch, behind the #2624 grant store.
 // #2654: the host checks in again whenever its broker connection ends (BrokerCheckInLoop), the agent is registered
 // again when the app version changes, and a record that leaves or changes ends the connections accepted for it.
+// #2657: an update no longer re-registers by itself: the host asks the running broker for its build and asks an old
+// one to quit; only a changed agent plist (or a broker that does not answer) registers again. A checkIn refused for a
+// named cause (no pin, peer refused) stops the retries until the records change.
 
 // MARK: - the mode (b) record
 
@@ -301,24 +304,34 @@ struct SMAppServiceBrokerRegistrar: BrokerAgentRegistrar {
 enum ExtensionXPCLaunch {
     enum Outcome: Equatable {
         case skippedUnderXCTest, alreadyEnabled, registered, reregistered, unregistered, idle, failed(String)
+        /// #2657: the app was updated but the agent plist is the same: the running broker's build decides
+        /// (ModeBBrokerLifecycle.finishBuildCheck); nothing was registered.
+        case checkBuild
     }
 
     /// The broker agent follows the records: registered only while at least one mode (b) record exists (macOS shows
     /// "Background Items Added" at register, so a user with none never sees it); with none, an agent a build
     /// registered before is unregistered, else nothing. Never under XCTest.
-    /// #2654: an agent already enabled is unregistered and registered again when `appVersion` (this build's
-    /// CFBundleVersion) differs from `registeredVersion` (the one stored at the last successful register; nil when none
-    /// was stored, as after a build before #2654), so an update replaces the old job and its old host pin. With no
-    /// `appVersion` (a build with no Info.plist) there is nothing to compare and the agent is left.
+    /// #2654: an agent already enabled is looked at again when `appVersion` (this build's CFBundleVersion) differs from
+    /// `registeredVersion` (the one stored at the last successful register or build check; nil when none was stored).
+    /// With no `appVersion` (a build with no Info.plist) there is nothing to compare and the agent is left.
+    /// #2657: on such an update, only a changed agent plist (`plistChanged`: its label, Mach names or host pin) is
+    /// unregistered and registered again; otherwise the outcome is `checkBuild` and no SMAppService call is made.
     static func reconcileBroker(hasRecords: Bool, _ registrar: BrokerAgentRegistrar,
                                 underXCTest: Bool = NSClassFromString("XCTestCase") != nil,
-                                appVersion: String? = nil, registeredVersion: String? = nil) -> Outcome {
+                                appVersion: String? = nil, registeredVersion: String? = nil,
+                                plistChanged: Bool = false) -> Outcome {
         guard !underXCTest else { return .skippedUnderXCTest }
         let enabled = registrar.isEnabled
         do {
             if hasRecords {
                 if enabled {
                     guard let appVersion, appVersion != registeredVersion else { return .alreadyEnabled }
+                    // A launchd agent whose plist and program path are unchanged starts the new binary on its next
+                    // launch, so an update alone needs no register (the running broker is asked to quit instead).
+                    guard plistChanged else { return .checkBuild }
+                    // The plist launchd loaded at register is not the bundled one any more: only an unregister and a
+                    // register replace it. macOS may show "Background Items Added" again in this case.
                     try registrar.unregister()
                     try registrar.register()
                     return .reregistered
@@ -340,33 +353,64 @@ protocol ModeBHostControl: AnyObject {
     func update(_ records: [ModeBRecord])
     func start()
     func stop()
+    /// #2657: asks the running broker for its build over the host connection; `reply` runs once, on the main queue,
+    /// with nil when the broker did not answer (not reachable, or a build before #2657 with no build op).
+    func brokerBuild(_ reply: @escaping (String?) -> Void)
+    /// #2657: asks the running broker to exit, so launchd starts the new binary on the next lookup.
+    func quitBroker()
 }
 
 /// Runs the broker decision whenever the records change (launch, the registry, the identity store): the host always
-/// gets the records; on the first record the agent is registered (or registered again after an update, #2654) and the
-/// host started, on the last removed the agent is unregistered and the host stopped. Between those, nothing is
+/// gets the records; on the first record the agent is registered (after an update, #2657: an old broker is asked to
+/// quit, and only a changed plist or a broker that does not answer is registered again) and the host started, on the last removed the agent is unregistered and the host stopped. Between those, nothing is
 /// re-registered. A failed register or unregister leaves `active` as it was, so the next apply runs the decision again.
 final class ModeBBrokerLifecycle {
-    /// Where the CFBundleVersion of the last successful register is kept.
+    /// Where the CFBundleVersion of the last successful register (or, #2657, build check) is kept.
     static let versionKey = "extensionModeBBrokerVersion"
+    /// #2657: where the fingerprint of the agent plist at the last successful register is kept.
+    static let plistKey = "extensionModeBBrokerPlist"
+
+    /// #2657: how an update with an unchanged plist ended (`finishBuildCheck`).
+    enum BuildCheck: Equatable {
+        /// The broker runs this build already: nothing to do.
+        case same
+        /// The broker runs another build: asked to quit, so launchd starts the new binary on the next lookup.
+        case quit
+        /// The broker did not answer (not reachable, or a build before #2657): the agent was registered again.
+        case reregistered
+        case failed(String)
+    }
 
     private let registrar: BrokerAgentRegistrar
     private let host: ModeBHostControl
     private let underXCTest: Bool
     private let defaults: UserDefaults
     private let appVersion: () -> String?
+    private let plistFingerprint: () -> String?
     /// Whether the last successful apply had records; nil before the first.
     private(set) var active: Bool?
+    /// #2657: the last build check's end; nil while none ended.
+    private(set) var buildCheck: BuildCheck?
 
     init(registrar: BrokerAgentRegistrar, host: ModeBHostControl,
          underXCTest: Bool = NSClassFromString("XCTestCase") != nil,
          defaults: UserDefaults = Preferences.defaults,
-         appVersion: @escaping () -> String? = { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String }) {
+         appVersion: @escaping () -> String? = { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String },
+         plistFingerprint: @escaping () -> String? = ModeBBrokerLifecycle.bundledPlistFingerprint) {
         self.registrar = registrar
         self.host = host
         self.underXCTest = underXCTest
         self.defaults = defaults
         self.appVersion = appVersion
+        self.plistFingerprint = plistFingerprint
+    }
+
+    /// #2657: the bundled agent plist's bytes, base64 (under 1 KiB), so any change to its label, Mach names or host pin
+    /// is seen. nil when the app has none (a `swift run` build): no plist to compare.
+    static func bundledPlistFingerprint() -> String? {
+        let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LaunchAgents")
+            .appendingPathComponent(ProsperExtensionXPC.brokerPlistName)
+        return (try? Data(contentsOf: url))?.base64EncodedString()
     }
 
     /// Returns the broker outcome when the decision ran (records appeared or went, or the last one failed), nil when
@@ -377,23 +421,69 @@ final class ModeBBrokerLifecycle {
         let has = !records.isEmpty
         guard has != active else { return nil }
         let version = appVersion()
+        let plist = plistFingerprint()
+        let storedPlist = defaults.string(forKey: Self.plistKey)
+        // No stored fingerprint (an agent registered before #2657, whose plist had the same label and Mach names) or
+        // no bundled plist: nothing to compare, so the plist counts as unchanged.
+        let plistChanged = plist != nil && storedPlist != nil && plist != storedPlist
         let outcome = ExtensionXPCLaunch.reconcileBroker(hasRecords: has, registrar, underXCTest: underXCTest,
                                                          appVersion: version,
-                                                         registeredVersion: defaults.string(forKey: Self.versionKey))
+                                                         registeredVersion: defaults.string(forKey: Self.versionKey),
+                                                         plistChanged: plistChanged)
         switch outcome {
         case .failed:
             break   // not active: the next apply retries
         case .registered, .reregistered:
             active = has
-            defaults.set(version, forKey: Self.versionKey)
+            remember(version: version, plist: plist)
         case .unregistered:
             active = has
             defaults.removeObject(forKey: Self.versionKey)
-        case .skippedUnderXCTest, .alreadyEnabled, .idle:
+            defaults.removeObject(forKey: Self.plistKey)
+        case .skippedUnderXCTest, .alreadyEnabled, .idle, .checkBuild:
             active = has
         }
         if has { host.start() } else { host.stop() }
+        // After start: the build question goes over the host connection start opened.
+        if outcome == .checkBuild, let version {
+            host.brokerBuild { [weak self] reported in
+                _ = self?.finishBuildCheck(version: version, reported: reported, plist: plist)
+            }
+        }
         return outcome
+    }
+
+    /// #2657: the running broker answered `reported` (nil: no answer) after an update to `version` with an unchanged
+    /// plist. The stored version moves to `version` only once the broker is known to run it (or was registered again),
+    /// so a quit that did not land is checked again at the next launch.
+    @discardableResult
+    func finishBuildCheck(version: String, reported: String?, plist: String?) -> BuildCheck {
+        let out: BuildCheck
+        if let reported, reported == version {
+            remember(version: version, plist: plist)
+            out = .same
+        } else if reported != nil {
+            host.quitBroker()
+            out = .quit
+        } else {
+            // No answer: a broker before #2657 (no build op) or none reachable. Only a register makes launchd load
+            // the job again; macOS may show "Background Items Added" in this case (once per such update).
+            do {
+                try registrar.unregister()
+                try registrar.register()
+                remember(version: version, plist: plist)
+                out = .reregistered
+            } catch {
+                out = .failed("\(error)")
+            }
+        }
+        buildCheck = out
+        return out
+    }
+
+    private func remember(version: String?, plist: String?) {
+        defaults.set(version, forKey: Self.versionKey)
+        if let plist { defaults.set(plist, forKey: Self.plistKey) }
     }
 }
 
@@ -403,7 +493,24 @@ final class ModeBBrokerLifecycle {
 /// connection is interrupted or invalidated (the broker crashed, its job was replaced, or it refused the checkIn), the
 /// next attempt runs after a backoff of 1 s doubling to 30 s on the injected `schedule`. A checkIn the broker took
 /// resets the backoff. `stop` ends the loop: a wait already scheduled then does nothing. Thread-safe.
+/// #2657: a refusal with a named cause (`refused`) parks the loop: no retry until `recordsChanged` (or a stop and
+/// start, as at app launch). Only an end with no named cause (the connection ended, the broker was not found) backs off.
 final class BrokerCheckInLoop: @unchecked Sendable {
+    /// Why the broker would not take the checkIn; retrying cannot change either.
+    enum Refusal: String, Equatable {
+        /// The broker has no host pin (a dev or ad-hoc build): it answered the checkIn with false.
+        case noPin = "no pin"
+        /// The broker's host requirement refused this Prosper's signature: the message failed with
+        /// NSXPCConnectionCodeSigningRequirementFailure (FoundationErrors.h: 4102).
+        case peerRefused = "peer refused"
+
+        /// The cause a checkIn message error names, nil for any other error (transient: the loop backs off).
+        static func cause(of error: Error) -> Refusal? {
+            let e = error as NSError
+            return e.domain == NSCocoaErrorDomain && e.code == 4102 ? .peerRefused : nil
+        }
+    }
+
     /// Runs the block after the given seconds. Rows inject one that records the waits and runs blocks by hand.
     typealias Schedule = @Sendable (Int, @escaping @Sendable () -> Void) -> Void
 
@@ -417,6 +524,7 @@ final class BrokerCheckInLoop: @unchecked Sendable {
     private var attempt = 0                         // guarded by `lock`; the live attempt's number
     private var waiting = false                     // guarded by `lock`; a retry of `attempt` is scheduled
     private var backoff = ReconnectBackoff()        // guarded by `lock`
+    private var parked = false                      // guarded by `lock`; a named refusal stopped the retries (#2657)
 
     init(schedule: @escaping Schedule = BrokerCheckInLoop.dispatchSchedule) { self.schedule = schedule }
 
@@ -427,6 +535,7 @@ final class BrokerCheckInLoop: @unchecked Sendable {
             guard self.connect == nil else { return nil }
             self.connect = connect
             attempt += 1
+            // `parked` is false here: only stop clears `connect`, and stop clears `parked` too.
             waiting = false
             backoff.reset()
             return attempt
@@ -440,14 +549,45 @@ final class BrokerCheckInLoop: @unchecked Sendable {
             connect = nil
             attempt += 1
             waiting = false
+            parked = false
         }
+    }
+
+    /// #2657: the broker refused the checkIn of `attempt` for `cause`: the loop parks (no retry, a pending one does
+    /// nothing, a later end of that connection schedules nothing). True only for the refusal that parked it, so the
+    /// caller logs once.
+    @discardableResult
+    func refused(attempt answered: Int, cause: Refusal) -> Bool {
+        lock.withLock {
+            guard connect != nil, answered == attempt, !parked else { return false }
+            parked = true
+            waiting = false
+            return true
+        }
+    }
+
+    /// Whether a named refusal parked the loop.
+    var isParked: Bool { lock.withLock { parked } }
+
+    /// #2657: the mode (b) records changed: a parked loop checks in again at once, with the backoff from 1 s.
+    /// Nothing when running normally or stopped.
+    func recordsChanged() {
+        let next: (Int, @Sendable (Int) -> Void)? = lock.withLock {
+            guard let connect, parked else { return nil }
+            parked = false
+            waiting = false
+            backoff.reset()
+            attempt += 1
+            return (attempt, connect)
+        }
+        if case let (n, connect)? = next { connect(n) }
     }
 
     /// The broker connection of `attempt` was interrupted or invalidated. Only the live attempt's first end schedules
     /// a retry (an interruption is followed by the invalidation of the same connection).
     func ended(attempt ended: Int) {
         let wait: Int? = lock.withLock {
-            guard connect != nil, ended == attempt, !waiting else { return nil }
+            guard connect != nil, ended == attempt, !waiting, !parked else { return nil }
             waiting = true
             return backoff.take()
         }
@@ -515,7 +655,7 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
     /// connection accepted on it: those are invalidated here (invalidating a listener alone does not end the
     /// connections it accepted).
     func update(_ new: [ModeBRecord]) {
-        let (gone, ended): ([NSXPCListener], [PeerConnection]) = lock.withLock {
+        let (gone, ended, changed): ([NSXPCListener], [PeerConnection], Bool) = lock.withLock {
             let old = records
             records = new
             let unchanged = new.filter { r in !old.contains { $0.id == r.id && $0.identity != r.identity } }
@@ -524,11 +664,19 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
             for id in dropped.keys { listeners[id] = nil }
             let droppedConnections = accepted.filter { !keep.contains($0.key) }
             for id in droppedConnections.keys { accepted[id] = nil }
-            return (Array(dropped.values), droppedConnections.values.flatMap(\.values))
+            return (Array(dropped.values), droppedConnections.values.flatMap(\.values), new != old)
         }
         for l in gone { l.invalidate() }
         for c in ended { c.invalidate() }
+        // #2657: a check-in the broker refused for a named cause is tried again only when the records change.
+        if changed { checkIns.recordsChanged() }
     }
+
+    /// #2657: whether a named refusal stopped the check-in retries (rows).
+    var checkInParked: Bool { checkIns.isParked }
+
+    /// #2657: the check-in loop (rows drive a parked loop through `update`).
+    var checkInLoop: BrokerCheckInLoop { checkIns }
 
     /// Records `c`, just admitted on `record`'s listener, so an update that drops the record ends it. When the record
     /// already left or changed since the connection was matched against it, `c` is invalidated and false returned.
@@ -610,12 +758,51 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
         }
         c.resume()
         let proxy = c.remoteObjectProxyWithErrorHandler { @Sendable error in
-            Self.log.error("broker checkIn failed (a dev or unsigned build has no host pin): \(error.localizedDescription, privacy: .public)")
+            if let cause = BrokerCheckInLoop.Refusal.cause(of: error) {
+                Self.parked(loop, attempt: attempt, cause: cause)
+            } else {
+                Self.log.error("broker checkIn failed: \(error.localizedDescription, privacy: .public)")
+            }
         } as? ProsperBrokerHostXPC
         proxy?.checkIn(endpoint) { @Sendable ok in
-            loop.checkedIn(attempt: attempt, ok: ok)
-            if !ok { Self.log.error("broker refused the checkIn") }
+            if ok {
+                loop.checkedIn(attempt: attempt, ok: true)
+            } else {
+                Self.parked(loop, attempt: attempt, cause: .noPin)   // the one cause a #2657 broker answers false for
+            }
         }
+    }
+
+    /// #2657: parks the loop on a named refusal and logs it once.
+    private static func parked(_ loop: BrokerCheckInLoop, attempt: Int, cause: BrokerCheckInLoop.Refusal) {
+        guard loop.refused(attempt: attempt, cause: cause) else { return }
+        log.error("broker refused the checkIn (\(cause.rawValue, privacy: .public)): mode (b) extensions cannot reach Prosper; not checking in again until the mode (b) records change or Prosper restarts")
+    }
+
+    /// #2657: the running broker's build, over the host connection `start` opened. Answered once on the main queue: the
+    /// broker's reply, nil on a message error, with no connection, or after 5 s (a broker before #2657 has no build op
+    /// and may never answer).
+    func brokerBuild(_ reply: @escaping (String?) -> Void) {
+        let once = OnceReply(reply)
+        guard let c = lock.withLock({ broker }),
+              let proxy = c.remoteObjectProxyWithErrorHandler({ @Sendable _ in once.answer(nil) }) as? ProsperBrokerHostXPC
+        else {
+            once.answer(nil)
+            return
+        }
+        proxy.build { @Sendable build in once.answer(build) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(5)) { once.answer(nil) }
+    }
+
+    /// #2657: asks the running broker to exit (it does so only on a pinned connection). Its end then ends the host
+    /// connection, and the check-in loop's next attempt makes launchd start the new binary.
+    func quitBroker() {
+        guard let c = lock.withLock({ broker }) else { return }
+        let proxy = c.remoteObjectProxyWithErrorHandler { @Sendable error in
+            Self.log.error("broker quit failed: \(error.localizedDescription, privacy: .public)")
+        } as? ProsperBrokerHostXPC
+        proxy?.quit()
+        Self.log.notice("asked the broker to quit: it runs another build")
     }
 
     /// The front's answer to `open(app:)`: the endpoint of the listener serving that app's record, nil when none.
@@ -661,6 +848,30 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
         // #2654: the host holds each accepted connection, so a record that leaves or changes ends it (update).
         guard admitted, let record else { return admitted }
         return track(c, record: record)
+    }
+}
+
+/// #2657: a reply that runs once, on the main queue, whichever of the broker's answer, the message error or the
+/// deadline comes first.
+final class OnceReply: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reply: ((String?) -> Void)?   // guarded by `lock`; nil once answered
+
+    init(_ reply: @escaping (String?) -> Void) { self.reply = reply }
+
+    func answer(_ value: String?) {
+        let r: ((String?) -> Void)? = lock.withLock {
+            defer { reply = nil }
+            return reply
+        }
+        guard let r else { return }
+        let box = OnceValue(value: value, reply: r)
+        DispatchQueue.main.async { box.reply(box.value) }
+    }
+
+    private struct OnceValue: @unchecked Sendable {
+        let value: String?
+        let reply: (String?) -> Void
     }
 }
 

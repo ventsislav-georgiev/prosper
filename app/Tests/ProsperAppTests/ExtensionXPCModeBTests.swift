@@ -217,9 +217,16 @@ final class ExtensionXPCModeBTests: XCTestCase {
     private final class FakeHost: ModeBHostControl {
         var calls: [String] = []
         var records: [ModeBRecord] = []
+        /// #2657: what the fake broker answers to the build question; the reply runs at once (the real host hops to main).
+        var build: String?
         func update(_ records: [ModeBRecord]) { self.records = records }
         func start() { calls.append("start") }
         func stop() { calls.append("stop") }
+        func brokerBuild(_ reply: @escaping (String?) -> Void) {
+            calls.append("build?")
+            reply(build)
+        }
+        func quitBroker() { calls.append("quit") }
     }
 
     private var marketRecord: ModeBRecord {
@@ -239,9 +246,9 @@ final class ExtensionXPCModeBTests: XCTestCase {
 
     /// A lifecycle that registers for real (on the fakes), with its own store and app version.
     private func lifecycle(_ r: FakeRegistrar, _ h: FakeHost, _ d: UserDefaults? = nil,
-                           version: String? = "100") -> ModeBBrokerLifecycle {
+                           version: String? = "100", plist: String? = "plist-1") -> ModeBBrokerLifecycle {
         ModeBBrokerLifecycle(registrar: r, host: h, underXCTest: false, defaults: d ?? scratchDefaults("modeb-life"),
-                             appVersion: { version })
+                             appVersion: { version }, plistFingerprint: { plist })
     }
 
     func testZeroRecordsRegisterNothing() {
@@ -435,24 +442,125 @@ final class ExtensionXPCModeBTests: XCTestCase {
 
     // MARK: #2654 n2: re-register on update, retry a failed register
 
-    func testAnAppUpdateUnregistersAndRegistersTheAgentAgainOnce() {
-        let r = FakeRegistrar()
+    // MARK: #2657 n1: an update re-registers only when it must
+
+    func testAnUnchangedBuildMakesNoRegisterCallAndAsksNothing() {
+        let r = FakeRegistrar(), h = FakeHost()
         r.isEnabled = true
-        let d = scratchDefaults("modeb-version")
-        d.set("99", forKey: ModeBBrokerLifecycle.versionKey)
-        XCTAssertEqual(lifecycle(r, FakeHost(), d).apply([marketRecord]), .reregistered)
-        XCTAssertEqual(r.order, ["unregister", "register"], "the old job and its old host pin are replaced")
-        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.versionKey), "100")
-        XCTAssertEqual(lifecycle(r, FakeHost(), d).apply([marketRecord]), .alreadyEnabled, "the next launch of the same build")
-        XCTAssertEqual(r.order.count, 2)
-        d.removeObject(forKey: ModeBBrokerLifecycle.versionKey)
-        XCTAssertEqual(lifecycle(r, FakeHost(), d).apply([marketRecord]), .reregistered,
-                       "an agent a build before #2654 registered has no stored version")
-        XCTAssertEqual(r.order.count, 4)
+        let d = scratchDefaults("modeb-same")
+        d.set("100", forKey: ModeBBrokerLifecycle.versionKey)
+        d.set("plist-0", forKey: ModeBBrokerLifecycle.plistKey)
+        XCTAssertEqual(lifecycle(r, h, d).apply([marketRecord]), .alreadyEnabled,
+                       "same build: even a changed plist fingerprint is not looked at")
+        XCTAssertEqual(r.order, [], "no register, no unregister: no Background Items notice")
+        XCTAssertEqual(h.calls, ["start"], "no build question either")
         XCTAssertEqual(ExtensionXPCLaunch.reconcileBroker(hasRecords: true, r, underXCTest: false,
-                                                          appVersion: nil, registeredVersion: "1"),
+                                                          appVersion: nil, registeredVersion: "1", plistChanged: true),
                        .alreadyEnabled, "no CFBundleVersion: nothing to compare")
-        XCTAssertEqual(r.order.count, 4)
+        XCTAssertEqual(r.order, [])
+    }
+
+    func testAChangedBuildWithTheSamePlistAsksTheOldBrokerToQuitAndNeverUnregisters() {
+        let r = FakeRegistrar(), h = FakeHost()
+        r.isEnabled = true
+        let d = scratchDefaults("modeb-quit")
+        d.set("99", forKey: ModeBBrokerLifecycle.versionKey)
+        d.set("plist-1", forKey: ModeBBrokerLifecycle.plistKey)
+        h.build = "99"
+        let l = lifecycle(r, h, d)
+        XCTAssertEqual(l.apply([marketRecord]), .checkBuild)
+        XCTAssertEqual(h.calls, ["start", "build?", "quit"], "asked after start opened the host connection")
+        XCTAssertEqual(l.buildCheck, .quit)
+        XCTAssertEqual(r.order, [], "no SMAppService call: launchd starts the new binary on the next lookup")
+        XCTAssertEqual(l.active, true)
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.versionKey), "99", "kept until the broker runs the new build")
+        // The next launch: the broker now runs this build.
+        let h2 = FakeHost()
+        h2.build = "100"
+        let l2 = lifecycle(r, h2, d)
+        XCTAssertEqual(l2.apply([marketRecord]), .checkBuild)
+        XCTAssertEqual(h2.calls, ["start", "build?"], "the same build: no quit")
+        XCTAssertEqual(l2.buildCheck, .same)
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.versionKey), "100")
+        XCTAssertEqual(lifecycle(r, FakeHost(), d).apply([marketRecord]), .alreadyEnabled)
+        XCTAssertEqual(r.order, [])
+    }
+
+    func testAnUpdateOverAnAgentWithNoStoredPlistAsksTheBroker() {
+        let r = FakeRegistrar(), h = FakeHost()
+        r.isEnabled = true
+        let d = scratchDefaults("modeb-noplist")
+        d.set("99", forKey: ModeBBrokerLifecycle.versionKey)   // registered before #2657: no fingerprint stored
+        h.build = "100"
+        XCTAssertEqual(lifecycle(r, h, d).apply([marketRecord]), .checkBuild)
+        XCTAssertEqual(r.order, [])
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.plistKey), "plist-1", "the fingerprint is stored once known")
+        let h2 = FakeHost()
+        h2.build = "101"
+        d.set("99", forKey: ModeBBrokerLifecycle.versionKey)
+        XCTAssertEqual(lifecycle(r, h2, d, plist: nil).apply([marketRecord]), .checkBuild, "no bundled plist: unchanged")
+        XCTAssertEqual(h2.calls, ["start", "build?", "quit"])
+        XCTAssertEqual(r.order, [])
+    }
+
+    func testAChangedPlistUnregistersAndRegisters() {
+        let r = FakeRegistrar(), h = FakeHost()
+        r.isEnabled = true
+        let d = scratchDefaults("modeb-plist")
+        d.set("99", forKey: ModeBBrokerLifecycle.versionKey)
+        d.set("plist-0", forKey: ModeBBrokerLifecycle.plistKey)
+        let l = lifecycle(r, h, d)
+        XCTAssertEqual(l.apply([marketRecord]), .reregistered)
+        XCTAssertEqual(r.order, ["unregister", "register"], "launchd loads the new label, Mach names or pin only at register")
+        XCTAssertEqual(h.calls, ["start"], "no build question: the job was replaced")
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.versionKey), "100")
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.plistKey), "plist-1")
+        XCTAssertEqual(lifecycle(r, FakeHost(), d).apply([marketRecord]), .alreadyEnabled, "the next launch")
+        XCTAssertEqual(r.order.count, 2)
+        XCTAssertEqual(l.apply([]), .unregistered)
+        XCTAssertTrue(d.string(forKey: ModeBBrokerLifecycle.plistKey) == nil, "no agent: no stored plist")
+    }
+
+    func testABrokerThatDoesNotAnswerIsRegisteredAgainAndAFailureIsTriedNextLaunch() {
+        let r = FakeRegistrar(), h = FakeHost()
+        r.isEnabled = true
+        r.fail = true
+        let d = scratchDefaults("modeb-noanswer")
+        d.set("99", forKey: ModeBBrokerLifecycle.versionKey)
+        d.set("plist-1", forKey: ModeBBrokerLifecycle.plistKey)
+        let l = lifecycle(r, h, d)   // h.build nil: a broker before #2657, or none reachable
+        XCTAssertEqual(l.apply([marketRecord]), .checkBuild)
+        guard case .failed? = l.buildCheck else { return XCTFail("the register failed") }
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.versionKey), "99", "a failure keeps the old version")
+        r.fail = false
+        r.isEnabled = true
+        let l2 = lifecycle(r, FakeHost(), d)
+        XCTAssertEqual(l2.apply([marketRecord]), .checkBuild)
+        XCTAssertEqual(l2.buildCheck, .reregistered)
+        XCTAssertEqual(r.order.suffix(2), ["unregister", "register"])
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.versionKey), "100")
+    }
+
+    // MARK: #2657 n1: the broker's host session
+
+    func testBrokerHostSessionTakesCheckInAndQuitOnlyWithAPin() {
+        let s = BrokerState<String>(), exits = Attempts()
+        let unpinned = BrokerHostSession(state: s, pinned: false, launchBuild: "99") { exits.add(1) }
+        XCTAssertFalse(unpinned.checkIn("e0"), "no pin: the checkIn is answered with the refusal")
+        XCTAssertTrue(s.endpoint == nil)
+        XCTAssertFalse(unpinned.quit())
+        XCTAssertEqual(exits.all, [], "no pin: nobody can make the broker exit")
+        XCTAssertEqual(unpinned.build, "99")
+        let pinned = BrokerHostSession(state: s, pinned: true, launchBuild: "100") { exits.add(1) }
+        XCTAssertTrue(pinned.checkIn("e1"))
+        XCTAssertEqual(s.endpoint, "e1")
+        XCTAssertEqual(pinned.build, "100")
+        XCTAssertTrue(pinned.quit())
+        XCTAssertEqual(exits.all, [1])
+        unpinned.ended()
+        XCTAssertEqual(s.endpoint, "e1", "a session that took nothing drops nothing")
+        pinned.ended()
+        XCTAssertTrue(s.endpoint == nil)
     }
 
     func testAFailedRegisterStaysInactiveAndTheNextApplyRetries() {
@@ -553,6 +661,88 @@ final class ExtensionXPCModeBTests: XCTestCase {
         XCTAssertEqual(seen.all, [1, 2, 4, 6])
         clock.runNext()
         XCTAssertEqual(seen.all, [1, 2, 4, 6], "a retry scheduled before the restart does nothing")
+    }
+
+    // MARK: #2657 n2: a named refusal stops the check-in retries
+
+    func testAPinRefusalStopsTheLoopUntilTheRecordsChange() {
+        let clock = FakeSchedule(), seen = Attempts()
+        let loop = BrokerCheckInLoop(schedule: clock.schedule)
+        loop.recordsChanged()
+        XCTAssertEqual(seen.all, [], "not started: a records change starts nothing")
+        loop.start { seen.add($0) }
+        loop.recordsChanged()
+        XCTAssertEqual(seen.all, [1], "not parked: a records change does not check in again")
+        loop.ended(attempt: 1); clock.runNext()  // one transient end first: the backoff is at 2 s now
+        XCTAssertEqual(seen.all, [1, 2])
+        XCTAssertFalse(loop.refused(attempt: 1, cause: .noPin), "an older attempt's refusal")
+        XCTAssertFalse(loop.isParked)
+        XCTAssertTrue(loop.refused(attempt: 2, cause: .noPin), "the refusal that parks: logged")
+        XCTAssertFalse(loop.refused(attempt: 2, cause: .noPin), "a second one is not logged again")
+        XCTAssertTrue(loop.isParked)
+        loop.ended(attempt: 2)
+        loop.ended(attempt: 2)
+        XCTAssertEqual(clock.waits, [1], "the refused connection's end schedules no retry")
+        clock.runNext()
+        XCTAssertEqual(seen.all, [1, 2])
+        loop.recordsChanged()
+        XCTAssertEqual(seen.all, [1, 2, 3], "the records changed: one new check-in at once")
+        XCTAssertFalse(loop.isParked)
+        loop.ended(attempt: 3)
+        XCTAssertEqual(clock.waits, [1, 1], "a transient end after it backs off from 1 s again")
+    }
+
+    func testAPeerRefusalCancelsAPendingRetryAndAStartUnparks() {
+        let clock = FakeSchedule(), seen = Attempts()
+        let loop = BrokerCheckInLoop(schedule: clock.schedule)
+        loop.start { seen.add($0) }
+        loop.ended(attempt: 1)                   // the invalidation may come before the message error
+        XCTAssertTrue(loop.refused(attempt: 1, cause: .peerRefused))
+        clock.runNext()
+        XCTAssertEqual(seen.all, [1], "the retry scheduled before the refusal does nothing")
+        loop.stop()
+        XCTAssertFalse(loop.isParked)
+        loop.start { seen.add($0) }              // an app restart
+        XCTAssertEqual(seen.all, [1, 3])
+        loop.ended(attempt: 3); clock.runNext()
+        XCTAssertEqual(seen.all, [1, 3, 4], "transient: still retried")
+        XCTAssertEqual(clock.waits, [1, 1])
+    }
+
+    func testATransientFailureStillBacksOffAndRetries() {
+        let clock = FakeSchedule(), seen = Attempts()
+        let loop = BrokerCheckInLoop(schedule: clock.schedule)
+        loop.start { seen.add($0) }
+        let notFound = NSError(domain: NSCocoaErrorDomain, code: 4099)   // NSXPCConnectionInvalid
+        XCTAssertTrue(BrokerCheckInLoop.Refusal.cause(of: notFound) == nil)
+        for n in 1...3 { loop.ended(attempt: n); clock.runNext() }
+        XCTAssertEqual(clock.waits, [1, 2, 4])
+        XCTAssertEqual(seen.all, [1, 2, 3, 4])
+        XCTAssertFalse(loop.isParked)
+    }
+
+    func testOnlyTheCodeSigningRequirementErrorNamesPeerRefused() {
+        XCTAssertEqual(BrokerCheckInLoop.Refusal.cause(of: NSError(domain: NSCocoaErrorDomain, code: 4102)), .peerRefused)
+        XCTAssertTrue(BrokerCheckInLoop.Refusal.cause(of: NSError(domain: "io.example.other", code: 4102)) == nil)
+        XCTAssertTrue(BrokerCheckInLoop.Refusal.cause(of: NSError(domain: NSCocoaErrorDomain, code: 4097)) == nil)
+    }
+
+    func testTheHostResumesAParkedCheckInOnlyWhenTheRecordsChange() {
+        let clock = FakeSchedule(), seen = Attempts()
+        let host = ExtensionXPCHost(dispatch: dispatch().0, checkInSchedule: clock.schedule)
+        let r = record(ModeBIdentity(appBundleID: app, route: .marketplace, teamID: "ABCDE12345"))
+        host.update([r])
+        host.checkInLoop.start { seen.add($0) }  // the loop start(underXCTest:) would start; no real XPC
+        XCTAssertTrue(host.checkInLoop.refused(attempt: 1, cause: .noPin))
+        XCTAssertTrue(host.checkInParked)
+        host.update([r])
+        XCTAssertEqual(seen.all, [1], "the same records: still parked")
+        XCTAssertTrue(host.checkInParked)
+        let o = record(ModeBIdentity(appBundleID: "io.example.Other", route: .sideLoad, cdhashes: [hashA]), id: "o")
+        host.update([r, o])
+        XCTAssertEqual(seen.all, [1, 2], "a record was added: checked in again")
+        XCTAssertFalse(host.checkInParked)
+        host.stop()
     }
 
     // MARK: #2654 n3: the host ends a dropped record's connections

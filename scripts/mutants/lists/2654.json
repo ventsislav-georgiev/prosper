@@ -36,14 +36,14 @@
   {"name": "K1-checkin-no-backoff", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
    "old": "            return backoff.take()", "new": "            return 1", "expect": "killed"},
   {"name": "K2-checkin-end-twice-retries-twice", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
-   "old": "guard connect != nil, ended == attempt, !waiting else { return nil }",
-   "new": "guard connect != nil, ended == attempt else { return nil }", "expect": "killed"},
+   "old": "guard connect != nil, ended == attempt, !waiting, !parked else { return nil }",
+   "new": "guard connect != nil, ended == attempt, !parked else { return nil }", "expect": "killed"},
   {"name": "K3-checkin-stale-end-retries", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
-   "old": "guard connect != nil, ended == attempt, !waiting else { return nil }",
-   "new": "guard connect != nil, !waiting else { return nil }", "expect": "killed"},
+   "old": "guard connect != nil, ended == attempt, !waiting, !parked else { return nil }",
+   "new": "guard connect != nil, !waiting, !parked else { return nil }", "expect": "killed"},
   {"name": "K4-checkin-end-after-stop-retries", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
-   "old": "guard connect != nil, ended == attempt, !waiting else { return nil }",
-   "new": "guard ended == attempt, !waiting else { return nil }", "expect": "killed"},
+   "old": "guard connect != nil, ended == attempt, !waiting, !parked else { return nil }",
+   "new": "guard ended == attempt, !waiting, !parked else { return nil }", "expect": "killed"},
   {"name": "K5-checkin-refusal-resets", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
    "old": "guard ok, answered == attempt else { return }", "new": "guard answered == attempt else { return }", "expect": "killed"},
   {"name": "K6-checkin-stale-answer-resets", "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
@@ -78,7 +78,7 @@
    "old": "            if over { return true }\n", "new": "", "expect": "killed"}
  ],
  "refused": [
-  {"name": "RV4-version-not-stored", "note": "names the defaults store (GUARD); testAnAppUpdateUnregistersAndRegistersTheAgentAgainOnce and testAFailedRegisterStaysInactiveAndTheNextApplyRetries assert the stored version after a register"},
+  {"name": "RV4-version-not-stored", "note": "names the defaults store (GUARD); testAChangedPlistUnregistersAndRegisters, testAChangedBuildWithTheSamePlistAsksTheOldBrokerToQuitAndNeverUnregisters (#2657) and testAFailedRegisterStaysInactiveAndTheNextApplyRetries assert the stored version after a register"},
   {"name": "RV6-unregister-keeps-version", "note": "names the defaults store (GUARD); testAFailedRegisterStaysInactiveAndTheNextApplyRetries asserts no stored version after the unregister"}
  ]
 }

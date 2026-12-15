@@ -118,11 +118,57 @@ public final class BrokerClientWaits<Endpoint>: @unchecked Sendable {
     }
 }
 
-/// Whether the broker's host listener takes a connection: only with a pin (the requirement itself is checked by the
-/// system on the listener). A dev or unsigned build has none and takes no host connection.
+/// Whether the broker's host side takes a checkIn: only with a pin (the requirement itself is checked by the system on
+/// the connection). A dev or unsigned build has none and takes no checkIn.
 public enum BrokerHostGate {
     public static func accepts(requirement: String?) -> Bool { requirement != nil }
 
     public static let noPinMessage =
         "no host pin (a dev or unsigned build): every checkIn is refused, so mode (b) extensions cannot reach Prosper"
+}
+
+/// One host connection's logic (#2657), apart from XPC. With a pin the system has checked the peer against the host
+/// requirement before any message arrives, and the session takes checkIn and quit. With no pin the broker still
+/// accepts the connection (before #2657 it refused it, and Prosper could not tell that from "broker not found"), but
+/// only so that checkIn answers false, the refusal Prosper stops retrying on: such a session takes no endpoint and
+/// no quit. `build` answers on both: a version string is all it gives away. Thread-safe.
+public final class BrokerHostSession<Endpoint>: @unchecked Sendable {
+    private let state: BrokerState<Endpoint>
+    private let pinned: Bool
+    private let launchBuild: String?
+    private let exit: @Sendable () -> Void
+    private let lock = NSLock()
+    private var generation: Int?   // guarded by `lock`
+
+    /// `launchBuild`: the broker's app bundle CFBundleVersion read at broker launch. `exit`: ends the process.
+    public init(state: BrokerState<Endpoint>, pinned: Bool, launchBuild: String?, exit: @escaping @Sendable () -> Void) {
+        self.state = state
+        self.pinned = pinned
+        self.launchBuild = launchBuild
+        self.exit = exit
+    }
+
+    /// Takes `endpoint` (pinned only) and answers whether it was taken.
+    public func checkIn(_ endpoint: Endpoint) -> Bool {
+        guard pinned else { return false }
+        let gen = state.checkIn(endpoint)
+        lock.withLock { generation = gen }
+        return true
+    }
+
+    public var build: String? { launchBuild }
+
+    /// Exits (pinned only), so launchd starts the binary now on disk on the next lookup. Answers whether it will exit.
+    @discardableResult
+    public func quit() -> Bool {
+        guard pinned else { return false }
+        exit()
+        return true
+    }
+
+    /// The connection ended: drop its own checked-in endpoint.
+    public func ended() {
+        guard let gen = lock.withLock({ generation }) else { return }
+        state.hostLeft(generation: gen)
+    }
 }

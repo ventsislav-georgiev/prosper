@@ -58,6 +58,14 @@ public enum ProsperExtensionXPC {
 
 /// The broker's host side (`hostCheckInName`).
 @objc public protocol ProsperBrokerHostXPC {
-    /// Prosper checks its front endpoint in. The reply says whether the broker took it.
+    /// Prosper checks its front endpoint in. The reply says whether the broker took it. #2657: a broker answers false
+    /// only when it has no host pin (a dev or ad-hoc build), the one cause it can name; Prosper then stops checking in
+    /// until its mode (b) records change or it restarts.
     func checkIn(_ endpoint: NSXPCListenerEndpoint, reply: @escaping @Sendable (Bool) -> Void)
+    /// #2657: the CFBundleVersion of the app bundle the running broker was launched from, read at its launch (nil when
+    /// it had none). Prosper compares it with its own after an update. A broker before #2657 never answers.
+    func build(reply: @escaping @Sendable (String?) -> Void)
+    /// #2657: the broker exits, so launchd starts the new binary on the next lookup (same plist, no SMAppService
+    /// unregister, no "Background Items Added"). Taken only on a pinned connection.
+    func quit()
 }
