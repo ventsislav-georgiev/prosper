@@ -151,7 +151,7 @@ final class ProsperLLMServer: @unchecked Sendable {
     }
 
     fileprivate func modelsBody() -> Data {
-        let id = Preferences.agentModel
+        let id = EngineSettings.current.agentModel
         let body: [String: Any] = [
             "object": "list",
             "data": [["id": id, "object": "model", "owned_by": "prosper"] as [String: Any]],

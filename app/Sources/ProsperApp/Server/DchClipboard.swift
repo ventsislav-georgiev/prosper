@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
 /// clipboardItemResp and data frames come before it. Concealed and transient clips never
 /// reach the store (ClipboardMonitor), so nothing here can serve one.
 struct DchClipboardOps: Sendable {
-    var enabled: @Sendable () -> Bool = { Preferences.clipboardSyncActive }
+    var enabled: @Sendable () -> Bool = { EngineSettings.current.clipboardSyncActive }
     var store: @Sendable @MainActor () -> ClipboardStore = { ClipboardStore.shared }
     /// The received-files folder, ~/Downloads as AirDrop; none under XCTest, so an
     /// unstubbed test writes no file there.

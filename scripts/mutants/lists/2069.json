@@ -25,9 +25,9 @@
   },
   {
    "name": "legacy-read-group0",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "get { let l = agentIslandSessionGroups; return legacyIndex(l).map { l[$0].pattern } ?? \"\" }",
-   "new": "get { agentIslandSessionGroups.first?.pattern ?? \"\" }",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "return Self.legacyIndex(l).map { l[$0].pattern } ?? \"\"",
+   "new": "return l.first?.pattern ?? \"\"",
    "expect": "killed"
   },
   {
@@ -46,15 +46,15 @@
   },
   {
    "name": "legacy-clear-refusal-removed",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "? legacyClearRefused : nil",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "? Self.legacyClearRefused : nil",
    "new": "? nil : nil",
    "expect": "killed"
   },
   {
    "name": "legacy-handler-refusal-removed",
    "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
-   "old": "if m.adopt, let why = Preferences.legacyRefusal(phone.pattern) { return reply(DchControlOps.error(why)) }",
+   "old": "if m.adopt, let why = EngineSettings.current.legacyRefusal(phone.pattern) { return reply(DchControlOps.error(why)) }",
    "new": "",
    "expect": "killed"
   },
@@ -67,22 +67,22 @@
   },
   {
    "name": "legacy-clear-sidekicks-refused",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
    "old": "blank && list[i].id != SessionGroup.sidekicksID && ",
    "new": "blank && ",
    "expect": "killed"
   },
   {
    "name": "legacy-clear-only-group-refused",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "list[(i + 1)...].contains { !$0.isManual } ? legacyClearRefused",
-   "new": "true ? legacyClearRefused",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "list[(i + 1)...].contains { !$0.isManual } ? Self.legacyClearRefused",
+   "new": "true ? Self.legacyClearRefused",
    "expect": "killed"
   },
   {
    "name": "legacy-name-taken-removed",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "? legacySidekicksNameTaken : nil",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "? Self.legacySidekicksNameTaken : nil",
    "new": "? nil : nil",
    "expect": "killed"
   },

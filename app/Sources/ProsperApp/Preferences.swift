@@ -331,7 +331,7 @@ enum Preferences {
         static let disabledBundleIds = "disabledBundleIds"
         static let disableTabBundleIds = "disableTabBundleIds"
         static let quickSelectModifier = "quickSelectModifier"
-        static let clipboardHistoryEnabled = SettingsKeys.clipboardHistoryEnabled
+        static let clipboardHistoryEnabled = EngineSettings.Key.clipboardHistoryEnabled
         static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryMaxItems
         static let completionsEnabledByDefault = "completionsEnabledByDefault"
         static let enabledBundleIds = "enabledBundleIds"
@@ -373,19 +373,19 @@ enum Preferences {
         static let enhancedUIHelped = "enhancedUIHelped"
         // Coding-agent model (separate ladder from the inline `coreModel`). See
         // AgentModelRegistry.swift.
-        static let agentModel = "agentModel"
+        static let agentModel = EngineSettings.Key.agentModel
         static let agentWorkingDirectory = "agentWorkingDirectory"
         // Remote Terminal (DchTerm): serve dch sessions over Tailscale.
-        static let remoteTerminalEnabled = "remoteTerminalEnabled"
-        static let isolateRemoteSessions = "isolateRemoteSessions"
+        static let remoteTerminalEnabled = EngineSettings.Key.remoteTerminalEnabled
+        static let isolateRemoteSessions = EngineSettings.Key.isolateRemoteSessions
         // #2494: Settings › Agent Sessions › "dch shim" (a path); empty = the bundled dch.
-        static let sessionBackendPath = "sessionBackendPath"
+        static let sessionBackendPath = EngineSettings.Key.sessionBackendPath
         // #617: serve and accept clipboard history over Remote Terminal. Per Mac.
-        static let clipboardSyncWithPhone = "clipboardSyncWithPhone"
+        static let clipboardSyncWithPhone = EngineSettings.Key.clipboardSyncWithPhone
         // #619: run allowlisted palette commands from the iPhone. Per Mac.
-        static let runCommandsFromPhone = "runCommandsFromPhone"
+        static let runCommandsFromPhone = EngineSettings.Key.runCommandsFromPhone
         // #777: let a peer in when Tailscale isn't answering. Per Mac.
-        static let remoteAllowWhenTailscaleDown = "remoteAllowWhenTailscaleDown"
+        static let remoteAllowWhenTailscaleDown = EngineSettings.Key.remoteAllowWhenTailscaleDown
         // #523: post dch session states to the Worker for the iPhone Live Activity.
         static let liveStatusEnabled = "liveStatusEnabled"
         // #523: POST /activate succeeded for this Mac on the signed-in account.
@@ -414,17 +414,17 @@ enum Preferences {
         // tabs; per Mac, so not in SyncedKeys.
         static let agentIslandSort = "agentIslandSort"
         static let agentIslandSidekickTabs = "agentIslandSidekickTabs"
-        static let agentIslandSidekickPattern = "agentIslandSidekickPattern"
-        static let agentIslandSidekickPatternUpdated = "agentIslandSidekickPatternUpdated"
-        static let agentIslandSessionGroups = "agentIslandSessionGroups"   // #1757: JSON [SessionGroup], per Mac
+        static let agentIslandSidekickPattern = EngineSettings.Key.agentIslandSidekickPattern
+        static let agentIslandSidekickPatternUpdated = EngineSettings.Key.agentIslandSidekickPatternUpdated
+        static let agentIslandSessionGroups = EngineSettings.Key.agentIslandSessionGroups   // #1757: JSON [SessionGroup], per Mac
         static let agentIslandHideEmptyGroups = "agentIslandHideEmptyGroups"   // #2106: Bool, per Mac
-        static let agentIslandSessionGroupsUpdated = "agentIslandSessionGroupsUpdated"   // #1756: ms, per Mac
+        static let agentIslandSessionGroupsUpdated = EngineSettings.Key.agentIslandSessionGroupsUpdated   // #1756: ms, per Mac
         static let agentIslandDchGroupsAdoptChecked = "agentIslandDchGroupsAdoptChecked"   // #1788: Bool, per Mac
-        static let agentIslandSessionGroupAutoColors = "agentIslandSessionGroupAutoColors"   // #2061: [id: "#RRGGBB"], per Mac
+        static let agentIslandSessionGroupAutoColors = EngineSettings.Key.agentIslandSessionGroupAutoColors   // #2061: [id: "#RRGGBB"], per Mac
         static let agentIslandNewSessionCommand = "agentIslandNewSessionCommand"   // #606
         static let agentIslandCodexCommand = EngineSettings.Key.agentIslandCodexCommand   // #1997; #2652: one name, the engine reader's
-        static let agentIslandDefaultModel = "agentIslandDefaultModel"   // #1228, per Mac
-        static let agentIslandDefaultEffort = "agentIslandDefaultEffort"   // #1454, per Mac
+        static let agentIslandDefaultModel = EngineSettings.Key.agentIslandDefaultModel   // #1228, per Mac
+        static let agentIslandDefaultEffort = EngineSettings.Key.agentIslandDefaultEffort   // #1454, per Mac
         // #1820: agentIslandSidekickSuffix and agentIslandSidekickPrompt (#847) are no longer read; a stored value stays.
         static let agentIslandAutoAllow = "agentIslandAutoAllow"   // #751, per Mac
         static let agentIslandFollowsTheme = "agentIslandFollowsTheme"   // #1452, per Mac
@@ -503,12 +503,12 @@ enum Preferences {
         static let xrayHideAgentMessages = "xrayHideAgentMessages"
         // MCP servers for the coding agent (JSON-encoded [MCPServer]). Rendered into
         // codex config.toml at harness spawn. See MCPServer.swift.
-        static let agentMCPServers = "agentMCPServers"
+        static let agentMCPServers = EngineSettings.Key.agentMCPServers
         // Lifecycle hooks for the coding agent (JSON-encoded [HookRule]). Rendered into
         // codex config.toml at harness spawn. See HookRule.swift.
-        static let agentHooks = "agentHooks"
+        static let agentHooks = EngineSettings.Key.agentHooks
         // Selected persona id (system-prompt preset). See AgentPersonaStore.swift.
-        static let agentPersona = "agentPersona"
+        static let agentPersona = EngineSettings.Key.agentPersona
         // Permissions (F4). Bypass = codex never-approve + danger-full-access ("YOLO").
         static let agentBypassAll = "agentBypassAll"
         // #232: set once Bypass is per device (pre-#232 builds synced it, see agentBypassAll).
@@ -518,11 +518,11 @@ enum Preferences {
         // `defaults write eu.illegible.prosper agentAllowPathCodex -bool true`; not synced.
         static let agentAllowPathCodex = "agentAllowPathCodex"
         static let agentNetworkAccess = "agentNetworkAccess"
-        static let agentWritableRoots = "agentWritableRoots"     // extra sandbox roots
+        static let agentWritableRoots = EngineSettings.Key.agentWritableRoots     // extra sandbox roots
         // Sampling for the coding agent. Read per-request by the LLM server (no
         // harness respawn needed), overriding whatever codex sends.
-        static let agentTemperature = "agentTemperature"
-        static let agentTopP = "agentTopP"
+        static let agentTemperature = EngineSettings.Key.agentTemperature
+        static let agentTopP = EngineSettings.Key.agentTopP
         // WS6 — On-device LoRA personalization (all OFF / inert by default).
         static let loraEnabled = "loraEnabled"
         static let loraServingActive = "loraServingActive"
@@ -1117,17 +1117,9 @@ enum Preferences {
     /// `AgentModelRegistry.defaultId` for this Mac's RAM (#332). The set of selectable ids lives in
     /// `AgentModelRegistry.models` so adding a model is a one-row change there.
     static var agentModel: String {
-        get {
-            // Self-heal via AgentModelRegistry.canonicalId (shared with model(for:)):
-            // a retired id reads as its replacement, an unknown one as this Mac's default.
-            // Neither is written back: agentModel syncs between Macs, custom models
-            // don't, so a write-back from a Mac lacking the custom row would clobber
-            // the other Mac's pick (#68, #256).
-            guard let stored = defaults.string(forKey: Keys.agentModel) else {
-                return AgentModelRegistry.defaultId(physicalMemoryGB: AgentModelRegistry.physicalMemoryGB)
-            }
-            return AgentModelRegistry.canonicalId(stored)
-        }
+        // Self-heal via AgentModelRegistry.canonicalId (shared with model(for:)), never written back (#68, #256);
+        // #2652: the read rule is the engine reader's.
+        get { EngineSettings(store: defaults).agentModel }
         set { defaults.set(newValue, forKey: Keys.agentModel) }
     }
 
@@ -1142,7 +1134,7 @@ enum Preferences {
     /// Serve dch terminal sessions to the DchTerm app over Tailscale. Off by
     /// default — the server only binds (to the Tailscale interface) when enabled.
     static var remoteTerminalEnabled: Bool {
-        get { defaults.bool(forKey: Keys.remoteTerminalEnabled) }
+        get { EngineSettings(store: defaults).remoteTerminalEnabled }
         set { defaults.set(newValue, forKey: Keys.remoteTerminalEnabled) }
     }
 
@@ -1150,26 +1142,26 @@ enum Preferences {
     /// do NOT appear in / share with standalone `dch`. Off = shared (the default
     /// the user asked for: terminal-started and app-started sessions intermix).
     static var isolateRemoteSessions: Bool {
-        get { defaults.bool(forKey: Keys.isolateRemoteSessions) }
+        get { EngineSettings(store: defaults).isolateRemoteSessions }
         set { defaults.set(newValue, forKey: Keys.isolateRemoteSessions) }
     }
 
     /// #2494 (#2489 Q1): the dch shim executable; empty (the default) is the bundled dch. Read through
     /// SessionBackends.configuredPath, which refuses a path that fails its trust check.
     static var sessionBackendPath: String {
-        get { defaults.string(forKey: Keys.sessionBackendPath) ?? "" }
+        get { EngineSettings(store: defaults).sessionBackendPath }
         set { defaults.set(newValue, forKey: Keys.sessionBackendPath) }
     }
 
     /// #617 "Sync clipboard history with iPhone". Off by default (absent = off).
     static var clipboardSyncWithPhone: Bool {
-        get { defaults.bool(forKey: Keys.clipboardSyncWithPhone) }
+        get { EngineSettings(store: defaults).clipboardSyncWithPhone }
         set { defaults.set(newValue, forKey: Keys.clipboardSyncWithPhone) }
     }
 
     /// #619 "Run commands from iPhone". Off by default (absent = off).
     static var runCommandsFromPhone: Bool {
-        get { defaults.bool(forKey: Keys.runCommandsFromPhone) }
+        get { EngineSettings(store: defaults).runCommandsFromPhone }
         set { defaults.set(newValue, forKey: Keys.runCommandsFromPhone) }
     }
 
@@ -1177,12 +1169,12 @@ enum Preferences {
     /// refused while Tailscale can't be asked. On lets it in; every answer Tailscale gives
     /// (another user, a tagged device, a device it can't vouch for) is still refused.
     static var remoteAllowWhenTailscaleDown: Bool {
-        get { defaults.bool(forKey: Keys.remoteAllowWhenTailscaleDown) }
+        get { EngineSettings(store: defaults).remoteAllowWhenTailscaleDown }
         set { defaults.set(newValue, forKey: Keys.remoteAllowWhenTailscaleDown) }
     }
 
     /// #617's gate: the phone's clipboard ops exist only while history AND the toggle are on.
-    static var clipboardSyncActive: Bool { clipboardHistoryEnabled && clipboardSyncWithPhone }
+    static var clipboardSyncActive: Bool { EngineSettings(store: defaults).clipboardSyncActive }
 
     /// #523 "Live status on iPhone". Absent key = on: it only posts while signed in
     /// and activated, and the operator asked for it on by default.
@@ -1386,12 +1378,7 @@ enum Preferences {
     /// `agentIslandSidekickPatternUpdated` stamp stays the phone sync's. A stored list that does not decode reads the
     /// same way. Stored and read through SessionGroup.normalized (at most 8, valid names).
     static var agentIslandSessionGroups: [SessionGroup] {
-        get {
-            if let d = defaults.data(forKey: Keys.agentIslandSessionGroups),
-               let list = try? JSONDecoder().decode([SessionGroup].self, from: d) { return SessionGroup.normalized(list) }
-            return [SessionGroup(id: SessionGroup.sidekicksID, name: "Sidekicks",
-                                 pattern: defaults.string(forKey: Keys.agentIslandSidekickPattern) ?? AgentIsland.sidekickDefault)]
-        }
+        get { EngineSettings(store: defaults).agentIslandSessionGroups }   // #2652: the engine reader's rule
         set { defaults.set(try? JSONEncoder().encode(SessionGroup.normalized(newValue)), forKey: Keys.agentIslandSessionGroups) }
     }
 
@@ -1407,12 +1394,10 @@ enum Preferences {
     }
 
     /// #2061 r2: the stored Automatic colours, read only (any thread): groupsSync's JSON reads them off main.
-    static var sessionGroupAutoColors: [String: String] {
-        defaults.dictionary(forKey: Keys.agentIslandSessionGroupAutoColors) as? [String: String] ?? [:]
-    }
+    static var sessionGroupAutoColors: [String: String] { EngineSettings(store: defaults).sessionGroupAutoColors }
 
     /// #1766: whether a list is stored; until then the getter reads the migrated Sidekicks group.
-    static var agentIslandSessionGroupsStored: Bool { defaults.object(forKey: Keys.agentIslandSessionGroups) != nil }
+    static var agentIslandSessionGroupsStored: Bool { EngineSettings(store: defaults).agentIslandSessionGroupsStored }
 
     /// #1788: the dch file's group lines were checked for adoption once (the first sync with a dch that reads them),
     /// whatever that found; after it the file holds Prosper's own lines, never the user's. Per Mac.
@@ -1423,32 +1408,23 @@ enum Preferences {
 
     /// #2069: the group 0x2d and the one-pattern field stand for: the first that is not manual-only. A blank Sidekicks
     /// (isOff) counts here, so clearing it keeps the pointer; syncDchConfig picks from the isOff-filtered list instead.
-    private static func legacyIndex(_ list: [SessionGroup]) -> Int? { list.firstIndex { !$0.isManual } }
+    /// #2652: the rule lives in EngineSettings with the getter that reads it.
+    private static func legacyIndex(_ list: [SessionGroup]) -> Int? { EngineSettings.legacyIndex(list) }
 
     /// #2069 round 2 (QA R2069a F1, n10a): the 0x2d writes that are refused, in the 0x2d error reply.
-    static let legacyClearRefused = "clear this group's pattern in Prosper's Settings: other groups have patterns"
-    static let legacySidekicksNameTaken = "a manual-only group is named Sidekicks: rename it in Prosper's Settings to sync this pattern"
+    static let legacyClearRefused = EngineSettings.legacyClearRefused
+    static let legacySidekicksNameTaken = EngineSettings.legacySidekicksNameTaken
 
-    /// #2069 round 2: why a legacy (0x2d) write of `pattern` may not land, nil when it may. F1: clearing the group
-    /// legacyIndex points at, when it is not Sidekicks (which turns isOff and keeps the pointer) and a later group has a
-    /// pattern, would move the pointer to that group, so the clearing phone's next read and edit land there. n10a: with no
-    /// non-manual group the setter appends Sidekicks, which normalized drops when a manual group already has that name.
-    static func legacyRefusal(_ pattern: String) -> String? {
-        guard agentIslandSessionGroupsStored else { return nil }
-        let list = agentIslandSessionGroups
-        guard let i = legacyIndex(list) else {
-            return !pattern.isEmpty && list.contains { SessionGroup.nameKey($0.name) == "sidekicks" } ? legacySidekicksNameTaken : nil
-        }
-        let blank = pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return blank && list[i].id != SessionGroup.sidekicksID && list[(i + 1)...].contains { !$0.isManual } ? legacyClearRefused : nil
-    }
+    /// #2069 round 2: why a legacy (0x2d) write of `pattern` may not land, nil when it may (EngineSettings.legacyRefusal;
+    /// the setter below asks it before it stores).
+    static func legacyRefusal(_ pattern: String) -> String? { EngineSettings(store: defaults).legacyRefusal(pattern) }
 
     /// #571, #1757: the first non-manual group's pattern ("" with none; #2069): Settings' one field (until #1758) and the
     /// phone's 0x2d. Set before a list is stored, it is the #571 key itself; after, it edits that group, and with none a
     /// non-empty pattern (the phone's adopt) adds the Sidekicks group back. A write legacyRefusal refuses stores nothing
     /// (0x2d answers it with an error first; editSessionGroups stores its whole list right after).
     static var agentIslandSidekickPattern: String {
-        get { let l = agentIslandSessionGroups; return legacyIndex(l).map { l[$0].pattern } ?? "" }
+        get { EngineSettings(store: defaults).agentIslandSidekickPattern }
         set {
             guard defaults.object(forKey: Keys.agentIslandSessionGroups) != nil else {
                 return defaults.set(newValue, forKey: Keys.agentIslandSidekickPattern)
@@ -1465,7 +1441,7 @@ enum Preferences {
     /// #760: ms since epoch of the pattern's last edit here, or the adopted phone's;
     /// unset reads 0 (never edited). Per Mac; the phone syncs it over sidekickSync.
     static var agentIslandSidekickPatternUpdated: Int64 {
-        get { (defaults.object(forKey: Keys.agentIslandSidekickPatternUpdated) as? NSNumber)?.int64Value ?? 0 }
+        get { EngineSettings(store: defaults).agentIslandSidekickPatternUpdated }
         set { defaults.set(NSNumber(value: newValue), forKey: Keys.agentIslandSidekickPatternUpdated) }
     }
 
@@ -1499,7 +1475,7 @@ enum Preferences {
     /// #1756: ms since epoch of the groups list's last save here, or the adopted phone's; the phone's 0x2f syncs it.
     /// Unset (no list saved since #1756) it reads the sidekick stamp, which stamped the one pattern before. Per Mac.
     static var agentIslandSessionGroupsUpdated: Int64 {
-        get { (defaults.object(forKey: Keys.agentIslandSessionGroupsUpdated) as? NSNumber)?.int64Value ?? agentIslandSidekickPatternUpdated }
+        get { EngineSettings(store: defaults).agentIslandSessionGroupsUpdated }
         set { defaults.set(NSNumber(value: newValue), forKey: Keys.agentIslandSessionGroupsUpdated) }
     }
 
@@ -1556,7 +1532,7 @@ enum Preferences {
     /// #1228: the model a new Claude session starts with; "" = Claude Code's own default (the key removed).
     /// Saved through AgentIslandPane.commitModel (refused values never reach it); AgentIsland.withModel re-checks it.
     static var agentIslandDefaultModel: String {
-        get { defaults.string(forKey: Keys.agentIslandDefaultModel) ?? "" }
+        get { EngineSettings(store: defaults).agentIslandDefaultModel }
         set {
             if newValue.isEmpty { defaults.removeObject(forKey: Keys.agentIslandDefaultModel) }
             else { defaults.set(newValue, forKey: Keys.agentIslandDefaultModel) }
@@ -1566,7 +1542,7 @@ enum Preferences {
     /// #1454: the effort a new Claude session starts with; "" = Claude Code's own (the key removed). AgentIsland.withModel
     /// adds it only when it is one of AgentIsland.effortLevels (the key can be written from outside).
     static var agentIslandDefaultEffort: String {
-        get { defaults.string(forKey: Keys.agentIslandDefaultEffort) ?? "" }
+        get { EngineSettings(store: defaults).agentIslandDefaultEffort }
         set {
             if newValue.isEmpty { defaults.removeObject(forKey: Keys.agentIslandDefaultEffort) }
             else { defaults.set(newValue, forKey: Keys.agentIslandDefaultEffort) }
@@ -1842,44 +1818,34 @@ enum Preferences {
     /// MCP servers configured for the coding agent. Stored JSON-encoded; an unreadable
     /// or absent value reads as an empty list (no MCP servers, the default).
     static var mcpServers: [MCPServer] {
-        get {
-            guard let data = defaults.data(forKey: Keys.agentMCPServers),
-                  let list = try? JSONDecoder().decode([MCPServer].self, from: data)
-            else { return [] }
-            return list
-        }
+        get { EngineSettings(store: defaults).mcpServers }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Keys.agentMCPServers) }
     }
 
     /// Lifecycle hooks configured for the coding agent. Stored JSON-encoded; an
     /// unreadable or absent value reads as an empty list (no hooks, the default).
     static var hooks: [HookRule] {
-        get {
-            guard let data = defaults.data(forKey: Keys.agentHooks),
-                  let list = try? JSONDecoder().decode([HookRule].self, from: data)
-            else { return [] }
-            return list
-        }
+        get { EngineSettings(store: defaults).hooks }
         set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Keys.agentHooks) }
     }
 
     /// Selected agent persona id (system-prompt preset). Defaults to the built-in
     /// "build" persona. The chat header can override per session by writing this.
     static var agentPersona: String {
-        get { defaults.string(forKey: Keys.agentPersona) ?? "build" }
+        get { EngineSettings(store: defaults).agentPersona }
         set { defaults.set(newValue, forKey: Keys.agentPersona) }
     }
 
     /// Sampling temperature for the coding agent (0 = deterministic). Defaults to
     /// 0.7. Read per-request by the LLM server, so changes apply on the next turn.
     static var agentTemperature: Double {
-        get { defaults.object(forKey: Keys.agentTemperature) as? Double ?? 0.7 }
+        get { EngineSettings(store: defaults).agentTemperature }
         set { defaults.set(newValue, forKey: Keys.agentTemperature) }
     }
 
     /// Nucleus-sampling top-p for the coding agent. Defaults to 1.0 (off).
     static var agentTopP: Double {
-        get { defaults.object(forKey: Keys.agentTopP) as? Double ?? 1.0 }
+        get { EngineSettings(store: defaults).agentTopP }
         set { defaults.set(newValue, forKey: Keys.agentTopP) }
     }
 
@@ -1928,7 +1894,7 @@ enum Preferences {
     /// Extra writable folders granted on top of the working directory (the granular
     /// permission allowlist). Stored as plain paths.
     static var agentWritableRoots: [String] {
-        get { defaults.stringArray(forKey: Keys.agentWritableRoots) ?? [] }
+        get { EngineSettings(store: defaults).agentWritableRoots }
         set { defaults.set(newValue, forKey: Keys.agentWritableRoots) }
     }
 
@@ -2446,10 +2412,7 @@ enum Preferences {
     /// Clipboard history capture. **On by default** (concealed/transient types are
     /// always skipped; disable in Settings → General).
     static var clipboardHistoryEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.clipboardHistoryEnabled) == nil { return SettingsKeys.Defaults.clipboardHistoryEnabled }
-            return defaults.bool(forKey: Keys.clipboardHistoryEnabled)
-        }
+        get { EngineSettings(store: defaults).clipboardHistoryEnabled }   // #2652: ProsperCore's default, the engine reader's rule
         set { defaults.set(newValue, forKey: Keys.clipboardHistoryEnabled) }
     }
 

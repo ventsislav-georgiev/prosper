@@ -969,8 +969,8 @@ final class DchConnection: @unchecked Sendable {
         // #1228: an interactive Claude gets the Mac's Default model (withModel re-checks it; a typed --model wins),
         // create and attach alike: dch uses an attach's command only when it starts the session (dch.c do_attach:
         // a live socket goes to attach_main without argv), so an existing session is unchanged.
-        let raw = AgentIsland.withModel((o["command"] as? [String]) ?? [], model: Preferences.agentIslandDefaultModel,
-                                         effort: Preferences.agentIslandDefaultEffort)
+        let raw = AgentIsland.withModel((o["command"] as? [String]) ?? [], model: EngineSettings.current.agentIslandDefaultModel,
+                                         effort: EngineSettings.current.agentIslandDefaultEffort)
         let command = name.map { $0.isEmpty ? raw : AgentIsland.naming(raw, name: $0) } ?? raw
         let (cols, rows) = DchFrame.size(o)
 
@@ -1177,7 +1177,7 @@ struct DchSidekickOps: Sendable {
 
     /// #765: the Mac's pattern and stamp now (UserDefaults, any thread).
     static func current() -> Value {
-        Value(pattern: Preferences.agentIslandSidekickPattern, updated: Preferences.agentIslandSidekickPatternUpdated)
+        Value(pattern: EngineSettings.current.agentIslandSidekickPattern, updated: EngineSettings.current.agentIslandSidekickPatternUpdated)
     }
 
     /// #765: the watch stream's sidekick frame, ok {"sidekick": <what 0x2d answers>}; #1756: and "groups", what 0x2f answers.
@@ -1193,15 +1193,15 @@ struct DchSidekickOps: Sendable {
         // Read, merge and write on main, where Settings edits it, so no edit lands between.
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                let m = Self.merge(mac: Value(pattern: Preferences.agentIslandSidekickPattern,
-                                              updated: Preferences.agentIslandSidekickPatternUpdated), phone: phone)
+                let m = Self.merge(mac: Value(pattern: EngineSettings.current.agentIslandSidekickPattern,
+                                              updated: EngineSettings.current.agentIslandSidekickPatternUpdated), phone: phone)
                 // QA #597 F1: the cap guards the adopt only. A tie or a Mac win answers with the Mac's
                 // value whatever the phone sent, so a Mac pattern over the cap echoed back never wedges sync.
                 if m.adopt, phone.pattern.utf8.count > Self.maxBytes {
                     return reply(DchControlOps.error("sidekick pattern over \(Self.maxBytes) UTF-8 bytes"))
                 }
                 // #2069 round 2: a write that would move 0x2d to another group (or be dropped) is refused, never silent.
-                if m.adopt, let why = Preferences.legacyRefusal(phone.pattern) { return reply(DchControlOps.error(why)) }
+                if m.adopt, let why = EngineSettings.current.legacyRefusal(phone.pattern) { return reply(DchControlOps.error(why)) }
                 if m.adopt {
                     Preferences.adoptSidekickPattern(m.winner.pattern, updated: m.winner.updated)
                     adopted()
@@ -1238,7 +1238,7 @@ struct DchGroupsOps: Sendable {
         /// #2061 r2: each group's "color" is the "#RRGGBB" the Mac shows (SessionGroup.colors over the stored Automatic
         /// colours, as Preferences.sessionGroupColors gives it, without its write: this runs off main too).
         var json: [String: Any] {
-            let shown = SessionGroup.colors(groups, auto: Preferences.sessionGroupAutoColors)
+            let shown = SessionGroup.colors(groups, auto: EngineSettings.current.sessionGroupAutoColors)
             // #2069: a blank Sidekicks (isOff, "no split") is never sent; the stored list keeps it.
             return ["groups": groups.filter { !$0.isOff }.map { ["id": $0.id, "name": $0.name, "pattern": $0.pattern, "color": shown[$0.id] ?? ""] },
                     "updated": updated]
@@ -1309,7 +1309,7 @@ struct DchGroupsOps: Sendable {
 
     /// The Mac's list and stamp now (UserDefaults, any thread).
     static func current() -> Value {
-        Value(groups: Preferences.agentIslandSessionGroups, updated: Preferences.agentIslandSessionGroupsUpdated)
+        Value(groups: EngineSettings.current.agentIslandSessionGroups, updated: EngineSettings.current.agentIslandSessionGroupsUpdated)
     }
 
     /// After an adopt, on main: the island regroups and an open Settings editor reloads. Tests swap it.
@@ -3051,11 +3051,11 @@ enum DchCommand {
     /// Remote Terminal's private dir while `isolateRemoteSessions` is on.
     static var isolatedSocketDir: String { "\(NSHomeDirectory())/.config/prosper/dch-isolated" }
 
-    /// Test seam (#591 r2): stands in for `Preferences.isolateRemoteSessions`; nil reads it.
+    /// Test seam (#591 r2): stands in for `EngineSettings.current.isolateRemoteSessions`; nil reads it.
     nonisolated(unsafe) static var isolateOverride: Bool?
 
     /// #594: the one isolation input childEnv and remoteSocketDir both read.
-    static var isolateRemote: Bool { isolateOverride ?? Preferences.isolateRemoteSessions }
+    static var isolateRemote: Bool { isolateOverride ?? EngineSettings.current.isolateRemoteSessions }
 
     /// #591 r2 (QA #462 H2): Remote Terminal's one dir, isolated while
     /// `isolateRemoteSessions` is on, else the default. The phone's list, kill and

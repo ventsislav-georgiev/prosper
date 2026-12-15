@@ -102,9 +102,9 @@
   },
   {
    "name": "stamp_no_fallback",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "int64Value ?? agentIslandSidekickPatternUpdated }",
-   "new": "int64Value ?? 0 }",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "int64Value ?? agentIslandSidekickPatternUpdated",
+   "new": "int64Value ?? 0",
    "expect": "killed"
   },
   {

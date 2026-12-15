@@ -14,7 +14,7 @@ import Foundation
 /// #726: user and market extensions offer `phone = true` commands once the user allows the
 /// extension on iPhone, as "<extension id>/<command id>", resolved on that record alone.
 struct DchCommandOps: Sendable {
-    var enabled: @Sendable () -> Bool = { Preferences.runCommandsFromPhone }
+    var enabled: @Sendable () -> Bool = { EngineSettings.current.runCommandsFromPhone }
     var registry: @Sendable @MainActor () -> ExtensionRegistry? = { CommandRouter.registry }
     var fans = FanOps()
 

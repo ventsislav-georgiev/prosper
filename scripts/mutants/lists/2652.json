@@ -1,6 +1,6 @@
 {
  "entry": 2652,
- "filter": "EngineHostTests|AgentWindowNewSessionTests/testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting|ControlSessionsTests/testSessionsNewCodexRunsTheCodexCommandSetting",
+ "filter": "EngineHostTests|AgentWindowD1Tests/testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting|ControlSessionsTests/testSessionsNewCodexRunsTheCodexCommandSetting",
  "mutants": [
   {
    "name": "reader-unset-reads-codex",
@@ -48,13 +48,133 @@
    "old": "static let agentIslandCodexCommand = EngineSettings.Key.agentIslandCodexCommand",
    "new": "static let agentIslandCodexCommand = \"agentIslandCodexCmd\"",
    "expect": "killed",
-   "note": "the setter writes a name the shared read rule does not read: ControlSessionsTests.testSessionsNewCodexRunsTheCodexCommandSetting and AgentWindowNewSessionTests.testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting read the setting back"
+   "note": "the setter writes a name the shared read rule does not read: ControlSessionsTests.testSessionsNewCodexRunsTheCodexCommandSetting and AgentWindowD1Tests.testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting read the setting back"
+  },
+  {
+   "name": "s2-persona-unset",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "store.string(forKey: Key.agentPersona) ?? \"build\"",
+   "new": "store.string(forKey: Key.agentPersona) ?? \"plan\"",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues: unset reads build"
+  },
+  {
+   "name": "s2-temperature-unset",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "as? Double ?? 0.7 }",
+   "new": "as? Double ?? 1.0 }",
+   "expect": "killed",
+   "note": "the reader row: unset reads 0.7"
+  },
+  {
+   "name": "s2-topp-unset",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "store.object(forKey: Key.agentTopP) as? Double ?? 1.0",
+   "new": "store.object(forKey: Key.agentTopP) as? Double ?? 0.7",
+   "expect": "killed",
+   "note": "the reader row: unset reads 1.0"
+  },
+  {
+   "name": "s2-model-not-healed",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "return AgentModelRegistry.canonicalId(stored)",
+   "new": "return stored",
+   "expect": "killed",
+   "note": "the reader row: an unknown stored id reads as the default"
+  },
+  {
+   "name": "s2-isolate-key-renamed",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "static let isolateRemoteSessions = \"isolateRemoteSessions\"",
+   "new": "static let isolateRemoteSessions = \"isolateRemote\"",
+   "expect": "killed",
+   "note": "the reader row (the literal name) and testServerReadsFollowASwappedHostStore (the value written under the literal)"
+  },
+  {
+   "name": "s2-sync-ignores-history",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "var clipboardSyncActive: Bool { clipboardHistoryEnabled && clipboardSyncWithPhone }",
+   "new": "var clipboardSyncActive: Bool { clipboardSyncWithPhone }",
+   "expect": "killed",
+   "note": "the reader row: history off with the toggle on reads off"
+  },
+  {
+   "name": "s2-groups-stamp-no-fallback",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "int64Value ?? agentIslandSidekickPatternUpdated",
+   "new": "int64Value ?? 0",
+   "expect": "killed",
+   "note": "the reader row: groups stamp unset reads the sidekick stamp (41); also 1756 stamp_no_fallback"
+  },
+  {
+   "name": "s2-legacy-index-any",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "list.firstIndex { !$0.isManual }",
+   "new": "list.firstIndex { _ in true }",
+   "expect": "killed",
+   "note": "the reader row: the pattern is the first non-manual group's (-qa), legacyIndex 1"
+  },
+  {
+   "name": "s2-isolate-site-reads-the-app",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "isolateOverride ?? EngineSettings.current.isolateRemoteSessions",
+   "new": "isolateOverride ?? Preferences.isolateRemoteSessions",
+   "expect": "killed",
+   "note": "testServerReadsFollowASwappedHostStore (isolation follows the scratch store both ways) and the guard row by line"
+  },
+  {
+   "name": "s2-commands-site-reads-the-app",
+   "file": "app/Sources/ProsperApp/Server/DchCommands.swift",
+   "old": "{ EngineSettings.current.runCommandsFromPhone }",
+   "new": "{ Preferences.runCommandsFromPhone }",
+   "expect": "killed",
+   "note": "testServerReadsFollowASwappedHostStore and the guard row"
+  },
+  {
+   "name": "s2-sidekick-site-reads-the-app",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "Value(pattern: EngineSettings.current.agentIslandSidekickPattern, updated: EngineSettings.current.agentIslandSidekickPatternUpdated)",
+   "new": "Value(pattern: Preferences.agentIslandSidekickPattern, updated: Preferences.agentIslandSidekickPatternUpdated)",
+   "expect": "killed",
+   "note": "testServerReadsFollowASwappedHostStore (0x2d's read) and the guard row"
+  },
+  {
+   "name": "s2-harness-site-reads-the-app",
+   "file": "app/Sources/ProsperApp/Harness/CodexHarness.swift",
+   "old": "let roots = [cwd] + EngineSettings.current.agentWritableRoots",
+   "new": "let roots = [cwd] + Preferences.agentWritableRoots",
+   "expect": "killed",
+   "note": "the guard row testNoEngineFolderUsesAPreferencesAccessor (Harness/CodexHarness.swift by line)"
+  },
+  {
+   "name": "s2-backend-site-reads-the-app",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "old": "pathOverride ?? EngineSettings.current.sessionBackendPath",
+   "new": "pathOverride ?? Preferences.sessionBackendPath",
+   "expect": "killed",
+   "note": "the guard row (SessionBackend/SessionBackend.swift by line)"
+  },
+  {
+   "name": "s2-second-colors-write",
+   "file": "app/Sources/ProsperApp/Server/DchConnection.swift",
+   "old": "let shown = SessionGroup.colors(groups, auto: EngineSettings.current.sessionGroupAutoColors)",
+   "new": "let shown = Preferences.sessionGroupColors()",
+   "expect": "killed",
+   "note": "the guard row: a listed write name used a second time is a new write site (writeHits not the list)"
+  },
+  {
+   "name": "s2-app-key-split",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "static let agentIslandDefaultEffort = EngineSettings.Key.agentIslandDefaultEffort",
+   "new": "static let agentIslandDefaultEffort = \"agentIslandDefaultEffortX\"",
+   "expect": "killed",
+   "note": "EngineHostTests.testPreferencesWritesTheReadersKey: the setter writes a name the reader does not read"
   }
  ],
  "refused": [
   {
    "name": "app-getter-own-rule",
-   "note": "Preferences.agentIslandCodexCommand's getter back to its own read with another fallback: the anchor names the app store (GUARD). Covered by ControlSessionsTests.testSessionsNewCodexRunsTheCodexCommandSetting (unset: plain codex) and AgentWindowNewSessionTests.testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting"
+   "note": "Preferences.agentIslandCodexCommand's getter back to its own read with another fallback: the anchor names the app store (GUARD). Covered by ControlSessionsTests.testSessionsNewCodexRunsTheCodexCommandSetting (unset: plain codex) and AgentWindowD1Tests.testAgentWindowNewSessionAgentMenuSetsTheCommandFromItsSetting"
   }
  ]
 }

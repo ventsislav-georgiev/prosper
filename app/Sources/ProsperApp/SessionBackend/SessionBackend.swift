@@ -442,7 +442,7 @@ struct DchShimBackend: SessionBackend {
 /// The one shared current backend: Settings › Agent Sessions › "dch shim" (Q1): empty is the bundled dch, a set and
 /// trusted path is a dch shim.
 enum SessionBackends {
-    /// Test seam: stands in for `Preferences.sessionBackendPath`; nil reads it.
+    /// Test seam: stands in for `EngineSettings.current.sessionBackendPath`; nil reads it.
     nonisolated(unsafe) static var pathOverride: String?
 
     /// The bundled dch's resolution (Contents/Resources/dch, then the fallbacks DchCommand always had).
@@ -477,7 +477,7 @@ enum SessionBackends {
 
     /// The configured path when it passes `refusal`; nil: the bundled dch.
     static var configuredPath: String? {
-        let p = (pathOverride ?? Preferences.sessionBackendPath).trimmingCharacters(in: .whitespaces)
+        let p = (pathOverride ?? EngineSettings.current.sessionBackendPath).trimmingCharacters(in: .whitespaces)
         return p.isEmpty || refusal(p) != nil ? nil : p
     }
 

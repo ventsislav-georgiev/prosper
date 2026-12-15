@@ -1,4 +1,5 @@
 import Foundation
+import ProsperCore
 
 /// #2652 (docs/prosper-as-library.md section 2.4, step 1c): the engine's settings reader. The engine folders read a
 /// setting here, from the host's store (`EngineHost.current.defaults`), instead of through a `Preferences.<accessor>`,
@@ -7,7 +8,8 @@ import Foundation
 /// One source per setting: the key name and the read rule (the value when the key is unset) live here, and the
 /// Preferences accessor for the same setting reads through this type and keeps only its setter (trim, remove when
 /// empty). Each engine folder's slice adds the settings it reads; EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor
-/// pins which folders are done (AgentPool so far) and the counts left in the others.
+/// pins which folders are done (AgentPool, Server, Harness, SessionBackend so far) and the counts left in the others.
+/// Writes stay on Preferences: the guard lists the engine's few write sites by name.
 struct EngineSettings {
     /// The store read. Not Sendable (UserDefaults is not marked so); build one where it is read.
     let store: UserDefaults
@@ -20,9 +22,162 @@ struct EngineSettings {
     /// The key names, the same strings Preferences' accessors used before #2652.
     enum Key {
         static let agentIslandCodexCommand = "agentIslandCodexCommand"   // #1997
+        // #2652 slice 2: the Server, Harness and SessionBackend folders' settings.
+        static let agentModel = "agentModel"
+        static let agentPersona = "agentPersona"
+        static let agentMCPServers = "agentMCPServers"
+        static let agentHooks = "agentHooks"
+        static let agentWritableRoots = "agentWritableRoots"
+        static let agentTemperature = "agentTemperature"
+        static let agentTopP = "agentTopP"
+        static let remoteTerminalEnabled = "remoteTerminalEnabled"
+        static let isolateRemoteSessions = "isolateRemoteSessions"
+        static let sessionBackendPath = "sessionBackendPath"   // #2494
+        static let clipboardHistoryEnabled = SettingsKeys.clipboardHistoryEnabled
+        static let clipboardSyncWithPhone = "clipboardSyncWithPhone"   // #617
+        static let runCommandsFromPhone = "runCommandsFromPhone"   // #619
+        static let remoteAllowWhenTailscaleDown = "remoteAllowWhenTailscaleDown"   // #777
+        static let agentIslandDefaultModel = "agentIslandDefaultModel"   // #1228
+        static let agentIslandDefaultEffort = "agentIslandDefaultEffort"   // #1454
+        static let agentIslandSidekickPattern = "agentIslandSidekickPattern"   // #571
+        static let agentIslandSidekickPatternUpdated = "agentIslandSidekickPatternUpdated"   // #760
+        static let agentIslandSessionGroups = "agentIslandSessionGroups"   // #1757
+        static let agentIslandSessionGroupsUpdated = "agentIslandSessionGroupsUpdated"   // #1756
+        static let agentIslandSessionGroupAutoColors = "agentIslandSessionGroupAutoColors"   // #2061
     }
 
     /// #1997: the Codex command words the New session form, sessions.new agent codex and the pool's Codex login run,
     /// as stored (trimmed by Preferences' setter). "" = unset: the caller runs plain `codex`.
     var agentIslandCodexCommand: String { store.string(forKey: Key.agentIslandCodexCommand) ?? "" }
+
+    // MARK: Coding agent (Harness, the LLM server)
+
+    /// The coding agent's model id. Self-heals through AgentModelRegistry.canonicalId: a retired id reads as its
+    /// replacement, an unknown one as this Mac's default; unset reads this Mac's default for its RAM (#332). Neither
+    /// is written back (#68, #256: agentModel syncs between Macs, custom models do not).
+    var agentModel: String {
+        guard let stored = store.string(forKey: Key.agentModel) else {
+            return AgentModelRegistry.defaultId(physicalMemoryGB: AgentModelRegistry.physicalMemoryGB)
+        }
+        return AgentModelRegistry.canonicalId(stored)
+    }
+
+    /// The selected persona id; unset reads the built-in "build" persona.
+    var agentPersona: String { store.string(forKey: Key.agentPersona) ?? "build" }
+
+    /// MCP servers for the coding agent, stored JSON-encoded; unreadable or unset reads as none.
+    var mcpServers: [MCPServer] {
+        guard let data = store.data(forKey: Key.agentMCPServers),
+              let list = try? JSONDecoder().decode([MCPServer].self, from: data) else { return [] }
+        return list
+    }
+
+    /// Lifecycle hooks for the coding agent, stored JSON-encoded; unreadable or unset reads as none.
+    var hooks: [HookRule] {
+        guard let data = store.data(forKey: Key.agentHooks),
+              let list = try? JSONDecoder().decode([HookRule].self, from: data) else { return [] }
+        return list
+    }
+
+    /// Extra writable folders on top of the working directory; unset reads as none.
+    var agentWritableRoots: [String] { store.stringArray(forKey: Key.agentWritableRoots) ?? [] }
+
+    /// Sampling temperature; unset (or not a number) reads 0.7.
+    var agentTemperature: Double { store.object(forKey: Key.agentTemperature) as? Double ?? 0.7 }
+
+    /// Nucleus-sampling top-p; unset (or not a number) reads 1.0 (off).
+    var agentTopP: Double { store.object(forKey: Key.agentTopP) as? Double ?? 1.0 }
+
+    // MARK: Remote Terminal (Server)
+
+    /// Serve dch sessions over Tailscale; unset reads off.
+    var remoteTerminalEnabled: Bool { store.bool(forKey: Key.remoteTerminalEnabled) }
+
+    /// App-served sessions in a private socket dir; unset reads off (shared).
+    var isolateRemoteSessions: Bool { store.bool(forKey: Key.isolateRemoteSessions) }
+
+    /// #2494: the dch shim path as stored; "" (unset) is the bundled dch. SessionBackends.configuredPath checks it.
+    var sessionBackendPath: String { store.string(forKey: Key.sessionBackendPath) ?? "" }
+
+    /// Clipboard history capture; unset reads ProsperCore's default (on).
+    var clipboardHistoryEnabled: Bool {
+        if store.object(forKey: Key.clipboardHistoryEnabled) == nil { return SettingsKeys.Defaults.clipboardHistoryEnabled }
+        return store.bool(forKey: Key.clipboardHistoryEnabled)
+    }
+
+    /// #617 "Sync clipboard history with iPhone"; unset reads off.
+    var clipboardSyncWithPhone: Bool { store.bool(forKey: Key.clipboardSyncWithPhone) }
+
+    /// #617's gate: the phone's clipboard ops exist only while history AND the toggle are on.
+    var clipboardSyncActive: Bool { clipboardHistoryEnabled && clipboardSyncWithPhone }
+
+    /// #619 "Run commands from iPhone"; unset reads off.
+    var runCommandsFromPhone: Bool { store.bool(forKey: Key.runCommandsFromPhone) }
+
+    /// #777 "Allow when Tailscale isn't answering"; unset reads off.
+    var remoteAllowWhenTailscaleDown: Bool { store.bool(forKey: Key.remoteAllowWhenTailscaleDown) }
+
+    /// #1228: the model a new Claude session starts with; "" (unset) = Claude Code's own default.
+    var agentIslandDefaultModel: String { store.string(forKey: Key.agentIslandDefaultModel) ?? "" }
+
+    /// #1454: the effort a new Claude session starts with; "" (unset) = Claude Code's own.
+    var agentIslandDefaultEffort: String { store.string(forKey: Key.agentIslandDefaultEffort) ?? "" }
+
+    // MARK: Session groups (the phone's 0x2d and 0x2f)
+
+    /// #1757: the session groups in order. Until a list is stored it reads as the one Sidekicks group with the #571
+    /// pattern key (unset: AgentIsland.sidekickDefault; empty kept: no split), so a read migrates nothing. A stored list
+    /// that does not decode reads the same way. Read through SessionGroup.normalized (at most 8, valid names).
+    var agentIslandSessionGroups: [SessionGroup] {
+        if let d = store.data(forKey: Key.agentIslandSessionGroups),
+           let list = try? JSONDecoder().decode([SessionGroup].self, from: d) { return SessionGroup.normalized(list) }
+        return [SessionGroup(id: SessionGroup.sidekicksID, name: "Sidekicks",
+                             pattern: store.string(forKey: Key.agentIslandSidekickPattern) ?? AgentIsland.sidekickDefault)]
+    }
+
+    /// #1766: whether a list is stored; until then agentIslandSessionGroups reads the migrated Sidekicks group.
+    var agentIslandSessionGroupsStored: Bool { store.object(forKey: Key.agentIslandSessionGroups) != nil }
+
+    /// #2069: the group 0x2d and the one-pattern field stand for: the first that is not manual-only. A blank Sidekicks
+    /// (isOff) counts here, so clearing it keeps the pointer.
+    static func legacyIndex(_ list: [SessionGroup]) -> Int? { list.firstIndex { !$0.isManual } }
+
+    /// #571, #1757: the first non-manual group's pattern ("" with none; #2069).
+    var agentIslandSidekickPattern: String {
+        let l = agentIslandSessionGroups
+        return Self.legacyIndex(l).map { l[$0].pattern } ?? ""
+    }
+
+    /// #760: ms since epoch of the pattern's last edit or adopt; unset reads 0 (never edited).
+    var agentIslandSidekickPatternUpdated: Int64 {
+        (store.object(forKey: Key.agentIslandSidekickPatternUpdated) as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// #1756: ms since epoch of the groups list's last save or adopt; unset reads the sidekick stamp.
+    var agentIslandSessionGroupsUpdated: Int64 {
+        (store.object(forKey: Key.agentIslandSessionGroupsUpdated) as? NSNumber)?.int64Value ?? agentIslandSidekickPatternUpdated
+    }
+
+    /// #2061 r2: the stored Automatic colours by group id, read only (any thread); unset reads none.
+    var sessionGroupAutoColors: [String: String] {
+        store.dictionary(forKey: Key.agentIslandSessionGroupAutoColors) as? [String: String] ?? [:]
+    }
+
+    /// #2069 round 2 (QA R2069a F1, n10a): the 0x2d writes that are refused, in the 0x2d error reply.
+    static let legacyClearRefused = "clear this group's pattern in Prosper's Settings: other groups have patterns"
+    static let legacySidekicksNameTaken = "a manual-only group is named Sidekicks: rename it in Prosper's Settings to sync this pattern"
+
+    /// #2069 round 2: why a legacy (0x2d) write of `pattern` may not land, nil when it may. F1: clearing the group
+    /// legacyIndex points at, when it is not Sidekicks (which turns isOff and keeps the pointer) and a later group has a
+    /// pattern, would move the pointer to that group, so the clearing phone's next read and edit land there. n10a: with no
+    /// non-manual group the setter appends Sidekicks, which normalized drops when a manual group already has that name.
+    func legacyRefusal(_ pattern: String) -> String? {
+        guard agentIslandSessionGroupsStored else { return nil }
+        let list = agentIslandSessionGroups
+        guard let i = Self.legacyIndex(list) else {
+            return !pattern.isEmpty && list.contains { SessionGroup.nameKey($0.name) == "sidekicks" } ? Self.legacySidekicksNameTaken : nil
+        }
+        let blank = pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return blank && list[i].id != SessionGroup.sidekicksID && list[(i + 1)...].contains { !$0.isManual } ? Self.legacyClearRefused : nil
+    }
 }

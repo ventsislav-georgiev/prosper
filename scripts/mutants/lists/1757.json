@@ -11,9 +11,9 @@
   },
   {
    "name": "migration_default",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "Keys.agentIslandSidekickPattern) ?? AgentIsland.sidekickDefault)]",
-   "new": "Keys.agentIslandSidekickPattern).map { _ in AgentIsland.sidekickDefault } ?? AgentIsland.sidekickDefault)]",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "Key.agentIslandSidekickPattern) ?? AgentIsland.sidekickDefault)]",
+   "new": "Key.agentIslandSidekickPattern).map { _ in AgentIsland.sidekickDefault } ?? AgentIsland.sidekickDefault)]",
    "expect": "killed",
    "note": "#1884/#1885 past GUARD: read only (the default is read through a map with the same value; nothing is written)"
   },

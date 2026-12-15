@@ -31,8 +31,8 @@ struct ResponsesRequest {
         let stream = (root["stream"] as? Bool) ?? false
         // Sampling is the user's knob (Settings → Coding Agent), not codex's: read
         // the prefs and ignore whatever codex put in the request body.
-        let temperature = Float(Preferences.agentTemperature)
-        let topP = Float(Preferences.agentTopP)
+        let temperature = Float(EngineSettings.current.agentTemperature)
+        let topP = Float(EngineSettings.current.agentTopP)
         let maxTokens = (root["max_output_tokens"] as? Int)
             ?? (root["max_tokens"] as? Int) ?? 4096
         let toolChoiceNone = (root["tool_choice"] as? String) == "none"

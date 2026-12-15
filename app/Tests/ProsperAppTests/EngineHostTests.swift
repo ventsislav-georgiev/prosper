@@ -1,4 +1,5 @@
 import os
+import ProsperCore
 import XCTest
 @testable import ProsperApp
 
@@ -204,6 +205,171 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(model.codexCommand(), app)
     }
 
+    /// #2652 slice 2: the Server, Harness and SessionBackend settings. Each name is the literal Preferences used, each
+    /// unset read is the default Preferences' accessor had (ProsperCore's and the registry's own where it read them),
+    /// and each written value reads back. A scratch suite, never the app's store.
+    func testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues() throws {
+        let s = scratchDefaults("engine-settings-server")
+        let e = EngineSettings(store: s)
+        typealias K = EngineSettings.Key
+        let names: [(String, String)] = [
+            (K.agentModel, "agentModel"), (K.agentPersona, "agentPersona"), (K.agentMCPServers, "agentMCPServers"),
+            (K.agentHooks, "agentHooks"), (K.agentWritableRoots, "agentWritableRoots"), (K.agentTemperature, "agentTemperature"),
+            (K.agentTopP, "agentTopP"), (K.remoteTerminalEnabled, "remoteTerminalEnabled"),
+            (K.isolateRemoteSessions, "isolateRemoteSessions"), (K.sessionBackendPath, "sessionBackendPath"),
+            (K.clipboardHistoryEnabled, SettingsKeys.clipboardHistoryEnabled), (K.clipboardSyncWithPhone, "clipboardSyncWithPhone"),
+            (K.runCommandsFromPhone, "runCommandsFromPhone"), (K.remoteAllowWhenTailscaleDown, "remoteAllowWhenTailscaleDown"),
+            (K.agentIslandDefaultModel, "agentIslandDefaultModel"), (K.agentIslandDefaultEffort, "agentIslandDefaultEffort"),
+            (K.agentIslandSidekickPattern, "agentIslandSidekickPattern"),
+            (K.agentIslandSidekickPatternUpdated, "agentIslandSidekickPatternUpdated"),
+            (K.agentIslandSessionGroups, "agentIslandSessionGroups"), (K.agentIslandSessionGroupsUpdated, "agentIslandSessionGroupsUpdated"),
+            (K.agentIslandSessionGroupAutoColors, "agentIslandSessionGroupAutoColors"),
+        ]
+        defer { for (_, k) in names { s.removeObject(forKey: k) } }
+        for (name, literal) in names { XCTAssertEqual(name, literal, "the name Preferences used") }
+        XCTAssertEqual(Set(names.map(\.1)).count, names.count, "one key per setting")
+        let ram = AgentModelRegistry.physicalMemoryGB
+        let onDisk = AgentModelRegistry.isOnDisk
+        AgentModelRegistry.physicalMemoryGB = 4096   // every built-in model fits, so a stored id reads as itself
+        AgentModelRegistry.isOnDisk = { _ in false }   // the seam: no model path is looked at
+        defer { AgentModelRegistry.physicalMemoryGB = ram; AgentModelRegistry.isOnDisk = onDisk }
+
+        // Unset: the accessor's default.
+        XCTAssertEqual(e.agentModel, AgentModelRegistry.defaultId(physicalMemoryGB: 4096))
+        XCTAssertEqual(e.agentPersona, "build")
+        XCTAssertEqual(e.mcpServers, [])
+        XCTAssertEqual(e.hooks, [])
+        XCTAssertEqual(e.agentWritableRoots, [])
+        XCTAssertEqual(e.agentTemperature, 0.7)
+        XCTAssertEqual(e.agentTopP, 1.0)
+        XCTAssertFalse(e.remoteTerminalEnabled)
+        XCTAssertFalse(e.isolateRemoteSessions)
+        XCTAssertEqual(e.sessionBackendPath, "")
+        XCTAssertEqual(e.clipboardHistoryEnabled, SettingsKeys.Defaults.clipboardHistoryEnabled)
+        XCTAssertFalse(e.clipboardSyncWithPhone)
+        XCTAssertFalse(e.clipboardSyncActive, "the toggle is off when unset")
+        XCTAssertFalse(e.runCommandsFromPhone)
+        XCTAssertFalse(e.remoteAllowWhenTailscaleDown)
+        XCTAssertEqual(e.agentIslandDefaultModel, "")
+        XCTAssertEqual(e.agentIslandDefaultEffort, "")
+        XCTAssertEqual(e.agentIslandSessionGroups.map(\.pattern), [AgentIsland.sidekickDefault], "the one Sidekicks group")
+        XCTAssertEqual(e.agentIslandSessionGroups.first?.id, SessionGroup.sidekicksID)
+        XCTAssertFalse(e.agentIslandSessionGroupsStored)
+        XCTAssertEqual(e.agentIslandSidekickPattern, AgentIsland.sidekickDefault)
+        XCTAssertEqual(e.agentIslandSidekickPatternUpdated, 0)
+        XCTAssertEqual(e.agentIslandSessionGroupsUpdated, 0)
+        XCTAssertEqual(e.sessionGroupAutoColors, [:])
+        XCTAssertTrue(e.legacyRefusal("") == nil, "no list stored: nothing is refused")
+
+        // Written: the value read back.
+        let model = try XCTUnwrap(AgentModelRegistry.models.last?.id)
+        s.set(model, forKey: "agentModel")
+        s.set("plan", forKey: "agentPersona")
+        let server = MCPServer(id: "fs")
+        s.set(try JSONEncoder().encode([server]), forKey: "agentMCPServers")
+        let hook = HookRule(id: "h1")
+        s.set(try JSONEncoder().encode([hook]), forKey: "agentHooks")
+        s.set(["/Users/example/scratch"], forKey: "agentWritableRoots")
+        s.set(0.2, forKey: "agentTemperature")
+        s.set(0.9, forKey: "agentTopP")
+        for k in ["remoteTerminalEnabled", "isolateRemoteSessions", "clipboardSyncWithPhone", "runCommandsFromPhone",
+                  "remoteAllowWhenTailscaleDown"] { s.set(true, forKey: k) }
+        s.set(!SettingsKeys.Defaults.clipboardHistoryEnabled, forKey: SettingsKeys.clipboardHistoryEnabled)
+        s.set("/Users/example/bin/dch", forKey: "sessionBackendPath")
+        s.set("opus", forKey: "agentIslandDefaultModel")
+        s.set("high", forKey: "agentIslandDefaultEffort")
+        s.set("-api", forKey: "agentIslandSidekickPattern")
+        s.set(NSNumber(value: Int64(41)), forKey: "agentIslandSidekickPatternUpdated")
+        XCTAssertEqual(e.agentIslandSidekickPattern, "-api", "no list stored: the #571 key")
+        XCTAssertEqual(e.agentIslandSessionGroupsUpdated, 41, "groups stamp unset: the sidekick stamp")
+        s.set(NSNumber(value: Int64(42)), forKey: "agentIslandSessionGroupsUpdated")
+        s.set(["sidekicks": "#112233"], forKey: "agentIslandSessionGroupAutoColors")
+
+        XCTAssertEqual(e.agentModel, model)
+        s.set("example/unknown-model", forKey: "agentModel")
+        XCTAssertEqual(e.agentModel, AgentModelRegistry.defaultId(physicalMemoryGB: 4096), "an unknown id heals to the default")
+        XCTAssertEqual(e.agentPersona, "plan")
+        XCTAssertEqual(e.mcpServers, [server])
+        XCTAssertEqual(e.hooks, [hook])
+        XCTAssertEqual(e.agentWritableRoots, ["/Users/example/scratch"])
+        XCTAssertEqual(e.agentTemperature, 0.2)
+        XCTAssertEqual(e.agentTopP, 0.9)
+        XCTAssertTrue(e.remoteTerminalEnabled)
+        XCTAssertTrue(e.isolateRemoteSessions)
+        XCTAssertEqual(e.sessionBackendPath, "/Users/example/bin/dch")
+        XCTAssertEqual(e.clipboardHistoryEnabled, !SettingsKeys.Defaults.clipboardHistoryEnabled)
+        XCTAssertTrue(e.clipboardSyncWithPhone)
+        XCTAssertEqual(e.clipboardSyncActive, e.clipboardHistoryEnabled, "the toggle on: history decides")
+        s.set(true, forKey: SettingsKeys.clipboardHistoryEnabled)
+        XCTAssertTrue(e.clipboardSyncActive, "both on")
+        s.set(false, forKey: "clipboardSyncWithPhone")
+        XCTAssertFalse(e.clipboardSyncActive, "history on, the toggle off")
+        XCTAssertTrue(e.runCommandsFromPhone)
+        XCTAssertTrue(e.remoteAllowWhenTailscaleDown)
+        XCTAssertEqual(e.agentIslandDefaultModel, "opus")
+        XCTAssertEqual(e.agentIslandDefaultEffort, "high")
+        XCTAssertEqual(e.agentIslandSidekickPatternUpdated, 41)
+        XCTAssertEqual(e.agentIslandSessionGroupsUpdated, 42)
+        XCTAssertEqual(e.sessionGroupAutoColors, ["sidekicks": "#112233"])
+
+        // A stored list: the groups read it, the pattern is its first non-manual group's, and 0x2d's refusal reads it.
+        let list = [SessionGroup(id: "g1", name: "Manual", pattern: ""), SessionGroup(id: "g2", name: "QA", pattern: "-qa"),
+                    SessionGroup(id: "g3", name: "Bots", pattern: "-bot")]
+        s.set(try JSONEncoder().encode(list), forKey: "agentIslandSessionGroups")
+        XCTAssertTrue(e.agentIslandSessionGroupsStored)
+        XCTAssertEqual(e.agentIslandSessionGroups.map(\.id), ["g1", "g2", "g3"])
+        XCTAssertEqual(e.agentIslandSidekickPattern, "-qa", "the first non-manual group, not the #571 key")
+        XCTAssertEqual(EngineSettings.legacyIndex(e.agentIslandSessionGroups), 1)
+        XCTAssertEqual(e.legacyRefusal(""), EngineSettings.legacyClearRefused, "clearing g2 would move 0x2d to g3")
+        XCTAssertTrue(e.legacyRefusal("-api") == nil)
+        XCTAssertEqual(Preferences.legacyClearRefused, EngineSettings.legacyClearRefused, "the 0x2d reply text is one string")
+    }
+
+    /// #2652 slice 2: Preferences' setter writes the name the reader reads (one key name, the reader's). The app's store
+    /// is the XCTest scratch store here; the value found is put back.
+    func testPreferencesWritesTheReadersKey() {
+        let before = Preferences.agentIslandDefaultEffort
+        defer { Preferences.agentIslandDefaultEffort = before }
+        Preferences.agentIslandDefaultEffort = "low"
+        XCTAssertEqual(EngineSettings(store: EngineHost.standard.defaults).agentIslandDefaultEffort, "low")
+        XCTAssertEqual(Preferences.agentIslandDefaultEffort, "low")
+    }
+
+    /// #2652 slice 2: Server sites read the host's store. Each is read twice with the scratch value flipped, so the
+    /// answer follows the swapped store whatever the app's store holds; the app's store is never written.
+    func testServerReadsFollowASwappedHostStore() throws {
+        let s = scratchDefaults("engine-settings-server-sites")
+        let keys = ["isolateRemoteSessions", "runCommandsFromPhone", "clipboardSyncWithPhone", SettingsKeys.clipboardHistoryEnabled,
+                    "agentIslandSidekickPattern", "agentIslandSidekickPatternUpdated", "agentIslandSessionGroups",
+                    "agentIslandSessionGroupsUpdated"]
+        defer { for k in keys { s.removeObject(forKey: k) } }
+        let override = DchCommand.isolateOverride
+        DchCommand.isolateOverride = nil
+        defer { DchCommand.isolateOverride = override }
+        EngineHost.current.defaults = s
+
+        for on in [true, false] {
+            s.set(on, forKey: "isolateRemoteSessions")
+            XCTAssertEqual(DchCommand.isolateRemote, on, "Remote Terminal's isolation")
+            s.set(on, forKey: "runCommandsFromPhone")
+            XCTAssertEqual(DchCommandOps().enabled(), on, "Run commands from iPhone")
+            s.set(true, forKey: SettingsKeys.clipboardHistoryEnabled)
+            s.set(on, forKey: "clipboardSyncWithPhone")
+            XCTAssertEqual(DchClipboardOps().enabled(), on, "Sync clipboard history with iPhone")
+        }
+        s.set("-api", forKey: "agentIslandSidekickPattern")
+        s.set(NSNumber(value: Int64(7)), forKey: "agentIslandSidekickPatternUpdated")
+        XCTAssertEqual(DchSidekickOps.current(), DchSidekickOps.Value(pattern: "-api", updated: 7), "0x2d's read")
+        XCTAssertEqual(DchGroupsOps.current().groups.map(\.pattern), ["-api"], "0x2f's read: the migrated Sidekicks group")
+        XCTAssertEqual(DchGroupsOps.current().updated, 7)
+        s.set(try JSONEncoder().encode([SessionGroup(id: "g2", name: "QA", pattern: "-api-qa")]), forKey: "agentIslandSessionGroups")
+        s.set(NSNumber(value: Int64(9)), forKey: "agentIslandSessionGroupsUpdated")
+        XCTAssertEqual(DchSidekickOps.current(), DchSidekickOps.Value(pattern: "-api-qa", updated: 7))
+        XCTAssertEqual(DchGroupsOps.current().groups.map(\.id), ["g2"])
+        XCTAssertEqual(DchGroupsOps.current().updated, 9)
+        XCTAssertTrue(Preferences.agentIslandSessionGroups.map(\.id) != ["g2"], "the app's store is not written")
+    }
+
     /// Prosper's adapter keeps the subsystem each engine category logged under before #2640.
     func testProsperLogKeepsTodaysSubsystems() {
         let pairs = ["DchServer": "com.prosper.app", "ccpool": "com.prosper.app", "JSONL": "com.prosper.app",
@@ -349,26 +515,34 @@ final class EngineHostTests: XCTestCase {
     /// `Preferences.<accessor>`, which reads the app's store whatever the host holds. A read or write of one in a moved
     /// folder fails here by file and line. The folders not moved yet are a pinned count of such sites: a slice that
     /// moves a folder lists it in `moved` and drops it here; a new site anywhere raises a count and fails.
-    /// Preferences.defaults is the row above's.
+    /// Preferences.defaults is the row above's. Writes stay on Preferences (#2652 slice 2): a moved folder's write sites
+    /// are listed by file and name in `writes`, each exactly once; any other site, a read included, fails.
+    /// - Server/DchConnection.swift adoptSidekickPattern, adoptSessionGroups: the phone's 0x2d and 0x2f adopts store
+    ///   the winner. sessionGroupColors: it stores the Automatic colours it hands out (#2061) as it reads them.
     func testNoEngineFolderUsesAPreferencesAccessor() throws {
-        let moved: Set<String> = ["AgentPool"]
-        let left = ["SessionBackend": 1, "Server": 24, "AgentIsland": 58, "AgentWindow": 89, "Control": 108, "Harness": 5]
+        let moved: Set<String> = ["AgentPool", "Server", "Harness", "SessionBackend"]
+        let writes = ["Server/DchConnection.swift adoptSessionGroups", "Server/DchConnection.swift adoptSidekickPattern",
+                      "Server/DchConnection.swift sessionGroupColors"]
+        let left = ["AgentIsland": 58, "AgentWindow": 89, "Control": 108]
         let accessor = try NSRegularExpression(pattern: #"\bPreferences\s*\.\s*([a-z_][A-Za-z0-9_]*)"#)
-        var movedHits: [String] = [], counts: [String: Int] = [:]
+        var movedHits: [String] = [], writeHits: [String] = [], counts: [String: Int] = [:]
         let sources = try engineSources()
         XCTAssertGreaterThan(sources.count, 50, "the guard read the engine folders")
-        XCTAssertTrue(sources.contains { $0.name.hasPrefix("AgentPool/") }, "the guard read the moved folder")
+        for folder in moved { XCTAssertTrue(sources.contains { $0.name.hasPrefix(folder + "/") }, "the guard read \(folder)/") }
         for (name, text) in sources {
             let folder = String(name.prefix(while: { $0 != "/" }))
             for (i, line) in text.components(separatedBy: "\n").enumerated()
             where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
                 for m in accessor.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
                     guard let r = Range(m.range(at: 1), in: line), line[r] != "defaults" else { continue }
-                    if moved.contains(folder) { movedHits.append("\(name):\(i + 1)") } else { counts[folder, default: 0] += 1 }
+                    if !moved.contains(folder) { counts[folder, default: 0] += 1 }
+                    else if writes.contains("\(name) \(line[r])") { writeHits.append("\(name) \(line[r])") }
+                    else { movedHits.append("\(name):\(i + 1)") }
                 }
             }
         }
         XCTAssertEqual(movedHits, [], "read it through EngineSettings")
+        XCTAssertEqual(writeHits.sorted(), writes, "each listed write site once: a second one is a new write, a missing one a stale row")
         XCTAssertEqual(counts, left, "Preferences accessor sites left per engine folder: a slice only lowers these")
     }
 }

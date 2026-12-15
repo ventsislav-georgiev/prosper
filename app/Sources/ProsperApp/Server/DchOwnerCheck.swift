@@ -124,7 +124,7 @@ final class DchOwnerCheck: ObservableObject, @unchecked Sendable {
     @Published private(set) var status: String?
 
     init(whois: @escaping Lookup = { try DchOwnerCheck.tailscaleWhois($0, statusAnswered: $1) },
-         allowWhenDown: @escaping @Sendable () -> Bool = { Preferences.remoteAllowWhenTailscaleDown },
+         allowWhenDown: @escaping @Sendable () -> Bool = { EngineSettings.current.remoteAllowWhenTailscaleDown },
          isLocalAddress: @escaping @Sendable (String) -> Bool = { DchOwnerCheck.isLocalAddress($0) },
          timeout: TimeInterval = DchOwnerCheck.timeout,
          ttl: TimeInterval = DchOwnerCheck.ttl,

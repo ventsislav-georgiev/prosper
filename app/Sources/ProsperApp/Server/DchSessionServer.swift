@@ -361,9 +361,9 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Apply the current `Preferences.remoteTerminalEnabled` toggle.
+    /// Apply the current `EngineSettings.current.remoteTerminalEnabled` toggle.
     func syncToPreference() {
-        if Preferences.remoteTerminalEnabled {
+        if EngineSettings.current.remoteTerminalEnabled {
             try? start()
         } else {
             stop()
@@ -392,7 +392,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// on `queue`, in the block that hands them to the hub, so publishes reach the hub in the order main made them.
     @MainActor func islandSessions(_ sessions: [AgentSession]?, dirs: [String] = AgentIslandController.shared.listedDirs) {
         let remote = DchCommand.remoteSocketDir()
-        let model = Preferences.agentIslandDefaultModel, effort = Preferences.agentIslandDefaultEffort
+        let model = EngineSettings.current.agentIslandDefaultModel, effort = EngineSettings.current.agentIslandDefaultEffort
         queue.async {
             self.islandBuilds += 1
             self.watch.island(DchWatchHub.cache(island: sessions, dirs: dirs, remote: remote,

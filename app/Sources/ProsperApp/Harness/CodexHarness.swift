@@ -114,7 +114,7 @@ actor CodexHarness: CodingHarness {
     nonisolated var events: AsyncStream<HarnessEvent> { eventStream }
 
     /// `model`: the id the load returned (AgentController passes it); the default reads the setting for other callers.
-    init(executableURL: URL, codexHome: URL, llmBaseURL: String, llmToken: String, model: String = Preferences.agentModel) {
+    init(executableURL: URL, codexHome: URL, llmBaseURL: String, llmToken: String, model: String = EngineSettings.current.agentModel) {
         self.executableURL = executableURL
         self.codexHome = codexHome
         self.llmBaseURL = llmBaseURL
@@ -778,7 +778,7 @@ actor CodexHarness: CodingHarness {
     /// of the literal. Read at config-write time, so a persona switch needs a respawn.
     private static func developerInstructions() -> String {
         var text = baseInstructions
-        let persona = AgentPersonaStore.prompt(for: Preferences.agentPersona)
+        let persona = AgentPersonaStore.prompt(for: EngineSettings.current.agentPersona)
             .replacingOccurrences(of: "'''", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !persona.isEmpty { text += "\n\n" + persona }
@@ -794,9 +794,9 @@ actor CodexHarness: CodingHarness {
     func configText() -> String {
         // MCP servers are appended as `[mcp_servers.*]` blocks. codex reads them at
         // app-server launch only, so they apply to the next run, not a live session.
-        let mcp = MCPServer.tomlBlocks(for: Preferences.mcpServers)
+        let mcp = MCPServer.tomlBlocks(for: EngineSettings.current.mcpServers)
         // Lifecycle hooks append as `[[hooks.<Event>]]` blocks — same launch-only read.
-        let hooks = HookRule.tomlBlocks(for: Preferences.hooks)
+        let hooks = HookRule.tomlBlocks(for: EngineSettings.current.hooks)
         // Bun plugin bridge: one `nc -U <socket>` hook per event a loaded opencode plugin
         // handles (empty when the host isn't running → no blocks, no per-tool overhead).
         let bridge = HookRule.tomlBlocks(for: BunHarness.neededEvents().map {
@@ -875,7 +875,7 @@ actor CodexHarness: CodingHarness {
             return ["type": "readOnly"]
         case .workspaceWrite(let net):
             // cwd is always writable; extra roots come from the Permissions allowlist (F4).
-            let roots = [cwd] + Preferences.agentWritableRoots
+            let roots = [cwd] + EngineSettings.current.agentWritableRoots
             return ["type": "workspaceWrite", "writableRoots": roots, "networkAccess": net]
         case .dangerFullAccess:
             return ["type": "dangerFullAccess"]

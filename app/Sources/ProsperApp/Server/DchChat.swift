@@ -19,7 +19,7 @@ final class DchChat: @unchecked Sendable {
     typealias Reply = DchControlOps.Reply
 
     /// The one model the phone can use. Read only: agentModel syncs between Macs.
-    var modelId: @Sendable () -> String = { Preferences.agentModel }
+    var modelId: @Sendable () -> String = { EngineSettings.current.agentModel }
     var isModelOnDisk: @Sendable (String) -> Bool = {
         NSClassFromString("XCTestCase") == nil && ModelFiles.isModelDownloaded($0)
     }
