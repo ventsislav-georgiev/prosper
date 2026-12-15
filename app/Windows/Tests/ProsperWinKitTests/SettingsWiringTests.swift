@@ -159,8 +159,110 @@ final class WindowsSettingsWiringTests: XCTestCase {
 
         try FileManager.default.removeItem(at: file.url)
         XCTAssertTrue(file.reloadIfChanged(), "a deleted file after an unreadable one did not read as the defaults")
-        XCTAssertEqual(file.settings, WindowsSettings())
+        var defaults = WindowsSettings()
+        defaults.clipboardHistoryMaxItems = 42  // #2609: the last valid cap stays
+        XCTAssertEqual(file.settings, defaults)
         XCTAssertEqual(reports.count, 1)
+    }
+
+    // MARK: - #2609 (QA q1609 n1): an invalid, absent or missing cap never trims the history
+
+    /// The default cap plus a few: the rows a fallback to the default would drop.
+    private var overDefault: Int { SettingsKeys.Defaults.clipboardHistoryMaxItems + 5 }
+
+    /// A store under a good read of cap 2000 holding `overDefault` rows; `change` then edits the file, the settings
+    /// timer's reload and live apply run, and one more row is inserted. Every row stays and the cap stays 2000.
+    private func assertTheCapStays(_ label: String = #function, change: (URL) throws -> Void) throws -> [String] {
+        let (folder, file) = try settings(#"{"clipboardHistoryMaxItems": 2000, "snippetsAutoExpand": true}"#, label)
+        XCTAssertEqual(file.settings.clipboardHistoryMaxItems, 2000)
+        var reports: [String] = []
+        file.report = { reports.append($0) }
+        let store = ClipboardListener.makeStore(in: folder, settings: file)
+        add(overDefault, to: store)
+        XCTAssertEqual(store.items.count, overDefault)
+
+        try change(file.url)
+        let before = file.settings
+        file.reloadIfChanged()
+        XCTAssertEqual(file.settings.clipboardHistoryMaxItems, 2000, "the cap fell back from the last valid one")
+        _ = WindowsLiveSettings.apply(from: before, to: file.settings, store: store, launcher: nil)
+        XCTAssertEqual(store.items.count, overDefault, "the live apply trimmed the history")
+        store.insertCaptured(store.sealCapture(.text("fake clip new", encrypt: true),
+                                               date: Date(timeIntervalSince1970: 1_800_000_000)))
+        store.flush()
+        XCTAssertEqual(store.items.count, overDefault + 1, "the next insert trimmed the history")
+        XCTAssertTrue(texts(store).contains("fake clip 0"), "the oldest row was dropped")
+        return reports
+    }
+
+    /// "2000" quoted (a string, not a number) keeps 2000 and is reported once, naming the cap it keeps.
+    func testAQuotedCapKeepsTheLastValidCap() throws {
+        let reports = try assertTheCapStays { url in
+            try Data(#"{"clipboardHistoryMaxItems": "2000", "snippetsAutoExpand": true}"#.utf8).write(to: url)
+        }
+        XCTAssertEqual(reports, ["settings.json: clipboardHistoryMaxItems is not a whole number; keeping the history "
+                                 + "cap at 2000"])
+    }
+
+    /// A save without the cap key keeps 2000, silently; the other key's change still applies.
+    func testAnAbsentCapKeepsTheLastValidCap() throws {
+        let reports = try assertTheCapStays { url in
+            try Data(#"{"snippetsAutoExpand": false}"#.utf8).write(to: url)
+        }
+        XCTAssertEqual(reports, [])
+    }
+
+    /// The file gone after a good read (a poll inside a save's delete+rename gap, or deleted by the user) keeps 2000;
+    /// the other keys are the defaults.
+    func testAMissingFileAfterAGoodReadKeepsTheLastValidCap() throws {
+        let reports = try assertTheCapStays { url in try FileManager.default.removeItem(at: url) }
+        XCTAssertEqual(reports, [])
+    }
+
+    /// The defaults apply only before any good read: a quoted cap at the first read is the default, reported; a
+    /// valid cap after it applies, and a lowered valid cap after a quoted one still trims at once.
+    func testBeforeAGoodReadTheDefaultCapAppliesAndALoweredValidCapStillTrims() throws {
+        let (folder, file) = try settings(#"{"clipboardHistoryMaxItems": "2000"}"#)
+        XCTAssertEqual(file.settings, WindowsSettings())
+        let store = ClipboardListener.makeStore(in: folder, settings: file)
+        add(12, to: store)
+        try Data(#"{"clipboardHistoryMaxItems": 12}"#.utf8).write(to: file.url)
+        XCTAssertTrue(file.reloadIfChanged())
+        try Data(#"{"clipboardHistoryMaxItems": "x"}"#.utf8).write(to: file.url)
+        XCTAssertFalse(file.reloadIfChanged())
+        XCTAssertEqual(file.settings.clipboardHistoryMaxItems, 12)
+
+        try Data(#"{"clipboardHistoryMaxItems": 10}"#.utf8).write(to: file.url)
+        let before = file.settings
+        XCTAssertTrue(file.reloadIfChanged())
+        _ = WindowsLiveSettings.apply(from: before, to: file.settings, store: store, launcher: nil)
+        store.flush()
+        XCTAssertEqual(store.items.count, 10, "a valid lowered cap did not trim the store")
+        XCTAssertEqual(texts(store).last, "fake clip 2")
+    }
+
+    /// The store's cap source outlives the settings file object with the last cap it gave, never the default.
+    /// (Made at cap 503, read again at 2000 before the file object goes: the source gives the newer 2000.)
+    func testTheCapSourceKeepsTheLastCapWhenTheFileIsGone() throws {
+        var store: ClipboardStore?
+        weak var gone: WindowsSettingsFile?
+        do {
+            let (folder, file) = try settings(#"{"clipboardHistoryMaxItems": 503}"#)
+            gone = file
+            let made = ClipboardListener.makeStore(in: folder, settings: file)
+            store = made
+            try Data(#"{"clipboardHistoryMaxItems": 2000}"#.utf8).write(to: file.url)
+            XCTAssertTrue(file.reloadIfChanged())
+            made.insertCaptured(made.sealCapture(.text("fake clip early", encrypt: true),
+                                                 date: Date(timeIntervalSince1970: 1_600_000_000)))
+        }
+        XCTAssertTrue(gone == nil, "the settings file object outlived its scope; the row proves nothing")
+        let kept = try XCTUnwrap(store)
+        add(overDefault, to: kept)
+        kept.applyMaxItemsChange()
+        kept.flush()
+        XCTAssertEqual(kept.items.count, overDefault + 1, "the cap source fell back from the last cap it gave")
+        XCTAssertEqual(texts(kept).last, "fake clip early")
     }
 
     /// An unreadable file at the first read is the defaults, reported.

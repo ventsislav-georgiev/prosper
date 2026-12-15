@@ -9,7 +9,9 @@
 //     decodes it again. A value of the wrong type reads as its default and is reported; a file that is not a JSON
 //     object (a half-written save) keeps the settings read before it and is reported once. #2608 (QA q1608 n3): so
 //     does a file that exists but cannot be read (an editor holding it without share-read); only a missing file is
-//     the defaults.
+//     the defaults. #2609 (QA q1609 n1): the clipboard history cap never falls back to the default once a valid cap
+//     was read in this run: an absent or invalid cap key, or a missing file, keeps the last valid cap (a fallback
+//     would trim the history).
 //   - Live (#2608): the hotkeys rebind, the clipboard history cap trims the store and the launcher's emoji keys
 //     apply (`WindowsLiveSettings.apply`); the other keys apply at the next start, and a change of one is logged by
 //     name (`WindowsSettings.restartKeys`, QA q1608 n4).
@@ -51,9 +53,13 @@ public struct WindowsSettings: Equatable, Sendable {
         display: "Alt+Shift+V")
 
     /// Decodes a settings.json object. Absent keys keep their defaults; a present key of the wrong type, or a number
-    /// that is not a whole number, keeps its default and adds a line to `problems`.
-    public static func decode(_ object: [String: Any]) -> (settings: WindowsSettings, problems: [String]) {
+    /// that is not a whole number, keeps its default and adds a line to `problems`. #2609 (QA q1609 n1): the clipboard
+    /// history cap is the exception: absent or invalid, it is `capFallback` (the last valid cap read in this run; the
+    /// default before any), never the default over a cap the user set, which would trim the history.
+    public static func decode(_ object: [String: Any], capFallback: Int = SettingsKeys.Defaults.clipboardHistoryMaxItems)
+        -> (settings: WindowsSettings, problems: [String]) {
         var settings = WindowsSettings()
+        settings.clipboardHistoryMaxItems = capFallback
         var problems: [String] = []
         func bool(_ key: String, _ apply: (Bool) -> Void) {
             guard let value = object[key] else { return }
@@ -73,7 +79,8 @@ public struct WindowsSettings: Equatable, Sendable {
                 let range = SettingsKeys.Defaults.clipboardHistoryMaxRange
                 settings.clipboardHistoryMaxItems = min(max(count, range.lowerBound), range.upperBound)
             } else {
-                problems.append(Self.problem(SettingsKeys.clipboardHistoryMaxItems, "a whole number"))
+                problems.append("settings.json: \(SettingsKeys.clipboardHistoryMaxItems) is not a whole number; "
+                                + "keeping the history cap at \(capFallback)")
             }
         }
         if let value = object[SettingsKeys.snippetsIgnoredBundleIds] {
@@ -260,7 +267,7 @@ public final class WindowsSettingsFile {
     }
 
     /// Reads the file when what a read finds differs from the last one (always on the first call). True when
-    /// `settings` changed. Missing: the defaults. #2608 (QA q1608 n3): there but unreadable, or not a JSON object:
+    /// `settings` changed. Missing: the defaults, the cap kept (#2609). #2608 (QA q1608 n3): there but unreadable, or not a JSON object:
     /// the settings read before stay, reported. Each problem is reported once per distinct content.
     @discardableResult
     public func reloadIfChanged() -> Bool {
@@ -277,7 +284,11 @@ public final class WindowsSettingsFile {
         let bytes: Data
         switch read {
         case .missing:
-            settings = WindowsSettings()
+            // #2609 (QA q1609 n1): the defaults, but the cap stays the last valid one (a poll inside a save's
+            // delete+rename gap, or a deleted file, must not trim the history to the default).
+            var fresh = WindowsSettings()
+            fresh.clipboardHistoryMaxItems = before.clipboardHistoryMaxItems
+            settings = fresh
             return settings != before
         case .unreadable:
             report("settings.json: the file could not be read; keeping the settings read before it")
@@ -289,7 +300,8 @@ public final class WindowsSettingsFile {
             report("settings.json: not a JSON object; keeping the settings read before it")
             return false
         }
-        let decoded = WindowsSettings.decode(object)
+        // #2609: `settings`' cap only ever changes to a valid cap read from the file, so it is the last valid one.
+        let decoded = WindowsSettings.decode(object, capFallback: before.clipboardHistoryMaxItems)
         for problem in decoded.problems { report(problem) }
         settings = decoded.settings
         return settings != before
@@ -317,8 +329,13 @@ public final class WindowsSettingsFile {
 extension WindowsSettingsFile {
     /// #2608 (QA q1608 n1): the clipboard store's cap, read from the file's current settings each time the store asks
     /// (it asks on every insert and in `applyMaxItemsChange`), so the cap from settings.json bounds the store.
+    /// #2609: with this file object gone, the last cap it gave, never the default.
     public func maxItemsSource() -> () -> Int {
-        { [weak self] in self?.settings.clipboardHistoryMaxItems ?? WindowsSettings().clipboardHistoryMaxItems }
+        var last = settings.clipboardHistoryMaxItems
+        return { [weak self] in
+            if let self { last = self.settings.clipboardHistoryMaxItems }
+            return last
+        }
     }
 }
 
@@ -332,7 +349,8 @@ public enum WindowsLiveSettings {
     /// Returns the log line naming the changed keys that apply only at the next start, nil when there are none.
     public static func apply(from old: WindowsSettings, to new: WindowsSettings, store: ClipboardStore?,
                              launcher: LauncherModel?) -> String? {
-        // Unconditional: a cap that did not drop evicts nothing (the store applies it on every insert already).
+        // Unconditional: a cap that did not drop evicts nothing (the store applies it on every insert already). #2609:
+        // the cap only drops on a valid lower cap in the file; an absent, invalid or missing one keeps the last.
         store?.applyMaxItemsChange()
         launcher?.preferences = new.launcherPreferences
         let restart = WindowsSettings.restartKeys(from: old, to: new)
