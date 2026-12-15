@@ -54,15 +54,15 @@
   {
    "name": "mode-not-observed",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "var sidebarMode = Preferences.agentSidebarMode { didSet { sidebarColumnMoved() } }",
-   "new": "var sidebarMode = Preferences.agentSidebarMode",
+   "old": "var sidebarMode = EngineSettings.current.agentSidebarMode { didSet { sidebarColumnMoved() } }",
+   "new": "var sidebarMode = EngineSettings.current.agentSidebarMode",
    "expect": "killed"
   },
   {
    "name": "hidden-not-observed",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "var sidebarHidden = Preferences.agentWindowSidebarHidden { didSet { sidebarColumnMoved() } }",
-   "new": "var sidebarHidden = Preferences.agentWindowSidebarHidden",
+   "old": "var sidebarHidden = EngineSettings.current.agentWindowSidebarHidden { didSet { sidebarColumnMoved() } }",
+   "new": "var sidebarHidden = EngineSettings.current.agentWindowSidebarHidden",
    "expect": "killed"
   },
   {

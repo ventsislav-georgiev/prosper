@@ -92,9 +92,9 @@
   },
   {
    "name": "2526-pref-reads-last",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "?? \"\") ?? .focused }",
-   "new": "?? \"\") ?? .last }",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "?? \"\") ?? .focused\n",
+   "new": "?? \"\") ?? .last\n",
    "expect": "killed",
    "note": "row: AgentNewSessionStartFolderTests/testStartChoiceRoundTrips"
   },
@@ -141,7 +141,7 @@
   {
    "name": "2526-mode-not-wired",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentWindowModel.swift",
-   "old": "AgentNewSession.startFolder(mode: Preferences.agentWindowNewSessionStart,",
+   "old": "AgentNewSession.startFolder(mode: EngineSettings.current.agentWindowNewSessionStart,",
    "new": "AgentNewSession.startFolder(mode: .focused,",
    "expect": "killed",
    "note": "row: AgentWindowD1Tests/testAgentWindowNewSessionStartFolderLastUsedSetting"

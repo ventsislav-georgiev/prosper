@@ -829,7 +829,7 @@ extension AgentWindowControls {
         case .rowDetail(let path):
             Preferences.agentIslandRowDetails[keyPath: path].toggle()
             c.rowDetailsChanged()
-        case .autoAllow: AgentIslandPane.autoAllowToggled(!Preferences.agentIslandAutoAllow, c)
+        case .autoAllow: AgentIslandPane.autoAllowToggled(!EngineSettings.current.agentIslandAutoAllow, c)
         case .settings: openSettings()
         case .diagnostics: break   // the window's own pane (AgentSidebarTitleRow)
         case .moveToGroup, .newGroup: break   // #2062: a row's (AgentWindowModel.runMove) and the window's name field
@@ -1293,7 +1293,7 @@ struct AgentSidebarMenuButton: View {
         // #1466/#1540: the store publishes about every second (ages, History); an equal list must not rebuild the open
         // menu (that closes an open submenu such as Row details): StableMenu rebuilds it only on a real change.
         StableMenu(Self.menuID, entries: AgentWindowControls.sidebarMenu(store: store,
-                                                                         autoAllow: Preferences.agentIslandAutoAllow),
+                                                                         autoAllow: EngineSettings.current.agentIslandAutoAllow),
                    run: run) { entries, run in
             AgentSidebarMenuEntries(entries: entries, run: run)
         } label: { _ in

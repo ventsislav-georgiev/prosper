@@ -110,7 +110,7 @@ final class AgentsWindow {
     /// "Reopen on the screen it was last on" on (today's path), while on screen (the toggle's focus never jumps),
     /// minimized or in full screen (AppKit owns those frames), or with no pointer or screen read.
     private func followPointer(_ win: NSWindow) {
-        guard !Preferences.agentWindowKeepsLastScreen else { return }
+        guard !EngineSettings.current.agentWindowKeepsLastScreen else { return }
         guard !onScreen(win), !win.isMiniaturized, !win.styleMask.contains(.fullScreen) else { return }
         // #2547: the same minimum clampToContentMinSize keeps (contentMinSize), as a frame size
         let minimum = win.frameRect(forContentRect: NSRect(origin: .zero, size: win.contentMinSize)).size
@@ -260,7 +260,7 @@ final class AgentsWindow {
     /// willClose never runs hide; a hidden window (#1784 grace) stays hidden under the same timer.
     func restyle() {
         guard let old = window as? AgentsNSWindow else { return }
-        guard let rebuild = Self.rebuilds(styleMask: old.styleMask, old: old.style, new: Preferences.agentWindowStyle) else { return }
+        guard let rebuild = Self.rebuilds(styleMask: old.styleMask, old: old.style, new: EngineSettings.current.agentWindowStyle) else { return }
         guard let model, rebuild else { return Self.applyStyle(old) }
         let nc = NotificationCenter.default
         observers.forEach(nc.removeObserver)
@@ -309,8 +309,8 @@ final class AgentsWindow {
     /// under a hidden title bar, the three buttons hidden. Borderless: no frame; `rounded` masks the content's corners
     /// (the window clear outside them), off leaves it square and opaque to its edges (AgentsNSWindow's fill setters).
     /// Titled styles keep the system's rounded frame: AppKit has no public way to square it.
-    static func applyStyle(_ win: AgentsNSWindow, style: AgentWindowStyle = Preferences.agentWindowStyle,
-                           rounded: Bool = Preferences.agentWindowRoundedCorners) {
+    static func applyStyle(_ win: AgentsNSWindow, style: AgentWindowStyle = EngineSettings.current.agentWindowStyle,
+                           rounded: Bool = EngineSettings.current.agentWindowRoundedCorners) {
         win.style = style
         win.roundedCorners = rounded
         switch style {
@@ -903,7 +903,7 @@ final class AgentsNSWindow: NSWindow {
         panels.drawerOpen = true   // #2263
         for other in model.layout.order where other != pane { panels.close(other) }   // #1476: one drawer per window
         // #2145: Questions or Schedules asked for by name: the top on Tasks, the bottom pane at that tab
-        let route = (tab ?? Preferences.xrayLastTab).route
+        let route = (tab ?? EngineSettings.current.xrayLastTab).route
         if let b = route.bottom { XrayBottomPane.shared.show(b) }
         else if tab != nil, !follow { XrayBottomPane.shared.setHidden(.top, false) }   // #2488: the tab's band shows
         let p = XrayPanelModel(target: target, tab: route.top)
@@ -1701,7 +1701,7 @@ struct AgentSlideTracker: NSViewRepresentable {
     /// runs under the title bar), the title bar's own height as AppKit gives it for a titled window.
     @MainActor static func areaTop(_ m: AgentWindowModel) -> CGFloat {
         if AgentWindowBand.shows(m) { return AgentWindowBand.height }
-        return Preferences.agentWindowStyle == .noTitleBar ? NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height : 0
+        return EngineSettings.current.agentWindowStyle == .noTitleBar ? NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height : 0
     }
     func makeNSView(context: Context) -> AgentSlideTrackerView { AgentSlideTrackerView(edge: edge) }
     func updateNSView(_ nsView: AgentSlideTrackerView, context: Context) { (nsView.action, nsView.onMenu) = (action, onMenu) }

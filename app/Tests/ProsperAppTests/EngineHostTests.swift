@@ -236,6 +236,15 @@ final class EngineHostTests: XCTestCase {
             (K.agentIslandDchGroupsAdoptChecked, "agentIslandDchGroupsAdoptChecked"),
             (K.agentIslandNewSessionCommand, "agentIslandNewSessionCommand"), (K.agentIslandAutoAllow, "agentIslandAutoAllow"),
             (K.agentIslandFollowsTheme, "agentIslandFollowsTheme"), (K.agentIslandShowPlanUsage, "agentIslandShowPlanUsage"),
+            // #2652 slice 4: the AgentWindow folder's (not its Xray files).
+            (K.agentWindowCollapsedSections, "agentWindowCollapsedSections"), (K.agentWindowClipboardWrites, "agentWindowClipboardWrites"),
+            (K.agentWindowTerminalFontSize, "agentWindowTerminalFontSize"), (K.agentWindowNewSessionFolder, "agentWindowNewSessionFolder"),
+            (K.agentWindowNewSessionStart, "agentWindowNewSessionStart"),
+            (K.agentWindowNewSessionFixedFolder, "agentWindowNewSessionFixedFolder"), (K.agentWindowLayouts, "agentWindowLayouts"),
+            (K.agentWindowSidebarHidden, "agentWindowSidebarHidden"), (K.agentWindowStyle, "agentWindowStyle"),
+            (K.agentWindowRoundedCorners, "agentWindowRoundedCorners"), (K.agentWindowKeepsLastScreen, "agentWindowKeepsLastScreen"),
+            (K.agentSidebarMode, "agentSidebarMode"), (K.agentSidebarWidth, "agentSidebarWidth"),
+            (K.agentTerminalColours, "agentTerminalColours"), (K.xrayLastTab, "xrayLastTab"), (K.xrayBottomTab, "xrayBottomTab"),
         ]
         defer { for (_, k) in names { s.removeObject(forKey: k) } }
         for (name, literal) in names { XCTAssertEqual(name, literal, "the name Preferences used") }
@@ -285,6 +294,25 @@ final class EngineHostTests: XCTestCase {
         XCTAssertFalse(e.agentIslandAutoAllow)
         XCTAssertFalse(e.agentIslandFollowsTheme)
         XCTAssertTrue(e.agentIslandShowPlanUsage, "#1552: on when unset")
+        // #2652 slice 4, unset.
+        XCTAssertEqual(e.agentWindowCollapsedSections, [])
+        XCTAssertTrue(e.agentWindowClipboardWrites, "OQ-66: on when unset")
+        XCTAssertTrue(e.agentWindowTerminalFontSize == nil, "#895: unset is today's size")
+        XCTAssertTrue(e.agentWindowNewSessionFolder == nil)
+        XCTAssertEqual(e.agentWindowNewSessionStart, .focused)
+        XCTAssertTrue(e.agentWindowNewSessionFixedFolder == nil)
+        XCTAssertEqual(e.agentWindowLayouts, PaneLayoutStore.decode(nil).store, "the default store")
+        XCTAssertFalse(e.agentWindowSidebarHidden)
+        XCTAssertEqual(e.agentWindowStyle, .borderless, "#1478")
+        XCTAssertFalse(e.agentWindowRoundedCorners)
+        XCTAssertFalse(e.agentWindowKeepsLastScreen)
+        XCTAssertEqual(e.agentSidebarMode, .full)
+        XCTAssertTrue(e.agentSidebarWidth == nil)
+        XCTAssertEqual(e.agentTerminalColours, "prosper")
+        XCTAssertEqual(e.xrayLastTab, .tasks, "#2145: unset reads Tasks")
+        XCTAssertTrue(s.object(forKey: "xrayBottomTab") == nil, "nothing to migrate: nothing written")
+        XCTAssertEqual(EngineSettings.agentWindowTerminalFontRange, 8.0...32.0)
+        XCTAssertEqual(Preferences.agentWindowTerminalFontRange, EngineSettings.agentWindowTerminalFontRange, "one range")
 
         // Written: the value read back.
         let model = try XCTUnwrap(AgentModelRegistry.models.last?.id)
@@ -369,6 +397,54 @@ final class EngineHostTests: XCTestCase {
         XCTAssertFalse(e.agentIslandShowPlanUsage)
         XCTAssertEqual(e.agentIslandNewSessionCommand, "headroom wrap claude")
 
+        // #2652 slice 4, written: each value stored away from its default, so a key read from the wrong name fails.
+        s.set(["Sidekicks", "group:g9"], forKey: "agentWindowCollapsedSections")
+        s.set(false, forKey: "agentWindowClipboardWrites")
+        s.set("/Users/example/last", forKey: "agentWindowNewSessionFolder")
+        s.set("fixed", forKey: "agentWindowNewSessionStart")
+        s.set("/Users/example/fixed", forKey: "agentWindowNewSessionFixedFolder")
+        let first = PaneLayout.single(.session(dir: "/tmp/dch-test", name: "api"))
+        let second = PaneLayout.single(.session(dir: "/tmp/dch-test", name: "api-qa"))
+        s.set(try PaneLayoutStore(layouts: [first, second], active: second.id, mru: [second.id]).encode(), forKey: "agentWindowLayouts")
+        for k in ["agentWindowSidebarHidden", "agentWindowRoundedCorners", "agentWindowKeepsLastScreen"] { s.set(true, forKey: k) }
+        s.set("noTitleBar", forKey: "agentWindowStyle")
+        s.set("mini", forKey: "agentSidebarMode")
+        s.set(260.0, forKey: "agentSidebarWidth")
+        s.set("ghostty", forKey: "agentTerminalColours")
+        s.set("Memory", forKey: "xrayLastTab")
+        XCTAssertEqual(e.agentWindowCollapsedSections, [AgentSidebar.groupFold(SessionGroup.sidekicksID), "group:g9"],
+                       "#1759: the old Sidekicks title reads as its group's fold key")
+        XCTAssertFalse(e.agentWindowClipboardWrites)
+        XCTAssertEqual(e.agentWindowNewSessionFolder, "/Users/example/last")
+        XCTAssertEqual(e.agentWindowNewSessionStart, .fixed)
+        XCTAssertEqual(e.agentWindowNewSessionFixedFolder, "/Users/example/fixed")
+        XCTAssertEqual(e.agentWindowLayouts.layouts.count, 2)
+        XCTAssertEqual(e.agentWindowLayouts.activeLayout?.id, second.id)
+        XCTAssertTrue(e.agentWindowSidebarHidden)
+        XCTAssertEqual(e.agentWindowStyle, .noTitleBar)
+        XCTAssertTrue(e.agentWindowRoundedCorners)
+        XCTAssertTrue(e.agentWindowKeepsLastScreen)
+        XCTAssertEqual(e.agentSidebarMode, .mini)
+        XCTAssertEqual(e.agentSidebarWidth, 260)
+        XCTAssertEqual(e.agentTerminalColours, "ghostty")
+        XCTAssertEqual(e.xrayLastTab, .memory)
+        // The terminal size: a stored size reads back, one past the range is clamped, and outside data reads as unset.
+        s.set(14.0, forKey: "agentWindowTerminalFontSize")
+        XCTAssertEqual(e.agentWindowTerminalFontSize, 14)
+        s.set(99.0, forKey: "agentWindowTerminalFontSize")
+        XCTAssertEqual(e.agentWindowTerminalFontSize, 32, "clamped to the range's top")
+        s.set(2.0, forKey: "agentWindowTerminalFontSize")
+        XCTAssertEqual(e.agentWindowTerminalFontSize, 8, "clamped to the range's bottom")
+        s.set(true, forKey: "agentWindowTerminalFontSize")
+        XCTAssertTrue(e.agentWindowTerminalFontSize == nil, "a Bool is not a size")
+        s.set(-3.0, forKey: "agentSidebarWidth")
+        XCTAssertTrue(e.agentSidebarWidth == nil, "not positive: unset")
+        // #2145: a stored Questions tab moves to the bottom pane and the top reads Tasks, in the reader's own store.
+        s.set("Questions", forKey: "xrayLastTab")
+        XCTAssertEqual(e.xrayLastTab, .tasks)
+        XCTAssertEqual(s.string(forKey: "xrayBottomTab"), "Questions", "migrated into the store read")
+        XCTAssertEqual(s.string(forKey: "xrayLastTab"), "Tasks")
+
         // A stored list: the groups read it, the pattern is its first non-manual group's, and 0x2d's refusal reads it.
         let list = [SessionGroup(id: "g1", name: "Manual", pattern: ""), SessionGroup(id: "g2", name: "QA", pattern: "-qa"),
                     SessionGroup(id: "g3", name: "Bots", pattern: "-bot")]
@@ -398,6 +474,12 @@ final class EngineHostTests: XCTestCase {
                        "stored trimmed by the setter, read by the reader")
         Preferences.agentIslandShowPlanUsage = !plan
         XCTAssertEqual(EngineSettings(store: EngineHost.standard.defaults).agentIslandShowPlanUsage, !plan)
+        // #2652 slice 4: the same for an AgentWindow setting the window writes and reads back (the sidebar's mode).
+        let mode = Preferences.agentSidebarMode
+        defer { Preferences.agentSidebarMode = mode }
+        let other: AgentSidebarMode = mode == .slide ? .mini : .slide
+        Preferences.agentSidebarMode = other
+        XCTAssertEqual(EngineSettings(store: EngineHost.standard.defaults).agentSidebarMode, other)
     }
 
     /// #2652 slice 2: Server sites read the host's store. Each is read twice with the scratch value flipped, so the
@@ -463,6 +545,40 @@ final class EngineHostTests: XCTestCase {
             XCTAssertEqual(AgentIslandInk.follows, on, "the island's Follow theme")
         }
         XCTAssertTrue(Preferences.defaults.string(forKey: "agentIslandSessions") != "remote", "the app's store is not written")
+    }
+
+    /// #2652 slice 4: AgentWindow sites read the host's store: the New session form's commands (the pick's command and
+    /// the argv's Default model and effort) and the terminal's text size. Each is read with the scratch value set and
+    /// then removed, so the answer follows the swapped store whatever the app's store holds; the app's store is never
+    /// written. tearDown restores EngineHost.current.
+    @MainActor
+    func testAgentWindowReadsFollowASwappedHostStore() throws {
+        let s = scratchDefaults("engine-settings-window-sites")
+        let keys = ["agentIslandNewSessionCommand", "agentIslandCodexCommand", "agentIslandDefaultModel",
+                    "agentIslandDefaultEffort", "agentWindowTerminalFontSize"]
+        defer { for k in keys { s.removeObject(forKey: k) } }
+        for k in keys { s.removeObject(forKey: k) }
+        EngineHost.current.defaults = s
+
+        XCTAssertEqual(AgentNewSession.command(for: .claude), "claude", "unset: plain claude")
+        XCTAssertEqual(AgentNewSession.command(for: .codex), "codex", "unset: plain codex")
+        s.set("headroom wrap claude", forKey: "agentIslandNewSessionCommand")
+        s.set("codex --search", forKey: "agentIslandCodexCommand")
+        XCTAssertEqual(AgentNewSession.command(for: .claude), "headroom wrap claude")
+        XCTAssertEqual(AgentNewSession.command(for: .codex), "codex --search")
+
+        XCTAssertEqual(AgentNewSession.argv("claude", shell: nil), ["claude"], "no Default model or effort stored")
+        s.set("opus", forKey: "agentIslandDefaultModel")
+        s.set("high", forKey: "agentIslandDefaultEffort")
+        let argv = AgentNewSession.argv("claude", shell: nil)
+        XCTAssertTrue(argv.contains("opus"), "the Default model from the host's store: \(argv)")
+        XCTAssertTrue(argv.contains("high"), "the Default effort from the host's store: \(argv)")
+
+        XCTAssertEqual(AgentTerminalController.fontSize, Double(12 * ThemeRuntime.scale), "unset: today's size")
+        s.set(20.0, forKey: "agentWindowTerminalFontSize")
+        XCTAssertEqual(AgentTerminalController.fontSize, 20, "the stored size from the host's store")
+        XCTAssertTrue(Preferences.defaults.string(forKey: "agentIslandCodexCommand") != "codex --search",
+                      "the app's store is not written")
     }
 
     func testProsperLogKeepsTodaysSubsystems() {
@@ -617,25 +733,35 @@ final class EngineHostTests: XCTestCase {
     ///   Always allow, the New session and Codex commands, the terminal, Show sessions, the row click), the controller's
     ///   inferred New session command, the dch-groups adopt flag and adopt (editSessionGroups), the retired row-detail
     ///   keys' removal, and sessionGroupColors (stores the Automatic colours; four call sites, one entry each).
+    /// - #2652 slice 4, AgentWindow (its Xray*.swift files are slice 5's, pinned as "AgentWindow/Xray*"): the sidebar's
+    ///   mode, hidden flag, collapsed sections and dragged width, the menu's sort and row-detail toggles, the groups edit,
+    ///   the layouts save, the last new-session folder, and the terminal's text size (Command-0 and Command-plus/minus).
     func testNoEngineFolderUsesAPreferencesAccessor() throws {
-        let moved: Set<String> = ["AgentPool", "Server", "Harness", "SessionBackend", "AgentIsland"]
+        let moved: Set<String> = ["AgentPool", "Server", "Harness", "SessionBackend", "AgentIsland", "AgentWindow"]
         let island = "AgentIsland/AgentIslandController.swift", pane = "AgentIsland/AgentIslandPane.swift"
-        let writes = (["Server/DchConnection.swift adoptSessionGroups", "Server/DchConnection.swift adoptSidekickPattern",
-                       "Server/DchConnection.swift sessionGroupColors",
-                       "\(island) agentIslandDchGroupsAdoptChecked", "\(island) agentIslandNewSessionCommand",
-                       "\(island) editSessionGroups", "\(island) removeRetiredRowDetailKeys"]
-                      + Array(repeating: "\(island) sessionGroupColors", count: 4)
-                      + ["agentIslandAutoAllow", "agentIslandClick", "agentIslandCodexCommand", "agentIslandDefaultEffort",
-                         "agentIslandDefaultModel", "agentIslandNewSessionCommand", "agentIslandSessions",
-                         "agentIslandTerminal"].map { "\(pane) \($0)" }).sorted()
-        let left = ["AgentWindow": 89, "Control": 108]
+        let model = "AgentWindow/AgentWindowModel.swift", controls = "AgentWindow/AgentWindowControls.swift"
+        var listed: [String] = ["Server/DchConnection.swift adoptSessionGroups", "Server/DchConnection.swift adoptSidekickPattern",
+                                "Server/DchConnection.swift sessionGroupColors",
+                                "\(island) agentIslandDchGroupsAdoptChecked", "\(island) agentIslandNewSessionCommand",
+                                "\(island) editSessionGroups", "\(island) removeRetiredRowDetailKeys"]
+        listed += Array(repeating: "\(island) sessionGroupColors", count: 4)
+        listed += ["agentIslandAutoAllow", "agentIslandClick", "agentIslandCodexCommand", "agentIslandDefaultEffort",
+                   "agentIslandDefaultModel", "agentIslandNewSessionCommand", "agentIslandSessions",
+                   "agentIslandTerminal"].map { "\(pane) \($0)" }
+        listed += ["AgentWindow/AgentsWindow.swift agentSidebarMode", "\(controls) agentIslandRowDetails", "\(controls) agentIslandSort"]
+        listed += ["agentSidebarMode", "agentSidebarWidth", "agentWindowCollapsedSections", "agentWindowNewSessionFolder",
+                   "agentWindowSidebarHidden", "editSessionGroups", "setAgentWindowLayouts"].map { "\(model) \($0)" }
+        listed += Array(repeating: "AgentWindow/AgentTerminal.swift agentWindowTerminalFontSize", count: 2)
+        let writes = listed.sorted()
+        let left = ["AgentWindow/Xray*": 48, "Control": 108]
         let accessor = try NSRegularExpression(pattern: #"\bPreferences\s*\.\s*([a-z_][A-Za-z0-9_]*)"#)
         var movedHits: [String] = [], writeHits: [String] = [], counts: [String: Int] = [:]
         let sources = try engineSources()
         XCTAssertGreaterThan(sources.count, 50, "the guard read the engine folders")
         for folder in moved { XCTAssertTrue(sources.contains { $0.name.hasPrefix(folder + "/") }, "the guard read \(folder)/") }
         for (name, text) in sources {
-            let folder = String(name.prefix(while: { $0 != "/" }))
+            // #2652 slice 4: AgentWindow's Xray files are a pinned bucket of their own until slice 5 moves them.
+            let folder = name.hasPrefix("AgentWindow/Xray") ? "AgentWindow/Xray*" : String(name.prefix(while: { $0 != "/" }))
             for (i, line) in text.components(separatedBy: "\n").enumerated()
             where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
                 for m in accessor.matches(in: line, range: NSRange(line.startIndex..., in: line)) {

@@ -5,7 +5,7 @@
   {
    "name": "setting_check_dropped",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentsWindow.swift",
-   "old": "        guard !Preferences.agentWindowKeepsLastScreen else { return }\n",
+   "old": "        guard !EngineSettings.current.agentWindowKeepsLastScreen else { return }\n",
    "new": "",
    "expect": "killed"
   },

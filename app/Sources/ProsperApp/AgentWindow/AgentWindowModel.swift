@@ -673,7 +673,7 @@ final class AgentWindowModel: ObservableObject {
 
     /// #900 B2 step 4 (7.2, R900-2): the sidebar hidden by ⌃⌘S; read from `Preferences.agentWindowSidebarHidden` (a
     /// Bool, nothing else) when the model is made and written on every toggle. Drawn only through `sidebarShown`.
-    @Published private(set) var sidebarHidden = Preferences.agentWindowSidebarHidden { didSet { sidebarColumnMoved() } }
+    @Published private(set) var sidebarHidden = EngineSettings.current.agentWindowSidebarHidden { didSet { sidebarColumnMoved() } }
     /// The sidebar is drawn: always with the split gate off (15.0: the parent's window), else unless hidden. The root
     /// view, `sidebarFrame` and `paneAreaFrame` all read this one value.
     /// #1379: Slide draws no column; its sidebar is shown only while it is slid in (an overlay over the panes).
@@ -682,7 +682,7 @@ final class AgentWindowModel: ObservableObject {
     }
 
     /// #1379: Settings' and the Go menu's sidebar mode (Preferences.agentSidebarMode), read when the model is made.
-    @Published private(set) var sidebarMode = Preferences.agentSidebarMode { didSet { sidebarColumnMoved() } }
+    @Published private(set) var sidebarMode = EngineSettings.current.agentSidebarMode { didSet { sidebarColumnMoved() } }
     /// #1379 Slide: slid in by the pointer at the window's left edge (#1458: its hover area; out again a while after it
     /// leaves the area and the sidebar), or pinned by Control-Command-S.
     @Published private(set) var slideRevealed = false
@@ -1202,7 +1202,7 @@ final class AgentWindowModel: ObservableObject {
     @Published private(set) var unsentFirst: UnsentFirst?
     /// #828: the folded sidebar sections (titles), per Mac across window close and relaunch.
     /// Folding hides rows only: the selection, its transcript and Return stay as they were.
-    @Published private(set) var collapsed = Preferences.agentWindowCollapsedSections {
+    @Published private(set) var collapsed = EngineSettings.current.agentWindowCollapsedSections {
         didSet { if collapsed != oldValue { Preferences.agentWindowCollapsedSections = collapsed } }
     }
     /// #822: the window's terminal with the split gate off (one pane); attached only by `follow`.
@@ -1291,7 +1291,7 @@ final class AgentWindowModel: ObservableObject {
     /// #897 (G9): a sidebar "..." item: the island's own call on `island()`.
     func runSidebar(_ v: AgentSidebarVerb) {
         // R897-q1: Always allow ON asks first (the strip); nothing is written before its Turn on. OFF stays immediate.
-        if v == .autoAllow, !Preferences.agentIslandAutoAllow { askingAlwaysAllow = true; return }
+        if v == .autoAllow, !EngineSettings.current.agentIslandAutoAllow { askingAlwaysAllow = true; return }
         if v == .newGroup { newGroup = NewGroupAsk(); return }   // #2062: the name field first
         if v == .stats { return openStats() }   // #2303
         AgentWindowControls.runSidebar(v, island: island(), openSettings: openIslandSettings)
@@ -1442,7 +1442,7 @@ final class AgentWindowModel: ObservableObject {
     lazy var setGroup: (AgentSession, String?, _ configFirst: Bool) -> Void = { [weak self] s, g, first in
         self?.island().setGroup(s, group: g, configFirst: first)
     }
-    var storedGroups: () -> [SessionGroup] = { Preferences.agentIslandSessionGroups }
+    var storedGroups: () -> [SessionGroup] = { EngineSettings.current.agentIslandSessionGroups }
     lazy var saveGroups: ([SessionGroup]) -> Void = { [weak self] list in
         Preferences.editSessionGroups(list)
         self?.island().rowDetailsChanged()
@@ -1902,7 +1902,7 @@ final class AgentWindowModel: ObservableObject {
         // multi-pane blob (15.0) stays as stored until a change. R1193-3: sights of panes in no stored layout go; an
         // inactive layout's panes keep theirs (only temporarily absent).
         if let d {
-            let s = Preferences.agentWindowLayouts(in: d)
+            let s = EngineSettings(store: d).agentWindowLayouts
             layouts = s
             lastLiveHome.map = AgentPaneLayout.pruned(home.map, keeping: s)
             if let l = s.activeLayout { layout = l }
@@ -3374,7 +3374,7 @@ final class AgentWindowModel: ObservableObject {
         pendingSpawn = nil
         lateSpawn = nil; lateForm = nil   // #1434 (R1096-i1): a reopened form is not the one that said it never started
         clearDirLine()   // #948 F2: the form says its own status
-        let typed = Preferences.agentIslandNewSessionCommand
+        let typed = EngineSettings.current.agentIslandNewSessionCommand
         newSessionTookKeys = sessionHasKeys
         let pick = folder == nil ? newSessionStart : nil   // #2526: the one folder rule
         newSession = AgentNewSessionForm(folder: AgentNewSession.abbreviate(folder ?? pick?.folder ?? home, home: home),
@@ -3414,9 +3414,9 @@ final class AgentWindowModel: ObservableObject {
     /// #2526: the folder ⌘N's form, ⇧⌘N, [>_] and an empty pane's New shell start in: AgentNewSession.startFolder on the
     /// Settings choice, the focused session (newSessionFocused), the last used folder and This folder.
     var newSessionStart: AgentNewSession.StartPick {
-        AgentNewSession.startFolder(mode: Preferences.agentWindowNewSessionStart, focused: newSessionFocused,
-                                    last: Preferences.agentWindowNewSessionFolder,
-                                    fixed: Preferences.agentWindowNewSessionFixedFolder, home: home, exists: folderExists)
+        AgentNewSession.startFolder(mode: EngineSettings.current.agentWindowNewSessionStart, focused: newSessionFocused,
+                                    last: EngineSettings.current.agentWindowNewSessionFolder,
+                                    fixed: EngineSettings.current.agentWindowNewSessionFixedFolder, home: home, exists: folderExists)
     }
 
     /// #2526: the focused pane's live session (Ended or a History record: none); an empty focused pane (after Split, or
@@ -3650,7 +3650,7 @@ final class AgentWindowModel: ObservableObject {
         if let host = newSession?.host {
             return AgentNewSession.remoteRecents(host: host, sessions: remoteSessions, history: remoteHistory)
         }
-        return AgentNewSession.recents(last: Preferences.agentWindowNewSessionFolder, history: store?.history ?? [], exists: folderExists)
+        return AgentNewSession.recents(last: EngineSettings.current.agentWindowNewSessionFolder, history: store?.history ?? [], exists: folderExists)
     }
 
     /// The status slot: starting, else the gate's refusal, else the last failure or busy text.
@@ -4419,7 +4419,7 @@ final class AgentSidebarWidth: ObservableObject {
     /// The panes' least visible width (·s units): #1925 the window's minimum keeps it beside the sidebar column
     /// (AgentsWindow.contentMinSize), and a window still under that (an old frame) never loses it to the sidebar.
     static let strip: CGFloat = 40
-    @Published private(set) var points: CGFloat? = Preferences.agentSidebarWidth.map { CGFloat($0) }
+    @Published private(set) var points: CGFloat? = EngineSettings.current.agentSidebarWidth.map { CGFloat($0) }
     /// The root view's content width (AgentWindowRootView writes it on a change; 0: not measured, the minimum is drawn).
     /// Publishes only when the drawn width moves, so a window resize while under the 40% line redraws nothing here.
     var content: CGFloat = 0 {

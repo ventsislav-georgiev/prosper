@@ -256,8 +256,8 @@ enum AgentNewSession {
     /// setting is plain claude: the form open already ran the #606 inference, which stores what it finds.
     static func command(for a: Agent) -> String {
         switch a {
-        case .claude: let c = Preferences.agentIslandNewSessionCommand; return c.isEmpty ? "claude" : c
-        case .codex: let c = Preferences.agentIslandCodexCommand; return c.isEmpty ? "codex" : c
+        case .claude: let c = EngineSettings.current.agentIslandNewSessionCommand; return c.isEmpty ? "claude" : c
+        case .codex: let c = EngineSettings.current.agentIslandCodexCommand; return c.isEmpty ? "codex" : c
         case .shell: return ""
         }
     }
@@ -339,8 +339,8 @@ enum AgentNewSession {
     /// #1228: with the Default model (AgentIsland.withModel); Start, the "Runs:" line and the ccpool hint all read
     /// this one argv, so what is shown is what starts. The typed text (saved on success) never gets the flag.
     /// #1454: and the Default effort.
-    static func argv(_ command: String, shell: String?, model: String = Preferences.agentIslandDefaultModel,
-                     effort: String = Preferences.agentIslandDefaultEffort) -> [String] {
+    static func argv(_ command: String, shell: String?, model: String = EngineSettings.current.agentIslandDefaultModel,
+                     effort: String = EngineSettings.current.agentIslandDefaultEffort) -> [String] {
         let words = AgentIsland.shellWords(command)
         return words.isEmpty ? [loginShell(shell), "-l"] : AgentIsland.withModel(words, model: model, effort: effort)
     }

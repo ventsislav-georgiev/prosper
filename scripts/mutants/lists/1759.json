@@ -18,7 +18,7 @@
   },
   {
    "name": "no_legacy_carry",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
    "old": ".map { $0 == \"Sidekicks\" ? AgentSidebar.groupFold(SessionGroup.sidekicksID) : $0 }",
    "new": ".map { $0 }",
    "expect": "killed"

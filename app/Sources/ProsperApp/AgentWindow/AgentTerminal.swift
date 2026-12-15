@@ -419,7 +419,7 @@ final class AgentTerminalController: ObservableObject {
     /// OQ-66: the pane's window as it is now; nil with no window (closed, or the view not in one).
     var windowState: @MainActor (NSWindow?) -> AgentTerminalWindowState? = { $0.map(AgentTerminalWindowState.init) }
     /// OQ-66: Settings › Agent Island › "Let sessions set the clipboard while you're viewing them".
-    var clipboardWrites: () -> Bool = { Preferences.agentWindowClipboardWrites }
+    var clipboardWrites: () -> Bool = { EngineSettings.current.agentWindowClipboardWrites }
     /// #895: a font binding action for the surface, the call find makes (rows record it). Runs on main.
     var fontAction: @MainActor (AgentTerminalHostView?, String) -> Void = { _ = $0?.surface?.performBindingAction($1) }
     /// #1566: Command-K's local clear: libghostty's own clear_screen action (`keybind = clear` dropped its super+k).
@@ -1140,17 +1140,17 @@ final class AgentTerminalController: ObservableObject {
         if refocus { focus() }
     }
 
-    /// #895: the size a new surface is shown with: the stored one (checked and clamped by Preferences), else today's.
-    static var fontSize: Double { Preferences.agentWindowTerminalFontSize ?? Double(12 * ThemeRuntime.scale) }
+    /// #895: the size a new surface is shown with: the stored one (checked and clamped by EngineSettings), else today's.
+    static var fontSize: Double { EngineSettings.current.agentWindowTerminalFontSize ?? Double(12 * ThemeRuntime.scale) }
 
     /// #895: Command-plus (+1), Command-minus (-1), Command-0 (0, back to today's size: the key is removed). One write
     /// and one action, or nothing at a limit or with nothing to reset. "set_font_size", not "reset_font_size": Ghostty
     /// resets to its config's size, not to the size the surface was made with.
     func zoomFont(_ step: Int) {
-        let range = Preferences.agentWindowTerminalFontRange
+        let range = EngineSettings.agentWindowTerminalFontRange
         let now = Self.fontSize
         if step == 0 {
-            let had = Preferences.agentWindowTerminalFontSize != nil
+            let had = EngineSettings.current.agentWindowTerminalFontSize != nil
             Preferences.agentWindowTerminalFontSize = nil   // a garbage value (read as unset) goes too
             guard had else { return }   // the surface is at today's size already
         } else {
@@ -1837,7 +1837,7 @@ enum AgentTerminalLook {
     /// Ghostty config (GhosttyUserColours: colours only, checked). Read in the app at each make and refresh.
     /// QA r1418 m1: a `theme` is resolved here (user themes folder, then Ghostty.app's), never handed to libghostty;
     /// light:A,dark:B follows Prosper's own theme appearance, as the terminal does.
-    static func userColours(choice: String = Preferences.agentTerminalColours,
+    static func userColours(choice: String = EngineSettings.current.agentTerminalColours,
                             files: @autoclosure () -> [URL] = GhosttyUserColours.files(
                                 home: FileManager.default.homeDirectoryForCurrentUser,
                                 xdgConfigHome: ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]),

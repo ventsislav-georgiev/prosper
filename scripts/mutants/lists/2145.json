@@ -44,7 +44,7 @@
   },
   {
    "name": "2145-no-migrate",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
    "old": "let b = XrayBottomTab(t) else { return }",
    "new": "let b = XrayBottomTab(t), false else { return }",
    "expect": "killed",
@@ -60,9 +60,9 @@
   },
   {
    "name": "2145-default-top-prompts",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "?.route.top ?? .tasks }",
-   "new": "?.route.top ?? .prompts }",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "?.route.top ?? .tasks\n",
+   "new": "?.route.top ?? .prompts\n",
    "expect": "killed",
    "note": "XrayTabPriorityTests/testStoredTabsMigrate (row 1); filter: XrayTabPriorityTests"
   },

@@ -5,14 +5,14 @@
   {
    "name": "pick-ignores-codex-setting",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
-   "old": "case .codex: let c = Preferences.agentIslandCodexCommand; return c.isEmpty ? \"codex\" : c",
+   "old": "case .codex: let c = EngineSettings.current.agentIslandCodexCommand; return c.isEmpty ? \"codex\" : c",
    "new": "case .codex: return \"codex\"",
    "expect": "killed"
   },
   {
    "name": "pick-ignores-claude-setting",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentNewSession.swift",
-   "old": "case .claude: let c = Preferences.agentIslandNewSessionCommand; return c.isEmpty ? \"claude\" : c",
+   "old": "case .claude: let c = EngineSettings.current.agentIslandNewSessionCommand; return c.isEmpty ? \"claude\" : c",
    "new": "case .claude: return \"claude\"",
    "expect": "killed"
   },

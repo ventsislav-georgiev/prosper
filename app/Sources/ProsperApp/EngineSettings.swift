@@ -8,7 +8,7 @@ import ProsperCore
 /// One source per setting: the key name and the read rule (the value when the key is unset) live here, and the
 /// Preferences accessor for the same setting reads through this type and keeps only its setter (trim, remove when
 /// empty). Each engine folder's slice adds the settings it reads; EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor
-/// pins which folders are done (AgentPool, Server, Harness, SessionBackend, AgentIsland so far) and the counts left in the others.
+/// pins which folders are done (AgentPool, Server, Harness, SessionBackend, AgentIsland, AgentWindow but its Xray files so far) and the counts left in the others.
 /// Writes stay on Preferences: the guard lists the engine's few write sites by name.
 struct EngineSettings {
     /// The store read. Not Sendable (UserDefaults is not marked so); build one where it is read.
@@ -66,6 +66,23 @@ struct EngineSettings {
         static let agentIslandAutoAllow = "agentIslandAutoAllow"   // #751
         static let agentIslandFollowsTheme = "agentIslandFollowsTheme"   // #1452
         static let agentIslandShowPlanUsage = "agentIslandShowPlanUsage"   // #1552
+        // #2652 slice 4: the AgentWindow folder's settings (its Xray files are slice 5's).
+        static let agentWindowCollapsedSections = "agentWindowCollapsedSections"   // #828
+        static let agentWindowClipboardWrites = "agentWindowClipboardWrites"   // OQ-66
+        static let agentWindowTerminalFontSize = "agentWindowTerminalFontSize"   // #895
+        static let agentWindowNewSessionFolder = "agentWindowNewSessionFolder"   // #847
+        static let agentWindowNewSessionStart = "agentWindowNewSessionStart"   // #2526
+        static let agentWindowNewSessionFixedFolder = "agentWindowNewSessionFixedFolder"   // #2526
+        static let agentWindowLayouts = "agentWindowLayouts"   // #831
+        static let agentWindowSidebarHidden = "agentWindowSidebarHidden"   // #831
+        static let agentWindowStyle = "agentWindowStyle"   // #1378
+        static let agentWindowRoundedCorners = "agentWindowRoundedCorners"   // #1378
+        static let agentWindowKeepsLastScreen = "agentWindowKeepsLastScreen"   // #2546
+        static let agentSidebarMode = "agentSidebarMode"   // #1379
+        static let agentSidebarWidth = "agentSidebarWidth"   // #1923
+        static let agentTerminalColours = "agentTerminalColours"   // #1456
+        static let xrayLastTab = "xrayLastTab"   // #1463
+        static let xrayBottomTab = "xrayBottomTab"   // #2145: written by xrayLastTab's migration
     }
 
     /// #1997: the Codex command words the New session form, sessions.new agent codex and the pool's Codex login run,
@@ -239,6 +256,87 @@ struct EngineSettings {
 
     /// #1552: the island's plan usage line; on when unset.
     var agentIslandShowPlanUsage: Bool { store.object(forKey: Key.agentIslandShowPlanUsage) as? Bool ?? true }
+
+    // MARK: Agent Sessions window (#2652 slice 4)
+
+    /// #828: the sidebar sections collapsed in the Agent Sessions window; unset reads as none. #1759: a stored "Sidekicks"
+    /// (the title before groups) reads as the Sidekicks group's fold key; the next fold write stores the key instead.
+    var agentWindowCollapsedSections: Set<String> {
+        Set((store.stringArray(forKey: Key.agentWindowCollapsedSections) ?? [])
+            .map { $0 == "Sidekicks" ? AgentSidebar.groupFold(SessionGroup.sidekicksID) : $0 })
+    }
+
+    /// OQ-66: Agent Sessions' "Let sessions set the clipboard while you're viewing them"; on when unset.
+    var agentWindowClipboardWrites: Bool { store.object(forKey: Key.agentWindowClipboardWrites) as? Bool ?? true }
+
+    /// #895: the Agent Sessions terminal's text size in points, nil when unset (today's 12 x the UI scale). The stored value is
+    /// outside data (another build or a hand edit): anything but a finite positive number reads as unset, the rest is clamped
+    /// to 8...32 pt.
+    static let agentWindowTerminalFontRange = 8.0...32.0
+    var agentWindowTerminalFontSize: Double? {
+        guard let n = store.object(forKey: Key.agentWindowTerminalFontSize) as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return nil }
+        return min(max(n.doubleValue, Self.agentWindowTerminalFontRange.lowerBound), Self.agentWindowTerminalFontRange.upperBound)
+    }
+
+    /// #847: the folder the window's last new session or shell started in; unset reads as nil.
+    var agentWindowNewSessionFolder: String? { store.string(forKey: Key.agentWindowNewSessionFolder) }
+
+    /// #2526: where a new session or shell starts; unset or unknown reads as the focused session's folder.
+    var agentWindowNewSessionStart: AgentNewSession.StartFolder {
+        AgentNewSession.StartFolder(rawValue: store.string(forKey: Key.agentWindowNewSessionStart) ?? "") ?? .focused
+    }
+
+    /// #2526: This folder's path (Choose…); unset reads as nil (home).
+    var agentWindowNewSessionFixedFolder: String? { store.string(forKey: Key.agentWindowNewSessionFixedFolder) }
+
+    /// #831 (8.2): the window's layouts. The blob goes to decode() as read: decode refuses one over its size or nesting
+    /// cap, and a corrupt one reads as the default store. Preferences.setAgentWindowLayouts writes it.
+    var agentWindowLayouts: PaneLayoutStore { PaneLayoutStore.decode(store.data(forKey: Key.agentWindowLayouts)).store }
+
+    /// #831 (7.2): the Agent Sessions window's sidebar hidden (⌃⌘S); unset reads as shown.
+    var agentWindowSidebarHidden: Bool { store.bool(forKey: Key.agentWindowSidebarHidden) }
+
+    /// #1378: the Agent Sessions window's style; unset or unknown reads as Borderless (#1478; a stored choice wins).
+    var agentWindowStyle: AgentWindowStyle {
+        AgentWindowStyle(rawValue: store.string(forKey: Key.agentWindowStyle) ?? "") ?? .borderless
+    }
+
+    /// #2546: the Agent Sessions window reopens on the screen it was last on (the autosave frame as it is); off when unset:
+    /// it opens on the screen under the pointer (AgentsWindow.followPointer).
+    var agentWindowKeepsLastScreen: Bool { store.object(forKey: Key.agentWindowKeepsLastScreen) as? Bool ?? false }
+
+    /// #1379: the Agent Sessions sidebar's mode; unset or unknown reads as Full.
+    var agentSidebarMode: AgentSidebarMode { AgentSidebarMode(rawValue: store.string(forKey: Key.agentSidebarMode) ?? "") ?? .full }
+
+    /// #1378: Borderless's rounded corners; off (square) when unset (#1478; a stored choice wins).
+    var agentWindowRoundedCorners: Bool { store.object(forKey: Key.agentWindowRoundedCorners) as? Bool ?? false }
+
+    /// #1456: Agent Sessions' "Terminal colours": "ghostty" (My Ghostty theme) or "prosper"; unset or unknown reads as Prosper.
+    var agentTerminalColours: String { store.string(forKey: Key.agentTerminalColours) == "ghostty" ? "ghostty" : "prosper" }
+
+    /// #1923: the Agent Sessions Full sidebar's width in points at UI scale 1.0, nil when unset (the minimum). Outside data:
+    /// anything but a finite positive number reads as unset; AgentSidebarWidth clamps the rest.
+    var agentSidebarWidth: Double? {
+        guard let n = store.object(forKey: Key.agentSidebarWidth) as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return nil }
+        return n.doubleValue
+    }
+
+    /// #1463: the X-ray tab the person chose last; unset or unknown reads as Tasks (#2145: the first tab, was Prompts).
+    /// #2145: a top tab only (migrateXrayTabs moves a stored Questions or Schedules to the bottom pane).
+    var xrayLastTab: XrayTab {
+        migrateXrayTabs(); return XrayTab(rawValue: store.string(forKey: Key.xrayLastTab) ?? "")?.route.top ?? .tasks
+    }
+
+    /// #2145: a last tab of Questions or Schedules (stored before they moved down) becomes the bottom pane's tab, and the
+    /// top's Tasks; once, as the value is rewritten. The one write in this reader: the read it belongs to rewrites the
+    /// value it reads, in the store it reads (the host's), as Preferences' did in the app's.
+    func migrateXrayTabs() {
+        guard let raw = store.string(forKey: Key.xrayLastTab), let t = XrayTab(rawValue: raw), let b = XrayBottomTab(t) else { return }
+        store.set(b.rawValue, forKey: Key.xrayBottomTab)
+        store.set(XrayTab.tasks.rawValue, forKey: Key.xrayLastTab)
+    }
 
     /// #2069 round 2 (QA R2069a F1, n10a): the 0x2d writes that are refused, in the 0x2d error reply.
     static let legacyClearRefused = "clear this group's pattern in Prosper's Settings: other groups have patterns"

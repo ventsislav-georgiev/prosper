@@ -431,48 +431,48 @@ enum Preferences {
         static let agentIslandShowPlanUsage = EngineSettings.Key.agentIslandShowPlanUsage   // #1552, per Mac
         static let xrayFollowsTheme = "xrayFollowsTheme"   // #2041, per Mac
         // #828: the Agent Sessions window's collapsed sidebar sections (titles); per Mac, not in SyncedKeys.
-        static let agentWindowCollapsedSections = "agentWindowCollapsedSections"
+        static let agentWindowCollapsedSections = EngineSettings.Key.agentWindowCollapsedSections
         // OQ-66: a session's terminal may set the clipboard (OSC 52) while you view it; per Mac, not in SyncedKeys.
-        static let agentWindowClipboardWrites = "agentWindowClipboardWrites"
+        static let agentWindowClipboardWrites = EngineSettings.Key.agentWindowClipboardWrites
         // #1109 (R7): Settings › Text Viewer's Edit with and editor command; per Mac, not in SyncedKeys, written only by TextViewerPane.
         static let textViewerEditWith = "textViewerEditWith"
         static let textViewerEditorCommand = "textViewerEditorCommand"
         // #2329: the viewer drops its 760-pt reading column (text wraps at the window width); per Mac, not in SyncedKeys.
         static let textViewerFullWidth = "textViewerFullWidth"
         // #895: the Agent Sessions terminal's text size in points (Command-plus, Command-minus, Command-0); per Mac, not in SyncedKeys.
-        static let agentWindowTerminalFontSize = "agentWindowTerminalFontSize"
+        static let agentWindowTerminalFontSize = EngineSettings.Key.agentWindowTerminalFontSize
         // #847: the folder the window's last new session started in (expanded path); per Mac, not in SyncedKeys.
-        static let agentWindowNewSessionFolder = "agentWindowNewSessionFolder"
+        static let agentWindowNewSessionFolder = EngineSettings.Key.agentWindowNewSessionFolder
         // #2526: Settings › Agent Sessions › "New sessions start in" (AgentNewSession.StartFolder) and This folder's path
         // (expanded); per Mac, not in SyncedKeys.
-        static let agentWindowNewSessionStart = "agentWindowNewSessionStart"
-        static let agentWindowNewSessionFixedFolder = "agentWindowNewSessionFixedFolder"
+        static let agentWindowNewSessionStart = EngineSettings.Key.agentWindowNewSessionStart
+        static let agentWindowNewSessionFixedFolder = EngineSettings.Key.agentWindowNewSessionFixedFolder
         // #831 (spec 8.2): the window's pane layouts (PaneLayoutStore's blob); the bytes of a blob with a newer "v",
         // kept before this build writes; the bytes of a blob that did not decode, kept the same way in a key of its own
         // so neither case overwrites the other; the hidden sidebar (7.2). Per Mac (socket dirs and names are this
         // Mac's), not in SyncedKeys.
-        static let agentWindowLayouts = "agentWindowLayouts"
+        static let agentWindowLayouts = EngineSettings.Key.agentWindowLayouts
         static let agentWindowLayoutsBackup = "agentWindowLayoutsBackup"
         static let agentWindowLayoutsCorrupt = "agentWindowLayoutsCorrupt"
-        static let agentWindowSidebarHidden = "agentWindowSidebarHidden"
+        static let agentWindowSidebarHidden = EngineSettings.Key.agentWindowSidebarHidden
         // #1378: the Agent Sessions window's style (AgentWindowStyle) and Borderless's rounded corners; per Mac, not in SyncedKeys.
-        static let agentWindowStyle = "agentWindowStyle"
-        static let agentWindowRoundedCorners = "agentWindowRoundedCorners"
+        static let agentWindowStyle = EngineSettings.Key.agentWindowStyle
+        static let agentWindowRoundedCorners = EngineSettings.Key.agentWindowRoundedCorners
         // #2546: the Agent Sessions window reopens on the screen it was last on (off: the pointer's); per Mac, not in SyncedKeys.
-        static let agentWindowKeepsLastScreen = "agentWindowKeepsLastScreen"
+        static let agentWindowKeepsLastScreen = EngineSettings.Key.agentWindowKeepsLastScreen
         // #1379: the Agent Sessions sidebar's mode (AgentSidebarMode); per Mac, not in SyncedKeys.
-        static let agentSidebarMode = "agentSidebarMode"
+        static let agentSidebarMode = EngineSettings.Key.agentSidebarMode
         // #1456 (OQ-153): the Agent Sessions terminal's colours, "prosper" or "ghostty" (the user's own); per Mac, not in SyncedKeys.
-        static let agentTerminalColours = "agentTerminalColours"
+        static let agentTerminalColours = EngineSettings.Key.agentTerminalColours
         // #1463: the X-ray window's last chosen tab (XrayTab raw value); per Mac, not in SyncedKeys.
-        static let xrayLastTab = "xrayLastTab"
+        static let xrayLastTab = EngineSettings.Key.xrayLastTab
         // #1473: the X-ray drawer's width in points at UI scale 1.0, shared by every pane; per Mac, not in SyncedKeys.
         static let xrayDrawerWidth = "xrayDrawerWidth"
         // #2486: the bottom band's own drawer width (the top's is xrayDrawerWidth); unset: xrayDrawerWidth. Per Mac, not in SyncedKeys.
         static let xrayDrawerWidthBottom = "xrayDrawerWidthBottom"
         // #2066: the X-ray drawer's bottom pane height as a fraction of the drawer (0: folded to its strip), and its tab; per Mac, not in SyncedKeys.
         static let xrayBottomFraction = "xrayBottomFraction"
-        static let xrayBottomTab = "xrayBottomTab"
+        static let xrayBottomTab = EngineSettings.Key.xrayBottomTab
         // #2332: the X-ray drawer's top half (its X-ray tabs) folded to its strip; per Mac, not in SyncedKeys.
         static let xrayTopCollapsed = "xrayTopCollapsed"
         // #2055: whether the X-ray drawer docks beside the terminal (the terminal makes room); on unless set off; per Mac, not in SyncedKeys.
@@ -496,7 +496,7 @@ enum Preferences {
         static let xrayOpenWithNewSessions = "xrayOpenWithNewSessions"
         static let xrayRemembered = "xrayRemembered"
         // #1923: the Agent Sessions Full sidebar's dragged width in points at UI scale 1.0; per Mac, not in SyncedKeys.
-        static let agentSidebarWidth = "agentSidebarWidth"
+        static let agentSidebarWidth = EngineSettings.Key.agentSidebarWidth
         // #1623: whether an X-ray ref read may look an issue or PR up through the user's gh login (dch 1.111.0+); on unless set off; per Mac, not in SyncedKeys.
         static let xrayGithubLookups = "xrayGithubLookups"
         // #1815: whether X-ray's Prompts hides other agent sessions' messages; on unless set off; per Mac, not in SyncedKeys.
@@ -1214,28 +1214,25 @@ enum Preferences {
     /// #828: the sidebar sections collapsed in the Agent Sessions window; unset reads as none. #1759: a stored "Sidekicks"
     /// (the title before groups) reads as the Sidekicks group's fold key; the next fold write stores the key instead.
     static var agentWindowCollapsedSections: Set<String> {
-        get {
-            Set((defaults.stringArray(forKey: Keys.agentWindowCollapsedSections) ?? [])
-                .map { $0 == "Sidekicks" ? AgentSidebar.groupFold(SessionGroup.sidekicksID) : $0 })
-        }
+        get { EngineSettings(store: defaults).agentWindowCollapsedSections }
         set { defaults.set(newValue.sorted(), forKey: Keys.agentWindowCollapsedSections) }
     }
 
     /// #847: the folder the window's last new session or shell started in; unset reads as nil.
     static var agentWindowNewSessionFolder: String? {
-        get { defaults.string(forKey: Keys.agentWindowNewSessionFolder) }
+        get { EngineSettings(store: defaults).agentWindowNewSessionFolder }
         set { defaults.set(newValue, forKey: Keys.agentWindowNewSessionFolder) }
     }
 
     /// #2526: where a new session or shell starts; unset or unknown reads as the focused session's folder.
     static var agentWindowNewSessionStart: AgentNewSession.StartFolder {
-        get { AgentNewSession.StartFolder(rawValue: defaults.string(forKey: Keys.agentWindowNewSessionStart) ?? "") ?? .focused }
+        get { EngineSettings(store: defaults).agentWindowNewSessionStart }
         set { defaults.set(newValue.rawValue, forKey: Keys.agentWindowNewSessionStart) }
     }
 
     /// #2526: This folder's path (Choose…); unset reads as nil (home).
     static var agentWindowNewSessionFixedFolder: String? {
-        get { defaults.string(forKey: Keys.agentWindowNewSessionFixedFolder) }
+        get { EngineSettings(store: defaults).agentWindowNewSessionFixedFolder }
         set { defaults.set(newValue, forKey: Keys.agentWindowNewSessionFixedFolder) }
     }
 
@@ -1248,7 +1245,7 @@ enum Preferences {
     /// The blob goes to decode() as read: decode refuses one over its size or nesting cap, and a corrupt one reads as
     /// the default store. `d` is a seam for tests (a private suite); the app passes `defaults`.
     static func agentWindowLayouts(in d: UserDefaults) -> PaneLayoutStore {
-        PaneLayoutStore.decode(d.data(forKey: Keys.agentWindowLayouts)).store
+        EngineSettings(store: d).agentWindowLayouts
     }
 
     /// Writes the blob. Before that, a stored blob decode() asks to keep is copied: one with a newer "v" to
@@ -1268,32 +1265,32 @@ enum Preferences {
 
     /// #831 (7.2): the Agent Sessions window's sidebar hidden (⌃⌘S); unset reads as shown. Nothing reads it before B2.
     static var agentWindowSidebarHidden: Bool {
-        get { defaults.bool(forKey: Keys.agentWindowSidebarHidden) }
+        get { EngineSettings(store: defaults).agentWindowSidebarHidden }
         set { defaults.set(newValue, forKey: Keys.agentWindowSidebarHidden) }
     }
 
     /// #1378: the Agent Sessions window's style; unset or unknown reads as Borderless (#1478; a stored choice wins).
     static var agentWindowStyle: AgentWindowStyle {
-        get { AgentWindowStyle(rawValue: defaults.string(forKey: Keys.agentWindowStyle) ?? "") ?? .borderless }
+        get { EngineSettings(store: defaults).agentWindowStyle }
         set { defaults.set(newValue.rawValue, forKey: Keys.agentWindowStyle) }
     }
 
     /// #2546: the Agent Sessions window reopens on the screen it was last on (the autosave frame as it is); off when unset:
     /// it opens on the screen under the pointer (AgentsWindow.followPointer).
     static var agentWindowKeepsLastScreen: Bool {
-        get { defaults.object(forKey: Keys.agentWindowKeepsLastScreen) as? Bool ?? false }
+        get { EngineSettings(store: defaults).agentWindowKeepsLastScreen }
         set { defaults.set(newValue, forKey: Keys.agentWindowKeepsLastScreen) }
     }
 
     /// #1379: the Agent Sessions sidebar's mode; unset or unknown reads as Full.
     static var agentSidebarMode: AgentSidebarMode {
-        get { AgentSidebarMode(rawValue: defaults.string(forKey: Keys.agentSidebarMode) ?? "") ?? .full }
+        get { EngineSettings(store: defaults).agentSidebarMode }
         set { defaults.set(newValue.rawValue, forKey: Keys.agentSidebarMode) }
     }
 
     /// #1378: Borderless's rounded corners; off (square) when unset (#1478; a stored choice wins).
     static var agentWindowRoundedCorners: Bool {
-        get { defaults.object(forKey: Keys.agentWindowRoundedCorners) as? Bool ?? false }
+        get { EngineSettings(store: defaults).agentWindowRoundedCorners }
         set { defaults.set(newValue, forKey: Keys.agentWindowRoundedCorners) }
     }
 
@@ -1535,24 +1532,20 @@ enum Preferences {
 
     /// #1456: Agent Sessions' "Terminal colours": "ghostty" (My Ghostty theme) or "prosper"; unset or unknown reads as Prosper.
     static var agentTerminalColours: String {
-        get { defaults.string(forKey: Keys.agentTerminalColours) == "ghostty" ? "ghostty" : "prosper" }
+        get { EngineSettings(store: defaults).agentTerminalColours }
         set { defaults.set(newValue, forKey: Keys.agentTerminalColours) }
     }
 
     /// #1463: the X-ray tab the person chose last; unset or unknown reads as Tasks (#2145: the first tab, was Prompts).
     /// #2145: a top tab only (migrateXrayTabs moves a stored Questions or Schedules to the bottom pane).
     static var xrayLastTab: XrayTab {
-        get { migrateXrayTabs(); return XrayTab(rawValue: defaults.string(forKey: Keys.xrayLastTab) ?? "")?.route.top ?? .tasks }
+        get { EngineSettings(store: defaults).xrayLastTab }
         set { defaults.set(newValue.route.top.rawValue, forKey: Keys.xrayLastTab) }
     }
 
     /// #2145: a last tab of Questions or Schedules (stored before they moved down) becomes the bottom pane's tab, and the
     /// top's Tasks; once, as the value is rewritten.
-    static func migrateXrayTabs() {
-        guard let raw = defaults.string(forKey: Keys.xrayLastTab), let t = XrayTab(rawValue: raw), let b = XrayBottomTab(t) else { return }
-        defaults.set(b.rawValue, forKey: Keys.xrayBottomTab)
-        defaults.set(XrayTab.tasks.rawValue, forKey: Keys.xrayLastTab)
-    }
+    static func migrateXrayTabs() { EngineSettings(store: defaults).migrateXrayTabs() }
 
     /// #1815: X-ray's Prompts hides other agent sessions' messages; on unless set off.
     static var xrayHideAgentMessages: Bool {
@@ -1569,11 +1562,7 @@ enum Preferences {
     /// #1923: the Agent Sessions Full sidebar's width in points at UI scale 1.0, nil when unset (the minimum). Outside data:
     /// anything but a finite positive number reads as unset; AgentSidebarWidth clamps the rest. nil removes the key.
     static var agentSidebarWidth: Double? {
-        get {
-            guard let n = defaults.object(forKey: Keys.agentSidebarWidth) as? NSNumber,
-                  CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return nil }
-            return n.doubleValue
-        }
+        get { EngineSettings(store: defaults).agentSidebarWidth }
         set {
             if let newValue { defaults.set(newValue, forKey: Keys.agentSidebarWidth) }
             else { defaults.removeObject(forKey: Keys.agentSidebarWidth) }
@@ -1754,20 +1743,16 @@ enum Preferences {
 
     /// OQ-66: Agent Sessions' "Let sessions set the clipboard while you're viewing them"; on when unset.
     static var agentWindowClipboardWrites: Bool {
-        get { defaults.object(forKey: Keys.agentWindowClipboardWrites) as? Bool ?? true }
+        get { EngineSettings(store: defaults).agentWindowClipboardWrites }
         set { defaults.set(newValue, forKey: Keys.agentWindowClipboardWrites) }
     }
 
     /// #895: the Agent Sessions terminal's text size in points, nil when unset (today's 12 x the UI scale). The stored value is
     /// outside data (another build or a hand edit): anything but a finite positive number reads as unset, the rest is clamped
     /// to 8...32 pt. nil removes the key.
-    static let agentWindowTerminalFontRange = 8.0...32.0
+    static let agentWindowTerminalFontRange = EngineSettings.agentWindowTerminalFontRange
     static var agentWindowTerminalFontSize: Double? {
-        get {
-            guard let n = defaults.object(forKey: Keys.agentWindowTerminalFontSize) as? NSNumber,
-                  CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return nil }
-            return min(max(n.doubleValue, agentWindowTerminalFontRange.lowerBound), agentWindowTerminalFontRange.upperBound)
-        }
+        get { EngineSettings(store: defaults).agentWindowTerminalFontSize }
         set {
             if let newValue { defaults.set(newValue, forKey: Keys.agentWindowTerminalFontSize) }
             else { defaults.removeObject(forKey: Keys.agentWindowTerminalFontSize) }
