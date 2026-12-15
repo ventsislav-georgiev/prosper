@@ -35,38 +35,6 @@ final class AgentIslandPanel: NSPanel {
     }
 }
 
-/// #2360 (stalls R1): the poll queue's lists wait here for ONE main hop. Each list is the whole list (a tick's, a
-/// follow line's or a forced refresh's, all sent from the one serial poll queue), so one that arrives while another
-/// waits replaces it: a backlog behind a busy main thread is one apply, one store publish and one sidebar refresh, not
-/// one per list, and the newest list always lands last. A replaced list's `before` still runs, ahead of the landing.
-final class AgentIslandListHop: @unchecked Sendable {
-    typealias Before = @MainActor @Sendable () -> Void
-    private let lock = NSLock()
-    private var waiting: (sessions: [AgentSession], dirs: [String], before: [Before])?
-    private let land: @MainActor @Sendable ([AgentSession], [String]) -> Void
-    init(_ land: @escaping @MainActor @Sendable ([AgentSession], [String]) -> Void) { self.land = land }
-
-    /// Any thread. The first list since the last landing schedules the hop; later ones only replace what it lands.
-    func send(_ sessions: [AgentSession], _ dirs: [String], before: Before? = nil) {
-        lock.lock()
-        let first = waiting == nil
-        waiting = (sessions, dirs, (waiting?.before ?? []) + (before.map { [$0] } ?? []))
-        lock.unlock()
-        guard first else { return }
-        DispatchQueue.main.async { MainActor.assumeIsolated { self.drain() } }
-    }
-
-    @MainActor private func drain() {
-        lock.lock()
-        let w = waiting
-        waiting = nil
-        lock.unlock()
-        guard let w else { return }
-        for b in w.before { b() }
-        land(w.sessions, w.dirs)
-    }
-}
-
 /// The app is never active behind the island, so the first click must count.
 private final class FirstClickHostingView<V: View>: NSHostingView<V> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -109,9 +77,11 @@ final class AgentIslandController {
     var store: AgentIslandStore?
     /// Internal for #1112's tests, which set a never-shown panel after expanding; only makePanel sets it in the app.
     var panel: AgentIslandPanel?
-    private(set) var timer: DispatchSourceTimer?
+    /// #2642: the session feed (the poller, its timer and hop, the overlays, the last list); the controller observes it.
+    let feed = SessionFeed()
+    var timer: DispatchSourceTimer? { feed.timer }
     /// #2360: the one main hop the poll queue's lists take to apply; internal for the rows (they send through it).
-    private(set) var hop: AgentIslandListHop?
+    var hop: AgentIslandListHop? { feed.hop }
     /// #2360: the frame layout() last asked of the panel and the frame the panel then had. Both again: no setFrame.
     private var panelPlaced: (asked: NSRect, got: NSRect)?
     /// #2360 seam: orders the island panel in. Tests pass a recorder: a test never orders a window front.
@@ -134,7 +104,6 @@ final class AgentIslandController {
     }
     static let testScreenCenter = NotificationCenter()
     private(set) var screen = ScreenGate()
-    private var poller: AgentIslandPoller?
     /// #768: the newest list when only its activity moved while collapsed or
     /// unseen: published, but not in the store until the island opens or shows again.
     private(set) var deferred: [AgentSession]?
@@ -153,7 +122,8 @@ final class AgentIslandController {
             for k in inFlight.subtracting(oldValue) { runner.hold(k) }
         }
     }
-    let queue = DispatchQueue(label: "eu.illegible.prosper.agentisland", qos: .utility)
+    /// The poll queue (the feed's): the controller's own off-main reads and dch checks run on it too.
+    nonisolated var queue: DispatchQueue { feed.queue }
     /// Test seams (#478, #475): the poller reload() starts, the dch IO, and
     /// showsPanel = false so layout() never builds or orders the panel.
     var makePoller: () -> AgentIslandPoller = { AgentIslandPoller() }
@@ -390,40 +360,13 @@ final class AgentIslandController {
         store?.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
         store?.groupTabs = EngineSettings.current.agentIslandSidekickTabs
         onStoreChanged?()
-        let poller = makePoller(), hidden = screen.hidden
-        // #2163: dch's --ls-json --follow lines reach the same apply a tick's list does (parsed on the poll queue).
-        // #2360: the stream's lines and the ticks' lists share one hop (the latest whole list lands).
-        let hop = AgentIslandListHop { [weak self] sessions, dirs in self?.apply(sessions, dirs: dirs) }
-        self.hop = hop
-        let stream: @Sendable ([AgentSession], [String]) -> Void = { sessions, dirs in hop.send(sessions, dirs) }
-        let q = queue
-        q.async { poller.hidden = hidden; poller.stream = (q, stream) }
-        self.poller = poller
-        let t = Self.makePollTimer(poller, queue: queue, every: pollEvery, onTick: seedTick(), onSessions: stream)
-        t.resume()
-        timer = t
+        // #2642: each list the feed lands (a tick's, a follow line's, a forced refresh's) comes here once, in order.
+        feed.onList = { [weak self] sessions, _ in self?.apply(sessions) }
+        feed.start(makePoller(), hidden: screen.hidden, every: pollEvery, onTick: seedTick())
         // #581: once per build, so the island can show with history and no live
         // session (after a reboot). A read only, never --revive.
         refreshHistory()
         syncDchConfig()   // #781: once per build of the island
-    }
-
-    /// #478: nonisolated so the handler is too. Built in reload() it was inferred
-    /// @MainActor (setEventHandler is not @Sendable) and its executor check
-    /// trapped on the poll queue.
-    /// #1185: `onTick` gets every tick's listed dirs, a list change or not (the seed scan).
-    nonisolated static func makePollTimer(_ poller: AgentIslandPoller, queue: DispatchQueue, every: TimeInterval = 1,
-                                          onTick: @escaping @Sendable ([String]) -> Void = { _ in },
-                                          onSessions: @escaping @Sendable ([AgentSession], [String]) -> Void) -> DispatchSourceTimer {
-        let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now(), repeating: every, leeway: .milliseconds(250))
-        t.setEventHandler {
-            let changed = poller.tick()
-            onTick(poller.listedDirs)
-            guard let sessions = changed else { return }
-            onSessions(sessions, poller.listedDirs)   // the dirs this tick read, on the poll queue
-        }
-        return t
     }
 
     /// #768: a display sleep, wake, lock or unlock. The poller backs off to the
@@ -435,7 +378,7 @@ final class AgentIslandController {
     }
 
     private func pushHidden() {
-        if let poller { let h = screen.hidden; queue.async { poller.hidden = h } }
+        feed.setHidden(screen.hidden)
     }
 
     private func flushDeferred() {
@@ -447,12 +390,12 @@ final class AgentIslandController {
     }
 
     /// QA #606 INFO-6: the dirs the list on `store`/`deferred` was read from (Remote Terminal's cache follows them).
-    private(set) var listedDirs: [String] = []
+    var listedDirs: [String] { feed.listedDirs }
 
-    private func apply(_ sessions: [AgentSession], dirs: [String]) {
-        guard timer != nil, let store else { return }   // a tick that raced teardown
-        let perfOp = Perf.begin("island.apply")   // #2359: measurement only
-        defer { Perf.end("island.apply", perfOp) }
+    /// #2642: the feed's landed list (overlays applied; the feed's land() opens island.apply and its overlay step,
+    /// a tick that raced teardown never gets here: the feed stops with it).
+    private func apply(_ sessions: [AgentSession]) {
+        guard let store else { return }
         // #2451: each step is its own floored op, island.apply.<step>, so a slow apply names its step in the field.
         // The layout step is island.layout.
         var cur: (name: StaticString, op: PerfOp)?
@@ -461,9 +404,6 @@ final class AgentIslandController {
             cur = name.map { ($0, Perf.begin($0)) }
         }
         defer { step(nil) }
-        step("island.apply.overlay")
-        listedDirs = dirs
-        let sessions = withMoved(withSent(sessions))
         // #768: only ages moved and nobody sees them (collapsed, or the display
         // asleep or locked): Live status and the watch stream still get the list,
         // the store, cards and panel do not.
@@ -1152,36 +1092,23 @@ final class AgentIslandController {
         return started
     }
 
-    /// #2105: the moves setGroup placed, until the list after dch's answer (AgentIsland.overlayMoved).
-    private var movedGroups: [AgentSessionKey: AgentIsland.MovedGroup] = [:]
-
-    /// #2105: a list read before dch wrote the move keeps it shown.
-    private func withMoved(_ sessions: [AgentSession]) -> [AgentSession] {
-        guard !movedGroups.isEmpty else { return sessions }
-        let r = AgentIsland.overlayMoved(sessions, movedGroups)
-        movedGroups = r.moved
-        return r.sessions
+    /// #2105: the moves setGroup placed, until the list after dch's answer (the feed's overlay).
+    private var movedGroups: [AgentSessionKey: AgentIsland.MovedGroup] {
+        get { feed.movedGroups }
+        set { feed.movedGroups = newValue }
     }
 
-    /// QA #693 INFO-3: the aliases renames set, until the poller lists them (AgentIsland.overlaySent).
-    private var sentAliases: [AgentSessionKey: AgentIsland.SentAlias] = [:]
-
-    private func withSent(_ sessions: [AgentSession]) -> [AgentSession] {
-        guard !sentAliases.isEmpty else { return sessions }
-        let r = AgentIsland.overlaySent(sessions, sentAliases)
-        sentAliases = r.sent
-        return r.sessions
+    /// QA #693 INFO-3: the aliases renames set, until the poller lists them (the feed's overlay).
+    private var sentAliases: [AgentSessionKey: AgentIsland.SentAlias] {
+        get { feed.sentAliases }
+        set { feed.sentAliases = newValue }
     }
 
     /// One poller tick now, not on the next second: the list (and the window's title) shows the
     /// new alias as soon as the poll gate lets it fetch. #2105 `force` (Move to group, one per user action, never on the
     /// timer): lists past the gate and always applies; `before` runs on main just before that list (no poller: at once).
     private func refreshList(force: Bool = false, before: (@MainActor @Sendable () -> Void)? = nil) {
-        guard let poller, let hop else { before?(); return }
-        queue.async {
-            guard let sessions = poller.tick(force: force) else { return }
-            hop.send(sessions, poller.listedDirs, before: before)   // #2360: the ticks' hop, so the newest list lands last
-        }
+        feed.refresh(force: force, before: before)
     }
 
     /// The "⋯" menu's Stop all in <tab>, or (#744 `global`) Stop all: only asks (the inline line).
@@ -2908,15 +2835,12 @@ final class AgentIslandController {
 
     private func teardown() {
         if timer != nil { onSessions?(nil) }
-        timer?.cancel(); timer = nil
+        feed.stop()   // #2642: the timer, the follow children, the hop and the rename overlay (QA #699 INFO-3)
         unwatch()
         if let o = screenObserver { center.removeObserver(o) }
         screenObserver = nil
         for (o, c) in sleepObservers { c.removeObserver(o) }
         sleepObservers = []
-        if let poller { queue.async { poller.stopFollows() } }   // #2163: each follow child by its own pid
-        poller = nil
-        hop = nil   // a list still waiting lands on `timer == nil` and is dropped there, as before
         panelPlaced = nil
         deferred = nil
         screen = ScreenGate()
@@ -2928,7 +2852,6 @@ final class AgentIslandController {
         if had { onStoreChanged?() }
         autoAllow = [:]
         dchSeen = [:]
-        sentAliases = [:]   // QA #699 INFO-3
         shown = false
     }
 }

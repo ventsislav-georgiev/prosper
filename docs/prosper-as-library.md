@@ -72,19 +72,21 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
 #### dch client, session model and feeds
 
 - **Where.** `SessionBackend` and `BackendInfo`, the backend interface (PA:SessionBackend/SessionBackend.swift:9-80).
-  `DchCommand`, the dch argv and binary rules (PA:Server/DchConnection.swift:2687). `AgentSession`, the row model
-  (PA:AgentIsland/AgentIslandModel.swift:74). `AgentIslandPoller`, the poll and `--ls-json --follow` stream
-  (AgentIslandModel.swift:1277). `DchActionRunner` (PA:AgentIsland/AgentIslandActions.swift:1838-1852).
+  `DchCommand`, the dch argv and binary rules (PA:Server/DchCommand.swift). `AgentSession`, the row model
+  (PA:AgentIsland/AgentSession.swift). `AgentIslandPoller`, the poll and `--ls-json --follow` stream
+  (PA:AgentIsland/AgentIslandPoller.swift). `SessionFeed`, the poller's timer, the list hop, the overlays and the
+  landed list (PA:AgentIsland/SessionFeed.swift). `DchActionRunner` (PA:AgentIsland/AgentIslandActions.swift).
   `DchFollows` (PA:Server/DchCtl.swift:520).
-- **AppKit/SwiftUI coupling.** The pure parts sit in UI files. `AgentSession` and the poller share a file with
-  SwiftUI colours and `NSImage` sizing (AgentIslandModel.swift:8-11, 52-54, 709). `DchCommand` shares
-  `DchConnection.swift` with the phone server's `NSImage` pasteboard path (:1, 877-883). Even the clean
-  `SessionBackend.swift` names UI types: `AgentTerminalController.passiveDch` and `AgentIsland.controlMinimum` (:38-39).
-  The feed's owner is `AgentIslandController`, a `@MainActor` class that also owns the notch panel, click monitors
-  and screen observers (PA:AgentIsland/AgentIslandController.swift:103-131). The `--follow` stream is wired there
-  (:385-405).
-- **Singletons.** `AgentIslandController.shared` (:104), `DchActionRunner.shared`, `AgentKnownCounts.shared`
-  (AgentIslandModel.swift:1012), `DchFollows.shared`, `DchSessionServer.shared` (PA:Server/DchSessionServer.swift:95),
+- **AppKit/SwiftUI coupling.** Step 2 (#2642) moved the pure parts out of the UI files: `AgentSession` and the
+  poller have Foundation-only files, and `AgentState.color` (SwiftUI) stays in AgentIslandModel.swift as an
+  extension. `DchCommand` has its own file (Foundation and `os`), apart from the phone server's `NSImage`
+  pasteboard path in `DchConnection.swift`. Even the clean `SessionBackend.swift` names UI types:
+  `AgentTerminalController.passiveDch` and `AgentIsland.controlMinimum` (step 2c).
+  The feed is `SessionFeed` (Foundation only); `AgentIslandController`, a `@MainActor` class that also owns the
+  notch panel, click monitors and screen observers, starts and stops it in `reload()` and `teardown()` and observes
+  it through `SessionFeed.onList`. The `--follow` stream is wired in `SessionFeed.start`.
+- **Singletons.** `AgentIslandController.shared`, `DchActionRunner.shared`, `AgentKnownCounts.shared`
+  (AgentIslandModel.swift), `DchFollows.shared`, `DchSessionServer.shared` (PA:Server/DchSessionServer.swift:95),
   `DchOwnerCheck.shared` (PA:Server/DchOwnerCheck.swift:89).
 - **Paths and resources.** The bundled dch is `Bundle.main.resourceURL/dch` (AgentIslandController.swift:2229-2234;
   DchConnection.swift:2714). It writes dch's own config file, `~/.config/dch/config` or `$DCH_CONFIG`

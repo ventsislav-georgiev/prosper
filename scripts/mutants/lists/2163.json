@@ -44,7 +44,7 @@
   },
   {
    "name": "no-kill-on-off",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
    "old": "        if let poller { queue.async { poller.stopFollows() } }",
    "new": "        if let poller { _ = poller }",
    "expect": "killed",

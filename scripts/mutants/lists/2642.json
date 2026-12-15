@@ -1,0 +1,102 @@
+{
+ "entry": 2642,
+ "filter": "SessionFeedTests|AgentIslandApplyStepTests|AgentIslandTests/testApplyKeepsTheDirsTheTickRead|AgentIslandTests/testReloadPollTimerTicksOnTheControllerQueue|AgentIslandFollowTests",
+ "mutants": [
+  {
+   "name": "2642-feed-land-no-stop-guard",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        guard timer != nil else { return }   // a tick that raced stop()",
+   "new": "        _ = timer",
+   "expect": "killed",
+   "note": "SessionFeedTests/testAListAfterStopIsDropped: a list sent through the hop after stop() reaches the observer"
+  },
+  {
+   "name": "2642-feed-land-skips-rename-overlay",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        let sessions = withMoved(withSent(sessions))",
+   "new": "        let sessions = withMoved(sessions)",
+   "expect": "killed",
+   "note": "SessionFeedTests/testTheRenameOverlayAppliesBeforeTheObserver: the stale list's alias is shown, not the sent one"
+  },
+  {
+   "name": "2642-feed-land-keeps-old-list",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        self.sessions = sessions\n",
+   "new": "",
+   "expect": "killed",
+   "note": "SessionFeedTests/testAPollResultUpdatesSessions: feed.sessions stays empty after the first tick"
+  },
+  {
+   "name": "2642-feed-land-keeps-old-dirs",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        listedDirs = dirs\n",
+   "new": "",
+   "expect": "killed",
+   "note": "SessionFeedTests/testAPollResultUpdatesSessions (feed.listedDirs empty); AgentIslandTests/testApplyKeepsTheDirsTheTickRead"
+  },
+  {
+   "name": "2642-feed-observer-twice",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        onList?(sessions, dirs)",
+   "new": "        onList?(sessions, dirs); onList?(sessions, dirs)",
+   "expect": "killed",
+   "note": "SessionFeedTests/testAPollResultUpdatesSessions and testTheObserverIsCalledOncePerChange: two calls per landing"
+  },
+  {
+   "name": "2642-feed-stop-keeps-list",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        sessions = []\n",
+   "new": "",
+   "expect": "killed",
+   "note": "SessionFeedTests/testAListAfterStopIsDropped: feed.sessions is not empty after stop()"
+  },
+  {
+   "name": "2642-feed-stop-keeps-rename-overlay",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        sessions = []\n        sentAliases = [:]\n",
+   "new": "        sessions = []\n",
+   "expect": "killed",
+   "note": "SessionFeedTests/testTheRenameOverlayAppliesBeforeTheObserver: a pending rename survives stop() (QA #699 INFO-3)"
+  },
+  {
+   "name": "2642-feed-stop-keeps-follows",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        if let poller { queue.async { poller.stopFollows() } }",
+   "new": "        if let poller { _ = poller }",
+   "expect": "killed",
+   "note": "AgentIslandFollowTests/testIslandOffStopsTheFollowChild (the island off goes through feed.stop())"
+  },
+  {
+   "name": "2642-feed-hidden-not-pushed",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "        if let poller { queue.async { poller.hidden = hidden } }",
+   "new": "        _ = hidden",
+   "expect": "killed",
+   "note": "SessionFeedTests/testSetHiddenReachesThePoller"
+  },
+  {
+   "name": "2642-feed-rowdata-empty",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "old": "    nonisolated static func rowData() -> [Data] { ExtensionFeedIslandRows.shared.snapshot() }",
+   "new": "    nonisolated static func rowData() -> [Data] { [] }",
+   "expect": "killed",
+   "note": "SessionFeedTests/testRowDataReadsTheRowsThePollerKept"
+  },
+  {
+   "name": "2642-controller-not-observing",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        feed.onList = { [weak self] sessions, _ in self?.apply(sessions) }",
+   "new": "        feed.onList = nil",
+   "expect": "killed",
+   "note": "AgentIslandApplyStepTests (rig waits for the launch tick's publish; times out red on an assertion) and AgentIslandTests/testApplyKeepsTheDirsTheTickRead"
+  },
+  {
+   "name": "2642-controller-hidden-not-pushed",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        feed.setHidden(screen.hidden)",
+   "new": "        _ = screen.hidden",
+   "expect": "survives",
+   "note": "known gap, inherited: no row checks that a controller screen event reaches the poller's hidden flag (the parent's pushHidden had none either); SessionFeedTests covers the feed half"
+  }
+ ]
+}

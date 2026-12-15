@@ -271,8 +271,8 @@ grant returns `nil, "not_granted"`, the same pattern as today's refused calls (P
 
 **Sources.** Prosper already holds every source, so the API adds no new dch polling:
 
-- the island's `dch --ls-json --follow` stream (PA:AgentIsland/AgentIslandController.swift:394-399, parsed at
-  PA:AgentIsland/AgentIslandModel.swift:897-902);
+- the island's `dch --ls-json --follow` stream (PA:AgentIsland/SessionFeed.swift, `SessionFeed.start`; the rows
+  the feeds read are `SessionFeed.rowData()`), parsed by `AgentIsland.followed` (PA:AgentIsland/AgentIslandModel.swift);
 - X-ray's `--questions` and `--json` refs reads (PA:AgentWindow/XrayRequests.swift:112, 138;
   PA:AgentWindow/XrayRefs.swift:3-8);
 - the pool status (PA:Extensions/ExtensionHostAPI.swift:1720-1723).

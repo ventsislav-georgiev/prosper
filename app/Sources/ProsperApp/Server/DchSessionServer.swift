@@ -390,7 +390,7 @@ final class DchSessionServer: ObservableObject, @unchecked Sendable {
     /// QA #606 INFO-6: `dirs` are the ones that list was read from, not the Preferences' now.
     /// #2509: main reads only the inputs (the dir and the two Preferences, as before, at publish time); the rows are built
     /// on `queue`, in the block that hands them to the hub, so publishes reach the hub in the order main made them.
-    @MainActor func islandSessions(_ sessions: [AgentSession]?, dirs: [String] = AgentIslandController.shared.listedDirs) {
+    @MainActor func islandSessions(_ sessions: [AgentSession]?, dirs: [String] = AgentIslandController.shared.feed.listedDirs) {
         let remote = DchCommand.remoteSocketDir()
         let model = EngineSettings.current.agentIslandDefaultModel, effort = EngineSettings.current.agentIslandDefaultEffort
         queue.async {

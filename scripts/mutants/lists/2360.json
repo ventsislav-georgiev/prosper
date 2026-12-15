@@ -28,7 +28,7 @@
   },
   {
    "name": "2360-M4_hop_keeps_oldest_list",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
    "old": "        waiting = (sessions, dirs, (waiting?.before ?? []) + (before.map { [$0] } ?? []))",
    "new": "        waiting = first ? (sessions, dirs, before.map { [$0] } ?? []) : (waiting!.sessions, waiting!.dirs, waiting!.before + (before.map { [$0] } ?? []))",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2360-M5_hop_drops_replaced_before",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
    "old": "        waiting = (sessions, dirs, (waiting?.before ?? []) + (before.map { [$0] } ?? []))",
    "new": "        waiting = (sessions, dirs, before.map { [$0] } ?? [])",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2360-M6_hop_per_list",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
    "old": "        guard first else { return }\n        DispatchQueue.main.async { MainActor.assumeIsolated { self.drain() } }",
    "new": "        _ = first\n        let w = waiting!\n        lock.lock(); waiting = nil; lock.unlock()\n        DispatchQueue.main.async { MainActor.assumeIsolated { for b in w.before { b() }; self.land(w.sessions, w.dirs) } }",
    "expect": "killed",

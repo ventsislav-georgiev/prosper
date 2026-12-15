@@ -591,7 +591,7 @@ final class AgentIslandTests: XCTestCase {
         f.rows = [session("s", .idle, dir: dir.path)]
         let got = expectation(description: "sessions")
         let label = "agentisland.test.poll"
-        let t = AgentIslandController.makePollTimer(poller([dir.path], f), queue: DispatchQueue(label: label, qos: .utility)) { sessions, dirs in
+        let t = SessionFeed.makePollTimer(poller([dir.path], f), queue: DispatchQueue(label: label, qos: .utility)) { sessions, dirs in
             XCTAssertEqual(sessions.map(\.name), ["s"])
             XCTAssertEqual(dirs, [dir.path], "the dirs the tick read")
             XCTAssertEqual(String(cString: __dispatch_queue_get_label(nil)), label, "ran on the poll queue")
@@ -612,7 +612,7 @@ final class AgentIslandTests: XCTestCase {
         ticks.expectedFulfillmentCount = 3
         let counts = OSAllocatedUnfairLock(initialState: (ticks: 0, lists: 0))
         let queue = DispatchQueue(label: "agentisland.test.ontick", qos: .utility)
-        let t = AgentIslandController.makePollTimer(poller([dir.path], f), queue: queue, every: 0.01, onTick: { dirs in
+        let t = SessionFeed.makePollTimer(poller([dir.path], f), queue: queue, every: 0.01, onTick: { dirs in
             XCTAssertEqual(dirs, [dir.path], "the dirs the tick read")
             if counts.withLock({ $0.ticks += 1; return $0.ticks }) <= 3 { ticks.fulfill() }
         }) { _, _ in counts.withLock { $0.lists += 1 } }
