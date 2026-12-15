@@ -72,6 +72,15 @@ final class ExtensionLedgerPaths: @unchecked Sendable {
         notify?(id)
         return true
     }
+
+    /// #2664 (QA q1692 r3): the one rule for a record that has just lost grants (uninstall, untrust, forget, an added app's
+    /// Remove or untrust): its ledger path is cleared, which stops the watch (the listener), unless `grants` still holds
+    /// feed.ledger for it, as a kept native-only record does after a drop that left that grant. A reinstall or a re-trust
+    /// so never regains read access to a file chosen for the old record.
+    func clearUnlessHeld(_ id: String, grants: ExtensionGrantStore) {
+        if grants.entry(id, .feedLedger)?.granted == true { return }
+        set(id, nil)
+    }
 }
 
 // MARK: - the watcher

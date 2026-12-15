@@ -396,10 +396,135 @@ final class ExtensionModeBNativeTests: XCTestCase {
         XCTAssertEqual(f.log.read(ext: ext, limit: 10).filter { $0.op == "revoke" }.last?.detail, ModeBAddFlow.removeReason)
     }
 
+    // MARK: #2664 (QA q1692 r3): the ledger path goes where the grants go
+
+    private final class StopWatcher: ExtensionLedgerWatcher, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _stops: [String] = []
+        var stops: [String] { lock.withLock { _stops } }
+        func watch(key: String, target: ExtensionLedgerWatchTarget, onChange: @escaping @Sendable () -> Void) {}
+        func stop(key: String) { lock.withLock { _stops.append(key) } }
+    }
+
+    /// A ledger file in a tempDir(), set as `id`'s path in the registry's own path store, with a ledger watching it
+    /// (a fake watcher that records stops). Returns the watcher.
+    @discardableResult
+    private func setLedgerPath(_ f: Fixture, id: String? = nil) throws -> StopWatcher {
+        let id = id ?? ext
+        let file = tempDir().appendingPathComponent("ledger.sqlite3")
+        try Data().write(to: file)
+        let watcher = StopWatcher()
+        let ledger = ExtensionLedger(paths: f.reg.ledgerPaths, watcher: watcher, audit: nil)
+        XCTAssertTrue(f.reg.ledgerPaths.set(id, file.path))
+        ledger.watch(record: id, onChange: {})
+        XCTAssertTrue(f.reg.ledgerPaths.path(id) != nil)
+        ledgerHolders.append(ledger)
+        return watcher
+    }
+
+    func testUninstallClearsTheLedgerPathAndStopsItsWatch() async throws {
+        let f = try registry()
+        _ = try f.reg.installLocal(from: try luaSource(grants: ["feed.ledger"]))
+        try f.reg.trust(id: ext)
+        let w = try setLedgerPath(f)
+        try await f.reg.uninstall(id: ext)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil)
+        XCTAssertEqual(w.stops, [ext])
+    }
+
+    func testUntrustClearsTheLedgerPathAndStopsItsWatch() throws {
+        let f = try registry()
+        _ = try f.reg.installLocal(from: try luaSource(grants: ["feed.ledger"]))
+        try f.reg.trust(id: ext)
+        let w = try setLedgerPath(f)
+        try f.reg.untrust(id: ext)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil)
+        XCTAssertEqual(w.stops, [ext])
+        try f.reg.trust(id: ext)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil, "a re-trust does not regain the file")
+    }
+
+    func testForgettingStoredTrustClearsTheLedgerPath() throws {
+        let f = try registry()
+        let gone = "com.example.gone"
+        let w = try setLedgerPath(f, id: gone)
+        let file = tempDir().appendingPathComponent("other.sqlite3")
+        try Data().write(to: file)
+        XCTAssertTrue(f.reg.ledgerPaths.set("com.example.other", file.path))
+        f.reg.forgetStoredTrust(id: gone)
+        XCTAssertTrue(f.reg.ledgerPaths.path(gone) == nil)
+        XCTAssertEqual(w.stops, [gone])
+        XCTAssertTrue(f.reg.ledgerPaths.path("com.example.other") != nil, "another record keeps its file")
+    }
+
+    func testRemovingANativeOnlyAppClearsItsLedgerPath() throws {
+        let f = try registry()
+        try addNative(f)
+        let w = try setLedgerPath(f)
+        NativeAppRow.remove(try XCTUnwrap(f.reg.nativeOnlyRecords().first), in: f.reg)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil)
+        XCTAssertEqual(w.stops, [ext])
+    }
+
+    func testTheAddFlowsRemoveClearsTheLedgerPath() throws {
+        let f = try registry()
+        try addNative(f)
+        try setLedgerPath(f)
+        flow(f, pick: nil, signature: nil).remove(ext)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil)
+    }
+
+    func testUntrustingANativeOnlyRecordClearsItsLedgerPath() throws {
+        let f = try registry()
+        try addNative(f)
+        let w = try setLedgerPath(f)
+        f.reg.setNativeTrust(id: ext, false)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil)
+        XCTAssertEqual(w.stops, [ext])
+        f.reg.setNativeTrust(id: ext, true)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil, "a re-trust does not regain the file")
+    }
+
+    /// The native-only record the uninstall keeps holds feed.ledger: its path stays, and its watch runs on.
+    func testAnUninstallThatKeepsANativeRecordHoldingFeedLedgerKeepsThePath() async throws {
+        let f = try registry()
+        let fl = flow(f, pick: try app(grants: ["feed.ledger"]), signature: adHocSig)
+        fl.add()
+        _ = try XCTUnwrap(fl.pending, fl.status ?? "")
+        fl.enable()
+        _ = try f.reg.installLocal(from: try luaSource(grants: ["feed.ledger"]))
+        try f.reg.trust(id: ext)
+        XCTAssertTrue(held(f, .feedLedger))
+        let w = try setLedgerPath(f)
+        try await f.reg.uninstall(id: ext)
+        XCTAssertEqual(f.reg.nativeOnlyRecords().count, 1, "the native-only record stays")
+        XCTAssertTrue(held(f, .feedLedger))
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) != nil)
+        XCTAssertEqual(w.stops, [])
+        // forget keeps it too (a record with no Lua half is not forgotten of its grants)
+        f.reg.forgetStoredTrust(id: ext)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) != nil)
+    }
+
+    /// The kept native-only record does not hold feed.ledger (its manifest asks for none): the path goes.
+    func testAnUninstallThatKeepsANativeRecordWithoutFeedLedgerClearsThePath() async throws {
+        let f = try registry()
+        try addNative(f)
+        _ = try f.reg.installLocal(from: try luaSource(grants: ["feed.ledger"]))
+        try f.reg.trust(id: ext)
+        let w = try setLedgerPath(f)
+        try await f.reg.uninstall(id: ext)
+        XCTAssertEqual(f.reg.nativeOnlyRecords().count, 1)
+        XCTAssertTrue(f.reg.ledgerPaths.path(ext) == nil)
+        XCTAssertEqual(w.stops, [ext])
+    }
+
     // MARK: ctl and feeds (review 2)
 
     /// The ctl registry of the last `ctl` call (its change log, for Undo).
     private var lastCtl: ControlRegistry?
+    /// #2664: the ledgers a row made (their listener on the path store stays alive).
+    private var ledgerHolders: [ExtensionLedger] = []
 
     private func ctl(_ f: Fixture, _ cmd: String, _ args: [String: ControlJSON]) async -> ControlReply {
         ControlExtensions.registry = { f.reg }

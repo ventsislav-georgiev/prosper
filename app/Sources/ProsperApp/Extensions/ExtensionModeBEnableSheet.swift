@@ -223,6 +223,8 @@ final class ModeBAddFlow: ObservableObject {
     let identities: ModeBIdentityStore
     let grants: ExtensionGrantStore
     let log: ExtensionAuditLog?
+    /// #2664: the ledger paths a Remove clears (the registry's); nil: none are touched.
+    let ledgerPaths: ExtensionLedgerPaths?
     private let pick: @MainActor () -> URL?
     private let signature: (URL) -> ModeBAppSignature?
     private let lookup: Lookup
@@ -236,7 +238,9 @@ final class ModeBAddFlow: ObservableObject {
 
     init(identities: ModeBIdentityStore, grants: ExtensionGrantStore, log: ExtensionAuditLog?,
          pick: @escaping @MainActor () -> URL?, signature: @escaping (URL) -> ModeBAppSignature?, lookup: @escaping Lookup,
-         nativeHalf: @escaping NativeLookup = { _ in nil }, hostVersion: String = ExtensionRegistry.bundleVersion) {
+         nativeHalf: @escaping NativeLookup = { _ in nil }, hostVersion: String = ExtensionRegistry.bundleVersion,
+         ledgerPaths: ExtensionLedgerPaths? = nil) {
+        self.ledgerPaths = ledgerPaths
         self.identities = identities
         self.grants = grants
         self.log = log
@@ -258,7 +262,7 @@ final class ModeBAddFlow: ObservableObject {
                          registry?.record(id: id).map { (title: $0.manifest.extension.title, holder: $0.grantHolder) }
                      },
                      nativeHalf: { [weak registry] id in registry?.record(id: id)?.manifest.extension.native },
-                     hostVersion: registry.hostVersion)
+                     hostVersion: registry.hostVersion, ledgerPaths: registry.ledgerPaths)
     }
 
     /// "Add an app…": the panel, then `prepare`. A cancelled panel changes nothing.
@@ -298,7 +302,7 @@ final class ModeBAddFlow: ObservableObject {
     /// Remove: the record's identity is cleared. #2658: a Lua half that is installed stays, with the grants its own
     /// manifest requests; a native-only record goes with every grant.
     func remove(_ id: String) {
-        Self.remove(id, identities: identities, grants: grants, log: log, luaRequested: lookup(id)?.holder.requested)
+        Self.remove(id, identities: identities, grants: grants, log: log, luaRequested: lookup(id)?.holder.requested, ledgerPaths: ledgerPaths)
         status = "Removed the app of \(OutsideText.shown(id, max: 80))"
     }
 
@@ -308,12 +312,13 @@ final class ModeBAddFlow: ObservableObject {
     /// half does not request (`luaRequested`, its manifest's) when it is installed, every one when it is not (nil); one
     /// `revoke` audit line per held grant taken.
     static func remove(_ id: String, identities: ModeBIdentityStore, grants: ExtensionGrantStore? = nil,
-                       log: ExtensionAuditLog? = nil, luaRequested: [Grant]? = nil) {
+                       log: ExtensionAuditLog? = nil, luaRequested: [Grant]? = nil, ledgerPaths: ExtensionLedgerPaths? = nil) {
         guard identities.identity(id) != nil else { return }
         identities.set(nil, for: id)
         guard let grants else { return }
         let taken = luaRequested.map { grants.dropUnrequested(id, requested: $0) } ?? grants.revokeAll(id)
         for g in taken { log?.append(ext: id, grant: g, op: "revoke", outcome: "ok", detail: .reason(removeReason)) }
+        ledgerPaths?.clearUnlessHeld(id, grants: grants)   // #2664: the ledger file goes unless the Lua half still holds feed.ledger
     }
 
     // MARK: checks (pure over the seams)

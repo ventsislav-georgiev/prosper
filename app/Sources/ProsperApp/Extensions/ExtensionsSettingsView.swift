@@ -819,7 +819,7 @@ struct NativeAppRow: View {
     /// Remove App: the identity, the record and every grant (no Lua half keeps any).
     static func remove(_ record: ExtensionRegistry.NativeAppRecord, in registry: ExtensionRegistry) {
         ModeBAddFlow.remove(record.id, identities: registry.modeBIdentities, grants: registry.grantStore,
-                            log: registry.grantAudit, luaRequested: nil)
+                            log: registry.grantAudit, luaRequested: nil, ledgerPaths: registry.ledgerPaths)
     }
 
     init(registry: ExtensionRegistry, record: ExtensionRegistry.NativeAppRecord) {

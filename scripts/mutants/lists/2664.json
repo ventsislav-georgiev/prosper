@@ -1,0 +1,86 @@
+{
+ "entry": 2664,
+ "filter": "ExtensionModeBNativeTests",
+ "mutants": [
+  {
+   "name": "helper-never-clears",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "        if grants.entry(id, .feedLedger)?.granted == true { return }\n        set(id, nil)\n",
+   "new": "        if grants.entry(id, .feedLedger)?.granted == true { return }\n",
+   "expect": "killed",
+   "note": "every clear row"
+  },
+  {
+   "name": "helper-always-clears",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "        if grants.entry(id, .feedLedger)?.granted == true { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAnUninstallThatKeepsANativeRecordHoldingFeedLedgerKeepsThePath"
+  },
+  {
+   "name": "uninstall-site-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "reason: \"uninstall\")\n        }\n        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
+   "new": "reason: \"uninstall\")\n        }\n",
+   "expect": "killed",
+   "note": "testUninstallClearsTheLedgerPathAndStopsItsWatch"
+  },
+  {
+   "name": "forget-site-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "reason: \"forget\")\n        }\n        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
+   "new": "reason: \"forget\")\n        }\n",
+   "expect": "killed",
+   "note": "testForgettingStoredTrustClearsTheLedgerPath"
+  },
+  {
+   "name": "untrust-site-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "reason: \"untrust\")\n        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
+   "new": "reason: \"untrust\")\n",
+   "expect": "killed",
+   "note": "testUntrustClearsTheLedgerPathAndStopsItsWatch"
+  },
+  {
+   "name": "native-untrust-site-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            auditDroppedGrants(id, taken, reason: \"untrust\")\n            ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664\n",
+   "new": "            auditDroppedGrants(id, taken, reason: \"untrust\")\n",
+   "expect": "killed",
+   "note": "testUntrustingANativeOnlyRecordClearsItsLedgerPath"
+  },
+  {
+   "name": "addflow-remove-site-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        ledgerPaths?.clearUnlessHeld(id, grants: grants)   // #2664: the ledger file goes unless the Lua half still holds feed.ledger\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheAddFlowsRemoveClearsTheLedgerPath"
+  },
+  {
+   "name": "settings-remove-not-wired",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionsSettingsView.swift",
+   "old": "luaRequested: nil, ledgerPaths: registry.ledgerPaths)",
+   "new": "luaRequested: nil)",
+   "expect": "killed",
+   "note": "testRemovingANativeOnlyAppClearsItsLedgerPath"
+  },
+  {
+   "name": "live-flow-not-wired",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "hostVersion: registry.hostVersion, ledgerPaths: registry.ledgerPaths)",
+   "new": "hostVersion: registry.hostVersion)",
+   "expect": "killed",
+   "note": "testTheAddFlowsRemoveClearsTheLedgerPath"
+  },
+  {
+   "name": "flow-remove-not-passed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "luaRequested: lookup(id)?.holder.requested, ledgerPaths: ledgerPaths)",
+   "new": "luaRequested: lookup(id)?.holder.requested)",
+   "expect": "killed",
+   "note": "testTheAddFlowsRemoveClearsTheLedgerPath"
+  }
+ ]
+}

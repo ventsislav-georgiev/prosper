@@ -1419,6 +1419,12 @@ final class ExtensionRegistry: ObservableObject {
     lazy var modeBIdentities: ModeBIdentityStore =
         defaults === Preferences.defaults ? .shared : ModeBIdentityStore(store: defaults)
 
+    /// #2664: the ledger paths uninstall, untrust, forgetStoredTrust and a native-only Remove or untrust clear (with the
+    /// grants). The app's registry shares `ExtensionLedgerPaths.shared` with the ledger feed; a registry on other defaults
+    /// (a row) gets its own on them, as `grantStore`.
+    lazy var ledgerPaths: ExtensionLedgerPaths =
+        defaults === Preferences.defaults ? .shared : ExtensionLedgerPaths(defaults: defaults)
+
     /// #2649 (QA n1): where the revocations uninstall, untrust, forgetStoredTrust and an update make are logged: the app's
     /// audit log for the app's store (`appGrantAudit`), nil (not logged) for a registry with its own store. Rows set
     /// their own.
@@ -1466,6 +1472,7 @@ final class ExtensionRegistry: ObservableObject {
         } else {
             auditDroppedGrants(id, grantStore.revokeAll(id), reason: "uninstall")
         }
+        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664
         // Same teardown as disabling. `discover()` below only rebuilds the record
         // list — it does not reach into the host, so without this an uninstalled
         // extension's key rules, menubar items, watches and timers all outlive it.
@@ -2211,6 +2218,7 @@ final class ExtensionRegistry: ObservableObject {
         setPhoneApproved(false, id: id)
         // #2624: an untrusted record holds nothing; a re-trust starts with no grant. #2649: one audit line per grant.
         auditDroppedGrants(id, grantStore.revokeAll(id), reason: "untrust")
+        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664
         // #1038: same teardown as disable, after trust is off: no VM is left to release what it held.
         teardown(record)
         panelCloser?(id)   // #2619: as disable: an untrusted extension's panels close, no event
@@ -2235,6 +2243,7 @@ final class ExtensionRegistry: ObservableObject {
         } else {
             auditDroppedGrants(id, grantStore.revokeAll(id), reason: "forget")
         }
+        ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664
     }
 
     // MARK: - Privilege (system tier) gate
@@ -2408,6 +2417,7 @@ extension ExtensionRegistry {
         if !on {
             let taken = grantStore.revokeAll(id)
             auditDroppedGrants(id, taken, reason: "untrust")
+            ledgerPaths.clearUnlessHeld(id, grants: grantStore)   // #2664
         }
         objectWillChange.send()
     }
