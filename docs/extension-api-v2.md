@@ -6,7 +6,7 @@ Driving client: Atrium, an externally developed native board of dch sessions, qu
 Path prefixes: `P:` is this repo and `PA:` is `app/Sources/ProsperApp/`. `A:` is the Atrium tree, read as data at
 the revision the research report #2616 used. The spike #2618 (2026-12-15, macOS 27.2.1, Xcode 27.3) built and launched
 a throwaway host and sample app on a Mac and settled every item that was marked TO VERIFY IN SPIKE. Each now reads
-**VERIFIED** or **DIFFERENT**, with its finding and what it changes in this design.
+**VERIFIED**, **PARTLY VERIFIED** or **DIFFERENT**, with its finding and what it changes in this design.
 
 ## 1. Goals and non-goals
 
@@ -84,8 +84,13 @@ id = "io.github.example.board"
 api_level = 2
 [extension.native]
 appex = "io.github.example.Board.ProsperUI"   # the appex bundle id
-team_id = "ABCDE12345"                        # must match the appex's signature
+team_id = "ABCDE12345"                        # see below
 ```
+
+`team_id` must match the appex's signature. For a Marketplace listing (route 1, section 7) that is Prosper's own
+team, since the Marketplace signs every native extension; the Marketplace fills the field in and the author leaves it
+out. For a local side-load of the author's own build (route 2, section 7) it is the team of that build's own
+signature, which Prosper records at side-load (an ad-hoc build has none, and Prosper records its `cdhash` instead).
 
 When both halves carry the same `id` and the team id matches the signature, Settings → Extensions shows **one
 record**. That record has one Trust switch, one grant set and one audit trail. The Lua half supplies commands,
@@ -193,7 +198,13 @@ Prosper.
   approval, and launchd started the broker on the first lookup. The running app opens an `NSXPCListener.anonymous()`
   and checks its endpoint in with the broker; a client asks the broker for the endpoint and then connects straight to
   the app. `unregister()` removed the job. The broker hands out the endpoint only, so it needs no grants logic; in
-  Prosper it accepts `checkIn` only from a peer that meets Prosper's own requirement. A sandboxed client would still
+  Prosper it accepts `checkIn` only from a peer that meets Prosper's own designated requirement: Prosper's bundle id
+  (`identifier "eu.illegible.prosper"`) and Prosper's own leaf certificate (`certificate leaf = H"<sha1 of Prosper's
+  signing certificate>"`), not only the team. With route 1 (section 7) every Marketplace extension is signed under
+  Prosper's team, so a team-only requirement would let a same-team extension check in as the host. Route 1 signs
+  extensions with the same certificate as Prosper, so the leaf pin only shuts out the team's other certificates; the
+  `identifier` pin is what separates the host, and it holds because the Marketplace does the signing and refuses any
+  id under `eu.illegible.prosper.*` (section 7). A sandboxed client would still
   need the `com.apple.security.temporary-exception.mach-lookup.global-name` entitlement for the name (not run: the
   spike's client was unsandboxed, as mode (b) allows).
 - **Verifying the peer.** On every new connection Prosper reads the peer's audit token, not its pid, and checks the
@@ -206,8 +217,11 @@ Prosper.
   Development signed sample was accepted, while an ad-hoc signed copy and the same sample checked against another team
   id were refused: the connection was invalidated right after it opened and no message reached the host's object. The
   refused client sees only "interrupted" and "Couldn't communicate with a helper application", so the SDK reports
-  "refused" after three failed sends in a row and stops retrying. For an app without a team id (section 7, route 2)
-  the requirement pins its code directory hash instead (`cdhash H"<hash>"`).
+  "refused" after three failed sends in a row and stops retrying. With route 1 every Marketplace
+  extension carries Prosper's team, so the `identifier` clause is the only thing that separates one extension from
+  another; the Marketplace keeps `app_bundle_id` and `appex_bundle_id` unique across listings and refuses any id in
+  Prosper's own namespace (`eu.illegible.prosper.*`) (section 7). For an ad-hoc local side-load (section 7, route 2)
+  the requirement pins its code directory hash instead (`cdhash H"<hash>"`), recorded at side-load.
 - **Lifecycle.** Grants, scopes and the audit trail belong to the record, not the connection, so they persist across
   reconnects. When Prosper quits or restarts, the connection is invalidated: the SDK client reconnects with backoff
   (1 s doubling to 30 s) and resubscribes, and the host resends each feed's whole state. Terminal streams end as in
@@ -416,7 +430,7 @@ distributions." The Marketplace delivers native extension apps, and Prosper inst
  "app_bundle_id":"io.github.example.Board","appex_bundle_id":"io.github.example.Board.ProsperUI",
  "min_macos":"15.0","min_prosper":"2.300.0","grants":["feed.sessions","feed.questions","terminal.read"],
  "source":{"repo":"https://example.org/board.git","tag":"v1.4.0","commit":"<sha>"},
- "archive":{"sha256":"<hex>","bytes":5242880},"cdhashes":{"app":"<hex>","appex":"<hex>"}}
+ "archive":{"sha256":"<hex>","bytes":5242880}}
 ```
 
 `appex_bundle_id` is present for mode (a) and omitted for an own-windows-only extension; the checks below then apply
@@ -451,27 +465,39 @@ another identity than the host's was hosted. It needs:
 - notarization and stapling of each build. Prosper pays the developer program fee; authors pay nothing.
 
 A notarized Developer ID app is what Gatekeeper accepts however it arrives (the spike showed only the other side: a
-quarantined app that is not notarized is killed). The peer check is the usual
+quarantined app that is not notarized is killed). Prosper's own download sets no quarantine: `URLSession` downloads
+carry none unless the app sets `LSFileQuarantineEnabled`, and Prosper's Info.plist does not (P:scripts/Info.plist).
+Gatekeeper therefore never assesses what Prosper installs, and Prosper must check notarization itself. It does so with
+the `notarized` clause in the install requirement (install path, step 3), checked by `SecStaticCodeCheckValidity`; the
+clause is met only by code whose notarization ticket is stapled or known to Apple. A Gatekeeper assessment
+(`SecAssessment`, what `spctl --assess` runs) would be the equivalent; the requirement clause is chosen because it is
+part of the same in-process check as the team and identifier. The peer check is the usual
 `anchor apple generic and certificate leaf[subject.OU] = "<Prosper's team>" and identifier "<app_bundle_id>"`.
 
-**Route 2: ad-hoc, installed without quarantine (local development only).** Prosper downloads the archive itself. `URLSession` downloads carry
-no quarantine unless the app sets `LSFileQuarantineEnabled`, and Prosper's Info.plist does not (P:scripts/Info.plist).
-Prosper checks the Marketplace's own Ed25519 signature over the manifest and the archive hash, as it already does for
-Marketplace manifests (P:extensions.md:597), and unpacks it. The spike shows that an ad-hoc signed app with no
-quarantine runs with Gatekeeper on and that its appex is discovered. The costs:
+Every route 1 extension is signed under Prosper's team, so two rules follow. The broker's `checkIn` requirement pins
+Prosper's own bundle id and its own leaf certificate, not only the team (section 3, mode (b)). Extensions share that
+certificate, so the bundle id pin is the one that keeps an extension from checking in as the host. And the peer check's `identifier` is the only thing that separates one extension from another,
+so the Marketplace keeps `app_bundle_id` and `appex_bundle_id` unique across all listings (a second listing may not
+claim an id another listing holds) and refuses any id in Prosper's own namespace, `eu.illegible.prosper.*`.
 
-- Prosper takes Gatekeeper's place, and the scheme rests on the no-quarantine behaviour, which Apple may tighten;
-- an ad-hoc app has no team id, so the peer check pins the manifest's `cdhash` values, which change with every build;
-- a copy that leaves through a browser or AirDrop is quarantined and will not run;
-- the first launch of a new ad-hoc build was slower (2.7 s before the scene appeared, against 0.13 to 0.16 s).
-
-**Decided 2026-12-15 (operator: "go for 1, yes, sounds better"): route 1 for every public listing.** The
+**Decided 2026-12-15 (operator: "go for 1, yes, sounds better"): route 1 for every Marketplace listing.** The
 Marketplace builds the extension app from the author's tagged source, reviews it, then signs and notarizes it under
 Prosper's Developer ID. Authors need no Apple account. Prosper still downloads, verifies and unpacks the archive
-itself, so the user sees no Gatekeeper dialog, but the app it unpacks is notarized and would pass Gatekeeper anyway.
+itself, so the user sees no Gatekeeper dialog, and Prosper's own `notarized` check stands in for Gatekeeper. The
+Marketplace install path accepts route 1 only: ad-hoc or un-notarized code is refused there.
 
-Route 2 (ad-hoc, no quarantine) is for local development and the author's own testing only: an author installs their
-own build on their own Mac. It is never used for a public listing.
+**Route 2: a local side-load of the author's own build (not from the Marketplace).** An author testing on their own
+Mac points Settings → Extensions at their own build. It never goes through the Marketplace: there is no Marketplace
+manifest, no listing carries `cdhash` pins, and the record is labelled "Not from the Marketplace" in Settings. The
+spike shows that an ad-hoc signed app with no quarantine runs with Gatekeeper on and that its appex is discovered.
+Prosper runs the same code and sandbox checks as for a Marketplace install, against the build's own signature, which
+it records at side-load: the team id if the build has one, else its `cdhash` values. The costs:
+
+- the side-load rests on the no-quarantine behaviour, which Apple may tighten;
+- an ad-hoc build has no team id, so the peer check pins the `cdhash` values recorded at side-load, which change with
+  every build, so each rebuild is side-loaded again;
+- a copy that leaves through a browser or AirDrop is quarantined and will not run;
+- the first launch of a new ad-hoc build was slower (2.7 s before the scene appeared, against 0.13 to 0.16 s).
 
 **Server storage.** Today artifact bytes live in KV and metadata in D1 (P:server/src/market.ts:9-10), with a 256 KB
 packed cap for extensions and themes (market.ts:103) and 512 KB for kits (:104). A native app is several MB (an app
@@ -488,8 +514,10 @@ list gains `native` beside `theme`, `extension` and `kit` (market.ts:129), and a
 2. It unpacks into a staging folder, refusing absolute paths, `..` and symlinks that leave the bundle, and moves the
    app into `~/Applications`.
 3. It checks the code with `SecStaticCodeCheckValidity` (strict, all architectures, nested code) against the
-   requirement for its route: the Prosper team id plus `app_bundle_id` (route 1), or the manifest's `cdhash` values
-   (route 2).
+   route 1 requirement, the only one this path accepts:
+   `anchor apple generic and certificate leaf[subject.OU] = "<Prosper's team>" and identifier "<app_bundle_id>" and
+   notarized` (the appex is checked the same way with `appex_bundle_id`). Ad-hoc, other-team and un-notarized code
+   fails here.
 4. It checks that the appex's signed entitlements include `com.apple.security.app-sandbox` = true (section 3,
    item (b)), and that `appex_bundle_id` and the plist's `ProsperExtension.id` match the manifest.
 5. It registers the app with LaunchServices (`LSRegisterURL`), so the appex is discovered.
@@ -497,7 +525,8 @@ list gains `native` beside `theme`, `extension` and `kit` (market.ts:129), and a
    with the system approval (`EXAppExtensionBrowserViewController`) and the grants.
 
 An appex found without a listing (a local build, or an app the author ships under their own Developer ID) gets the
-same code and sandbox checks, with the team id read from its signature in place of the manifest. It is labelled
+same code and sandbox checks, with the team id (or, for an ad-hoc build, the `cdhash`) read from its signature and
+recorded in place of the manifest (route 2 above). It is labelled
 "Not from the Marketplace".
 
 **Updates.** Prosper installs a new Marketplace version the same way, re-runs every check, and holds new grants for
@@ -614,18 +643,16 @@ Each phase ships on its own. Sizes: S ≤ 1 day, M 2-5 days, L more than a week.
 | # | Phase | Size | Entries |
 | --- | --- | --- | --- |
 | 0 | ExtensionKit spike (#2618) | M | done 2026-12-15: items (a)-(h), mode (b) and Marketplace delivery (i) answered in sections 3 and 7 |
-| 1 | **Atrium's board inside Prosper, read-only** | L | 1a mode (b) first, since it has no ExtensionKit unknowns: the XPC Mach service, peer signature check, reconnect, enable sheet (M); 1a2 mode (a) host point, discovery and appex signature check, after the spike (M); 1b `ProsperExtensionKit` SDK, XPC envelope, subscribe (M); 1c panel point with window, hotkey and placeholder (M); 1d feeds `sessions`, `questions`, `prs`, `ccpool` with the field strip and limits (M); 1e grants store, Settings Grants section, scoping and audit log with `ctl extensions.audit` (M) |
+| 1 | **Atrium's board inside Prosper, read-only** | L | 1a mode (b) first, since it has no ExtensionKit unknowns: the XPC Mach service, peer signature check, reconnect, enable sheet (M); 1a2 mode (a) host point, discovery and appex signature check, starting with the checks section 3 carries: macOS 15 reading the point file, hosting a third-party appex after approval, the checked-in point file copied by `bundle.sh`, the refusal of an appex without the app sandbox, and `AppExtensionPoint.Monitor` with `EXAppExtensionBrowserViewController` (M); 1b `ProsperExtensionKit` SDK, XPC envelope, subscribe (M); 1c panel point with window, hotkey and placeholder, checking typing into a key panel and that Esc reaches the host first (M); 1d feeds `sessions`, `questions`, `prs`, `ccpool` with the field strip and limits (M); 1e grants store, Settings Grants section, scoping and audit log with `ctl extensions.audit` (M) |
 | 2 | Lua live panels (#2619) | M | 2a `contributes.views` panel and `host.panel.*` (M); 2b new node kinds and the `board` root (M); 2c the same feeds as Lua events (S) |
 | 3 | Actions | M | 3a `questions.answer` (S); 3b `sessions.start` / `sessions.stop` with the once-per-extension first-use strip (M) |
 | 4 | Terminal attach | L | 4a passive stream with backpressure and death handling (M); 4b active mode with the focus gate, resize and held size (M) |
 | 5 | Files and ledger | M | 5a `refs.list` and `files.open` (M); 5b `ledger.questions` and the ledger path setting (S) |
 | 6 | Resident helper supervision | M | 6a `system.helper` grant, footer entry and revoke (S); 6b helper start, restart with backoff, stop on disable, revoke or quit, stdio JSON lines relayed as v2 envelopes, and the start and stop audit lines (M) |
 | 7 | More surfaces | M | 7a `xray-tab` (S); 7b `sessions-section` (S); 7c `settings` (S); 7d `tile.*` in Agent Sessions panes (M) |
-| 8 | Marketplace `native` kind | L | 8a server kind, R2 archive store, size check and listing UI (M); 8b Prosper download, verify, unpack and the install-path checks, update and uninstall (M); 8c the build, review, sign and notarize pipeline of route 1 (M) |
+| 8 | Marketplace `native` kind | L | 8a server kind, R2 archive store, size check and listing UI, with `app_bundle_id` and `appex_bundle_id` unique across listings and any id under `eu.illegible.prosper.*` refused (M); 8b Prosper download, verify, unpack and the install-path checks, update and uninstall (M); 8c the build, review, sign and notarize pipeline of route 1, which signs every extension under Prosper's team, so the broker's `checkIn` requirement pins Prosper's own bundle id and leaf certificate and the peer check relies on the unique ids from 8a (M) |
 
-Phase 1 is usable by Atrium from a local build, before phase 8 lists it. Mode (b) does not wait for the spike; phase 0
-gates only the mode (a) parts (1a2, 1c and phase 7).
-
+Phase 1 is usable by Atrium from a local build, before phase 8 lists it.
 ## 11. Open questions
 
 Decided 2026-12-15:
@@ -646,7 +673,7 @@ Decided 2026-12-15:
    a Prosper-owned Mac), where the Developer ID key and the notarization credentials live and who can use them, and
    who approves the review gate before a build is signed (phase 8c)? The spike does not settle this.
 2. **Operator.** Hosting a separate app's appex after the system approval needs one click on this Mac: a spike host shows the
-   system approval sheet (`EXAppExtensionBrowserViewController`) and the operator approves the sample. Phase 1a2 starts with this check if the spike does not run it.
+   system approval sheet (`EXAppExtensionBrowserViewController`) and the operator approves the sample. Phase 1a2 starts with this check.
 3. **Author.** Is macOS 15 (Prosper's floor) acceptable for the scene target, or is macOS 26 firm? Hosted scenes may
    need macOS 26 if macOS 15 cannot read the generated point file (section 3, item (a)).
 4. **Author.** Do you need screen, tmux or local-shell sessions inside Prosper, or only dch sessions?
