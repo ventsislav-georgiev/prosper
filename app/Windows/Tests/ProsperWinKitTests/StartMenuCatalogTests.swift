@@ -727,6 +727,38 @@ final class LauncherAppTests: XCTestCase {
         XCTAssertEqual(model.rows.map(\.title), ["Code", "Code Example"])
     }
 
+    /// #2605 (QA q1598 n3): a scan still running when a show comes 30 s or more after it started is logged once (no
+    /// rescan starts while it runs, so it would otherwise go unseen); a show before 30 s, later shows and a clock set
+    /// back log nothing more. The next scan that stalls is logged again.
+    func testStalledScanIsLoggedOncePerScan() async {
+        let source = FakeSource([], gatedEach: true, script: [["Code"], ["Code"]])
+        let clock = Clock()
+        let model = makeModel(source, clock: clock)
+        var reports: [String] = []
+        model.report = { reports.append($0) }
+        XCTAssertTrue(model.willShow())
+        clock.now += LauncherModel.scanStallAge - 1
+        XCTAssertFalse(model.willShow())
+        XCTAssertEqual(reports, [], "logged before 30 s")
+        clock.now += 1
+        XCTAssertFalse(model.willShow())
+        XCTAssertEqual(reports.count, 1, "a scan running for 30 s was not logged")
+        XCTAssertTrue(reports.first?.contains("Start menu scan") == true)
+        clock.now += 3600
+        XCTAssertFalse(model.willShow())
+        clock.now -= 7200
+        XCTAssertFalse(model.willShow())
+        XCTAssertEqual(reports.count, 1, "the same stalled scan was logged again")
+        source.release(scan: 1)
+        await model.waitForScan()
+        XCTAssertTrue(model.willShow(), "the clock set back before the scan's start rescans")
+        clock.now += LauncherModel.scanStallAge
+        XCTAssertFalse(model.willShow())
+        XCTAssertEqual(reports.count, 2, "the second stalled scan was not logged")
+        source.release(scan: 2)
+        await model.waitForScan()
+    }
+
     /// #2600 (QA q1593 n2): Enter's launch token is taken in the key handler itself (`LauncherEnterLaunch.start`),
     /// before its Task runs: an autorepeat Enter in the same turn launches nothing more, and an Esc (the popup hid)
     /// and a new show before the open ends make its result stale, never a hide of the new show.

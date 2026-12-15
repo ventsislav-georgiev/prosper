@@ -390,6 +390,9 @@ public protocol ClipboardPasteSystem: AnyObject {
     func focusReady(in window: Int) -> Bool
     /// #2600 (QA q1589 n3): blocks the loop thread for `milliseconds` (Sleep), between two `focusReady` probes.
     func pause(milliseconds: Int)
+    /// #2605 (QA q1598 n1): a monotonic clock in nanoseconds, for the focus wait's wall-clock deadline (a Sleep(5)
+    /// takes about 15.6 ms at Windows' default timer resolution, so counting the milliseconds asked overshoots).
+    func monotonicNanoseconds() -> UInt64
 }
 
 /// #2571: how Enter ended.
@@ -399,9 +402,15 @@ public enum ClipboardPasteOutcome: Equatable, Sendable {
     /// Copied and hidden, but not pasted (no previous window, the restore refused, the target elevated (#2600), or
     /// SendInput blocked); reported.
     case copiedOnly
-    /// The copy failed (busy clipboard, an image row, a row whose text is gone); the list stays open; reported.
+    /// The copy failed (busy clipboard, an image whose PNG does not convert, a row whose text is gone, #2606 a
+    /// clipboard that changed while an image row converted); the list stays open; reported.
     case copyFailed
 }
+
+/// #2605: the history list's copy-back seam: `ClipboardListener.copy(_:completion:)` (main.swift) or a fake. It calls
+/// its completion once, on the main queue: at once for a text or file row, after the off-main conversion for an image
+/// row; true when the row is on the clipboard.
+public typealias ClipboardListCopy = @MainActor (ClipboardItem, @escaping (Bool) -> Void) -> Void
 
 /// #2571: the list's show and Enter paths, with no window.
 @MainActor
@@ -439,7 +448,17 @@ public final class ClipboardListSession {
 
     public let model: ClipboardListModel
     private let system: any ClipboardPasteSystem
-    private let copy: (ClipboardItem) -> Bool
+    private let copy: ClipboardListCopy
+    /// #2605: bumped by every `willShow` and `didHide`: a copy that answers under a newer value was started in a show
+    /// that has ended, so it pastes nothing (the user closed the list, or opened it again over another window).
+    private var showGeneration = 0
+    /// #2605: the `showGeneration` of the copy whose completion has not come yet, nil when none: Enter in that same
+    /// show is ignored until it answers.
+    private var pendingCopy: Int?
+    /// #2605: how the last Enter ended, set when its copy answered (an image row's after the off-main conversion).
+    public private(set) var lastOutcome: ClipboardPasteOutcome?
+    /// #2605: told each Enter's outcome when its copy answered (the tests; nothing in the shell needs it).
+    public var onOutcome: (ClipboardPasteOutcome) -> Void = { _ in }
     /// The window that was in front when the list showed (its HWND's bits); Enter pastes there. Nil when none was
     /// or it was the list itself.
     public private(set) var pasteTarget: Int?
@@ -450,15 +469,20 @@ public final class ClipboardListSession {
     /// Where failures are told (main.swift: stderr).
     public var report: (String) -> Void = { _ in }
 
-    /// `copy` is W4's copy-back (`ClipboardListener.copy(_ item:)`); `system` the Win32 paste calls or a recorder.
-    public init(model: ClipboardListModel, system: any ClipboardPasteSystem, copy: @escaping (ClipboardItem) -> Bool) {
+    /// `copy` is W4's copy-back (#2605: `ClipboardListener.copy(_:completion:)`, which converts an image row off the
+    /// main queue); `system` the Win32 paste calls or a recorder.
+    public init(model: ClipboardListModel, system: any ClipboardPasteSystem, copy: @escaping ClipboardListCopy) {
         self.model = model
         self.system = system
         self.copy = copy
     }
 
+    /// #2605: an Enter's copy has not answered yet in this show; another Enter is ignored until it does.
+    public var copyPending: Bool { pendingCopy == showGeneration }
+
     /// Before the list activates: remembers the foreground window (not the list itself) and resets the model.
     public func willShow() {
+        showGeneration &+= 1
         let front = system.foregroundWindow()
         pasteTarget = front != 0 && front != ownWindow ? front : nil
         model.willShow()
@@ -472,9 +496,18 @@ public final class ClipboardListSession {
         hideWindow()
     }
 
-    /// A key from the window: the model's action, and for Esc the hide, for Enter the copy and paste.
+    /// #2605: the list window was hidden (Esc, the hotkey, lost focus, or Enter's own hide): a copy still running
+    /// from this show answers into a show that has ended and pastes nothing.
+    public func didHide() {
+        showGeneration &+= 1
+    }
+
+    /// A key from the window: the model's action, and for Esc the hide, for Enter the copy and paste. #2605: Enter
+    /// while this show's copy has not answered (an image row converting) is ignored: `.none`, and the rows are not
+    /// read again under the copy.
     @discardableResult
     public func key(_ key: ClipboardListKey) -> ClipboardListAction {
+        if key == .enter, copyPending { return .none }
         let action = model.action(for: key)
         switch action {
         case .hide:
@@ -489,13 +522,45 @@ public final class ClipboardListSession {
 
     /// Enter: copies `item`; on success hides the list, restores the remembered window and sends the tagged Ctrl+V.
     /// A failed copy leaves the list open; a missing or refused restore leaves the clip on the clipboard unpasted.
+    /// #2605: the copy answers through its completion (an image row after its DIB was converted off the main queue);
+    /// the hide and the paste wait for it. The outcome is returned when the copy answered before this returns (a text
+    /// or file row), else nil, and it goes to `lastOutcome` and `onOutcome` when it comes. Nil and nothing done while
+    /// this show's previous copy has not answered.
     @discardableResult
-    public func copyAndPaste(_ item: ClipboardItem) -> ClipboardPasteOutcome {
-        guard copy(item) else {
+    public func copyAndPaste(_ item: ClipboardItem) -> ClipboardPasteOutcome? {
+        guard !copyPending else { return nil }
+        let generation = showGeneration
+        pendingCopy = generation
+        var answered: ClipboardPasteOutcome?
+        copy(item) { [weak self] copied in
+            guard let self else { return }
+            let outcome = self.copyAnswered(item, copied: copied, generation: generation)
+            answered = outcome
+            self.lastOutcome = outcome
+            self.onOutcome(outcome)
+        }
+        return answered
+    }
+
+    /// #2605: the copy of `item` started in show `generation` answered `copied`: a failure is reported with the list
+    /// left open; a success moves the row to the top and pastes, unless that show has ended (the list was hidden or
+    /// shown again meanwhile): then the row stays on the clipboard unpasted, reported.
+    private func copyAnswered(_ item: ClipboardItem, copied: Bool, generation: Int) -> ClipboardPasteOutcome {
+        if pendingCopy == generation { pendingCopy = nil }
+        guard copied else {
             report("clipboard list: copying the row failed")
             return .copyFailed
         }
         model.movePastedToTop(item)
+        guard generation == showGeneration else {
+            report("clipboard list: the list was closed before the row's copy ended; copied only, paste with Ctrl+V")
+            return .copiedOnly
+        }
+        return paste()
+    }
+
+    /// The paste after a successful copy: hides the list, restores the remembered window and sends the tagged Ctrl+V.
+    private func paste() -> ClipboardPasteOutcome {
         let target = pasteTarget
         pasteTarget = nil
         hideWindow()
@@ -532,13 +597,22 @@ public final class ClipboardListSession {
     /// #2600 (QA q1589 n3): some windows (Java, Electron) take the focus a little after SetForegroundWindow returns
     /// and drop a Ctrl+V sent before. Probes `focusReady` until it holds, pausing `focusPollMilliseconds` between
     /// probes, `focusWaitMilliseconds` in all at most: a window that is ready at once is not waited for at all (no
-    /// blind sleep). False when it never held.
+    /// blind sleep). False when it never held. #2605 (QA q1598 n1): the 50 ms is a wall-clock deadline on
+    /// `monotonicNanoseconds`, not a sum of the pauses asked (each Sleep(5) takes about 15.6 ms at the default timer
+    /// resolution, so ten of them held the loop thread about 160 ms, near the snippet hook's 0.18 s); the pauses are
+    /// also capped at `focusWaitMilliseconds / focusPollMilliseconds`, so a clock that does not move still ends the
+    /// wait.
     func waitForFocus(in target: Int) -> Bool {
-        var waited = 0
+        let start = system.monotonicNanoseconds()
+        let limit = UInt64(Self.focusWaitMilliseconds) * 1_000_000
+        let maxPauses = Self.focusWaitMilliseconds / Self.focusPollMilliseconds
+        var pauses = 0
         while !system.focusReady(in: target) {
-            guard waited < Self.focusWaitMilliseconds else { return false }
+            let now = system.monotonicNanoseconds()
+            let elapsed = now &- start  // a clock that went back reads as past the deadline: the wait ends
+            guard elapsed < limit, pauses < maxPauses else { return false }
             system.pause(milliseconds: Self.focusPollMilliseconds)
-            waited += Self.focusPollMilliseconds
+            pauses += 1
         }
         return true
     }
@@ -587,7 +661,15 @@ public final class ClipboardPasteRecorder: ClipboardPasteSystem {
 
     public func pause(milliseconds: Int) {
         pauses.append(milliseconds)
+        clockNanoseconds &+= pauseNanoseconds ?? UInt64(max(milliseconds, 0)) &* 1_000_000
     }
+
+    /// #2605 (QA q1598 n1): the fake monotonic clock; each `pause` moves it by `pauseNanoseconds`, or by the
+    /// milliseconds asked when that is nil (0: a clock that never moves).
+    public var clockNanoseconds: UInt64 = 1_000_000_000
+    public var pauseNanoseconds: UInt64?
+
+    public func monotonicNanoseconds() -> UInt64 { clockNanoseconds }
 
     public func foregroundWindow() -> Int {
         record("foreground")
@@ -707,6 +789,9 @@ public final class Win32ClipboardPasteSystem: ClipboardPasteSystem {
     }
 
     public func pause(milliseconds: Int) { Sleep(DWORD(clamping: milliseconds)) }
+
+    /// #2605 (QA q1598 n1): Dispatch's monotonic uptime clock.
+    public func monotonicNanoseconds() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 }
 
 /// #2571: the list window. WS_POPUP, WS_EX_TOPMOST, WS_EX_TOOLWINDOW; an EDIT child for the search, a STATIC for the
@@ -846,6 +931,7 @@ public final class ClipboardListWindow {
     public func hide() {
         guard visible else { return }
         visible = false
+        session.didHide()
         _ = KillTimer(window, Self.refreshTimerId)
         _ = ShowWindow(window, Win32.swHide)
         _ = "".withCString(encodedAs: UTF16.self) { SetWindowTextW(edit, $0) }

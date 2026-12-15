@@ -240,7 +240,7 @@ func historySelfTest(owner: Int) -> String? {
     let recorder = ClipboardPasteRecorder(foreground: 0x5150)
     var copies: [ClipboardItem] = []
     var reports: [String] = []
-    let session = ClipboardListSession(model: model, system: recorder, copy: { copies.append($0); return true })
+    let session = ClipboardListSession(model: model, system: recorder, copy: { copies.append($0); $1(true) })
     session.report = { reports.append($0) }
     session.willShow()
     guard model.rows.count == 2 else { return "history: the list shows \(model.rows.count) rows, expected 2" }
@@ -261,7 +261,7 @@ func historySelfTest(owner: Int) -> String? {
 
     var windowReports: [String] = []
     let windowSession = ClipboardListSession(model: ClipboardListModel(store: store),
-                                             system: ClipboardPasteRecorder(foreground: 0), copy: { _ in false })
+                                             system: ClipboardPasteRecorder(foreground: 0), copy: { $1(false) })
     guard let list = ClipboardListWindow.create(session: windowSession, report: { windowReports.append($0) }) else {
         return "history: the list window was not created (\(windowReports.joined(separator: ", ")))"
     }
@@ -501,6 +501,7 @@ func startLauncher(hotKeys: HotKeyRegistry, clipboard: ClipboardListener?) -> La
     // The rate cache goes to Foundation's UserDefaults, as the Mac's CurrencyService.shared does: a cache that a lost
     // write only refetches, so nothing here needs a flush at WM_ENDSESSION (QA q1578).
     let model = LauncherModel(currency: CurrencyService(defaults: .standard))
+    model.report = report  // #2605 (QA q1598 n3): a Start-menu scan that runs past 30 s is logged once
     guard let popup = LauncherPopup.create(model: model, listener: clipboard, report: report) else { return nil }
     // shortcut: settings.json is not read on Windows yet (W10), so nothing is stored and the launcher gets Windows'
     // default, Alt+Space. When W10 reads it, pass the decoded `SettingsKeys.launcherHotKey` value as `stored`.
@@ -525,7 +526,8 @@ func startClipboardList(hotKeys: HotKeyRegistry, clipboard: ClipboardListener?) 
         return nil
     }
     let session = ClipboardListSession(model: ClipboardListModel(store: clipboard.store),
-                                       system: Win32ClipboardPasteSystem(), copy: { clipboard.copy($0) })
+                                       system: Win32ClipboardPasteSystem(),
+                                       copy: { clipboard.copy($0, completion: $1) })
     session.report = report
     guard let list = ClipboardListWindow.create(session: session, report: report) else { return nil }
     // shortcut: as the launcher's, nothing is stored until W10 reads settings.json; `SettingsKeys.clipboardHotKey`

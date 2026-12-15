@@ -115,6 +115,12 @@ public final class LauncherModel {
     public nonisolated static let rescanAge: TimeInterval = 60
     /// #2600 (QA q1593 n1): the name of the Thread a scan runs on (the tests check the scan ran there).
     public nonisolated static let scanThreadName = "ProsperStartMenuScan"
+    /// #2605 (QA q1598 n3): a scan still running this long (seconds) after it started is logged once.
+    public nonisolated static let scanStallAge: TimeInterval = 30
+    /// #2605 (QA q1598 n3): where a stalled scan is told (main.swift: stderr).
+    public var report: (String) -> Void = { _ in }
+    /// #2605: the scan in flight was already logged as stalled.
+    private var stallReported = false
 
     private let preferences: any LauncherPreferences
     /// Nil: no currency step (the self-test and the tests; the shell passes one).
@@ -178,18 +184,34 @@ public final class LauncherModel {
     @discardableResult
     public func willShow() -> Bool {
         guard let source else { return false }
-        if scanTask != nil { return false }
+        if scanTask != nil {
+            reportStalledScan()
+            return false
+        }
         let now = clock()
         if let scannedAt {
             let age = now.timeIntervalSince(scannedAt)
             if age >= 0, age < Self.rescanAge { return false }
         }
         scannedAt = now
+        stallReported = false
         scanTask = Task { [weak self] in
             let entries = await Self.scanOffLoop(source)
             self?.scanFinished(entries)
         }
         return true
+    }
+
+    /// #2605 (QA q1598 n3): a show found the scan in flight. Once per scan, when it started `scanStallAge` ago or more
+    /// by `clock`, it is logged: while it runs no rescan starts, so a walk that hung (an offline redirected folder)
+    /// would otherwise leave the app rows stale for the process lifetime without a word. A clock set back (a negative
+    /// age) logs nothing.
+    private func reportStalledScan() {
+        guard !stallReported, let scannedAt else { return }
+        guard clock().timeIntervalSince(scannedAt) >= Self.scanStallAge else { return }
+        stallReported = true
+        report("launcher: the Start menu scan has run for over \(Int(Self.scanStallAge)) s (a folder may not answer); "
+            + "the app rows stay as they are and no new scan starts until it ends")
     }
 
     /// #2600 (QA q1593 n1): `source.scan()` on a new Thread (named `scanThreadName`), the caller suspended on a

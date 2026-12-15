@@ -58,16 +58,30 @@ final class ClipboardListTests: XCTestCase {
         var events: [String] = []
         var reports: [String] = []
         var copyResult = true
+        /// #2605: hold each copy's completion (an image row converting off the main queue) until `answer`.
+        var holdCopies = false
+        private(set) var held: [(Bool) -> Void] = []
+        var heldCount: Int { held.count }
+
+        func copy(_ item: ClipboardItem, _ completion: @escaping (Bool) -> Void) {
+            events.append("copy \(item.preview)")
+            if holdCopies { held.append(completion) } else { completion(copyResult) }
+        }
+
+        /// Answers the oldest held copy with `copied`.
+        func answer(_ copied: Bool) {
+            guard !held.isEmpty else { return XCTFail("no copy is held") }
+            let completion = held.removeFirst()
+            events.append("answer \(copied)")
+            completion(copied)
+        }
     }
 
     private func makeSession(_ store: FakeStore, foreground: Int = 0x1234,
                          harness: Harness) -> (ClipboardListSession, ClipboardPasteRecorder) {
         let recorder = ClipboardPasteRecorder(foreground: foreground)
         recorder.log = { harness.events.append($0) }
-        let session = ClipboardListSession(model: model(store), system: recorder) { item in
-            harness.events.append("copy \(item.preview)")
-            return harness.copyResult
-        }
+        let session = ClipboardListSession(model: model(store), system: recorder) { harness.copy($0, $1) }
         session.hideWindow = { harness.events.append("hide") }
         session.report = { harness.reports.append($0) }
         return (session, recorder)
@@ -257,6 +271,146 @@ final class ClipboardListTests: XCTestCase {
         XCTAssertEqual(recorder.calls, ["foreground"])
         XCTAssertEqual(harness.reports.count, 1)
         XCTAssertTrue(session.pasteTarget == 0x1234, "still open, the target is kept")
+    }
+
+    /// #2605: a copy that answers later (an image row's DIB converted off the main queue) holds the hide and the paste
+    /// until its completion; a second Enter meanwhile is ignored (no second copy, the action `.none`); the success
+    /// then hides, restores and pastes, moves the row to the top and tells the outcome.
+    func testHeldCopyPastesOnlyWhenItAnswersAndASecondEnterIsIgnored() {
+        let store = FakeStore([row("image row")])
+        let harness = Harness()
+        harness.holdCopies = true
+        let (session, recorder) = makeSession(store, harness: harness)
+        var outcomes: [ClipboardPasteOutcome] = []
+        session.onOutcome = { outcomes.append($0) }
+        session.willShow()
+        let item = store.items.first ?? row("missing")
+        XCTAssertEqual(session.key(.enter), .copyAndPaste(item))
+        XCTAssertEqual(harness.events, ["foreground", "copy image row"], "hidden or pasted before the copy answered")
+        XCTAssertTrue(session.copyPending)
+        XCTAssertTrue(session.lastOutcome == nil)
+        XCTAssertEqual(session.key(.enter), ClipboardListAction.none, "a second Enter while the copy runs")
+        XCTAssertEqual(harness.heldCount, 1, "a second copy was started")
+        XCTAssertEqual(store.pastedCalls, [], "moved to the top before the copy answered")
+        harness.answer(true)
+        XCTAssertEqual(harness.events, ["foreground", "copy image row", "answer true", "hide", "restore \(0x1234)",
+                                        "facts \(0x1234)", "focus \(0x1234)", "send 4"])
+        XCTAssertEqual(recorder.batches.count, 1)
+        XCTAssertEqual(session.lastOutcome, .pasted)
+        XCTAssertEqual(outcomes, [.pasted])
+        XCTAssertFalse(session.copyPending)
+        XCTAssertEqual(store.pastedCalls, [item.id])
+        XCTAssertEqual(harness.reports, [])
+    }
+
+    /// #2605: `copyAndPaste` itself (not only the key) starts no second copy while this show's copy runs: nil, nothing.
+    func testCopyAndPasteWhilePendingStartsNothing() {
+        let store = FakeStore([row("image row")])
+        let harness = Harness()
+        harness.holdCopies = true
+        let (session, _) = makeSession(store, harness: harness)
+        session.willShow()
+        let item = store.items.first ?? row("missing")
+        XCTAssertTrue(session.copyAndPaste(item) == nil, "an outcome before the copy answered")
+        XCTAssertTrue(session.copyAndPaste(item) == nil)
+        XCTAssertEqual(harness.heldCount, 1, "a second copy was started while the first ran")
+        harness.answer(true)
+        XCTAssertEqual(session.lastOutcome, .pasted)
+    }
+
+    /// #2605: a held copy that answers false (the PNG did not convert; #2606 a clipboard that moved meanwhile) is
+    /// reported with the list left open and nothing pasted or moved; Enter works again after it.
+    func testHeldCopyThatFailsReportsAndEnterWorksAgain() {
+        let store = FakeStore([row("image row")])
+        let harness = Harness()
+        harness.holdCopies = true
+        let (session, recorder) = makeSession(store, harness: harness)
+        session.willShow()
+        session.key(.enter)
+        harness.answer(false)
+        XCTAssertEqual(harness.events, ["foreground", "copy image row", "answer false"], "hidden after a failed copy")
+        XCTAssertEqual(session.lastOutcome, .copyFailed)
+        XCTAssertEqual(recorder.batches.count, 0)
+        XCTAssertEqual(store.pastedCalls, [])
+        XCTAssertEqual(harness.reports.count, 1)
+        XCTAssertTrue(harness.reports.first?.contains("failed") == true)
+        XCTAssertTrue(session.pasteTarget == 0x1234, "still open, the target is kept")
+        XCTAssertFalse(session.copyPending)
+        session.key(.enter)
+        XCTAssertEqual(harness.heldCount, 1, "Enter after the failure did not copy again")
+    }
+
+    /// #2605: the list hidden (Esc, lost focus) before the held copy answered: the row is on the clipboard (moved to
+    /// the top) but nothing is restored or pasted, reported; no second hide.
+    func testCopyAnsweringAfterTheListHidPastesNothing() {
+        let store = FakeStore([row("image row")])
+        let harness = Harness()
+        harness.holdCopies = true
+        let (session, recorder) = makeSession(store, harness: harness)
+        session.willShow()
+        let item = store.items.first ?? row("missing")
+        session.key(.enter)
+        session.didHide()
+        harness.answer(true)
+        XCTAssertEqual(session.lastOutcome, .copiedOnly)
+        XCTAssertEqual(harness.events, ["foreground", "copy image row", "answer true"])
+        XCTAssertEqual(recorder.batches.count, 0)
+        XCTAssertEqual(store.pastedCalls, [item.id], "the copied row did not move to the top")
+        XCTAssertEqual(harness.reports.count, 1)
+        XCTAssertTrue(harness.reports.first?.contains("closed") == true)
+    }
+
+    /// #2605: the list shown again (over another window) before the first show's held copy answered: Enter works in
+    /// the new show; the old copy's answer pastes nothing, the new one pastes into the new show's window.
+    func testCopyFromAnEarlierShowDoesNotPasteIntoTheNewShow() {
+        let store = FakeStore([row("image row")])
+        let harness = Harness()
+        harness.holdCopies = true
+        let (session, recorder) = makeSession(store, harness: harness)
+        session.willShow()
+        session.key(.enter)
+        recorder.foreground = 0x5678
+        session.willShow()
+        XCTAssertFalse(session.copyPending, "the old show's copy blocked Enter in the new show")
+        session.key(.enter)
+        XCTAssertEqual(harness.heldCount, 2)
+        harness.answer(true)
+        XCTAssertEqual(session.lastOutcome, .copiedOnly, "the old show's copy pasted")
+        XCTAssertEqual(recorder.batches.count, 0)
+        XCTAssertTrue(session.copyPending, "the old copy's answer cleared the new show's pending copy")
+        harness.answer(true)
+        XCTAssertEqual(session.lastOutcome, .pasted)
+        XCTAssertEqual(recorder.restored, [0x5678])
+        XCTAssertEqual(recorder.batches.count, 1)
+    }
+
+    /// #2605 (QA q1598 n1): the focus wait is 50 ms of wall clock: with each Sleep(5) taking 15.6 ms (Windows' default
+    /// timer resolution) it pauses 4 times, not 10 (the old count of the milliseconds asked held about 160 ms).
+    func testFocusWaitIsAWallClockDeadline() {
+        let store = FakeStore([row("only")])
+        let harness = Harness()
+        let (session, recorder) = makeSession(store, harness: harness)
+        recorder.focusLateProbes = nil
+        recorder.pauseNanoseconds = 15_600_000
+        session.willShow()
+        XCTAssertEqual(session.copyAndPaste(store.items.first ?? row("missing")), .pasted)
+        XCTAssertEqual(recorder.pauses.count, 4)
+        XCTAssertEqual(recorder.batches.count, 1)
+        XCTAssertEqual(harness.reports.count, 1)
+    }
+
+    /// #2605: a clock that never moves still ends the wait, after `focusWaitMilliseconds / focusPollMilliseconds`
+    /// pauses (the focus would show only at the 101st probe).
+    func testFocusWaitEndsWithAFrozenClock() {
+        let store = FakeStore([row("only")])
+        let harness = Harness()
+        let (session, recorder) = makeSession(store, harness: harness)
+        recorder.focusLateProbes = 100
+        recorder.pauseNanoseconds = 0
+        session.willShow()
+        XCTAssertEqual(session.copyAndPaste(store.items.first ?? row("missing")), .pasted)
+        XCTAssertEqual(recorder.pauses.count, 10)
+        XCTAssertEqual(harness.reports.count, 1, "the wait ended without the focus: reported")
     }
 
     /// Ctrl+P toggles the selected row's pin through the store: pinned, it moves first; again, it is unpinned.
@@ -477,7 +631,7 @@ final class ClipboardListTests: XCTestCase {
         store.addText("older text")
         store.addText("newer text")
         let list = ClipboardListModel(store: store)
-        let session = ClipboardListSession(model: list, system: ClipboardPasteRecorder(foreground: 0x1234)) { _ in true }
+        let session = ClipboardListSession(model: list, system: ClipboardPasteRecorder(foreground: 0x1234)) { $1(true) }
         session.willShow()
         session.key(.down)
         let older = list.selectedItem ?? row("missing")
