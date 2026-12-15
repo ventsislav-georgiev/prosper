@@ -362,8 +362,9 @@ protocol ModeBHostControl: AnyObject {
 
 /// Runs the broker decision whenever the records change (launch, the registry, the identity store): the host always
 /// gets the records; on the first record the agent is registered (after an update, #2657: an old broker is asked to
-/// quit, and only a changed plist or a broker that does not answer is registered again) and the host started, on the last removed the agent is unregistered and the host stopped. Between those, nothing is
-/// re-registered. A failed register or unregister leaves `active` as it was, so the next apply runs the decision again.
+/// quit, and only a changed plist or a broker that does not answer is registered again) and the host started; on the
+/// last removed the agent is unregistered and the host stopped. Between those, nothing is re-registered. A failed
+/// register or unregister leaves `active` as it was, so the next apply runs the decision again.
 final class ModeBBrokerLifecycle {
     /// Where the CFBundleVersion of the last successful register (or, #2657, build check) is kept.
     static let versionKey = "extensionModeBBrokerVersion"
@@ -501,7 +502,9 @@ final class BrokerCheckInLoop: @unchecked Sendable {
         /// The broker has no host pin (a dev or ad-hoc build): it answered the checkIn with false.
         case noPin = "no pin"
         /// The broker's host requirement refused this Prosper's signature: the message failed with
-        /// NSXPCConnectionCodeSigningRequirementFailure (FoundationErrors.h: 4102).
+        /// NSXPCConnectionCodeSigningRequirementFailure (FoundationErrors.h: 4102). Unconfirmed on a real mismatch:
+        /// the broker sets the requirement on its side, so the host may see 4099 (invalidated) instead, which keeps
+        /// the backoff.
         case peerRefused = "peer refused"
 
         /// The cause a checkIn message error names, nil for any other error (transient: the loop backs off).
@@ -776,7 +779,11 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
     /// #2657: parks the loop on a named refusal and logs it once.
     private static func parked(_ loop: BrokerCheckInLoop, attempt: Int, cause: BrokerCheckInLoop.Refusal) {
         guard loop.refused(attempt: attempt, cause: cause) else { return }
-        log.error("broker refused the checkIn (\(cause.rawValue, privacy: .public)): mode (b) extensions cannot reach Prosper; not checking in again until the mode (b) records change or Prosper restarts")
+        // One literal (os Logger takes no `+`): the backslash joins the lines.
+        log.error("""
+            broker refused the checkIn (\(cause.rawValue, privacy: .public)): mode (b) extensions cannot reach \
+            Prosper; not checking in again until the mode (b) records change or Prosper restarts
+            """)
     }
 
     /// #2657: the running broker's build, over the host connection `start` opened. Answered once on the main queue: the
