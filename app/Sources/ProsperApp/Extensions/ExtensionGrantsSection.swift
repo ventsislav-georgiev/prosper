@@ -94,6 +94,9 @@ private struct GrantRowView: View {
             if row.switchable, row.kind == .feed {
                 GrantScopeEditor(model: model, row: row)
             }
+            if row.grant == .feedLedger, model.showsLedgerFile {
+                LedgerFileRow(model: model)
+            }
             if let answerShown = actionAnswer {
                 HStack(spacing: sz(12)) {
                     Text(verbatim: answerShown).font(Neon.font(.caption)).foregroundStyle(Neon.magenta)
@@ -109,6 +112,28 @@ private struct GrantRowView: View {
 
     /// An action grant's answer line (also for a refused or unanswered one); nil for any other kind.
     private var actionAnswer: String? { row.kind == .action ? ExtensionGrantText.answer(row.answer) : nil }
+}
+
+/// #2663: feed.ledger's file: the file set now (or none), "Ledger file…" (the model's chooser seam) and Clear.
+private struct LedgerFileRow: View {
+    @ObservedObject var model: ExtensionGrantsModel
+
+    static let buttonTitle = "Ledger file…"
+
+    var body: some View {
+        HStack(spacing: sz(8)) {
+            Text(verbatim: model.ledgerPath.map { OutsideText.shown($0, max: 80) } ?? "No ledger file set")
+                .font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+                .lineLimit(1).truncationMode(.middle)
+            Button(Self.buttonTitle) { model.pickLedgerFile() }
+                .rowAction()
+                .help("Choose the agent kit's ledger file; Prosper opens it read-only for this extension")
+            if model.ledgerPath != nil {
+                Button("Clear") { model.clearLedgerFile() }.rowAction()
+            }
+            Spacer(minLength: 0)
+        }
+    }
 }
 
 /// A feed grant's scope: All applies at once; Groups or Names take a comma-separated list, applied on Return or Apply.

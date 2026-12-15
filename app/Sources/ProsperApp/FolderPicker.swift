@@ -17,4 +17,21 @@ enum FolderPicker {
             MainActor.assumeIsolated { done(resp == .OK ? panel.url : nil) }
         }
     }
+
+    /// #2663: one file (not a folder) from the same non-modal chooser, hidden files shown (the agent kit's ledger lives in
+    /// a dot folder). Never shown under XCTest: `done(nil)` there.
+    @MainActor
+    static func chooseFile(message: String, _ done: @escaping @MainActor (URL?) -> Void) {
+        guard NSClassFromString("XCTestCase") == nil else { return done(nil) }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.message = message
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { resp in
+            MainActor.assumeIsolated { done(resp == .OK ? panel.url : nil) }
+        }
+    }
 }

@@ -144,12 +144,21 @@ final class ExtensionGrantsModel: ObservableObject {
 
     private var bag: Set<AnyCancellable> = []
 
+    /// #2663: where the record's ledger file is set (feed.ledger's "Ledger file…" row), and the file set now.
+    let ledgerPaths: ExtensionLedgerPaths
+    @Published private(set) var ledgerPath: String?
+    /// #2663 seam: the file chooser. The app's is FolderPicker.chooseFile (no panel under XCTest); rows set their own.
+    var chooseLedgerFile: @MainActor (@escaping @MainActor (URL?) -> Void) -> Void = { done in
+        FolderPicker.chooseFile(message: ExtensionGrantsModel.ledgerPickerMessage, done)
+    }
+
     init(holder: GrantHolder, store: ExtensionGrantStore, log: ExtensionAuditLog?,
-         center: NotificationCenter = .default, timeZone: TimeZone = .current) {
+         center: NotificationCenter = .default, timeZone: TimeZone = .current, ledgerPaths: ExtensionLedgerPaths = .shared) {
         self.holder = holder
         self.store = store
         self.log = log
         self.timeZone = timeZone
+        self.ledgerPaths = ledgerPaths
         // A revoke or scope change made elsewhere (ctl, the registry's untrust or uninstall, an update) shows at once.
         // Moved to main before any closure of this (main-actor) type runs: the store posts on the caller's thread, and
         // later phases revoke off main (a main-isolated closure called off main traps under Swift 6).
@@ -204,6 +213,7 @@ final class ExtensionGrantsModel: ObservableObject {
                                      switchable: switchable && requested)
         }
         audit = auditRows()
+        ledgerPath = ledgerPaths.path(holder.id)
     }
 
     // MARK: actions
@@ -286,6 +296,48 @@ final class ExtensionGrantsModel: ObservableObject {
         reload()
     }
 
+    // MARK: the ledger file (#2663)
+
+    static let ledgerPickerMessage = "Choose the agent kit's ledger file (SQLite). Prosper opens it read-only."
+    static let ledgerRefused = "That file cannot be given to extensions: it is a secret path or inside ~/.claude"
+    static let ledgerSetReason = "ledger file set in Settings"
+    static let ledgerClearedReason = "ledger file cleared in Settings"
+
+    /// The "Ledger file…" row shows: a trusted user extension that requests feed.ledger.
+    var showsLedgerFile: Bool { holder.trusted && !holder.isSystem && holder.requested.contains(.feedLedger) }
+
+    /// "Ledger file…": the chooser, then `setLedgerFile` with what was picked (nil: cancelled).
+    func pickLedgerFile() {
+        chooseLedgerFile { [weak self] url in self?.setLedgerFile(url) }
+    }
+
+    /// The picked file becomes the record's ledger file; a secret path or one inside ~/.claude is refused, and a
+    /// cancel (nil) changes nothing. The audit line carries no path.
+    func setLedgerFile(_ url: URL?) {
+        guard let url else { return }
+        guard showsLedgerFile else {
+            status = refusal(.feedLedger)
+            return
+        }
+        guard ledgerPaths.set(holder.id, url.path) else {
+            status = Self.ledgerRefused
+            return
+        }
+        log?.append(ext: holder.id, grant: Grant.feedLedger.rawValue, op: "ledger", outcome: "ok",
+                    detail: .reason(Self.ledgerSetReason))
+        status = "Ledger file: \(url.lastPathComponent)"
+        reload()
+    }
+
+    /// "Clear": the record has no ledger file; ledger.questions answers failed until one is set.
+    func clearLedgerFile() {
+        guard ledgerPath != nil, ledgerPaths.set(holder.id, nil) else { return }
+        log?.append(ext: holder.id, grant: Grant.feedLedger.rawValue, op: "ledger", outcome: "ok",
+                    detail: .reason(Self.ledgerClearedReason))
+        status = "Ledger file cleared"
+        reload()
+    }
+
     // MARK: helpers
 
     private func refusal(_ grant: Grant) -> String {
@@ -309,7 +361,7 @@ final class ExtensionGrantsModel: ObservableObject {
     }
 
     /// Ops whose detail is a host-made reason; any other op's detail is shown only when it is a length.
-    nonisolated static let reasonOps: Set<String> = ["grant", "revoke", "restore", "scope", "reset"]
+    nonisolated static let reasonOps: Set<String> = ["grant", "revoke", "restore", "scope", "reset", "ledger"]
 
     /// One audit entry as shown: time, op, grant, session, outcome, and a detail that is a length ("length N") or,
     /// for a grant change, its reason. Every field is outside data once on disk, so each is cleaned and cut again.

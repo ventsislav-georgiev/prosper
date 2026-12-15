@@ -43,6 +43,8 @@ tag from the now-released section and put it on the new top draft.
   opened. (#2631)
 - Extensions: an extension's app you have allowed to read terminals can watch a session's terminal live, read only.
   It stops watching when you revoke the grant, when the app quits or when the session ends. (#2630)
+- Extensions: an extension's app you have allowed to read your ledger can list the agent kit's open questions from
+  the ledger file you pick for it in Settings > Extensions (opened read-only), and hears when the file changes. (#2663)
 - Extensions: Lua extensions can read your sessions, their open questions and pull requests, and the account pool
   status, and hear when they change, once you grant them access in the extension's Grants. (#2622)
 - Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when

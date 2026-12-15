@@ -123,7 +123,8 @@ struct LiveExtensionFeedSources: ExtensionFeedSources {
 // MARK: - the pull feeds
 
 /// The four pull feeds, their scope filter, the field strip and the limits (section 4). Over a limit the reply is cut,
-/// never failed. #2631: refs.list and files.open are served by `files` (ExtensionFiles).
+/// never failed. #2631: refs.list and files.open are served by `files` (ExtensionFiles); #2663: ledger.questions by
+/// `ledger` (ExtensionLedger).
 struct ExtensionFeeds: Sendable {
     static let maxRows = 2_000
     /// Strings in a row, a question's other fields, a PR: at most this many Unicode scalars (PanelBudget.cut's unit).
@@ -136,6 +137,8 @@ struct ExtensionFeeds: Sendable {
     let grants: ExtensionGrantStore
     /// #2631: refs.list and files.open (ExtensionFiles); the app's shared one unless a row gives its own.
     var files: ExtensionFiles = .shared
+    /// #2663: ledger.questions and the ledger.changed watch (ExtensionLedger); the app's unless a row gives its own.
+    var ledger: ExtensionLedger = .shared
 
     /// The handlers ExtensionXPCDispatch runs once the grant is held.
     func handlers() -> [Op: ExtensionXPCDispatch.Handler] {
@@ -147,6 +150,7 @@ struct ExtensionFeeds: Sendable {
             .ccpoolStatus: { _, _ in .success(feeds.ccpoolStatus()) },
             .refsList: { request, holder in await feeds.files.refsList(request, holder, feeds: feeds) },
             .filesOpen: { request, holder in await feeds.files.open(request, holder, feeds: feeds) },
+            .ledgerQuestions: { request, holder in await feeds.ledger.questions(request, holder) },
         ]
     }
 
@@ -380,6 +384,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
     static let sessionsInterval: TimeInterval = 0.25
     static let ccpoolInterval: TimeInterval = 1
     static let statePerSecond = 20
+    /// #2663: a burst of ledger file changes sends one ledger.changed this long after its last change.
+    static let ledgerDebounce: TimeInterval = 0.25
     static let dispatchSchedule: Schedule = { seconds, block in
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: block)
     }
@@ -421,6 +427,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
     private var stateSent: [String: [TimeInterval]] = [:]          // guarded by `lock`
     private var lastPool: CCPoolStatus?                            // guarded by `lock`
     private var poolTicking = false                                // guarded by `lock`
+    /// #2663: each record's ledger.changed debounce generation; only the newest wait sends.
+    private var ledgerGen: [String: UInt64] = [:]                  // guarded by `lock`
 
     init(feeds: ExtensionFeeds, now: @escaping Clock = { Date().timeIntervalSince1970 },
          schedule: @escaping Schedule = ExtensionFeedHub.dispatchSchedule, hop: Hop? = nil,
@@ -451,10 +459,16 @@ final class ExtensionFeedHub: @unchecked Sendable {
     }
 
     func unregister(_ id: UInt64) {
-        lock.withLock {
-            subs[id] = nil
+        let ledgerIdle: String? = lock.withLock {
+            let gone = subs.removeValue(forKey: id)
             resetIfIdleLocked()
+            // #2663: the record's last ledger.changed subscriber went: its file is watched no more
+            guard let gone, gone.events.contains(.ledgerChanged),
+                  !subs.values.contains(where: { $0.record == gone.record && $0.events.contains(.ledgerChanged) })
+            else { return nil }
+            return gone.record
         }
+        if let ledgerIdle { feeds.ledger.unwatch(record: ledgerIdle) }
         feeds.files.connectionEnded(id)   // #2631: its file handles stop counting
     }
 
@@ -487,8 +501,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
         let needsRows = !Set(events).isDisjoint(with: [.sessionsState, .prsChanged])
         let baseline = needsRows ? feeds.rows() : nil
         let pool = events.contains(.ccpoolChanged) ? feeds.sources.poolStatus() : nil
-        let done: (all: [Event], startTick: Bool)? = lock.withLock {
-            guard subs[id] != nil else { return nil }
+        let done: (all: [Event], startTick: Bool, record: String)? = lock.withLock {
+            guard let record = subs[id]?.record else { return nil }
             subs[id]?.events.formUnion(events)
             if let baseline, lastStates == nil { setBaselineLocked(baseline) }
             var start = false
@@ -497,10 +511,15 @@ final class ExtensionFeedHub: @unchecked Sendable {
                 lastPool = pool
                 start = true
             }
-            return (all: (subs[id]?.events ?? []).sorted { $0.rawValue < $1.rawValue }, startTick: start)
+            return (all: (subs[id]?.events ?? []).sorted { $0.rawValue < $1.rawValue }, startTick: start, record: record)
         }
         guard let done else { return .failure(ReplyError(code: .failed, message: "the connection is gone")) }
         if done.startTick { schedulePoolTick() }
+        // #2663: the record's ledger file is watched while a connection of it subscribes to ledger.changed
+        if events.contains(.ledgerChanged) {
+            let record = done.record
+            feeds.ledger.watch(record: record) { [weak self] in self?.ledgerDidChange(record: record) }
+        }
         return .success(.object(["events": .array(done.all.map { .string($0.rawValue) })]))
     }
 
@@ -569,6 +588,25 @@ final class ExtensionFeedHub: @unchecked Sendable {
         }
         if changed { ccpoolDidChange() }
         if again { schedulePoolTick() }
+    }
+
+    /// #2663: record `record`'s ledger file (or its -wal) changed. Debounced: each change restarts a ledgerDebounce
+    /// wait, and only the last wait of a burst sends one ledger.changed{} to the record's subscribers that hold
+    /// feed.ledger at send time. The extension pulls ledger.questions again.
+    func ledgerDidChange(record: String) {
+        let gen: UInt64? = lock.withLock {
+            guard subs.values.contains(where: { $0.record == record && $0.events.contains(.ledgerChanged) }) else {
+                return nil
+            }
+            let g = (ledgerGen[record] ?? 0) &+ 1
+            ledgerGen[record] = g
+            return g
+        }
+        guard let gen else { return }
+        schedule(Self.ledgerDebounce) { [weak self] in
+            guard let self, self.lock.withLock({ self.ledgerGen[record] == gen }) else { return }
+            self.deliver(.ledgerChanged, session: nil, record: record) { _ in .object([:]) }
+        }
     }
 
     // MARK: private
@@ -650,11 +688,13 @@ final class ExtensionFeedHub: @unchecked Sendable {
     /// Sends `event` to every connection subscribed to it whose record holds the event's grant NOW (looked up at send
     /// time), whose scope covers `session` (nil: a list the data filters itself), and, for sessions.state, whose
     /// extension is under statePerSecond. `data` builds the payload per holder; nil skips that connection.
-    private func deliver(_ event: Event, session: GrantSession?, rateLimited: Bool = false,
+    private func deliver(_ event: Event, session: GrantSession?, rateLimited: Bool = false, record: String? = nil,
                          data: (GrantHolder) -> JSONValue?) {
         guard let grant = ExtensionXPCDispatch.grant(for: event) else { return }
+        // #2663: `record`: only that record's connections (a ledger file is one record's)
         let (targets, lookup) = lock.withLock {
-            (subs.filter { $0.value.events.contains(event) }.sorted { $0.key < $1.key }, holderOf)
+            (subs.filter { $0.value.events.contains(event) && (record == nil || $0.value.record == record) }
+                .sorted { $0.key < $1.key }, holderOf)
         }
         for (id, sub) in targets {
             // #2622: a connection with its own lookup (a Lua extension) never falls back to the host's.
