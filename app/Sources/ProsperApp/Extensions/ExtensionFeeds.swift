@@ -19,8 +19,9 @@ protocol ExtensionFeedSources: Sendable {
     func poolStatus() -> CCPoolStatus?
 }
 
-/// The island's latest `--ls-json` array per socket dir (AgentIsland.sessions records every list it maps: a poll, a
-/// follow line, a shim's list). Storing is a reference copy; the bytes are compared only once a listener is set (the
+/// The island poller's latest `--ls-json` array per socket dir (AgentIsland.sessions offers every list it maps: a poll,
+/// a follow line, a shim's list, the phone server's). Only the dirs the island poller last listed (prune(keeping:))
+/// feed extensions (#2659): a list of any other dir is ignored. Storing is a reference copy; the bytes are compared only once a listener is set (the
 /// mode (b) host's feed hub), so the island pays nothing with no mode (b) record. A `-lj` fallback (no JSON array)
 /// keeps the dir's last array. Thread-safe: the island records on its poll queue.
 final class ExtensionFeedIslandRows: @unchecked Sendable {
@@ -29,16 +30,21 @@ final class ExtensionFeedIslandRows: @unchecked Sendable {
     private let lock = NSLock()
     private var byDir: [String: Data] = [:]                 // guarded by `lock`
     private var listener: (@Sendable () -> Void)?           // guarded by `lock`
+    private var kept: Set<String> = []                      // guarded by `lock`: the dirs the island poller last listed
 
     /// Called once per change of any dir's array, off the main thread.
     func setListener(_ l: (@Sendable () -> Void)?) { lock.withLock { listener = l } }
 
+    /// Stores `dir`'s array only when the island poller lists that dir (the last prune(keeping:) named it): the phone
+    /// server lists dirs the island does not poll, and those must not flash through the feeds. Before the first prune
+    /// nothing is stored (the poller's first tick prunes before it lists).
     func record(_ json: Data, dir: String) {
         // A JSON array starts with "[" after optional whitespace; anything else (empty, the -lj fallback) is not stored.
         guard let first = json.first(where: { !($0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09) }), first == 0x5B else {
             return
         }
         let notify: (@Sendable () -> Void)? = lock.withLock {
+            guard kept.contains(dir) else { return nil }
             guard let listener else { byDir[dir] = json; return nil }
             guard byDir[dir] != json else { return nil }
             byDir[dir] = json
@@ -49,9 +55,11 @@ final class ExtensionFeedIslandRows: @unchecked Sendable {
 
     /// #2659: forgets every dir not in `dirs` (the island polls it no more: a settings change, an isolated dir gone), so
     /// its sessions leave sessions.list, prs.list and the questions scope. The listener runs once when a dir went. Called
-    /// by the island poller every tick with the dirs it reads: one lock and a scan of at most a few keys.
+    /// by the island poller every tick with the dirs it reads: one lock and a scan of at most a few keys. It also sets
+    /// the dirs record(_:dir:) accepts: only the island poller's dirs feed extensions.
     func prune(keeping dirs: [String]) {
         let notify: (@Sendable () -> Void)? = lock.withLock {
+            kept = Set(dirs)
             let gone = byDir.keys.filter { !dirs.contains($0) }
             guard !gone.isEmpty else { return nil }
             for d in gone { byDir[d] = nil }

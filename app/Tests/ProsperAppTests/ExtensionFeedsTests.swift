@@ -488,6 +488,7 @@ final class ExtensionFeedsTests: XCTestCase {
             var value: Int { lock.withLock { n } }
         }
         let calls = Count()
+        rows.prune(keeping: ["/Users/example/d"])
         rows.record(Data(#"[{"name":"api"}]"#.utf8), dir: "/Users/example/d")
         rows.setListener { calls.bump() }
         rows.record(Data(#"[{"name":"api"}]"#.utf8), dir: "/Users/example/d")
@@ -542,6 +543,7 @@ final class ExtensionFeedsTests: XCTestCase {
     func testAPrunedDirDropsItsRowsAndCallsTheListenerOnce() {
         let rows = ExtensionFeedIslandRows()
         let a = Data(#"[{"name":"api"}]"#.utf8), b = Data(#"[{"name":"api-qa"}]"#.utf8)
+        rows.prune(keeping: ["/Users/example/a", "/Users/example/b"])
         rows.record(a, dir: "/Users/example/a")
         rows.record(b, dir: "/Users/example/b")
         let calls = Count()
@@ -560,12 +562,49 @@ final class ExtensionFeedsTests: XCTestCase {
         // A list-only poller over a fake list: no dch, no stat of a real socket dir, no follow child.
         let gone = "/Users/example/gone-\(UUID().uuidString)"
         let bytes = Data("[{\"name\":\"api-\(UUID().uuidString)\"}]".utf8)
+        ExtensionFeedIslandRows.shared.prune(keeping: [gone])
         ExtensionFeedIslandRows.shared.record(bytes, dir: gone)
         XCTAssertTrue(ExtensionFeedIslandRows.shared.snapshot().contains(bytes))
         let poller = AgentIslandPoller(now: { 1_000 }, dirs: { ["/Users/example/kept"] }, list: { _, _ in [] },
                                        followStart: { _, _, _, _ in nil }, followBinary: { "dch 0" }, listOnly: { true })
         _ = poller.tick()
         XCTAssertFalse(ExtensionFeedIslandRows.shared.snapshot().contains(bytes), "a dir the island no longer reads leaves the feeds")
+    }
+
+    func testARecordForADirTheIslandDoesNotPollIsIgnoredAndItsListenerStaysQuiet() {
+        let rows = ExtensionFeedIslandRows()
+        let calls = Count()
+        rows.setListener { calls.bump() }
+        let a = Data(#"[{"name":"api"}]"#.utf8)
+        rows.record(a, dir: "/Users/example/phone")
+        XCTAssertTrue(rows.snapshot().isEmpty, "before the first prune nothing is stored")
+        XCTAssertEqual(calls.value, 0)
+        rows.prune(keeping: ["/Users/example/island"])
+        rows.record(a, dir: "/Users/example/phone")
+        XCTAssertTrue(rows.snapshot().isEmpty, "a dir outside the kept set is ignored")
+        XCTAssertEqual(calls.value, 0, "and its listener does not fire")
+    }
+
+    func testARecordForAKeptDirIsStored() {
+        let rows = ExtensionFeedIslandRows()
+        let d = "/Users/example/island"
+        let a = Data(#"[{"name":"api"}]"#.utf8)
+        rows.prune(keeping: [d])
+        rows.record(a, dir: d)
+        XCTAssertEqual(rows.snapshot(), [a])
+    }
+
+    func testADirRemovedByALaterPruneDropsItsRowsAndRefusesNewRecords() {
+        let rows = ExtensionFeedIslandRows()
+        let d = "/Users/example/island", e = "/Users/example/other"
+        let a = Data(#"[{"name":"api"}]"#.utf8), b = Data(#"[{"name":"api-qa"}]"#.utf8)
+        rows.prune(keeping: [d, e])
+        rows.record(a, dir: d)
+        rows.record(b, dir: e)
+        rows.prune(keeping: [e])
+        XCTAssertEqual(rows.snapshot(), [b], "the removed dir's rows went")
+        rows.record(a, dir: d)
+        XCTAssertEqual(rows.snapshot(), [b], "a removed dir refuses new records")
     }
 
     func testQuestionsOfASessionNoRowHasAreDropped() {

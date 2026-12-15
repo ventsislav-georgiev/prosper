@@ -21,6 +21,12 @@
   {"name": "N2f-questions-changed-unfiltered", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
    "old": ".array(Self.questionsJSON(liveQuestions(rows: rows)[session] ?? [], session: nil))", "new": ".array(Self.questionsJSON(sources.questions()[session] ?? [], session: nil))", "expect": "killed"},
   {"name": "N4-pushes-on-a-concurrent-queue", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
-   "old": "pushRun(sub.queue) {", "new": "pushRun(DispatchQueue.global(qos: .utility)) {", "expect": "killed"}
+   "old": "pushRun(sub.queue) {", "new": "pushRun(DispatchQueue.global(qos: .utility)) {", "expect": "killed"},
+  {"name": "N5a-record-ignores-the-kept-set", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "            guard kept.contains(dir) else { return nil }\n", "new": "", "expect": "killed"},
+  {"name": "N5b-prune-does-not-set-the-kept-set", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "            kept = Set(dirs)\n", "new": "", "expect": "killed"},
+  {"name": "N5c-prune-only-adds-to-the-kept-set", "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "            kept = Set(dirs)\n", "new": "            kept.formUnion(dirs)\n", "expect": "killed"}
  ]
 }
