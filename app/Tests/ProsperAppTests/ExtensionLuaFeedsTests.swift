@@ -40,7 +40,21 @@ private final class DeliverRecorder: @unchecked Sendable {
     var deliver: ExtensionLuaFeeds.Deliver {
         { [self] id, event, json in lock.withLock { _got.append((id, event, json)) } }
     }
+
+    /// #2660: a reconcile hands pushes on through the connection's lane (a task), so a row waits for them: true once
+    /// `n` pushes of `event` arrived, false after 5 s.
+    func waitFor(_ event: String, _ n: Int = 1) -> Bool {
+        let end = Date().addingTimeInterval(5)
+        while of(event).count < n {
+            if Date() > end { return false }
+            usleep(2_000)
+        }
+        return true
+    }
 }
+
+/// #2660: an object a lane's handler holds, to see the lane's task let it go.
+private final class HandlerToken: @unchecked Sendable {}
 
 /// The rig: sources, store, clock, and a hub whose pushes run in place (on the connection's queue, synchronously).
 private struct FeedRig {
@@ -50,7 +64,7 @@ private struct FeedRig {
     let hub: ExtensionFeedHub
     let feeds: ExtensionLuaFeeds
 
-    init(store: ExtensionGrantStore) {
+    init(store: ExtensionGrantStore, audit: ExtensionAuditLog? = nil) {
         let src = FeedSources()
         src.rows = [Self.row("api", group: "work"), Self.row("api-qa", group: "qa"), Self.row("docs")]
         let clock = FeedClock()
@@ -61,7 +75,7 @@ private struct FeedRig {
         self.store = store
         self.clock = clock
         self.hub = hub
-        self.feeds = ExtensionLuaFeeds(hub: hub)
+        self.feeds = ExtensionLuaFeeds(hub: hub, audit: audit)
     }
 
     static func row(_ name: String, group: String? = nil, state: String = "idle", meta: JSONValue? = nil) -> JSONValue {
@@ -241,6 +255,50 @@ final class ExtensionLuaFeedsHostTests: XCTestCase {
         XCTAssertEqual(r.feeds.call(extensionID: ext, op: "sessions.list", session: nil).error, nil)
     }
 
+    /// #2660: a refusal writes the "refused" line ExtensionActions writes (ext, grant, op, session, the code as the
+    /// reason): not_granted once, out_of_scope once. An answered call writes none, nor does an unsupported op or an
+    /// extension that is not live.
+    func testRefusedCallsWriteOneAuditLineEach() throws {
+        let audit = ExtensionAuditLog(directory: tempDir("lua-feeds-audit"))
+        let r = FeedRig(store: ExtensionGrantStore(defaults: scratchDefaults("lua-feeds-audit"), center: NotificationCenter()),
+                        audit: audit)
+        r.src.questionsBy = ["api": [Question(qid: "q1", text: "ship?", state: "OPEN")]]
+        let rt = try lua(r)
+        XCTAssertEqual(try both(rt, #"host.feed.questions{ session = "api" }"#), "nil|not_granted")
+        XCTAssertEqual(audit.read(limit: 10).count, 1)
+        let refused = try XCTUnwrap(audit.read(limit: 10).last)
+        XCTAssertEqual([refused.ext, refused.grant, refused.op, refused.session, refused.outcome, refused.detail],
+                       [ext, "feed.questions", "questions.list", "api", "refused", "not_granted"])
+
+        XCTAssertTrue(r.store.setGrant(holder, .feedQuestions, true))
+        XCTAssertEqual(try both(rt, #"host.feed.questions{ session = "api" }"#), "table")
+        XCTAssertEqual(try both(rt, "host.feed.questions()"), "table")
+        XCTAssertEqual(audit.read(limit: 10).count, 1, "an answered call writes no line")
+
+        XCTAssertTrue(r.store.setScope(holder, .feedQuestions, .names(["docs"])))
+        XCTAssertEqual(try both(rt, #"host.feed.questions{ session = "api" }"#), "nil|out_of_scope")
+        XCTAssertEqual(audit.read(limit: 10).count, 2)
+        let scoped = try XCTUnwrap(audit.read(limit: 10).last)
+        XCTAssertEqual([scoped.ext, scoped.grant, scoped.op, scoped.session, scoped.outcome, scoped.detail],
+                       [ext, "feed.questions", "questions.list", "api", "refused", "out_of_scope"])
+
+        XCTAssertEqual(r.feeds.call(extensionID: ext, op: "refs.list", session: nil).error, "unsupported")
+        XCTAssertEqual(r.feeds.call(extensionID: "com.example.gone", op: "sessions.list", session: nil).error, "not_granted")
+        XCTAssertEqual(audit.read(limit: 10).count, 2, "unsupported and not live write no line")
+    }
+
+    /// #2660: a call with no session writes the line without one.
+    func testANotGrantedCallWithoutASessionWritesNoSession() throws {
+        let audit = ExtensionAuditLog(directory: tempDir("lua-feeds-audit-nosession"))
+        let r = FeedRig(store: ExtensionGrantStore(defaults: scratchDefaults("lua-feeds-audit"), center: NotificationCenter()),
+                        audit: audit)
+        XCTAssertEqual(try both(try lua(r), "host.feed.ccpool()"), "nil|not_granted")
+        let line = try XCTUnwrap(audit.read(limit: 10).last)
+        XCTAssertEqual(audit.read(limit: 10).count, 1)
+        XCTAssertTrue(line.session == nil)
+        XCTAssertEqual([line.grant, line.op, line.detail], ["feed.ccpool", "ccpool.status", "not_granted"])
+    }
+
     func testRawBindingIsHidden() throws {
         XCTAssertEqual(try run(try lua(rig()), "return tostring(__h_feed)"), "nil")
     }
@@ -280,6 +338,7 @@ final class ExtensionLuaFeedsPushTests: XCTestCase {
         r.src.rows = [FeedRig.row("api", group: "work", state: "working", meta: FeedRig.pr("https://github.com/example/repo/pull/1")),
                       FeedRig.row("api-qa", group: "qa"), FeedRig.row("docs")]
         r.hub.sessionsDidChange()
+        XCTAssertTrue(["sessions.state", "prs.changed", "sessions.changed"].allSatisfy { rec.waitFor($0) })
         let changed = try XCTUnwrap(rec.of("sessions.changed").last)
         XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: Data(changed.utf8)),
                        r.hub.feeds.sessionsList(holder), "sessions.changed carries the sessions.list shape")
@@ -292,11 +351,13 @@ final class ExtensionLuaFeedsPushTests: XCTestCase {
 
         r.src.questionsBy = ["api": [Question(qid: "q1", text: "ship?", state: "OPEN")]]
         r.hub.questionsDidChange("api")
+        XCTAssertTrue(rec.waitFor("questions.changed"))
         let q = try JSONDecoder().decode(JSONValue.self, from: Data(try XCTUnwrap(rec.of("questions.changed").last).utf8))
         XCTAssertEqual(q["session"]?.stringValue, "api")
 
         r.src.pool = CCPoolStatus(running: true, port: 1, accounts: [])
         r.hub.ccpoolDidChange()
+        XCTAssertTrue(rec.waitFor("ccpool.changed"))
         let pool = try JSONDecoder().decode(JSONValue.self, from: Data(try XCTUnwrap(rec.of("ccpool.changed").last).utf8))
         XCTAssertEqual(pool["running"], .bool(true))
         XCTAssertTrue(rec.got.allSatisfy { $0.id == ext })
@@ -310,13 +371,14 @@ final class ExtensionLuaFeedsPushTests: XCTestCase {
         let rec = DeliverRecorder()
         r.feeds.reconcile([entry([.sessionsChanged, .ccpoolChanged])], deliver: rec.deliver)
         r.hub.sessionsDidChange()
-        XCTAssertEqual(rec.of("sessions.changed").count, 1)
+        XCTAssertTrue(rec.waitFor("sessions.changed"))
         XCTAssertTrue(r.store.revoke(ext, .feedSessions))
         r.clock.t += 1
         r.hub.sessionsDidChange()
-        XCTAssertEqual(rec.of("sessions.changed").count, 1, "revoked: dropped at send time")
         r.hub.ccpoolDidChange()
-        XCTAssertEqual(rec.of("ccpool.changed").count, 1, "another grant still held")
+        XCTAssertTrue(rec.waitFor("ccpool.changed"), "another grant still held")
+        // In order (#2660): a sessions.changed sent before the ccpool one would have arrived first.
+        XCTAssertEqual(rec.of("sessions.changed").count, 1, "revoked: dropped at send time")
     }
 
     /// The scope narrows a push as it narrows a pull.
@@ -327,6 +389,7 @@ final class ExtensionLuaFeedsPushTests: XCTestCase {
         let rec = DeliverRecorder()
         r.feeds.reconcile([entry([.sessionsChanged])], deliver: rec.deliver)
         r.hub.sessionsDidChange()
+        XCTAssertTrue(rec.waitFor("sessions.changed"))
         let v = try JSONDecoder().decode(JSONValue.self, from: Data(try XCTUnwrap(rec.of("sessions.changed").last).utf8))
         guard case .array(let rows)? = v["rows"] else { return XCTFail("no rows") }
         XCTAssertEqual(rows.compactMap { $0["name"]?.stringValue }, ["docs"])
@@ -374,6 +437,54 @@ final class ExtensionLuaFeedsPushTests: XCTestCase {
                             connection: conn)
         r.hub.sessionsDidChange()
         XCTAssertEqual(rec.got.count, 0)
+    }
+
+    /// #2660: two pushes sent back to back reach the handler in the order the hub sent them, even when the first one's
+    /// handler is still running as the second arrives (a push per task would let the second overtake it).
+    func testTwoPushesReachTheHandlerInOrder() {
+        let r = rig()
+        r.store.grantFeeds(holder)
+        let rec = DeliverRecorder()
+        r.feeds.reconcile([entry([.sessionsChanged, .ccpoolChanged])]) { id, event, json in
+            if event == "sessions.changed" { try? await Task.sleep(nanoseconds: 200_000_000) }
+            rec.deliver(id, event, json)
+        }
+        r.hub.sessionsDidChange()
+        r.hub.ccpoolDidChange()
+        XCTAssertTrue(rec.waitFor("ccpool.changed"))
+        XCTAssertTrue(rec.waitFor("sessions.changed"))
+        XCTAssertEqual(rec.got.map(\.event), ["sessions.changed", "ccpool.changed"])
+    }
+
+    /// #2660: the lane ends when reconcile drops its connection: its task lets the handler go. One kept for an
+    /// unchanged connection holds it.
+    func testADroppedConnectionEndsItsLane() {
+        let r = rig()
+        var token: HandlerToken? = HandlerToken()
+        weak var held = token
+        r.feeds.reconcile([entry([.sessionsChanged])], deliver: { [token] _, _, _ in _ = token })
+        token = nil
+        r.feeds.reconcile([entry([.sessionsChanged])], deliver: { _, _, _ in })
+        usleep(50_000)
+        XCTAssertTrue(held != nil, "the live lane's task holds its handler")
+        r.feeds.reconcile([], deliver: { _, _, _ in })
+        let end = Date().addingTimeInterval(5)
+        while held != nil, Date() < end { usleep(2_000) }
+        XCTAssertTrue(held == nil, "the dropped lane's task ended")
+    }
+
+    /// #2660: what was sent before `close` is still handed on, in order; a send after it is dropped.
+    func testALaneDeliversWhatCameBeforeCloseAndNothingAfter() {
+        let rec = DeliverRecorder()
+        let lane = ExtensionLuaFeedLane(extensionID: ext) { id, event, json in rec.deliver(id, event, json) }
+        lane.send("a", "1")
+        lane.send("b", "2")
+        lane.close()
+        lane.send("c", "3")
+        XCTAssertTrue(rec.waitFor("b"))
+        usleep(100_000)
+        XCTAssertEqual(rec.got.map(\.event), ["a", "b"])
+        XCTAssertTrue(rec.got.allSatisfy { $0.id == ext })
     }
 
     /// The sink drops bytes that are not a push.

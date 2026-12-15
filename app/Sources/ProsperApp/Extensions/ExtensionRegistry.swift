@@ -733,9 +733,9 @@ final class ExtensionRegistry: ObservableObject {
             ExtensionLuaFeeds.Entry(holder: r.grantHolder,
                                     events: ExtensionLuaFeeds.feedEvents(r.manifest.contributes?.allEvents ?? []))
         }
+        // #2660: awaited here, one push at a time on the extension's lane, so the handlers see the hub's order.
         feeds.reconcile(entries) { [weak self] id, event, json in
-            guard let registry = self else { return }
-            Task { @MainActor in await registry.deliverPanelEvent(extensionID: id, event: event, payloadJSON: json) }
+            await self?.deliverPanelEvent(extensionID: id, event: event, payloadJSON: json)
         }
     }
 

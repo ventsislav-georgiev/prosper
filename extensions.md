@@ -743,6 +743,8 @@ A Lua extension reads the feeds with `host.feed.*` and gets their changes as `[[
 | `host.feed.prs{ session? }` | with `session`: `{ session, prs = { {url, repo, number, title, state, mergeable, checks}, … } }` from the row's `meta.prs`; without: `{ prs }`, each carrying its `session`. At most 100 a session | `feed.prs` |
 | `host.feed.ccpool()` | `{ running, port, current?, accounts = { {label, state, until?}, … } }`, the same as `host.ccpool.status()` | `feed.ccpool` |
 
+The calls are synchronous: each reads and converts the feed on the lane that calls it, so `host.feed.sessions()` from a main-thread command decodes up to 2,000 rows on the main thread. Call them from your extension's off-main **async lane**, or pull once at load and keep your state from the change events.
+
 A call without the grant returns `nil, "not_granted"`; so does one from an extension that is off or untrusted. A `session` outside the grant's scope returns `nil, "out_of_scope"`; without a `session`, the sessions outside the scope are left out. A `session` that is not a string returns `nil, "failed"`.
 
 ```toml
