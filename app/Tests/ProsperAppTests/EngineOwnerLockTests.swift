@@ -21,6 +21,9 @@ final class EngineOwnerLockTests: XCTestCase {
     /// One lock's fake clock and process table.
     @MainActor private final class Rig {
         var intervals: [TimeInterval] = []
+        var tolerances: [TimeInterval] = []
+        /// #2651: the askers' bundle ids by pid (nil: no app); a pid not listed is the released Prosper.
+        var bundles: [pid_t: String?] = [:]
         var ticks: [@MainActor @Sendable () -> Void] = []
         var cancelled = 0
         var delays: [(TimeInterval, @MainActor @Sendable () -> Void)] = []
@@ -40,14 +43,16 @@ final class EngineOwnerLockTests: XCTestCase {
     private func lock(_ path: String, _ bundle: String?, pid: pid_t, channel: FakeChannel? = nil,
                       gate: EngineOwnerGate = EngineOwnerGate(skipped: { _, _ in })) -> (EngineOwnerLock, Rig) {
         let l = EngineOwnerLock(path: path, bundleID: bundle, version: "1.0", pid: pid, channel: channel, gate: gate), r = Rig()
-        l.every = { interval, fire in
+        l.every = { interval, tolerance, fire in
             r.intervals.append(interval)
+            r.tolerances.append(tolerance)
             r.ticks.append(fire)
             return { r.cancelled += 1; r.ticks = [] }
         }
         l.after = { delay, fire in r.delays.append((delay, fire)) }
         l.watchExit = { pid, fire in r.exits[pid] = fire; return { r.exits[pid] = nil } }
         l.isAlive = { r.alive.contains($0) }
+        l.bundleIDOf = { pid in r.bundles[pid] ?? EngineOwnerLock.releaseBundleID }
         l.onRoleChange = { r.roles.append($0) }
         return (l, r)
     }
@@ -274,6 +279,147 @@ final class EngineOwnerLockTests: XCTestCase {
         a.close()
         b.retry()
         XCTAssertEqual(g.role, .owner)
+    }
+
+    // MARK: - #2651 (QA q1640 on #2641)
+
+    /// n1: the yield request is unauthenticated, so a dev owner yields only to an asker whose bundle id is the released
+    /// Prosper's. Another app's pid, or a pid with no app, is ignored: the dev build keeps the lock and its record.
+    func testASpoofedAskerIsIgnored() {
+        let path = lockPath(), ch = FakeChannel()
+        let (dev, rd) = lock(path, Self.dev, pid: 4242, channel: ch)
+        rd.bundles = [4300: "com.example.other", 4301: nil, 4302: "eu.illegible.prosper.dev"]
+        dev.start()
+        for spoof: pid_t in [4300, 4301, 4302] {
+            ch.handler?(spoof)
+            XCTAssertEqual(dev.role, .owner, "pid \(spoof): not the released Prosper")
+            XCTAssertTrue(dev.yieldedTo == nil, "pid \(spoof)")
+        }
+        XCTAssertTrue(rd.delays.isEmpty && rd.intervals.isEmpty, "nothing armed")
+        XCTAssertEqual(record(path)?.pid, 4242)
+        let (other, _) = lock(path, Self.release, pid: 4243)
+        XCTAssertFalse(other.acquire(), "the flock is still held")
+        ch.handler?(4243)   // not listed: the released Prosper
+        XCTAssertEqual(dev.role, .follower(ownerPID: 4243), "the real release build is yielded to")
+        withExtendedLifetime(other) {}
+    }
+
+    /// n1: a dev build that yielded takes the lock back when it is still free after the quick-retry window, even while
+    /// the asker's pid lives (a request whose sender never takes the lock leaves no owner otherwise). The 30 s retry
+    /// still never takes it back early.
+    func testAYieldedDevBuildRetakesAnUnclaimedLock() {
+        XCTAssertGreaterThan(EngineOwnerLock.yieldRetakeDelay,
+                             EngineOwnerLock.yieldRetryDelay * TimeInterval(EngineOwnerLock.yieldRetries),
+                             "after the asker's last quick retry")
+        let path = lockPath(), ch = FakeChannel()
+        let (dev, rd) = lock(path, Self.dev, pid: 4242, channel: ch)
+        dev.start()
+        rd.alive = [4243]
+        ch.handler?(4243)
+        XCTAssertEqual(dev.role, .follower(ownerPID: 4243))
+        XCTAssertEqual(rd.delays.count, 1, "the retake check is queued")
+        XCTAssertEqual(rd.delays.first?.0, EngineOwnerLock.yieldRetakeDelay)
+        rd.tick()
+        XCTAssertEqual(dev.role, .follower(ownerPID: 4243), "the retry waits for the window")
+        rd.fireDelays()
+        XCTAssertEqual(dev.role, .owner, "still free after the window, asker alive: taken back")
+        XCTAssertEqual(record(path)?.pid, 4242)
+        XCTAssertTrue(dev.yieldedTo == nil && rd.ticks.isEmpty && rd.exits.isEmpty, "following stopped")
+    }
+
+    /// n1: the retake changes nothing when the release build took the lock, when the lock was closed meanwhile, or when
+    /// the pending check is for an earlier asker (the dev build was promoted and yielded again since).
+    func testTheRetakeLeavesAClaimedOrClosedLockAlone() {
+        do {   // claimed
+            let path = lockPath(), ch = FakeChannel(), relCh = FakeChannel()
+            let (dev, rd) = lock(path, Self.dev, pid: 4242, channel: ch), (rel, rr) = lock(path, Self.release, pid: 4243, channel: relCh)
+            dev.start()
+            rel.start()
+            ch.handler?(4243)
+            rr.fireDelays()
+            XCTAssertEqual(rel.role, .owner)
+            rd.alive = [4243]
+            rd.fireDelays()
+            XCTAssertEqual(dev.role, .follower(ownerPID: 4243), "claimed: the dev build follows on")
+            XCTAssertEqual(record(path)?.pid, 4243)
+        }
+        do {   // closed
+            let path = lockPath(), ch = FakeChannel()
+            let (dev, rd) = lock(path, Self.dev, pid: 4242, channel: ch)
+            dev.start()
+            ch.handler?(4243)
+            dev.close()
+            rd.fireDelays()
+            XCTAssertEqual(dev.role, .follower(ownerPID: nil), "closed: the pending retake does nothing")
+        }
+        do {   // an earlier asker's check
+            let path = lockPath(), ch = FakeChannel()
+            let (dev, rd) = lock(path, Self.dev, pid: 4242, channel: ch)
+            dev.start()
+            ch.handler?(4243)
+            rd.exit(4243)   // the first asker quit without taking it: promoted at once
+            XCTAssertEqual(dev.role, .owner)
+            rd.alive = [4244]
+            ch.handler?(4244)
+            XCTAssertEqual(dev.role, .follower(ownerPID: 4244))
+            XCTAssertEqual(rd.delays.count, 2)
+            let first = rd.delays.first
+            rd.delays = Array(rd.delays.dropFirst())
+            first?.1()   // 4243's window ends while 4244's quick retries still run
+            XCTAssertEqual(dev.role, .follower(ownerPID: 4244), "an earlier asker's check does not cut the new window short")
+            XCTAssertEqual(dev.yieldedTo, 4244)
+        }
+    }
+
+    /// n2: the 30 s repeating retry carries 10 % tolerance (the #1640 timer slack policy), through the `every` seam, and
+    /// the app's Timer is built with it.
+    func testTheRetryTimerHasTenPercentTolerance() {
+        XCTAssertEqual(EngineOwnerLock.retryTolerance, EngineOwnerLock.retryInterval / 10, accuracy: 1e-9)
+        let path = lockPath()
+        let (a, _) = lock(path, Self.release, pid: 4242), (b, rb) = lock(path, Self.dev, pid: 4243)
+        a.start()
+        b.start()
+        XCTAssertEqual(rb.intervals, [30])
+        XCTAssertEqual(rb.tolerances, [3], "the retry asks for 10 %")
+        let t = EngineOwnerLock.makeRetryTimer(30, tolerance: 3) {}   // built, never scheduled
+        XCTAssertEqual(t.timeInterval, 30, accuracy: 1e-9)
+        XCTAssertEqual(t.tolerance, 3, accuracy: 1e-9, "the Timer carries it")
+        t.invalidate()
+        withExtendedLifetime(a) {}
+    }
+
+    /// n3: the Settings pane whose toggle writes the dch config (Always allow) shows the note in its footer while this
+    /// build is a follower, and not as owner or before the lock started. The pane reads EngineOwnerGate.shared.
+    func testTheFollowerSettingsNote() throws {
+        let g = EngineOwnerGate(skipped: { _, _ in })
+        XCTAssertEqual(AgentIslandPane.promptsFooterText(g), AgentIslandPane.promptsFooter, "before the lock started")
+        g.set(.owner)
+        XCTAssertEqual(AgentIslandPane.promptsFooterText(g), AgentIslandPane.promptsFooter, "owner")
+        for role in [EngineRole.follower(ownerPID: 4242), .follower(ownerPID: nil)] {
+            g.set(role)
+            let text = AgentIslandPane.promptsFooterText(g)
+            XCTAssertTrue(text.hasPrefix(AgentIslandPane.followerNote), "\(role): \(text)")
+            XCTAssertTrue(text.hasSuffix(AgentIslandPane.promptsFooter), "\(role): the footer stays")
+        }
+        XCTAssertEqual(AgentIslandPane.followerNote, "Another Prosper owns sessions; dch settings apply there.")
+        g.set(.owner)
+        XCTAssertFalse(AgentIslandPane.promptsFooterText(g).contains(AgentIslandPane.followerNote), "promoted: hidden again")
+        let pane = try String(contentsOf: sourcesDir.appendingPathComponent("AgentIsland/AgentIslandPane.swift"), encoding: .utf8)
+        XCTAssertTrue(pane.contains(#"NeonSection("Permission prompts", footer: Self.promptsFooterText()) {"#),
+                      "the section shows it (the shared gate)")
+    }
+
+    /// The lock logs through the host's logger, category engine-owner, which Prosper keeps on the bundle subsystem.
+    func testTheLockLogsThroughTheHost() throws {
+        XCTAssertEqual(ProsperEngineLog.subsystem(for: "engine-owner"), "eu.illegible.prosper")
+        let src = try String(contentsOf: sourcesDir.appendingPathComponent("EngineOwnerLock.swift"), encoding: .utf8)
+        XCTAssertTrue(src.contains(#"nonisolated static let log = EngineHost.current.log.logger(category: "engine-owner")"#))
+        XCTAssertFalse(src.contains("Logger(subsystem:"), "no subsystem of its own")
+    }
+
+    private var sourcesDir: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/ProsperApp")
     }
 
     // MARK: - Gated work in the island

@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import os
@@ -108,14 +109,20 @@ private final class EngineLockFile: @unchecked Sendable {
 
 @MainActor
 final class EngineOwnerLock {
-    nonisolated static let log = Logger(subsystem: "eu.illegible.prosper", category: "engine-owner")
+    /// #2651: the host's logger (ProsperEngineLog maps "engine-owner" to the bundle subsystem, eu.illegible.prosper).
+    nonisolated static let log = EngineHost.current.log.logger(category: "engine-owner")
     /// The released Prosper (scripts/Info.plist CFBundleIdentifier). Any other id, or none (a bare `swift run` binary), is
     /// a dev build.
     nonisolated static let releaseBundleID = "eu.illegible.prosper"
     static let retryInterval: TimeInterval = 30
+    /// #2651 (the #1640 timer slack policy): the repeating retry may fire up to 10 % late, so macOS can coalesce it.
+    static let retryTolerance: TimeInterval = retryInterval / 10
     /// After a yield request: quick retries, so the release build does not wait a whole retry interval for the lock.
     static let yieldRetryDelay: TimeInterval = 1
     static let yieldRetries = 5
+    /// #2651: a dev build that yielded checks once, this long after, that the release build took the lock (the asker's
+    /// quick retries span `yieldRetries` delays; one more is the margin). Still free: it takes the lock back.
+    static let yieldRetakeDelay: TimeInterval = yieldRetryDelay * TimeInterval(yieldRetries + 1)
     /// The lock file is a few dozen bytes; more is not ours.
     static let maxRecordBytes = 4096
 
@@ -146,9 +153,10 @@ final class EngineOwnerLock {
     /// Every role change after it is set (AppDelegate: promotion resumes the owner-only work).
     var onRoleChange: @MainActor (EngineRole) -> Void = { _ in }
 
-    // Seams: the repeating retry, a one-shot delay, the owner's exit, and whether a pid lives.
-    var every: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> () -> Void = { interval, fire in
-        let t = Timer(timeInterval: interval, repeats: true) { _ in MainActor.assumeIsolated { fire() } }
+    // Seams: the repeating retry (interval, tolerance), a one-shot delay, the owner's exit, whether a pid lives, and a
+    // pid's bundle id.
+    var every: @MainActor (TimeInterval, TimeInterval, @escaping @MainActor @Sendable () -> Void) -> () -> Void = { interval, tolerance, fire in
+        let t = EngineOwnerLock.makeRetryTimer(interval, tolerance: tolerance, fire)
         RunLoop.main.add(t, forMode: .common)
         return { t.invalidate() }
     }
@@ -162,6 +170,16 @@ final class EngineOwnerLock {
         return { src.cancel() }
     }
     var isAlive: @MainActor (pid_t) -> Bool = { pid in pid > 1 && (kill(pid, 0) == 0 || errno == EPERM) }
+    /// #2651: the yield asker's bundle id (nil: no app, or gone). Only the released Prosper is yielded to.
+    var bundleIDOf: @MainActor (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+
+    /// The retry Timer, built but not scheduled (a row reads its tolerance).
+    nonisolated static func makeRetryTimer(_ interval: TimeInterval, tolerance: TimeInterval,
+                                           _ fire: @escaping @MainActor @Sendable () -> Void) -> Timer {
+        let t = Timer(timeInterval: interval, repeats: true) { _ in MainActor.assumeIsolated { fire() } }
+        t.tolerance = tolerance
+        return t
+    }
 
     private var cancelRetry: (() -> Void)?
     private var cancelWatch: (() -> Void)?
@@ -242,7 +260,7 @@ final class EngineOwnerLock {
             cancelWatch = watchExit(owner) { [weak self] in self?.ownerExited(owner) }
         }
         if cancelRetry == nil {
-            cancelRetry = every(Self.retryInterval) { [weak self] in self?.retry() }
+            cancelRetry = every(Self.retryInterval, Self.retryTolerance) { [weak self] in self?.retry() }
         }
         guard isRelease, holder?.bundleId != Self.releaseBundleID, let channel else { return }
         channel.postYield(from: pid)
@@ -266,12 +284,28 @@ final class EngineOwnerLock {
     }
 
     /// A release build asked. A dev owner unlocks and follows it; a release owner (or a follower) ignores it.
+    /// #2651: the request is unauthenticated (any same-user process can post it, with any live pid), so the asker must be
+    /// the released Prosper by its bundle id, and the dev build takes the lock back if it is still free after the window.
     private func yieldRequested(by from: pid_t) {
         guard from != pid, role == .owner, !isRelease else { return }
+        guard bundleIDOf(from) == Self.releaseBundleID else {
+            return Self.log.notice("engine owner lock: ignored a yield request from pid \(from) (not \(Self.releaseBundleID, privacy: .public))")
+        }
         _ = flock(file.fd, LOCK_UN)   // -1 (unlocked owner): EBADF, nothing held
         yieldedTo = from
         Self.log.notice("engine owner lock: yielding to the release build, pid \(from)")
         follow(holder: EngineOwnerRecord(pid: from, bundleId: Self.releaseBundleID, version: ""))
+        after(Self.yieldRetakeDelay) { [weak self] in self?.retakeIfUnclaimed(from) }
+    }
+
+    /// #2651: the window after a yield is over. Still yielded to the same pid and still a follower (not closed, not
+    /// promoted meanwhile): the lock is tried once, so a release build that never took it leaves no process without an
+    /// owner. Held (the release build has it): nothing changes.
+    private func retakeIfUnclaimed(_ asker: pid_t) {
+        guard yieldedTo == asker, cancelRetry != nil else { return }
+        if acquire() {
+            Self.log.notice("engine owner lock: pid \(asker) did not take the lock after the yield; owner again")
+        }
     }
 
     private func stopFollowing() {

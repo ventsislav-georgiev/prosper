@@ -101,7 +101,7 @@
   {
    "name": "2641-no-retry-timer",
    "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
-   "old": "            cancelRetry = every(Self.retryInterval) { [weak self] in self?.retry() }\n",
+   "old": "            cancelRetry = every(Self.retryInterval, Self.retryTolerance) { [weak self] in self?.retry() }\n",
    "new": "            cancelRetry = {}\n",
    "expect": "killed",
    "note": "testASecondLockInTheSameProcessFails (intervals) and testAFollowerIsPromotedAfterTheOwnerReleases (tick)"
@@ -329,6 +329,126 @@
    "new": "\"ownerPid\": .null])",
    "expect": "killed",
    "note": "ControlInfoTests/testDiagnosticsCarriesTheEngineRole: the owner row's pid"
+  },
+  {
+   "name": "2651-yield-skips-bundle-check",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard bundleIDOf(from) == Self.releaseBundleID else {",
+   "new": "        guard true else {",
+   "expect": "killed",
+   "note": "testASpoofedAskerIsIgnored: the dev owner yields to com.example.other's pid"
+  },
+  {
+   "name": "2651-yield-any-bundle",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard bundleIDOf(from) == Self.releaseBundleID else {",
+   "new": "        guard bundleIDOf(from) != nil else {",
+   "expect": "killed",
+   "note": "testASpoofedAskerIsIgnored: pid 4300 (com.example.other) is yielded to"
+  },
+  {
+   "name": "2651-no-retake",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        after(Self.yieldRetakeDelay) { [weak self] in self?.retakeIfUnclaimed(from) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAYieldedDevBuildRetakesAnUnclaimedLock: no retake check queued, still a follower"
+  },
+  {
+   "name": "2651-retake-delay-in-window",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "yieldRetryDelay * TimeInterval(yieldRetries + 1)",
+   "new": "yieldRetryDelay * TimeInterval(yieldRetries)",
+   "expect": "killed",
+   "note": "testAYieldedDevBuildRetakesAnUnclaimedLock: the delay is not after the asker's last quick retry"
+  },
+  {
+   "name": "2651-retake-any-asker",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard yieldedTo == asker, cancelRetry != nil else { return }",
+   "new": "        guard cancelRetry != nil else { return }",
+   "expect": "killed",
+   "note": "testTheRetakeLeavesAClaimedOrClosedLockAlone: 4243's check takes the lock inside 4244's window"
+  },
+  {
+   "name": "2651-retake-when-closed",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        guard yieldedTo == asker, cancelRetry != nil else { return }",
+   "new": "        guard yieldedTo == asker else { return }",
+   "expect": "killed",
+   "note": "testTheRetakeLeavesAClaimedOrClosedLockAlone: the closed lock is owner after the pending retake"
+  },
+  {
+   "name": "2651-retake-no-acquire",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        if acquire() {\n            Self.log.notice(\"engine owner lock: pid \\(asker)",
+   "new": "        if false {\n            Self.log.notice(\"engine owner lock: pid \\(asker)",
+   "expect": "killed",
+   "note": "testAYieldedDevBuildRetakesAnUnclaimedLock: still a follower after the window"
+  },
+  {
+   "name": "2651-retry-asks-no-tolerance",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "every(Self.retryInterval, Self.retryTolerance)",
+   "new": "every(Self.retryInterval, 0)",
+   "expect": "killed",
+   "note": "testTheRetryTimerHasTenPercentTolerance: the every seam gets 0, not 3"
+  },
+  {
+   "name": "2651-tolerance-zero",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "    static let retryTolerance: TimeInterval = retryInterval / 10\n",
+   "new": "    static let retryTolerance: TimeInterval = 0\n",
+   "expect": "killed",
+   "note": "testTheRetryTimerHasTenPercentTolerance: not 10 % of 30 s"
+  },
+  {
+   "name": "2651-timer-drops-tolerance",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "        t.tolerance = tolerance\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheRetryTimerHasTenPercentTolerance: the built Timer's tolerance is 0"
+  },
+  {
+   "name": "2651-log-own-subsystem",
+   "file": "app/Sources/ProsperApp/EngineOwnerLock.swift",
+   "old": "nonisolated static let log = EngineHost.current.log.logger(category: \"engine-owner\")",
+   "new": "nonisolated static let log = Logger(subsystem: \"eu.illegible.prosper\", category: \"engine-owner\")",
+   "expect": "killed",
+   "note": "testTheLockLogsThroughTheHost: the source names its own subsystem"
+  },
+  {
+   "name": "2651-log-app-subsystem",
+   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "old": "\"LLMServer\", \"ccpool\"]",
+   "new": "\"LLMServer\", \"ccpool\", \"engine-owner\"]",
+   "expect": "killed",
+   "note": "testTheLockLogsThroughTheHost: engine-owner maps to com.prosper.app"
+  },
+  {
+   "name": "2651-note-never",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPane.swift",
+   "old": "        guard case .follower = gate.role else { return promptsFooter }",
+   "new": "        guard false else { return promptsFooter }",
+   "expect": "killed",
+   "note": "testTheFollowerSettingsNote: a follower shows no note"
+  },
+  {
+   "name": "2651-note-always",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPane.swift",
+   "old": "        guard case .follower = gate.role else { return promptsFooter }",
+   "new": "        guard case .follower = gate.role else { return followerNote + \"\\n\\n\" + promptsFooter }",
+   "expect": "killed",
+   "note": "testTheFollowerSettingsNote: the owner (and before start) shows the note"
+  },
+  {
+   "name": "2651-note-not-wired",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPane.swift",
+   "old": "NeonSection(\"Permission prompts\", footer: Self.promptsFooterText()) {",
+   "new": "NeonSection(\"Permission prompts\", footer: Self.promptsFooter) {",
+   "expect": "killed",
+   "note": "testTheFollowerSettingsNote: the section's footer is not the gated text (source pin)"
   }
  ]
 }

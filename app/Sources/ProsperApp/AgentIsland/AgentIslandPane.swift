@@ -83,6 +83,16 @@ struct AgentIslandPane: View {
         c.autoAllowChanged()   // QA #581 F3: off drops every hold now
     }
 
+    nonisolated static let promptsFooter = "Answers Claude Code's \"Do you want to proceed?\" with Yes, so commands and tool calls run without your review and your iPhone isn't notified. Only sessions that dch 1.30 or later reports as running Claude Code are answered. Never picks \"don't ask again\"; every other question is left to you."
+    /// #2651: a follower (#2641) writes no dch config, so the toggle here applies only in the Prosper that owns sessions.
+    nonisolated static let followerNote = "Another Prosper owns sessions; dch settings apply there."
+
+    /// The Permission prompts footer: the follower note first while this build is a follower (read on each body run).
+    nonisolated static func promptsFooterText(_ gate: EngineOwnerGate = .shared) -> String {
+        guard case .follower = gate.role else { return promptsFooter }
+        return followerNote + "\n\n" + promptsFooter
+    }
+
     static let newSessionFooter = "What New session's Claude and Codex picks run in the chosen folder, e.g. headroom wrap claude --chrome."
 
     /// #606: the field's commit: stored trimmed, empty = unset; the field shows
@@ -141,8 +151,7 @@ struct AgentIslandPane: View {
                 .disabled(click != .open)
             }
         }
-        NeonSection("Permission prompts",
-                    footer: "Answers Claude Code's \"Do you want to proceed?\" with Yes, so commands and tool calls run without your review and your iPhone isn't notified. Only sessions that dch 1.30 or later reports as running Claude Code are answered. Never picks \"don't ask again\"; every other question is left to you.") {
+        NeonSection("Permission prompts", footer: Self.promptsFooterText()) {
             NeonRow("Always allow permission prompts", subtitle: DchConfigWriter.shimNote(about: DchConfigWriter.promptKeys)) { Toggle("", isOn: $autoAllow).labelsHidden() }
         }
         .onChange(of: autoAllow) { _, v in Self.autoAllowToggled(v) }
