@@ -7,7 +7,8 @@
 // with the broker over `hostCheckInName` (a second Mach name of the same job, whose listener accepts only Prosper's own
 // signature). A client asks the broker for the front endpoint, asks the front for its own app's endpoint
 // (`open(app:)`), and connects to that; Prosper checks the peer's signature against the enabled record on every
-// connection, before any op runs.
+// connection, before any op runs. The client pins the other way too (#2654, ProsperHostPin): the broker's name, the
+// front and its own endpoint each carry a code requirement for the broker or Prosper, set before resume().
 
 import Foundation
 
@@ -18,6 +19,12 @@ public enum ProsperExtensionXPC {
     public static let hostCheckInName = "eu.illegible.prosper.extensions.host"
     /// Prosper's bundle id: the broker's host requirement pins it, and no extension may use it or any id under it.
     public static let hostBundleID = "eu.illegible.prosper"
+    /// The code signing identifier a client pins on the broker's Mach name (#2654): bundle.sh must sign
+    /// Contents/MacOS/ProsperExtensionBroker with `--identifier` this value (the launch agent's label).
+    public static let brokerIdentifier = "eu.illegible.prosper.extensions"
+    /// The team that signs Prosper and its broker (`codesign -dv` on the released Prosper.app: TeamIdentifier). A
+    /// release-built client pins it on both (#2654).
+    public static let hostTeamID = "V5XV3994L8"
     /// The launch agent plist bundle.sh writes at Contents/Library/LaunchAgents/<this>.
     public static let brokerPlistName = "eu.illegible.prosper.extensions.plist"
     /// The launch agent's environment key that carries the host pin (the SHA-1 of Prosper's leaf certificate).

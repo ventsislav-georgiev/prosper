@@ -22,18 +22,27 @@ if Broker.hostRequirement == nil { Broker.log.error("\(BrokerHostGate.noPinMessa
 /// An endpoint crossing into an @Sendable reply.
 struct Box: @unchecked Sendable { let endpoint: NSXPCListenerEndpoint }
 
-final class ClientSide: NSObject, NSXPCListenerDelegate, ProsperBrokerClientXPC, @unchecked Sendable {
+final class ClientSide: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection c: NSXPCConnection) -> Bool {
+        // #2654: one session per client connection, so its end drops the waits it still holds.
+        let session = ClientSession()
         c.exportedInterface = NSXPCInterface(with: ProsperBrokerClientXPC.self)
-        c.exportedObject = self
+        c.exportedObject = session
+        c.invalidationHandler = { @Sendable in session.waits.ended() }
+        c.interruptionHandler = { @Sendable in session.waits.ended() }
         c.resume()
         return true
     }
+}
+
+/// One client connection: its "host is back" waits, dropped when the connection ends.
+final class ClientSession: NSObject, ProsperBrokerClientXPC, @unchecked Sendable {
+    let waits = BrokerClientWaits(state: Broker.state)
 
     func endpoint(reply: @escaping @Sendable (NSXPCListenerEndpoint?) -> Void) { reply(Broker.state.endpoint) }
 
     func waitForHost(reply: @escaping @Sendable (NSXPCListenerEndpoint) -> Void) {
-        Broker.state.waitForHost { reply(Box(endpoint: $0).endpoint) }
+        waits.waitForHost { reply(Box(endpoint: $0).endpoint) }
     }
 }
 

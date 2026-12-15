@@ -226,4 +226,59 @@ final class ProsperExtensionSessionTests: XCTestCase {
         XCTAssertEqual(st, .connected)
         await s.stop()
     }
+
+    // MARK: #2654 n1: the client pins Prosper
+
+    func testHostPinRequirementPinsAnchorIdentifierAndTeam() {
+        XCTAssertEqual(ProsperHostPin.requirement(team: "ABCDE12345"),
+                       #"anchor apple generic and identifier "eu.illegible.prosper" and certificate leaf[subject.OU] = "ABCDE12345""#)
+        XCTAssertEqual(ProsperHostPin.requirement(team: "ABCDE12345", identifier: ProsperExtensionXPC.brokerIdentifier),
+                       #"anchor apple generic and identifier "eu.illegible.prosper.extensions" and certificate leaf[subject.OU] = "ABCDE12345""#)
+        for none in [nil, "", "abcde12345", "ABCDE1234", "ABCDE123456", #"X" or anchor"#] {
+            XCTAssertEqual(ProsperHostPin.requirement(team: none), #"identifier "eu.illegible.prosper""#,
+                           "no usable team: identifier only (\(none ?? "nil"))")
+        }
+        // A release-built client pins Prosper's own team, whatever team signed the client; a DEBUG one pins none.
+        XCTAssertEqual(ProsperHostPin.pinnedTeam(debug: false), "V5XV3994L8")
+        XCTAssertTrue(ProsperHostPin.pinnedTeam(debug: true) == nil)
+        XCTAssertEqual(ProsperHostPin.requirement(team: ProsperHostPin.pinnedTeam(debug: false)),
+                       #"anchor apple generic and identifier "eu.illegible.prosper" and certificate leaf[subject.OU] = "V5XV3994L8""#)
+        XCTAssertEqual(ProsperHostPin.requirement(team: ProsperHostPin.pinnedTeam(debug: false),
+                                                  identifier: ProsperExtensionXPC.brokerIdentifier),
+                       #"anchor apple generic and identifier "eu.illegible.prosper.extensions" and certificate leaf[subject.OU] = "V5XV3994L8""#)
+        XCTAssertEqual(ProsperHostPin.requirement(team: ProsperHostPin.pinnedTeam(debug: true)),
+                       #"identifier "eu.illegible.prosper""#)
+        XCTAssertTrue(ProsperHostPin.current.contains(#"identifier "eu.illegible.prosper""#))
+        XCTAssertFalse(ProsperHostPin.current.contains("extensions"))
+        XCTAssertTrue(ProsperHostPin.broker.contains(#"identifier "eu.illegible.prosper.extensions""#),
+                      "the broker is pinned by its own identifier")
+    }
+
+    private final class FakePinned: HostPinnedConnection {
+        var calls: [String] = []
+        func setCodeSigningRequirement(_ requirement: String) { calls.append("req:\(requirement)") }
+        func resume() { calls.append("resume") }
+    }
+
+    func testPinAndResumeSetsTheRequirementBeforeResume() {
+        let c = FakePinned()
+        ProsperHostPin.pinAndResume(c, requirement: "R")
+        XCTAssertEqual(c.calls, ["req:R", "resume"])
+    }
+
+    /// Every NSXPCConnection the client makes goes through pinAndResume, and none is resumed bare.
+    func testEveryClientConnectionIsPinnedBeforeResume() throws {
+        let app = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = app.appendingPathComponent("Sources/ProsperExtensionKit/ProsperExtensionSession.swift")
+        let code = try String(contentsOf: url, encoding: .utf8)
+            .components(separatedBy: "\n")
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+        let made = code.filter { $0.contains("NSXPCConnection(") }.count
+        let pinned = code.filter { $0.contains("ProsperHostPin.pinAndResume(") }.count
+        XCTAssertEqual(made, 4, "the link, the connector's broker and front, and waitForHost's broker")
+        XCTAssertEqual(pinned, made)
+        let bare = code.filter { $0.range(of: #"\b(broker|frontConnection|connection)\.resume\(\)"#, options: .regularExpression) != nil }
+        XCTAssertEqual(bare, [])
+    }
 }

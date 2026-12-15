@@ -197,14 +197,17 @@ final class ExtensionXPCModeBTests: XCTestCase {
         var fail = false
         var registered = 0
         var unregistered = 0
+        var order: [String] = []
         struct Boom: Error {}
         func register() throws {
             registered += 1
+            order.append("register")
             if fail { throw Boom() }
             isEnabled = true
         }
         func unregister() throws {
             unregistered += 1
+            order.append("unregister")
             if fail { throw Boom() }
             isEnabled = false
         }
@@ -233,9 +236,16 @@ final class ExtensionXPCModeBTests: XCTestCase {
         XCTAssertEqual(r.registered, 0)
     }
 
+    /// A lifecycle that registers for real (on the fakes), with its own store and app version.
+    private func lifecycle(_ r: FakeRegistrar, _ h: FakeHost, _ d: UserDefaults? = nil,
+                           version: String? = "100") -> ModeBBrokerLifecycle {
+        ModeBBrokerLifecycle(registrar: r, host: h, underXCTest: false, defaults: d ?? scratchDefaults("modeb-life"),
+                             appVersion: { version })
+    }
+
     func testZeroRecordsRegisterNothing() {
         let r = FakeRegistrar(), h = FakeHost()
-        let l = ModeBBrokerLifecycle(registrar: r, host: h, underXCTest: false)
+        let l = lifecycle(r, h)
         XCTAssertEqual(l.apply([]), .idle)
         XCTAssertEqual(r.registered + r.unregistered, 0, "no Background Items notice for a user with no record")
         XCTAssertEqual(h.calls, ["stop"])
@@ -245,14 +255,14 @@ final class ExtensionXPCModeBTests: XCTestCase {
     func testZeroRecordsUnregisterAnAgentAnEarlierBuildLeft() {
         let r = FakeRegistrar(), h = FakeHost()
         r.isEnabled = true
-        XCTAssertEqual(ModeBBrokerLifecycle(registrar: r, host: h, underXCTest: false).apply([]), .unregistered)
+        XCTAssertEqual(lifecycle(r, h).apply([]), .unregistered)
         XCTAssertEqual(r.unregistered, 1)
         XCTAssertEqual(r.registered, 0)
     }
 
     func testOneRecordRegistersAndStartsAndItsRemovalUnregistersAndStops() {
         let r = FakeRegistrar(), h = FakeHost()
-        let l = ModeBBrokerLifecycle(registrar: r, host: h, underXCTest: false)
+        let l = lifecycle(r, h)
         XCTAssertEqual(l.apply([marketRecord]), .registered)
         XCTAssertEqual(h.records, [marketRecord])
         XCTAssertTrue(l.apply([marketRecord]) == nil, "a second change with records does not register again")
@@ -420,5 +430,196 @@ final class ExtensionXPCModeBTests: XCTestCase {
         let side = ModeBEnableSheetModel(record: record(ModeBIdentity(appBundleID: app, route: .sideLoad, cdhashes: [hashA])),
                                          grants: store)
         XCTAssertEqual(side.source, "Not from the Marketplace")
+    }
+
+    // MARK: #2654 n2: re-register on update, retry a failed register
+
+    func testAnAppUpdateUnregistersAndRegistersTheAgentAgainOnce() {
+        let r = FakeRegistrar()
+        r.isEnabled = true
+        let d = scratchDefaults("modeb-version")
+        d.set("99", forKey: ModeBBrokerLifecycle.versionKey)
+        XCTAssertEqual(lifecycle(r, FakeHost(), d).apply([marketRecord]), .reregistered)
+        XCTAssertEqual(r.order, ["unregister", "register"], "the old job and its old host pin are replaced")
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.versionKey), "100")
+        XCTAssertEqual(lifecycle(r, FakeHost(), d).apply([marketRecord]), .alreadyEnabled, "the next launch of the same build")
+        XCTAssertEqual(r.order.count, 2)
+        d.removeObject(forKey: ModeBBrokerLifecycle.versionKey)
+        XCTAssertEqual(lifecycle(r, FakeHost(), d).apply([marketRecord]), .reregistered,
+                       "an agent a build before #2654 registered has no stored version")
+        XCTAssertEqual(r.order.count, 4)
+        XCTAssertEqual(ExtensionXPCLaunch.reconcileBroker(hasRecords: true, r, underXCTest: false,
+                                                          appVersion: nil, registeredVersion: "1"),
+                       .alreadyEnabled, "no CFBundleVersion: nothing to compare")
+        XCTAssertEqual(r.order.count, 4)
+    }
+
+    func testAFailedRegisterStaysInactiveAndTheNextApplyRetries() {
+        let r = FakeRegistrar(), h = FakeHost()
+        r.fail = true
+        let d = scratchDefaults("modeb-retry")
+        let l = lifecycle(r, h, d)
+        guard case .failed? = l.apply([marketRecord]) else { return XCTFail("the register failed") }
+        XCTAssertTrue(l.active == nil, "a failed register does not set active")
+        XCTAssertTrue(d.string(forKey: ModeBBrokerLifecycle.versionKey) == nil)
+        guard case .failed? = l.apply([marketRecord]) else { return XCTFail("the next apply retries") }
+        XCTAssertEqual(r.registered, 2)
+        r.fail = false
+        XCTAssertEqual(l.apply([marketRecord]), .registered)
+        XCTAssertEqual(l.active, true)
+        XCTAssertEqual(d.string(forKey: ModeBBrokerLifecycle.versionKey), "100")
+        XCTAssertTrue(l.apply([marketRecord]) == nil)
+        XCTAssertEqual(l.apply([]), .unregistered)
+        XCTAssertTrue(d.string(forKey: ModeBBrokerLifecycle.versionKey) == nil, "no agent: no registered version")
+    }
+
+    // MARK: #2654 n2: the host checks in again
+
+    /// Records each scheduled wait and runs the blocks by hand.
+    private final class FakeSchedule: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [Int] = []
+        private var blocks: [@Sendable () -> Void] = []
+        var waits: [Int] { lock.withLock { list } }
+        var schedule: BrokerCheckInLoop.Schedule {
+            { seconds, block in self.lock.withLock { self.list.append(seconds); self.blocks.append(block) } }
+        }
+        func runNext() {
+            let next: (@Sendable () -> Void)? = lock.withLock { blocks.isEmpty ? nil : blocks.removeFirst() }
+            next?()
+        }
+    }
+
+    private final class Attempts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [Int] = []
+        var all: [Int] { lock.withLock { list } }
+        func add(_ n: Int) { lock.withLock { list.append(n) } }
+    }
+
+    func testHostChecksInAgainWithBackoffWhenTheBrokerConnectionEnds() {
+        let clock = FakeSchedule(), seen = Attempts()
+        let loop = BrokerCheckInLoop(schedule: clock.schedule)
+        loop.start { seen.add($0) }
+        XCTAssertEqual(seen.all, [1])
+        loop.start { seen.add($0 * 100) }
+        XCTAssertEqual(seen.all, [1], "already running")
+        for _ in 0..<7 {
+            let live = seen.all.last ?? 0
+            loop.ended(attempt: live)   // interrupted
+            loop.ended(attempt: live)   // then invalidated: still one retry
+            clock.runNext()
+        }
+        XCTAssertEqual(clock.waits, [1, 2, 4, 8, 16, 30, 30])
+        XCTAssertEqual(seen.all, [1, 2, 3, 4, 5, 6, 7, 8])
+    }
+
+    func testATakenCheckInResetsTheBackoffAndStaleEventsDoNothing() {
+        let clock = FakeSchedule(), seen = Attempts()
+        let loop = BrokerCheckInLoop(schedule: clock.schedule)
+        loop.start { seen.add($0) }
+        loop.ended(attempt: 1); clock.runNext()
+        loop.ended(attempt: 2); clock.runNext()
+        XCTAssertEqual(seen.all, [1, 2, 3])
+        loop.checkedIn(attempt: 2, ok: true)    // an older attempt's answer
+        loop.checkedIn(attempt: 3, ok: false)   // refused
+        loop.ended(attempt: 1)                  // an older connection's end
+        XCTAssertEqual(clock.waits, [1, 2])
+        loop.ended(attempt: 3); clock.runNext()
+        XCTAssertEqual(clock.waits, [1, 2, 4], "neither a stale nor a refused answer resets the backoff")
+        loop.checkedIn(attempt: 4, ok: true)
+        loop.ended(attempt: 4)
+        XCTAssertEqual(clock.waits, [1, 2, 4, 1], "a taken checkIn starts the waits at 1 again")
+    }
+
+    func testAStoppedLoopNeitherRetriesNorSchedulesAndARestartStartsOver() {
+        let clock = FakeSchedule(), seen = Attempts()
+        let loop = BrokerCheckInLoop(schedule: clock.schedule)
+        loop.start { seen.add($0) }
+        loop.ended(attempt: 1); clock.runNext()
+        loop.ended(attempt: 2)                  // a retry is pending
+        loop.stop()
+        clock.runNext()
+        XCTAssertEqual(seen.all, [1, 2], "the pending retry does nothing once stopped")
+        loop.ended(attempt: 3)                  // stop moved the live attempt to 3
+        XCTAssertEqual(clock.waits, [1, 2], "an end after stop schedules nothing")
+        loop.start { seen.add($0) }
+        XCTAssertEqual(seen.all, [1, 2, 4])
+        loop.ended(attempt: 4)
+        XCTAssertEqual(clock.waits, [1, 2, 1], "a restart starts the backoff over")
+        loop.stop()                             // a retry pending across a stop and a restart
+        loop.start { seen.add($0) }
+        XCTAssertEqual(seen.all, [1, 2, 4, 6])
+        clock.runNext()
+        XCTAssertEqual(seen.all, [1, 2, 4, 6], "a retry scheduled before the restart does nothing")
+    }
+
+    // MARK: #2654 n3: the host ends a dropped record's connections
+
+    func testHostEndsTheConnectionsOfARecordThatLeftOrChanged() {
+        let host = ExtensionXPCHost(dispatch: dispatch().0)
+        let r = record(ModeBIdentity(appBundleID: app, route: .marketplace, teamID: "ABCDE12345"))
+        let o = record(ModeBIdentity(appBundleID: "io.example.Other", route: .sideLoad, cdhashes: [hashA]), id: "o")
+        host.update([r, o])
+        let a = FakePeer(), k = FakePeer()
+        XCTAssertTrue(host.track(a, record: r))
+        XCTAssertTrue(host.track(k, record: o))
+        XCTAssertEqual(host.acceptedCount(ext), 1)
+        host.update([r, o])
+        XCTAssertEqual(a.calls, [], "unchanged: nothing ends")
+        let changed = record(ModeBIdentity(appBundleID: app, route: .marketplace, teamID: "ZZZZZ99999"))
+        host.update([changed, o])
+        XCTAssertEqual(a.calls, ["invalidate"], "a record whose identity changed ends its connections")
+        XCTAssertEqual(k.calls, [])
+        XCTAssertEqual(host.acceptedCount(ext), 0)
+        let late = FakePeer()
+        XCTAssertFalse(host.track(late, record: r), "matched against the old identity")
+        XCTAssertEqual(late.calls, ["invalidate"])
+        let c = FakePeer()
+        XCTAssertTrue(host.track(c, record: changed))
+        host.update([o])
+        XCTAssertEqual(c.calls, ["invalidate"], "a record that left ends its connections")
+        XCTAssertEqual(k.calls, [])
+        host.forget(ObjectIdentifier(k), record: "o")
+        XCTAssertEqual(host.acceptedCount("o"), 0)
+        host.update([])
+        XCTAssertEqual(k.calls, [], "forgotten: it had ended by itself")
+    }
+
+    func testHostStopEndsEveryAcceptedConnection() {
+        let host = ExtensionXPCHost(dispatch: dispatch().0)
+        let r = record(ModeBIdentity(appBundleID: app, route: .marketplace, teamID: "ABCDE12345"))
+        host.update([r])
+        let a = FakePeer()
+        XCTAssertTrue(host.track(a, record: r))
+        host.stop()
+        XCTAssertEqual(a.calls, ["invalidate"])
+        XCTAssertEqual(host.acceptedCount(ext), 0)
+    }
+
+    // MARK: #2654 n4: the broker drops a gone client's wait
+
+    func testBrokerDropsTheWaitOfAClientThatWent() {
+        let s = BrokerState<String>()
+        var got: [String] = []
+        let gone = BrokerClientWaits(state: s), stays = BrokerClientWaits(state: s)
+        gone.waitForHost { got.append("gone:\($0)") }
+        stays.waitForHost { got.append("stays:\($0)") }
+        XCTAssertEqual(s.waiting, 2)
+        gone.ended()
+        XCTAssertEqual(s.waiting, 1, "its connection's invalidation dropped the wait")
+        gone.waitForHost { got.append("late:\($0)") }
+        XCTAssertEqual(s.waiting, 1, "a wait added after the end is dropped at once")
+        s.checkIn("e1")
+        XCTAssertEqual(got, ["stays:e1"])
+        let none = s.waitForHost { got.append("now:\($0)") }
+        XCTAssertTrue(none == nil, "answered at once: no token")
+        XCTAssertEqual(got.last, "now:e1")
+        s.hostLeft(generation: 1)
+        guard let token = s.waitForHost({ got.append("never:\($0)") }) else { return XCTFail("a held wait has a token") }
+        s.drop(token)
+        XCTAssertEqual(s.waiting, 0)
+        s.checkIn("e2")
+        XCTAssertEqual(got.last, "now:e1")
     }
 }

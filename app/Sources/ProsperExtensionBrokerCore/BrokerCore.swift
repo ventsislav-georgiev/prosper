@@ -33,7 +33,8 @@ public final class BrokerState<Endpoint>: @unchecked Sendable {
     private let lock = NSLock()
     private var current: Endpoint?          // guarded by `lock`
     private var generation = 0              // guarded by `lock`
-    private var waiters: [Waiter] = []      // guarded by `lock`
+    private var waiters: [(token: Int, waiter: Waiter)] = []   // guarded by `lock`
+    private var nextToken = 0               // guarded by `lock`
 
     public init() {}
 
@@ -48,7 +49,7 @@ public final class BrokerState<Endpoint>: @unchecked Sendable {
             current = endpoint
             generation += 1
             defer { waiters.removeAll() }
-            return (waiters, generation)
+            return (waiters.map { $0.waiter }, generation)
         }
         for w in woken { w(endpoint) }
         return gen
@@ -61,18 +62,60 @@ public final class BrokerState<Endpoint>: @unchecked Sendable {
         }
     }
 
-    /// A client waits for the host. Answered at once when an endpoint is there, else at the next checkIn.
-    public func waitForHost(_ waiter: @escaping Waiter) {
-        let now: Endpoint? = lock.withLock {
-            if let current { return current }
-            waiters.append(waiter)
-            return nil
+    /// A client waits for the host. Answered at once when an endpoint is there (nil token), else at the next checkIn;
+    /// the returned token drops the wait (`drop`) when the client goes first.
+    @discardableResult
+    public func waitForHost(_ waiter: @escaping Waiter) -> Int? {
+        let (now, token): (Endpoint?, Int?) = lock.withLock {
+            if let current { return (current, nil) }
+            nextToken += 1
+            waiters.append((nextToken, waiter))
+            return (nil, nextToken)
         }
         if let now { waiter(now) }
+        return token
+    }
+
+    /// Drops the wait of `token` (its client connection ended). A wait already answered is gone: nothing happens.
+    public func drop(_ token: Int) {
+        lock.withLock { waiters.removeAll { $0.token == token } }
     }
 
     /// Clients waiting now.
     public var waiting: Int { lock.withLock { waiters.count } }
+}
+
+/// One client connection's waits (#2654): the broker makes one per accepted client connection, and that connection's
+/// invalidation handler calls `ended()`, which drops every wait it still holds, so a client that went is not kept
+/// until the next checkIn. Thread-safe.
+public final class BrokerClientWaits<Endpoint>: @unchecked Sendable {
+    private let state: BrokerState<Endpoint>
+    private let lock = NSLock()
+    private var tokens: [Int] = []   // guarded by `lock`
+    private var over = false         // guarded by `lock`
+
+    public init(state: BrokerState<Endpoint>) { self.state = state }
+
+    public func waitForHost(_ waiter: @escaping BrokerState<Endpoint>.Waiter) {
+        guard let token = state.waitForHost(waiter) else { return }
+        let late: Bool = lock.withLock {
+            if over { return true }
+            tokens.append(token)
+            return false
+        }
+        // The connection ended while the wait was being added: drop it now.
+        if late { state.drop(token) }
+    }
+
+    /// The client connection ended: drop its waits.
+    public func ended() {
+        let mine: [Int] = lock.withLock {
+            over = true
+            defer { tokens.removeAll() }
+            return tokens
+        }
+        for t in mine { state.drop(t) }
+    }
 }
 
 /// Whether the broker's host listener takes a connection: only with a pin (the requirement itself is checked by the

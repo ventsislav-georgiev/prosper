@@ -10,6 +10,8 @@ import ServiceManagement
 // endpoint; each enabled mode (b) record gets its own anonymous listener, and every connection on it has the record's
 // code requirement set before resume(), so the system refuses a peer that is not that app before any op runs. Ops go
 // through ExtensionXPCDispatch, behind the #2624 grant store.
+// #2654: the host checks in again whenever its broker connection ends (BrokerCheckInLoop), the agent is registered
+// again when the app version changes, and a record that leaves or changes ends the connections accepted for it.
 
 // MARK: - the mode (b) record
 
@@ -271,18 +273,30 @@ struct SMAppServiceBrokerRegistrar: BrokerAgentRegistrar {
 }
 
 enum ExtensionXPCLaunch {
-    enum Outcome: Equatable { case skippedUnderXCTest, alreadyEnabled, registered, unregistered, idle, failed(String) }
+    enum Outcome: Equatable {
+        case skippedUnderXCTest, alreadyEnabled, registered, reregistered, unregistered, idle, failed(String)
+    }
 
     /// The broker agent follows the records: registered only while at least one mode (b) record exists (macOS shows
     /// "Background Items Added" at register, so a user with none never sees it); with none, an agent a build
     /// registered before is unregistered, else nothing. Never under XCTest.
+    /// #2654: an agent already enabled is unregistered and registered again when `appVersion` (this build's
+    /// CFBundleVersion) differs from `registeredVersion` (the one stored at the last successful register; nil when none
+    /// was stored, as after a build before #2654), so an update replaces the old job and its old host pin. With no
+    /// `appVersion` (a build with no Info.plist) there is nothing to compare and the agent is left.
     static func reconcileBroker(hasRecords: Bool, _ registrar: BrokerAgentRegistrar,
-                                underXCTest: Bool = NSClassFromString("XCTestCase") != nil) -> Outcome {
+                                underXCTest: Bool = NSClassFromString("XCTestCase") != nil,
+                                appVersion: String? = nil, registeredVersion: String? = nil) -> Outcome {
         guard !underXCTest else { return .skippedUnderXCTest }
         let enabled = registrar.isEnabled
         do {
             if hasRecords {
-                guard !enabled else { return .alreadyEnabled }
+                if enabled {
+                    guard let appVersion, appVersion != registeredVersion else { return .alreadyEnabled }
+                    try registrar.unregister()
+                    try registrar.register()
+                    return .reregistered
+                }
                 try registrar.register()
                 return .registered
             }
@@ -303,32 +317,134 @@ protocol ModeBHostControl: AnyObject {
 }
 
 /// Runs the broker decision whenever the records change (launch, the registry, the identity store): the host always
-/// gets the records; on the first record the agent is registered and the host started, on the last removed the agent
-/// is unregistered and the host stopped. Between those, nothing is re-registered.
+/// gets the records; on the first record the agent is registered (or registered again after an update, #2654) and the
+/// host started, on the last removed the agent is unregistered and the host stopped. Between those, nothing is
+/// re-registered. A failed register or unregister leaves `active` as it was, so the next apply runs the decision again.
 final class ModeBBrokerLifecycle {
+    /// Where the CFBundleVersion of the last successful register is kept.
+    static let versionKey = "extensionModeBBrokerVersion"
+
     private let registrar: BrokerAgentRegistrar
     private let host: ModeBHostControl
     private let underXCTest: Bool
-    /// Whether the last apply had records; nil before the first.
+    private let defaults: UserDefaults
+    private let appVersion: () -> String?
+    /// Whether the last successful apply had records; nil before the first.
     private(set) var active: Bool?
 
     init(registrar: BrokerAgentRegistrar, host: ModeBHostControl,
-         underXCTest: Bool = NSClassFromString("XCTestCase") != nil) {
+         underXCTest: Bool = NSClassFromString("XCTestCase") != nil,
+         defaults: UserDefaults = Preferences.defaults,
+         appVersion: @escaping () -> String? = { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String }) {
         self.registrar = registrar
         self.host = host
         self.underXCTest = underXCTest
+        self.defaults = defaults
+        self.appVersion = appVersion
     }
 
-    /// Returns the broker outcome when the decision ran (records appeared or went), nil when nothing changed.
+    /// Returns the broker outcome when the decision ran (records appeared or went, or the last one failed), nil when
+    /// nothing changed.
     @discardableResult
     func apply(_ records: [ModeBRecord]) -> ExtensionXPCLaunch.Outcome? {
         host.update(records)
         let has = !records.isEmpty
         guard has != active else { return nil }
-        active = has
-        let outcome = ExtensionXPCLaunch.reconcileBroker(hasRecords: has, registrar, underXCTest: underXCTest)
+        let version = appVersion()
+        let outcome = ExtensionXPCLaunch.reconcileBroker(hasRecords: has, registrar, underXCTest: underXCTest,
+                                                         appVersion: version,
+                                                         registeredVersion: defaults.string(forKey: Self.versionKey))
+        switch outcome {
+        case .failed:
+            break   // not active: the next apply retries
+        case .registered, .reregistered:
+            active = has
+            defaults.set(version, forKey: Self.versionKey)
+        case .unregistered:
+            active = has
+            defaults.removeObject(forKey: Self.versionKey)
+        case .skippedUnderXCTest, .alreadyEnabled, .idle:
+            active = has
+        }
         if has { host.start() } else { host.stop() }
         return outcome
+    }
+}
+
+// MARK: - the broker check-in loop
+
+/// #2654: the host's check-in with the broker, kept alive. `start` checks in (attempt 1); when that attempt's broker
+/// connection is interrupted or invalidated (the broker crashed, its job was replaced, or it refused the checkIn), the
+/// next attempt runs after a backoff of 1 s doubling to 30 s on the injected `schedule`. A checkIn the broker took
+/// resets the backoff. `stop` ends the loop: a wait already scheduled then does nothing. Thread-safe.
+final class BrokerCheckInLoop: @unchecked Sendable {
+    /// Runs the block after the given seconds. Rows inject one that records the waits and runs blocks by hand.
+    typealias Schedule = @Sendable (Int, @escaping @Sendable () -> Void) -> Void
+
+    static let dispatchSchedule: Schedule = { seconds, block in
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .seconds(seconds), execute: block)
+    }
+
+    private let schedule: Schedule
+    private let lock = NSLock()
+    private var connect: (@Sendable (Int) -> Void)?   // guarded by `lock`
+    private var attempt = 0                         // guarded by `lock`; the live attempt's number
+    private var waiting = false                     // guarded by `lock`; a retry of `attempt` is scheduled
+    private var backoff = ReconnectBackoff()        // guarded by `lock`
+
+    init(schedule: @escaping Schedule = BrokerCheckInLoop.dispatchSchedule) { self.schedule = schedule }
+
+    /// Starts the loop: `connect(attempt)` opens a broker connection and checks in, and reports its end through
+    /// `ended(attempt:)` and the broker's answer through `checkedIn(attempt:ok:)`. Nothing when already running.
+    func start(_ connect: @escaping @Sendable (Int) -> Void) {
+        let first: Int? = lock.withLock {
+            guard self.connect == nil else { return nil }
+            self.connect = connect
+            attempt += 1
+            waiting = false
+            backoff.reset()
+            return attempt
+        }
+        if let first { connect(first) }
+    }
+
+    /// Ends the loop. A later `ended` or a scheduled retry does nothing.
+    func stop() {
+        lock.withLock {
+            connect = nil
+            attempt += 1
+            waiting = false
+        }
+    }
+
+    /// The broker connection of `attempt` was interrupted or invalidated. Only the live attempt's first end schedules
+    /// a retry (an interruption is followed by the invalidation of the same connection).
+    func ended(attempt ended: Int) {
+        let wait: Int? = lock.withLock {
+            guard connect != nil, ended == attempt, !waiting else { return nil }
+            waiting = true
+            return backoff.take()
+        }
+        guard let wait else { return }
+        schedule(wait) { [weak self] in self?.retry(after: ended) }
+    }
+
+    /// The broker answered the checkIn of `attempt`: a taken one resets the backoff.
+    func checkedIn(attempt answered: Int, ok: Bool) {
+        lock.withLock {
+            guard ok, answered == attempt else { return }
+            backoff.reset()
+        }
+    }
+
+    private func retry(after ended: Int) {
+        let next: (Int, @Sendable (Int) -> Void)? = lock.withLock {
+            guard let connect, ended == attempt, waiting else { return nil }
+            waiting = false
+            attempt += 1
+            return (attempt, connect)
+        }
+        if case let (n, connect)? = next { connect(n) }
     }
 }
 
@@ -346,53 +462,118 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
     private var listeners: [String: NSXPCListener] = [:] // record id -> its listener; guarded by `lock`
     private var front: NSXPCListener?                   // guarded by `lock`
     private var broker: NSXPCConnection?                // guarded by `lock`
+    /// #2654: each record's accepted connections, by record id then connection. Guarded by `lock`.
+    private var accepted: [String: [ObjectIdentifier: PeerConnection]] = [:]
+    private let checkIns: BrokerCheckInLoop
 
-    init(dispatch: ExtensionXPCDispatch) { self.dispatch = dispatch }
+    init(dispatch: ExtensionXPCDispatch, checkInSchedule: @escaping BrokerCheckInLoop.Schedule = BrokerCheckInLoop.dispatchSchedule) {
+        self.dispatch = dispatch
+        self.checkIns = BrokerCheckInLoop(schedule: checkInSchedule)
+    }
 
-    /// The enabled mode (b) records. A record that left loses its listener (its connections end with it).
+    /// The enabled mode (b) records. A record that left, or whose identity changed, loses its listener and every
+    /// connection accepted on it: those are invalidated here (invalidating a listener alone does not end the
+    /// connections it accepted).
     func update(_ new: [ModeBRecord]) {
-        let gone: [NSXPCListener] = lock.withLock {
+        let (gone, ended): ([NSXPCListener], [PeerConnection]) = lock.withLock {
+            let old = records
             records = new
-            let keep = Set(new.map(\.id))
+            let unchanged = new.filter { r in !old.contains { $0.id == r.id && $0.identity != r.identity } }
+            let keep = Set(unchanged.map(\.id))
             let dropped = listeners.filter { !keep.contains($0.key) }
             for id in dropped.keys { listeners[id] = nil }
-            return Array(dropped.values)
+            let droppedConnections = accepted.filter { !keep.contains($0.key) }
+            for id in droppedConnections.keys { accepted[id] = nil }
+            return (Array(dropped.values), droppedConnections.values.flatMap(\.values))
         }
         for l in gone { l.invalidate() }
+        for c in ended { c.invalidate() }
     }
+
+    /// Records `c`, just admitted on `record`'s listener, so an update that drops the record ends it. When the record
+    /// already left or changed since the connection was matched against it, `c` is invalidated and false returned.
+    @discardableResult
+    func track(_ c: PeerConnection, record: ModeBRecord) -> Bool {
+        let current = lock.withLock { () -> Bool in
+            guard records.contains(record) else { return false }
+            accepted[record.id, default: [:]][ObjectIdentifier(c)] = c
+            return true
+        }
+        if !current { c.invalidate() }
+        return current
+    }
+
+    /// `c` ended by itself: forget it.
+    func forget(_ key: ObjectIdentifier, record id: String) {
+        lock.withLock {
+            accepted[id]?[key] = nil
+            if accepted[id]?.isEmpty == true { accepted[id] = nil }
+        }
+    }
+
+    /// The accepted connections of record `id` the host holds now.
+    func acceptedCount(_ id: String) -> Int { lock.withLock { accepted[id]?.count ?? 0 } }
 
     func holder(_ id: String) -> GrantHolder? { lock.withLock { records.first { $0.id == id }?.holder } }
 
     func start() { start(underXCTest: NSClassFromString("XCTestCase") != nil) }
 
-    /// Closes the front, every record listener and the broker connection (the last mode (b) record went).
+    /// Closes the front, every record listener and connection, and the broker connection (the last mode (b) record
+    /// went), and ends the check-in loop.
     func stop() {
-        let (all, conn): ([NSXPCListener], NSXPCConnection?) = lock.withLock {
-            let out = (Array(listeners.values) + [front].compactMap { $0 }, broker)
-            listeners = [:]; front = nil; broker = nil
+        checkIns.stop()
+        let (all, conns, conn): ([NSXPCListener], [PeerConnection], NSXPCConnection?) = lock.withLock {
+            let out = (Array(listeners.values) + [front].compactMap { $0 }, accepted.values.flatMap(\.values), broker)
+            listeners = [:]; front = nil; broker = nil; accepted = [:]
             return out
         }
         for l in all { l.invalidate() }
+        for c in conns { c.invalidate() }
         conn?.invalidate()
     }
 
-    /// Opens the front listener and checks it in with the broker. Never under XCTest; nothing when already open.
+    /// Opens the front listener and checks it in with the broker, again whenever the broker connection ends
+    /// (BrokerCheckInLoop). Never under XCTest; nothing when already open.
     func start(underXCTest: Bool) {
         guard !underXCTest, lock.withLock({ front == nil }) else { return }
         let l = NSXPCListener.anonymous()
         l.delegate = self
         l.resume()
+        lock.withLock { front = l }
+        checkIns.start { [weak self] attempt in self?.checkIn(attempt: attempt) }
+    }
+
+    /// One check-in: a new broker connection (the previous one is invalidated) whose end, interrupted or invalidated,
+    /// schedules the next attempt. Nothing when the host was stopped meanwhile.
+    private func checkIn(attempt: Int) {
         let c = NSXPCConnection(machServiceName: ProsperExtensionXPC.hostCheckInName)
         c.remoteObjectInterface = NSXPCInterface(with: ProsperBrokerHostXPC.self)
+        let loop = checkIns
+        c.interruptionHandler = { @Sendable in
+            Self.log.notice("broker connection interrupted; checking in again")
+            loop.ended(attempt: attempt)
+        }
         c.invalidationHandler = { @Sendable in
-            Self.log.notice("broker connection ended; mode (b) extensions wait until the next launch")
+            Self.log.notice("broker connection ended; checking in again")
+            loop.ended(attempt: attempt)
+        }
+        let (endpoint, old): (NSXPCListenerEndpoint?, NSXPCConnection?) = lock.withLock {
+            guard let front else { return (nil, nil) }
+            let old = broker
+            broker = c
+            return (front.endpoint, old)
+        }
+        old?.invalidate()
+        guard let endpoint else {
+            c.invalidate()   // stopped meanwhile: the loop is over, so its end schedules nothing
+            return
         }
         c.resume()
-        lock.withLock { front = l; broker = c }
         let proxy = c.remoteObjectProxyWithErrorHandler { @Sendable error in
             Self.log.error("broker checkIn failed (a dev or unsigned build has no host pin): \(error.localizedDescription, privacy: .public)")
         } as? ProsperBrokerHostXPC
-        proxy?.checkIn(l.endpoint) { @Sendable ok in
+        proxy?.checkIn(endpoint) { @Sendable ok in
+            loop.checkedIn(attempt: attempt, ok: ok)
             if !ok { Self.log.error("broker refused the checkIn") }
         }
     }
@@ -424,12 +605,17 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
         }
         let requirement = record.flatMap { ExtensionPeerRequirement.text(for: $0.identity) }
         if requirement == nil { Self.log.notice("refused a mode (b) peer: no enabled record for its listener") }
-        return ExtensionPeerGate.admit(c, requirement: requirement) { _ in
+        let admitted = ExtensionPeerGate.admit(c, requirement: requirement) { _ in
             guard let record else { return }
             c.exportedInterface = NSXPCInterface(with: ProsperExtensionHostXPC.self)
             c.remoteObjectInterface = NSXPCInterface(with: ProsperExtensionPushXPC.self)
             c.exportedObject = ConnectionService(id: record.id, host: self, dispatch: dispatch)
+            let key = ObjectIdentifier(c), id = record.id
+            c.invalidationHandler = { @Sendable [weak self] in self?.forget(key, record: id) }
         }
+        // #2654: the host holds each accepted connection, so a record that leaves or changes ends it (update).
+        guard admitted, let record else { return admitted }
+        return track(c, record: record)
     }
 }
 

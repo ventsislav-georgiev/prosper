@@ -5,8 +5,10 @@
 // reconnects with backoff (1 s doubling to 30 s, cut short when the broker says the host is back), and after three
 // failed sends in a row reports `.refused` and stops: a peer the host refuses sees only interrupted connections, so
 // retrying would never end.
+// #2654: every client connection pins Prosper's signature (ProsperHostPin) before resume().
 
 import Foundation
+import os
 
 /// 1 s doubling to 30 s (`ProsperExtensionLimits.reconnect*`). `take()` returns the wait to use now and moves on.
 public struct ReconnectBackoff: Sendable, Equatable {
@@ -263,6 +265,67 @@ public enum XPCLinkError: Error, Sendable, Equatable {
     case notEnabled
 }
 
+/// The parts of NSXPCConnection the client pin drives, so a row can check the order with a fake.
+protocol HostPinnedConnection: AnyObject {
+    func setCodeSigningRequirement(_ requirement: String)
+    func resume()
+}
+
+extension NSXPCConnection: HostPinnedConnection {}
+
+/// #2654: the client side pins Prosper. Every connection a mode (b) client opens (the broker's Mach name, the front
+/// endpoint, its own app's endpoint) carries a code requirement set before `resume()`, so a same-user process that
+/// claimed the Mach name first, or handed out an endpoint of its own, is refused by the system before any message.
+public enum ProsperHostPin {
+    private static let log = Logger(subsystem: "eu.illegible.prosper.extensionkit", category: "xpc")
+
+    /// A team id: ten uppercase letters or digits.
+    static func validTeam(_ s: String) -> Bool {
+        s.utf8.count == 10 && s.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x41...0x5A).contains($0) }
+    }
+
+    /// The requirement Prosper (`identifier` = its bundle id, the default) or its broker
+    /// (`ProsperExtensionXPC.brokerIdentifier`) must meet. Route 1 signs every extension under Prosper's team, so with a
+    /// team (Prosper's own, `pinnedTeam`) the client pins Apple's anchor, the identifier and that team. With no usable
+    /// team (a DEBUG client) only the identifier is pinned.
+    public static func requirement(team: String?, identifier: String = ProsperExtensionXPC.hostBundleID) -> String {
+        let id = "identifier \"\(identifier)\""
+        guard let team, validTeam(team) else { return id }
+        return "anchor apple generic and \(id) and certificate leaf[subject.OU] = \"\(team)\""
+    }
+
+    /// The team a client pins: Prosper's own (`ProsperExtensionXPC.hostTeamID`, whatever team signed the client, so an
+    /// author's local build reaches the released Prosper) in a release-built client; none in a DEBUG client, which
+    /// must also reach a local ad-hoc Prosper dev build.
+    static func pinnedTeam(debug: Bool) -> String? { debug ? nil : ProsperExtensionXPC.hostTeamID }
+
+    /// The team this client pins, read once. A DEBUG client logs one line saying the pin is identifier only.
+    private static let team: String? = {
+        #if DEBUG
+        let debug = true
+        #else
+        let debug = false
+        #endif
+        let team = ProsperHostPin.pinnedTeam(debug: debug)
+        if team == nil {
+            ProsperHostPin.log.notice("a DEBUG build of this app: Prosper and its broker are pinned by identifier only")
+        }
+        return team
+    }()
+
+    /// What Prosper must meet on the front and on this app's endpoint.
+    public static var current: String { requirement(team: team) }
+
+    /// What the broker must meet on its Mach name.
+    public static var broker: String { requirement(team: team, identifier: ProsperExtensionXPC.brokerIdentifier) }
+
+    /// Sets the requirement, then resumes: the system checks the peer before any message goes out.
+    static func pinAndResume(_ c: HostPinnedConnection, requirement: String) {
+        c.setCodeSigningRequirement(requirement)
+        c.resume()
+    }
+}
+
 /// One XPC connection to the endpoint Prosper serves this app's record on.
 public final class XPCExtensionLink: NSObject, ProsperExtensionLink, ProsperExtensionPushXPC, @unchecked Sendable {
     private let connection: NSXPCConnection
@@ -272,7 +335,8 @@ public final class XPCExtensionLink: NSObject, ProsperExtensionLink, ProsperExte
     private var ended = false                                   // guarded by `lock`
     private var waiters: [CheckedContinuation<Void, Never>] = []   // guarded by `lock`
 
-    public init(endpoint: NSXPCListenerEndpoint) {
+    /// `requirement` is what Prosper must meet (`ProsperHostPin.current` unless a caller pins otherwise).
+    public init(endpoint: NSXPCListenerEndpoint, requirement: String = ProsperHostPin.current) {
         connection = NSXPCConnection(listenerEndpoint: endpoint)
         (pushes, pushContinuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .unbounded)
         super.init()
@@ -282,7 +346,7 @@ public final class XPCExtensionLink: NSObject, ProsperExtensionLink, ProsperExte
         // An endpoint connection never comes back after an interruption: both end it.
         connection.interruptionHandler = { @Sendable [weak self] in self?.end() }
         connection.invalidationHandler = { @Sendable [weak self] in self?.end() }
-        connection.resume()
+        ProsperHostPin.pinAndResume(connection, requirement: requirement)
     }
 
     public func send(_ envelope: Data) async throws -> Data {
@@ -333,7 +397,7 @@ public final class XPCBrokerConnector: ProsperExtensionConnector, @unchecked Sen
     public func connect() async throws -> any ProsperExtensionLink {
         let broker = NSXPCConnection(machServiceName: ProsperExtensionXPC.serviceName)
         broker.remoteObjectInterface = NSXPCInterface(with: ProsperBrokerClientXPC.self)
-        broker.resume()
+        ProsperHostPin.pinAndResume(broker, requirement: ProsperHostPin.broker)
         defer { broker.invalidate() }
         let front: EndpointBox = try await ask(broker, ProsperBrokerClientXPC.self) { p, done in
             p.endpoint { done(EndpointBox(endpoint: $0)) }
@@ -341,7 +405,7 @@ public final class XPCBrokerConnector: ProsperExtensionConnector, @unchecked Sen
         guard let frontEndpoint = front.endpoint else { throw XPCLinkError.noHost }
         let frontConnection = NSXPCConnection(listenerEndpoint: frontEndpoint)
         frontConnection.remoteObjectInterface = NSXPCInterface(with: ProsperExtensionFrontXPC.self)
-        frontConnection.resume()
+        ProsperHostPin.pinAndResume(frontConnection, requirement: ProsperHostPin.current)
         defer { frontConnection.invalidate() }
         let app = appBundleID
         let mine: EndpointBox = try await ask(frontConnection, ProsperExtensionFrontXPC.self) { p, done in
@@ -354,7 +418,7 @@ public final class XPCBrokerConnector: ProsperExtensionConnector, @unchecked Sen
     public func waitForHost() async {
         let broker = NSXPCConnection(machServiceName: ProsperExtensionXPC.serviceName)
         broker.remoteObjectInterface = NSXPCInterface(with: ProsperBrokerClientXPC.self)
-        broker.resume()
+        ProsperHostPin.pinAndResume(broker, requirement: ProsperHostPin.broker)
         defer { broker.invalidate() }
         // A cancelled wait invalidates the connection, whose error handler resumes the ask.
         let box = ConnectionBox(connection: broker)

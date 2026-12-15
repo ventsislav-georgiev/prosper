@@ -378,7 +378,7 @@ PLIST
     fi
     printf '</dict>\n</plist>\n'
   } > "$APP/Contents/Library/LaunchAgents/$BROKER_LABEL.plist"
-  codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/ProsperExtensionBroker" >/dev/null 2>&1 || \
+  codesign "${SIGN_FLAGS[@]}" --identifier eu.illegible.prosper.extensions "$APP/Contents/MacOS/ProsperExtensionBroker" >/dev/null 2>&1 || \
     echo "warn: codesign ProsperExtensionBroker failed." >&2
 else
   echo "warn: $BROKER_BIN not found — mode (b) extensions cannot reach Prosper. Run scripts/build.sh $PROFILE first." >&2
@@ -463,7 +463,10 @@ PLIST
   # the known-good path for this bundle; do not "fix" it to inside-out without
   # reproducing against a real release-config build + the Sparkle generate_appcast
   # validator. See memory: prosper-release-flow.
-  if ! codesign "${SIGN_FLAGS[@]}" --deep --entitlements "$BASE_ENT" "$APP" >/tmp/prosper-cs.log 2>&1; then
+  # --preserve-metadata=identifier: the seal keeps each nested binary's own identifier. Without it the deep pass
+  # re-derives it from the file name, and the extensions broker must keep eu.illegible.prosper.extensions, which
+  # clients pin (#2654).
+  if ! codesign "${SIGN_FLAGS[@]}" --deep --preserve-metadata=identifier --entitlements "$BASE_ENT" "$APP" >/tmp/prosper-cs.log 2>&1; then
     echo "warn: codesign failed — bundle is not validly signed. codesign output:" >&2
     sed 's/^/  codesign(deep): /' /tmp/prosper-cs.log >&2
   fi
@@ -496,7 +499,7 @@ else
   # route is unusable for a self-signed app (restricted entitlement: AMFI kills
   # the launch without a provisioning profile), and the legacy keychain re-prompts
   # after every update (per-build cdhash partition list).
-  codesign --force --deep --sign "$IDENTITY" "$APP" >/dev/null 2>&1 || \
+  codesign --force --deep --preserve-metadata=identifier --sign "$IDENTITY" "$APP" >/dev/null 2>&1 || \
     echo "warn: codesign failed; permissions may not persist across rebuilds." >&2
 fi
 
