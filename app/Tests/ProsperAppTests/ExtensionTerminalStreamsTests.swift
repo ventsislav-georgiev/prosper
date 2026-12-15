@@ -228,11 +228,13 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         let center: NotificationCenter
     }
 
-    private func fixture(grant: Bool = true, write: Bool = false) -> Fixture {
+    /// `front`: what the frontmost reader answers (read once, at init: #2662 n5).
+    private func fixture(grant: Bool = true, write: Bool = false, front: pid_t? = ExtensionTerminalStreamsTests.appPid) -> Fixture {
         let center = NotificationCenter()
         let store = ExtensionGrantStore(defaults: scratchDefaults("ext-terminal"), center: center)
         let audit = ExtensionAuditLog(directory: tempDir(), now: { Self.fixed })
         let rig = Rig()
+        rig.front = front
         let streams = ExtensionTerminalStreams(
             grants: store, audit: audit, pusher: rig, sessions: rig,
             spawn: { r, io in rig.spawn(r, io) },
@@ -247,7 +249,8 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             now: { rig.now() },
             center: center,
             frontmost: { rig.front },
-            workspace: center)
+            workspace: center,
+            own: Self.prosperPid)
         // #2662 n1: each connection's peer, as ExtensionXPCHost's accept records it (9 has none)
         streams.connectionOpened(7, peer: Self.appPid)
         streams.connectionOpened(8, peer: Self.otherPid)
@@ -1105,11 +1108,20 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         XCTAssertEqual(f.audit.read(ext: ext, limit: 20).last { $0.op == "terminal.detached" }?.detail, "passive toggle failed")
     }
 
-    // MARK: the host's own frontmost check (#2662 n1)
+    // MARK: the host's own frontmost check (#2662 n1, n5: the front comes from the notifications, never the reader)
 
-    /// An app activated (NSWorkspace's notification on the rig's center, the reader answering `pid`).
-    private func activate(_ f: Fixture, _ pid: pid_t?, _ name: Notification.Name = NSWorkspace.didActivateApplicationNotification) {
-        f.rig.front = pid
+    /// This test process's pid: the only app a row's note may name (NSRunningApplication.current, never another app).
+    nonisolated static let selfPid: pid_t = ProcessInfo.processInfo.processIdentifier
+
+    /// NSWorkspace's didActivateApplication on the rig's center, naming `app` in its userInfo the way NSWorkspace does
+    /// (nil: a note with no userInfo). The reader is left as it was: the host must take the pid from the note.
+    private func activate(_ f: Fixture, _ app: NSRunningApplication?) {
+        f.center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
+                      userInfo: app.map { [NSWorkspace.applicationUserInfoKey: $0] as [AnyHashable: Any] })
+    }
+
+    /// Prosper's own didResignActive / didBecomeActive on the rig's center.
+    private func prosper(_ f: Fixture, _ name: Notification.Name) {
         f.center.post(name: name, object: nil)
     }
 
@@ -1119,8 +1131,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
 
     /// focused:true from an extension whose app is not frontmost stays passive: no flip, input dropped.
     func testAFocusClaimWhileItsAppIsNotFrontmostStaysPassive() async {
-        let f = fixture(write: true)
-        activate(f, Self.prosperPid)
+        let f = fixture(write: true, front: Self.prosperPid)
         let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
         let on = await focus(f, id, true)
         XCTAssertEqual(on, .success(.object(["stream": .string(id), "focused": .bool(true)])), "the claim itself is taken")
@@ -1131,44 +1142,56 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         XCTAssertEqual(f.rig.children.last?.written, [])
         XCTAssertEqual(f.rig.toggles.count, 1, "only the attach's passive toggle ran")
         // nothing frontmost at all, and a connection with no recorded peer: still shut (nil never matches nil)
-        let g = fixture(write: true)
-        activate(g, nil)
+        let g = fixture(write: true, front: nil)
         let none = streamID(await attach(g, attachArgs(mode: "active"), connection: 9)) ?? ""
         _ = await focus(g, none, true)
         XCTAssertEqual(g.rig.turns, 0, "no recorded peer: never active")
     }
 
-    /// The extension's app becoming frontmost (the activation notification) with a focus claim flips the stream active.
-    func testBecomingFrontmostWithAFocusClaimFlipsActive() async {
-        let f = fixture(write: true)
-        activate(f, Self.prosperPid)
-        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+    /// n5: an activation note naming the extension's app opens the gate (with the focus claim and the grant), though
+    /// the reader answers another pid: the pid is the note's. Without a focus claim the note alone opens nothing.
+    func testAnActivationNoteNamingTheExtensionsAppOpensTheGate() async {
+        let f = fixture(write: true, front: Self.prosperPid)
+        f.streams.connectionOpened(10, peer: Self.selfPid)
+        let id = streamID(await attach(f, attachArgs(mode: "active"), connection: 10)) ?? ""
         let pid = f.rig.children.last.map { String($0.pid) } ?? ""
         _ = await focus(f, id, true)
         XCTAssertEqual(f.rig.turns, 0)
-        activate(f, Self.appPid)
-        XCTAssertEqual(f.rig.turns, 1, "the activation opens the gate")
+        activate(f, NSRunningApplication.current)
+        XCTAssertEqual(f.rig.front, Self.prosperPid, "the reader still answers another pid")
+        XCTAssertEqual(f.rig.turns, 1, "the note's app is the extension's: the gate opens")
         f.rig.runTurns()
         await f.streams.flipsSettled()
         XCTAssertTrue(f.streams.isActive(id))
         XCTAssertEqual(f.rig.toggles.last?.args, ["--active", "api", "--pid", pid])
         // without a focus claim the front alone opens nothing
-        let g = fixture(write: true)
-        activate(g, Self.prosperPid)
-        let quiet = streamID(await attach(g, attachArgs(mode: "active"))) ?? ""
-        activate(g, Self.appPid)
+        let g = fixture(write: true, front: Self.prosperPid)
+        g.streams.connectionOpened(10, peer: Self.selfPid)
+        let quiet = streamID(await attach(g, attachArgs(mode: "active"), connection: 10)) ?? ""
+        activate(g, NSRunningApplication.current)
         XCTAssertEqual(g.rig.turns, 0)
         XCTAssertFalse(g.streams.isActive(quiet))
+        // without the write grant neither
+        let h = fixture(write: true, front: Self.prosperPid)
+        h.streams.connectionOpened(10, peer: Self.selfPid)
+        let held = streamID(await attach(h, attachArgs(mode: "active"), connection: 10)) ?? ""
+        _ = await focus(h, held, true)
+        XCTAssertTrue(h.store.setGrant(holder(), .terminalWrite, false))
+        activate(h, NSRunningApplication.current)
+        XCTAssertFalse(h.streams.isActive(held), "no terminal.write: shut")
+        XCTAssertEqual(h.rig.turns, 0, "no terminal.write: no flip")
     }
 
-    /// Losing the front flips the stream passive within one turn: input stops at the notification, the passive toggle
-    /// runs on the next turn. Prosper's own resign and become-active notifications check the gate too.
-    func testLosingFrontmostFlipsPassiveWithinOneTurn() async {
+    /// n5: switching from the extension's app to app B: the note names B while the reader still answers the
+    /// extension's pid (frontmostApplication lags the note). The gate shuts at the note, input stops at once and the
+    /// passive toggle runs on the next turn.
+    func testAnActivationNoteNamingAnotherAppClosesTheGateWhileTheReaderLags() async {
         let f = fixture(write: true)
         let id = await activeStream(f)
         let pid = f.rig.children.last.map { String($0.pid) } ?? ""
-        activate(f, Self.otherPid)
-        XCTAssertFalse(f.streams.isActive(id), "input stops at once")
+        activate(f, NSRunningApplication.current)
+        XCTAssertEqual(f.rig.front, Self.appPid, "the reader still answers the extension's pid")
+        XCTAssertFalse(f.streams.isActive(id), "input stops at the note")
         let late = await input(f, id, [0x61])
         XCTAssertEqual(late, .success(.object(["stream": .string(id), "written": .int(0), "dropped": .bool(true)])))
         XCTAssertEqual(f.rig.turns, 1)
@@ -1176,34 +1199,122 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         await f.streams.flipsSettled()
         XCTAssertEqual(f.rig.toggles.last?.args, ["--passive", "api", "--pid", pid])
         XCTAssertEqual(f.rig.letGos, ["api"])
+    }
 
-        // Prosper resigning active (its app activated): open again
-        activate(f, Self.appPid, ExtensionTerminalStreams.appResignedActive)
-        XCTAssertEqual(f.rig.turns, 1, "didResignActive checks the gate")
+    /// n5: a didActivateApplication note that names no app shuts the gate (fail closed), whatever the reader says.
+    func testAnActivationNoteWithNoAppClosesTheGate() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        activate(f, nil)
+        XCTAssertFalse(f.streams.isActive(id), "no app in the note: nothing known in front")
+        XCTAssertEqual(f.rig.turns, 1)
+        // a userInfo whose value is no NSRunningApplication names no app either
+        let g = fixture(write: true)
+        let other = await activeStream(g)
+        g.center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
+                      userInfo: [NSWorkspace.applicationUserInfoKey: "com.example.app"] as [AnyHashable: Any])
+        XCTAssertFalse(g.streams.isActive(other))
+    }
+
+    /// n5: Prosper resigning active while Prosper's own pid is in front clears the front (nothing known until the next
+    /// didActivateApplication). The gate stays shut; the reader is not asked.
+    func testProspersResignActiveClearsItsOwnFront() async {
+        let f = fixture(write: true, front: Self.prosperPid)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        _ = await focus(f, id, true)
+        XCTAssertEqual(f.streams.currentFront, Self.prosperPid, "Prosper's own pid in front")
+        f.rig.front = Self.appPid
+        prosper(f, ExtensionTerminalStreams.appResignedActive)
+        XCTAssertTrue(f.streams.currentFront == nil, "didResignActive clears Prosper's own front")
+        XCTAssertFalse(f.streams.isActive(id))
+        XCTAssertEqual(f.rig.turns, 0)
+        f.streams.firstFront(Self.appPid)
+        XCTAssertTrue(f.streams.currentFront == nil, "the resign is a noted front: a late first read never replaces it")
+        // becomeActive, then resign: shut, the front nil
+        let g = fixture(write: true)
+        let on = await activeStream(g)
+        prosper(g, ExtensionTerminalStreams.appBecameActive)
+        XCTAssertFalse(g.streams.isActive(on))
+        g.rig.runTurns()
+        await g.streams.flipsSettled()
+        prosper(g, ExtensionTerminalStreams.appResignedActive)
+        XCTAssertTrue(g.streams.currentFront == nil)
+        XCTAssertFalse(g.streams.isActive(on))
+    }
+
+    /// n5: Prosper's resign and NSWorkspace's activation come from two centers in no set order. When the extension's
+    /// activation lands first, the resign keeps it: the gate stays open. Resign first, then the activation: open.
+    func testAResignNeverWipesAnActivationThatLandedFirst() async {
+        let f = fixture(write: true, front: Self.prosperPid)
+        f.streams.connectionOpened(10, peer: Self.selfPid)
+        let id = streamID(await attach(f, attachArgs(mode: "active"), connection: 10)) ?? ""
+        _ = await focus(f, id, true)
+        activate(f, NSRunningApplication.current)
         f.rig.runTurns()
         await f.streams.flipsSettled()
-        XCTAssertTrue(f.streams.isActive(id))
-        // Prosper becoming active: shut
-        activate(f, Self.prosperPid, ExtensionTerminalStreams.appBecameActive)
-        XCTAssertFalse(f.streams.isActive(id), "didBecomeActive checks the gate")
+        XCTAssertTrue(f.streams.isActive(id), "the activation opened the gate")
+        prosper(f, ExtensionTerminalStreams.appResignedActive)
+        XCTAssertTrue(f.streams.isActive(id), "a late resign keeps the extension's front")
+        XCTAssertEqual(f.streams.currentFront, Self.selfPid)
+        XCTAssertEqual(f.rig.turns, 0)
+        // resign first, then the activation: open
+        let g = fixture(write: true, front: Self.prosperPid)
+        g.streams.connectionOpened(10, peer: Self.selfPid)
+        let other = streamID(await attach(g, attachArgs(mode: "active"), connection: 10)) ?? ""
+        _ = await focus(g, other, true)
+        prosper(g, ExtensionTerminalStreams.appResignedActive)
+        XCTAssertTrue(g.streams.currentFront == nil)
+        activate(g, NSRunningApplication.current)
+        XCTAssertEqual(g.rig.turns, 1)
+        g.rig.runTurns()
+        await g.streams.flipsSettled()
+        XCTAssertTrue(g.streams.isActive(other))
+    }
+
+    /// n5: Prosper becoming active puts Prosper's own pid in front, never an extension's peer: the gate shuts.
+    func testProspersBecomeActiveClosesTheGate() async {
+        let f = fixture(write: true)
+        let id = await activeStream(f)
+        prosper(f, ExtensionTerminalStreams.appBecameActive)
+        XCTAssertFalse(f.streams.isActive(id), "didBecomeActive shuts the gate")
+        XCTAssertEqual(f.streams.currentFront, Self.prosperPid, "Prosper's own pid (the injected `own`)")
         XCTAssertEqual(f.rig.turns, 1)
         f.rig.runTurns()
         await f.streams.flipsSettled()
         XCTAssertEqual(f.rig.toggles.last?.args.first, "--passive")
+        XCTAssertEqual(ExtensionTerminalStreams.ownPid, ProcessInfo.processInfo.processIdentifier)
+    }
+
+    /// n5: the reader's first answer (made late when the streams are built off main) opens a waiting gate, but never
+    /// overwrites a front a notification already set.
+    func testTheFirstReadNeverOverwritesANotedFront() async {
+        let f = fixture(write: true, front: nil)
+        let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
+        _ = await focus(f, id, true)
+        XCTAssertEqual(f.rig.turns, 0)
+        f.streams.firstFront(Self.appPid)
+        XCTAssertEqual(f.rig.turns, 1, "the late first read opens the gate")
+        // a note landed first: the late read is dropped
+        let g = fixture(write: true)
+        let on = await activeStream(g)
+        activate(g, nil)
+        g.rig.runTurns()
+        await g.streams.flipsSettled()
+        g.streams.firstFront(Self.appPid)
+        XCTAssertFalse(g.streams.isActive(on))
+        XCTAssertEqual(g.rig.turns, 0, "the noted front stands")
     }
 
     /// Another app frontmost (here the peer of another extension's connection) never opens this stream's gate.
     func testADifferentAppsPidFrontmostStaysPassive() async {
-        let f = fixture(write: true)
+        let f = fixture(write: true, front: Self.otherPid)
         let id = streamID(await attach(f, attachArgs(mode: "active"))) ?? ""
-        activate(f, Self.otherPid)
         _ = await focus(f, id, true)
         XCTAssertEqual(f.rig.turns, 0)
         XCTAssertFalse(f.streams.isActive(id))
         // a peer pid that is no process (-1) is never recorded, even when the reader answers the same
-        let g = fixture(write: true)
+        let g = fixture(write: true, front: -1)
         g.streams.connectionOpened(9, peer: -1)
-        activate(g, -1)
         let bad = streamID(await attach(g, attachArgs(mode: "active"), connection: 9)) ?? ""
         _ = await focus(g, bad, true)
         XCTAssertEqual(g.rig.turns, 0, "a pid below 1 is not a peer")

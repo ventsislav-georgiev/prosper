@@ -307,8 +307,8 @@
   {
    "name": "front-not-reread-on-activation",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "            front = pid\n",
-   "new": "            _ = pid\n",
+   "old": "            front = pid\n            frontNoted = true\n",
+   "new": "            _ = pid\n            frontNoted = true\n",
    "expect": "killed"
   },
   {
@@ -328,15 +328,15 @@
   {
    "name": "no-resign-active-observer",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "for name in [Self.appResignedActive, Self.appBecameActive] {",
-   "new": "for name in [Self.appBecameActive] {",
+   "old": "center.addObserver(forName: Self.appResignedActive,",
+   "new": "center.addObserver(forName: Notification.Name(\"mutant.none\"),",
    "expect": "killed"
   },
   {
    "name": "no-become-active-observer",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "for name in [Self.appResignedActive, Self.appBecameActive] {",
-   "new": "for name in [Self.appResignedActive] {",
+   "old": "center.addObserver(forName: Self.appBecameActive,",
+   "new": "center.addObserver(forName: Notification.Name(\"mutant.none\"),",
    "expect": "killed"
   },
   {
@@ -349,8 +349,8 @@
   {
    "name": "first-front-not-read",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "            lock.withLock { front = first }\n",
-   "new": "            _ = first\n",
+   "old": "            guard !frontNoted else { return nil }\n            front = pid\n",
+   "new": "            guard !frontNoted else { return nil }\n            _ = pid\n",
    "expect": "killed"
   },
   {
@@ -421,6 +421,90 @@
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
    "old": "                if s.target { letGo(s.key) }\n",
    "new": "                letGo(s.key)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "activation-reads-the-reader",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "self?.frontChanged(pid: ExtensionTerminalStreams.activatedPid(note))",
+   "new": "self?.frontChanged(pid: self?.frontmost())",
+   "expect": "killed"
+  },
+  {
+   "name": "activation-without-app-keeps-front",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "self?.frontChanged(pid: ExtensionTerminalStreams.activatedPid(note))",
+   "new": "if let pid = ExtensionTerminalStreams.activatedPid(note) { self?.frontChanged(pid: pid) }",
+   "expect": "killed"
+  },
+  {
+   "name": "activated-pid-wrong-key",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)",
+   "new": "(note.userInfo?[\"mutant.key\"] as? NSRunningApplication)",
+   "expect": "killed"
+  },
+  {
+   "name": "resign-reads-the-reader",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard front == own else { return }\n            front = nil\n",
+   "new": "            guard front == own else { return }\n            front = frontmost()\n",
+   "expect": "killed"
+  },
+  {
+   "name": "become-reads-the-reader",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "self.frontChanged(pid: self.own)",
+   "new": "self.frontChanged(pid: self.frontmost())",
+   "expect": "killed"
+  },
+  {
+   "name": "first-read-overwrites-noted-front",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard !frontNoted else { return nil }\n",
+   "new": "            guard true else { return nil }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "note-not-marked",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            front = pid\n            frontNoted = true\n",
+   "new": "            front = pid\n",
+   "expect": "killed"
+  },
+  {
+   "name": "first-read-does-not-regate",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            front = pid\n            return streams.values.filter(\\.wantsActive).map(\\.id)\n        }\n        for s in (ids ?? []).sorted() { regate(s) }\n",
+   "new": "            front = pid\n            return streams.values.filter(\\.wantsActive).map(\\.id)\n        }\n        _ = ids\n",
+   "expect": "killed"
+  },
+  {
+   "name": "resign-clears-any-front",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard front == own else { return }\n",
+   "new": "            guard true else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "resign-guard-inverted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard front == own else { return }\n",
+   "new": "            guard front != own else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "resign-not-noted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            front = nil\n            frontNoted = true\n",
+   "new": "            front = nil\n",
+   "expect": "killed"
+  },
+  {
+   "name": "become-sets-the-static-pid",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "self.frontChanged(pid: self.own)",
+   "new": "self.frontChanged(pid: ExtensionTerminalStreams.ownPid)",
    "expect": "killed"
   }
  ]

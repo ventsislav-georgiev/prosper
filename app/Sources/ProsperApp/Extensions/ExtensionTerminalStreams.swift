@@ -91,7 +91,8 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     /// ended), so the pane showing it re-sends its own size: dch follows an active client's size only at its next
     /// focus-in or resize (AgentTerminalController.activated, #1799).
     typealias LetGo = @Sendable (AgentSessionKey) -> Void
-    /// #2662 n1: the frontmost application's pid (nil: none known). Called where an activation is observed and at init.
+    /// #2662 n1: the frontmost application's pid (nil: none known). Read once, at init only: after that the front comes
+    /// from the notifications themselves (n5: frontmostApplication lags didActivateApplication, #431).
     typealias Frontmost = @Sendable () -> pid_t?
 
     static let chunkMax = ProsperExtensionLimits.terminalOutputChunkMaxBytes
@@ -360,9 +361,13 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
     private let now: @Sendable () -> TimeInterval
     private let center: NotificationCenter?
     private var revokeObserver: NSObjectProtocol?
-    /// #2662 n1: the frontmost reader, its last answer, and each live connection's peer pid.
+    /// #2662 n1: the frontmost reader (its first answer only), the front pid, and each live connection's peer pid.
     private let frontmost: Frontmost
     private var front: pid_t?                               // guarded by `lock`
+    /// n5: a notification set `front`; the init read (late when made off main) never overwrites it. Guarded by `lock`.
+    private var frontNoted = false
+    /// n5: Prosper's own pid (the front after didBecomeActive); a seam so rows can keep it apart from the test process.
+    private let own: pid_t
     private var peers: [UInt64: pid_t] = [:]                 // guarded by `lock`
     private let workspace: NotificationCenter?
     private var activationObservers: [(NotificationCenter, NSObjectProtocol)] = []
@@ -381,7 +386,8 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
          now:@escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          center: NotificationCenter? = .default,
          frontmost: @escaping Frontmost = ExtensionTerminalStreams.liveFrontmost,
-         workspace: NotificationCenter? = ExtensionTerminalStreams.liveWorkspaceCenter) {
+         workspace: NotificationCenter? = ExtensionTerminalStreams.liveWorkspaceCenter,
+         own: pid_t = ExtensionTerminalStreams.ownPid) {
         self.grants = grants
         self.audit = audit
         self.pusher = pusher
@@ -400,6 +406,7 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         self.center = center
         self.frontmost = frontmost
         self.workspace = workspace
+        self.own = own
         // The user revoked terminal.read (the switch, Revoke all, uninstall, untrust): that extension's streams close.
         // #2662: terminal.write alone: its active streams go passive (input stops now, the toggle next turn).
         revokeObserver = center?.addObserver(forName: ExtensionGrantStore.didRevoke, object: nil, queue: nil) { [weak self] note in
@@ -411,27 +418,73 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
             }
         }
         // #2662 n1: any app activating (another app, the extension's own, Prosper) and Prosper resigning or becoming
-        // active: the frontmost pid is read again and every active-mode stream's gate is checked again.
+        // active: the front is set from the notification and every active-mode stream's gate is checked again.
+        // n5: never by reading frontmostApplication here, which lags the notification (#431): switching away from the
+        // extension's app could read its pid again and leave the gate open while another app is in front.
         var observed: [(NotificationCenter, NSObjectProtocol)] = []
         if let workspace {
             observed.append((workspace, workspace.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
-                                                              object: nil, queue: nil) { [weak self] _ in self?.frontChanged() }))
+                                                              object: nil, queue: nil) { [weak self] note in
+                // the activated app, from the note itself; none named: nothing is known to be in front (fail closed)
+                self?.frontChanged(pid: ExtensionTerminalStreams.activatedPid(note))
+            }))
         }
         if let center {
-            for name in [Self.appResignedActive, Self.appBecameActive] {
-                observed.append((center, center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                    self?.frontChanged()
-                }))
-            }
+            // Prosper resigned: nothing known in front until the next didActivateApplication lands (only while the
+            // front is still Prosper's own: `prosperResigned`)
+            observed.append((center, center.addObserver(forName: Self.appResignedActive, object: nil, queue: nil) { [weak self] _ in
+                self?.prosperResigned()
+            }))
+            // Prosper itself in front: its own pid, which is never an extension's peer, so every gate shuts
+            observed.append((center, center.addObserver(forName: Self.appBecameActive, object: nil, queue: nil) { [weak self] _ in
+                guard let self else { return }
+                self.frontChanged(pid: self.own)
+            }))
         }
         activationObservers = observed
-        // The first answer: at once on main (rows, the app's launch wiring), else on the next main turn (shut until then).
+        // The first answer, the only read of the reader: at once on main (rows, the app's launch wiring), else on the
+        // next main turn (shut until then). A notification that landed first wins over it.
         if Thread.isMainThread {
-            let first = frontmost()
-            lock.withLock { front = first }
+            firstFront(frontmost())
         } else {
-            DispatchQueue.main.async { [weak self] in self?.frontChanged() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.firstFront(self.frontmost())
+            }
         }
+    }
+
+    /// #2662 n5: the pid of the app a didActivateApplication note names (NSWorkspace.applicationUserInfoKey), nil when
+    /// it names none.
+    static func activatedPid(_ note: Notification) -> pid_t? {
+        (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+    }
+    /// #2662 n5: Prosper's own pid (the front while Prosper is active; the default of `own`).
+    static let ownPid: pid_t = ProcessInfo.processInfo.processIdentifier
+
+    /// #2662 n5: Prosper resigned active. The front becomes nil only while it is still Prosper's own pid: any other value
+    /// came from an activation note that landed first (NSWorkspace's center and Prosper's are not ordered), and stays.
+    /// No gate changes here: Prosper's pid is never a peer, so every gate is already shut while it is in front.
+    private func prosperResigned() {
+        lock.withLock {
+            guard front == own else { return }
+            front = nil
+            frontNoted = true
+        }
+    }
+
+    /// The front pid, for rows.
+    var currentFront: pid_t? { lock.withLock { front } }
+
+    /// The reader's first answer, kept unless a notification already set the front (internal for rows: the off-main
+    /// init's late read is this call on the next main turn).
+    func firstFront(_ pid: pid_t?) {
+        let ids: [String]? = lock.withLock {
+            guard !frontNoted else { return nil }
+            front = pid
+            return streams.values.filter(\.wantsActive).map(\.id)
+        }
+        for s in (ids ?? []).sorted() { regate(s) }
     }
 
     deinit {
@@ -819,12 +872,13 @@ final class ExtensionTerminalStreams: @unchecked Sendable {
         for s in ids.sorted() { regate(s) }
     }
 
-    /// #2662 n1: an application activated, or Prosper resigned or became active: the frontmost pid is read again and
-    /// every active-mode stream's gate is checked again (one that lost the front closes its input now, its toggle next turn).
-    private func frontChanged() {
-        let pid = frontmost()
+    /// #2662 n1: an application activated, or Prosper resigned or became active: the front becomes `pid` (from the
+    /// notification, n5) and every active-mode stream's gate is checked again (one that lost the front closes its
+    /// input now, its toggle next turn).
+    private func frontChanged(pid: pid_t?) {
         let ids = lock.withLock {
             front = pid
+            frontNoted = true
             return streams.values.filter(\.wantsActive).map(\.id)
         }
         for s in ids.sorted() { regate(s) }
