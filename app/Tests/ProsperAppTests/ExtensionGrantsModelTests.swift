@@ -13,7 +13,7 @@ import XCTest
 final class ExtensionGrantsModelTests: XCTestCase {
     private let ext = "com.example.board"
     /// 2027-01-15 08:00:00 UTC: every audit line of a row carries it.
-    private static let fixed = Date(timeIntervalSince1970: 1_800_000_000)
+    private nonisolated static let fixed = Date(timeIntervalSince1970: 1_800_000_000)   // read from the Sendable now closure
     private let utc = TimeZone(identifier: "UTC")!
     private let requested: [Grant] = [.feedSessions, .feedQuestions, .actAnswer, .terminalWrite]
 
