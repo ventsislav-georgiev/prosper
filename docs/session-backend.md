@@ -36,7 +36,7 @@ error text Prosper parses; [Appendix C](#appendix-c-version-gates) every version
 - **Prosper never speaks dch's master socket protocol.** Every operation is an exec of the dch binary with an
   argv (never through a shell), its environment set by Prosper, and its stdout (JSON array, JSON lines, raw screen
   bytes or plain lines), stderr and exit status read back (`DchCommand.runCapturingBoth`,
-  `Server/DchConnection.swift:3204`).
+  `Server/DchCommand.swift:611`).
 - **Attach is a dch client on a pty Prosper owns.** Prosper opens the pty, sets its size with `TIOCSWINSZ`
   (`Server/PtyChild.swift:173`), writes the user's bytes to it and reads the screen bytes from it. The client
   talks to its master however it likes; Prosper never sees that hop (`Server/DchSessionServer.swift:1-12`,
@@ -79,31 +79,31 @@ verb is the argv dch gets; a shim never sees it.
 
 - **Environment.** Prosper sets `DCH_SOCKET_DIR` on every call: the *namespace* (below), whatever the backend
   stores there. It removes `DCH_SESSION`, sets `TERM=xterm-256color` and `COLORTERM=truecolor` (when unset) for
-  attach, and adds the user's login `PATH` for create (`AgentIsland/AgentIslandModel.swift:851-856`,
-  `Server/DchConnection.swift:2860-2880`, `AgentIsland/AgentIslandActions.swift:1719`). A pty attach from the phone
+  attach, and adds the user's login `PATH` for create (`AgentIsland/AgentIslandModel.swift:733-738`,
+  `Server/DchCommand.swift:252-267`, `AgentIsland/AgentIslandActions.swift:1746-1752`). A pty attach from the phone
   gets `DCH_SOCKET_DIR` only while Remote Terminal isolates its sessions; without it, the shim's default namespace.
 - **stdin.** Closed (`/dev/null`) for every core verb.
 - **Bounds.** A call Prosper's bound cuts off gets SIGKILL to its own pid and counts as "no answer", never as a
-  failure (`DchCommand.bounded`, `Server/DchConnection.swift:3293`); see [Timing](#timing-prosper-relies-on).
+  failure (`DchCommand.bounded`, `Server/DchCommand.swift:704`); see [Timing](#timing-prosper-relies-on).
 - **dch today.** dch's own CLI: verbs with `--json` print one JSON value or JSON lines, non-zero exits with a
   meaning are in Appendix B, and secret text for X-ray is read from stdin (`-` in argv, at most `PIPE_BUF` bytes;
-  `Server/DchCtl.swift:153-175`, `Server/DchConnection.swift:3212`).
+  `Server/DchCtl.swift:153-175`, `Server/DchCommand.swift:609-619`).
 
 ## Terms
 
 - **Namespace (`dir`).** A socket directory. Prosper lists several at once (the default, an isolated one at
-  `~/.config/prosper/dch-isolated`, `Server/DchConnection.swift:2979`) and keys every session by
+  `~/.config/prosper/dch-isolated`, `Server/DchCommand.swift:375`) and keys every session by
   `(dir, name)` (`AgentSessionKey`). A backend must keep two namespaces' sessions apart when called with two
   values of `DCH_SOCKET_DIR`. dch's default rule: `$DCH_SOCKET_DIR`, else `$XDG_RUNTIME_DIR/dch-$UID`, else
-  `/tmp/dch-$UID` (`Server/DchConnection.swift:2994`). A dch shim may treat the value as an opaque key.
+  `/tmp/dch-$UID` (`Server/DchCommand.swift:390-393`). A dch shim may treat the value as an opaque key.
 - **Session name.** At most 255 bytes, non-empty, no leading `-`, no `/`, no control or bidi code points, not
-  `serve` (`Server/DchCtl.swift:184-200`). Names are compared case-folded (`AgentIsland/AgentIslandActions.swift:425-428`).
+  `serve` (`Server/DchCtl.swift:184-200`). Names are compared case-folded (`AgentIsland/AgentIslandActions.swift:448-449`).
   `host:name` means a session on another host (dch's remote verbs only; a dch shim never gets one).
 - **Alias.** A display name set by rename; empty clears it.
 - **Master version.** A running session's own backend version string, which may differ from the binary's.
 - **Record.** What the backend remembers about a session after it ended (history, revive, pin, forget).
 - **Agent state.** `working`, `idle`, `blocked`, `done` or empty (unknown), derived by the backend from the
-  session's screen (`Server/DchConnection.swift:2880-2884`). Prosper's island is built on it.
+  session's screen (`Server/DchCommand.swift:302`). Prosper's island is built on it.
 
 ## Handshake and versioning
 
@@ -129,9 +129,9 @@ on the main thread (`SessionBackends.backend(at:)`):
   Prosper's island stand down. Without it Prosper answers prompts itself, `config-set` or not.
 
 **dch** is the empty setting and is never asked `info`. Its verbs come from `dch --version` (exactly
-`dch X.Y.Z`; `Server/DchConnection.swift:2673`, probed once per path and mtime, bounded at 4 s) through Appendix C.
+`dch X.Y.Z`; `Server/DchCommand.swift:50`, probed once per path and mtime, bounded at 4 s) through Appendix C.
 Each `--ls-json` row's `version` is its master's; a control verb runs only when the binary is at least the verb's
-minimum and every live master's version (`DchCommand.gate`, `Server/DchConnection.swift:2794`).
+minimum and every live master's version (`DchCommand.gate`, `Server/DchCommand.swift:175`).
 
 ## Required verbs
 
@@ -142,17 +142,17 @@ namespace given by `DCH_SOCKET_DIR`.
 
 - **Shim:** `list` prints one JSON array, one object per live session.
 - **dch today:** `--ls-json`, else the legacy `-lj` (`name\talias\tepoch` lines) when that prints nothing
-  (`Server/DchConnection.swift:2885`, `AgentIsland/AgentIslandModel.swift:864`).
+  (`Server/DchCommand.swift:276`, `AgentIsland/AgentIslandModel.swift:746`).
 - **Row keys.** Required: `name` (string), `activity_epoch` (int, seconds since 1970 of the last output), `state`
   (agent state). Optional keys Prosper reads: `alias`, `harness`, `version`, `cwd`, `cols`, `rows`, `clients`,
   `agent`, `agents`, `subagents`, `shells`, `viewing`, `meta`, `meta_epoch`, `auto_allowed`, `claude_session_id`,
   `transcript_path`, `claude_foreground`, `group`, `group_manual`, `questions`, `schedules` (parsers:
-  `Server/DchConnection.swift:2902-2925`, `AgentWindow/AgentWindowModel.swift:1-50`). Bounds: `harness` at most
+  `Server/DchCommand.swift:294-318`, `AgentWindow/AgentWindowModel.swift:1-50`). Bounds: `harness` at most
   24573 bytes, `agents` at most 9999, `cols`/`rows` 1-65535.
 - **Also answers:** for a dch shim, liveness (list membership) and activity (`activity_epoch`, keep-awake included;
   [Q5](#rulings)). An empty array is "no sessions"; an error or no answer keeps the previous rows.
 - **Timing:** well under 4 s; called at most every 2 s per namespace while the island polls
-  (`AgentIsland/AgentIslandModel.swift:1204`).
+  (`AgentIsland/AgentIslandPoller.swift:83`).
 
 ### attach
 
@@ -162,20 +162,20 @@ namespace given by `DCH_SOCKET_DIR`.
   session over from its other clients (the phone's attach frame). `--force` comes before `--create`: after `--`
   every word is the program's.
 - **dch today:** `-E -a NAME` (window, `AgentWindow/AgentTerminal.swift:42-48`), `-E [-f] -n NAME [-- ARGV]`
-  (phone and editor, `Server/DchConnection.swift:2847-2858`), `--scrollback N` appended for dch 1.40.0+.
+  (phone and editor, `Server/DchCommand.swift:238-250`), `--scrollback N` appended for dch 1.40.0+.
 - **Pty contract.** Bytes Prosper writes to the pty are the user's input, raw; bytes the client writes are the
   screen: VT/xterm with 24-bit colour, OSC 8 links and OSC 52 clipboard passed through. A resize is the pty's
   `TIOCSWINSZ` and the SIGWINCH it raises; the last active client to report sets the session's size. No in-band
   detach key: Prosper detaches by closing the pty or killing the client.
 - **End:** the client exits. Exit 0 with the session still live is a detach, anything else is "the session ended"
-  (`Server/DchConnection.swift:3064-3067`; a dch shim's liveness is its `list`).
+  (`Server/DchCommand.swift:469-472`; a dch shim's liveness is its `list`).
 - **Must be fast:** first screen bytes within a frame or two.
 
 ### create
 
 - **Shim:** `create NAME [--group G] [--cwd DIR] -- ARGV...`, detached; prints `{}` (any object) on success, an
   error otherwise (`name_taken`, `bad_name`, `failed`). Prosper runs it in DIR as its working directory too.
-- **dch today:** `--spawn NAME [--group G] -- ARGV...` run in the folder (`AgentIsland/AgentIslandActions.swift:1650-1654`);
+- **dch today:** `--spawn NAME [--group G] -- ARGV...` run in the folder (`AgentIsland/AgentIslandActions.swift:1674-1677`);
   a refusal's last stderr line `dch: NAME: <why>` is shown.
 - **Env:** the session's own variables are in the call's environment (`AgentPool/AgentPoolSessionEnv.swift:24-27`).
 
@@ -183,7 +183,7 @@ namespace given by `DCH_SOCKET_DIR`.
 
 - **Shim:** `kill NAME` prints `{}`; `no_session` when there is none.
 - **dch today:** `-k NAME` (`killed: NAME`, exit 0; else `no session: NAME`, exit 1;
-  `AgentIsland/AgentIslandActions.swift:1119-1131`, `Server/DchConnection.swift:3095`).
+  `AgentIsland/AgentIslandActions.swift:1140-1150`, `Server/DchCommand.swift:500`).
 - **Rule:** never kill more than the named session (Prosper never passes an empty or flag-shaped name).
 
 ### rename
@@ -191,7 +191,7 @@ namespace given by `DCH_SOCKET_DIR`.
 - **Shim:** `rename NAME -- ALIAS` (empty ALIAS clears; after `--`, so an alias such as `--force` is never read as a
   flag) prints `{}`; an error's message is shown to the user.
 - **dch today:** `-m NAME ALIAS`; stderr `no session: NAME` and `dch: name looks like a session_id` are mapped to
-  Prosper's words (`Server/DchConnection.swift:3101-3135`).
+  Prosper's words (`Server/DchCommand.swift:507-538`).
 
 ### read
 
@@ -199,7 +199,7 @@ namespace given by `DCH_SOCKET_DIR`.
   (plain, or with SGR colour for `--ansi`) and the caret, 1-based (optional). `no_mirror` when the session keeps
   no screen.
 - **dch today:** `--read NAME [--ansi] [--cursor]`, the screen on stdout, `cursor ROW COL VISIBLE WRAP` on stderr,
-  exit 3 for no mirror (`Server/DchConnection.swift:2949-2970`, `AgentIsland/AgentIslandController.swift:3001`,
+  exit 3 for no mirror (`Server/DchCommand.swift:341-364`, `AgentIsland/AgentIslandController.swift:3023`,
   `Control/ControlSessionsRead.swift:19`).
 - **Timing:** under 4 s; the island reads a blocked session's screen again 2 s after answering.
 
@@ -209,7 +209,7 @@ namespace given by `DCH_SOCKET_DIR`.
   `up`, `down`, ...), each printing `{}`. `send` answers `not_reading` when the program is not reading: Prosper
   counts that as not delivered; a timeout counts as delivered.
 - **dch today:** `--send NAME -- TEXT` (exit 1 with `input dropped` = not reading) and `--keys NAME KEY...`
-  (`AgentIsland/AgentIslandController.swift:2997-3004`).
+  (`AgentIsland/AgentIslandController.swift:3018-3026`).
 
 ## Optional verbs
 
@@ -228,7 +228,7 @@ it; for dch, when its version is below the gate. Interface 1.0 defines the shim 
 | Verb | Call | Out | Feature hidden without it |
 |---|---|---|---|
 | status | `--status NAME` | one agent-state word | island prompt answering falls back to screen parsing only |
-| list-follow | `--ls-json --follow` | one `--ls-json` array per line, a line per change | island polls `list` every 2 s; exit 2 = unsupported (`AgentIsland/AgentIslandModel.swift:1436`) |
+| list-follow | `--ls-json --follow` | one `--ls-json` array per line, a line per change | island polls `list` every 2 s; exit 2 = unsupported (`AgentIsland/AgentIslandPoller.swift:338`) |
 | say | `--say NAME --json -- TEXT` | one JSON line | "Message" and the phone's say: falls back to send + keys |
 | run | `--run NAME -- TEXT` | text | phone ctl only |
 | detach | `-d NAME` | text | phone ctl only |
@@ -350,32 +350,32 @@ These are outside the CLI today. Each row says what a program posing as dch had 
 
 | Channel | What Prosper does | file:line | Before interface 1.0 | A dch shim |
 |---|---|---|---|---|
-| Socket dir listing | readdir of each namespace, `*.sock` = a live session; dir mtime gates the readdir | `AgentIsland/AgentIslandModel.swift:1155-1190`, `Server/DchConnection.swift:3041` | create `<dir>/<name>.sock` per live session | `list` / `list-follow` only; the stat becomes a dch-adapter optimisation |
-| Sidecar mtimes | `.sock.act` (last output), `.sock.state`, `.sock.alias`, `.sock.meta`, `.sock.ver` mtimes decide whether to re-list without a fork; `.sock.act` alone drives keep-awake | `AgentIsland/AgentIslandModel.swift:1160-1163`, `Server/DchConnection.swift:3020-3060` | touch them, or accept a fork per tick and a Mac that sleeps under a busy remote session | `activity_epoch` from `list` |
-| Liveness connect | `connect()` to `<dir>/<name>.sock`, live if nothing arrives in 100 ms | `Server/DchConnection.swift:3078` | a listening Unix socket at that path | `list` membership |
-| Client files | `<name>.sock.client.<pid>`: which local process holds the session (Jump to its terminal) | `AgentIsland/AgentIslandModel.swift:1470-1480` | optional; without it Jump says "not attached" | an optional `clients` list in `list` |
+| Socket dir listing | readdir of each namespace, `*.sock` = a live session; dir mtime gates the readdir | `AgentIsland/AgentIslandPoller.swift:34-69`, `Server/DchCommand.swift:442-447` | create `<dir>/<name>.sock` per live session | `list` / `list-follow` only; the stat becomes a dch-adapter optimisation |
+| Sidecar mtimes | `.sock.act` (last output), `.sock.state`, `.sock.alias`, `.sock.meta`, `.sock.ver` mtimes decide whether to re-list without a fork; `.sock.act` alone drives keep-awake | `AgentIsland/AgentIslandPoller.swift:8-18`, `Server/DchCommand.swift:416-466` | touch them, or accept a fork per tick and a Mac that sleeps under a busy remote session | `activity_epoch` from `list` |
+| Liveness connect | `connect()` to `<dir>/<name>.sock`, live if nothing arrives in 100 ms | `Server/DchCommand.swift:483` | a listening Unix socket at that path | `list` membership |
+| Client files | `<name>.sock.client.<pid>`: which local process holds the session (Jump to its terminal) | `AgentIsland/AgentIslandModel.swift:1043-1060` | optional; without it Jump says "not attached" | an optional `clients` list in `list` |
 | Session records | `$XDG_STATE_HOME/dch/sessions/<slug>/<name>.json` (`~/.local/state` default; slug = dir with `/` as `-`), opened `O_NOFOLLOW`, owner-only, at most 1 MB; its `argv` is run on Restart | `AgentIsland/AgentIslandActions.swift:1501-1560` | write the same JSON, or Restart/Resume lose the live session's argv | `history` includes live records |
 | Config file | `$DCH_CONFIG`, else `$XDG_CONFIG_HOME/dch/config`, else `~/.config/dch/config`; Prosper rewrites only `auto_allow`, `sidekick_pattern`, `group`, `group_color` lines, atomically | `AgentIsland/DchConfigWriter.swift:27-33`, `:259-290` | ignore it (features off) | an optional `config-set` verb |
-| Orphan sweep | `ps -axo pid=,ppid=,tty=,command=`; SIGHUP then SIGKILL to a `ppid 1` process with a tty whose command has `dch` and `-E` and not `--master-of` | `Server/DchConnection.swift:2812-2845` | a client named so that this matches, or orphans keep a stale size | the adapter tracks its own client pids |
+| Orphan sweep | `ps -axo pid=,ppid=,tty=,command=`; SIGHUP then SIGKILL to a `ppid 1` process with a tty whose command has `dch` and `-E` and not `--master-of` | `Server/DchCommand.swift:193-215` | a client named so that this matches, or orphans keep a stale size | the adapter tracks its own client pids |
 | Transcript | the agent's own JSONL at `transcript_path` from `list` (dch maps it, Prosper reads it) | `AgentWindow/AgentTranscriptModel.swift:488-500` | report `transcript_path` and `claude_session_id`, or the window stays terminal-first | unchanged: a path in `list` |
 
 ## Timing Prosper relies on
 
 | What | Bound | Where |
 |---|---|---|
-| Island calls (`list`, `read`, `status`, `send`, `keys`, `--version`, `--build`, `--config`) | 4 s, then SIGKILL | `Server/DchConnection.swift:3275` |
-| Phone-driven calls (list, read, rename, kill) | 10 s | `Server/DchConnection.swift:3167` |
-| `say` | 70 s | `AgentIsland/AgentIslandController.swift:3033` |
+| Island calls (`list`, `read`, `status`, `send`, `keys`, `--version`, `--build`, `--config`) | 4 s, then SIGKILL | `Server/DchCommand.swift:682-689` |
+| Phone-driven calls (list, read, rename, kill) | 10 s | `Server/DchCommand.swift:574` |
+| `say` | 70 s | `AgentIsland/AgentIslandController.swift:3057` |
 | revive / spawn (idle) | 300 s | `AgentIsland/AgentIslandActions.swift:1811` |
 | restart, stop (idle) | 900 s | `AgentIsland/AgentIslandActions.swift:1814` |
 | any action, absolute | 3600 s | `AgentIsland/AgentIslandActions.swift:1820` |
 | phone ctl, short / long verbs (`--say --stop --revive --run`) | 60 s / 660 s, SIGTERM then SIGKILL after 2 s / 660 s | `Server/DchCtl.swift:14-20`, `:60-72` |
-| list poll | not more often than every 2 s per namespace | `AgentIsland/AgentIslandModel.swift:1204` |
-| list-follow restart | 1 s doubling to 30 s | `AgentIsland/AgentIslandModel.swift:1285` |
-| liveness | 100 ms | `Server/DchConnection.swift:3092` |
+| list poll | not more often than every 2 s per namespace | `AgentIsland/AgentIslandPoller.swift:83` |
+| list-follow restart | 1 s doubling to 30 s | `AgentIsland/AgentIslandPoller.swift:163-164` |
+| liveness | 100 ms | `Server/DchCommand.swift:497` |
 
 A backend that is slower is not broken, but Prosper shows the previous answer (list keeps its last rows,
-`AgentIsland/AgentIslandModel.swift:874-877`) or "didn't answer in time". `list` and `read` are on the island's
+`AgentIsland/AgentIslandModel.swift:755-758`) or "didn't answer in time". `list` and `read` are on the island's
 hot path and should answer in tens of milliseconds.
 
 ## Writing a dch shim
@@ -501,10 +501,10 @@ and broken copies of it (a wrong error code, a missing row key, a wrongly typed 
 dch's own calls run `DchCommand.dchPath`: `Prosper.app/Contents/Resources/dch` first, then
 `/opt/homebrew/bin/dch`, then a dev path, then `/usr/local/bin/dch` (`SessionBackends.bundledPath`). Control verbs
 (history, revive, stop, restart, auto-allow probes) run the newest *trusted* candidate of the bundled one
-(first, so it wins a version tie, #2505), Homebrew, `/usr/local/bin`, `~/.local/bin` and the login `PATH` (`Server/DchConnection.swift:2659-2740`). Neither
+(first, so it wins a version tie, #2505), Homebrew, `/usr/local/bin`, `~/.local/bin` and the login `PATH` (`Server/DchCommand.swift:36-117`). Neither
 lookup ever finds a dch shim: a shim is only the Settings path, and replacing the bundled binary would break the
 app's signature. The #2378 master move (`--restart NAME --json` with the bundled dch for every older local master,
-`AgentIsland/AgentIslandController.swift:2188-2225`) runs only with the setting empty.
+`AgentIsland/AgentIslandController.swift:2179-2212`) runs only with the setting empty.
 
 ## Step 3 plan
 
@@ -588,28 +588,28 @@ Paths are under `app/Sources/ProsperApp`.
 | What | Detail | file:line |
 |---|---|---|
 | Bundled binary | `scripts/bundle.sh` copies a dch build into `Contents/Resources/dch` and signs it | `scripts/bundle.sh:117-133`, `:328-333` |
-| Attach path | bundled, `/opt/homebrew/bin/dch`, a developer checkout path, `/usr/local/bin/dch`, else `dch` on PATH | `Server/DchConnection.swift:2634-2645` |
-| Control path | Homebrew, bundled, `/usr/local/bin`, `~/.local/bin`, login PATH; trusted owner/mode filter; newest version wins | `Server/DchConnection.swift:2659-2740` |
-| Version probe | `--version` = `dch X.Y.Z`, cached per path+mtime, 4 s, 60 s timeout memory | `Server/DchConnection.swift:2673`, `:2753-2789` |
-| Build probe | `--build` = `full`/`lite`, cached per path@version | `AgentIsland/AgentIslandController.swift:2229-2246` |
-| Gate | binary >= verb minimum and >= every live master version | `Server/DchConnection.swift:2794` |
-| Master move (#2378) | `--restart NAME --json` with the bundled (or a newer control) dch for masters older than it, by name, one at a time | `AgentIsland/AgentIslandController.swift:2181-2225`, `AgentIsland/AgentIslandActions.swift:592-610` |
+| Attach path | bundled, `/opt/homebrew/bin/dch`, a developer checkout path, `/usr/local/bin/dch`, else `dch` on PATH | `Server/DchCommand.swift:16-19` |
+| Control path | Homebrew, bundled, `/usr/local/bin`, `~/.local/bin`, login PATH; trusted owner/mode filter; newest version wins | `Server/DchCommand.swift:36-117` |
+| Version probe | `--version` = `dch X.Y.Z`, cached per path+mtime, 4 s, 60 s timeout memory | `Server/DchCommand.swift:50`, `Server/DchCommand.swift:118-163` |
+| Build probe | `--build` = `full`/`lite`, cached per path@version | `AgentIsland/AgentIslandController.swift:2217-2233` |
+| Gate | binary >= verb minimum and >= every live master version | `Server/DchCommand.swift:175` |
+| Master move (#2378) | `--restart NAME --json` with the bundled (or a newer control) dch for masters older than it, by name, one at a time | `AgentIsland/AgentIslandController.swift:2179-2212`, `AgentIsland/AgentIslandActions.swift:614-625` |
 
 ### Lifecycle
 
 | Verb | argv | file:line |
 |---|---|---|
-| list | `--ls-json`, fallback `-lj` | `AgentIsland/AgentIslandModel.swift:864-884`, `Server/DchConnection.swift:2885-2940` R |
-| list follow | `--ls-json --follow` | `AgentIsland/AgentIslandModel.swift:1283`, `:1317-1321` |
+| list | `--ls-json`, fallback `-lj` | `AgentIsland/AgentIslandModel.swift:743-760`, `Server/DchCommand.swift:276-318` R |
+| list follow | `--ls-json --follow` | `AgentIsland/AgentIslandPoller.swift:162`, `:299-301` |
 | remote list | `--ls-json --remote [--follow]` | `AgentWindow/AgentWindowModel.swift:1761`, `:2421` |
 | attach (window) | `-E -a NAME [--scrollback N]` / `-E --host H -a NAME` | `AgentWindow/AgentTerminal.swift:42-77` |
-| attach (phone) | `-E [-f] -n NAME [-- ARGV]` on a PtyChild | `Server/DchConnection.swift:2847-2858`, `:955-970` R |
-| attach (Terminal app) | `/usr/bin/env DCH_SOCKET_DIR=DIR dch -n NAME`; copy text `dch -n NAME` | `AgentIsland/AgentIslandModel.swift:934-951`, `AgentIsland/AgentIslandController.swift:2739-2762` |
-| create (detached) | `--spawn NAME [--group G] -- ARGV` | `AgentIsland/AgentIslandActions.swift:1650-1654` |
+| attach (phone) | `-E [-f] -n NAME [-- ARGV]` on a PtyChild | `Server/DchCommand.swift:238-250`, `Server/DchConnection.swift:979` R |
+| attach (Terminal app) | `/usr/bin/env DCH_SOCKET_DIR=DIR dch -n NAME`; copy text `dch -n NAME` | `AgentIsland/AgentIslandModel.swift:831-847`, `AgentIsland/AgentIslandController.swift:2740`, `:2785` |
+| create (detached) | `--spawn NAME [--group G] -- ARGV` | `AgentIsland/AgentIslandActions.swift:1674-1677` |
 | create (remote) | `--host H --spawn NAME [--group G] --cwd PATH -- ARGV` | `AgentWindow/AgentNewSession.swift:396-398` |
 | create (editor) | `-E -n NAME -- EDITOR FILE` | `TextViewer/TerminalEditor.swift:61-64` |
-| kill | `-k NAME` | `AgentIsland/AgentIslandActions.swift:1119`, `Server/DchConnection.swift:3095` R, `TextViewer/TerminalEditor.swift:187-196` |
-| rename | `-m NAME ALIAS` | `AgentIsland/AgentIslandActions.swift:458`, `Server/DchConnection.swift:3101` R |
+| kill | `-k NAME` | `AgentIsland/AgentIslandActions.swift:1140`, `Server/DchCommand.swift:500` R, `TextViewer/TerminalEditor.swift:187-196` |
+| rename | `-m NAME ALIAS` | `AgentIsland/AgentIslandActions.swift:479-481`, `Server/DchCommand.swift:507` R |
 | stop | `--stop NAME... --json` | `AgentIsland/AgentIslandActions.swift:1090` |
 | restart | `--restart NAME --include-agents [-f] --json`; `--restart --all --include-agents [-f] --json` | `AgentIsland/AgentIslandActions.swift:585-591` |
 | history | `--history --json` (records: name, alias, cwd, argv, started, updated, ended, end, agent{kind,session_id,name,cwd,launch,config_dir}, pinned, file, codex{thread_id,home}) | `AgentIsland/AgentIslandActions.swift:265-289` R |
@@ -618,7 +618,7 @@ Paths are under `app/Sources/ProsperApp`.
 | pin / unpin / forget | `--pin\|--unpin\|--forget NAME... --json`; `--forget --all --json` | `AgentIsland/AgentIslandActions.swift:1029-1032` R |
 | stop shell | `--stop-shell NAME ID --json` | `AgentWindow/AgentWindowModel.swift:1632` |
 | view agent | `--view-agent NAME ID\|main --json` | `AgentWindow/AgentWindowModel.swift:1679` |
-| orphan sweep | `ps -axo pid=,ppid=,tty=,command=`, SIGHUP/SIGKILL | `Server/DchConnection.swift:2812-2845` |
+| orphan sweep | `ps -axo pid=,ppid=,tty=,command=`, SIGHUP/SIGKILL | `Server/DchCommand.swift:193-215` |
 
 ### Terminal I/O
 
@@ -626,27 +626,27 @@ Paths are under `app/Sources/ProsperApp`.
 |---|---|---|
 | pty bytes | Prosper writes input to and reads screen from the client's pty | `Server/PtyChild.swift`, `AgentWindow/AgentTerminal.swift` |
 | resize | `TIOCSWINSZ` on the pty master | `Server/PtyChild.swift:164-205` |
-| phone data / resize frames | 0x10 / 0x05 forwarded to that pty | `Server/DchConnection.swift:23`, `:64`, `:611-620` R |
-| env | `TERM=xterm-256color`, `COLORTERM=truecolor`, no `DCH_SESSION`, `DCH_SOCKET_DIR` | `Server/DchConnection.swift:2860-2880` |
+| phone data / resize frames | 0x10 / 0x05 forwarded to that pty | `Server/DchConnection.swift:24`, `:65`, `:618-622` R |
+| env | `TERM=xterm-256color`, `COLORTERM=truecolor`, no `DCH_SESSION`, `DCH_SOCKET_DIR` | `Server/DchCommand.swift:252-267` |
 | passive / active | `--passive\|--active NAME --pid PID` | `AgentWindow/AgentTerminal.swift:617-630` |
-| read screen | `--read NAME --ansi --cursor`, fallback `--read NAME --ansi`; island `--read NAME` | `Server/DchConnection.swift:2949-2966` R, `AgentIsland/AgentIslandController.swift:3001`, `Control/ControlSessionsRead.swift:15-19` |
-| send text | `--send NAME -- TEXT` | `AgentIsland/AgentIslandController.swift:2997` |
-| keys | `--keys NAME KEY...` | `AgentIsland/AgentIslandController.swift:3004` |
-| say | `--say NAME --json -- TEXT`; `--say NAME... --json -- TEXT` | `AgentIsland/AgentIslandController.swift:3006`, `AgentIsland/AgentIslandActions.swift:928` |
+| read screen | `--read NAME --ansi --cursor`, fallback `--read NAME --ansi`; island `--read NAME` | `Server/DchCommand.swift:341-352` R, `AgentIsland/AgentIslandController.swift:3023`, `Control/ControlSessionsRead.swift:15-19` |
+| send text | `--send NAME -- TEXT` | `AgentIsland/AgentIslandController.swift:3018` |
+| keys | `--keys NAME KEY...` | `AgentIsland/AgentIslandController.swift:3026` |
+| say | `--say NAME --json -- TEXT`; `--say NAME... --json -- TEXT` | `AgentIsland/AgentIslandController.swift:3027-3030`, `AgentIsland/AgentIslandActions.swift:949` |
 | clipboard | OSC 52 in the screen stream, allowed only while the pane is shown | `AgentWindow/AgentTerminal.swift:1041-1050` |
 
 ### State and events
 
 | What | Detail | file:line |
 |---|---|---|
-| list row keys | see [list](#list) | `Server/DchConnection.swift:2902-2925`, `AgentWindow/AgentWindowModel.swift:1-50` |
-| status | `--status NAME`; words `working idle done` mean "not waiting" | `AgentIsland/AgentIslandController.swift:3002`, `AgentIsland/AgentIslandPrompt.swift:943-944` |
-| socket dir scan | `.sock`, `.sock.act/.state/.alias/.meta/.ver` mtimes | `AgentIsland/AgentIslandModel.swift:1155-1190` |
-| activity, keep-awake | `.sock.act` mtimes; `.sock` presence | `Server/DchConnection.swift:3020-3060` |
-| liveness | connect to `.sock`, 100 ms | `Server/DchConnection.swift:3078-3093` |
-| local clients | `.sock.client.<pid>` + `KERN_PROCARGS2` of that pid | `AgentIsland/AgentIslandModel.swift:1470-1480`, `:1528-1545` |
+| list row keys | see [list](#list) | `Server/DchCommand.swift:294-318`, `AgentWindow/AgentWindowModel.swift:1-50` |
+| status | `--status NAME`; words `working idle done` mean "not waiting" | `AgentIsland/AgentIslandController.swift:3024`, `AgentIsland/AgentIslandPrompt.swift:943-944` |
+| socket dir scan | `.sock`, `.sock.act/.state/.alias/.meta/.ver` mtimes | `AgentIsland/AgentIslandPoller.swift:34-69` |
+| activity, keep-awake | `.sock.act` mtimes; `.sock` presence | `Server/DchCommand.swift:416-466` |
+| liveness | connect to `.sock`, 100 ms | `Server/DchCommand.swift:483-497` |
+| local clients | `.sock.client.<pid>` + `KERN_PROCARGS2` of that pid | `AgentIsland/AgentIslandModel.swift:1043-1060`, `:1105-1112` |
 | live records | `$XDG_STATE_HOME/dch/sessions/<slug>/<name>.json` | `AgentIsland/AgentIslandActions.swift:1501-1560` |
-| namespaces | default, isolated `~/.config/prosper/dch-isolated` | `Server/DchConnection.swift:2967-2998`, `AgentIsland/AgentIslandModel.swift:842-846` |
+| namespaces | default, isolated `~/.config/prosper/dch-isolated` | `Server/DchCommand.swift:366-394`, `AgentIsland/AgentIslandModel.swift:715-729` |
 
 ### Transcript and history
 
@@ -679,7 +679,7 @@ Paths are under `app/Sources/ProsperApp`.
 | group set | `--group-set NAME G\|--auto --json` | `AgentIsland/AgentIslandActions.swift:512-515` |
 | group on spawn | `--group G` | `AgentIsland/AgentIslandActions.swift:1653`, `AgentWindow/AgentNewSession.swift:397` |
 | group config | `group = NAME = REGEX`, `group_color = ...` lines in dch's config | `AgentIsland/DchConfigWriter.swift:78-110`, `:270-290`, `AgentIsland/AgentIslandController.swift:2285-2300` |
-| list keys | `group`, `group_manual` | `Server/DchConnection.swift:2921` |
+| list keys | `group`, `group_manual` | `Server/DchCommand.swift:312` |
 
 Layouts (panes, tabs) are Prosper's own and never reach dch.
 
@@ -689,8 +689,8 @@ Layouts (panes, tabs) are Prosper's own and never reach dch.
 |---|---|---|
 | path | `$DCH_CONFIG` / `$XDG_CONFIG_HOME/dch/config` / `~/.config/dch/config` | `AgentIsland/DchConfigWriter.swift:27-33` |
 | owned keys | `auto_allow`, `sidekick_pattern`, `group`, `group_color`; last line wins; atomic write | `AgentIsland/DchConfigWriter.swift:259-290` |
-| read back | `--config` normalised listing must contain `auto_allow = true` | `AgentIsland/AgentIslandController.swift:2569`, `:3056-3062` |
-| list key | `auto_allowed` | `Server/DchConnection.swift:2915` |
+| read back | `--config` normalised listing must contain `auto_allow = true` | `AgentIsland/AgentIslandController.swift:2592`, `:3076-3086` |
+| list key | `auto_allowed` | `Server/DchCommand.swift:308` |
 
 ### Clipboard and perf
 
@@ -700,24 +700,24 @@ No dch verb for either: see [What Prosper actually speaks today](#what-prosper-a
 
 | Variable | Use | file:line |
 |---|---|---|
-| `DCH_SOCKET_DIR` | the namespace, set on every call | `AgentIsland/AgentIslandModel.swift:851-856` (18 sites) |
-| `DCH_SESSION` | removed from every child env | `Server/DchConnection.swift:2871`, `:3186` (10 sites) |
+| `DCH_SOCKET_DIR` | the namespace, set on every call | `AgentIsland/AgentIslandModel.swift:733-738` (18 sites) |
+| `DCH_SESSION` | removed from every child env | `Server/DchCommand.swift:263`, `:593` (10 sites) |
 | `DCH_CONFIG`, `XDG_CONFIG_HOME` | config path | `AgentIsland/DchConfigWriter.swift:27-30` |
 | `XDG_STATE_HOME` | record files | `AgentIsland/AgentIslandActions.swift:1514-1515` |
-| `XDG_RUNTIME_DIR` | default namespace | `Server/DchConnection.swift:2996` |
-| `TERM`, `COLORTERM` | attach | `Server/DchConnection.swift:2860-2872` |
+| `XDG_RUNTIME_DIR` | default namespace | `Server/DchCommand.swift:392` |
+| `TERM`, `COLORTERM` | attach | `Server/DchCommand.swift:252-260` |
 | `DCH_AGENT_TIMEOUT_MS`, `DCH_AGENT_STEP_MS`, `DCH_AGENT_LAND_MS` | dch's own; Prosper sizes its bounds after their defaults, never sets them | `AgentIsland/AgentIslandActions.swift:1810-1819`, `Server/DchCtl.swift:17` |
 
 ## Appendix B: exit codes and error text Prosper reads
 
 | Verb | Exit / text | Meaning to Prosper | file:line |
 |---|---|---|---|
-| any | -1 | could not run | `Server/DchConnection.swift:3234` |
-| `--read` | 3 | no screen mirror (lite build or no VT) | `AgentIsland/AgentIslandController.swift:3027` |
-| `--send` | 1 + `input dropped` | not delivered | `AgentIsland/AgentIslandController.swift:2998` |
-| `-k` | 0 + `killed: NAME` / 1 + `no session: NAME` | killed / gone already | `AgentIsland/AgentIslandActions.swift:1124-1131` |
-| `-m` | `no session: NAME`, `dch: name looks like a session_id` | mapped to Prosper's words | `Server/DchConnection.swift:3115-3135` |
-| `--ls-json --follow` | 2 | unsupported, poll instead | `AgentIsland/AgentIslandModel.swift:1436` |
+| any | -1 | could not run | `Server/DchCommand.swift:641` |
+| `--read` | 3 | no screen mirror (lite build or no VT) | `AgentIsland/AgentIslandController.swift:3048-3052` |
+| `--send` | 1 + `input dropped` | not delivered | `AgentIsland/AgentIslandController.swift:3019` |
+| `-k` | 0 + `killed: NAME` / 1 + `no session: NAME` | killed / gone already | `AgentIsland/AgentIslandActions.swift:1145-1153` |
+| `-m` | `no session: NAME`, `dch: name looks like a session_id` | mapped to Prosper's words | `Server/DchCommand.swift:522-538` |
+| `--ls-json --follow` | 2 | unsupported, poll instead | `AgentIsland/AgentIslandPoller.swift:338` |
 | `--spawn` | `dch: NAME: <why>`, last such stderr line | shown | `AgentIsland/AgentIslandActions.swift:1671-1676` |
 | remote `--spawn` | 6 + `does not support --group`; `no such directory`; `--allow-create`; 7 or `: unreachable` | older host, bad folder, host forbids create, unreachable | `AgentWindow/AgentNewSession.swift:417-426` |
 | `--xray --search --scope` | 1 / 6 | scope unsupported on that host / error | `AgentWindow/XraySearch.swift:208-230` |
@@ -739,7 +739,7 @@ Each is "the first dch that has it"; below it Prosper hides or refuses the featu
 | 1.25.0 | history edit (pin, forget) | `AgentIsland/AgentIslandActions.swift:158` |
 | 1.27.0 | revive `--no-message` | `AgentIsland/AgentIslandActions.swift:160` |
 | 1.28.1 / 1.28.2 / 1.28.3 | record files, revive by file, ended-record hold | `AgentIsland/AgentIslandActions.swift:162-167` |
-| 1.29.0 / 1.29.2 | master auto-allow / installed `--config` listing | `AgentIsland/AgentIslandController.swift:3053-3054`, `AgentIsland/DchConfigWriter.swift:22` |
+| 1.29.0 / 1.29.2 | master auto-allow / installed `--config` listing | `AgentIsland/AgentIslandController.swift:3077-3078`, `AgentIsland/DchConfigWriter.swift:22` |
 | 1.30.0 | auto-allow hand-off; transcript mapping | `AgentIsland/DchConfigWriter.swift:13`, `AgentWindow/AgentTranscriptModel.swift:399` |
 | 1.41.0 | remote spawn | `AgentWindow/AgentNewSession.swift:390` |
 | 1.62.0 | remote list follow | `AgentWindow/AgentWindowModel.swift:1759` |

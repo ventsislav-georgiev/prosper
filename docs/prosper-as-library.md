@@ -88,10 +88,10 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
 - **Singletons.** `AgentIslandController.shared`, `DchActionRunner.shared`, `AgentKnownCounts.shared`
   (AgentIslandModel.swift), `DchFollows.shared`, `DchSessionServer.shared` (PA:Server/DchSessionServer.swift:95),
   `DchOwnerCheck.shared` (PA:Server/DchOwnerCheck.swift:89).
-- **Paths and resources.** The bundled dch is `Bundle.main.resourceURL/dch` (AgentIslandController.swift:2229-2234;
-  DchConnection.swift:2714). It writes dch's own config file, `~/.config/dch/config` or `$DCH_CONFIG`
+- **Paths and resources.** The bundled dch is `Bundle.main.resourceURL/dch` (AgentIslandController.swift:2158-2162;
+  DchCommand.swift:36-39). It writes dch's own config file, `~/.config/dch/config` or `$DCH_CONFIG`
   (PA:AgentIsland/DchConfigWriter.swift:1-30). The #2378 master move restarts every local master older than the
-  bundled dch onto it (AgentIslandController.swift:2248; AgentIslandActions.swift:614-627).
+  bundled dch onto it (AgentIslandController.swift:2247-2249; AgentIslandActions.swift:614-645).
 - **Launch wiring.** AppDelegate sets `extLive`, `onSessions` and `onRowDetails` and calls `reload()`
   (PA:AppDelegate.swift:170-176). It also starts the phone server (:375). On quit it stops every `--follow` child
   (:1281).
@@ -247,10 +247,10 @@ public struct EngineHost: Sendable {
 - **Logging.** All `Logger(subsystem:)` calls in engine code go through `host.log`. Prosper's adapter keeps today's
   subsystems.
 - **Tools.** The host says where dch and the keeper are. Prosper uses its bundle. Another app ships its own copies,
-  and must ship the same dch rules (trusted path, probed version, DchConnection.swift:2700-2716).
+  and must ship the same dch rules (trusted path, probed version, DchCommand.swift:103-117).
 - **Lifecycle.** `start()` and `stop()` replace the AppDelegate wiring and terminate calls (AppDelegate.swift:170-179,
   1273-1281). The engine never touches `NSApp`, `NSWorkspace` or the screen. Screen sleep, which pauses the poller
-  today (AgentIslandController.swift:126-131), becomes `engine.setPaused(_:)`, and the host calls it.
+  today (AgentIslandController.swift:372-382), becomes `engine.setPaused(_:)`, and the host calls it.
 
 ### 2.5 Two processes on one Mac: the single-owner rule
 
@@ -288,7 +288,7 @@ behaviour change for Prosper users.
 
 | # | Step | Size | Helps Prosper alone? |
 | --- | --- | --- | --- |
-| 1 | **Host context.** Add `EngineHost` inside ProsperApp. Route the engine's Application Support paths, `Bundle.main` tool lookups, logger subsystems and `Preferences.defaults` reads through it. Today's values are the default. | M | **Yes.** Tests set one context instead of many seams and `XCTestCase` checks (for example AgentPoolRuntime.swift:316, AgentIslandController.swift:2232). |
+| 1 | **Host context.** Add `EngineHost` inside ProsperApp. Route the engine's Application Support paths, `Bundle.main` tool lookups, logger subsystems and `Preferences.defaults` reads through it. Today's values are the default. | M | **Yes.** Tests set one context instead of many seams and `XCTestCase` checks (for example AgentPoolRuntime.swift:316, AgentIslandController.swift:2159). |
 | 2 | **Split pure from UI in shared files.** Move `AgentSession`, the poller and `DchCommand` out of the UI files. Move the island's feed out of `AgentIslandController` into a `SessionFeed` the controller observes. Drop `SessionBackend`'s references to UI types. | L | **Yes.** Smaller main-actor surface, tests without AppKit, and one feed shared by the island, the Agents window and v2 `sessions.changed` (extension-api-v2 §4 "Sources"). |
 | 3 | **Single-owner lock.** Owner and follower roles, as in 2.5. Prosper is always the owner. | S | **Yes.** It guards against two Prosper builds. |
 | 4 | **ProsperEngine target in the package.** An internal target that ProsperApp depends on, holding step 2's files plus the X-ray readers and `Perf`. No product yet. | L | **Yes.** It compiles and tests without MLX or AppKit, so it builds faster. |
