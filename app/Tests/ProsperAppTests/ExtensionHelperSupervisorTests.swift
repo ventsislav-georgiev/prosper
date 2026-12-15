@@ -109,6 +109,7 @@ final class FakeHelperLauncher: ExtensionHelperLauncher, @unchecked Sendable {
     struct Failed: Error {}
     private let lock = NSLock()
     private var _launched: [URL] = []
+    private var _environments: [[String: String]] = []
     private var _processes: [FakeHelperProcess] = []
     private var nextPID: Int32 = 4_242
     var throwNext = false
@@ -117,12 +118,15 @@ final class FakeHelperLauncher: ExtensionHelperLauncher, @unchecked Sendable {
     var endsOnTerm = false
 
     var launched: [URL] { lock.withLock { _launched } }
+    /// The environment each launch was given.
+    var environments: [[String: String]] { lock.withLock { _environments } }
     var processes: [FakeHelperProcess] { lock.withLock { _processes } }
 
-    func launch(_ executable: URL, io: ExtensionHelperIO) throws -> ExtensionHelperProcess {
+    func launch(_ executable: URL, environment: [String: String], io: ExtensionHelperIO) throws -> ExtensionHelperProcess {
         if throwNext { throwNext = false; throw Failed() }
         let p: FakeHelperProcess = lock.withLock {
             _launched.append(executable)
+            _environments.append(environment)
             let p = FakeHelperProcess(pid: nextPID, io: io)
             p.endsOnTerm = endsOnTerm
             nextPID += 1
@@ -179,13 +183,24 @@ struct HelperRig {
         ModeBAppSignature(identifier: appID, teamID: team, cdhashes: [String(repeating: "ab", count: 20)], teamVerified: true)
     }
 
+    /// Every call of the signature seam, with whether it ran on the main thread.
+    let signatureCalls = HelperSeamCalls()
+
+    /// A fake source environment (QA q1711 r1): the helper's is built from this, never from the real one.
+    static let sourceEnvironment: [String: String] = [
+        "HOME": "/Users/example", "USER": "example", "LOGNAME": "example", "PATH": "/usr/bin:/bin",
+        "TMPDIR": "/private/tmp/example/", "LANG": "en_US.UTF-8", "SHELL": "/bin/zsh",
+        "SECRET_TOKEN": "fake-token", "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib", "SSH_AUTH_SOCK": "/tmp/agent.sock",
+    ]
+
     init(_ test: XCTestCase, signature: ModeBAppSignature? = HelperRig.goodSignature) throws {
         app = test.tempDir("helper-app").appendingPathComponent("Board.app", isDirectory: true)
         try HelperRig.makeHelper(in: app, rel: HelperRig.rel)
         log = ExtensionAuditLog(directory: test.tempDir("helper-audit"))
-        let sig = signature, lines = stderr
+        let sig = signature, lines = stderr, calls = signatureCalls
         supervisor = ExtensionHelperSupervisor(launcher: launcher, scheduler: clock, audit: log, relay: relay,
-                                               signature: { _ in sig }, logStderr: { lines.add($0, $1) })
+                                               signature: { _ in calls.add(); return sig }, logStderr: { lines.add($0, $1) },
+                                               environment: { HelperRig.sourceEnvironment })
     }
 
     static func makeHelper(in app: URL, rel: String, mode: Int = 0o755) throws {
@@ -200,6 +215,21 @@ struct HelperRig {
     }
 
     func lines(_ op: String) -> [ExtensionAuditLog.Entry] { log.read(limit: 1_000).filter { $0.op == op } }
+
+    /// The supervisor's reconcile, then the fake clock runs what it queued now (QA q1711 n1: a start's attempt is queued,
+    /// never run on the caller's thread).
+    func reconcile(_ wanted: [ExtensionHelperSupervisor.Spec], reason: (String) -> ExtensionHelperSupervisor.StopReason) {
+        supervisor.reconcile(wanted, reason: reason)
+        clock.advance(0)
+    }
+}
+
+/// A flag set from any thread (the signature seam's call), with the thread it was set on.
+final class HelperSeamCalls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _onMain: [Bool] = []
+    var onMain: [Bool] { lock.withLock { _onMain } }
+    func add() { lock.withLock { _onMain.append(Thread.isMainThread) } }
 }
 
 // MARK: - the supervisor
@@ -207,7 +237,7 @@ struct HelperRig {
 final class ExtensionHelperSupervisorTests: XCTestCase {
     func testStartsTheHelperAndAuditsItsPidAndPath() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         XCTAssertEqual(r.launcher.launched.count, 1)
         XCTAssertEqual(r.launcher.launched.last?.lastPathComponent, "BoardHelper")
         XCTAssertEqual(r.supervisor.pid(HelperRig.ext), 4_242)
@@ -220,7 +250,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
         XCTAssertEqual(start.last?.grant, "system.helper")
         XCTAssertTrue(start.last?.detail?.hasPrefix("pid 4242, ") == true, start.last?.detail ?? "")
         // the same spec again: nothing new
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         XCTAssertEqual(r.launcher.launched.count, 1)
     }
 
@@ -232,7 +262,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     /// Each exit restarts after 1, 2, 4, 8, 16, 30, 30 s; one stop line per exit with its code.
     func testRestartsOnExitWithBackoffCappedAt30() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         var seen: [TimeInterval] = []
         for n in 0..<7 {
             XCTAssertEqual(r.launcher.processes.count, n + 1)
@@ -256,7 +286,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     /// A helper that stayed up 60 s starts over at 1 s; one up 59.5 s does not (the clock steps are exact binary values).
     func testBackoffResetsAfterSixtySecondsUp() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         for _ in 0..<3 {   // delays 1, 2, 4
             r.launcher.processes.last?.exit(1)
             r.clock.advance(r.clock.pending.first ?? 0)
@@ -272,7 +302,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
 
     func testASignalExitIsAuditedAsASignal() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         r.launcher.processes.last?.io.exit(.signal(SIGSEGV))
         XCTAssertEqual(r.lines("helper.stop").last?.detail, "signal \(SIGSEGV)")
     }
@@ -280,9 +310,9 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     /// A stop: SIGTERM to the pid it started, SIGKILL 3 s later when it is still there; one stop line with the reason.
     func testStopSendsTermThenKillAfterThreeSeconds() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         let p = try XCTUnwrap(r.launcher.processes.last)
-        r.supervisor.reconcile([]) { _ in .revoke }
+        r.reconcile([]) { _ in .revoke }
         XCTAssertEqual(p.signals, [SIGTERM])
         r.clock.advance(2.9)
         XCTAssertEqual(p.signals, [SIGTERM], "no SIGKILL before 3 s")
@@ -299,7 +329,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     func testAHelperThatEndsOnTermGetsNoKill() throws {
         let r = try HelperRig(self)
         r.launcher.endsOnTerm = true
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         let p = try XCTUnwrap(r.launcher.processes.last)
         r.supervisor.stop(HelperRig.ext, .disable)
         r.clock.advance(5)
@@ -312,8 +342,8 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     func testStopReasonsAreAudited() throws {
         for reason: ExtensionHelperSupervisor.StopReason in [.disable, .untrust, .uninstall, .revoke] {
             let r = try HelperRig(self)
-            r.supervisor.reconcile([r.spec()]) { _ in .disable }
-            r.supervisor.reconcile([]) { _ in reason }
+            r.reconcile([r.spec()]) { _ in .disable }
+            r.reconcile([]) { _ in reason }
             XCTAssertEqual(r.lines("helper.stop").last?.detail, reason.text)
             XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(reason))
         }
@@ -321,9 +351,9 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
 
     func testAStopWhileBackingOffCancelsTheRetry() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         r.launcher.processes.last?.exit(1)
-        r.supervisor.reconcile([]) { _ in .disable }
+        r.reconcile([]) { _ in .disable }
         r.clock.advance(120)
         XCTAssertEqual(r.launcher.launched.count, 1)
         XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.disable))
@@ -332,9 +362,9 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     func testAChangedSpecRestartsTheHelper() throws {
         let r = try HelperRig(self)
         try HelperRig.makeHelper(in: r.app, rel: "Contents/MacOS/Other")
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         let first = try XCTUnwrap(r.launcher.processes.last)
-        r.supervisor.reconcile([r.spec("Contents/MacOS/Other")]) { _ in .disable }
+        r.reconcile([r.spec("Contents/MacOS/Other")]) { _ in .disable }
         XCTAssertEqual(first.signals, [SIGTERM])
         XCTAssertEqual(r.lines("helper.stop").last?.detail, "restart")
         XCTAssertEqual(r.launcher.launched.last?.lastPathComponent, "Other")
@@ -343,7 +373,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     /// Quit: SIGTERM to every helper, SIGKILL only to the one still there after the wait.
     func testQuitTermsEveryHelperAndKillsOnlyStragglers() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec(id: "com.example.a"), r.spec(id: "com.example.b")]) { _ in .disable }
+        r.reconcile([r.spec(id: "com.example.a"), r.spec(id: "com.example.b")]) { _ in .disable }
         let ps = r.launcher.processes
         XCTAssertEqual(ps.count, 2)
         ps.first?.waitAnswer = true
@@ -365,14 +395,14 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
 
     func testARefusedPathNeverLaunchesAndIsTriedAgainOnlyWhenChanged() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec("../Evil")]) { _ in .disable }
+        r.reconcile([r.spec("../Evil")]) { _ in .disable }
         XCTAssertTrue(r.launcher.launched.isEmpty)
         XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.refused(ExtensionHelperPath.Refusal.parent.text)))
         XCTAssertEqual(r.lines("helper.start").last?.outcome, "refused")
-        r.supervisor.reconcile([r.spec("../Evil")]) { _ in .disable }
+        r.reconcile([r.spec("../Evil")]) { _ in .disable }
         XCTAssertTrue(r.launcher.launched.isEmpty)
         XCTAssertTrue(r.clock.pending.isEmpty, "a refusal is not retried by the backoff")
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         XCTAssertEqual(r.launcher.launched.count, 1)
     }
 
@@ -380,7 +410,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
         let other = ModeBAppSignature(identifier: HelperRig.appID, teamID: "ZZZZZ99999", cdhashes: [], teamVerified: true)
         for sig in [nil, other] {
             let r = try HelperRig(self, signature: sig)
-            r.supervisor.reconcile([r.spec()]) { _ in .disable }
+            r.reconcile([r.spec()]) { _ in .disable }
             XCTAssertTrue(r.launcher.launched.isEmpty)
             XCTAssertEqual(r.lines("helper.start").last?.outcome, "refused")
         }
@@ -389,7 +419,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     func testAnExitReportedBeforeLaunchReturnedBacksOff() throws {
         let r = try HelperRig(self)
         r.launcher.exitDuringLaunch = true
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         XCTAssertEqual(r.clock.pending.first, 1)
         XCTAssertEqual(r.lines("helper.start").count, 1)
         XCTAssertEqual(r.lines("helper.stop").last?.detail, "exit 7")
@@ -400,7 +430,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     func testALaunchThatThrowsBacksOff() throws {
         let r = try HelperRig(self)
         r.launcher.throwNext = true
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         XCTAssertEqual(r.lines("helper.start").last?.outcome, "failed")
         XCTAssertTrue(r.lines("helper.stop").isEmpty)
         XCTAssertEqual(r.clock.pending.first, 1)
@@ -422,7 +452,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     /// The 8th exit in a row schedules nothing, stops with crashLoop and writes one gave_up line (no plain exit line).
     func testEightQuickExitsGiveUpWithOneAuditLine() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         quickExits(r, 7)
         XCTAssertEqual(r.clock.pending.count, 1, "the 7th exit still retries")
         r.clock.advance(r.clock.pending.first ?? 0)
@@ -444,14 +474,14 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
 
     func testAGivenUpSpecIsNotRestartedByReconcileUntilItLeavesAndComesBack() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         quickExits(r, 8)
         XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.crashLoop))
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         XCTAssertEqual(r.launcher.processes.count, 8, "the same spec: not restarted")
         XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.crashLoop))
-        r.supervisor.reconcile([]) { _ in .disable }
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         XCTAssertEqual(r.launcher.processes.count, 9, "off and on: started again")
         XCTAssertEqual(r.supervisor.pid(HelperRig.ext), r.launcher.processes.last?.pid)
         // and its count starts over: 7 more quick exits still retry
@@ -462,9 +492,9 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     func testAGivenUpSpecIsRetriedWhenItChanges() throws {
         let r = try HelperRig(self)
         try HelperRig.makeHelper(in: r.app, rel: "Contents/Helpers/Other")
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         quickExits(r, 8)
-        r.supervisor.reconcile([r.spec("Contents/Helpers/Other")]) { _ in .disable }
+        r.reconcile([r.spec("Contents/Helpers/Other")]) { _ in .disable }
         XCTAssertEqual(r.launcher.processes.count, 9)
         XCTAssertEqual(r.launcher.launched.last?.lastPathComponent, "Other")
     }
@@ -472,7 +502,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     /// An uptime of 60 s between exits resets the count: 7 quick, one 60 s run, 7 more quick: still retrying.
     func testSixtySecondsUpResetsTheGiveUpCount() throws {
         let r = try HelperRig(self)
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         quickExits(r, 7)
         r.clock.advance(r.clock.pending.first ?? 0)
         r.clock.advance(60)
@@ -488,7 +518,7 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
     func testEightLaunchThrowsGiveUpToo() throws {
         let r = try HelperRig(self)
         r.launcher.throwNext = true
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         for _ in 0..<7 {
             XCTAssertEqual(r.clock.pending.count, 1)
             r.launcher.throwNext = true
@@ -499,6 +529,113 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
         XCTAssertEqual(r.lines("helper.start").filter { $0.outcome == "failed" }.count, 8)
         XCTAssertEqual(r.lines("helper.stop").map(\.outcome), ["gave_up"])
         XCTAssertTrue(r.launcher.launched.isEmpty)
+    }
+
+    // MARK: QA q1711 n1: the attempt runs on the scheduler's queue, never on the caller's thread
+
+    /// A start called on the main thread returns before the signature seam (the bundle hash) or the launch runs: they
+    /// wait on the scheduler (here the fake, not yet drained).
+    func testAStartFromMainReturnsBeforeTheSignatureSeamRuns() throws {
+        XCTAssertTrue(Thread.isMainThread)
+        let r = try HelperRig(self)
+        r.supervisor.start(r.spec())
+        XCTAssertTrue(r.signatureCalls.onMain.isEmpty, "the signature seam ran inside start")
+        XCTAssertTrue(r.launcher.launched.isEmpty)
+        XCTAssertEqual(r.clock.pending, [0], "the attempt is queued")
+        r.clock.advance(0)
+        XCTAssertEqual(r.signatureCalls.onMain.count, 1)
+        XCTAssertEqual(r.launcher.launched.count, 1)
+        // reconcile too: it only queues
+        let r2 = try HelperRig(self)
+        r2.supervisor.reconcile([r2.spec()]) { _ in .disable }
+        XCTAssertTrue(r2.signatureCalls.onMain.isEmpty)
+        XCTAssertTrue(r2.launcher.launched.isEmpty)
+        XCTAssertTrue(r2.supervisor.pid(HelperRig.ext) == nil)
+    }
+
+    /// A stop (or a changed spec) that lands between the queueing and the attempt: the stale attempt does nothing.
+    func testAStopBeforeTheQueuedAttemptRunsLaunchesNothing() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.supervisor.reconcile([]) { _ in .disable }
+        r.clock.advance(0)
+        XCTAssertTrue(r.signatureCalls.onMain.isEmpty)
+        XCTAssertTrue(r.launcher.launched.isEmpty)
+        XCTAssertTrue(r.lines("helper.start").isEmpty)
+        XCTAssertTrue(r.lines("helper.stop").isEmpty, "nothing ran, so nothing stopped")
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.disable))
+        // a changed spec before the first attempt ran: only the new one launches
+        try HelperRig.makeHelper(in: r.app, rel: "Contents/Helpers/Other")
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.supervisor.reconcile([r.spec("Contents/Helpers/Other")]) { _ in .disable }
+        r.clock.advance(0)
+        XCTAssertEqual(r.launcher.launched.map(\.lastPathComponent), ["Other"])
+        XCTAssertEqual(r.signatureCalls.onMain.count, 1)
+    }
+
+    // MARK: QA q1711 r1: a minimal environment
+
+    /// The launcher gets only HOME, USER, LOGNAME, PATH, TMPDIR, LANG, LANGUAGE and SHELL, those the source has.
+    func testTheHelperGetsOnlyTheMinimalEnvironment() throws {
+        let r = try HelperRig(self)
+        r.reconcile([r.spec()]) { _ in .disable }
+        let env = try XCTUnwrap(r.launcher.environments.last)
+        XCTAssertEqual(env, ["HOME": "/Users/example", "USER": "example", "LOGNAME": "example", "PATH": "/usr/bin:/bin",
+                             "TMPDIR": "/private/tmp/example/", "LANG": "en_US.UTF-8", "SHELL": "/bin/zsh",
+                             "SSH_AUTH_SOCK": "/tmp/agent.sock"])
+        XCTAssertTrue(env["SECRET_TOKEN"] == nil && env["DYLD_INSERT_LIBRARIES"] == nil && env["GH_TOKEN"] == nil)
+        XCTAssertEqual(ExtensionHelperSupervisor.helperEnvironment(from: [:]), [:])
+        XCTAssertEqual(ExtensionHelperSupervisor.helperEnvironment(from: ["LANGUAGE": "en", "X": "y"]), ["LANGUAGE": "en"])
+        XCTAssertEqual(ExtensionHelperSupervisor.helperEnvironment(from: ["SSH_AUTH_SOCK": "/tmp/agent", "GH_TOKEN": "t"]),
+                       ["SSH_AUTH_SOCK": "/tmp/agent"])
+        XCTAssertEqual(ExtensionHelperSupervisor.environmentKeys,
+                       ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LANGUAGE", "SHELL", "SSH_AUTH_SOCK",
+                        "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"])
+    }
+
+    // MARK: QA q1711 r3: a Lua half's helper counts only for its named app
+
+    /// The app's helper wins; a Lua half's counts only when its [extension.native] names this app.
+    func testALuaHalfsHelperCountsOnlyWhenItNamesTheApp() {
+        typealias P = ExtensionHelperPath
+        let id = HelperRig.appID
+        XCTAssertTrue(P.declared(appHelper: nil, half: nil, appBundleID: id) == nil)
+        XCTAssertTrue(P.declared(appHelper: nil, half: NativeHalf(app: id), appBundleID: id) == nil, "no helper named")
+        let own = P.declared(appHelper: "Contents/A", half: NativeHalf(helper: "Contents/B"), appBundleID: id)
+        XCTAssertEqual(own?.helper, "Contents/A")
+        XCTAssertTrue(own?.refusal == nil, "the app's own helper needs no app named")
+        let named = P.declared(appHelper: nil, half: NativeHalf(app: id, helper: "Contents/B"), appBundleID: id)
+        XCTAssertEqual(named?.helper, "Contents/B")
+        XCTAssertTrue(named?.refusal == nil)
+        let none = P.declared(appHelper: nil, half: NativeHalf(helper: "Contents/B"), appBundleID: id)
+        XCTAssertEqual(none?.helper, "Contents/B")
+        XCTAssertEqual(none?.refusal, .halfNamesNoApp)
+        let other = P.declared(appHelper: nil, half: NativeHalf(app: "io.example.Other", helper: "Contents/B"), appBundleID: id)
+        XCTAssertEqual(other?.refusal, .halfNamesOtherApp("io.example.Other"))
+        XCTAssertTrue(P.Refusal.halfNamesNoApp.text.contains("does not name the app"))
+        XCTAssertTrue(P.Refusal.halfNamesOtherApp("io.example.Other").text.contains("names another app (io.example.Other)"))
+        XCTAssertEqual(P.declaredPath(appHelper: nil, half: NativeHalf(helper: "Contents/B")), "Contents/B")
+        XCTAssertEqual(P.declaredPath(appHelper: "Contents/A", half: NativeHalf(helper: "Contents/B")), "Contents/A")
+    }
+
+    /// A spec carrying a refusal never reaches the path check, the signature seam or the launcher: one refused line.
+    func testASpecWithARefusalIsRefusedBeforeAnyCheck() throws {
+        for refusal: ExtensionHelperPath.Refusal in [.halfNamesNoApp, .halfNamesOtherApp("io.example.Other")] {
+            let r = try HelperRig(self)
+            let spec = ExtensionHelperSupervisor.Spec(id: HelperRig.ext, helper: HelperRig.rel, appPath: r.app.path,
+                                                      pinned: HelperRig.pinned, refusal: refusal)
+            r.reconcile([spec]) { _ in .disable }
+            XCTAssertTrue(r.launcher.launched.isEmpty)
+            XCTAssertTrue(r.signatureCalls.onMain.isEmpty)
+            XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.refused(refusal.text)))
+            XCTAssertEqual(r.lines("helper.start").map(\.outcome), ["refused"])
+            XCTAssertEqual(r.lines("helper.start").last?.detail, refusal.text)
+            // the same spec again: not retried; the half naming the app (no refusal): started
+            r.reconcile([spec]) { _ in .disable }
+            XCTAssertTrue(r.launcher.launched.isEmpty)
+            r.reconcile([r.spec()]) { _ in .disable }
+            XCTAssertEqual(r.launcher.launched.count, 1)
+        }
     }
 }
 
@@ -643,7 +780,7 @@ final class ExtensionHelperPathTests: XCTestCase {
 
 final class ExtensionHelperRelayTests: XCTestCase {
     private func running(_ r: HelperRig) throws -> FakeHelperProcess {
-        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.reconcile([r.spec()]) { _ in .disable }
         return try XCTUnwrap(r.launcher.processes.last)
     }
 
@@ -908,6 +1045,18 @@ final class ExtensionHelperGrantsModelTests: XCTestCase {
         XCTAssertEqual(m.status, "system.helper is off: switch it on first")
     }
 
+    /// QA q1711 n2: the System Access line in the Grants section and on the enable sheet says the helper acts with
+    /// Prosper's own macOS permissions.
+    func testTheSystemAccessLineSaysItActsWithProspersPermissions() {
+        let want = "can run its helper, which acts with Prosper's own macOS permissions (Accessibility, Screen Recording, "
+            + "automation and more)"
+        let (m, store, _) = model()
+        XCTAssertEqual(m.rows.first { $0.grant == .systemHelper }?.line, want)
+        let record = ModeBRecord(id: HelperRig.ext, title: "Board", identity: HelperRig.pinned, holder: m.holder)
+        let sheet = ModeBEnableSheetModel(record: record, grants: store)
+        XCTAssertEqual(sheet.writes.first { $0.grant == .systemHelper }?.text, want)
+    }
+
     func testHelperAuditLinesShowTheirReason() {
         let e = ExtensionAuditLog.Entry(ts: "x", ext: HelperRig.ext, grant: "system.helper", op: "helper.stop",
                                         outcome: "ok", detail: "exit 3")
@@ -979,18 +1128,33 @@ final class ExtensionHelperLiveTests: XCTestCase {
         let rel = "Contents/Helpers/echo-helper"
         let file = app.appendingPathComponent(rel)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // echoes each stdin line back, ignores nothing: SIGTERM ends it
-        try "#!/bin/sh\necho '{\"hello\":1}'\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done\n"
-            .write(to: file, atomically: true, encoding: .utf8)
+        // its first line reports two variables (one only the fake source has, never passed on), then it echoes each
+        // stdin line back; SIGTERM ends it
+        try #"""
+        #!/bin/sh
+        printf '{"hello":1,"secret":"%s","home":"%s"}\n' "${SECRET_TOKEN:-none}" "$HOME"
+        while IFS= read -r line; do printf '%s\n' "$line"; done
+
+        """#.write(to: file, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
         let relay = FakeHelperRelay()
+        let calls = HelperSeamCalls()
+        // QA q1711 r1: a fake source environment, never the real one
+        let source = ["HOME": "/Users/example", "PATH": "/usr/bin:/bin", "SECRET_TOKEN": "fake-token"]
         let sup = ExtensionHelperSupervisor(launcher: LiveHelperLauncher(), scheduler: LiveHelperScheduler(), audit: nil,
-                                            relay: relay, signature: { _ in HelperRig.goodSignature }, logStderr: { _, _ in })
+                                            relay: relay, signature: { _ in calls.add(); return HelperRig.goodSignature },
+                                            logStderr: { _, _ in }, environment: { source })
+        addTeardownBlock { sup.stopAll(.quit) }   // whatever it started, by its own pid
         let spec = ExtensionHelperSupervisor.Spec(id: HelperRig.ext, helper: rel, appPath: app.path, pinned: HelperRig.pinned)
         sup.reconcile([spec]) { _ in .disable }
+        // QA q1711 n1: the attempt runs on the scheduler's queue, off the main thread
+        XCTAssertTrue(wait { sup.pid(HelperRig.ext) != nil })
         let pid = try XCTUnwrap(sup.pid(HelperRig.ext))
         defer { if kill(pid, 0) == 0 { kill(pid, SIGKILL) } }   // only the pid this row started
+        XCTAssertEqual(calls.onMain, [false], "the signature seam ran off the main thread")
         XCTAssertTrue(wait { relay.got.count >= 1 })
+        XCTAssertEqual(relay.got.first?.1, .object(["hello": .int(1), "secret": .string("none"),
+                                                    "home": .string("/Users/example")]))
         guard case .success = sup.send(HelperRig.ext, .object(["ping": .int(2)])) else { return XCTFail("send") }
         XCTAssertTrue(wait { relay.got.count >= 2 })
         XCTAssertEqual(relay.got.last?.1, .object(["ping": .int(2)]))

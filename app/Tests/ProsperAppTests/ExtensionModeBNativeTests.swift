@@ -22,13 +22,16 @@ final class ExtensionModeBNativeTests: XCTestCase {
 
     /// A fake app bundle with a ProsperExtension dict (section 2: id, api_level, min_prosper, grants).
     private func app(grants: [Any] = ["feed.sessions", "feed.prs", "act.answer", "bogus.grant", 7],
-                     bundleID: String? = nil, apiLevel: Int = 2, minProsper: String = "1.0.0") throws -> URL {
+                     bundleID: String? = nil, apiLevel: Int = 2, minProsper: String = "1.0.0",
+                     helper: String? = nil) throws -> URL {
         let url = tempDir().appendingPathComponent("Board.app", isDirectory: true)
         let contents = url.appendingPathComponent("Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        var manifest: [String: Any] = ["id": ext, "api_level": apiLevel, "min_prosper": minProsper, "grants": grants]
+        if let helper { manifest["helper"] = helper }   // QA q1711 r3
         let dict: [String: Any] = [
             "CFBundleIdentifier": bundleID ?? appID, "CFBundleName": "Board App",
-            "ProsperExtension": ["id": ext, "api_level": apiLevel, "min_prosper": minProsper, "grants": grants],
+            "ProsperExtension": manifest,
         ]
         try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
@@ -787,5 +790,71 @@ final class ExtensionModeBNativeTests: XCTestCase {
         XCTAssertTrue(held(f, .feedSessions))
         XCTAssertFalse(held(f, .feedPRs), "only the old app asked for it")
         XCTAssertEqual(revokes(f, ModeBAddFlow.replaceReason), ["feed.prs"])
+    }
+
+    // MARK: QA q1711 r3: a Lua half's helper only for its named app; a changed helper path revokes system.helper
+
+    private func luaHelper(_ rel: String, app named: String? = nil) throws -> URL {
+        try luaSource(grants: ["feed.sessions", "system.helper"],
+                      native: (named.map { "app = \"\($0)\"\n" } ?? "") + "helper = \"\(rel)\"")
+    }
+
+    /// The app added (no helper of its own), the Lua half installed and trusted, system.helper granted.
+    private func joinedWithHelper(_ f: Fixture, _ rel: String, app named: String?) throws {
+        let fl = flow(f, pick: try app(grants: ["feed.sessions", "system.helper"]), signature: teamSig)
+        fl.add()
+        XCTAssertTrue(fl.pending != nil, fl.status ?? "")
+        fl.enable()
+        _ = try f.reg.installLocal(from: try luaHelper(rel, app: named))
+        try f.reg.trust(id: ext)
+        let rec = try XCTUnwrap(f.reg.record(id: ext))
+        XCTAssertTrue(f.reg.grantStore.setGrant(f.reg.grantHolder(for: rec), .systemHelper, true))
+        XCTAssertTrue(held(f, .systemHelper))
+    }
+
+    /// The half names the app: its helper runs; it names no app: the spec carries the refusal that says so.
+    func testALuaHalfsHelperRunsOnlyWhenItsTableNamesTheApp() throws {
+        let f = try registry()
+        try joinedWithHelper(f, "Contents/Helpers/A", app: appID)
+        let spec = try XCTUnwrap(f.reg.helperSpecs(f.reg.modeBIdentities).first)
+        XCTAssertEqual(spec.helper, "Contents/Helpers/A")
+        XCTAssertTrue(spec.refusal == nil)
+        let g = try registry()
+        try joinedWithHelper(g, "Contents/Helpers/A", app: nil)
+        let refused = try XCTUnwrap(g.reg.helperSpecs(g.reg.modeBIdentities).first)
+        XCTAssertEqual(refused.refusal, .halfNamesNoApp)
+    }
+
+    /// An update of the Lua half: the same helper path keeps system.helper; a changed one revokes it with one line.
+    func testALuaUpdateThatChangesTheHelperRevokesSystemHelper() throws {
+        let f = try registry()
+        try joinedWithHelper(f, "Contents/Helpers/A", app: appID)
+        _ = try f.reg.installLocal(from: try luaHelper("Contents/Helpers/A", app: appID))
+        XCTAssertTrue(held(f, .systemHelper), "the same helper: kept")
+        XCTAssertTrue(revokes(f, ExtensionHelperPath.changedReason).isEmpty)
+        _ = try f.reg.installLocal(from: try luaHelper("Contents/Helpers/B", app: appID))
+        XCTAssertFalse(held(f, .systemHelper), "a changed helper: revoked")
+        XCTAssertEqual(revokes(f, ExtensionHelperPath.changedReason), ["system.helper"])
+        XCTAssertEqual(ExtensionHelperPath.changedReason, "the helper changed")
+        XCTAssertTrue(f.reg.helperSpecs(f.reg.modeBIdentities).isEmpty, "nothing runs until it is switched on again")
+    }
+
+    /// A re-add of the app whose manifest names another helper path revokes system.helper; the same path keeps it.
+    func testAReAddThatChangesTheAppsHelperRevokesSystemHelper() throws {
+        let f = try registry()
+        func add(_ rel: String) throws {
+            let fl = flow(f, pick: try app(grants: ["feed.sessions", "system.helper"], helper: rel), signature: teamSig)
+            fl.add()
+            XCTAssertTrue(fl.pending != nil, fl.status ?? "")
+            fl.enable()
+        }
+        try add("Contents/Helpers/A")
+        let holder = try XCTUnwrap(f.reg.nativeOnlyRecords(f.reg.modeBIdentities).first?.holder)
+        XCTAssertTrue(f.reg.grantStore.setGrant(holder, .systemHelper, true))
+        try add("Contents/Helpers/A")
+        XCTAssertTrue(held(f, .systemHelper), "the same helper: kept")
+        try add("Contents/Helpers/B")
+        XCTAssertFalse(held(f, .systemHelper), "a changed helper: revoked")
+        XCTAssertEqual(revokes(f, ExtensionHelperPath.changedReason), ["system.helper"])
     }
 }

@@ -1614,6 +1614,11 @@ final class ExtensionRegistry: ObservableObject {
         // #1241: an install over an installed id tears the old code down as reset does: after the copy, so a failed
         // copy changes nothing, and before discover. Enabled, trusted and privileged stay (discover reads them by id).
         let old = record(id: loaded.id)
+        // QA q1711 r3: the helper path the installed version declares, compared after the update
+        let helperBefore = old.map {
+            ExtensionHelperPath.declaredPath(appHelper: modeBIdentities.identity(loaded.id)?.native?.helper,
+                                             half: $0.manifest.extension.native)
+        }
         if let old { teardown(old) }
         // #2665 (QA q1699 r1): a Lua half arriving where only an added app was (no record of the id before: an install,
         // never an update of a joined half) inherits nothing the person gave the app: its stored trust goes before
@@ -1647,6 +1652,7 @@ final class ExtensionRegistry: ObservableObject {
         // #2658: an added app's grants belong to the same record (the union), so they are not dropped.
         auditDroppedGrants(loaded.id, grantStore.dropUnrequested(loaded.id, requested: grantHolder(for: record).requested),
                            reason: "update")
+        if let helperBefore { revokeHelperIfChanged(loaded.id, before: helperBefore) }   // QA q1711 r3
         if old != nil {
             onEnabledChanged?()   // as reset: the new manifest's shortcuts, themes and live flags
             replayLaunch(id: loaded.id)   // as a re-enable: only the launch handler re-takes what the teardown released

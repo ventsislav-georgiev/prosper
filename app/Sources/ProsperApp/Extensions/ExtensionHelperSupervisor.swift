@@ -22,9 +22,18 @@ enum ExtensionHelperPath {
         case notExecutable
         case unsigned
         case signatureMismatch
+        /// QA q1711 r3: the helper is named only by the Lua half, whose `[extension.native]` names no app, or another one.
+        case halfNamesNoApp
+        case halfNamesOtherApp(String)
 
         var text: String {
             switch self {
+            case .halfNamesNoApp:
+                return "the helper is named only by the Lua half, and its [extension.native] does not name the app "
+                    + "(set app to the app's bundle id)"
+            case .halfNamesOtherApp(let app):
+                return "the helper is named only by the Lua half, and its [extension.native] names another app "
+                    + "(\(OutsideText.shown(app, max: 64)))"
             case .empty: return "the helper path is empty"
             case .absolute: return "the helper path must be relative to the app bundle"
             case .parent: return "the helper path may not contain .."
@@ -104,6 +113,23 @@ enum ExtensionHelperPath {
         guard now.teamID == nil || sig.teamVerified else { return .signatureMismatch }
         return nil
     }
+
+    /// QA q1711 r3: the helper a record names and, when it may not run, why. The app's own manifest wins; a helper named
+    /// only by the Lua half's `[extension.native]` counts only when that table names this app (`app` equal to the bundle
+    /// id recorded at add). nil: no helper is named.
+    static func declared(appHelper: String?, half: NativeHalf?, appBundleID: String) -> (helper: String, refusal: Refusal?)? {
+        if let appHelper { return (appHelper, nil) }
+        guard let rel = half?.helper else { return nil }
+        guard let named = half?.app else { return (rel, .halfNamesNoApp) }
+        return named == appBundleID ? (rel, nil) : (rel, .halfNamesOtherApp(named))
+    }
+
+    /// QA q1711 r3: the helper path as declared (the app's, else the Lua half's), the one an update or a re-add compares:
+    /// when it changes, system.helper is revoked so the person switches it on again for the new helper.
+    static func declaredPath(appHelper: String?, half: NativeHalf?) -> String? { appHelper ?? half?.helper }
+
+    /// The reason of the `revoke` audit line a changed helper path writes.
+    static let changedReason = "the helper changed"
 }
 
 // MARK: - stdout framing
@@ -175,7 +201,8 @@ struct ExtensionHelperIO: Sendable {
 }
 
 protocol ExtensionHelperLauncher: Sendable {
-    func launch(_ executable: URL, io: ExtensionHelperIO) throws -> ExtensionHelperProcess
+    /// `environment`: the helper's whole environment (QA q1711 r1: the supervisor's minimal one, nothing inherited).
+    func launch(_ executable: URL, environment: [String: String], io: ExtensionHelperIO) throws -> ExtensionHelperProcess
 }
 
 /// Time: now, and a block after a delay (cancellable).
@@ -231,6 +258,30 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
         let helper: String
         let appPath: String?
         let pinned: ModeBIdentity
+        /// QA q1711 r3: why the declaration itself may not run (a Lua half's helper for no app or another app); the
+        /// start refuses it before any path or signature check. nil: none.
+        let refusal: ExtensionHelperPath.Refusal?
+
+        init(id: String, helper: String, appPath: String?, pinned: ModeBIdentity,
+             refusal: ExtensionHelperPath.Refusal? = nil) {
+            self.id = id
+            self.helper = helper
+            self.appPath = appPath
+            self.pinned = pinned
+            self.refusal = refusal
+        }
+    }
+
+    /// QA q1711 r1: the only variables a helper gets, each only when Prosper's own environment has it.
+    // SSH_AUTH_SOCK and the XDG base folders hold no secret and let git over ssh, gh and glab find their agent and config.
+    static let environmentKeys = ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LANGUAGE", "SHELL", "SSH_AUTH_SOCK",
+                                  "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]
+
+    /// QA q1711 r1: the helper's environment built from `source` (Prosper's): `environmentKeys` only, nothing else.
+    static func helperEnvironment(from source: [String: String]) -> [String: String] {
+        var out: [String: String] = [:]
+        for key in environmentKeys { if let v = source[key] { out[key] = v } }
+        return out
     }
 
     enum StopReason: Equatable, Sendable {
@@ -282,6 +333,8 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     private let signature: @Sendable (URL) -> ModeBAppSignature?
     private let logStderr: @Sendable (String, String) -> Void
     private let fm: FileManager
+    /// QA q1711 r1: Prosper's environment, the source of the helper's minimal one (rows pass a fake).
+    private let sourceEnvironment: @Sendable () -> [String: String]
 
     private let lock = NSLock()
     private var slots: [String: Slot] = [:]       // guarded by `lock`; running or backing off
@@ -291,7 +344,8 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     init(launcher: ExtensionHelperLauncher, scheduler: ExtensionHelperScheduler, audit: ExtensionAuditLog?,
          relay: ExtensionHelperRelaySink?, signature: @escaping @Sendable (URL) -> ModeBAppSignature?,
          logStderr: @escaping @Sendable (String, String) -> Void = ExtensionHelperSupervisor.osLog,
-         fm: FileManager = .default) {
+         fm: FileManager = .default,
+         environment: @escaping @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }) {
         self.launcher = launcher
         self.scheduler = scheduler
         self.audit = audit
@@ -299,6 +353,7 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
         self.signature = signature
         self.logStderr = logStderr
         self.fm = fm
+        self.sourceEnvironment = environment
     }
 
     private static let log = Logger(subsystem: "eu.illegible.prosper", category: "extensions-helper")
@@ -351,7 +406,11 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     /// in a row; cleared when the id is not wanted or starts again. In memory only: a relaunch tries every spec again.
     private var refusedTable: [String: Spec] = [:]   // guarded by `lock`
 
-    /// Starts `spec` now (its first attempt; the backoff starts at 1 s).
+    /// Starts `spec`: its slot now, its first attempt queued (QA q1711 n1: the path checks, the signature check, which
+    /// hashes the whole bundle, and the launch never run on the caller's thread, main included; they run on the
+    /// scheduler's serial queue). A stop or a restart before the attempt runs makes it a no-op (its token no longer
+    /// matches the slot's). The backoff
+    /// starts at 1 s.
     func start(_ spec: Spec) {
         let token: UInt64 = lock.withLock {
             nextToken &+= 1
@@ -359,13 +418,14 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             refusedTable[spec.id] = nil
             return nextToken
         }
-        attempt(spec.id, token: token)
+        scheduler.after(0) { [weak self] in self?.attempt(spec.id, token: token) }
     }
 
-    /// One launch: the path and signature checks, then the launcher. A refusal stops the slot (no retry); a launch
-    /// that throws counts as an exit and backs off.
+    /// One launch, on the scheduler's queue: the declaration's own refusal, the path and signature checks, then the
+    /// launcher. A refusal stops the slot (no retry); a launch that throws counts as an exit and backs off.
     private func attempt(_ id: String, token: UInt64) {
         guard let spec = lock.withLock({ slots[id]?.token == token ? slots[id]?.spec : nil }) else { return }
+        if let r = spec.refusal { return refuse(id, token: token, r) }
         let path: URL
         switch ExtensionHelperPath.resolve(spec.helper, appPath: spec.appPath, fm: fm) {
         case .failure(let r): return refuse(id, token: token, r)
@@ -381,7 +441,7 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
             exit: { [weak self] how in self?.exited(id, token: token, how) })
         let process: ExtensionHelperProcess
         do {
-            process = try launcher.launch(path, io: io)
+            process = try launcher.launch(path, environment: Self.helperEnvironment(from: sourceEnvironment()), io: io)
         } catch {
             audit?.append(ext: id, grant: Self.grant, op: "helper.start", outcome: "failed",
                           detail: .reason("could not launch \(path.path)"))
@@ -626,10 +686,11 @@ final class LiveHelperProcess: ExtensionHelperProcess, @unchecked Sendable {
 }
 
 struct LiveHelperLauncher: ExtensionHelperLauncher {
-    func launch(_ executable: URL, io: ExtensionHelperIO) throws -> ExtensionHelperProcess {
+    func launch(_ executable: URL, environment: [String: String], io: ExtensionHelperIO) throws -> ExtensionHelperProcess {
         let p = Process()
         p.executableURL = executable
         p.arguments = []
+        p.environment = environment   // QA q1711 r1: only what the supervisor built, never Prosper's whole environment
         p.currentDirectoryURL = executable.deletingLastPathComponent()
         let input = Pipe(), output = Pipe(), errors = Pipe()
         p.standardInput = input
@@ -684,14 +745,30 @@ extension ExtensionHelperSupervisor {
 extension ExtensionRegistry {
     /// #2632: the helpers that should run: every enabled, trusted mode (b) record (not built in) that holds
     /// system.helper and names a helper (its app's manifest first, else its Lua half's `[extension.native] helper`).
+    /// QA q1711 r3: a Lua half's helper carries a refusal unless that table names this app (ExtensionHelperPath.declared).
     func helperSpecs(_ identities: ModeBIdentityStore) -> [ExtensionHelperSupervisor.Spec] {
         modeBRecords(identities).compactMap { r in
             guard !r.holder.isSystem, r.holder.trusted, grantStore.isGranted(r.holder, .systemHelper) else { return nil }
-            guard let rel = r.identity.native?.helper ?? record(id: r.id)?.manifest.`extension`.native?.helper else {
-                return nil
-            }
-            return .init(id: r.id, helper: rel, appPath: r.identity.native?.appPath, pinned: r.identity.peer)
+            guard let d = ExtensionHelperPath.declared(appHelper: r.identity.native?.helper,
+                                                       half: record(id: r.id)?.manifest.`extension`.native,
+                                                       appBundleID: r.identity.appBundleID) else { return nil }
+            return .init(id: r.id, helper: d.helper, appPath: r.identity.native?.appPath, pinned: r.identity.peer,
+                         refusal: d.refusal)
         }
+    }
+
+    /// QA q1711 r3: an update of the Lua half changed the declared helper path (`before`, read before the update): a
+    /// held system.helper is revoked with one `revoke` line ("the helper changed"), so the person switches it on again.
+    /// Returns whether it was revoked.
+    @discardableResult
+    func revokeHelperIfChanged(_ id: String, before: String?) -> Bool {
+        let after = ExtensionHelperPath.declaredPath(appHelper: modeBIdentities.identity(id)?.native?.helper,
+                                                     half: record(id: id)?.manifest.`extension`.native)
+        guard after != before, grantStore.entry(id, .systemHelper)?.granted == true,
+              grantStore.revoke(id, .systemHelper) else { return false }
+        grantAudit?.append(ext: id, grant: Grant.systemHelper.rawValue, op: "revoke", outcome: "ok",
+                           detail: .reason(ExtensionHelperPath.changedReason))
+        return true
     }
 
     /// #2632: why `id` no longer has a helper to run: uninstalled (no record and no added app), untrusted, disabled,

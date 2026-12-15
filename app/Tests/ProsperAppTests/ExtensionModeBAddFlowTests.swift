@@ -223,7 +223,8 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
     func testGrantLinesSayNoUndoAndCan() {
         XCTAssertEqual(ExtensionGrantText.line(.actSessionsStop), "can stop sessions (no undo)")
         XCTAssertEqual(ExtensionFirstUseModel.text(title: "Board", .actSessionsStop), "Allow Board to stop sessions (no undo)?")
-        XCTAssertEqual(ExtensionGrantText.line(.systemHelper), "can run its helper with System Access")
+        XCTAssertEqual(ExtensionGrantText.line(.systemHelper), "can run its helper, which acts with Prosper's own macOS "
+                       + "permissions (Accessibility, Screen Recording, automation and more)")   // QA q1711 n2
         for g in Grant.allCases where ModeBEnableSheetModel.isWrite(g) {
             XCTAssertTrue(ExtensionGrantText.line(g).hasPrefix("can "), g.rawValue)
         }

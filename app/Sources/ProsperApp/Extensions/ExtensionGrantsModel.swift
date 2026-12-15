@@ -42,9 +42,14 @@ enum ExtensionGrantText {
         case .actSessionsStop: return "can stop sessions (no undo)"   // doc section 4: sessions.stop has no undo
         case .terminalRead: return "watch your session terminals"
         case .terminalWrite: return "can type into your sessions"
-        case .systemHelper: return "can run its helper with System Access"
+        // QA q1711 n2: macOS counts the helper as Prosper's (its responsible process), so it acts with Prosper's grants
+        case .systemHelper: return ExtensionGrantText.systemHelperLine
         }
     }
+
+    /// QA q1711 n2: the System Access line the enable sheet and the Grants section show.
+    static let systemHelperLine = "can run its helper, which acts with Prosper's own macOS permissions "
+        + "(Accessibility, Screen Recording, automation and more)"
 
     static let builtIn = "Built in: holds every grant"
     static let untrusted = "Untrusted: holds no grant until you trust it"

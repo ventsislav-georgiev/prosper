@@ -328,6 +328,7 @@ final class ModeBAddFlow: ObservableObject {
         let old = identities.identity(c.record.id)   // read now: the store may have changed since the sheet opened
         identities.set(c.record.identity, for: c.record.id)
         if let old { resetGrants(c.record, over: old) }
+        if let old { revokeHelperIfChanged(c.record, over: old) }   // QA q1711 r3
         for g in ModeBEnableSheetModel.enable(c.record, grants: grants) {
             log?.append(ext: c.record.id, grant: g.rawValue, op: "grant", outcome: "ok", detail: .reason(Self.enableReason))
         }
@@ -363,6 +364,18 @@ final class ModeBAddFlow: ObservableObject {
     /// pinned to its code hashes), the code hashes do too.
     nonisolated static func sameApp(_ a: ModeBIdentity, _ b: ModeBIdentity) -> Bool {
         a.appBundleID == b.appBundleID && a.teamID == b.teamID && (a.teamID != nil || a.cdhashes == b.cdhashes)
+    }
+
+    /// QA q1711 r3: a re-add whose app manifest changes the declared helper path (the app's own, else the Lua half's) takes
+    /// a held system.helper with one `revoke` line ("the helper changed"), so the person switches it on again.
+    private func revokeHelperIfChanged(_ record: ModeBRecord, over old: ModeBIdentity) {
+        let half = nativeHalf(record.id)
+        let before = ExtensionHelperPath.declaredPath(appHelper: old.native?.helper, half: half)
+        let after = ExtensionHelperPath.declaredPath(appHelper: record.identity.native?.helper, half: half)
+        guard before != after, grants.entry(record.id, .systemHelper)?.granted == true,
+              grants.revoke(record.id, .systemHelper) else { return }
+        log?.append(ext: record.id, grant: Grant.systemHelper.rawValue, op: "revoke", outcome: "ok",
+                    detail: .reason(ExtensionHelperPath.changedReason))
     }
 
     /// Remove: the record's identity is cleared. #2658: a Lua half that is installed stays, with the grants its own

@@ -724,15 +724,36 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
   - every start is audited;
   - the helper's path must be inside the extension's signed app bundle, and nowhere else;
   - on revoke, Prosper kills the helper (the pid it started, SIGTERM then SIGKILL).
+- **What the safeguards do not cover.** macOS privacy (TCC) counts a child process as its parent's: the helper's
+  responsible process is Prosper. So the helper acts with every macOS permission Prosper holds (Accessibility, Screen
+  Recording, Apple Events automation, Calendars, the microphone and any other Prosper was given), and no macOS prompt
+  ever names the extension's app. The System Access line on the enable sheet and in the Grants section says so (QA
+  q1711 n2).
 
 **What shipped (#2632, phase 6).**
 
+- **Whose permissions.** The helper is a child process of Prosper, and macOS privacy (TCC) attributes it to Prosper,
+  its responsible process: it acts with Prosper's own Accessibility, Screen Recording, Apple Events automation,
+  Calendars and microphone grants (and any other Prosper holds), and no prompt names the extension's app. The System
+  Access line (ExtensionGrantText.systemHelperLine, PA:Extensions/ExtensionGrantsModel.swift) reads "can run its
+  helper, which acts with Prosper's own macOS permissions (Accessibility, Screen Recording, automation and more)".
 - **Declaration.** The app's `ProsperExtension` dict names it as `helper = "Contents/Helpers/<name>"`, a path relative
   to the app bundle (ModeBNativeManifest.helper, PA:Extensions/ExtensionModeBEnableSheet.swift); a Lua half may name it
-  in `[extension.native] helper` (NativeHalf.helper, PA:Extensions/ExtensionManifest.swift), the app's own wins. Add an
-  App… records where the app was (ModeBNativeManifest.appPath); an app added before this has none and must be added
-  again.
-- **Checks at every start** (PA:Extensions/ExtensionHelperSupervisor.swift:15-110, ExtensionHelperPath): refused when
+  in `[extension.native] helper` (NativeHalf.helper, PA:Extensions/ExtensionManifest.swift), the app's own wins. A
+  helper named only by the Lua half counts only when that table names the app (`app` equal to the bundle id recorded
+  at add); otherwise its start is refused with a text saying so (ExtensionHelperPath.declared). An update of the Lua
+  half, or a re-add of the app, that changes the declared helper path revokes `system.helper` (one `revoke` audit line,
+  reason "the helper changed"; ExtensionRegistry.revokeHelperIfChanged, ModeBAddFlow.enable), so the person switches it
+  on again for the new helper. Add an App… records where the app was (ModeBNativeManifest.appPath); an app added
+  before this has none and must be added again.
+- **Off the main thread.** Reconcile and stop only update the supervisor's table; every start attempt (the path
+  checks, the signature check, which hashes the whole bundle, and the launch) runs on the supervisor's serial queue
+  (LiveHelperScheduler), so neither launch nor a grant, enable or trust blocks the UI. A stop that lands before a
+  queued attempt runs cancels it.
+- **Environment.** The helper gets a minimal environment: `HOME`, `USER`, `LOGNAME`, `PATH`, `TMPDIR`, `LANG`,
+  `LANGUAGE` and `SHELL`, each only when Prosper has it, and nothing else
+  (ExtensionHelperSupervisor.helperEnvironment).
+- **Checks at every start** (PA:Extensions/ExtensionHelperSupervisor.swift:15-133, ExtensionHelperPath): refused when
   the path is empty, absolute, has `..`, `.` or an empty part, or is over 1,024 bytes; when the bundle or any part
   under it is a symlink (each part is looked at without following it); when the last part is not a regular executable
   file; when the resolved file is not strictly inside the resolved bundle; and when the bundle's signature, read

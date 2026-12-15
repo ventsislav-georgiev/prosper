@@ -1,6 +1,6 @@
 {
  "entry": 2632,
- "filter": "ExtensionHelperSupervisorTests|ExtensionHelperPathTests|ExtensionHelperRelayTests|ExtensionHelperRegistryTests|ExtensionHelperGrantsModelTests|ControlExtensionsHelperTests",
+ "filter": "ExtensionHelperSupervisorTests|ExtensionHelperPathTests|ExtensionHelperRelayTests|ExtensionHelperRegistryTests|ExtensionHelperGrantsModelTests|ControlExtensionsHelperTests|ExtensionHelperLiveTests|ExtensionModeBNativeTests|ExtensionModeBAddFlowTests",
  "mutants": [
   {
    "name": "backoff-cap-32",
@@ -305,6 +305,126 @@
    "new": "op: \"helper.stop\", outcome: \"ok\",",
    "expect": "killed",
    "note": "testEightQuickExitsGiveUpWithOneAuditLine, testEightLaunchThrowsGiveUpToo"
+  },
+  {
+   "name": "q1711-n1-attempt-inline",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        scheduler.after(0) { [weak self] in self?.attempt(spec.id, token: token) }\n",
+   "new": "        attempt(spec.id, token: token)\n",
+   "expect": "killed",
+   "note": "testAStartFromMainReturnsBeforeTheSignatureSeamRuns (the seam runs inside start, pending is empty)"
+  },
+  {
+   "name": "q1711-n1-stale-attempt-runs",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "guard let spec = lock.withLock({ slots[id]?.token == token ? slots[id]?.spec : nil }) else { return }",
+   "new": "guard let spec = lock.withLock({ slots[id]?.spec }) else { return }",
+   "expect": "killed",
+   "note": "testAStopBeforeTheQueuedAttemptRunsLaunchesNothing (the stale attempt launches Other a second time)"
+  },
+  {
+   "name": "q1711-r1-whole-environment",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "environment: Self.helperEnvironment(from: sourceEnvironment()), io: io)",
+   "new": "environment: sourceEnvironment(), io: io)",
+   "expect": "killed",
+   "note": "testTheHelperGetsOnlyTheMinimalEnvironment, testARealScriptHelperRelaysAndStopsByItsPid"
+  },
+  {
+   "name": "q1711-r1-key-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "\"PATH\", \"TMPDIR\", \"LANG\", \"LANGUAGE\", \"SHELL\", \"SSH_AUTH_SOCK\",\n",
+   "new": "\"PATH\", \"TMPDIR\", \"LANG\", \"LANGUAGE\", \"SSH_AUTH_SOCK\",\n",
+   "expect": "killed",
+   "note": "testTheHelperGetsOnlyTheMinimalEnvironment"
+  },
+  {
+   "name": "q1711-r1-live-launcher-inherits",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        p.environment = environment   // QA q1711 r1",
+   "new": "        _ = environment   // QA q1711 r1",
+   "expect": "killed",
+   "note": "testARealScriptHelperRelaysAndStopsByItsPid (HOME is the real one, not /Users/example)"
+  },
+  {
+   "name": "q1711-r3-half-any-app",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "return named == appBundleID ? (rel, nil) : (rel, .halfNamesOtherApp(named))",
+   "new": "return (rel, nil)",
+   "expect": "killed",
+   "note": "testALuaHalfsHelperCountsOnlyWhenItNamesTheApp"
+  },
+  {
+   "name": "q1711-r3-half-no-app-ok",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "guard let named = half?.app else { return (rel, .halfNamesNoApp) }",
+   "new": "guard let named = half?.app else { return (rel, nil) }",
+   "expect": "killed",
+   "note": "testALuaHalfsHelperCountsOnlyWhenItNamesTheApp, testALuaHalfsHelperRunsOnlyWhenItsTableNamesTheApp"
+  },
+  {
+   "name": "q1711-r3-spec-refusal-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        if let r = spec.refusal { return refuse(id, token: token, r) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testASpecWithARefusalIsRefusedBeforeAnyCheck"
+  },
+  {
+   "name": "q1711-r3-specs-drop-refusal",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                         refusal: d.refusal)",
+   "new": "                         refusal: nil)",
+   "expect": "killed",
+   "note": "testALuaHalfsHelperRunsOnlyWhenItsTableNamesTheApp"
+  },
+  {
+   "name": "q1711-r3-update-no-revoke",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        if let helperBefore { revokeHelperIfChanged(loaded.id, before: helperBefore) }   // QA q1711 r3\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testALuaUpdateThatChangesTheHelperRevokesSystemHelper"
+  },
+  {
+   "name": "q1711-r3-update-revokes-always",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "guard after != before, grantStore.entry(id, .systemHelper)?.granted == true,",
+   "new": "guard grantStore.entry(id, .systemHelper)?.granted == true,",
+   "expect": "killed",
+   "note": "testALuaUpdateThatChangesTheHelperRevokesSystemHelper (the same helper: kept)"
+  },
+  {
+   "name": "q1711-r3-update-no-audit",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "grantAudit?.append(ext: id, grant: Grant.systemHelper.rawValue, op: \"revoke\", outcome: \"ok\",",
+   "new": "grantAudit?.append(ext: id, grant: Grant.systemHelper.rawValue, op: \"revoked\", outcome: \"ok\",",
+   "expect": "killed",
+   "note": "testALuaUpdateThatChangesTheHelperRevokesSystemHelper (no revoke line with 'the helper changed')"
+  },
+  {
+   "name": "q1711-r3-readd-no-revoke",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "        if let old { revokeHelperIfChanged(c.record, over: old) }   // QA q1711 r3\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testAReAddThatChangesTheAppsHelperRevokesSystemHelper"
+  },
+  {
+   "name": "q1711-r3-readd-revokes-always",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
+   "old": "guard before != after, grants.entry(record.id, .systemHelper)?.granted == true,",
+   "new": "guard grants.entry(record.id, .systemHelper)?.granted == true,",
+   "expect": "killed",
+   "note": "testAReAddThatChangesTheAppsHelperRevokesSystemHelper (the same helper: kept)"
+  },
+  {
+   "name": "q1711-n2-line-without-permissions",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        + \"(Accessibility, Screen Recording, automation and more)\"\n",
+   "new": "        + \"(and more)\"\n",
+   "expect": "killed",
+   "note": "testTheSystemAccessLineSaysItActsWithProspersPermissions, ExtensionModeBAddFlowTests/testGrantLinesSayNoUndoAndCan"
   }
  ],
  "refused": [

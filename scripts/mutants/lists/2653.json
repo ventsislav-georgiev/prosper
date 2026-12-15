@@ -72,6 +72,6 @@
   {"name": "N10-stop-line-loses-no-undo", "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
    "old": "case .actSessionsStop: return \"can stop sessions (no undo)\"", "new": "case .actSessionsStop: return \"can stop sessions\"", "expect": "killed"},
   {"name": "N11-helper-line-without-can", "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
-   "old": "case .systemHelper: return \"can run its helper with System Access\"", "new": "case .systemHelper: return \"run its helper with System Access\"", "expect": "killed"}
+   "old": "static let systemHelperLine = \"can run its helper, which acts", "new": "static let systemHelperLine = \"run its helper, which acts", "expect": "killed"}
  ]
 }
