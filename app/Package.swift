@@ -82,6 +82,11 @@ let package = Package(
     // slice); the runtime memory rule is swap-not-add (only one inline model
     // resident). See the binaryTarget below and Autocomplete/LlamaInlineEngine.swift.
     targets: [
+        // #2623: the extension API v2 wire types and client (docs/extension-api-v2.md §4-§6). Foundation only, no
+        // dependencies, so Prosper and every native extension compile the same types.
+        .target(
+            name: "ProsperExtensionKit"
+        ),
         // Prebuilt llama.cpp (see the note above `targets`). Pinned to release
         // b11429 by checksum; bump BOTH url and checksum together
         // (`swift package compute-checksum <zip>`).
@@ -126,6 +131,8 @@ let package = Package(
                 "StatsCore",
                 "SMCKit",
                 "llama",
+                // #2623: the extension API v2 kit, by target name (no product until the kit has its own repo).
+                "ProsperExtensionKit",
                 .product(name: "ProsperCore", package: "Core"),
             ],
             // NOTE: no `resources:` here on purpose. SwiftPM's generated
@@ -224,7 +231,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "LuaRuntime", "CLua",
+            dependencies: ["ProsperApp", "LuaRuntime", "CLua", "ProsperExtensionKit",
                            .product(name: "ProsperCore", package: "Core")]
         ),
     ]
