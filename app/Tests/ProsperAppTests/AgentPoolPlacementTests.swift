@@ -566,4 +566,40 @@ final class AgentPoolPlacementTests: XCTestCase {
             XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, usage: [:]), place(st), "case \(i), no samples")
         }
     }
+
+    // MARK: #2638: a ready account with headroom sat at 0 sessions for hours while a bigger one ran its week to 99%
+
+    /// The reported pool, four accounts. A: a twelve-fold plan (12 $/pt), five-hour 10%, 6 sessions, its week 99% used and
+    /// resetting in 34 h 30 min (124200 s). B: one-fold, five-hour 25%, 0 sessions, its week 41% used, five days left.
+    /// C: held (a five-hour bench). D: four-fold (4 $/pt), five-hour 20%, 6 sessions, week 78% used, five days left.
+    /// The parent's order (no week read, release v2.198.0) scores A 0.9 x 12 / 7 = 1.54 over B 0.75 and D 0.46: every new
+    /// session went to A until its week ran out. With the week (#2556) A's pace is 0.01 / 0.205 = 0.05 and D's 0.22 / 0.71
+    /// = 0.31, both under the 0.5 floor: B (pace 0.83) takes the next eight new sessions in a row, and A keeps only the
+    /// conversations already pinned to it.
+    func testWeekAt99PercentLeavesNewSessionsToTheReadyAccountWithHeadroom() {
+        let orgD = "Example Org D"
+        let pins = sessions(6, on: orgA).merging(sessions(6, on: orgD, from: 40)) { a, _ in a }
+        var st = weekly(pool([orgA, orgB, orgC, orgD], rows: [orgA: row(cap: 3, util: 0.1), orgB: row(util: 0.25),
+                                                            orgD: row(cap: 1, util: 0.2)],
+                             bench: [orgC], pins: pins),
+                        [orgA: Int(t0) + 124_200, orgB: Int(t0) + 432_000, orgD: Int(t0) + 432_000])
+        let usage = [orgA: sample(["five_hour": 0.1, "seven_day": 0.99]), orgB: sample(["five_hour": 0.25, "seven_day": 0.41]),
+                     orgD: sample(["five_hour": 0.2, "seven_day": 0.78])]
+        XCTAssertEqual(place(st), orgA, "the parent's order: the week is not read, A takes the new session")
+        XCTAssertLessThan(AgentPoolCore.weekPace(st.accounts[orgA], usage[orgA], model: opus, now: t0), AgentPoolCore.weekPaceFloor)
+        var placed: [String?] = []
+        for i in 0..<8 {
+            let r = AgentPoolCore.route(st, key: "sess-example-\(100 + i)/", quotaCheck: false, model: opus, exclude: [], now: t0,
+                                        usage: usage)
+            XCTAssertFalse(r.followed)
+            placed.append(r.account)
+            st = r.state
+        }
+        XCTAssertEqual(placed, Array(repeating: orgB, count: 8))
+        XCTAssertEqual(st.liveSessions(now: t0)[orgB]?.count, 8)
+        XCTAssertEqual(st.liveSessions(now: t0)[orgA]?.count, 6, "A's running sessions stay put")
+        let running = AgentPoolCore.route(st, key: "sess-example-1/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: usage)
+        XCTAssertEqual(running.account, orgA)
+        XCTAssertTrue(running.followed)
+    }
 }
