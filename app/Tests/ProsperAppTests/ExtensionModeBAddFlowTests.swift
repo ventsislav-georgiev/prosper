@@ -64,7 +64,8 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         return Fixture(flow: flow, identities: identities, grants: grants, log: log, center: center, calls: calls)
     }
 
-    private var teamSig: ModeBAppSignature { ModeBAppSignature(identifier: appID, teamID: team, cdhashes: [hashA]) }
+    /// Another team than Prosper's, its pin met (a local build signed with the author's own Developer ID).
+    private var teamSig: ModeBAppSignature { ModeBAppSignature(identifier: appID, teamID: team, cdhashes: [hashA], teamVerified: true) }
     private var adHocSig: ModeBAppSignature { ModeBAppSignature(identifier: appID, teamID: nil, cdhashes: [hashA]) }
 
     // MARK: the sheet's lines
@@ -105,9 +106,11 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
 
     // MARK: the add flow
 
-    /// A team-signed app: route marketplace, team plus bundle id; Enable writes it through the store (didChange posted),
-    /// grants the feeds, and logs one grant line per feed as the Grants section does.
-    func testTeamSignedAppEnablesAsMarketplaceIdentity() throws {
+    /// QA q1661 n1: an app signed by another team than Prosper's (a local build of the author's own app) is a side-load
+    /// that keeps its team for the pin: the team pin of route 1, shown "Not from the Marketplace (Team <id>)". Enable
+    /// writes it through the store (didChange posted), grants the feeds, and logs one grant line per feed as the Grants
+    /// section does.
+    func testAnotherTeamIsASideLoadThatKeepsItsTeam() throws {
         let url = try app()
         let f = fixture(pick: url, signature: teamSig)
         let changed = ChangedIDs()
@@ -120,12 +123,22 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         XCTAssertEqual(f.calls.signatures.last, url)
         XCTAssertTrue(f.flow.status == nil, f.flow.status ?? "")
         let c = try XCTUnwrap(f.flow.pending)
-        XCTAssertEqual(c.record.identity, ModeBIdentity(appBundleID: appID, route: .marketplace, teamID: team))
-        XCTAssertEqual(c.model.source, "Team \(team)")
+        let side = ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: team)
+        XCTAssertEqual(c.record.identity, side)
+        XCTAssertEqual(c.model.source, "Not from the Marketplace (Team \(team))")
+        XCTAssertEqual(ExtensionPeerRequirement.text(for: side),
+                       "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(appID)\"")
+        let withHashes = ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: team, cdhashes: [hashA])
+        XCTAssertEqual(ExtensionPeerRequirement.text(for: withHashes), ExtensionPeerRequirement.text(for: side), "the team wins")
+        let badTeam = ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: "short", cdhashes: [hashA])
+        XCTAssertTrue(ExtensionPeerRequirement.text(for: badTeam) == nil, "a bad team is never pinned to its cdhash instead")
         XCTAssertTrue(f.identities.identity(ext) == nil, "nothing written before Enable")
         f.flow.enable()
         XCTAssertTrue(f.flow.pending == nil)
-        XCTAssertEqual(f.identities.identity(ext), ModeBIdentity(appBundleID: appID, route: .marketplace, teamID: team))
+        XCTAssertEqual(f.identities.identity(ext), side)
+        XCTAssertEqual(ModeBAppLine.text(side), "App: \(appID), Not from the Marketplace (Team \(team))")
+        let dirty = ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: "ABC\u{202E}DE12345")
+        XCTAssertEqual(ModeBEnableSheetModel.sourceText(dirty), "Not from the Marketplace (Team ABCDE12345)", "the team is cleaned")
         XCTAssertEqual(changed.all, [ext])
         XCTAssertTrue(f.grants.isGranted(holder(), .feedSessions))
         XCTAssertFalse(f.grants.isGranted(holder(), .actAnswer), "action grants wait for their first use")
@@ -136,18 +149,84 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         XCTAssertEqual(lines.last?.detail, ModeBAddFlow.enableReason)
     }
 
-    /// An ad-hoc app: a side-load pinned to its cdhash, labelled "Not from the Marketplace"; Remove clears it.
+    /// QA q1661 n1: only Prosper's own team (which only a Marketplace build carries, route 1) makes a route marketplace
+    /// identity, shown with its team.
+    func testProsperTeamAppIsMarketplace() throws {
+        let host = ProsperExtensionXPC.hostTeamID
+        let f = fixture(pick: try app(), signature: ModeBAppSignature(identifier: appID, teamID: host, cdhashes: [hashA],
+                                                                       teamVerified: true))
+        f.flow.add()
+        let c = try XCTUnwrap(f.flow.pending)
+        let market = ModeBIdentity(appBundleID: appID, route: .marketplace, teamID: host)
+        XCTAssertEqual(c.record.identity, market)
+        XCTAssertEqual(c.model.source, "From the Marketplace")
+        f.flow.enable()
+        XCTAssertEqual(f.identities.identity(ext), market)
+        XCTAssertEqual(ModeBAppLine.text(market), "App: \(appID), Team \(host)")
+    }
+
+    /// QA q1661 n2: a team the code does not meet the pin of (a self-signed certificate naming any team, Prosper's
+    /// included) is refused, after the signature is read, and nothing is written.
+    func testAFakedTeamIsRefused() throws {
+        let url = try app()
+        for t in [team, ProsperExtensionXPC.hostTeamID] {
+            let f = fixture(signature: ModeBAppSignature(identifier: appID, teamID: t, cdhashes: [hashA]))
+            f.flow.prepare(url)
+            XCTAssertTrue(f.flow.pending == nil, t)
+            XCTAssertEqual(f.flow.status, ModeBAddFlow.Refusal.teamMismatch.text, t)
+            XCTAssertEqual(f.calls.signatures.count, 1, t)
+            XCTAssertTrue(f.identities.identity(ext) == nil, t)
+        }
+        XCTAssertEqual(ModeBAddFlow.Refusal.teamMismatch.text, "Not added: the app's signature does not match its team.")
+    }
+
+    /// An ad-hoc app (no team, nothing to verify): a side-load pinned to its cdhash, labelled "Not from the
+    /// Marketplace"; Remove clears it.
     func testAdHocAppIsASideLoadAndRemoveClearsIt() throws {
         let f = fixture(pick: try app(), signature: adHocSig)
+        XCTAssertFalse(adHocSig.teamVerified)
         f.flow.add()
         let c = try XCTUnwrap(f.flow.pending)
         XCTAssertEqual(c.model.source, "Not from the Marketplace")
         f.flow.enable()
-        XCTAssertEqual(f.identities.identity(ext), ModeBIdentity(appBundleID: appID, route: .sideLoad, cdhashes: [hashA]))
+        let side = ModeBIdentity(appBundleID: appID, route: .sideLoad, cdhashes: [hashA])
+        XCTAssertEqual(f.identities.identity(ext), side)
+        XCTAssertEqual(ExtensionPeerRequirement.text(for: side), "identifier \"\(appID)\" and (cdhash H\"\(hashA)\")")
         XCTAssertEqual(ModeBAppLine.text(try XCTUnwrap(f.identities.identity(ext))),
-                       "App: \(appID) (Not from the Marketplace)")
+                       "App: \(appID), Not from the Marketplace")
         f.flow.remove(ext)
         XCTAssertTrue(f.identities.identity(ext) == nil)
+    }
+
+    /// QA q1661 n6: a symlinked Info.plist is measured where it points: an oversize target is refused (attributesOfItem
+    /// on the link would measure the link); a small target is read.
+    func testASymlinkedOversizePlistIsRefused() throws {
+        func linkedApp(padding: Int) throws -> URL {
+            let dir = tempDir()
+            var dict: [String: Any] = ["CFBundleIdentifier": appID, "ProsperExtension": ["id": ext]]
+            dict["Padding"] = String(repeating: "x", count: padding)
+            let target = dir.appendingPathComponent("elsewhere.plist")
+            try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0).write(to: target)
+            let contents = dir.appendingPathComponent("Board.app/Contents", isDirectory: true)
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(at: contents.appendingPathComponent("Info.plist"), withDestinationURL: target)
+            return dir.appendingPathComponent("Board.app", isDirectory: true)
+        }
+        let big = try linkedApp(padding: ModeBAddFlow.plistMaxBytes + 1)
+        XCTAssertEqual(ModeBAddFlow.manifest(big), .failure(.notAnApp))
+        let small = try linkedApp(padding: 10)
+        XCTAssertEqual(ModeBAddFlow.manifest(small), .success(ModeBAddFlow.AppManifest(bundleID: appID, extensionID: ext, grants: [])))
+    }
+
+    /// QA q1661 n3 and n4: sessions.stop says it has no undo (doc section 4), on the sheet and on the first-use strip;
+    /// every write line reads "can …", the helper's included.
+    func testGrantLinesSayNoUndoAndCan() {
+        XCTAssertEqual(ExtensionGrantText.line(.actSessionsStop), "can stop sessions (no undo)")
+        XCTAssertEqual(ExtensionFirstUseModel.text(title: "Board", .actSessionsStop), "Allow Board to stop sessions (no undo)?")
+        XCTAssertEqual(ExtensionGrantText.line(.systemHelper), "can run its helper with System Access")
+        for g in Grant.allCases where ModeBEnableSheetModel.isWrite(g) {
+            XCTAssertTrue(ExtensionGrantText.line(g).hasPrefix("can "), g.rawValue)
+        }
     }
 
     /// Cancel and a cancelled panel write nothing.
@@ -196,7 +275,7 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         let cases: [(ModeBAppSignature?, ModeBAddFlow.Refusal)] = [
             (nil, .unsigned),
             (ModeBAppSignature(identifier: "io.example.Other", teamID: team, cdhashes: []), .identifierMismatch),
-            (ModeBAppSignature(identifier: appID, teamID: "short", cdhashes: []), .notPinnable),
+            (ModeBAppSignature(identifier: appID, teamID: "short", cdhashes: [], teamVerified: true), .notPinnable),
             (ModeBAppSignature(identifier: appID, teamID: nil, cdhashes: []), .notPinnable),
         ]
         for (sig, refusal) in cases {
@@ -319,7 +398,7 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         XCTAssertFalse(unrequested)
         XCTAssertTrue(m.current == nil)
         XCTAssertEqual(log.read(ext: ext, limit: 10).count, 0)
-        XCTAssertEqual(ExtensionFirstUseModel.text(title: "Bo\u{202E}ard", .actSessionsStop), "Allow Board to stop sessions?")
+        XCTAssertEqual(ExtensionFirstUseModel.text(title: "Bo\u{202E}ard", .actSessionsStop), "Allow Board to stop sessions (no undo)?")
     }
 
     // MARK: QA q1648 n1: the scope picker

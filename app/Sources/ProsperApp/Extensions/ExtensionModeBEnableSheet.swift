@@ -31,7 +31,7 @@ struct ModeBEnableSheetModel: Equatable {
     let title: String
     /// Cleaned (OutsideText.shown): the app's own Info.plist wrote it.
     let bundleID: String
-    /// "Team <id>" for a Marketplace record, "Not from the Marketplace" for a side-load.
+    /// sourceText: "Team <id>" for a Marketplace record, "Not from the Marketplace" for a side-load.
     let source: String
     /// Feeds and the passive terminal read.
     let reads: [Line]
@@ -41,16 +41,24 @@ struct ModeBEnableSheetModel: Equatable {
     init(record: ModeBRecord, grants: ExtensionGrantStore) {
         title = OutsideText.shown(record.title, max: Self.titleMax)
         bundleID = OutsideText.shown(record.identity.appBundleID, max: 255)
-        switch record.identity.route {
-        case .marketplace: source = "Team \(OutsideText.shown(record.identity.teamID ?? "unknown", max: 20))"
-        case .sideLoad: source = "Not from the Marketplace"
-        }
+        source = Self.sourceText(record.identity)
         let lines = record.holder.requested.map {
             Line(grant: $0, text: ExtensionGrantText.line($0), on: grants.isGranted(record.holder, $0),
                  firstUse: grants.needsFirstUse(record.holder, $0))
         }
         reads = lines.filter { !Self.isWrite($0.grant) }
         writes = lines.filter { Self.isWrite($0.grant) }
+    }
+
+    /// Where the app comes from (#2653, doc sections 2 and 7): only a route 1 identity (Prosper's own team, which only
+    /// a Marketplace build carries) reads as its team; a side-load reads "Not from the Marketplace", with the team of a
+    /// team-signed build in parentheses.
+    static func sourceText(_ identity: ModeBIdentity) -> String {
+        let team = identity.teamID.map { OutsideText.shown($0, max: 20) }
+        switch identity.route {
+        case .marketplace: return "From the Marketplace"
+        case .sideLoad: return team.map { "Not from the Marketplace (Team \($0))" } ?? "Not from the Marketplace"
+        }
     }
 
     /// A write grant: it changes something (an action, typing into a session, running a helper).
@@ -125,15 +133,28 @@ struct ModeBAppSignature: Equatable, Sendable {
     let identifier: String
     let teamID: String?
     let cdhashes: [String]
+    /// #2653: the code met its own identity's team pin (ExtensionPeerRequirement.text: anchor apple generic, leaf OU =
+    /// the team, identifier). A self-signed certificate can name any team, Prosper's included; only this check makes
+    /// the team real. False for ad-hoc code (no team) and for a failed check.
+    let teamVerified: Bool
+
+    init(identifier: String, teamID: String?, cdhashes: [String], teamVerified: Bool = false) {
+        self.identifier = identifier
+        self.teamID = teamID
+        self.cdhashes = cdhashes
+        self.teamVerified = teamVerified
+    }
 }
 
 /// #2653: the mode (b) enable flow (docs/extension-api-v2.md section 3 mode (b), section 7 route 2), kept minimal. The
 /// person picks an app (a seam: rows never open a panel); its Info.plist gives the bundle id and the ProsperExtension
-/// dict (section 2: a mode (b) app's manifest); its signature (a seam over SecStaticCode) gives the identity: a team id
-/// makes a route marketplace identity (team plus bundle id), an ad-hoc build a side-load pinned to its cdhash values
-/// ("Not from the Marketplace"). The record is the installed, trusted extension with the manifest's id
-/// (ExtensionRegistry.modeBRecords); the sheet shows it, Enable writes the identity through ModeBIdentityStore.set (its
-/// didChange makes the XPC lifecycle register the broker on the first record) and grants the feeds; Remove clears it.
+/// dict (section 2: a mode (b) app's manifest); its signature (a seam over SecStaticCode) gives the identity: Prosper's
+/// own team makes a route marketplace identity (team plus bundle id; only a Marketplace build carries it), any other
+/// team a side-load pinned to that team, an ad-hoc build a side-load pinned to its cdhash values (both "Not from the
+/// Marketplace"). A team counts only when the code meets its own team pin (ModeBAppSignature.teamVerified). The record
+/// is the installed, trusted extension with the manifest's id (ExtensionRegistry.modeBRecords); the sheet shows it,
+/// Enable writes the identity through ModeBIdentityStore.set (its didChange makes the XPC lifecycle register the broker
+/// on the first record) and grants the feeds; Remove clears it.
 @MainActor
 final class ModeBAddFlow: ObservableObject {
     /// What the sheet is shown for.
@@ -236,6 +257,7 @@ final class ModeBAddFlow: ObservableObject {
         case unsigned
         case identifierMismatch
         case notPinnable
+        case teamMismatch
         case notInstalled(String)
         case untrusted(String)
 
@@ -248,6 +270,7 @@ final class ModeBAddFlow: ObservableObject {
             case .unsigned: return "Not added: the app's signature could not be read or is not valid."
             case .identifierMismatch: return "Not added: the app's signature names another identifier than its bundle id."
             case .notPinnable: return "Not added: the app's team id or code hash cannot be pinned."
+            case .teamMismatch: return "Not added: the app's signature does not match its team."
             case .notInstalled(let id):
                 return "Not added: no installed extension has the id \(OutsideText.shown(id, max: 80)). Install its extension first."
             case .untrusted(let title): return "Not added: trust \(OutsideText.shown(title, max: 80)) first."
@@ -262,9 +285,10 @@ final class ModeBAddFlow: ObservableObject {
         let grants: [String]
     }
 
-    /// Reads `<app>/Contents/Info.plist` (at most `plistMaxBytes`).
+    /// Reads `<app>/Contents/Info.plist` (at most `plistMaxBytes`). Symlinks are resolved first, so the size checked is
+    /// the size of the file read (attributesOfItem does not follow a final symlink, Data(contentsOf:) does).
     nonisolated static func manifest(_ app: URL) -> Result<AppManifest, Refusal> {
-        let plist = app.appendingPathComponent("Contents/Info.plist")
+        let plist = app.appendingPathComponent("Contents/Info.plist").resolvingSymlinksInPath()
         guard let size = (try? FileManager.default.attributesOfItem(atPath: plist.path))?[.size] as? Int,
               size <= plistMaxBytes, let data = try? Data(contentsOf: plist),
               let dict = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
@@ -274,10 +298,13 @@ final class ModeBAddFlow: ObservableObject {
         return .success(AppManifest(bundleID: bundleID, extensionID: id, grants: ext["grants"] as? [String] ?? []))
     }
 
-    /// The identity a signature gives: a team makes a route marketplace identity, none a side-load on its cdhashes.
+    /// The identity a signature gives: Prosper's own team (ProsperExtensionXPC.hostTeamID: route 1 signs every
+    /// Marketplace build under it) makes a route marketplace identity; any other team a side-load that keeps the team
+    /// for its pin (a local build of the author's own app, section 7 route 2); none a side-load on its cdhashes.
     nonisolated static func identity(bundleID: String, _ sig: ModeBAppSignature) -> ModeBIdentity {
         if let team = sig.teamID, !team.isEmpty {
-            return ModeBIdentity(appBundleID: bundleID, route: .marketplace, teamID: team)
+            let route: ModeBIdentity.Route = team == ProsperExtensionXPC.hostTeamID ? .marketplace : .sideLoad
+            return ModeBIdentity(appBundleID: bundleID, route: route, teamID: team)
         }
         return ModeBIdentity(appBundleID: bundleID, route: .sideLoad, cdhashes: sig.cdhashes)
     }
@@ -294,6 +321,7 @@ final class ModeBAddFlow: ObservableObject {
         guard sig.identifier == m.bundleID else { return .failure(.identifierMismatch) }
         let identity = identity(bundleID: m.bundleID, sig)
         guard ExtensionPeerRequirement.text(for: identity) != nil else { return .failure(.notPinnable) }
+        guard identity.teamID == nil || sig.teamVerified else { return .failure(.teamMismatch) }
         guard let found = lookup(m.extensionID) else { return .failure(.notInstalled(m.extensionID)) }
         guard found.holder.trusted else { return .failure(.untrusted(found.title)) }
         return .success(ModeBRecord(id: m.extensionID, title: found.title, identity: identity, holder: found.holder))
@@ -317,7 +345,8 @@ final class ModeBAddFlow: ObservableObject {
 
     /// The app's signature through SecStaticCode: checked valid (strict, every architecture, nested code), then its
     /// identifier, team and cdhash (kSecCodeInfoUnique: the primary code directory's hash, 20 bytes). nil: unsigned or
-    /// invalid.
+    /// invalid. #2653: a team is only what the signing certificate claims, so with a team the code is checked again
+    /// against its identity's own pin (`meetsPin`); `teamVerified` carries the result and `candidate` refuses a false.
     nonisolated static func readSignature(_ app: URL) -> ModeBAppSignature? {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
@@ -329,7 +358,20 @@ final class ModeBAddFlow: ObservableObject {
         let team = d[kSecCodeInfoTeamIdentifier as String] as? String
         let unique = (d[kSecCodeInfoUnique as String] as? Data).map { [$0] } ?? []
         let hashes = unique.map { $0.prefix(20).map { String(format: "%02x", $0) }.joined() }
-        return ModeBAppSignature(identifier: identifier, teamID: team, cdhashes: hashes)
+        let read = ModeBAppSignature(identifier: identifier, teamID: team, cdhashes: hashes)
+        guard let team, !team.isEmpty else { return read }
+        return ModeBAppSignature(identifier: identifier, teamID: team, cdhashes: hashes,
+                                 teamVerified: meetsPin(code, identity(bundleID: identifier, read), strict))
+    }
+
+    /// SecStaticCodeCheckValidity against the identity's own requirement (ExtensionPeerRequirement.text), with the same
+    /// flags. false: no usable pin, the requirement does not compile, or the code does not meet it.
+    nonisolated static func meetsPin(_ code: SecStaticCode, _ identity: ModeBIdentity, _ flags: SecCSFlags) -> Bool {
+        var requirement: SecRequirement?
+        guard let text = ExtensionPeerRequirement.text(for: identity),
+              SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { return false }
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }
 }
 
@@ -338,13 +380,10 @@ struct ModeBAppLine: View {
     let identity: ModeBIdentity
     let onRemove: () -> Void
 
+    /// "App: <bundle id>, <source>" (ModeBEnableSheetModel.sourceText, #2653: a team outside the Marketplace reads "Not from
+    /// the Marketplace (Team <id>)").
     static func text(_ identity: ModeBIdentity) -> String {
-        let source: String
-        switch identity.route {
-        case .marketplace: source = "Team \(OutsideText.shown(identity.teamID ?? "unknown", max: 20))"
-        case .sideLoad: source = "Not from the Marketplace"
-        }
-        return "App: \(OutsideText.shown(identity.appBundleID, max: 255)) (\(source))"
+        "App: \(OutsideText.shown(identity.appBundleID, max: 255)), \(ModeBEnableSheetModel.sourceText(identity))"
     }
 
     var body: some View {

@@ -37,7 +37,8 @@ final class ExtensionXPCModeBTests: XCTestCase {
             ModeBIdentity(appBundleID: app, route: .marketplace, teamID: nil),
             ModeBIdentity(appBundleID: app, route: .marketplace, teamID: "ABCDE1234"),
             ModeBIdentity(appBundleID: app, route: .marketplace, teamID: "abcde12345"),
-            ModeBIdentity(appBundleID: app, route: .sideLoad, teamID: "ABCDE12345"),
+            // #2653: a side-load with a team gets the team pin (ExtensionModeBAddFlowTests); a bad team gets none
+            ModeBIdentity(appBundleID: app, route: .sideLoad, teamID: "ABCDE1234", cdhashes: [hashA]),
             ModeBIdentity(appBundleID: app, route: .sideLoad, cdhashes: [String(hashA.dropLast())]),
             ModeBIdentity(appBundleID: app, route: .sideLoad, cdhashes: [hashA, "zz" + String(hashB.dropFirst(2))]),
         ]
@@ -418,10 +419,10 @@ final class ExtensionXPCModeBTests: XCTestCase {
         var m = ModeBEnableSheetModel(record: r, grants: store)
         XCTAssertEqual(m.title, "Board")
         XCTAssertEqual(m.bundleID, app)
-        XCTAssertEqual(m.source, "Team ABCDE12345")
+        XCTAssertEqual(m.source, "From the Marketplace")
         XCTAssertEqual(m.reads.map(\.grant), [.feedSessions, .terminalRead])
         XCTAssertEqual(m.writes.map(\.grant), [.actSessionsStop, .terminalWrite])
-        XCTAssertEqual(m.writes.map(\.text), ["can stop sessions", "can type into your sessions"])   // #2653: ExtensionGrantText.line
+        XCTAssertEqual(m.writes.map(\.text), ["can stop sessions (no undo)", "can type into your sessions"])   // #2653: ExtensionGrantText.line
         XCTAssertEqual(m.reads.filter(\.on).count, 0)
         XCTAssertEqual(ModeBEnableSheetModel.enable(r, grants: store), [.feedSessions])
         m = ModeBEnableSheetModel(record: r, grants: store)

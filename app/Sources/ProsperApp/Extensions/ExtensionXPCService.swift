@@ -16,7 +16,8 @@ import ServiceManagement
 // MARK: - the mode (b) record
 
 /// How a mode (b) app is identified: its bundle id plus, for a Marketplace (route 1) install, the team that signed
-/// it, or, for a local side-load (route 2), the cdhash values recorded at side-load (section 7).
+/// it, or, for a local side-load (route 2), what was recorded at side-load (section 7): its team when the build has
+/// one (#2653), else its cdhash values.
 struct ModeBIdentity: Codable, Sendable, Equatable {
     enum Route: String, Codable, Sendable { case marketplace, sideLoad = "side-load" }
 
@@ -104,15 +105,20 @@ enum ExtensionPeerRequirement {
 
     /// The code requirement a peer must meet to be this record's app, or nil (refused) when the identity is not usable:
     /// route 1 is `anchor apple generic and certificate leaf[subject.OU] = "<team>" and identifier "<id>"`; route 2
-    /// pins the recorded cdhash values: `identifier "<id>" and (cdhash H"<a>" or cdhash H"<b>")`.
+    /// pins the recorded cdhash values: `identifier "<id>" and (cdhash H"<a>" or cdhash H"<b>")`. #2653: a route 2
+    /// side-load of a team-signed build (any team but Prosper's) keeps its team and gets the team pin of route 1.
     static func text(for identity: ModeBIdentity) -> String? {
         let id = identity.appBundleID
         guard validBundleID(id) else { return nil }
         switch identity.route {
         case .marketplace:
             guard let team = identity.teamID, validTeam(team) else { return nil }
-            return "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(id)\""
+            return teamPin(team, id)
         case .sideLoad:
+            if let team = identity.teamID {
+                guard validTeam(team) else { return nil }
+                return teamPin(team, id)
+            }
             let hashes = identity.cdhashes.map { $0.lowercased() }
             guard !hashes.isEmpty, hashes.allSatisfy(validCDHash) else { return nil }
             let pins = hashes.map { "cdhash H\"\($0)\"" }.joined(separator: " or ")
@@ -125,6 +131,10 @@ enum ExtensionPeerRequirement {
         let each = records.compactMap { text(for: $0.identity) }
         guard !each.isEmpty else { return nil }
         return each.map { "(\($0))" }.joined(separator: " or ")
+    }
+
+    private static func teamPin(_ team: String, _ id: String) -> String {
+        "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(id)\""
     }
 
     private static func isAlnum(_ b: UInt8) -> Bool {

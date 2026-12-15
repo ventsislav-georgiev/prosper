@@ -36,10 +36,10 @@ enum ExtensionGrantText {
         case .feedCCPool: return "see the ccpool status"
         case .actAnswer: return "can answer questions in your sessions"
         case .actSessionsStart: return "can start sessions"
-        case .actSessionsStop: return "can stop sessions"
+        case .actSessionsStop: return "can stop sessions (no undo)"   // doc section 4: sessions.stop has no undo
         case .terminalRead: return "watch your session terminals"
         case .terminalWrite: return "can type into your sessions"
-        case .systemHelper: return "run its helper with System Access"
+        case .systemHelper: return "can run its helper with System Access"
         }
     }
 
