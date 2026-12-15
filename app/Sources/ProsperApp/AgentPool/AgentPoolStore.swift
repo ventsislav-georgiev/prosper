@@ -93,9 +93,9 @@ final class AgentPoolStore: @unchecked Sendable {
         + "Prosper will not change it. Fix or move the file, then relaunch."
 
     /// Production default: ~/Library/Application Support/Prosper/agentpool (#2012: AgentPoolMigration moved the ccpool folder here).
+    /// #2639: below the engine host's storage root.
     static var defaultDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Prosper/agentpool", isDirectory: true)
+        EngineHost.current.storageRoot.appendingPathComponent("agentpool", isDirectory: true)
     }
 
     var stateURL: URL { directory.appendingPathComponent("state.json") }

@@ -165,8 +165,8 @@ actor LlamaAgentEngine: AgentChatEngine {
 
     /// Where agent GGUFs land (same tree as the inline engine's).
     static func fileURL(fileName: String) -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Prosper/models/gguf/\(fileName)")
+        // #2639: below the engine host's storage root (Application Support/Prosper).
+        EngineHost.current.storageRoot.appendingPathComponent("models/gguf/\(fileName)")
     }
 
     // MARK: state

@@ -22,7 +22,8 @@ struct ManagedConfigRoots: Sendable, Equatable {
         return .success(ManagedConfigRoots(
             claude: dir.isEmpty ? home.appendingPathComponent(".claude", isDirectory: true) : URL(fileURLWithPath: dir, isDirectory: true),
             configHome: home.appendingPathComponent(".config", isDirectory: true),
-            stateDir: home.appendingPathComponent("Library/Application Support/Prosper/managed-config", isDirectory: true),
+            // #2639: below the engine host's storage root (~/Library/Application Support/Prosper).
+            stateDir: EngineHost.current.storageRoot.appendingPathComponent("managed-config", isDirectory: true),
             home: home))
     }
 }

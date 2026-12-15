@@ -222,9 +222,9 @@ final class BunHarness {
     }
 
     /// Keyed by `bunVersion` so a pin bump never reuses the previous release's download.
-    nonisolated private static func appSupportBun() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Prosper/\(bunVersion)/bun", isDirectory: false)
+    /// #2639: below the engine host's storage root (Application Support/Prosper); internal for EngineHostTests.
+    nonisolated static func appSupportBun() -> URL {
+        EngineHost.current.storageRoot.appendingPathComponent("\(bunVersion)/bun", isDirectory: false)
     }
 
     /// One-time download of the pinned Bun release for this arch into Application Support.

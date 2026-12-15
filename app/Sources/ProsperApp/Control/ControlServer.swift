@@ -8,11 +8,9 @@ final class ControlServer: @unchecked Sendable {
     static let maxRequest = 64 * 1024
     static let readTimeout: TimeInterval = 2
 
-    /// Application Support/Prosper/control.sock.
+    /// Application Support/Prosper/control.sock (#2639: below the engine host's storage root).
     static var defaultPath: String {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("Prosper/control.sock").path
+        EngineHost.current.storageRoot.appendingPathComponent("control.sock").path
     }
 
     /// Tests point the CLI's default at a temp socket (rows pass paths explicitly; this is the AgentCLI-style override).

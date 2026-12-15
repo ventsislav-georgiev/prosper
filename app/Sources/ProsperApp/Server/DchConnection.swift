@@ -2711,7 +2711,7 @@ enum DchCommand {
     /// read only from LoginPath's cache (never a shell spawn here), so an installed dch
     /// newer than the bundled one is found. Absolute dirs only, deduplicated.
     static var controlCandidates: [String] {
-        controlCandidates(bundled: Bundle.main.resourceURL?.appendingPathComponent("dch").path, home: NSHomeDirectory(),
+        controlCandidates(bundled: EngineHost.current.tools.dch?.path, home: NSHomeDirectory(),   // #2639
                           loginPath: LoginPath.shared.lock.withLock { LoginPath.shared.path })
     }
 

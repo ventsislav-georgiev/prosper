@@ -316,14 +316,16 @@ final class AgentPoolRuntime {
         guard NSClassFromString("XCTestCase") == nil else { return nil }
         var config = AgentPoolServiceConfig()
         let keeperDir = AgentPoolStore.defaultDirectory.appendingPathComponent("keeper", isDirectory: true)
-        let keeperExe = Bundle.main.bundleURL.appending(path: "Contents/MacOS/CCPoolKeeper").path
+        // #2639: the keeper and the launcher come from the engine host's tools (the app bundle's copies).
+        let tools = EngineHost.current.tools
+        let keeperExe = tools.poolKeeper.path
         config.keeper = AgentPoolKeeperLink(directory: keeperDir, port: config.port,
                                          spawner: AgentPoolKeeperLink.posixSpawn(executable: keeperExe, directory: keeperDir, port: config.port))
         let made = AgentPoolRuntime(directory: AgentPoolStore.defaultDirectory, secrets: AgentPoolKeychainSecrets(),
                                  config: config,
                                  vaultURL: AgentPoolVaultImport.vaultURL(home: FileManager.default.homeDirectoryForCurrentUser,
                                                                     environment: ProcessInfo.processInfo.environment),
-                                 launcherPath: launcherPath(extensionsDir: ExtensionRegistry.bundledSystemDir))
+                                 launcherPath: tools.poolLauncher?.path)
         // #1676: an update's relaunch keeps the port (the keeper holds it until the new app fetches it). Kept for the
         // process's life, like the instance. @Sendable: Sparkle may post off main.
         made.relaunchObserver = NotificationCenter.default.addObserver(forName: LiveStatusPublisher.updateWillRelaunch, object: nil,
@@ -334,6 +336,7 @@ final class AgentPoolRuntime {
     /// #915 (spec 3.5): the shipped launcher, inside the bundled ccpool extension in Contents/Resources/extensions
     /// (scripts/bundle.sh copies Resources/extensions there; ExtensionRegistry.bundledSystemDir finds it). nil when
     /// the app has no bundled extensions dir (a bare `swift run`): the pane then names bin/ccpool-launch relatively.
+    /// #2639: production() reads ToolLocator.poolLauncher, which EngineHostTests holds equal to this rule.
     static func launcherPath(extensionsDir: URL?) -> String? {
         extensionsDir?.appending(path: "ccpool/bin/ccpool-launch").path
     }

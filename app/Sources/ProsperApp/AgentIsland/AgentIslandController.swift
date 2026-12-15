@@ -2229,7 +2229,7 @@ final class AgentIslandController {
     /// #2378 seams: the dch Prosper ships (Contents/Resources/dch, trusted and probed; nil under XCTest, so no test
     /// runs a real dch), and one master restart with it, bounded as the island's Restart (it waits on dch's own work).
     var bundledDch: @Sendable () -> DchCommand.Binary? = {
-        guard NSClassFromString("XCTestCase") == nil, let p = Bundle.main.resourceURL?.appendingPathComponent("dch").path,
+        guard NSClassFromString("XCTestCase") == nil, let p = EngineHost.current.tools.dch?.path,   // #2639: the host's dch
               !DchCommand.trusted([p], home: NSHomeDirectory()).isEmpty, let v = DchCommand.probedVersion(p) else { return nil }
         return DchCommand.Binary(path: p, version: v)
     }

@@ -446,9 +446,10 @@ enum SessionBackends {
     nonisolated(unsafe) static var pathOverride: String?
 
     /// The bundled dch's resolution (Contents/Resources/dch, then the fallbacks DchCommand always had).
+    /// #2639: the bundled copy is the engine host's ToolLocator.dch.
     static var bundledPath: String {
         let candidates = [
-            Bundle.main.resourceURL?.appendingPathComponent("dch").path,
+            EngineHost.current.tools.dch?.path,
             "/opt/homebrew/bin/dch",
             "\(NSHomeDirectory())/personal/dch/dch",
             "/usr/local/bin/dch",
