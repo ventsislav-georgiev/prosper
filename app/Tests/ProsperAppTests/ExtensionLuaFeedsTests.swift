@@ -56,6 +56,41 @@ private final class DeliverRecorder: @unchecked Sendable {
 /// #2660: an object a lane's handler holds, to see the lane's task let it go.
 private final class HandlerToken: @unchecked Sendable {}
 
+/// #2660: holds a lane's handler until `release` (rows release it in a defer, so no task is left suspended).
+private final class LaneGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var open = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let go = lock.withLock { () -> Bool in
+                if open { return true }
+                waiters.append(c)
+                return false
+            }
+            if go { c.resume() }
+        }
+    }
+
+    func release() {
+        let w = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            open = true
+            defer { waiters = [] }
+            return waiters
+        }
+        w.forEach { $0.resume() }
+    }
+}
+
+/// #2660: the lane's drop log lines: (extension id, count).
+private final class DropLogRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _got: [(id: String, n: Int)] = []
+    var got: [(id: String, n: Int)] { lock.withLock { _got } }
+    var record: @Sendable (String, Int) -> Void { { [self] id, n in lock.withLock { _got.append((id, n)) } } }
+}
+
 /// The rig: sources, store, clock, and a hub whose pushes run in place (on the connection's queue, synchronously).
 private struct FeedRig {
     let src: FeedSources
@@ -299,6 +334,18 @@ final class ExtensionLuaFeedsHostTests: XCTestCase {
         XCTAssertEqual([line.grant, line.op, line.detail], ["feed.ccpool", "ccpool.status", "not_granted"])
     }
 
+    /// #2660 (QA q1675 n1): a Lua loop calling host.feed.sessions() without the grant writes one refused line, not one
+    /// per call, so it cannot rotate the grant changes out of the log.
+    func testARefusedLoopWritesOneLine() throws {
+        let audit = ExtensionAuditLog(directory: tempDir("lua-feeds-audit-loop"))
+        let r = FeedRig(store: ExtensionGrantStore(defaults: scratchDefaults("lua-feeds-audit"), center: NotificationCenter()),
+                        audit: audit)
+        let rt = try lua(r)
+        XCTAssertEqual(try run(rt, "local n = 0 for i = 1, 500 do local r, e = host.feed.sessions() if e == 'not_granted' then n = n + 1 end end return tostring(n)"), "500")
+        XCTAssertEqual(audit.read(limit: 600).count, 1)
+        XCTAssertEqual(audit.read(limit: 600).last?.detail, "not_granted")
+    }
+
     func testRawBindingIsHidden() throws {
         XCTAssertEqual(try run(try lua(rig()), "return tostring(__h_feed)"), "nil")
     }
@@ -485,6 +532,51 @@ final class ExtensionLuaFeedsPushTests: XCTestCase {
         usleep(100_000)
         XCTAssertEqual(rec.got.map(\.event), ["a", "b"])
         XCTAssertTrue(rec.got.allSatisfy { $0.id == ext })
+    }
+
+    /// #2660 (QA q1675 n3): with the handler busy, the lane keeps the newest `bufferLimit` waiting pushes and drops the
+    /// oldest; what it keeps reaches the handler in the order sent.
+    func testALaneKeepsTheNewest256AndHandsThemOnInOrder() {
+        XCTAssertEqual(ExtensionLuaFeedLane.bufferLimit, 256)
+        let rec = DeliverRecorder(), gate = LaneGate()
+        defer { gate.release() }
+        let lane = ExtensionLuaFeedLane(extensionID: ext, handler: { id, event, json in
+            rec.deliver(id, event, json)
+            if event == "p0" { await gate.wait() }
+        }, dropLog: { _, _ in })
+        lane.send("p0", "0")
+        XCTAssertTrue(rec.waitFor("p0"), "the lane's task holds p0: nothing is waiting")
+        for i in 1...300 { lane.send("p\(i)", "\(i)") }
+        gate.release()
+        XCTAssertTrue(rec.waitFor("p300"))
+        usleep(50_000)
+        XCTAssertEqual(rec.got.map(\.event), ["p0"] + (45...300).map { "p\($0)" })
+        lane.close()
+    }
+
+    /// #2660: drops log at most once per minute per lane, each line with the count since the last; a push that fits
+    /// logs nothing.
+    func testDropsLogOncePerMinuteWithTheCount() {
+        let clock = FeedClock(), rec = DeliverRecorder(), gate = LaneGate(), logs = DropLogRecorder()
+        defer { gate.release() }
+        let lane = ExtensionLuaFeedLane(extensionID: ext, handler: { id, event, json in
+            rec.deliver(id, event, json)
+            if event == "p0" { await gate.wait() }
+        }, now: { Date(timeIntervalSince1970: clock.t) }, dropLog: logs.record)
+        lane.send("p0", "0")
+        XCTAssertTrue(rec.waitFor("p0"))
+        for i in 1...ExtensionLuaFeedLane.bufferLimit { lane.send("p\(i)", "") }
+        XCTAssertTrue(logs.got.isEmpty, "a full buffer drops nothing yet")
+        for _ in 0..<3 { lane.send("x", "") }
+        XCTAssertEqual(logs.got.map(\.n), [1], "the first drop logs at once; the next two are counted")
+        clock.t += 59
+        lane.send("x", "")
+        XCTAssertEqual(logs.got.count, 1)
+        clock.t += 1
+        lane.send("x", "")
+        XCTAssertEqual(logs.got.map(\.n), [1, 4])
+        XCTAssertTrue(logs.got.allSatisfy { $0.id == ext })
+        lane.close()
     }
 
     /// The sink drops bytes that are not a push.

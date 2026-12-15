@@ -131,3 +131,136 @@ final class ExtensionAuditLogTests: XCTestCase {
         XCTAssertEqual(l.read(limit: 5).count, 0)
     }
 }
+
+/// #2660 (QA q1675 n1, n2): refused lines coalesce per (ext, grant, op, reason) and window, so an extension calling in
+/// a loop without its grant cannot rotate the other lines out. A movable clock; each row its own tempDir().
+final class ExtensionAuditLogCoalesceTests: XCTestCase {
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _t: TimeInterval = 1_800_000_000
+        var t: TimeInterval { get { lock.withLock { _t } } set { lock.withLock { _t = newValue } } }
+    }
+
+    private func log(_ clock: Clock) -> ExtensionAuditLog {
+        ExtensionAuditLog(directory: tempDir("audit-coalesce"), now: { Date(timeIntervalSince1970: clock.t) })
+    }
+
+    private func lines(_ url: URL) -> [String] {
+        ((try? String(contentsOf: url, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+    }
+
+    @discardableResult
+    private func refuse(_ l: ExtensionAuditLog, ext: String = "com.example.a", grant: String = "feed.sessions",
+                        op: String = "sessions.list", reason: String = "not_granted") -> Bool {
+        l.append(ext: ext, grant: grant, op: op, outcome: "refused", detail: .reason(reason))
+    }
+
+    /// 20 refusals in one window write one line, without a count; the first one of the next window carries the 19
+    /// dropped. The window is half-open: a refusal at 59 s is still dropped, one at exactly 60 s opens the next.
+    func testTwentyRefusalsInAWindowWriteOneLineAndTheNextCarriesTheCount() throws {
+        let clock = Clock(), l = log(clock)
+        for _ in 0..<20 { XCTAssertTrue(refuse(l), "a dropped line is not a failed append") }
+        XCTAssertEqual(lines(l.fileURL).count, 1)
+        XCTAssertFalse(lines(l.fileURL).first?.contains("dropped") ?? true, "the window's first line has no count")
+        XCTAssertTrue(l.read(limit: 5).last?.dropped == nil)
+
+        clock.t += 60
+        refuse(l)
+        XCTAssertEqual(lines(l.fileURL).count, 2)
+        XCTAssertTrue(lines(l.fileURL).last?.contains(#""dropped":19"#) == true, lines(l.fileURL).last ?? "")
+        let next = try XCTUnwrap(l.read(limit: 5).last)
+        XCTAssertEqual(next.dropped, 19)
+        XCTAssertEqual([next.outcome, next.detail], ["refused", "not_granted"], "the reason stays the bare reason")
+
+        clock.t += 59
+        refuse(l)
+        XCTAssertEqual(lines(l.fileURL).count, 2, "59 s into the window: dropped")
+        clock.t += 1
+        refuse(l)
+        XCTAssertEqual(l.read(limit: 5).count, 3)
+        XCTAssertEqual(l.read(limit: 5).last?.dropped, 1)
+    }
+
+    /// The Settings reader (ExtensionGrantsModel.line) still shows a line that carries a count.
+    func testTheSettingsReaderShowsALineWithACount() throws {
+        let clock = Clock(), l = log(clock)
+        refuse(l)
+        refuse(l)
+        clock.t += 60
+        refuse(l)
+        let e = try XCTUnwrap(l.read(ext: "com.example.a", limit: 5).last)
+        XCTAssertEqual(e.dropped, 1)
+        let shown = ExtensionGrantsModel.line(e, timeZone: TimeZone(identifier: "UTC") ?? .current)
+        XCTAssertTrue(shown.contains("sessions.list") && shown.contains("refused"), shown)
+    }
+
+    /// Each of ext, grant, op and reason is its own key; a repeat of the first is dropped.
+    func testEachPartOfTheKeyIsItsOwnWindow() {
+        let clock = Clock(), l = log(clock)
+        refuse(l)
+        refuse(l, ext: "com.example.b")
+        refuse(l, grant: "feed.prs")
+        refuse(l, op: "prs.list")
+        refuse(l, reason: "out_of_scope")
+        refuse(l)
+        XCTAssertEqual(l.read(limit: 10).count, 5)
+        XCTAssertEqual(l.read(limit: 10).map(\.op), ["sessions.list", "sessions.list", "sessions.list", "prs.list",
+                                                     "sessions.list"])
+    }
+
+    /// "ok" and "failed" lines are never coalesced, nor do they take a refused key's place.
+    func testOkAndFailedLinesAreNeverCoalesced() {
+        let clock = Clock(), l = log(clock)
+        for _ in 0..<5 {
+            l.append(ext: "com.example.a", grant: "act.answer", op: "questions.answer", outcome: "ok",
+                     detail: .reason("not_granted"))
+            l.append(ext: "com.example.a", grant: "act.answer", op: "questions.answer", outcome: "failed",
+                     detail: .reason("not_granted"))
+        }
+        XCTAssertEqual(l.read(limit: 20).count, 10)
+        XCTAssertTrue(l.read(limit: 20).allSatisfy { $0.dropped == nil })
+        XCTAssertEqual(l.refusedKeyCount, 0)
+    }
+
+    /// A person's Don't Allow (op "grant", the first-use strip) is never coalesced.
+    func testAPersonsAnswerIsNeverCoalesced() {
+        let clock = Clock(), l = log(clock)
+        for _ in 0..<3 {
+            l.append(ext: "com.example.a", grant: "act.answer", op: "grant", outcome: "refused",
+                     detail: .reason("first use: not allowed"))
+        }
+        XCTAssertEqual(l.read(limit: 10).count, 3)
+    }
+
+    /// The map stays bounded: new keys past refusedKeysMax evict the oldest; a key whose window passed with nothing
+    /// dropped is forgotten on the next refusal, one holding a count is kept for its next line.
+    func testTheMapStaysBounded() {
+        let clock = Clock(), l = log(clock)
+        for i in 0..<(ExtensionAuditLog.refusedKeysMax + 44) {
+            clock.t += 0.001
+            refuse(l, op: "op\(i)")
+        }
+        XCTAssertEqual(lines(l.fileURL).count, ExtensionAuditLog.refusedKeysMax + 44, "each new key writes its line")
+        XCTAssertEqual(l.refusedKeyCount, ExtensionAuditLog.refusedKeysMax)
+        refuse(l, op: "op299")
+        XCTAssertEqual(l.refusedKeyCount, ExtensionAuditLog.refusedKeysMax)
+        XCTAssertEqual(lines(l.fileURL).count, ExtensionAuditLog.refusedKeysMax + 44, "the newest key is still held")
+        refuse(l, op: "op0")
+        XCTAssertEqual(lines(l.fileURL).count, ExtensionAuditLog.refusedKeysMax + 45, "the oldest key was evicted")
+
+        clock.t += 61
+        refuse(l, op: "fresh")
+        XCTAssertEqual(l.refusedKeyCount, 2, "every passed window with no count is pruned; op299 holds 1, fresh is new")
+        refuse(l, op: "op299")
+        XCTAssertEqual(l.read(limit: 1).last?.dropped, 1)
+    }
+
+    /// A refused line that could not be written opens no window: the next one is tried, not dropped.
+    func testAFailedWriteOpensNoWindow() throws {
+        let file = tempDir("audit-coalesce-blocked").appendingPathComponent("blocker")
+        try Data().write(to: file)
+        let l = ExtensionAuditLog(directory: file.appendingPathComponent("Prosper"))
+        XCTAssertFalse(refuse(l))
+        XCTAssertFalse(refuse(l), "tried again, not dropped as written")
+    }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import ProsperExtensionKit
 
 // #2622: phase 2c of docs/extension-api-v2.md (section 4 "In Lua", section 8): the v2 feeds for Lua extensions. The
@@ -31,20 +32,62 @@ final class ExtensionLuaFeedSink: ExtensionPushSink, @unchecked Sendable {
 /// before it takes the next, so a later sessions.changed never reaches the panel before an earlier one. `close` (the
 /// connection dropped) finishes the stream: what was sent before is still handed on, in order, then the task ends; a
 /// send after it is dropped.
+///
+/// #2660 (QA q1675 n3): the stream keeps at most `bufferLimit` pushes waiting for the handler (sessions.state has no
+/// rate of its own); past it the oldest waiting push is dropped, so a slow handler sees the newest state, in order.
+/// A drop writes at most one os log line per lane (one extension's connection) per `dropLogInterval`, carrying how
+/// many were dropped since the last one; no audit line.
 final class ExtensionLuaFeedLane: @unchecked Sendable {
-    private let continuation: AsyncStream<(event: String, json: String)>.Continuation
+    static let bufferLimit = 256
+    static let dropLogInterval: TimeInterval = 60
+    private static let logger = Logger(subsystem: "com.prosper.app", category: "extension")
+    /// The app's drop line (rows pass a recorder).
+    static let logDrops: @Sendable (_ extensionID: String, _ dropped: Int) -> Void = { id, n in
+        ExtensionLuaFeedLane.logger.notice("lua feed lane \(id, privacy: .public): \(n) push(es) dropped, handler behind")
+    }
 
-    init(extensionID: String, handler: @escaping ExtensionLuaFeeds.Handler) {
-        let (stream, continuation) = AsyncStream<(event: String, json: String)>.makeStream()
+    private let extensionID: String
+    private let continuation: AsyncStream<(event: String, json: String)>.Continuation
+    private let now: @Sendable () -> Date
+    private let dropLog: @Sendable (_ extensionID: String, _ dropped: Int) -> Void
+    private let lock = NSLock()
+    private var droppedSinceLog = 0   // guarded by `lock`
+    private var lastDropLog: Date?    // guarded by `lock`
+
+    init(extensionID: String, handler: @escaping ExtensionLuaFeeds.Handler,
+         now: @escaping @Sendable () -> Date = { Date() },
+         dropLog: @escaping @Sendable (_ extensionID: String, _ dropped: Int) -> Void = ExtensionLuaFeedLane.logDrops) {
+        let (stream, continuation) = AsyncStream<(event: String, json: String)>
+            .makeStream(bufferingPolicy: .bufferingNewest(ExtensionLuaFeedLane.bufferLimit))
+        self.extensionID = extensionID
         self.continuation = continuation
+        self.now = now
+        self.dropLog = dropLog
         Task {
             for await push in stream { await handler(extensionID, push.event, push.json) }
         }
     }
 
-    func send(_ event: String, _ json: String) { continuation.yield((event, json)) }
+    func send(_ event: String, _ json: String) {
+        guard case .dropped = continuation.yield((event, json)) else { return }
+        noteDrop()
+    }
 
     func close() { continuation.finish() }
+
+    /// One push dropped: counted; logged when this lane's last drop line is `dropLogInterval` old (or there is none,
+    /// or the clock went back), with the count since that line.
+    private func noteDrop() {
+        let t = now()
+        let n: Int? = lock.withLock {
+            if droppedSinceLog < Int.max { droppedSinceLog += 1 }
+            if let last = lastDropLog, t >= last, t.timeIntervalSince(last) < Self.dropLogInterval { return nil }
+            lastDropLog = t
+            defer { droppedSinceLog = 0 }
+            return droppedSinceLog
+        }
+        if let n { dropLog(extensionID, n) }
+    }
 }
 
 /// The Lua side of the feeds: which live Lua extensions hold which GrantHolder (the registry's records, set by
