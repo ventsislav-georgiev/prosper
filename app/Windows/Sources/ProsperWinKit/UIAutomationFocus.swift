@@ -733,7 +733,7 @@ extension UIAutomationFocus {
         var name = [WCHAR](repeating: 0, count: 64)
         var needed: DWORD = 0
         guard GetUserObjectInformationW(UnsafeMutableRawPointer(desktop), Win32.uoiName, &name,
-                                        DWORD(name.count * MemoryLayout<WCHAR>.size), &needed)
+                                        DWORD(name.count * MemoryLayout<WCHAR>.stride), &needed)
         else { return false }
         let length = name.firstIndex(of: 0) ?? name.count
         return String(decoding: name.prefix(length), as: UTF16.self).lowercased() == "default"

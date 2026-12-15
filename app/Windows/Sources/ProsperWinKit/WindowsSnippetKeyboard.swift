@@ -737,7 +737,7 @@ public enum Win32SendInput {
             input.ki = keyboard
             return input
         }
-        let inserted = SendInput(UINT(inputs.count), &inputs, Int32(MemoryLayout<INPUT>.size))
+        let inserted = SendInput(UINT(inputs.count), &inputs, Int32(MemoryLayout<INPUT>.stride))
         return Int(inserted)
     }
 }

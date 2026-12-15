@@ -830,7 +830,7 @@ public final class Win32ClipboardPasteSystem: ClipboardPasteSystem {
         let thread = GetWindowThreadProcessId(hwnd, nil)
         guard thread != 0 else { return false }
         var info = GUITHREADINFO()
-        info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+        info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.stride)
         return GetGUIThreadInfo(thread, &info) && info.hwndFocus != nil
     }
 
@@ -871,7 +871,7 @@ public final class ClipboardListWindow {
         let instance = GetModuleHandleW(nil)
         let registered = className.withCString(encodedAs: UTF16.self) { name -> Bool in
             var wc = WNDCLASSEXW()
-            wc.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.size)
+            wc.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.stride)
             wc.lpfnWndProc = clipboardListProc
             wc.hInstance = instance
             wc.hCursor = LoadCursorW(nil, UnsafePointer<WCHAR>(bitPattern: Win32.idcArrow))
@@ -944,7 +944,7 @@ public final class ClipboardListWindow {
         var point = POINT()
         _ = GetCursorPos(&point)
         var info = MONITORINFO()
-        info.cbSize = DWORD(MemoryLayout<MONITORINFO>.size)
+        info.cbSize = DWORD(MemoryLayout<MONITORINFO>.stride)
         var work = LauncherRect(x: 0, y: 0, width: 1024, height: 768)
         if let monitor = MonitorFromPoint(point, Win32.monitorDefaultToNearest), GetMonitorInfoW(monitor, &info) {
             let r = info.rcWork

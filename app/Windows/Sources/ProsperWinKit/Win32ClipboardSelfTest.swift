@@ -38,7 +38,7 @@ public enum Win32Clipboard {
         let className = "ProsperDelayedRenderSelfTest"
         let registered = className.withCString(encodedAs: UTF16.self) { name -> Bool in
             var wc = WNDCLASSEXW()
-            wc.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.size)
+            wc.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.stride)
             wc.lpfnWndProc = delayedRenderWindowProc
             wc.hInstance = instance
             wc.lpszClassName = name

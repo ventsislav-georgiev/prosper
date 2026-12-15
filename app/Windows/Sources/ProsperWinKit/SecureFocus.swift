@@ -237,7 +237,7 @@ public enum Win32Focus {
         let windowClass = className(foreground)?.lowercased()
 
         var info = GUITHREADINFO()
-        info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+        info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.stride)
         let focus: HWND? = GetGUIThreadInfo(thread, &info) ? info.hwndFocus : nil
         let focusWindow = focus.map { UInt(bitPattern: $0) } ?? 0
         let classic: FocusSecurity
@@ -269,7 +269,7 @@ public enum Win32Focus {
         let thread = GetWindowThreadProcessId(foreground, nil)
         guard thread != 0 else { return nil }
         var info = GUITHREADINFO()
-        info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.size)
+        info.cbSize = DWORD(MemoryLayout<GUITHREADINFO>.stride)
         return GetGUIThreadInfo(thread, &info) ? info.hwndFocus : nil
     }
 
@@ -309,7 +309,7 @@ public enum Win32Focus {
         defer { _ = CloseHandle(token) }
         var elevation = TOKEN_ELEVATION()
         var returned: DWORD = 0
-        guard GetTokenInformation(token, TokenElevation, &elevation, DWORD(MemoryLayout<TOKEN_ELEVATION>.size),
+        guard GetTokenInformation(token, TokenElevation, &elevation, DWORD(MemoryLayout<TOKEN_ELEVATION>.stride),
                                   &returned)
         else { return (true, exe, nil) }
         return (true, exe, elevation.TokenIsElevated != 0)

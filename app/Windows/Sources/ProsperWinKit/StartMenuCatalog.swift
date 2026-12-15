@@ -261,7 +261,7 @@ public enum StartMenuLaunch {
         let com = CoInitializeEx(nil, Win32.coinitApartmentThreaded | Win32.coinitDisableOle1Dde)
         defer { if com >= 0 { CoUninitialize() } }
         var info = SHELLEXECUTEINFOW()
-        info.cbSize = DWORD(MemoryLayout<SHELLEXECUTEINFOW>.size)
+        info.cbSize = DWORD(MemoryLayout<SHELLEXECUTEINFOW>.stride)
         info.fMask = Win32.seeMaskFlagNoUI | Win32.seeMaskNoAsync
         info.nShow = Win32.swShowNormal
         // #2601 (QA q1592 n4): GetLastError is read right after ShellExecuteExW, inside the closures, before the

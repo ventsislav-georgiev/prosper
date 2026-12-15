@@ -27,10 +27,14 @@ enum Console {
         if !isUsable(handle) {
             if !triedConsole {
                 triedConsole = true
-                // ATTACH_PARENT_PROCESS = (DWORD)-1; GENERIC_WRITE, FILE_SHARE_WRITE, OPEN_EXISTING.
+                // ATTACH_PARENT_PROCESS = (DWORD)-1. #2585 (QA q1566 n3): CONOUT$ is opened the way the console docs
+                // ("Console Handles") open it: GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                // OPEN_EXISTING. The text written is UTF-8, so the console's output code page is set to CP_UTF8
+                // (65001) once attached; without it the console decodes the bytes in its OEM code page.
                 if AttachConsole(DWORD(bitPattern: -1)) {
+                    _ = SetConsoleOutputCP(UINT(65001))  // CP_UTF8
                     consoleOut = "CONOUT$".withCString(encodedAs: UTF16.self) {
-                        CreateFileW($0, DWORD(0x4000_0000), DWORD(0x0000_0002), nil, DWORD(3), 0, nil)
+                        CreateFileW($0, DWORD(0xC000_0000), DWORD(0x0000_0003), nil, DWORD(3), 0, nil)
                     }
                 }
             }
@@ -49,7 +53,7 @@ func makeWindow(className: String, messageOnly: Bool, proc: WNDPROC) -> HWND? {
     let instance = GetModuleHandleW(nil)
     return className.withCString(encodedAs: UTF16.self) { name -> HWND? in
         var wc = WNDCLASSEXW()
-        wc.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.size)
+        wc.cbSize = UINT(MemoryLayout<WNDCLASSEXW>.stride)  // #2585: C's sizeof is the stride (trailing padding in)
         wc.lpfnWndProc = proc
         wc.hInstance = instance
         wc.lpszClassName = name
@@ -195,7 +199,11 @@ final class MessageLoop {
 
     /// Runs until `quit(_:)` or a WM_QUIT; returns the exit code. Each turn: dispatch every pending Win32 message,
     /// drain the main queue, run `onTurn`, then sleep in MsgWaitForMultipleObjectsEx until either has more work.
+    /// #2585 (QA q1566 n1): on every return the loop lets go of its handlers, `onTurn` and `MessageLoop.current`
+    /// (`releaseHandlers`), so the closures that capture the loop no longer keep it alive and its deinit destroys the
+    /// window once the caller drops it. Run it once: a second `run()` would have no handlers.
     func run() -> Int32 {
+        defer { releaseHandlers() }
         var msg = MSG()
         while true {
             while PeekMessageW(&msg, nil, 0, 0, Win32.pmRemove) {
@@ -214,6 +222,14 @@ final class MessageLoop {
                 return 1
             }
         }
+    }
+
+    /// Breaks the cycles through the loop: the handlers and `onTurn` capture it, and the static `current` holds it.
+    /// Messages that reach the window afterwards go to DefWindowProcW. Call on the loop thread.
+    func releaseHandlers() {
+        handlers = [:]
+        onTurn = nil
+        if MessageLoop.current === self { MessageLoop.current = nil }
     }
 
     deinit {

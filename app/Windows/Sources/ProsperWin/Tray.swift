@@ -82,7 +82,7 @@ final class Tray {
         menuPump = MenuLoopPump(drain: drainMainQueue)
         taskbarCreated = "TaskbarCreated".withCString(encodedAs: UTF16.self) { RegisterWindowMessageW($0) }
         var data = NOTIFYICONDATAW()
-        data.cbSize = DWORD(MemoryLayout<NOTIFYICONDATAW>.size)
+        data.cbSize = DWORD(MemoryLayout<NOTIFYICONDATAW>.stride)
         data.hWnd = hwnd
         data.uID = Tray.iconId
         data.uFlags = 0x1 | 0x2 | 0x4 | 0x80  // NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP
