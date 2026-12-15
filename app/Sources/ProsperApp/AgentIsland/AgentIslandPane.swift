@@ -10,8 +10,8 @@
 import SwiftUI
 
 struct AgentIslandPane: View {
-    @State private var source = AgentIslandSource(raw: Preferences.agentIslandSessions)
-    @State private var click = AgentIslandClick(raw: Preferences.agentIslandClick)
+    @State private var source = AgentIslandSource(raw: EngineSettings.current.agentIslandSessions)
+    @State private var click = AgentIslandClick(raw: EngineSettings.current.agentIslandClick)
     @State private var terminal = Self.shownTerminal()
     private let terminals = AgentTerminal.available(installed: AgentTerminal.isInstalled)
     /// Preferences.Keys.isolateRemoteSessions (private there); a test pins the match.
@@ -19,20 +19,20 @@ struct AgentIslandPane: View {
     /// Internal so a test can read it through the app's store (#486 B8).
     @AppStorage(AgentIslandPane.isolateKey, store: EngineHost.current.defaults) var isolate = false
     /// #606: the New session command field; saved on commit.
-    @State private var command = Preferences.agentIslandNewSessionCommand
+    @State private var command = EngineSettings.current.agentIslandNewSessionCommand
     /// #1997: the Codex command field; saved on commit like the Claude one.
-    @State private var codexCommand = Preferences.agentIslandCodexCommand
+    @State private var codexCommand = EngineSettings.current.agentIslandCodexCommand
     /// #751: Always allow permission prompts.
-    @State private var autoAllow = Preferences.agentIslandAutoAllow
+    @State private var autoAllow = EngineSettings.current.agentIslandAutoAllow
     /// #1228: the Default model field, and why its last commit was refused (nil: saved).
-    @State private var model = Preferences.agentIslandDefaultModel
+    @State private var model = EngineSettings.current.agentIslandDefaultModel
     /// What the field last read or saved: leaving the pane commits only an edit (a pane torn down later never
     /// writes back a value the store has moved on from).
-    @State private var modelSaved = Preferences.agentIslandDefaultModel
+    @State private var modelSaved = EngineSettings.current.agentIslandDefaultModel
     /// Opened with a saved value written from outside that fails the rule: why (withModel does not use it).
     @State private var modelRefusal = Self.savedModelRefusal()
     nonisolated static func savedModelRefusal() -> String? {
-        let m = Preferences.agentIslandDefaultModel
+        let m = EngineSettings.current.agentIslandDefaultModel
         return m.isEmpty ? nil : AgentIsland.modelRefusal(m).map { "Not used: " + $0 }
     }
     static let modelAliases = ["opus", "sonnet", "haiku"]
@@ -61,13 +61,13 @@ struct AgentIslandPane: View {
 
     private func saveModel() {
         modelRefusal = Self.commitModel(model)
-        if modelRefusal == nil { model = Preferences.agentIslandDefaultModel; modelSaved = model }
+        if modelRefusal == nil { model = EngineSettings.current.agentIslandDefaultModel; modelSaved = model }
     }
 
     /// #1454: the Default effort menu ("" = Claude Code picks); a saved value outside the levels shows as that.
     @State private var effort = Self.shownEffort()
     nonisolated static func shownEffort() -> String {
-        AgentIsland.effortLevels.contains(Preferences.agentIslandDefaultEffort) ? Preferences.agentIslandDefaultEffort : ""
+        AgentIsland.effortLevels.contains(EngineSettings.current.agentIslandDefaultEffort) ? EngineSettings.current.agentIslandDefaultEffort : ""
     }
     static let effortDefaultLabel = "Claude Code picks"
     /// #1454: the menu's pick, saved at once ("" clears the key; nothing else outside the levels is saved).
@@ -99,13 +99,13 @@ struct AgentIslandPane: View {
     /// what was stored.
     static func commit(_ text: String) -> String {
         Preferences.agentIslandNewSessionCommand = text
-        return Preferences.agentIslandNewSessionCommand
+        return EngineSettings.current.agentIslandNewSessionCommand
     }
 
     /// #1997: the Codex field's commit, the same way: stored trimmed, empty = unset (codex).
     static func commitCodex(_ text: String) -> String {
         Preferences.agentIslandCodexCommand = text
-        return Preferences.agentIslandCodexCommand
+        return EngineSettings.current.agentIslandCodexCommand
     }
 
     /// #529 (QA #333 L-3): saved on every pick, not on change. With the stored
@@ -117,7 +117,7 @@ struct AgentIslandPane: View {
     /// What the picker shows on open: the stored terminal, else the fallback. Static so a test reads it with no
     /// view installed (QA #577: a State read outside a view is a SwiftUI runtime warning).
     nonisolated static func shownTerminal() -> AgentTerminal {
-        AgentTerminal.resolve(raw: Preferences.agentIslandTerminal, installed: AgentTerminal.isInstalled)
+        AgentTerminal.resolve(raw: EngineSettings.current.agentIslandTerminal, installed: AgentTerminal.isInstalled)
     }
     static func pickTerminal(_ t: AgentTerminal) { Preferences.agentIslandTerminal = t.rawValue }
 
@@ -201,7 +201,7 @@ struct AgentIslandPane: View {
             guard command.isEmpty else { return }
             // Typed meanwhile: the user's text stays.
             AgentIslandController.shared.newSessionCommand { _ in
-                if command.isEmpty { command = Preferences.agentIslandNewSessionCommand }
+                if command.isEmpty { command = EngineSettings.current.agentIslandNewSessionCommand }
             }
         }
         .onDisappear {

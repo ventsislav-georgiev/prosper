@@ -40,8 +40,8 @@
   {
    "name": "isoff-counted",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "store.storedGroupCount = Preferences.agentIslandSessionGroups.filter { !$0.isOff }.count",
-   "new": "store.storedGroupCount = Preferences.agentIslandSessionGroups.count",
+   "old": "store.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count",
+   "new": "store.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.count",
    "expect": "killed"
   },
   {

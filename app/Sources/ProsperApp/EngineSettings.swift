@@ -8,7 +8,7 @@ import ProsperCore
 /// One source per setting: the key name and the read rule (the value when the key is unset) live here, and the
 /// Preferences accessor for the same setting reads through this type and keeps only its setter (trim, remove when
 /// empty). Each engine folder's slice adds the settings it reads; EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor
-/// pins which folders are done (AgentPool, Server, Harness, SessionBackend so far) and the counts left in the others.
+/// pins which folders are done (AgentPool, Server, Harness, SessionBackend, AgentIsland so far) and the counts left in the others.
 /// Writes stay on Preferences: the guard lists the engine's few write sites by name.
 struct EngineSettings {
     /// The store read. Not Sendable (UserDefaults is not marked so); build one where it is read.
@@ -44,6 +44,28 @@ struct EngineSettings {
         static let agentIslandSessionGroups = "agentIslandSessionGroups"   // #1757
         static let agentIslandSessionGroupsUpdated = "agentIslandSessionGroupsUpdated"   // #1756
         static let agentIslandSessionGroupAutoColors = "agentIslandSessionGroupAutoColors"   // #2061
+        // #2652 slice 3: the AgentIsland folder's settings.
+        static let agentIslandSessions = "agentIslandSessions"   // #474
+        static let agentIslandClick = "agentIslandClick"   // #500
+        static let agentIslandTerminal = "agentIslandTerminal"   // #500
+        static let agentIslandShowAgents = "agentIslandShowAgents"   // #534
+        static let agentIslandShowShells = "agentIslandShowShells"   // #1558
+        static let agentIslandShowQuestions = "agentIslandShowQuestions"   // #2138
+        static let agentIslandShowOpenPRs = "agentIslandShowOpenPRs"
+        static let agentIslandShowMerged = "agentIslandShowMerged"
+        static let agentIslandShowModel = "agentIslandShowModel"   // #1455
+        static let agentIslandShowEffort = "agentIslandShowEffort"
+        static let agentIslandShowState = "agentIslandShowState"
+        static let agentIslandShowAge = "agentIslandShowAge"
+        static let agentIslandShowShortcut = "agentIslandShowShortcut"
+        static let agentIslandSort = "agentIslandSort"   // #571
+        static let agentIslandSidekickTabs = "agentIslandSidekickTabs"   // #571
+        static let agentIslandHideEmptyGroups = "agentIslandHideEmptyGroups"   // #2106
+        static let agentIslandDchGroupsAdoptChecked = "agentIslandDchGroupsAdoptChecked"   // #1788
+        static let agentIslandNewSessionCommand = "agentIslandNewSessionCommand"   // #606
+        static let agentIslandAutoAllow = "agentIslandAutoAllow"   // #751
+        static let agentIslandFollowsTheme = "agentIslandFollowsTheme"   // #1452
+        static let agentIslandShowPlanUsage = "agentIslandShowPlanUsage"   // #1552
     }
 
     /// #1997: the Codex command words the New session form, sessions.new agent codex and the pool's Codex login run,
@@ -162,6 +184,61 @@ struct EngineSettings {
     var sessionGroupAutoColors: [String: String] {
         store.dictionary(forKey: Key.agentIslandSessionGroupAutoColors) as? [String: String] ?? [:]
     }
+
+    /// #1788: the dch file's group lines were checked for adoption once; unset reads false.
+    var agentIslandDchGroupsAdoptChecked: Bool { store.bool(forKey: Key.agentIslandDchGroupsAdoptChecked) }
+
+    // MARK: Agent Island (#2652 slice 3)
+
+    /// #474: "Show sessions" raw value (AgentIslandSource); unset reads nil (all sessions).
+    var agentIslandSessions: String? { store.string(forKey: Key.agentIslandSessions) }
+
+    /// #500: the row-click raw value (AgentIslandClick); unset reads nil (sessions, #1736).
+    var agentIslandClick: String? { store.string(forKey: Key.agentIslandClick) }
+
+    /// #500: the terminal raw value (AgentTerminal); unset reads nil (AgentTerminal.resolve picks the fallback).
+    var agentIslandTerminal: String? { store.string(forKey: Key.agentIslandTerminal) }
+
+    /// #534: the row details. An unset key reads as AgentIslandRowDetails()'s default for that toggle.
+    var agentIslandRowDetails: AgentIslandRowDetails {
+        let d = AgentIslandRowDetails()
+        func on(_ key: String, _ fallback: Bool) -> Bool { store.object(forKey: key) as? Bool ?? fallback }
+        return AgentIslandRowDetails(
+            agents: on(Key.agentIslandShowAgents, d.agents),
+            openPRs: on(Key.agentIslandShowOpenPRs, d.openPRs),
+            merged: on(Key.agentIslandShowMerged, d.merged),
+            model: on(Key.agentIslandShowModel, d.model),
+            effort: on(Key.agentIslandShowEffort, d.effort),
+            state: on(Key.agentIslandShowState, d.state),
+            age: on(Key.agentIslandShowAge, d.age),
+            shortcut: on(Key.agentIslandShowShortcut, d.shortcut),
+            shells: on(Key.agentIslandShowShells, d.shells),
+            questions: on(Key.agentIslandShowQuestions, d.questions),
+            // #1455: the rows compare against these (read here, so the pure functions never read the store).
+            defaultModel: agentIslandDefaultModel,
+            defaultEffort: agentIslandDefaultEffort)
+    }
+
+    /// #571: the sort; unset or unknown reads as name (#1913).
+    var agentIslandSort: AgentIslandSort { AgentIslandSort(raw: store.string(forKey: Key.agentIslandSort)) }
+
+    /// #571: the Sessions / Sidekicks tabs; off when unset.
+    var agentIslandSidekickTabs: Bool { store.bool(forKey: Key.agentIslandSidekickTabs) }
+
+    /// #2106: Hide empty groups; off when unset.
+    var agentIslandHideEmptyGroups: Bool { store.bool(forKey: Key.agentIslandHideEmptyGroups) }
+
+    /// #606: what New session runs, as typed; "" = unset (inferred, else claude).
+    var agentIslandNewSessionCommand: String { store.string(forKey: Key.agentIslandNewSessionCommand) ?? "" }
+
+    /// #751: Always allow permission prompts; off when unset.
+    var agentIslandAutoAllow: Bool { store.bool(forKey: Key.agentIslandAutoAllow) }
+
+    /// #1452: the island's inks follow the theme; off when unset.
+    var agentIslandFollowsTheme: Bool { store.bool(forKey: Key.agentIslandFollowsTheme) }
+
+    /// #1552: the island's plan usage line; on when unset.
+    var agentIslandShowPlanUsage: Bool { store.object(forKey: Key.agentIslandShowPlanUsage) as? Bool ?? true }
 
     /// #2069 round 2 (QA R2069a F1, n10a): the 0x2d writes that are refused, in the 0x2d error reply.
     static let legacyClearRefused = "clear this group's pattern in Prosper's Settings: other groups have patterns"

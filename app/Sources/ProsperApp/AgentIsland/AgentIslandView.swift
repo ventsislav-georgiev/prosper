@@ -1502,7 +1502,7 @@ struct AgentIslandRow: View {
 enum AgentIslandInk {
     /// #1452: Settings > Agent Island > Follow theme, off by default. The one switch: off, every ink #1375 themed is the
     /// island's own again (TIP before #1375); a change redraws the island as a theme switch does (ThemeStore publishes).
-    static var follows: Bool { Preferences.agentIslandFollowsTheme }
+    static var follows: Bool { EngineSettings.current.agentIslandFollowsTheme }
     /// #2041: the island's own look in one place, shared with X-ray's drawer and cards (their Follow theme off): the black
     /// panel, a card at white 5% (10% hovered), white ink at an alpha (opaque under Increase Contrast) and a thin light outline.
     static let panel = Color.black

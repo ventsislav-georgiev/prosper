@@ -188,8 +188,8 @@
   },
   {
    "name": "q-pref-read",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "                questions: on(Keys.agentIslandShowQuestions, d.questions),\n",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "            questions: on(Key.agentIslandShowQuestions, d.questions),\n",
    "new": "",
    "expect": "killed",
    "note": "SessionQuestionsCountTests/testRowDetailsSwitchIsStoredPerMac: stored false reads true"

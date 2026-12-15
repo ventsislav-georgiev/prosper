@@ -205,7 +205,7 @@ final class AgentIslandController {
     var touchFonts: @MainActor () -> Void = { _ = AgentIslandGeometry.cardFonts }
     /// #500 seams: the click setting, the chosen terminal, and the launcher
     /// (tests record; no test starts a terminal).
-    var clickAction: @MainActor () -> AgentIslandClick = { AgentIslandClick(raw: Preferences.agentIslandClick) }
+    var clickAction: @MainActor () -> AgentIslandClick = { AgentIslandClick(raw: EngineSettings.current.agentIslandClick) }
     /// #1736 seam: the Agent Sessions window shown with that session selected (its sidebar's own select); false when the
     /// window has no model to select in (the click then falls back to the terminal path). Tests record; none shows a window.
     var showInSessions: @MainActor (AgentSessionKey) -> Bool = { key in
@@ -221,7 +221,7 @@ final class AgentIslandController {
         model.focusSelection()
     }
     var terminal: @MainActor () -> AgentTerminal = {
-        AgentTerminal.resolve(raw: Preferences.agentIslandTerminal, installed: AgentTerminal.isInstalled)
+        AgentTerminal.resolve(raw: EngineSettings.current.agentIslandTerminal, installed: AgentTerminal.isInstalled)
     }
     var launchTerminal: @MainActor (AgentTerminal, AgentTerminal.Launch, @escaping @Sendable (Bool) -> Void) -> Void
         = { AgentTerminalLauncher.launch($0, $1, done: $2) }
@@ -382,13 +382,13 @@ final class AgentIslandController {
             }
         }
         guard timer == nil, let geometry = currentGeometry() else { return }
-        store = AgentIslandStore(geometry: geometry, details: Preferences.agentIslandRowDetails,
-                                 sort: Preferences.agentIslandSort)
+        store = AgentIslandStore(geometry: geometry, details: EngineSettings.current.agentIslandRowDetails,
+                                 sort: EngineSettings.current.agentIslandSort)
         store?.groupColors = Preferences.sessionGroupColors()   // #2061: before the groups, whose publish the window reads it on
-        store?.hideEmptyGroups = Preferences.agentIslandHideEmptyGroups   // #2106: the same
+        store?.hideEmptyGroups = EngineSettings.current.agentIslandHideEmptyGroups   // #2106: the same
         store?.sessionGroups = Self.groups
-        store?.storedGroupCount = Preferences.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
-        store?.groupTabs = Preferences.agentIslandSidekickTabs
+        store?.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
+        store?.groupTabs = EngineSettings.current.agentIslandSidekickTabs
         onStoreChanged?()
         let poller = makePoller(), hidden = screen.hidden
         // #2163: dch's --ls-json --follow lines reach the same apply a tick's list does (parsed on the poll queue).
@@ -522,13 +522,13 @@ final class AgentIslandController {
         syncDchConfigSoon()   // #781: the pattern or the tabs may have changed
         onRowDetails?()
         guard let store else { return }
-        store.details = Preferences.agentIslandRowDetails
-        store.sort = Preferences.agentIslandSort
+        store.details = EngineSettings.current.agentIslandRowDetails
+        store.sort = EngineSettings.current.agentIslandSort
         store.groupColors = Preferences.sessionGroupColors()   // #2061: before the groups, whose publish the window reads it on
-        store.hideEmptyGroups = Preferences.agentIslandHideEmptyGroups   // #2106: the same
+        store.hideEmptyGroups = EngineSettings.current.agentIslandHideEmptyGroups   // #2106: the same
         store.sessionGroups = Self.groups
-        store.storedGroupCount = Preferences.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
-        store.groupTabs = Preferences.agentIslandSidekickTabs
+        store.storedGroupCount = EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.count   // #2062, #2070 n8
+        store.groupTabs = EngineSettings.current.agentIslandSidekickTabs
         refreshCards()
         layout()
     }
@@ -537,7 +537,7 @@ final class AgentIslandController {
     /// group (no pattern) is kept: its tab, its Move to group item, its `group = <name> =` line; a blank Sidekicks (isOff) is
     /// left out, as before #2062. Read on a Settings or phone change only (Preferences decodes the list).
     private static var groups: [SessionGroup] {
-        Preferences.agentIslandSidekickTabs ? Preferences.agentIslandSessionGroups.filter { !$0.isOff } : []
+        EngineSettings.current.agentIslandSidekickTabs ? EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff } : []
     }
 
     /// #571: a Sessions or group tab click (#1759: the group's id; nil: Sessions). Only the shown rows get cards.
@@ -1571,8 +1571,8 @@ final class AgentIslandController {
         guard store?.verbGate("create").isOK == true else { return }   // #2507
         // #1228: the Default model, read when it starts (on main: newSessionCommand's `done`); Restart/Resume never pass here.
         newSessionCommand { [weak self] command in
-            self?.spawn(in: folder, command: AgentIsland.withModel(command, model: Preferences.agentIslandDefaultModel,
-                                                                    effort: Preferences.agentIslandDefaultEffort))
+            self?.spawn(in: folder, command: AgentIsland.withModel(command, model: EngineSettings.current.agentIslandDefaultModel,
+                                                                    effort: EngineSettings.current.agentIslandDefaultEffort))
         }
     }
 
@@ -1631,14 +1631,14 @@ final class AgentIslandController {
     /// already read, and stored when a real source gave it. Nothing found: `claude`,
     /// not stored. Settings asks too, when its field appears.
     func newSessionCommand(_ done: @escaping @MainActor ([String]) -> Void) {
-        let typed = AgentIsland.shellWords(Preferences.agentIslandNewSessionCommand)
+        let typed = AgentIsland.shellWords(EngineSettings.current.agentIslandNewSessionCommand)
         guard typed.isEmpty else { done(typed); return }
         let sessions = store?.sessions ?? [], history = store?.history ?? [], read = readLiveRecords
         queue.async {
             let inferred = AgentIsland.inferredCommand(live: read(sessions), history: history)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if let inferred, Preferences.agentIslandNewSessionCommand.isEmpty {
+                    if let inferred, EngineSettings.current.agentIslandNewSessionCommand.isEmpty {
                         Preferences.agentIslandNewSessionCommand = AgentIsland.shellLine(inferred)
                     }
                     done(inferred ?? ["claude"])
@@ -1764,7 +1764,7 @@ final class AgentIslandController {
         // #1999: and with no Claude account at all, the Codex line (a Codex-only pool still shows its limits).
         // Not lazy.compactMap.first: on an Array it reads the winning harness twice (startIndex, then subscript).
         var u: AgentPlanUsage? = nil
-        if Preferences.agentIslandShowPlanUsage { for h in planHarness == "claude" ? ["claude", "codex"] : ["codex", "claude"] { if let v = planUsage(now, h) { u = Self.marked(v, line: h, focused: planHarness); break } } }
+        if EngineSettings.current.agentIslandShowPlanUsage { for h in planHarness == "claude" ? ["claude", "codex"] : ["codex", "claude"] { if let v = planUsage(now, h) { u = Self.marked(v, line: h, focused: planHarness); break } } }
         guard store.planUsage != u else { return }
         store.planUsage = u
         // #1898: the line's value moved (the pool published a sample or a reset): an open popover re-reads; no line, no popover.
@@ -2170,7 +2170,7 @@ final class AgentIslandController {
 
     /// #751 seams: the setting, the loop guard's clock, and the re-read timer.
     /// #754: Sendable, so the queue reads it again right before the send.
-    var autoAllowOn: @Sendable () -> Bool = { Preferences.agentIslandAutoAllow }
+    var autoAllowOn: @Sendable () -> Bool = { EngineSettings.current.agentIslandAutoAllow }
     var now: @MainActor () -> Date = { Date() }
     var after: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = { delay, fire in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { fire() } }
@@ -2352,7 +2352,7 @@ final class AgentIslandController {
         let colors = DchConfigWriter.colorValues(groups, colors: Preferences.sessionGroupColors())   // #2061
         let probe = controlDch, run = runDch, builds = dchBuilds, t = now(), retry = Self.dchBuildRetry, dirs = seedDirs
         // #1788: adopt only on the first check; after it the file's lines are Prosper's last write, not the user's.
-        let adopt = !Preferences.agentIslandSessionGroupsStored && !Preferences.agentIslandDchGroupsAdoptChecked
+        let adopt = !EngineSettings.current.agentIslandSessionGroupsStored && !EngineSettings.current.agentIslandDchGroupsAdoptChecked
         let replaced = groupsReplaced
         queue.async { [weak self] in
             // #1766: the lines this dch gets, after one read of the file's own group lines (only for a dch that reads
@@ -2407,9 +2407,9 @@ final class AgentIslandController {
     /// #1788: the first hop sets the checked flag whatever it carries (empty: nothing adopted); a later hop, queued by
     /// a sync captured before that flag landed, adopts nothing.
     func adoptDchGroups(_ list: [SessionGroup]) {
-        guard !Preferences.agentIslandDchGroupsAdoptChecked else { return }
+        guard !EngineSettings.current.agentIslandDchGroupsAdoptChecked else { return }
         Preferences.agentIslandDchGroupsAdoptChecked = true
-        guard !list.isEmpty, !Preferences.agentIslandSessionGroupsStored else { return }
+        guard !list.isEmpty, !EngineSettings.current.agentIslandSessionGroupsStored else { return }
         Preferences.editSessionGroups(list, now: now())
         rowDetailsChanged()
     }

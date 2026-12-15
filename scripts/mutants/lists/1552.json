@@ -5,7 +5,7 @@
   {
    "name": "ignore-pref",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "if Preferences.agentIslandShowPlanUsage { for h in",
+   "old": "if EngineSettings.current.agentIslandShowPlanUsage { for h in",
    "new": "if true { for h in",
    "expect": "killed"
   }

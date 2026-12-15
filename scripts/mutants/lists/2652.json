@@ -169,6 +169,118 @@
    "new": "static let agentIslandDefaultEffort = \"agentIslandDefaultEffortX\"",
    "expect": "killed",
    "note": "EngineHostTests.testPreferencesWritesTheReadersKey: the setter writes a name the reader does not read"
+  },
+  {
+   "name": "s3-plan-usage-unset",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "store.object(forKey: Key.agentIslandShowPlanUsage) as? Bool ?? true",
+   "new": "store.object(forKey: Key.agentIslandShowPlanUsage) as? Bool ?? false",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues: #1552 the plan usage line is on when unset"
+  },
+  {
+   "name": "s3-sort-key-renamed",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "static let agentIslandSort = \"agentIslandSort\"",
+   "new": "static let agentIslandSort = \"agentIslandSortOrder\"",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues: the name is the literal Preferences used, and a stored sort reads back"
+  },
+  {
+   "name": "s3-sort-unset",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "AgentIslandSort(raw: store.string(forKey: Key.agentIslandSort))",
+   "new": "AgentIslandSort(raw: \"activity\")",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues: #1913 unset sorts by name"
+  },
+  {
+   "name": "s3-row-toggle-reads-another-key",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "merged: on(Key.agentIslandShowMerged, d.merged),",
+   "new": "merged: on(Key.agentIslandShowOpenPRs, d.merged),",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues: every toggle is stored against its default, so the merged toggle read from the open PRs key differs"
+  },
+  {
+   "name": "s3-row-details-lose-the-default-model",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "            defaultModel: agentIslandDefaultModel,\n",
+   "new": "            defaultModel: \"\",\n",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues: the row details carry the stored Default model (#1455)"
+  },
+  {
+   "name": "s3-new-session-command-unset",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "store.string(forKey: Key.agentIslandNewSessionCommand) ?? \"\"",
+   "new": "store.string(forKey: Key.agentIslandNewSessionCommand) ?? \"claude\"",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues: #606 unset reads empty (inferred, else claude, decided by the caller)"
+  },
+  {
+   "name": "s3-adopt-checked-inverted",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "store.bool(forKey: Key.agentIslandDchGroupsAdoptChecked)",
+   "new": "!store.bool(forKey: Key.agentIslandDchGroupsAdoptChecked)",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheServerAndHarnessDefaultsThenTheWrittenValues: #1788 unset reads false, stored true reads true"
+  },
+  {
+   "name": "s3-island-dirs-read-the-app-isolation",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "isolate: EngineSettings.current.isolateRemoteSessions,",
+   "new": "isolate: Preferences.isolateRemoteSessions,",
+   "expect": "killed",
+   "note": "EngineHostTests.testAgentIslandReadsFollowASwappedHostStore (isolation on in the swapped store only) and testNoEngineFolderUsesAPreferencesAccessor (AgentIslandModel.swift by line)"
+  },
+  {
+   "name": "s3-island-dirs-read-the-app-pick",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "socketDirs(source: AgentIslandSource(raw: EngineSettings.current.agentIslandSessions),",
+   "new": "socketDirs(source: AgentIslandSource(raw: Preferences.agentIslandSessions),",
+   "expect": "killed",
+   "note": "EngineHostTests.testAgentIslandReadsFollowASwappedHostStore (Remote only and This Mac only picks in the swapped store) and testNoEngineFolderUsesAPreferencesAccessor"
+  },
+  {
+   "name": "s3-follow-theme-reads-the-app-store",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandView.swift",
+   "old": "static var follows: Bool { EngineSettings.current.agentIslandFollowsTheme }",
+   "new": "static var follows: Bool { Preferences.agentIslandFollowsTheme }",
+   "expect": "killed",
+   "note": "EngineHostTests.testAgentIslandReadsFollowASwappedHostStore (both values in the swapped store) and testNoEngineFolderUsesAPreferencesAccessor"
+  },
+  {
+   "name": "s3-guard-island-read-back",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "var autoAllowOn: @Sendable () -> Bool = { EngineSettings.current.agentIslandAutoAllow }",
+   "new": "var autoAllowOn: @Sendable () -> Bool = { Preferences.agentIslandAutoAllow }",
+   "expect": "killed",
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: a read in the moved AgentIsland folder fails by file and line (the same value in Prosper, so only the guard sees it)"
+  },
+  {
+   "name": "s3-guard-second-pane-write",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPane.swift",
+   "old": "static func pickTerminal(_ t: AgentTerminal) { Preferences.agentIslandTerminal = t.rawValue }",
+   "new": "static func pickTerminal(_ t: AgentTerminal) { Preferences.agentIslandTerminal = t.rawValue; Preferences.agentIslandTerminal = t.rawValue }",
+   "expect": "killed",
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: each listed write site once, a second one is a new write"
+  },
+  {
+   "name": "s3-guard-listed-write-gone",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "        Preferences.removeRetiredRowDetailKeys()   // #762\n",
+   "new": "",
+   "expect": "killed",
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: a listed write that no longer occurs is a stale row"
+  },
+  {
+   "name": "s3-app-key-split-from-the-reader",
+   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "old": "static let agentIslandNewSessionCommand = EngineSettings.Key.agentIslandNewSessionCommand",
+   "new": "static let agentIslandNewSessionCommand = \"agentIslandNewSessionCmd\"",
+   "expect": "killed",
+   "note": "EngineHostTests.testPreferencesWritesTheReadersKey: the setter writes a name the reader does not read"
   }
  ],
  "refused": [

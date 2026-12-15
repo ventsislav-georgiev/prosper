@@ -393,42 +393,42 @@ enum Preferences {
         // #532: the last live status seq sent; per Mac, so not in SyncedKeys.
         static let liveStatusSeq = "liveStatusSeq"
         // Agent Island (#474): which socket dirs it lists while isolation is on.
-        static let agentIslandSessions = "agentIslandSessions"
+        static let agentIslandSessions = EngineSettings.Key.agentIslandSessions
         // #500: what a row click does (AgentIslandClick) and the terminal it opens (AgentTerminal).
-        static let agentIslandClick = "agentIslandClick"
-        static let agentIslandTerminal = "agentIslandTerminal"
+        static let agentIslandClick = EngineSettings.Key.agentIslandClick
+        static let agentIslandTerminal = EngineSettings.Key.agentIslandTerminal
         // #534: the row details the island draws (AgentIslandRowDetails); per Mac,
         // so not in SyncedKeys.
-        static let agentIslandShowAgents = "agentIslandShowAgents"
-        static let agentIslandShowShells = "agentIslandShowShells"   // #1558
-        static let agentIslandShowQuestions = "agentIslandShowQuestions"   // #2138
-        static let agentIslandShowOpenPRs = "agentIslandShowOpenPRs"
-        static let agentIslandShowMerged = "agentIslandShowMerged"
+        static let agentIslandShowAgents = EngineSettings.Key.agentIslandShowAgents
+        static let agentIslandShowShells = EngineSettings.Key.agentIslandShowShells   // #1558
+        static let agentIslandShowQuestions = EngineSettings.Key.agentIslandShowQuestions   // #2138
+        static let agentIslandShowOpenPRs = EngineSettings.Key.agentIslandShowOpenPRs
+        static let agentIslandShowMerged = EngineSettings.Key.agentIslandShowMerged
         // #1455: the rest of the row's parts; per Mac too.
-        static let agentIslandShowModel = "agentIslandShowModel"
-        static let agentIslandShowEffort = "agentIslandShowEffort"
-        static let agentIslandShowState = "agentIslandShowState"
-        static let agentIslandShowAge = "agentIslandShowAge"
-        static let agentIslandShowShortcut = "agentIslandShowShortcut"
+        static let agentIslandShowModel = EngineSettings.Key.agentIslandShowModel
+        static let agentIslandShowEffort = EngineSettings.Key.agentIslandShowEffort
+        static let agentIslandShowState = EngineSettings.Key.agentIslandShowState
+        static let agentIslandShowAge = EngineSettings.Key.agentIslandShowAge
+        static let agentIslandShowShortcut = EngineSettings.Key.agentIslandShowShortcut
         // #571: the list order (AgentIslandSort) and the Sessions / Sidekicks
         // tabs; per Mac, so not in SyncedKeys.
-        static let agentIslandSort = "agentIslandSort"
-        static let agentIslandSidekickTabs = "agentIslandSidekickTabs"
+        static let agentIslandSort = EngineSettings.Key.agentIslandSort
+        static let agentIslandSidekickTabs = EngineSettings.Key.agentIslandSidekickTabs
         static let agentIslandSidekickPattern = EngineSettings.Key.agentIslandSidekickPattern
         static let agentIslandSidekickPatternUpdated = EngineSettings.Key.agentIslandSidekickPatternUpdated
         static let agentIslandSessionGroups = EngineSettings.Key.agentIslandSessionGroups   // #1757: JSON [SessionGroup], per Mac
-        static let agentIslandHideEmptyGroups = "agentIslandHideEmptyGroups"   // #2106: Bool, per Mac
+        static let agentIslandHideEmptyGroups = EngineSettings.Key.agentIslandHideEmptyGroups   // #2106: Bool, per Mac
         static let agentIslandSessionGroupsUpdated = EngineSettings.Key.agentIslandSessionGroupsUpdated   // #1756: ms, per Mac
-        static let agentIslandDchGroupsAdoptChecked = "agentIslandDchGroupsAdoptChecked"   // #1788: Bool, per Mac
+        static let agentIslandDchGroupsAdoptChecked = EngineSettings.Key.agentIslandDchGroupsAdoptChecked   // #1788: Bool, per Mac
         static let agentIslandSessionGroupAutoColors = EngineSettings.Key.agentIslandSessionGroupAutoColors   // #2061: [id: "#RRGGBB"], per Mac
-        static let agentIslandNewSessionCommand = "agentIslandNewSessionCommand"   // #606
+        static let agentIslandNewSessionCommand = EngineSettings.Key.agentIslandNewSessionCommand   // #606
         static let agentIslandCodexCommand = EngineSettings.Key.agentIslandCodexCommand   // #1997; #2652: one name, the engine reader's
         static let agentIslandDefaultModel = EngineSettings.Key.agentIslandDefaultModel   // #1228, per Mac
         static let agentIslandDefaultEffort = EngineSettings.Key.agentIslandDefaultEffort   // #1454, per Mac
         // #1820: agentIslandSidekickSuffix and agentIslandSidekickPrompt (#847) are no longer read; a stored value stays.
-        static let agentIslandAutoAllow = "agentIslandAutoAllow"   // #751, per Mac
-        static let agentIslandFollowsTheme = "agentIslandFollowsTheme"   // #1452, per Mac
-        static let agentIslandShowPlanUsage = "agentIslandShowPlanUsage"   // #1552, per Mac
+        static let agentIslandAutoAllow = EngineSettings.Key.agentIslandAutoAllow   // #751, per Mac
+        static let agentIslandFollowsTheme = EngineSettings.Key.agentIslandFollowsTheme   // #1452, per Mac
+        static let agentIslandShowPlanUsage = EngineSettings.Key.agentIslandShowPlanUsage   // #1552, per Mac
         static let xrayFollowsTheme = "xrayFollowsTheme"   // #2041, per Mac
         // #828: the Agent Sessions window's collapsed sidebar sections (titles); per Mac, not in SyncedKeys.
         static let agentWindowCollapsedSections = "agentWindowCollapsedSections"
@@ -1201,13 +1201,13 @@ enum Preferences {
     /// Agent Island's "Show sessions" raw value (`AgentIslandSource`); unset or
     /// unknown reads as all sessions. Only matters while isolation is on.
     static var agentIslandSessions: String? {
-        get { defaults.string(forKey: Keys.agentIslandSessions) }
+        get { EngineSettings(store: defaults).agentIslandSessions }
         set { defaults.set(newValue, forKey: Keys.agentIslandSessions) }
     }
 
     /// Agent Island's row-click raw value (`AgentIslandClick`); unset reads as sessions (#1736).
     static var agentIslandClick: String? {
-        get { defaults.string(forKey: Keys.agentIslandClick) }
+        get { EngineSettings(store: defaults).agentIslandClick }
         set { defaults.set(newValue, forKey: Keys.agentIslandClick) }
     }
 
@@ -1300,7 +1300,7 @@ enum Preferences {
     /// Agent Island's terminal raw value (`AgentTerminal`); unset or uninstalled
     /// reads as Ghostty when installed, else Terminal.
     static var agentIslandTerminal: String? {
-        get { defaults.string(forKey: Keys.agentIslandTerminal) }
+        get { EngineSettings(store: defaults).agentIslandTerminal }
         set { defaults.set(newValue, forKey: Keys.agentIslandTerminal) }
     }
 
@@ -1308,24 +1308,7 @@ enum Preferences {
     /// `AgentIslandRowDetails()`'s default; a set writes only the keys that
     /// changed, so an untouched toggle keeps following the default.
     static var agentIslandRowDetails: AgentIslandRowDetails {
-        get {
-            let d = AgentIslandRowDetails()
-            func on(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
-            return AgentIslandRowDetails(
-                agents: on(Keys.agentIslandShowAgents, d.agents),
-                openPRs: on(Keys.agentIslandShowOpenPRs, d.openPRs),
-                merged: on(Keys.agentIslandShowMerged, d.merged),
-                model: on(Keys.agentIslandShowModel, d.model),
-                effort: on(Keys.agentIslandShowEffort, d.effort),
-                state: on(Keys.agentIslandShowState, d.state),
-                age: on(Keys.agentIslandShowAge, d.age),
-                shortcut: on(Keys.agentIslandShowShortcut, d.shortcut),
-                shells: on(Keys.agentIslandShowShells, d.shells),
-                questions: on(Keys.agentIslandShowQuestions, d.questions),
-                // #1455: the rows compare against these (read here, so the pure functions never read defaults).
-                defaultModel: agentIslandDefaultModel,
-                defaultEffort: agentIslandDefaultEffort)
-        }
+        get { EngineSettings(store: defaults).agentIslandRowDetails }   // #2652: the engine reader's rule
         set {
             let old = agentIslandRowDetails
             func put(_ new: Bool, _ was: Bool, _ key: String) { if new != was { defaults.set(new, forKey: key) } }
@@ -1356,20 +1339,20 @@ enum Preferences {
 
     /// #571: Agent Island's sort; unset or unknown reads as last activity.
     static var agentIslandSort: AgentIslandSort {
-        get { AgentIslandSort(raw: defaults.string(forKey: Keys.agentIslandSort)) }
+        get { EngineSettings(store: defaults).agentIslandSort }
         set { defaults.set(newValue.rawValue, forKey: Keys.agentIslandSort) }
     }
 
     /// #571: the Sessions / Sidekicks tabs; off when unset.
     static var agentIslandSidekickTabs: Bool {
-        get { defaults.bool(forKey: Keys.agentIslandSidekickTabs) }
+        get { EngineSettings(store: defaults).agentIslandSidekickTabs }
         set { defaults.set(newValue, forKey: Keys.agentIslandSidekickTabs) }
     }
 
     /// #2106: Settings > Session list > Hide empty groups: the sidebar leaves out a group with no sessions; off when unset
     /// (operator 2026-11-28: every group shows, so its "\u{22EF}" can start a session in it).
     static var agentIslandHideEmptyGroups: Bool {
-        get { defaults.bool(forKey: Keys.agentIslandHideEmptyGroups) }
+        get { EngineSettings(store: defaults).agentIslandHideEmptyGroups }
         set { defaults.set(newValue, forKey: Keys.agentIslandHideEmptyGroups) }
     }
 
@@ -1402,7 +1385,7 @@ enum Preferences {
     /// #1788: the dch file's group lines were checked for adoption once (the first sync with a dch that reads them),
     /// whatever that found; after it the file holds Prosper's own lines, never the user's. Per Mac.
     static var agentIslandDchGroupsAdoptChecked: Bool {
-        get { defaults.bool(forKey: Keys.agentIslandDchGroupsAdoptChecked) }
+        get { EngineSettings(store: defaults).agentIslandDchGroupsAdoptChecked }
         set { defaults.set(newValue, forKey: Keys.agentIslandDchGroupsAdoptChecked) }
     }
 
@@ -1510,7 +1493,7 @@ enum Preferences {
     /// #606: what New session runs, as typed; "" = unset (inferred, else claude).
     /// Stored trimmed; empty removes the key.
     static var agentIslandNewSessionCommand: String {
-        get { defaults.string(forKey: Keys.agentIslandNewSessionCommand) ?? "" }
+        get { EngineSettings(store: defaults).agentIslandNewSessionCommand }
         set {
             let v = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if v.isEmpty { defaults.removeObject(forKey: Keys.agentIslandNewSessionCommand) }
@@ -1793,13 +1776,13 @@ enum Preferences {
 
     /// #751: Always allow permission prompts; off when unset.
     static var agentIslandAutoAllow: Bool {
-        get { defaults.bool(forKey: Keys.agentIslandAutoAllow) }
+        get { EngineSettings(store: defaults).agentIslandAutoAllow }
         set { defaults.set(newValue, forKey: Keys.agentIslandAutoAllow) }
     }
 
     /// #1452: Agent Island's inks follow the theme (#1375); off when unset, the island's own colours.
     static var agentIslandFollowsTheme: Bool {
-        get { defaults.bool(forKey: Keys.agentIslandFollowsTheme) }
+        get { EngineSettings(store: defaults).agentIslandFollowsTheme }
         set { defaults.set(newValue, forKey: Keys.agentIslandFollowsTheme) }
     }
 
@@ -1811,7 +1794,7 @@ enum Preferences {
 
     /// #1552: the island's plan usage line (#1537); on when unset.
     static var agentIslandShowPlanUsage: Bool {
-        get { defaults.object(forKey: Keys.agentIslandShowPlanUsage) as? Bool ?? true }
+        get { EngineSettings(store: defaults).agentIslandShowPlanUsage }
         set { defaults.set(newValue, forKey: Keys.agentIslandShowPlanUsage) }
     }
 

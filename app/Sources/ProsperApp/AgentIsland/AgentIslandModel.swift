@@ -841,8 +841,8 @@ enum AgentIsland {
     }
 
     static func liveSocketDirs() -> [String] {
-        socketDirs(source: AgentIslandSource(raw: Preferences.agentIslandSessions),
-                   isolate: Preferences.isolateRemoteSessions,
+        socketDirs(source: AgentIslandSource(raw: EngineSettings.current.agentIslandSessions),
+                   isolate: EngineSettings.current.isolateRemoteSessions,
                    defaultDir: DchCommand.defaultSocketDir, isolatedDir: DchCommand.isolatedSocketDir)
     }
 

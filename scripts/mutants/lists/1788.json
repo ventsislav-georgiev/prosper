@@ -5,8 +5,8 @@
   {
    "name": "once_capture",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "let adopt = !Preferences.agentIslandSessionGroupsStored && !Preferences.agentIslandDchGroupsAdoptChecked",
-   "new": "let adopt = !Preferences.agentIslandSessionGroupsStored",
+   "old": "let adopt = !EngineSettings.current.agentIslandSessionGroupsStored && !EngineSettings.current.agentIslandDchGroupsAdoptChecked",
+   "new": "let adopt = !EngineSettings.current.agentIslandSessionGroupsStored",
    "expect": "killed"
   },
   {
@@ -26,7 +26,7 @@
   {
    "name": "no_late_guard",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "        guard !Preferences.agentIslandDchGroupsAdoptChecked else { return }\n",
+   "old": "        guard !EngineSettings.current.agentIslandDchGroupsAdoptChecked else { return }\n",
    "new": "",
    "expect": "killed"
   },

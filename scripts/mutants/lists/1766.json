@@ -5,14 +5,14 @@
   {
    "name": "adopt-never",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "let adopt = !Preferences.agentIslandSessionGroupsStored && !Preferences.agentIslandDchGroupsAdoptChecked",
+   "old": "let adopt = !EngineSettings.current.agentIslandSessionGroupsStored && !EngineSettings.current.agentIslandDchGroupsAdoptChecked",
    "new": "let adopt = false",
    "expect": "killed"
   },
   {
    "name": "adopt-always",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "let adopt = !Preferences.agentIslandSessionGroupsStored && !Preferences.agentIslandDchGroupsAdoptChecked",
+   "old": "let adopt = !EngineSettings.current.agentIslandSessionGroupsStored && !EngineSettings.current.agentIslandDchGroupsAdoptChecked",
    "new": "let adopt = true",
    "expect": "killed"
   },
@@ -33,7 +33,7 @@
   {
    "name": "adopt-over-stored",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "guard !list.isEmpty, !Preferences.agentIslandSessionGroupsStored else { return }",
+   "old": "guard !list.isEmpty, !EngineSettings.current.agentIslandSessionGroupsStored else { return }",
    "new": "guard !list.isEmpty else { return }",
    "expect": "killed"
   },

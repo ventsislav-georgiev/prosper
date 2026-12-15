@@ -224,6 +224,18 @@ final class EngineHostTests: XCTestCase {
             (K.agentIslandSidekickPatternUpdated, "agentIslandSidekickPatternUpdated"),
             (K.agentIslandSessionGroups, "agentIslandSessionGroups"), (K.agentIslandSessionGroupsUpdated, "agentIslandSessionGroupsUpdated"),
             (K.agentIslandSessionGroupAutoColors, "agentIslandSessionGroupAutoColors"),
+            // #2652 slice 3: the AgentIsland folder's.
+            (K.agentIslandSessions, "agentIslandSessions"), (K.agentIslandClick, "agentIslandClick"),
+            (K.agentIslandTerminal, "agentIslandTerminal"), (K.agentIslandShowAgents, "agentIslandShowAgents"),
+            (K.agentIslandShowShells, "agentIslandShowShells"), (K.agentIslandShowQuestions, "agentIslandShowQuestions"),
+            (K.agentIslandShowOpenPRs, "agentIslandShowOpenPRs"), (K.agentIslandShowMerged, "agentIslandShowMerged"),
+            (K.agentIslandShowModel, "agentIslandShowModel"), (K.agentIslandShowEffort, "agentIslandShowEffort"),
+            (K.agentIslandShowState, "agentIslandShowState"), (K.agentIslandShowAge, "agentIslandShowAge"),
+            (K.agentIslandShowShortcut, "agentIslandShowShortcut"), (K.agentIslandSort, "agentIslandSort"),
+            (K.agentIslandSidekickTabs, "agentIslandSidekickTabs"), (K.agentIslandHideEmptyGroups, "agentIslandHideEmptyGroups"),
+            (K.agentIslandDchGroupsAdoptChecked, "agentIslandDchGroupsAdoptChecked"),
+            (K.agentIslandNewSessionCommand, "agentIslandNewSessionCommand"), (K.agentIslandAutoAllow, "agentIslandAutoAllow"),
+            (K.agentIslandFollowsTheme, "agentIslandFollowsTheme"), (K.agentIslandShowPlanUsage, "agentIslandShowPlanUsage"),
         ]
         defer { for (_, k) in names { s.removeObject(forKey: k) } }
         for (name, literal) in names { XCTAssertEqual(name, literal, "the name Preferences used") }
@@ -260,6 +272,19 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(e.agentIslandSessionGroupsUpdated, 0)
         XCTAssertEqual(e.sessionGroupAutoColors, [:])
         XCTAssertTrue(e.legacyRefusal("") == nil, "no list stored: nothing is refused")
+        // #2652 slice 3, unset.
+        XCTAssertTrue(e.agentIslandSessions == nil, "Show sessions unset: nil (all)")
+        XCTAssertTrue(e.agentIslandClick == nil, "row click unset: nil (sessions)")
+        XCTAssertTrue(e.agentIslandTerminal == nil, "terminal unset: nil (the fallback)")
+        XCTAssertEqual(e.agentIslandRowDetails, AgentIslandRowDetails(), "every toggle its default, no Default model or effort")
+        XCTAssertEqual(e.agentIslandSort, .name, "#1913: unset sorts by name")
+        XCTAssertFalse(e.agentIslandSidekickTabs)
+        XCTAssertFalse(e.agentIslandHideEmptyGroups)
+        XCTAssertFalse(e.agentIslandDchGroupsAdoptChecked)
+        XCTAssertEqual(e.agentIslandNewSessionCommand, "")
+        XCTAssertFalse(e.agentIslandAutoAllow)
+        XCTAssertFalse(e.agentIslandFollowsTheme)
+        XCTAssertTrue(e.agentIslandShowPlanUsage, "#1552: on when unset")
 
         // Written: the value read back.
         let model = try XCTUnwrap(AgentModelRegistry.models.last?.id)
@@ -312,6 +337,38 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(e.agentIslandSessionGroupsUpdated, 42)
         XCTAssertEqual(e.sessionGroupAutoColors, ["sidekicks": "#112233"])
 
+        // #2652 slice 3, written: each toggle stored against its default, so a key read from the wrong name fails.
+        s.set("remote", forKey: "agentIslandSessions")
+        s.set("terminal", forKey: "agentIslandClick")
+        s.set("example-terminal", forKey: "agentIslandTerminal")
+        let d = AgentIslandRowDetails()
+        let toggles: [(String, WritableKeyPath<AgentIslandRowDetails, Bool>)] = [
+            ("agentIslandShowAgents", \.agents), ("agentIslandShowOpenPRs", \.openPRs), ("agentIslandShowMerged", \.merged),
+            ("agentIslandShowModel", \.model), ("agentIslandShowEffort", \.effort), ("agentIslandShowState", \.state),
+            ("agentIslandShowAge", \.age), ("agentIslandShowShortcut", \.shortcut), ("agentIslandShowShells", \.shells),
+            ("agentIslandShowQuestions", \.questions)]
+        var flipped = d
+        for (k, path) in toggles { s.set(!d[keyPath: path], forKey: k); flipped[keyPath: path] = !d[keyPath: path] }
+        flipped.defaultModel = "opus"   // the stored Default model and effort above
+        flipped.defaultEffort = "high"
+        s.set("activity", forKey: "agentIslandSort")
+        for k in ["agentIslandSidekickTabs", "agentIslandHideEmptyGroups", "agentIslandDchGroupsAdoptChecked",
+                  "agentIslandAutoAllow", "agentIslandFollowsTheme"] { s.set(true, forKey: k) }
+        s.set(false, forKey: "agentIslandShowPlanUsage")
+        s.set("headroom wrap claude", forKey: "agentIslandNewSessionCommand")
+        XCTAssertEqual(e.agentIslandSessions, "remote")
+        XCTAssertEqual(e.agentIslandClick, "terminal")
+        XCTAssertEqual(e.agentIslandTerminal, "example-terminal")
+        XCTAssertEqual(e.agentIslandRowDetails, flipped, "every toggle read under its own key, the Default model and effort with it")
+        XCTAssertEqual(e.agentIslandSort, .activity)
+        XCTAssertTrue(e.agentIslandSidekickTabs)
+        XCTAssertTrue(e.agentIslandHideEmptyGroups)
+        XCTAssertTrue(e.agentIslandDchGroupsAdoptChecked)
+        XCTAssertTrue(e.agentIslandAutoAllow)
+        XCTAssertTrue(e.agentIslandFollowsTheme)
+        XCTAssertFalse(e.agentIslandShowPlanUsage)
+        XCTAssertEqual(e.agentIslandNewSessionCommand, "headroom wrap claude")
+
         // A stored list: the groups read it, the pattern is its first non-manual group's, and 0x2d's refusal reads it.
         let list = [SessionGroup(id: "g1", name: "Manual", pattern: ""), SessionGroup(id: "g2", name: "QA", pattern: "-qa"),
                     SessionGroup(id: "g3", name: "Bots", pattern: "-bot")]
@@ -333,6 +390,14 @@ final class EngineHostTests: XCTestCase {
         Preferences.agentIslandDefaultEffort = "low"
         XCTAssertEqual(EngineSettings(store: EngineHost.standard.defaults).agentIslandDefaultEffort, "low")
         XCTAssertEqual(Preferences.agentIslandDefaultEffort, "low")
+        // #2652 slice 3: the same for an AgentIsland setting the Settings pane writes and the controller reads.
+        let command = Preferences.agentIslandNewSessionCommand, plan = Preferences.agentIslandShowPlanUsage
+        defer { Preferences.agentIslandNewSessionCommand = command; Preferences.agentIslandShowPlanUsage = plan }
+        Preferences.agentIslandNewSessionCommand = "  claude --chrome  "
+        XCTAssertEqual(EngineSettings(store: EngineHost.standard.defaults).agentIslandNewSessionCommand, "claude --chrome",
+                       "stored trimmed by the setter, read by the reader")
+        Preferences.agentIslandShowPlanUsage = !plan
+        XCTAssertEqual(EngineSettings(store: EngineHost.standard.defaults).agentIslandShowPlanUsage, !plan)
     }
 
     /// #2652 slice 2: Server sites read the host's store. Each is read twice with the scratch value flipped, so the
@@ -371,6 +436,35 @@ final class EngineHostTests: XCTestCase {
     }
 
     /// Prosper's adapter keeps the subsystem each engine category logged under before #2640.
+    /// #2652 slice 3: AgentIsland sites read the host's store: the poller's socket dirs (Show sessions and Remote
+    /// Terminal's isolation) and the island's Follow theme switch. Each is read with the scratch value flipped, so the
+    /// answer follows the swapped store whatever the app's store holds; the app's store is never written.
+    @MainActor
+    func testAgentIslandReadsFollowASwappedHostStore() throws {
+        let s = scratchDefaults("engine-settings-island-sites")
+        let keys = ["agentIslandSessions", "isolateRemoteSessions", "agentIslandFollowsTheme"]
+        defer { for k in keys { s.removeObject(forKey: k) } }
+        let mine = DchCommand.defaultSocketDir, isolated = DchCommand.isolatedSocketDir
+        XCTAssertNotEqual(mine, isolated, "the two dirs differ, so the pick shows")
+        EngineHost.current.defaults = s
+
+        s.set(true, forKey: "isolateRemoteSessions")
+        s.set("remote", forKey: "agentIslandSessions")
+        XCTAssertEqual(AgentIsland.liveSocketDirs(), [isolated], "Show sessions: Remote only")
+        s.set("mac", forKey: "agentIslandSessions")
+        XCTAssertEqual(AgentIsland.liveSocketDirs(), [mine], "Show sessions: This Mac only")
+        s.removeObject(forKey: "agentIslandSessions")
+        XCTAssertEqual(AgentIsland.liveSocketDirs(), [mine, isolated], "unset: all sessions")
+        s.set(false, forKey: "isolateRemoteSessions")
+        s.set("remote", forKey: "agentIslandSessions")
+        XCTAssertEqual(AgentIsland.liveSocketDirs(), [mine], "isolation off: one dir, whatever the pick")
+        for on in [true, false] {
+            s.set(on, forKey: "agentIslandFollowsTheme")
+            XCTAssertEqual(AgentIslandInk.follows, on, "the island's Follow theme")
+        }
+        XCTAssertTrue(Preferences.defaults.string(forKey: "agentIslandSessions") != "remote", "the app's store is not written")
+    }
+
     func testProsperLogKeepsTodaysSubsystems() {
         let pairs = ["DchServer": "com.prosper.app", "ccpool": "com.prosper.app", "JSONL": "com.prosper.app",
                      "LLMServer": "com.prosper.app", "BunHarness": "com.prosper.app", "CodexHarness": "com.prosper.app",
@@ -519,11 +613,22 @@ final class EngineHostTests: XCTestCase {
     /// are listed by file and name in `writes`, each exactly once; any other site, a read included, fails.
     /// - Server/DchConnection.swift adoptSidekickPattern, adoptSessionGroups: the phone's 0x2d and 0x2f adopts store
     ///   the winner. sessionGroupColors: it stores the Automatic colours it hands out (#2061) as it reads them.
+    /// - #2652 slice 3, AgentIsland: the Settings pane's commits and picks (AgentIslandPane: the Default model and effort,
+    ///   Always allow, the New session and Codex commands, the terminal, Show sessions, the row click), the controller's
+    ///   inferred New session command, the dch-groups adopt flag and adopt (editSessionGroups), the retired row-detail
+    ///   keys' removal, and sessionGroupColors (stores the Automatic colours; four call sites, one entry each).
     func testNoEngineFolderUsesAPreferencesAccessor() throws {
-        let moved: Set<String> = ["AgentPool", "Server", "Harness", "SessionBackend"]
-        let writes = ["Server/DchConnection.swift adoptSessionGroups", "Server/DchConnection.swift adoptSidekickPattern",
-                      "Server/DchConnection.swift sessionGroupColors"]
-        let left = ["AgentIsland": 58, "AgentWindow": 89, "Control": 108]
+        let moved: Set<String> = ["AgentPool", "Server", "Harness", "SessionBackend", "AgentIsland"]
+        let island = "AgentIsland/AgentIslandController.swift", pane = "AgentIsland/AgentIslandPane.swift"
+        let writes = (["Server/DchConnection.swift adoptSessionGroups", "Server/DchConnection.swift adoptSidekickPattern",
+                       "Server/DchConnection.swift sessionGroupColors",
+                       "\(island) agentIslandDchGroupsAdoptChecked", "\(island) agentIslandNewSessionCommand",
+                       "\(island) editSessionGroups", "\(island) removeRetiredRowDetailKeys"]
+                      + Array(repeating: "\(island) sessionGroupColors", count: 4)
+                      + ["agentIslandAutoAllow", "agentIslandClick", "agentIslandCodexCommand", "agentIslandDefaultEffort",
+                         "agentIslandDefaultModel", "agentIslandNewSessionCommand", "agentIslandSessions",
+                         "agentIslandTerminal"].map { "\(pane) \($0)" }).sorted()
+        let left = ["AgentWindow": 89, "Control": 108]
         let accessor = try NSRegularExpression(pattern: #"\bPreferences\s*\.\s*([a-z_][A-Za-z0-9_]*)"#)
         var movedHits: [String] = [], writeHits: [String] = [], counts: [String: Int] = [:]
         let sources = try engineSources()

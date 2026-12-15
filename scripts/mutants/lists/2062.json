@@ -33,8 +33,8 @@
   {
    "name": "manual-group-filtered",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "Preferences.agentIslandSessionGroups.filter { !$0.isOff } : []",
-   "new": "Preferences.agentIslandSessionGroups.filter { !$0.isOff && !$0.isManual } : []",
+   "old": "EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff } : []",
+   "new": "EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff && !$0.isManual } : []",
    "expect": "killed"
   },
   {
@@ -110,7 +110,7 @@
   {
    "name": "group-tabs-not-set",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "        store.groupTabs = Preferences.agentIslandSidekickTabs\n",
+   "old": "        store.groupTabs = EngineSettings.current.agentIslandSidekickTabs\n",
    "new": "",
    "expect": "killed"
   },
@@ -131,8 +131,8 @@
   {
    "name": "blank-sidekicks-tab",
    "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
-   "old": "Preferences.agentIslandSessionGroups.filter { !$0.isOff } : []",
-   "new": "Preferences.agentIslandSessionGroups : []",
+   "old": "EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff } : []",
+   "new": "EngineSettings.current.agentIslandSessionGroups : []",
    "expect": "killed"
   },
   {
