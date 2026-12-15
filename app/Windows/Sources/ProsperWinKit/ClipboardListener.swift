@@ -678,19 +678,44 @@ public final class ClipboardListener {
     /// `WindowsLiveSettings.apply`; nil `settings` (no data folder for it, the self-test) is the default cap.
     /// #2610 (QA q1610 n1): once the store has loaded, `settings.keepStoredHistory` raises a fallback cap (no valid
     /// cap read yet in this run) to the stored history's size, so a bad cap at startup never trims it. `keySource` is
-    /// a seam (the rows run on the Mac, where DPAPI fails closed); the shell passes none.
+    /// a seam (the rows run on the Mac, where DPAPI fails closed); the shell passes none. #2593: `persistDelay` is the
+    /// burst delay, `ClipboardIndexHold.heldDelay` in a held test run (main.swift startClipboard).
     public static func makeStore(in folder: DataFolder, settings: WindowsSettingsFile? = nil,
-                                 keySource: ClipboardCrypto.KeySource? = nil) -> ClipboardStore {
+                                 keySource: ClipboardCrypto.KeySource? = nil,
+                                 persistDelay: TimeInterval = ClipboardStore.burstDelay) -> ClipboardStore {
         let cap = settings?.maxItemsSource()
         let store = ClipboardStore(dir: folder.clipboardDir,
                                    keySource: keySource ?? WindowsDeviceKey.keySource(at: folder.deviceKeyFile),
                                    maxItems: cap ?? { SettingsKeys.Defaults.clipboardHistoryMaxItems },
-                                   persistDelay: ClipboardStore.burstDelay)
+                                   persistDelay: persistDelay)
         if let settings, settings.keepStoredHistory(unpinnedRows: store.items.filter { !$0.pinned }.count) {
             // The source keeps the last cap it gave for when `settings` is gone: give the raised one now.
             _ = cap?()
         }
         return store
+    }
+}
+
+/// #2593 (from the #2569 review): the test hold on the clipboard index, so windows-core.yml's update step can show that
+/// WM_ENDSESSION itself writes a pending index.json. Held, the store's burst delay is `heldDelay` (longer than any CI
+/// run) and the shell skips its flush after the loop ends, which stands for Windows ending the process once
+/// WM_ENDSESSION returns: index.json then reaches disk only through the tray's onEndSession (WM_ENDSESSION or
+/// WM_CLOSE). Only in a test run: `variable` is "1" and PROSPER_DATA_ROOT (`UpdaterConfig.testRunVariable`) is set and
+/// not empty, so a user's environment never holds their history.
+public enum ClipboardIndexHold {
+    public static let variable = "PROSPER_TEST_HOLD_CLIPBOARD_INDEX"
+    /// One hour: no burst write fires during a held run.
+    public static let heldDelay: TimeInterval = 3_600
+
+    /// Whether `environment` holds the index (see the type's comment).
+    public static func isOn(environment: [String: String]) -> Bool {
+        guard let root = environment[UpdaterConfig.testRunVariable], !root.isEmpty else { return false }
+        return environment[variable] == "1"
+    }
+
+    /// The store's burst delay for `environment`: `heldDelay` when held, else `ClipboardStore.burstDelay`.
+    public static func persistDelay(environment: [String: String]) -> TimeInterval {
+        isOn(environment: environment) ? heldDelay : ClipboardStore.burstDelay
     }
 }
 

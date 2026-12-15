@@ -476,8 +476,14 @@ func startClipboard(owner: Int, settings: WindowsSettingsFile?) -> ClipboardList
         Console.error("prosper: clipboard history off, the data folder failed: \(error)")
         return nil
     }
+    // #2593: a held test run (ClipboardIndexHold) writes index.json only through the tray's onEndSession.
+    let environment = ProcessInfo.processInfo.environment
+    if ClipboardIndexHold.isOn(environment: environment) {
+        Console.error("prosper: clipboard index held (\(ClipboardIndexHold.variable)): written only at WM_ENDSESSION or WM_CLOSE")
+    }
+    let delay = ClipboardIndexHold.persistDelay(environment: environment)
     let listener = ClipboardListener(source: Win32ClipboardSource(owner: HWND(bitPattern: owner)),
-                                     store: ClipboardListener.makeStore(in: folder, settings: settings))
+                                     store: ClipboardListener.makeStore(in: folder, settings: settings, persistDelay: delay))
     listener.report = { Console.error("prosper: \($0)") }
     guard listener.start() else {
         Console.error("prosper: clipboard history off, AddClipboardFormatListener failed, error \(GetLastError())")
@@ -756,7 +762,13 @@ func runShell() -> Int32 {
                         onClipboardHistory: openHistory, extras: extras, drainMainQueue: { loop.pump.drain() })
     let snippets = MainActor.assumeIsolated { startSnippets(owner: owner, settings: settings) }
     let code = loop.run()
-    flush()
+    // #2593: a held test run skips this flush, as Windows may end the process once WM_ENDSESSION returns, so
+    // windows-core.yml sees only what the tray's onEndSession wrote.
+    if ClipboardIndexHold.isOn(environment: ProcessInfo.processInfo.environment) {
+        Console.error("prosper: clipboard index held: no flush after the loop")
+    } else {
+        flush()
+    }
     if settingsFile != nil { _ = KillTimer(loop.hwnd, settingsTimer) }
     MainActor.assumeIsolated { hotKeys.unbindAll() }
     if let launcher { MainActor.assumeIsolated { launcher.stop() } }

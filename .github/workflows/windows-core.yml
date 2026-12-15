@@ -430,8 +430,10 @@ jobs:
       # top-level window (class ProsperTrayWindow, FindWindowExW plus the owner pid; Get-Process cannot see it, a hidden
       # window is never a MainWindowHandle). Three runs: WM_CLOSE must end it with exit 0; WM_ENDSESSION with wParam
       # FALSE must not, then WM_QUERYENDSESSION must answer TRUE and WM_ENDSESSION (ENDSESSION_CLOSEAPP) must end it
-      # with exit 0; last, the same Setup.exe run silently over it with /CLOSEAPPLICATIONS (Restart Manager) must exit 0
-      # and the running Prosper must have exited, with code 0, so it quit on its own rather than being killed. Then
+      # with exit 0, and (#2593) a text copied before it must be a row of the index.json that WM_ENDSESSION wrote (that
+      # run holds the index, so only the WM_ENDSESSION flush can write it); last, the same Setup.exe run silently over
+      # it with /CLOSEAPPLICATIONS (Restart Manager) must exit 0 and the running Prosper must have exited, with code 0,
+      # so it quit on its own rather than being killed. Then
       # uninstall. A run whose tray window never appears fails here: that check is not skipped on a runner without a
       # notification area. Every process this step starts is waited on with a deadline and killed by its own pid on a
       # failure.
@@ -449,6 +451,45 @@ jobs:
           public static extern bool PostMessageW(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
           [DllImport("user32.dll", SetLastError = true)]
           public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+          [StructLayout(LayoutKind.Sequential)]
+          private struct DataBlob { public int Size; public IntPtr Data; }
+          [DllImport("crypt32.dll", SetLastError = true)]
+          private static extern bool CryptUnprotectData(ref DataBlob dataIn, IntPtr description, IntPtr entropy, IntPtr reserved, IntPtr prompt, uint flags, ref DataBlob dataOut);
+          [DllImport("kernel32.dll")]
+          private static extern IntPtr LocalFree(IntPtr memory);
+          // #2593: index.json's JSON, opened as the store seals it (WindowsDeviceKey, ClipboardCrypto): device.key is a
+          // DPAPI blob (user scope, CRYPTPROTECT_UI_FORBIDDEN) of 32 bytes; their lowercase hex, SHA-256'd, is the
+          // AES-GCM key; the index is nonce (12 bytes), ciphertext, tag (16 bytes).
+          public static string OpenIndex(byte[] deviceKey, byte[] index) {
+            byte[] key;
+            var input = GCHandle.Alloc(deviceKey, GCHandleType.Pinned);
+            var output = new DataBlob();
+            try {
+              var blob = new DataBlob { Size = deviceKey.Length, Data = input.AddrOfPinnedObject() };
+              if (!CryptUnprotectData(ref blob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 1, ref output)) {
+                throw new InvalidOperationException("CryptUnprotectData(device.key) failed, error " + Marshal.GetLastWin32Error());
+              }
+              key = new byte[output.Size];
+              Marshal.Copy(output.Data, key, 0, output.Size);
+            } finally {
+              input.Free();
+              if (output.Data != IntPtr.Zero) { LocalFree(output.Data); }
+            }
+            if (key.Length != 32) { throw new InvalidOperationException("device.key unprotects to " + key.Length + " bytes, not 32"); }
+            if (index.Length < 28) { throw new InvalidOperationException("index.json is " + index.Length + " bytes, shorter than a nonce and a tag"); }
+            var secret = new System.Text.StringBuilder();
+            foreach (var b in key) { secret.Append(b.ToString("x2")); }
+            var aesKey = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret.ToString()));
+            var nonce = new byte[12];
+            var tag = new byte[16];
+            var cipher = new byte[index.Length - 28];
+            Array.Copy(index, 0, nonce, 0, 12);
+            Array.Copy(index, 12, cipher, 0, cipher.Length);
+            Array.Copy(index, index.Length - 16, tag, 0, 16);
+            var plain = new byte[cipher.Length];
+            using (var aes = new System.Security.Cryptography.AesGcm(aesKey, 16)) { aes.Decrypt(nonce, cipher, tag, plain); }
+            return System.Text.Encoding.UTF8.GetString(plain);
+          }
           '@
           $WM_CLOSE = [uint32]0x0010; $WM_QUERYENDSESSION = [uint32]0x0011; $WM_ENDSESSION = [uint32]0x0016
           $ENDSESSION_CLOSEAPP = [IntPtr]1; $SMTO_ABORTIFHUNG = [uint32]0x0002
@@ -555,7 +596,41 @@ jobs:
           if (-not $closeErr.Contains('prosper: updater off: PROSPER_DATA_ROOT is set')) { throw "the updater was not off in a test run; stderr: $closeErr" }
 
           # WM_ENDSESSION FALSE (the close was cancelled) keeps it running; QUERYENDSESSION, then ENDSESSION TRUE ends it.
-          $run = Start-Prosper 'endsession'
+          # #2593 (from the #2569 review): and WM_ENDSESSION itself writes the text copied before it to index.json. This
+          # run has a data root of its own and PROSPER_TEST_HOLD_CLIPBOARD_INDEX=1 (ClipboardIndexHold): the store's
+          # burst write never fires and the shell skips its flush after the loop, as when Windows ends the process once
+          # WM_ENDSESSION returns, so only the tray's onEndSession can write index.json. The index is sealed with the
+          # DPAPI device key; OpenIndex opens it as the runner's user and the copied text must be one row's preview.
+          $endData = Join-Path (Join-Path $env:RUNNER_TEMP 'prosper-endsession-data') 'Prosper'
+          $endIndex = Join-Path $endData 'clipboard\index.json'
+          if (Test-Path -LiteralPath $endData) { throw "'$endData' exists before the endsession run" }
+          $env:PROSPER_DATA_ROOT = Join-Path $env:RUNNER_TEMP 'prosper-endsession-data'
+          $env:PROSPER_TEST_HOLD_CLIPBOARD_INDEX = '1'
+          try {
+            $run = Start-Prosper 'endsession'
+          } finally {
+            $env:PROSPER_DATA_ROOT = Join-Path $env:RUNNER_TEMP 'prosper-update-data'
+            Remove-Item -LiteralPath 'Env:PROSPER_TEST_HOLD_CLIPBOARD_INDEX' -ErrorAction SilentlyContinue
+          }
+          $copied = "prosper-ci-endsession-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          try {
+            Set-Clipboard -Value $copied
+            $onClipboard = "$(Get-Clipboard -Raw)".Trim()
+          } catch {
+            Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue
+            throw "copying '$copied' failed: $_"
+          }
+          if ($onClipboard -ne $copied) {
+            Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue
+            throw "the clipboard holds '$onClipboard' after Set-Clipboard '$copied'"
+          }
+          # Time for the listener to record the copy (a short text: read, sealed and inserted in milliseconds).
+          Start-Sleep -Seconds 3
+          if ($run.Process.HasExited) { throw "Prosper.exe exited $($run.Process.ExitCode) after the copy" }
+          if (Test-Path -LiteralPath $endIndex) {
+            Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue
+            throw "'$endIndex' was written before WM_ENDSESSION: the hold is off, so this run cannot show the WM_ENDSESSION flush"
+          }
           [void](Send-TrayMessage $run $WM_ENDSESSION 0 $ENDSESSION_CLOSEAPP)
           Start-Sleep -Seconds 1
           if ($run.Process.HasExited) { throw "Prosper.exe exited $($run.Process.ExitCode) on WM_ENDSESSION with wParam FALSE" }
@@ -566,6 +641,17 @@ jobs:
           }
           [void](Send-TrayMessage $run $WM_ENDSESSION 1 $ENDSESSION_CLOSEAPP)
           Assert-Exited $run 10 'WM_ENDSESSION'
+          $endErr = "$(Get-Content -Raw -LiteralPath $run.Err -ErrorAction SilentlyContinue)"
+          foreach ($held in @('prosper: clipboard index held (PROSPER_TEST_HOLD_CLIPBOARD_INDEX): written only at WM_ENDSESSION or WM_CLOSE',
+                              'prosper: clipboard index held: no flush after the loop')) {
+            if (-not $endErr.Contains($held)) { throw "the endsession run did not log '$held'; stderr: $endErr" }
+          }
+          if (-not (Test-Path -LiteralPath $endIndex -PathType Leaf)) { throw "WM_ENDSESSION wrote no '$endIndex' (the copied text was not flushed); stderr: $endErr" }
+          $endJson = [ProsperCi.Win]::OpenIndex([IO.File]::ReadAllBytes((Join-Path $endData 'device.key')), [IO.File]::ReadAllBytes($endIndex))
+          $endRows = @($endJson | ConvertFrom-Json)
+          $endFound = @($endRows | Where-Object { $_.preview -eq $copied })
+          if ($endFound.Count -ne 1) { throw "index.json after WM_ENDSESSION holds $($endRows.Count) rows, $($endFound.Count) of them the copied '$copied'" }
+          Write-Host "WM_ENDSESSION wrote the copied text to index.json ($($endRows.Count) row(s))"
 
           # The update itself: Restart Manager closes the running Prosper so its files can be replaced.
           $run = Start-Prosper 'update'

@@ -492,7 +492,7 @@ final class WindowsSettingsWiringTests: XCTestCase {
     func testTheShellWiresTheSettingsIntoItsServices() throws {
         let lines = try sourceLines("Sources", "ProsperWin", "main.swift")
         for expected in [
-            "store: ClipboardListener.makeStore(in: folder, settings: settings))",
+            "store: ClipboardListener.makeStore(in: folder, settings: settings, persistDelay: delay))",
             "? MainActor.assumeIsolated({ startClipboard(owner: owner, settings: settingsFile) }) : nil",
             "let model = LauncherModel(preferences: preferences, currency: currency)",
             "startLauncher(clipboard: clipboard, folder: folder, preferences: settings.launcherPreferences)",
