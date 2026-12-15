@@ -13,8 +13,8 @@
   {
    "name": "place-no-pace-floor",
    "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
-   "old": "util >= share || pace < weekPaceFloor ? 1 : 0",
-   "new": "util >= share ? 1 : 0",
+   "old": "let over = util >= share || util >= nearFullFiveHour || pace < weekPaceFloor",
+   "new": "let over = util >= share || util >= nearFullFiveHour",
    "expect": "killed",
    "filter": "AgentPoolPlacementTests"
   },
