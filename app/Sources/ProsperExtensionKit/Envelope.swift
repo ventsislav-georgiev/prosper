@@ -41,7 +41,7 @@ public struct Request: Codable, Sendable, Equatable {
 
 /// The error object of a failed reply, `{"code","message"}`. `code` is the typed code (an unknown one reads as
 /// `.failed`); `rawCode` is the code string as the host sent it, for logging, and the one that is encoded.
-public struct ReplyError: Codable, Sendable, Equatable {
+public struct ReplyError: Codable, Sendable, Equatable, Error {
     public var code: ErrorCode
     public var rawCode: String
     public var message: String
