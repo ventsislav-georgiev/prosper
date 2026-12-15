@@ -31,7 +31,7 @@ struct ModeBEnableSheetModel: Equatable {
     let title: String
     /// Cleaned (OutsideText.shown): the app's own Info.plist wrote it.
     let bundleID: String
-    /// sourceText: "Team <id>" for a Marketplace record, "Not from the Marketplace" for a side-load.
+    /// sourceText: "From the Marketplace" for a Marketplace record, "Not from the Marketplace" (with its team) for a side-load.
     let source: String
     /// Feeds and the passive terminal read.
     let reads: [Line]
