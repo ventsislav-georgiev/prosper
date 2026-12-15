@@ -144,12 +144,45 @@ enum ControlExtensions {
     static var auditLog: () -> ExtensionAuditLog = { .shared }
     static let auditDefaultLimit = 100
 
-    private static func record(_ args: [String: ControlJSON]) throws -> ExtensionRecord {
-        let id = try ControlSessions.required(args, "id")
-        guard let rec = try loaded().record(id: id) else {
-            throw ControlError("unknown extension '\(OutsideText.shown(id, max: 80))' (extensions.list lists them)")
+    /// #2658: what extensions.grants and extensions.revoke act on: an installed record, whose grant set is the union with
+    /// its added app's manifest (ExtensionRegistry.grantHolder(for:)), or a native-only record (an added app with no Lua
+    /// part, ExtensionRegistry.nativeOnlyRecords).
+    struct GrantSubject {
+        let id: String
+        let title: String
+        let trusted: Bool
+        let isSystem: Bool
+        let holder: GrantHolder
+    }
+
+    static func subject(_ args: [String: ControlJSON]) throws -> GrantSubject {
+        let id = try ControlSessions.required(args, "id"), reg = try loaded()
+        if let rec = reg.record(id: id) {
+            return GrantSubject(id: rec.id, title: ExtensionRowText.title(rec.manifest.extension.title, id: rec.id),
+                                trusted: rec.trusted, isSystem: rec.isSystem, holder: reg.grantHolder(for: rec))
         }
-        return rec
+        if let n = reg.nativeOnlyRecords().first(where: { $0.id == id }) {
+            return GrantSubject(id: n.id, title: ExtensionRowText.title(n.native.title, id: n.id), trusted: n.native.trusted,
+                                isSystem: false, holder: n.holder)
+        }
+        throw ControlError("unknown extension '\(OutsideText.shown(id, max: 80))' (extensions.list lists them)")
+    }
+
+    /// #2658: an Undo restores only while the record (installed or native-only) is still there and trusted.
+    static func subjectTrusted(_ reg: ExtensionRegistry, _ id: String) -> Bool {
+        if let rec = reg.record(id: id) { return rec.trusted }
+        return reg.nativeOnlyRecords().first { $0.id == id }?.native.trusted ?? false
+    }
+
+    /// extensions.list: every installed record, then (#2658) every native-only record with `native: true`.
+    static func rows(_ reg: ExtensionRegistry) -> [ControlJSON] {
+        reg.records.map { row($0) } + reg.nativeOnlyRecords().map { n in
+            .object([
+                "id": .string(n.id), "title": .string(ExtensionRowText.title(n.native.title, id: n.id)),
+                "version": .string(""), "enabled": .bool(n.native.trusted), "trusted": .bool(n.native.trusted),
+                "builtIn": .bool(false), "commands": .number(0), "native": .bool(true),
+            ])
+        }
     }
 
     private static func scopeJSON(_ s: GrantScope) -> ControlJSON {
@@ -159,7 +192,7 @@ enum ControlExtensions {
     /// extensions.grants{id}: the record's trust, what it requests, and one row per requested or stored grant:
     /// {grant, kind, requested, granted (what the record holds now, every session), scope, answer (action grants)}.
     static func grants(_ args: [String: ControlJSON]) throws -> ControlJSON {
-        let rec = try record(args), store = grantStore(), holder = rec.grantHolder
+        let rec = try subject(args), store = grantStore(), holder = rec.holder
         let stored = store.storedGrants(rec.id).compactMap { Grant(rawValue: $0) }
         let shown = Grant.allCases.filter { holder.requested.contains($0) || stored.contains($0) }
         return .object([
@@ -185,16 +218,16 @@ enum ControlExtensions {
     /// and its grants were not dropped since (#2649, QA n3: an uninstall, untrust, forget, or an update that dropped
     /// entries); otherwise it restores nothing and says so in a notice.
     static func revoke(_ args: [String: ControlJSON], changes: ControlChanges) throws -> ControlChange {
-        let rec = try record(args), reg = try loaded()
+        let rec = try subject(args), reg = try loaded()
         let name = try ControlSessions.required(args, "grant")
         guard let grant = Grant(rawValue: name) else {
             throw ControlError("unknown grant '\(OutsideText.shown(name, max: 64))' (one of: "
                                + Grant.allCases.map(\.rawValue).joined(separator: ", ") + ")")
         }
-        let title = ExtensionRowText.title(rec.manifest.extension.title, id: rec.id)
+        let title = rec.title
         guard !rec.isSystem else { throw ControlError("\(title) is built in: it holds every grant and none can be revoked") }
         let store = grantStore()
-        guard store.isGranted(rec.grantHolder, grant) else { throw ControlError("\(title) does not hold \(grant.rawValue)") }
+        guard store.isGranted(rec.holder, grant) else { throw ControlError("\(title) does not hold \(grant.rawValue)") }
         let before = store.entry(rec.id, grant)
         store.revoke(rec.id, grant)
         let log = auditLog(), id = rec.id, generation = store.generation(rec.id)
@@ -203,7 +236,7 @@ enum ControlExtensions {
                              verb: "revoked \(grant.rawValue)", object: title) {
             // #2649 (QA n3): the record may be gone, untrusted, or untrusted and trusted again since: a re-trust or
             // reinstall starts with no grant, so nothing is put back then.
-            guard let now = reg.record(id: id), now.trusted,
+            guard Self.subjectTrusted(reg, id),
                   store.restore(id, grant, before, ifGeneration: generation) else {
                 changes.presentFailure(command: "extensions.revoke", title: "\(title): \(grant.rawValue) not restored",
                                        why: "it was uninstalled, untrusted or updated since the revoke", session: nil)
@@ -260,9 +293,9 @@ extension ControlRegistry {
     static func registerExtensions(_ r: inout ControlRegistry) {
         let id = ["id": ControlArg(type: "string", required: true, summary: "an id from extensions.list")]
         r.register(ControlCommand(name: "extensions.list",
-                                  summary: "Every installed extension: id, title, version, enabled, trusted, builtIn, commands (count).",
+                                  summary: "Every installed extension: id, title, version, enabled, trusted, builtIn, commands (count); an added app with no Lua part also carries native: true.",
                                   args: [:], mutates: false) { _, _ in
-            .object(["extensions": .array(try ControlExtensions.loaded().records.map { ControlExtensions.row($0) })])
+            .object(["extensions": .array(ControlExtensions.rows(try ControlExtensions.loaded()))])
         })
         r.register(.change(name: "extensions.enable", summary: "Turn an extension on, as its Settings toggle does. Untrusted ones are refused; Undo turns it back.",
                            args: id) { _, args in try ControlExtensions.setEnabled(true, args: args) })

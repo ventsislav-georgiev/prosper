@@ -102,6 +102,8 @@ struct ExtensionMeta: Codable, Sendable, Equatable {
     let host: HostRequirement
     let entry: EntryPoint
     let activation: Activation?
+    /// #2658: `[extension.native]`, the native half this Lua extension names (docs/extension-api-v2.md section 2).
+    let native: NativeHalf?
 
     var isSystem: Bool { system ?? false }
     var defaultDisabled: Bool { default_disabled ?? false }
@@ -126,6 +128,35 @@ struct HostRequirement: Codable, Sendable, Equatable {
     /// hammerspoon-compat shim sets this; the host still builds the VM lazily and
     /// only if the loaded config actually registers a running tap.
     let event_taps: Bool?     // nil == false
+}
+
+/// #2658: `[extension.native]` (docs/extension-api-v2.md section 2, "One extension in both tiers"): the bundle ids of
+/// the native half (`appex` for mode (a), `app` for a mode (b) app) and the team its signature must carry. Every field
+/// is optional; Add an App… checks only the ones given (ModeBAddFlow.candidate).
+/// Lenient as ManifestGrants: a value that is not a table, or a field that is not a string, reads as absent and never
+/// fails the manifest.
+struct NativeHalf: Codable, Sendable, Equatable {
+    var appex: String?
+    var app: String?
+    var team_id: String?
+
+    enum CodingKeys: String, CodingKey { case appex, app, team_id }
+
+    init(appex: String? = nil, app: String? = nil, team_id: String? = nil) {
+        self.appex = appex
+        self.app = app
+        self.team_id = team_id
+    }
+
+    init(from decoder: Decoder) throws {
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else { return }
+        appex = (try? c.decodeIfPresent(String.self, forKey: .appex)) ?? nil
+        app = (try? c.decodeIfPresent(String.self, forKey: .app)) ?? nil
+        team_id = (try? c.decodeIfPresent(String.self, forKey: .team_id)) ?? nil
+    }
+
+    /// The bundle ids an app may carry to be this half: `app` and `appex`, those given.
+    var bundleIDs: [String] { [app, appex].compactMap { $0 } }
 }
 
 /// `[extension.entry]` — Lua entry point, loaded lazily on first activation.

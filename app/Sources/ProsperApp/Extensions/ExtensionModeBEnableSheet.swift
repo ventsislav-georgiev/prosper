@@ -125,6 +125,50 @@ struct ModeBEnableSheet: View {
     }
 }
 
+// MARK: - #2658: the app's own manifest, kept with its identity
+
+/// #2658: a mode (b) app's ProsperExtension dict as Add an App… read it (docs/extension-api-v2.md section 2), stored in
+/// its ModeBIdentity (ModeBIdentityStore, the one store). With no installed Lua extension of the same id it is the
+/// whole record (a native-only record, whose trust is `trusted`); with one, its grants join the Lua half's (the union).
+struct ModeBNativeManifest: Codable, Sendable, Equatable {
+    /// At most this many grant names and unknown names are kept (outside data).
+    static let maxNames = 32
+
+    /// The app's display name (CFBundleDisplayName, else CFBundleName, else the id), cleaned.
+    var title: String
+    /// The known grant names, in plist order, each once.
+    var grants: [String]
+    /// Names this Prosper does not know, cleaned; ignored, listed in the row's issues.
+    var unknownGrants: [String]
+    var apiLevel: Int?
+    var minProsper: String?
+    /// The trust of a native-only record: set by Enable, cleared by Untrust (ExtensionRegistry.setNativeTrust). With a
+    /// Lua half the Lua record's trust is the record's one switch and this follows it.
+    var trusted: Bool
+
+    init(title: String, grantNames: [String], apiLevel: Int? = nil, minProsper: String? = nil, trusted: Bool = false) {
+        self.title = OutsideText.shown(title, max: ModeBEnableSheetModel.titleMax)
+        var seen = Set<Grant>()
+        let named = grantNames.prefix(Self.maxNames)
+        grants = named.compactMap { Grant(rawValue: $0) }.filter { seen.insert($0).inserted }.map(\.rawValue)
+        unknownGrants = named.filter { Grant(rawValue: $0) == nil }.map { OutsideText.shown($0, max: 64) }
+        self.apiLevel = apiLevel
+        self.minProsper = minProsper.map { OutsideText.shown($0, max: 32) }
+        self.trusted = trusted
+    }
+
+    /// The known grants.
+    var requested: [Grant] { grants.compactMap { Grant(rawValue: $0) } }
+
+    /// The row's issues: one line per ignored name.
+    var issues: [String] { unknownGrants.map { "grant \"\($0)\" is unknown; ignored" } }
+
+    /// The union of two halves' requests: `first` in order, then what only `second` asks for.
+    static func union(_ first: [Grant], _ second: [Grant]) -> [Grant] {
+        first + second.filter { !first.contains($0) }
+    }
+}
+
 // MARK: - #2653: Settings > Extensions, "Add an app…"
 
 /// What the signature seam reads from an app bundle: its signing identifier, its team (nil: ad-hoc) and its cdhash
@@ -152,7 +196,9 @@ struct ModeBAppSignature: Equatable, Sendable {
 /// own team makes a route marketplace identity (team plus bundle id; only a Marketplace build carries it), any other
 /// team a side-load pinned to that team, an ad-hoc build a side-load pinned to its cdhash values (both "Not from the
 /// Marketplace"). A team counts only when the code meets its own team pin (ModeBAppSignature.teamVerified). The record
-/// is the installed, trusted extension with the manifest's id (ExtensionRegistry.modeBRecords); the sheet shows it,
+/// is the installed, trusted extension with the manifest's id (ExtensionRegistry.modeBRecords), its grants the union of
+/// both halves', or, #2658, with no such extension installed, a native-only record built from the app's own manifest
+/// (its identity carries the manifest, ModeBNativeManifest); the sheet shows it,
 /// Enable writes the identity through ModeBIdentityStore.set (its didChange makes the XPC lifecycle register the broker
 /// on the first record) and grants the feeds; Remove clears it.
 @MainActor
@@ -166,6 +212,8 @@ final class ModeBAddFlow: ObservableObject {
 
     /// The installed extension an app names: its title and its grant holder (registry record, trust and requests).
     typealias Lookup = @MainActor (String) -> (title: String, holder: GrantHolder)?
+    /// #2658: the installed extension's `[extension.native]` (QA q1661 n5); nil: none, or no such extension.
+    typealias NativeLookup = @MainActor (String) -> NativeHalf?
 
     nonisolated static let manifestKey = "ProsperExtension"
     /// An Info.plist larger than this is not read (outside data).
@@ -178,29 +226,39 @@ final class ModeBAddFlow: ObservableObject {
     private let pick: @MainActor () -> URL?
     private let signature: (URL) -> ModeBAppSignature?
     private let lookup: Lookup
+    private let nativeHalf: NativeLookup
+    /// #2658: the running Prosper's version, against an app's min_prosper.
+    private let hostVersion: String
 
     @Published private(set) var pending: Candidate?
     /// The last refusal or outcome, shown under the action; nil: no line.
     @Published private(set) var status: String?
 
     init(identities: ModeBIdentityStore, grants: ExtensionGrantStore, log: ExtensionAuditLog?,
-         pick: @escaping @MainActor () -> URL?, signature: @escaping (URL) -> ModeBAppSignature?, lookup: @escaping Lookup) {
+         pick: @escaping @MainActor () -> URL?, signature: @escaping (URL) -> ModeBAppSignature?, lookup: @escaping Lookup,
+         nativeHalf: @escaping NativeLookup = { _ in nil }, hostVersion: String = ExtensionRegistry.bundleVersion) {
         self.identities = identities
         self.grants = grants
         self.log = log
         self.pick = pick
         self.signature = signature
         self.lookup = lookup
+        self.nativeHalf = nativeHalf
+        self.hostVersion = hostVersion
     }
 
     /// The app's flow: the registry's records, its grant store and audit log, the shared identity store, the real panel
     /// and the real signature read.
-    static func live(registry: ExtensionRegistry) -> ModeBAddFlow {
-        ModeBAddFlow(identities: .shared, grants: registry.grantStore, log: registry.grantAudit,
-                     pick: { ModeBAddFlow.openPanel() }, signature: { ModeBAddFlow.readSignature($0) },
+    /// #2658: rows pass their own `pick` and `signature` (no panel, no real signature) and keep the registry wiring.
+    static func live(registry: ExtensionRegistry, pick: @escaping @MainActor () -> URL? = { ModeBAddFlow.openPanel() },
+                     signature: @escaping (URL) -> ModeBAppSignature? = { ModeBAddFlow.readSignature($0) }) -> ModeBAddFlow {
+        ModeBAddFlow(identities: registry.modeBIdentities, grants: registry.grantStore, log: registry.grantAudit,
+                     pick: pick, signature: signature,
                      lookup: { [weak registry] id in
                          registry?.record(id: id).map { (title: $0.manifest.extension.title, holder: $0.grantHolder) }
-                     })
+                     },
+                     nativeHalf: { [weak registry] id in registry?.record(id: id)?.manifest.extension.native },
+                     hostVersion: registry.hostVersion)
     }
 
     /// "Add an app…": the panel, then `prepare`. A cancelled panel changes nothing.
@@ -213,7 +271,7 @@ final class ModeBAddFlow: ObservableObject {
     /// written here.
     func prepare(_ app: URL) {
         pending = nil
-        switch Self.candidate(app, signature: signature, lookup: lookup) {
+        switch Self.candidate(app, signature: signature, lookup: lookup, nativeHalf: nativeHalf, hostVersion: hostVersion) {
         case .success(let record):
             status = nil
             pending = Candidate(record: record, model: ModeBEnableSheetModel(record: record, grants: grants))
@@ -237,15 +295,25 @@ final class ModeBAddFlow: ObservableObject {
     /// Cancel: nothing is written.
     func cancel() { pending = nil }
 
-    /// Remove: the record's identity is cleared (the record stays installed; its grants stay with it).
+    /// Remove: the record's identity is cleared. #2658: a Lua half that is installed stays, with the grants its own
+    /// manifest requests; a native-only record goes with every grant.
     func remove(_ id: String) {
-        Self.remove(id, identities: identities)
+        Self.remove(id, identities: identities, grants: grants, log: log, luaRequested: lookup(id)?.holder.requested)
         status = "Removed the app of \(OutsideText.shown(id, max: 80))"
     }
 
-    static func remove(_ id: String, identities: ModeBIdentityStore) {
+    static let removeReason = "app removed"
+
+    /// Clears `id`'s identity (nothing when it has none). #2658: with `grants`, the grants go too: the ones the Lua
+    /// half does not request (`luaRequested`, its manifest's) when it is installed, every one when it is not (nil); one
+    /// `revoke` audit line per held grant taken.
+    static func remove(_ id: String, identities: ModeBIdentityStore, grants: ExtensionGrantStore? = nil,
+                       log: ExtensionAuditLog? = nil, luaRequested: [Grant]? = nil) {
         guard identities.identity(id) != nil else { return }
         identities.set(nil, for: id)
+        guard let grants else { return }
+        let taken = luaRequested.map { grants.dropUnrequested(id, requested: $0) } ?? grants.revokeAll(id)
+        for g in taken { log?.append(ext: id, grant: g, op: "revoke", outcome: "ok", detail: .reason(removeReason)) }
     }
 
     // MARK: checks (pure over the seams)
@@ -258,8 +326,13 @@ final class ModeBAddFlow: ObservableObject {
         case identifierMismatch
         case notPinnable
         case teamMismatch
-        case notInstalled(String)
         case untrusted(String)
+        /// #2658 (QA q1661 n5): the Lua half's `[extension.native]` names another team than the app's signature.
+        case nativeTeam(manifest: String, app: String?)
+        /// #2658 (QA q1661 n5): the Lua half's `[extension.native]` names other bundle ids than the app's.
+        case nativeBundle(manifest: [String], app: String)
+        /// #2658 (review 3): the app's api_level or min_prosper is beyond this Prosper (the loader's words).
+        case host(String)
 
         var text: String {
             switch self {
@@ -271,18 +344,65 @@ final class ModeBAddFlow: ObservableObject {
             case .identifierMismatch: return "Not added: the app's signature names another identifier than its bundle id."
             case .notPinnable: return "Not added: the app's team id or code hash cannot be pinned."
             case .teamMismatch: return "Not added: the app's signature does not match its team."
-            case .notInstalled(let id):
-                return "Not added: no installed extension has the id \(OutsideText.shown(id, max: 80)). Install its extension first."
             case .untrusted(let title): return "Not added: trust \(OutsideText.shown(title, max: 80)) first."
+            case .nativeTeam, .nativeBundle, .host: return "Not added: " + detail
+            }
+        }
+
+        /// The words after "Not added: " (#2658: a Lua install refused for the same mismatch says them too).
+        var detail: String {
+            switch self {
+            case let .nativeTeam(manifest, app):
+                let signed = app.map { "team \(OutsideText.shown($0, max: 20))" } ?? "no team (ad-hoc)"
+                return "the extension names team \(OutsideText.shown(manifest, max: 20)) for its app, "
+                    + "but the app is signed by \(signed)."
+            case let .nativeBundle(manifest, app):
+                let named = manifest.map { OutsideText.shown($0, max: 80) }.joined(separator: " or ")
+                return "the extension names the app \(named), but this app's bundle id is "
+                    + "\(OutsideText.shown(app, max: 80))."
+            case .host(let why): return why
+            default: return String(text.dropFirst("Not added: ".count))
             }
         }
     }
 
-    /// The app as read: its bundle id and the ProsperExtension dict's id and grants (section 2).
+    /// #2658 (QA q1661 n5): a Lua half's `[extension.native]` against an app's bundle id and team (nil: ad-hoc, pinned
+    /// to its cdhash): the team first, then app/appex; only the fields given are checked. nil: they match.
+    nonisolated static func nativeMismatch(_ half: NativeHalf, bundleID: String, teamID: String?) -> Refusal? {
+        if let team = half.team_id, team != teamID { return .nativeTeam(manifest: team, app: teamID) }
+        let ids = half.bundleIDs
+        if !ids.isEmpty, !ids.contains(bundleID) { return .nativeBundle(manifest: ids, app: bundleID) }
+        return nil
+    }
+
+    /// #2658 (review 3): the app's api_level and min_prosper against this Prosper, with the Lua manifest's own checks
+    /// (ExtensionLoader.unsupportedAPILevel's limit for native halves, ExtensionLoader.hostMeets and its words).
+    nonisolated static func hostRefusal(_ m: AppManifest, hostVersion: String) -> Refusal? {
+        if let level = m.apiLevel, level > ExtensionLoader.supportedNativeAPILevel {
+            let e = ExtensionLoadError.unsupportedAPILevel(need: level, max: ExtensionLoader.supportedNativeAPILevel)
+            return .host(e.errorDescription ?? "")
+        }
+        if let min = m.minProsper, !ExtensionLoader.hostMeets(min, hostVersion: hostVersion) {
+            return .host(ExtensionLoadError.incompatibleHost(need: min, have: hostVersion).errorDescription ?? "")
+        }
+        return nil
+    }
+
+    /// The app as read: its bundle id and the ProsperExtension dict's id and grants (section 2). #2658: and the rest of
+    /// the dict a native-only record keeps (ModeBNativeManifest): the app's name, api_level and min_prosper.
     struct AppManifest: Equatable {
         let bundleID: String
         let extensionID: String
         let grants: [String]
+        var title: String = ""
+        var apiLevel: Int?
+        var minProsper: String?
+
+        /// The manifest kept with the identity; Enable trusts the record it makes.
+        var native: ModeBNativeManifest {
+            ModeBNativeManifest(title: title.isEmpty ? extensionID : title, grantNames: grants, apiLevel: apiLevel,
+                                minProsper: minProsper, trusted: true)
+        }
     }
 
     /// Reads `<app>/Contents/Info.plist` (at most `plistMaxBytes`). Symlinks are resolved first, so the size checked is
@@ -295,7 +415,11 @@ final class ModeBAddFlow: ObservableObject {
               let bundleID = dict["CFBundleIdentifier"] as? String else { return .failure(.notAnApp) }
         guard let ext = dict[manifestKey] as? [String: Any], let id = ext["id"] as? String,
               !id.trimmingCharacters(in: .whitespaces).isEmpty else { return .failure(.noManifest) }
-        return .success(AppManifest(bundleID: bundleID, extensionID: id, grants: ext["grants"] as? [String] ?? []))
+        // #2658: an entry that is not a string is skipped (not the whole list); the name is the app's own.
+        let names = ((ext["grants"] as? [Any]) ?? []).compactMap { $0 as? String }
+        let title = (dict["CFBundleDisplayName"] as? String) ?? (dict["CFBundleName"] as? String) ?? ""
+        return .success(AppManifest(bundleID: bundleID, extensionID: id, grants: names, title: title,
+                                    apiLevel: ext["api_level"] as? Int, minProsper: ext["min_prosper"] as? String))
     }
 
     /// The identity a signature gives: Prosper's own team (ProsperExtensionXPC.hostTeamID: route 1 signs every
@@ -309,22 +433,40 @@ final class ModeBAddFlow: ObservableObject {
         return ModeBIdentity(appBundleID: bundleID, route: .sideLoad, cdhashes: sig.cdhashes)
     }
 
-    /// Every check, in order; the record the sheet is shown for.
-    static func candidate(_ app: URL, signature: (URL) -> ModeBAppSignature?, lookup: Lookup) -> Result<ModeBRecord, Refusal> {
+    /// Every check, in order; the record the sheet is shown for. #2658: with no installed extension of the manifest's id
+    /// the record is native-only (title, grants and trust from the app's manifest); with one, it must be trusted, the
+    /// app must match its `[extension.native]` (team, then bundle id; QA q1661 n5), and the record's grants are the union
+    /// of both halves'. The identity carries the app's manifest either way.
+    static func candidate(_ app: URL, signature: (URL) -> ModeBAppSignature?, lookup: Lookup,
+                          nativeHalf: NativeLookup = { _ in nil },
+                          hostVersion: String = ExtensionRegistry.bundleVersion) -> Result<ModeBRecord, Refusal> {
         let m: AppManifest
         switch manifest(app) {
         case .success(let v): m = v
         case .failure(let r): return .failure(r)
         }
         guard ExtensionPeerRequirement.validBundleID(m.bundleID) else { return .failure(.bundleID(m.bundleID)) }
+        if let refusal = hostRefusal(m, hostVersion: hostVersion) { return .failure(refusal) }
         guard let sig = signature(app) else { return .failure(.unsigned) }
         guard sig.identifier == m.bundleID else { return .failure(.identifierMismatch) }
-        let identity = identity(bundleID: m.bundleID, sig)
+        var identity = identity(bundleID: m.bundleID, sig)
         guard ExtensionPeerRequirement.text(for: identity) != nil else { return .failure(.notPinnable) }
         guard identity.teamID == nil || sig.teamVerified else { return .failure(.teamMismatch) }
-        guard let found = lookup(m.extensionID) else { return .failure(.notInstalled(m.extensionID)) }
+        let native = m.native
+        identity.native = native
+        guard let found = lookup(m.extensionID) else {
+            let holder = GrantHolder(id: m.extensionID, trusted: true, isSystem: false, requested: native.requested)
+            return .success(ModeBRecord(id: m.extensionID, title: native.title, identity: identity, holder: holder))
+        }
         guard found.holder.trusted else { return .failure(.untrusted(found.title)) }
-        return .success(ModeBRecord(id: m.extensionID, title: found.title, identity: identity, holder: found.holder))
+        if let half = nativeHalf(m.extensionID),
+           let refusal = nativeMismatch(half, bundleID: m.bundleID, teamID: identity.teamID) {
+            return .failure(refusal)
+        }
+        let h = found.holder
+        let union = GrantHolder(id: h.id, trusted: h.trusted, isSystem: h.isSystem,
+                                requested: ModeBNativeManifest.union(h.requested, native.requested))
+        return .success(ModeBRecord(id: m.extensionID, title: found.title, identity: identity, holder: union))
     }
 
     // MARK: the live seams (never run by a row)
@@ -392,7 +534,7 @@ struct ModeBAppLine: View {
                 .lineLimit(1).truncationMode(.middle)
             Spacer()
             Button("Remove App", action: onRemove).rowAction()
-                .help("Forget this app: it can no longer connect to Prosper. The extension and its grants stay.")
+                .help("Forget this app: it can no longer connect to Prosper. A Lua extension of the same id stays, with its own grants.")
         }
     }
 }

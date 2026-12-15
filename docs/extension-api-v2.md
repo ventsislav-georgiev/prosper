@@ -91,12 +91,30 @@ team_id = "ABCDE12345"                        # see below
 team, since the Marketplace signs every native extension; the Marketplace fills the field in and the author leaves it
 out. For a local side-load of the author's own build (route 2, section 7) it is the team of that build's own
 signature, which Prosper records at side-load (an ad-hoc build has none, and Prosper records its `cdhash` instead).
+(built, #2658, mode (b): Add an App… refuses an app whose signing team or bundle id differs from the installed Lua
+half's `[extension.native]` `team_id` or `app`/`appex`, naming what differs, PA:Extensions/ExtensionModeBEnableSheet.swift
+`ModeBAddFlow.candidate`, `ModeBAddFlow.nativeMismatch`; a Lua half installed or updated after the app is checked the
+same way against the identity recorded at add and refused with the same words before anything is copied,
+PA:Extensions/ExtensionRegistry.swift `nativeHalfRefusal`; with no `[extension.native]` the halves join and the Trust
+step's grants section lists the union, so only the person's pick and the sheet stand between. A native-only app's
+team, or its `cdhash` when ad-hoc, is recorded at add and the XPC peer check pins exactly that identity. Add an App…
+also refuses an `api_level` above `ExtensionLoader.supportedNativeAPILevel` or a `min_prosper` above the running
+Prosper, with the Lua manifest's comparison and words, `ModeBAddFlow.hostRefusal`, `ExtensionLoader.hostMeets`.)
 
 When both halves carry the same `id` and the team id matches the signature, Settings → Extensions shows **one
 record**. That record has one Trust switch, one grant set and one audit trail. The Lua half supplies commands,
 keybindings, settings rows and X-ray refs. The native half supplies the scenes. Either half can be missing: a Lua-only
 v2 extension is normal, and so is a native-only one, whose record comes from its `Info.plist`. Grants a half asks for
-but the other does not still belong to the one record, and the enable sheet lists their union.
+but the other does not still belong to the one record, and the enable sheet lists their union. (built, #2658, mode
+(b): the app's `ProsperExtension` dict is kept with its identity in ModeBIdentityStore (`ModeBNativeManifest`,
+PA:Extensions/ExtensionModeBEnableSheet.swift); with no Lua half it is a native-only record with its own row, Trust and
+grants, unknown grant names listed as issues (PA:Extensions/ExtensionsSettingsView.swift `NativeAppRow`,
+PA:Extensions/ExtensionRegistry.swift `nativeOnlyRecords`, `setNativeTrust`); with one, the Lua record's Trust is the
+switch and its grant set is the union (`grantHolder(for:)`), kept across an install or update of the Lua half.
+Uninstalling the Lua half leaves the native-only record with the app's grants; Remove App leaves the Lua record with
+its own. The same union is what the Lua feeds hold (`reconcileLuaFeeds`, re-run when the identities change) and what
+`ctl extensions.grants`, `revoke` and `list` show, native-only records included (PA:Control/ControlExtensions.swift
+`subject`, `rows`).)
 
 ## 3. Native extension points (ExtensionKit)
 

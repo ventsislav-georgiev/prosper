@@ -34,6 +34,9 @@ tag from the now-released section and put it on the new top draft.
   no undo) and lets that app connect to Prosper. Only apps the Marketplace built read "From the Marketplace"; any
   other app is marked "Not from the Marketplace" (with its developer team when it has one), and an app whose
   signature does not match the team it claims is refused. (#2625, #2653)
+- Extensions: Add an App… also takes an extension app with no Lua part; it gets its own row with Trust and grants.
+  When its Lua extension is installed too, the two share one Trust switch and one set of grants, and a Lua extension
+  naming another team or app than the one you added is refused. (#2658)
 - Extensions: an extension's app you have allowed can answer an agent's open question for you (the same answer
   X-ray's Questions tab sends), start a Claude, Codex or shell session in a folder on this Mac, and stop one session
   by name, within the sessions its grant covers. The first time it tries each, the Agents window asks once; the

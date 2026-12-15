@@ -222,7 +222,7 @@
   {
    "name": "M33-ctl-revoke-unheld",
    "file": "app/Sources/ProsperApp/Control/ControlExtensions.swift",
-   "old": "guard store.isGranted(rec.grantHolder, grant) else",
+   "old": "guard store.isGranted(rec.holder, grant) else",
    "new": "guard true else",
    "expect": "killed"
   },
@@ -348,7 +348,7 @@
   {
    "name": "M52-update-keeps-unrequested",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
-   "old": "auditDroppedGrants(loaded.id, grantStore.dropUnrequested(loaded.id, requested: record.manifest.requestedGrants),",
+   "old": "auditDroppedGrants(loaded.id, grantStore.dropUnrequested(loaded.id, requested: grantHolder(for: record).requested),",
    "new": "auditDroppedGrants(loaded.id, [],",
    "expect": "killed"
   },
@@ -432,15 +432,15 @@
   {
    "name": "M64-ctl-undo-untrusted",
    "file": "app/Sources/ProsperApp/Control/ControlExtensions.swift",
-   "old": "guard let now = reg.record(id: id), now.trusted,",
-   "new": "guard let now = reg.record(id: id), now.id == id,",
+   "old": "if let rec = reg.record(id: id) { return rec.trusted }",
+   "new": "if let rec = reg.record(id: id) { return rec.id == id }",
    "expect": "killed"
   },
   {
    "name": "M65-ctl-undo-gone",
    "file": "app/Sources/ProsperApp/Control/ControlExtensions.swift",
-   "old": "guard let now = reg.record(id: id), now.trusted,",
-   "new": "guard reg.record(id: id)?.trusted != false,",
+   "old": "return reg.nativeOnlyRecords().first { $0.id == id }?.native.trusted ?? false",
+   "new": "return reg.nativeOnlyRecords().first { $0.id == id }?.native.trusted ?? true",
    "expect": "killed"
   },
   {

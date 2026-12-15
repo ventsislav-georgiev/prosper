@@ -63,6 +63,9 @@ enum ExtensionLoader {
 
     /// Highest extension API level this host implements.
     static let supportedAPILevel = 1
+    /// #2658: highest API level a native half (a mode (b) app's ProsperExtension dict) may name: the v2 host data API
+    /// over XPC (docs/extension-api-v2.md section 2). The Lua tier stays at `supportedAPILevel` until v2 Lua lands.
+    static let supportedNativeAPILevel = 2
 
     static let manifestFileName = "extension.toml"
 
@@ -118,19 +121,21 @@ enum ExtensionLoader {
 
     static func validate(_ manifest: ExtensionManifest, hostVersion: String) throws {
         let host = manifest.extension.host
-        let hostVer = SemanticVersion(hostVersion)
-        // Development / unstamped bundles report 0.0.0 (the scripts/Info.plist
-        // placeholder used when PROSPER_VERSION is unset, e.g. a local bundle.sh
-        // run). Treat that as a dev host that satisfies any floor so local bundles
-        // load every extension; released builds carry a real version and still
-        // enforce each extension's min_version.
-        let isDevHost = hostVer == SemanticVersion("0.0.0")
-        if !isDevHost, hostVer < SemanticVersion(host.min_version) {
+        if !hostMeets(host.min_version, hostVersion: hostVersion) {
             throw ExtensionLoadError.incompatibleHost(need: host.min_version, have: hostVersion)
         }
         if host.api_level > supportedAPILevel {
             throw ExtensionLoadError.unsupportedAPILevel(need: host.api_level, max: supportedAPILevel)
         }
+    }
+
+    /// Whether this Prosper (`hostVersion`) meets a `min_version` floor. Development / unstamped bundles report 0.0.0
+    /// (the scripts/Info.plist placeholder used when PROSPER_VERSION is unset, e.g. a local bundle.sh run). Treat that
+    /// as a dev host that satisfies any floor so local bundles load every extension; released builds carry a real
+    /// version and still enforce each extension's min_version. #2658: a mode (b) app's min_prosper uses it too.
+    static func hostMeets(_ minVersion: String, hostVersion: String) -> Bool {
+        let hostVer = SemanticVersion(hostVersion)
+        return hostVer == SemanticVersion("0.0.0") || !(hostVer < SemanticVersion(minVersion))
     }
 }
 

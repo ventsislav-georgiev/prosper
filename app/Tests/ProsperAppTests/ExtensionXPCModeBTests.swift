@@ -424,6 +424,43 @@ final class ExtensionXPCModeBTests: XCTestCase {
         XCTAssertEqual(reg.modeBRecords(ids).count, 0, "no identity")
     }
 
+    /// #2658: a native-only record (an added app's identity with its own manifest, no Lua extension) is on the list the
+    /// host matches peers against, pinned to the identity recorded at add: the gate sets that requirement, so a later
+    /// launch whose signature differs is refused by the system. Untrusted, it is off the list and every peer is refused.
+    func testThePeerCheckAcceptsANativeOnlyRecordOnItsRecordedIdentity() throws {
+        let root = tempDir()
+        for sub in ["system", "user"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(sub), withIntermediateDirectories: true)
+        }
+        let d = scratchDefaults("modeb-native-peer")
+        let reg = ExtensionRegistry(systemDir: root.appendingPathComponent("system"), userDir: root.appendingPathComponent("user"),
+                                    hostVersion: "2.0.0", defaults: d)
+        reg.discover()
+        let ids = ModeBIdentityStore(store: scratchDefaults("modeb-native-peer-ids"))
+        let native = ModeBNativeManifest(title: "Board", grantNames: ["feed.sessions"], apiLevel: 2, trusted: true)
+        ids.set(ModeBIdentity(appBundleID: app, route: .sideLoad, cdhashes: [hashA], native: native), for: ext)
+        let recs = reg.modeBRecords(ids)
+        XCTAssertEqual(recs.count, 1)
+        let r = try XCTUnwrap(recs.first)
+        let pin = "identifier \"\(app)\" and (cdhash H\"\(hashA)\")"
+        XCTAssertEqual(ExtensionPeerRequirement.front(recs), "(\(pin))")
+        let host = ExtensionXPCHost(dispatch: dispatch().0)
+        host.update(recs)
+        XCTAssertEqual(host.holder(ext)?.requested, [.feedSessions])
+        let p = FakePeer()
+        XCTAssertTrue(ExtensionPeerGate.admit(p, requirement: ExtensionPeerRequirement.text(for: r.identity)) { _ in })
+        XCTAssertEqual(p.calls.first, "req:\(pin)", "the recorded cdhash, not the running app's")
+        XCTAssertTrue(host.track(p, record: r))
+        var off = native
+        off.trusted = false
+        ids.set(ModeBIdentity(appBundleID: app, route: .sideLoad, cdhashes: [hashA], native: off), for: ext)
+        XCTAssertEqual(reg.modeBRecords(ids).count, 0, "untrusted: off the list")
+        XCTAssertTrue(ExtensionPeerRequirement.front(reg.modeBRecords(ids)) == nil)
+        host.update(reg.modeBRecords(ids))
+        XCTAssertEqual(p.calls.last, "invalidate", "its accepted connection ends")
+        host.stop()
+    }
+
     func testSheetShowsIdentityAndSplitsWriteGrants() {
         let store = ExtensionGrantStore(defaults: scratchDefaults("modeb-sheet"), center: NotificationCenter())
         let r = record(ModeBIdentity(appBundleID: app, route: .marketplace, teamID: "ABCDE12345"),

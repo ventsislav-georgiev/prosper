@@ -489,7 +489,7 @@ final class ExtensionGrantsModelTests: XCTestCase {
         let view = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/Extensions/ExtensionsSettingsView.swift")
         let text = try String(contentsOf: view, encoding: .utf8)
-        XCTAssertTrue(text.contains(".onChange(of: record.grantHolder) { _, holder in grants.update(holder: holder) }"),
+        XCTAssertTrue(text.contains(".onChange(of: registry.grantHolder(for: record, identities)) { _, holder in grants.update(holder: holder) }"),
                       "ExtensionRow hands a changed record's holder to its grants model")
     }
 }

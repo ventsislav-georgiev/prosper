@@ -28,13 +28,21 @@ struct ModeBIdentity: Codable, Sendable, Equatable {
     var route: Route
     var teamID: String?
     var cdhashes: [String]
+    /// #2658: the app's own ProsperExtension manifest as read at add (ModeBNativeManifest); nil for an identity written
+    /// before #2658. It makes the record exist without a Lua half and adds its grants to the Lua half's.
+    var native: ModeBNativeManifest?
 
-    init(appBundleID: String, route: Route, teamID: String? = nil, cdhashes: [String] = []) {
+    init(appBundleID: String, route: Route, teamID: String? = nil, cdhashes: [String] = [],
+         native: ModeBNativeManifest? = nil) {
         self.appBundleID = appBundleID
         self.route = route
         self.teamID = teamID
         self.cdhashes = cdhashes
+        self.native = native
     }
+
+    /// #2658: what the peer is matched against (bundle id, route, team, cdhashes), without the manifest.
+    var peer: ModeBIdentity { ModeBIdentity(appBundleID: appBundleID, route: route, teamID: teamID, cdhashes: cdhashes) }
 }
 
 /// The identities of mode (b) records, keyed by extension id, as one JSON value in the app's store (as the grants
@@ -66,6 +74,9 @@ final class ModeBIdentityStore: @unchecked Sendable {
     }
 
     func identity(_ id: String) -> ModeBIdentity? { lock.withLock { table[id] } }
+
+    /// #2658: every stored identity, by extension id (the native-only records are read from here).
+    func all() -> [String: ModeBIdentity] { lock.withLock { table } }
 
     func set(_ identity: ModeBIdentity?, for id: String) {
         lock.withLock {

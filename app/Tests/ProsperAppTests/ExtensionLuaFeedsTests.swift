@@ -826,6 +826,21 @@ final class ExtensionLuaFeedsRegistryTests: XCTestCase {
         XCTAssertEqual(reg.callExtensionString(extensionID: ext, function: "probe", arg: ""), "3")
     }
 
+    /// #2658: one record, one grant set: with an added app of the same id, the feeds hold the union (the app's grants
+    /// too), taken when the identities change; removing the app goes back to the Lua half's own.
+    func testTheFeedsHoldTheUnionWithAnAddedApp() throws {
+        let r = rig()
+        let reg = try registry(FeedServices(r.feeds))
+        let native = ModeBNativeManifest(title: "App", grantNames: ["feed.prs"], apiLevel: 2, minProsper: nil, trusted: true)
+        reg.modeBIdentities.set(ModeBIdentity(appBundleID: "io.example.Board", route: .sideLoad, teamID: "ABCDE12345",
+                                              native: native), for: ext)
+        reg.identitiesChanged()
+        XCTAssertEqual(r.feeds.holder(ext)?.requested, [.feedSessions, .feedPRs])
+        reg.modeBIdentities.set(nil, for: ext)
+        reg.identitiesChanged()
+        XCTAssertEqual(r.feeds.holder(ext)?.requested, [.feedSessions])
+    }
+
     /// Disable unregisters (the hub drops the connection, the holder goes, so a push and a call find nothing);
     /// enable registers again. Untrust unregisters too.
     func testDisableAndUntrustUnregister() throws {

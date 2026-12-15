@@ -229,7 +229,7 @@
   {
    "name": "row-holder-unwired",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionsSettingsView.swift",
-   "old": "        .onChange(of: record.grantHolder) { _, holder in grants.update(holder: holder) }\n",
+   "old": "        .onChange(of: registry.grantHolder(for: record, identities)) { _, holder in grants.update(holder: holder) }\n",
    "new": "",
    "expect": "killed"
   }

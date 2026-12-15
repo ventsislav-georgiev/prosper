@@ -23,6 +23,8 @@ struct ExtensionsPane: View {
 
     @State private var checkingUpdates = false
     @State private var showGitHubLink = false
+    /// #2658: bumped on an identity store change, so the native-only rows are read again (`nativeApps`).
+    @State private var identityGeneration = 0
     /// #2653: "Add an app…" (mode (b)): the app panel, the checks, the enable sheet and the identity write.
     @StateObject private var addApp: ModeBAddFlow
 
@@ -46,6 +48,9 @@ struct ExtensionsPane: View {
     private var themeRecords: [ExtensionRecord] {
         registry.records.filter { $0.isSystem && !($0.manifest.contributes?.allThemes ?? []).isEmpty }
     }
+
+    /// #2658: the native-only records; `generation` is read so a store change renders the list again.
+    private func nativeApps(_ generation: Int) -> [ExtensionRegistry.NativeAppRecord] { registry.nativeOnlyRecords() }
 
     /// Render a divider-separated list of extension rows, or an empty-state caption.
     @ViewBuilder
@@ -86,7 +91,7 @@ struct ExtensionsPane: View {
                     Spacer()
                     Button("Add an App…") { addApp.add() }
                         .rowAction()
-                        .help("Let an installed, trusted extension's own app connect to Prosper: pick the app, review its grants, then Enable")
+                        .help("Let an extension's own app connect to Prosper: pick the app, review its grants, then Enable. An app with no Lua part gets its own row")
                     Button("Install from GitHub Link…") { showGitHubLink = true }
                         .rowAction()
                         .help("Install an extension or agent kit from a https://github.com/<owner>/<repo> link; it installs untrusted")
@@ -104,6 +109,11 @@ struct ExtensionsPane: View {
                 }
                 NeonDivider()
                 installedList(userRecords, emptyText: "No user extensions installed yet.")
+                // #2658: an added app with no Lua part, one row each (its own Trust, grants and audit)
+                ForEach(nativeApps(identityGeneration), id: \.id) { n in
+                    NeonDivider()
+                    NativeAppRow(registry: registry, record: n)
+                }
                 // #984: a folder discover() refused, as a disabled row with its plain reason; Reveal is the only action.
                 ForEach(Array(registry.refused.enumerated()), id: \.offset) { _, refused in
                     NeonDivider()
@@ -143,6 +153,12 @@ struct ExtensionsPane: View {
         }
         .sheet(item: Binding(get: { addApp.pending }, set: { if $0 == nil { addApp.cancel() } })) { c in
             ModeBEnableSheet(model: c.model, onEnable: { addApp.enable() }, onCancel: { addApp.cancel() })
+        }
+        // #2658: the native-only rows come from the identity store, which the registry does not publish: re-read on a change.
+        .onReceive(NotificationCenter.default.publisher(for: ModeBIdentityStore.didChange).receive(on: DispatchQueue.main)) { n in
+            guard (n.object as AnyObject?) === registry.modeBIdentities else { return }
+            identityGeneration &+= 1
+            registry.identitiesChanged()   // the Lua feeds take the new union
         }
     }
 
@@ -285,8 +301,9 @@ struct ExtensionRow: View {
         self.publishCall = publishCall
         self.workRoot = workRoot
         // #2635: the Grants section's model, over the registry's own store and audit log (ctl's on the app's registry)
-        _grants = StateObject(wrappedValue: ExtensionGrantsModel(holder: record.grantHolder, store: registry.grantStore,
-                                                                 log: registry.grantAudit))
+        // #2658: its grant set is the union with its added app's manifest
+        _grants = StateObject(wrappedValue: ExtensionGrantsModel(holder: registry.grantHolder(for: record, identities),
+                                                                 store: registry.grantStore, log: registry.grantAudit))
     }
     /// #919 S2: the temp folder a kit publish unpacks its own blob in; a row passes its tempDir().
     let workRoot: URL
@@ -374,7 +391,10 @@ struct ExtensionRow: View {
             // #2635: only for a record that requests or holds grants (a v1 extension shows nothing new)
             // #2653: the mode (b) app that Add an App… linked to this record, and its Remove
             if let appIdentity {
-                ModeBAppLine(identity: appIdentity) { ModeBAddFlow.remove(record.id, identities: identities) }
+                ModeBAppLine(identity: appIdentity) {
+                    ModeBAddFlow.remove(record.id, identities: identities, grants: registry.grantStore, log: registry.grantAudit,
+                                        luaRequested: record.grantHolder.requested)
+                }
             }
 
             if grants.shown {
@@ -426,11 +446,12 @@ struct ExtensionRow: View {
         .padding(.vertical, sz(4))
         .closesPublishList(confirmation, offered: offered)
         .task(id: record.id) { await refreshPublishedVersion() }
-        .onChange(of: record.grantHolder) { _, holder in grants.update(holder: holder) }
+        .onChange(of: registry.grantHolder(for: record, identities)) { _, holder in grants.update(holder: holder) }
         // #2653: an Enable or a Remove shows at once; the store posts on the caller's thread, so the read hops to main.
         .onReceive(NotificationCenter.default.publisher(for: ModeBIdentityStore.didChange).receive(on: DispatchQueue.main)) { n in
             guard (n.object as AnyObject?) === identities, n.userInfo?["id"] as? String == record.id else { return }
             appIdentity = identities.identity(record.id)
+            grants.update(holder: registry.grantHolder(for: record, identities))   // #2658: the union follows the app
         }
         .onReceive(NotificationCenter.default.publisher(for: Self.published)) { n in
             if n.userInfo?["id"] as? String == record.id, let v = n.userInfo?["version"] as? String { publishedVersion = v }
@@ -776,6 +797,70 @@ struct ExtensionRowTitle: View {
             .lineLimit(1)
             .clipped()
             .layoutPriority(-1)
+    }
+}
+
+/// #2658: the row of a native-only record (an added app with no Lua part): its name and a "native app" kind label,
+/// Trust or Untrust (ExtensionRegistry.setNativeTrust), the manifest's issues, the app line with Remove App, and the
+/// Grants section (switches, scopes and the audit list) over the registry's store, as a Lua record's row has.
+struct NativeAppRow: View {
+    @ObservedObject var registry: ExtensionRegistry
+    let record: ExtensionRegistry.NativeAppRecord
+    @StateObject private var grants: ExtensionGrantsModel
+
+    static let kindLabel = "NATIVE APP"
+    static let untrustedNote = "Not connected. Trust it to let the app reach Prosper with the grants below."
+
+    /// The Trust / Untrust buttons.
+    static func setTrust(_ on: Bool, _ record: ExtensionRegistry.NativeAppRecord, in registry: ExtensionRegistry) {
+        registry.setNativeTrust(id: record.id, on)
+    }
+
+    /// Remove App: the identity, the record and every grant (no Lua half keeps any).
+    static func remove(_ record: ExtensionRegistry.NativeAppRecord, in registry: ExtensionRegistry) {
+        ModeBAddFlow.remove(record.id, identities: registry.modeBIdentities, grants: registry.grantStore,
+                            log: registry.grantAudit, luaRequested: nil)
+    }
+
+    init(registry: ExtensionRegistry, record: ExtensionRegistry.NativeAppRecord) {
+        self.registry = registry
+        self.record = record
+        _grants = StateObject(wrappedValue: ExtensionGrantsModel(holder: record.holder, store: registry.grantStore,
+                                                                 log: registry.grantAudit))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: sz(6)) {
+            HStack(alignment: .top) {
+                Image(systemName: "macwindow").foregroundColor(.accentColor).frame(width: sz(22))
+                HStack(spacing: sz(6)) {
+                    ExtensionRowTitle(text: ExtensionRowText.title(record.native.title, id: record.id))
+                    rowBadge(Self.kindLabel)
+                    if !record.native.trusted { rowBadge("UNTRUSTED") }
+                }
+                Spacer()
+            }
+            if !record.native.trusted {
+                Text(verbatim: Self.untrustedNote).font(Neon.font(.caption)).foregroundStyle(Neon.magenta)
+            }
+            ForEach(record.native.issues, id: \.self) { issue in
+                Text(verbatim: issue).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
+            }
+            ModeBAppLine(identity: record.identity) { Self.remove(record, in: registry) }
+            if grants.shown { ExtensionGrantsSection(model: grants) }
+            HStack(spacing: sz(12)) {
+                if record.native.trusted {
+                    Button("Untrust") { Self.setTrust(false, record, in: registry) }
+                        .rowAction()
+                        .help("Stop this app from reaching Prosper until you trust it again; its grants are taken")
+                } else {
+                    Button("Trust") { Self.setTrust(true, record, in: registry) }
+                        .rowAction(prominent: true)
+                }
+            }
+        }
+        .padding(.vertical, sz(4))
+        .onChange(of: record.holder) { _, holder in grants.update(holder: holder) }
     }
 }
 

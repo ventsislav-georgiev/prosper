@@ -124,7 +124,7 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         XCTAssertTrue(f.flow.status == nil, f.flow.status ?? "")
         let c = try XCTUnwrap(f.flow.pending)
         let side = ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: team)
-        XCTAssertEqual(c.record.identity, side)
+        XCTAssertEqual(c.record.identity.peer, side)
         XCTAssertEqual(c.model.source, "Not from the Marketplace (Team \(team))")
         XCTAssertEqual(ExtensionPeerRequirement.text(for: side),
                        "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\" and identifier \"\(appID)\"")
@@ -135,7 +135,7 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         XCTAssertTrue(f.identities.identity(ext) == nil, "nothing written before Enable")
         f.flow.enable()
         XCTAssertTrue(f.flow.pending == nil)
-        XCTAssertEqual(f.identities.identity(ext), side)
+        XCTAssertEqual(f.identities.identity(ext)?.peer, side)
         XCTAssertEqual(ModeBAppLine.text(side), "App: \(appID), Not from the Marketplace (Team \(team))")
         let dirty = ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: "ABC\u{202E}DE12345")
         XCTAssertEqual(ModeBEnableSheetModel.sourceText(dirty), "Not from the Marketplace (Team ABCDE12345)", "the team is cleaned")
@@ -158,10 +158,10 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         f.flow.add()
         let c = try XCTUnwrap(f.flow.pending)
         let market = ModeBIdentity(appBundleID: appID, route: .marketplace, teamID: host)
-        XCTAssertEqual(c.record.identity, market)
+        XCTAssertEqual(c.record.identity.peer, market)
         XCTAssertEqual(c.model.source, "From the Marketplace")
         f.flow.enable()
-        XCTAssertEqual(f.identities.identity(ext), market)
+        XCTAssertEqual(f.identities.identity(ext)?.peer, market)
         XCTAssertEqual(ModeBAppLine.text(market), "App: \(appID), From the Marketplace")   // #2653: the line shows the source
     }
 
@@ -190,7 +190,7 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         XCTAssertEqual(c.model.source, "Not from the Marketplace")
         f.flow.enable()
         let side = ModeBIdentity(appBundleID: appID, route: .sideLoad, cdhashes: [hashA])
-        XCTAssertEqual(f.identities.identity(ext), side)
+        XCTAssertEqual(f.identities.identity(ext)?.peer, side)
         XCTAssertEqual(ExtensionPeerRequirement.text(for: side), "identifier \"\(appID)\" and (cdhash H\"\(hashA)\")")
         XCTAssertEqual(ModeBAppLine.text(try XCTUnwrap(f.identities.identity(ext))),
                        "App: \(appID), Not from the Marketplace")
@@ -286,11 +286,13 @@ final class ExtensionModeBAddFlowTests: XCTestCase {
         }
     }
 
-    /// The record: an app whose manifest id names no installed extension, or an untrusted one, is refused.
-    func testTheExtensionMustBeInstalledAndTrusted() throws {
+    /// The record: an app whose manifest id names an untrusted installed extension is refused. #2658: one that names no
+    /// installed extension is a native-only record (ExtensionModeBNativeTests).
+    func testAnInstalledExtensionMustBeTrusted() throws {
         let other = fixture(signature: teamSig)
         other.flow.prepare(try app(manifest: ["id": "com.example.other"]))
-        XCTAssertEqual(other.flow.status, ModeBAddFlow.Refusal.notInstalled("com.example.other").text)
+        XCTAssertTrue(other.flow.status == nil, other.flow.status ?? "")
+        XCTAssertEqual(other.flow.pending?.record.id, "com.example.other")
         let untrusted = fixture(signature: teamSig, found: holder(trusted: false))
         untrusted.flow.prepare(try app())
         XCTAssertTrue(untrusted.flow.pending == nil)

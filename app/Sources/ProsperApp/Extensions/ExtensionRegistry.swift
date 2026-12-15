@@ -69,6 +69,9 @@ enum ExtensionError: Error, Equatable {
     /// was declined: nothing was copied. The id is stored as shown (OutsideText); `added` as the manifest declares them
     /// (outside data, shown through OutsideText). Not a refusal of the content: the update check holds it for review.
     case newPermissionsDeclined(id: String, added: [String])
+    /// #2658: the manifest's `[extension.native]` names another team or app than the added app of the same id (stored
+    /// as shown). A refusal of the content: nothing was copied.
+    case nativeHalfMismatch(id: String, detail: String)
 }
 
 extension ExtensionError: LocalizedError {
@@ -90,6 +93,8 @@ extension ExtensionError: LocalizedError {
             return "Not installed: \(id) changed kind; install it again from the Marketplace. Nothing was changed."
         case let .newPermissionsDeclined(id, _):
             return "Not updated: \(id) asks for new permissions and they were not allowed. The installed version stays."
+        case let .nativeHalfMismatch(id, detail):
+            return "Not installed: \(id): \(detail) Nothing was changed."
         default:
             return nil
         }
@@ -424,7 +429,7 @@ final class ExtensionRegistry: ObservableObject {
     private let userDir: URL
     /// Pristine copies of system extensions, used by `reset(id:)`.
     private let systemPristineDir: URL?
-    private let hostVersion: String
+    let hostVersion: String
     private let defaults: UserDefaults
     /// Native capabilities exposed to extensions via `host.*`.
     private let services: ExtensionHostServices
@@ -730,7 +735,8 @@ final class ExtensionRegistry: ObservableObject {
     private func reconcileLuaFeeds() {
         guard let feeds = services.luaFeeds else { return }
         let entries = records.filter(\.isLive).map { r in
-            ExtensionLuaFeeds.Entry(holder: r.grantHolder,
+            // #2658: one record, one grant set: the union with its added app's manifest
+            ExtensionLuaFeeds.Entry(holder: grantHolder(for: r),
                                     events: ExtensionLuaFeeds.feedEvents(r.manifest.contributes?.allEvents ?? []))
         }
         // #2660: awaited here, one push at a time on the extension's lane, so the handlers see the hub's order.
@@ -1407,6 +1413,12 @@ final class ExtensionRegistry: ObservableObject {
     lazy var grantStore: ExtensionGrantStore =
         defaults === Preferences.defaults ? .shared : ExtensionGrantStore(defaults: defaults)
 
+    /// #2658: the mode (b) identities (with the native manifests they carry) the union of grants, install, uninstall,
+    /// trust and the native-only records read: the shared store for the app's registry, one on the same defaults for a
+    /// registry on other defaults (a row), as `grantStore`.
+    lazy var modeBIdentities: ModeBIdentityStore =
+        defaults === Preferences.defaults ? .shared : ModeBIdentityStore(store: defaults)
+
     /// #2649 (QA n1): where the revocations uninstall, untrust, forgetStoredTrust and an update make are logged: the app's
     /// audit log for the app's store (`appGrantAudit`), nil (not logged) for a registry with its own store. Rows set
     /// their own.
@@ -1448,7 +1460,12 @@ final class ExtensionRegistry: ObservableObject {
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
         // #2624: so is every grant (posts didRevoke when one was held); the audit lines stay. #2649: one line per grant.
-        auditDroppedGrants(id, grantStore.revokeAll(id), reason: "uninstall")
+        // #2658: an added app's manifest keeps its own grants: the native-only record stays (modeBRecords).
+        if let nativeKept = modeBIdentities.identity(id)?.native?.requested {
+            auditDroppedGrants(id, grantStore.dropUnrequested(id, requested: nativeKept), reason: "uninstall")
+        } else {
+            auditDroppedGrants(id, grantStore.revokeAll(id), reason: "uninstall")
+        }
         // Same teardown as disabling. `discover()` below only rebuilds the record
         // list — it does not reach into the host, so without this an uninstalled
         // extension's key rules, menubar items, watches and timers all outlive it.
@@ -1547,6 +1564,9 @@ final class ExtensionRegistry: ObservableObject {
         if let why = ExtensionInstallID.caseRefusal(loaded.id, installed: installedNames, occupied: occupied) {
             throw ExtensionInstallID.Refused(reason: why)
         }
+        // #2658: a Lua half whose [extension.native] does not name the added app of its id is refused before any disk
+        // change: it would hold that app's grants once trusted.
+        if let refusal = nativeHalfRefusal(loaded) { throw refusal }
         // #1704 (OQ-191): an update over a trusted extension of the same kind (a kind change drops trust, #1495) that declares
         // a permission the installed version lacks is reviewed before anything is copied; declined: nothing on disk changes.
         if let old = record(id: loaded.id), old.trusted,
@@ -1580,7 +1600,8 @@ final class ExtensionRegistry: ObservableObject {
         refusedUpdates.release(id: loaded.id)   // #1704: an installed update no longer waits for review
         // #2649 (QA n2): a grant this version no longer requests loses its stored entry, so asking for it again later
         // starts with no grant and no first-use answer.
-        auditDroppedGrants(loaded.id, grantStore.dropUnrequested(loaded.id, requested: record.manifest.requestedGrants),
+        // #2658: an added app's grants belong to the same record (the union), so they are not dropped.
+        auditDroppedGrants(loaded.id, grantStore.dropUnrequested(loaded.id, requested: grantHolder(for: record).requested),
                            reason: "update")
         if old != nil {
             onEnabledChanged?()   // as reset: the new manifest's shortcuts, themes and live flags
@@ -1864,7 +1885,8 @@ final class ExtensionRegistry: ObservableObject {
         /// try could pass (no network, a timeout, a server answer, a cut or undecodable body, a local unpack or install failure).
         static func isRefusal(_ error: Error) -> Bool {
             switch error {
-            case ExtensionError.marketIdMismatch, ExtensionError.marketVersionMismatch, ExtensionError.marketKindChanged: return true
+            case ExtensionError.marketIdMismatch, ExtensionError.marketVersionMismatch, ExtensionError.marketKindChanged,
+                 ExtensionError.nativeHalfMismatch: return true   // #2658: the update names another team or app
             case ExtensionError.marketKitRefused(_, let why): return why.isRefusal   // #919 S3
             case ExtensionLoadError.unreadable: return false   // R1182-q4: a failed open or read is local, may pass next time
             case is ExtensionLoadError: return true
@@ -2167,6 +2189,7 @@ final class ExtensionRegistry: ObservableObject {
         ids.insert(id)
         persistTrusted(ids)
         record.trusted = true
+        syncNativeTrust(id, true)   // #2658: one Trust switch for both halves
         rebuildRoutes()
         objectWillChange.send()
         onEnabledChanged?()
@@ -2180,6 +2203,7 @@ final class ExtensionRegistry: ObservableObject {
         ids.remove(id)
         persistTrusted(ids)
         record.trusted = false
+        syncNativeTrust(id, false)   // #2658
         // Privilege requires trust: revoking trust revokes the system tier too, so an
         // extension is never privileged-but-untrusted and a later re-trust must be an
         // explicit re-grant.
@@ -2205,7 +2229,12 @@ final class ExtensionRegistry: ObservableObject {
         if ids.remove(id) != nil { persistTrusted(ids) }
         clearPrivilege(id: id)
         setPhoneApproved(false, id: id)
-        auditDroppedGrants(id, grantStore.revokeAll(id), reason: "forget")   // #2624: nor its grants
+        // #2624: nor its grants. #2658: but an added app's own grants stay with its native-only record (as uninstall).
+        if let nativeKept = modeBIdentities.identity(id)?.native?.requested {
+            auditDroppedGrants(id, grantStore.dropUnrequested(id, requested: nativeKept), reason: "forget")
+        } else {
+            auditDroppedGrants(id, grantStore.revokeAll(id), reason: "forget")
+        }
     }
 
     // MARK: - Privilege (system tier) gate
@@ -2328,11 +2357,81 @@ final class ExtensionRegistry: ObservableObject {
 
 // #2625: where a mode (b) record is read. A record serves an own-window app only while it is enabled and trusted and
 // has a mode (b) identity (ModeBIdentityStore); the XPC host matches peers against exactly this list.
+// #2658: an added app whose identity carries its own manifest (ModeBNativeManifest) and whose id has no installed Lua
+// extension is a native-only record: listed while its own trust is on, its grants the manifest's. With a Lua half the
+// record is the Lua record, its grants the union of both halves'.
 extension ExtensionRegistry {
     func modeBRecords(_ identities: ModeBIdentityStore) -> [ModeBRecord] {
-        records.compactMap { r in
+        let lua: [ModeBRecord] = records.compactMap { r in
             guard r.isLive, let identity = identities.identity(r.id) else { return nil }
-            return ModeBRecord(id: r.id, title: r.manifest.`extension`.title, identity: identity, holder: r.grantHolder)
+            return ModeBRecord(id: r.id, title: r.manifest.`extension`.title, identity: identity,
+                               holder: grantHolder(for: r, identities))
         }
+        let native: [ModeBRecord] = nativeOnlyRecords(identities).compactMap { n in
+            guard n.holder.trusted else { return nil }
+            return ModeBRecord(id: n.id, title: n.native.title, identity: n.identity, holder: n.holder)
+        }
+        return lua + native
+    }
+
+    /// #2658: a record's one grant set: its manifest's requests, then those only its added app's manifest makes.
+    func grantHolder(for r: ExtensionRecord, _ identities: ModeBIdentityStore? = nil) -> GrantHolder {
+        let h = r.grantHolder
+        guard let native = (identities ?? modeBIdentities).identity(r.id)?.native else { return h }
+        return GrantHolder(id: h.id, trusted: h.trusted, isSystem: h.isSystem,
+                           requested: ModeBNativeManifest.union(h.requested, native.requested))
+    }
+
+    /// #2658: one native-only record (no Lua half): the app's identity, the manifest it carries and its grant holder.
+    struct NativeAppRecord: Equatable {
+        let id: String
+        let identity: ModeBIdentity
+        let native: ModeBNativeManifest
+        var holder: GrantHolder {
+            GrantHolder(id: id, trusted: native.trusted, isSystem: false, requested: native.requested)
+        }
+    }
+
+    /// #2658: every added app with its own manifest and no installed extension of its id, trusted or not, by id.
+    func nativeOnlyRecords(_ identities: ModeBIdentityStore? = nil) -> [NativeAppRecord] {
+        (identities ?? modeBIdentities).all().compactMap { id, identity in
+            guard record(id: id) == nil, let native = identity.native else { return nil }
+            return NativeAppRecord(id: id, identity: identity, native: native)
+        }.sorted { $0.id < $1.id }
+    }
+
+    /// #2658: the Trust switch of a native-only record. Off takes every grant (one audit line each, as untrust).
+    /// Nothing for an id with a Lua half (its own trust/untrust is the switch) or with no added manifest.
+    func setNativeTrust(id: String, _ on: Bool) {
+        guard record(id: id) == nil, let identity = modeBIdentities.identity(id), identity.native != nil else { return }
+        syncNativeTrust(id, on)
+        if !on {
+            let taken = grantStore.revokeAll(id)
+            auditDroppedGrants(id, taken, reason: "untrust")
+        }
+        objectWillChange.send()
+    }
+
+    /// #2658: an added app was enabled or removed (Settings > Extensions hears the store): the Lua feeds take the new
+    /// union of grants.
+    func identitiesChanged() { reconcileLuaFeeds() }
+
+    /// #2658 (review 1): a Lua half arriving (install or update) over an added app with its own manifest. With an
+    /// `[extension.native]` table its team and app/appex must match the identity recorded at add (as Add an App…
+    /// checks, ModeBAddFlow.nativeMismatch); without one the halves join and the Trust step shows the union.
+    func nativeHalfRefusal(_ loaded: LoadedExtension) -> ExtensionError? {
+        guard let identity = modeBIdentities.identity(loaded.id), identity.native != nil,
+              let half = loaded.manifest.extension.native,
+              let refusal = ModeBAddFlow.nativeMismatch(half, bundleID: identity.appBundleID, teamID: identity.teamID)
+        else { return nil }
+        return .nativeHalfMismatch(id: OutsideText.shown(loaded.id, max: 80), detail: refusal.detail)
+    }
+
+    /// #2658: the added app's manifest follows the record's trust; nothing when there is none or it already agrees.
+    func syncNativeTrust(_ id: String, _ on: Bool) {
+        guard var identity = modeBIdentities.identity(id), var native = identity.native, native.trusted != on else { return }
+        native.trusted = on
+        identity.native = native
+        modeBIdentities.set(identity, for: id)
     }
 }
