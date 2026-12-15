@@ -151,6 +151,20 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             let blocks = lock.withLock { defer { _heldWaits = [] }; return _heldWaits }
             for b in blocks { b() }
         }
+        // The rate gate's clock: `clock`, then `tick` later on each read (10 s by default, so rows that attach the
+        // same session again are never rate limited; the rate row sets 0).
+        private var _clock: TimeInterval = 1000
+        private var _tick: TimeInterval = 10
+        var clock: TimeInterval {
+            get { lock.withLock { _clock } }
+            set { lock.withLock { _clock = newValue } }
+        }
+        var tick: TimeInterval {
+            get { lock.withLock { _tick } }
+            set { lock.withLock { _tick = newValue } }
+        }
+        func now() -> TimeInterval { lock.withLock { defer { _clock += _tick }; return _clock } }
+
         func schedule(_ s: TimeInterval, _ block: @escaping @Sendable () -> Void) { lock.withLock { _scheduled.append((s, block)) } }
         /// Runs every held block (the 1 s SIGKILL checks).
         func runScheduled() {
@@ -184,6 +198,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
             shim: { rig.shim },
             dchVersion: { _ in rig.version },
             toggle: { r in await rig.toggle(r) },
+            now: { rig.now() },
             center: center)
         let d = ExtensionXPCDispatch(grants: store, audit: audit, handlers: streams.handlers(),
                                      connectionHandlers: streams.connectionHandlers())
@@ -511,6 +526,46 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         }
     }
 
+    /// The connection ends while the toggle waits for the first output: the close ends the client, the attach then
+    /// finds its stream gone and ends nothing twice; every client spawned was signalled, once.
+    func testACloseDuringTheToggleWaitLeavesNoUnsignalledClient() async {
+        let f = fixture()
+        f.rig.holdWaits = true
+        let d = f.dispatch, h = holder(), request = Request(id: "r1", op: .terminalAttach, args: attachArgs())
+        let task = Task { await d.outcome(request, holder: h, connection: 7) }
+        await until { f.rig.waits.count == 1 }
+        XCTAssertEqual(f.rig.waits, [2], "waiting on the first output")
+        f.streams.connectionEnded(7)
+        let pid = f.rig.children.last?.pid ?? 0
+        XCTAssertEqual(f.rig.signals, [Sig(pid: pid, sig: SIGTERM)], "the close ends the client")
+        f.rig.fireWaits()   // the bound passes: the attach goes on and finds its stream gone
+        let o = await task.value
+        XCTAssertEqual(code(o), .failed)
+        XCTAssertEqual(f.streams.count, 0)
+        XCTAssertEqual(f.rig.toggles.count, 0, "no toggle for a closed stream")
+        XCTAssertEqual(f.rig.children.count, 1)
+        XCTAssertEqual(f.rig.signals, [Sig(pid: pid, sig: SIGTERM)], "ended once, not again by the attach")
+        XCTAssertEqual(f.rig.scheduled, [1])
+        f.rig.runScheduled()
+        XCTAssertEqual(f.rig.signals, [Sig(pid: pid, sig: SIGTERM), Sig(pid: pid, sig: SIGKILL)])
+    }
+
+    /// A client that exited (reaped: its pid may be another process's) is never signalled, whether its toggle then
+    /// exits 0 (the attach finds the stream gone) or not.
+    func testAnExitedClientGetsNoSignal() async {
+        for status in [0, 1] as [Int32] {
+            let f = fixture()
+            f.rig.status = status
+            f.rig.during = { rig in _ = rig.children.last?.io.exit(0) }
+            let o = await attach(f)
+            XCTAssertEqual(code(o), .failed, "toggle exit \(status)")
+            f.rig.runScheduled()
+            XCTAssertTrue(f.rig.signals.isEmpty, "toggle exit \(status): no signal to an exited client")
+            XCTAssertTrue(f.rig.scheduled.isEmpty, "toggle exit \(status): no SIGKILL check either")
+            XCTAssertEqual(f.streams.count, 0)
+        }
+    }
+
     // MARK: output
 
     func testOutputIsChunkedAtTheSDKChunkSize() async {
@@ -624,7 +679,58 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         XCTAssertEqual(code(late), .notFound)
     }
 
+    /// More than the buffer before the toggle exits 0: none of it went out, so the buffer is only dropped. No resync
+    /// for a stream the extension was never told about, no reattach, the client stays, and the stream goes live.
+    func testAnOverflowBeforeTheClientIsPassiveOnlyDropsTheBuffer() async {
+        let f = fixture()
+        let streams = f.streams, over = Self.buffer + 1
+        f.rig.during = { rig in
+            rig.during = nil   // once: a reattach's toggle (under a mutant) feeds nothing more
+            rig.children.last?.feed(over)
+            XCTAssertTrue(rig.pushes.isEmpty, "no resync and no output while the client is still active")
+            XCTAssertEqual(streams.count, 1)
+        }
+        let id = await attached(f)
+        await f.streams.reattachesSettled()
+        XCTAssertEqual(f.rig.spawns.count, 1, "one spawn: no reattach")
+        XCTAssertFalse(f.rig.pushes.contains { $0.event == .terminalResync }, "no resync")
+        XCTAssertTrue(f.rig.signals.isEmpty, "the client stays")
+        XCTAssertEqual(f.rig.toggles.count, 1)
+        XCTAssertEqual(f.streams.pid(of: id), f.rig.children.last?.pid)
+        XCTAssertEqual(f.streams.buffered(of: id), 0, "the buffer was dropped")
+        XCTAssertTrue(f.rig.outputs(id).isEmpty, "none of the dropped bytes went out")
+        f.rig.children.last?.feed(5)
+        XCTAssertEqual(f.rig.outputs(id).map { bytes($0).count }, [5], "the stream is live")
+    }
+
     // MARK: limits
+
+    /// One attach per extension and session every 2 s: the second, at once, is rate_limited before any spawn, with its
+    /// one audit line. Another session or another extension has its own slot; 2 s later the session attaches again.
+    func testTwoQuickAttachesToTheSameSessionGiveOneSpawnAndRateLimited() async {
+        let f = fixture()
+        f.rig.tick = 0
+        f.rig.clock = 1000
+        _ = await attached(f)
+        let again = await attach(f)
+        XCTAssertEqual(code(again), .rateLimited)
+        XCTAssertEqual(f.rig.spawns.count, 1, "no spawn past the rate")
+        let last = f.audit.read(ext: ext, limit: 10).last
+        XCTAssertEqual(last?.op, "terminal.attach")
+        XCTAssertEqual(last?.outcome, "refused")
+        XCTAssertEqual(last?.detail, "rate_limited")
+        _ = await attached(f, "api-qa")
+        _ = await attached(f, holder: holder("com.example.other"), connection: 8)
+        XCTAssertEqual(f.rig.spawns.count, 3, "another session, another extension: their own slots")
+        f.rig.clock = 1001.9
+        let early = await attach(f)
+        XCTAssertEqual(code(early), .rateLimited, "1.9 s later")
+        XCTAssertEqual(f.rig.spawns.count, 3)
+        f.rig.clock = 1002
+        let later = await attach(f)
+        XCTAssertNotNil(streamID(later), "2 s later: \(message(later))")
+        XCTAssertEqual(f.rig.spawns.count, 4)
+    }
 
     func testStreamCapsPerExtensionAndPerApp() async {
         let f = fixture()

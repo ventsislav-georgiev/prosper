@@ -250,8 +250,8 @@
   {
    "name": "no-passive-client-kept",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
-   "old": "            guard held else { return .gone }\n            end(client)\n",
-   "new": "            guard held else { return .gone }\n",
+   "old": "            guard held else { end(client); return .gone }\n            end(client)\n",
+   "new": "            guard held else { end(client); return .gone }\n",
    "expect": "killed"
   },
   {
@@ -364,6 +364,114 @@
    "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
    "old": "                guard lock.withLock({ streams[id]?.client === client }) else { break }\n",
    "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "overflow-before-passive-reattaches",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                guard s.passive else {\n",
+   "new": "                guard s.passive || true else {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "overflow-buffer-kept",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                s.buffer.removeAll()\n                // Not passive yet",
+   "new": "                // Not passive yet",
+   "expect": "killed"
+  },
+  {
+   "name": "client-ended-twice",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        guard client.markEnded() else { return }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "ended-flag-never-set",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                _ended = true\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "lost-client-not-ended-after-a-failed-toggle",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard held else { end(client); return .gone }",
+   "new": "guard held else { return .gone }",
+   "expect": "survives",
+   "note": "#2630 n2 defence in depth: once an overflow before passive only drops the buffer (n1), every path that takes a client off its stream (close, exit, overflow reattach) ends it or it exited, so no row reaches a held-false client nobody ended; end() is once (client-ended-twice) and skips an exited client (exited-client-signalled)"
+  },
+  {
+   "name": "lost-client-not-ended-after-a-toggle-exit-0",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard live else { end(client); return .gone }",
+   "new": "guard live else { return .gone }",
+   "expect": "survives",
+   "note": "#2630 n2 defence in depth, as lost-client-not-ended-after-a-failed-toggle: no in-model path leaves the client unended here once n1 holds"
+  },
+  {
+   "name": "removed-stream-client-not-ended",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            if let c = removed?.client { end(c) }\n",
+   "new": "",
+   "expect": "survives",
+   "note": "#2630 n2 defence in depth: the stream an attach removes holds a client only when an overflow reattach raced the first start, which n1 (no reattach before passive) rules out; pinned by overflow-before-passive-reattaches"
+  },
+  {
+   "name": "exited-client-signalled",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        guard !client.exited else { return }\n        guard client.markEnded() else { return }\n",
+   "new": "        guard client.markEnded() else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-rate-off",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard lastAttach[rateKey] == nil else {",
+   "new": "guard lastAttach[rateKey] == nil || true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-rate-not-recorded",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            lastAttach[rateKey] = t\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-rate-never-pruned",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            lastAttach = lastAttach.filter { t - $0.value < Self.attachInterval }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-rate-interval-inclusive",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "{ t - $0.value < Self.attachInterval }",
+   "new": "{ t - $0.value <= Self.attachInterval }",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-interval-not-2s",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "    static let attachInterval: TimeInterval = 2\n",
+   "new": "    static let attachInterval: TimeInterval = 1\n",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-rate-ignores-the-session",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "rateKey = RateKey(ext: holder.id, session: session)",
+   "new": "rateKey = RateKey(ext: holder.id, session: \"\")",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-rate-ignores-the-extension",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "rateKey = RateKey(ext: holder.id, session: session)",
+   "new": "rateKey = RateKey(ext: \"\", session: session)",
    "expect": "killed"
   }
  ]
