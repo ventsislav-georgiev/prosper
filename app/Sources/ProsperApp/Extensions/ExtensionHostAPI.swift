@@ -188,6 +188,12 @@ protocol ExtensionHostServices: AnyObject, Sendable {
     // Close the currently-open host-rendered window (`host.window.close`). Used by
     // form/dialog submit handlers to dismiss themselves after persisting.
     func closeWindow()
+    // #2619 host.panel.*: the extension's own `[[contributes.views]] kind = "panel"` windows (ExtensionPanels).
+    // `nodeJSON` is a JSON list/detail/grid tree. open/update return nil on success, else the error Lua gets as
+    // `nil, err`; `activate` is true only for a call a person's action started (ExtensionHost decides).
+    func panelOpen(extensionID: String, viewID: String, nodeJSON: String, activate: Bool) -> String?
+    func panelUpdate(extensionID: String, viewID: String, nodeJSON: String) -> String?
+    func panelClose(extensionID: String, viewID: String)
     // Open the Prosper Settings window at this extension's settings pane
     // (`host.settings.open(sectionID, anchor)`). `sectionID` nil → the extension's
     // first section; `anchor` is a section TITLE inside that pane to scroll to and
@@ -332,6 +338,15 @@ extension ExtensionHostServices {
 
     /// Default: no windowing (test / minimal hosts).
     func closeWindow() {}
+
+    /// #2619 default: no panels (test / minimal hosts). The live host forwards to ExtensionPanels.
+    func panelOpen(extensionID: String, viewID: String, nodeJSON: String, activate: Bool) -> String? {
+        ExtensionHost.panelsUnavailable
+    }
+    func panelUpdate(extensionID: String, viewID: String, nodeJSON: String) -> String? {
+        ExtensionHost.panelsUnavailable
+    }
+    func panelClose(extensionID: String, viewID: String) {}
 
     /// Default: no settings window (test / minimal hosts). The live host opens the
     /// real Prosper Settings window at the extension's pane.
@@ -480,6 +495,13 @@ struct ExtensionHost {
     /// #1550: the generation (epoch) of the call this VM is serving, the owner a take records. The lane passes the
     /// running epoch (0 and up); the main-actor VM keeps -1: it never undoes, and it differs from every lane epoch.
     let generation: @Sendable () -> Int
+    /// #2619: true while the call this VM is serving was started by a person running a command: only then may
+    /// host.panel.open activate Prosper and make the panel key. A timer, an event or any other handler shows the
+    /// panel without taking the keys. Default false (fails quiet).
+    let userAction: @Sendable () -> Bool
+
+    /// #2619: what host.panel.open/update answer in a host with no panels (tests, minimal hosts).
+    static let panelsUnavailable = "panels are not available in this host"
 
     init(extensionID: String,
          services: ExtensionHostServices,
@@ -488,7 +510,8 @@ struct ExtensionHost {
          trusted: Bool = true,
          configOwner: ManagedConfigOwner? = nil,
          isCurrent: @escaping @Sendable () -> Bool = { true },
-         generation: @escaping @Sendable () -> Int = { -1 }) {
+         generation: @escaping @Sendable () -> Int = { -1 },
+         userAction: @escaping @Sendable () -> Bool = { false }) {
         self.extensionID = extensionID
         self.services = services
         self.callTimeout = callTimeout
@@ -497,6 +520,7 @@ struct ExtensionHost {
         self.configOwner = configOwner
         self.isCurrent = isCurrent
         self.generation = generation
+        self.userAction = userAction
     }
 
     /// #1238: the host functions a call retired by a teardown may still make: they only read (nothing is held,
@@ -526,7 +550,7 @@ struct ExtensionHost {
                   "__h_caf_lidsleep", "__h_caf_remotewake", "__h_caf_lock", "__h_caf_screensaver", "__h_caf_sleepnow",
                   "__h_menubar_set", "__h_menubar_remove", "__h_alert_show", "__h_fallback_save",
                   "__h_fallback_mode_set", "__h_app_launch", "__h_app_hide", "__h_keys_rules", "__h_keys_stroke",
-                  "__h_keys_system", "__h_fs_watch", "__h_fs_unwatch"] { t[n] = { _ in 0 } }
+                  "__h_keys_system", "__h_fs_watch", "__h_fs_unwatch", "__h_panel_close"] { t[n] = { _ in 0 } }
         // #1242: the llm functions too: each starts a model job in CoreBridge's one slot per kind, which cancels
         // a live caller's job, and spends power.
         for n in ["__h_shell_run", "__h_snippets_import_file", "__h_choose_app",
@@ -535,6 +559,8 @@ struct ExtensionHost {
                   "__h_menus_press"] { t[n] = { rt in rt.push(false); return 1 } }
         // #1563: __h_proc_run's nil reads as {ok=false, error=...} in the host.process.run wrapper.
         for n in ["__h_http_request", "__h_dialog_prompt", "__h_proc_run"] { t[n] = { rt in rt.pushNil(); return 1 } }
+        // #2619: a retired call opens and updates nothing; Lua sees nil (no error text: nothing to report to a dead call).
+        for n in ["__h_panel_open", "__h_panel_update"] { t[n] = { rt in rt.pushNil(); return 1 } }
         t["__h_fallback_import"] = { rt in rt.push(Double(0)); return 1 }
         t["__h_proc_kill"] = { rt in rt.push("host.process: this call was stopped (the extension was turned off, untrusted, reset, reinstalled or removed)"); return 1 }
         t["__h_osascript"] = { rt in rt.push(#"{"ok":false,"error":"not permitted"}"#); return 1 }
@@ -1013,6 +1039,30 @@ struct ExtensionHost {
         // --- window.close (dismiss the open host window; main-bridged) ---
         lua.register("__h_window_close") { _ in
             services.closeWindow()
+            return 0
+        }
+        // --- panel (#2619): the extension's own panel windows; main-bridged ---
+        // open(id, json, activate) -> true | nil, err. `activate` (false: opts.activate = false) only narrows: the
+        // panel takes the keys only when a person's action started this call (userAction).
+        let userAction = self.userAction
+        lua.register("__h_panel_open") { rt in
+            let wants = rt.boolArgument(3) ?? true
+            let err = services.panelOpen(extensionID: extID, viewID: rt.stringArgument(1) ?? "",
+                                         nodeJSON: rt.stringArgument(2) ?? "", activate: wants && userAction())
+            if let err { rt.pushNil(); rt.push(err); return 2 }
+            rt.push(true)
+            return 1
+        }
+        // update(id, json) -> true | nil, err (true also when the panel is closed: the update is dropped).
+        lua.register("__h_panel_update") { rt in
+            let err = services.panelUpdate(extensionID: extID, viewID: rt.stringArgument(1) ?? "",
+                                           nodeJSON: rt.stringArgument(2) ?? "")
+            if let err { rt.pushNil(); rt.push(err); return 2 }
+            rt.push(true)
+            return 1
+        }
+        lua.register("__h_panel_close") { rt in
+            services.panelClose(extensionID: extID, viewID: rt.stringArgument(1) ?? "")
             return 0
         }
         // --- settings.open(sectionID?, anchor?) — deep-link to this ext's pane ---
@@ -1682,6 +1732,42 @@ struct ExtensionHost {
     __h_window_set = nil
     __h_window_open = nil
     __h_window_close = nil
+
+    -- Live panels (#2619): this extension's own [[contributes.views]] kind = "panel"
+    -- windows, one per view. A tree is a host.ui list/detail/grid table (or its
+    -- host.ui.render string). Row and button actions arrive as the panel.action
+    -- event, a close by the person as panel.closed.
+    --   host.panel.open(id, tree [, { activate = false }]) -> true | nil, err
+    --   host.panel.update(id, tree) -> true | nil, err   (dropped while closed; <= 10/s)
+    --   host.panel.close(id)
+    local raw_panel_open   = __h_panel_open
+    local raw_panel_update = __h_panel_update
+    local raw_panel_close  = __h_panel_close
+    local function panel_args(id, tree)
+        if type(id) ~= "string" or id == "" then return nil, "panel id must be a non-empty string" end
+        if type(tree) == "string" then return tree end
+        if type(tree) ~= "table" then return nil, "panel tree must be a table" end
+        return json_encode(tree)
+    end
+    host.panel = {
+        open = function(id, tree, opts)
+            local json, err = panel_args(id, tree)
+            if not json then return nil, err end
+            local activate = not (type(opts) == "table" and opts.activate == false)
+            return raw_panel_open(id, json, activate)
+        end,
+        update = function(id, tree)
+            local json, err = panel_args(id, tree)
+            if not json then return nil, err end
+            return raw_panel_update(id, json)
+        end,
+        close = function(id)
+            if type(id) == "string" then raw_panel_close(id) end
+        end,
+    }
+    __h_panel_open = nil
+    __h_panel_update = nil
+    __h_panel_close = nil
 
     -- Open the Prosper Settings window at this extension's pane.
     --   host.settings.open()                       -- first declared section

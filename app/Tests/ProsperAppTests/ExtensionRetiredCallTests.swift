@@ -71,6 +71,9 @@ private final class RetiredCallRecorder: ExtensionHostServices, @unchecked Senda
     func fsWatch(extensionID: String, path: String, handler: String, hideSecrets: Bool) { act("fsWatch") }
     func fsUnwatch(extensionID: String, path: String) { act("fsUnwatch") }
     func menusPress(_ id: String) -> Bool { act("menusPress"); return false }
+    func panelOpen(extensionID: String, viewID: String, nodeJSON: String, activate: Bool) -> String? { act("panelOpen"); return nil }
+    func panelUpdate(extensionID: String, viewID: String, nodeJSON: String) -> String? { act("panelUpdate"); return nil }
+    func panelClose(extensionID: String, viewID: String) { act("panelClose") }
 }
 
 /// #1238 (N1238-a, A2): a call that a teardown (disable, untrust, reset, reinstall, uninstall) retired may still read, but every host
@@ -98,6 +101,8 @@ final class ExtensionRetiredCallTests: XCTestCase {
         "__h_proc_kill": "host.process: this call was stopped (the extension was turned off, untrusted, reset, reinstalled or removed)",
         "__h_osascript": #"{"ok":false,"error":"not permitted"}"#,
         "__h_config": ManagedConfigLua.inert("a"),
+        // #2619: a retired call opens, updates and closes no panel.
+        "__h_panel_open": "nil", "__h_panel_update": "nil", "__h_panel_close": "nil",
     ]
 
     /// #1242 (QA 998 R1238b-1): every host function a retired call may still make, as a literal: a function moved

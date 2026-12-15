@@ -237,6 +237,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Self.presentExtensionView(extID: extID, node: node, registry: self.extensions,
                                       panel: self.extensionViewPanel)
         }
+        // #2619: extension-owned panels (host.panel.*): views resolve through the registry (live extensions only),
+        // actions and closes go out as panel.action / panel.closed through the v1 event path, and disable,
+        // untrust and uninstall close an extension's panels.
+        let panels = ExtensionPanels.shared
+        panels.view = { [weak self] ext, view in self?.extensions.panelView(extensionID: ext, viewID: view) }
+        panels.emit = { [weak self] ext, event, payload in
+            guard let registry = self?.extensions else { return }
+            Task { await registry.deliverPanelEvent(extensionID: ext, event: event, payloadJSON: payload) }
+        }
+        panels.presenter = LiveExtensionPanelPresenter(panels: panels)
+        LiveExtensionHostServices.shared.panels = panels
+        extensions.panelCloser = { ext in ExtensionPanels.shared.closeAll(extensionID: ext) }
+        panels.isLoaded = { [weak self] ext in self?.extensions.record(id: ext)?.isLive == true }
+        extensions.onDiscovered = { ExtensionPanels.shared.reconcile() }
         // host.window.close → dismiss the open extension window (form/dialog submit).
         LiveExtensionHostServices.shared.windowCloser = { [weak self] in
             self?.extensionViewPanel.close()
@@ -1001,10 +1015,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for (i, reg) in extensionRegistrations.enumerated() {
             let commandID = reg.commandID
             let item = reg.item
+            // #2619: a panel view's hotkey toggles its panel; every other id runs its command.
+            let panel = ExtensionShortcuts.panelTarget(commandID)
             bound.append(
                 (GlobalHotKey(keyCode: reg.combo.keyCode, modifiers: reg.combo.carbonModifiers,
                               id: GlobalHotKey.extensionIdBase + UInt32(i)) { [weak self] in
-                    Task { @MainActor in self?.pressExtensionAction(commandID: commandID, item: item) }
+                    Task { @MainActor in
+                        if let panel {
+                            ExtensionPanels.shared.toggle(extensionID: panel.extensionID, viewID: panel.viewID)
+                        } else {
+                            self?.pressExtensionAction(commandID: commandID, item: item)
+                        }
+                    }
                 },
                  reg.label, false)
             )

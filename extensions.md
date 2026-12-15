@@ -166,6 +166,76 @@ Built-in **retry + exponential backoff** on transient failures (no response / 5x
 
 - `host.window.frame()` → `{ x, y, w, h, screen = { x, y, w, h } } | nil` — focused-window geometry via Accessibility; nil when no window is focused, Accessibility permission is missing, or macOS reports a non-finite frame · `host.window.set(x,y,w,h)` → bool (move/resize). A missing argument becomes 0; a non-finite one makes it return false. Powers [`window`](app/Sources/ProsperApp/Resources/extensions/window/).
 - `host.window.open(node)` opens a standalone host-rendered window from a `host.ui.*` node; `host.window.close()` dismisses it (used by form/dialog submit handlers).
+- `host.panel.open(id, tree [, opts])`, `host.panel.update(id, tree)` and `host.panel.close(id)` drive the extension's own live panels (below).
+
+### `host.panel` — live panels
+
+A panel is a window the extension owns, one per declared view, that it keeps up to date. Unlike `host.window`, which is one shared window, each panel has its own window, size, position and hotkey. Declare it in the manifest:
+
+```toml
+[[contributes.views]]
+id     = "clock"
+title  = "Clock"
+kind   = "panel"
+size   = "360x240"      # optional, "WxH" in points; default 480x360, minimum 320x240
+hotkey = "ctrl+opt+k"   # optional: toggles the panel; listed and rebindable in Settings › Shortcuts
+anchor = "top"          # optional: "top" drops down at the top centre of the active screen; "center" (default)
+```
+
+Only `kind = "panel"` is wired. A `sidebar` or `overlay` view still loads, with one warning line in the extension's load log, and does nothing. A `size` that is not `WxH`, an unknown `anchor` and a `hotkey` that does not parse (or has no modifier) are ignored with one warning line each; a size below 320x240 is raised to it.
+
+- `host.panel.open(id, tree [, opts])` → `true | nil, err` opens the panel's window with `tree`, or raises it with the tree replaced. `err` names an unknown view id, a view that is not a panel, or a tree that is not a `list`, `detail` or `grid` (`host.ui.list{…}`, `host.ui.detail{…}`, `host.ui.grid{…}` or their `host.ui.render` string). The panel takes the keyboard only when a command the person ran opened it; from a timer or an event it appears without activating Prosper. `opts = { activate = false }` keeps it quiet even from a command.
+- `host.panel.update(id, tree)` → `true | nil, err` replaces the tree. Updates are applied at most 10 times a second, and the latest one wins. While the panel is closed an update is dropped (it still returns `true`).
+- `host.panel.close(id)` closes the panel. It sends no `panel.closed`.
+
+Events come through `[[contributes.events]]`, like the other events (section 5), to this extension only:
+
+| Event | Payload | When |
+| ----- | ------- | ---- |
+| `panel.action` | `{ view, action, value? }` | a row or button action in the panel: `action` is the action `id`, `value` its value (a row's `id` when the action sets none) |
+| `panel.closed` | `{ view }` | the person closed the panel (close button, Esc, ⌘W, or its hotkey while it is in front) |
+
+The hotkey shows the panel and makes it key, raises it if it is up behind other windows, or closes it if it is in front. Shown by the hotkey before the extension ever opened it, the panel shows a spinner until the next `host.panel.update`. Each panel's size and position are saved per extension and view. Turning the extension off, revoking its trust or uninstalling it closes its panels; reinstalling or reloading it keeps an open panel up, showing the last tree until the next update.
+
+A clock panel, updated by a durable timer:
+
+```toml
+[[contributes.commands]]
+id    = "clock.show"
+title = "Show Clock"
+mode  = "no-view"
+runs_on_select = true
+
+[[contributes.events]]
+event   = "panel.action"
+handler = "on_panel_action"
+
+[[contributes.events]]
+event   = "panel.closed"
+handler = "on_panel_closed"
+```
+
+```lua
+local function tree()
+    local d = host.date()
+    return host.ui.detail{ title = "Clock", markdown = string.format("# %02d:%02d:%02d", d.hour, d.min, d.sec),
+        actions = { { id = "stop", title = "Stop" } } }
+end
+
+function clock_show()
+    host.panel.open("clock", tree())
+    host.timer.schedule{ id = "tick", every = 1, handler = "on_tick" }
+end
+
+function on_tick() host.panel.update("clock", tree()) end
+
+function on_panel_action(p)
+    local e = host.json.decode(p)
+    if e.action == "stop" then host.timer.cancel("tick"); host.panel.close("clock") end
+end
+
+function on_panel_closed(p) host.timer.cancel("tick") end
+```
 - `host.ui.{list,detail,form,grid,chart,converter,loading,render}` build native SwiftUI trees — **no HTML, the host owns every pixel.** Renderer: [`ExtensionViewRenderer.swift`](app/Sources/ProsperApp/Extensions/ExtensionViewRenderer.swift).
 - `host.ui.chooseApp()` → `{ bundleID=, name= }` | nil — native app picker (used by [`inputswitch`](app/Sources/ProsperApp/Resources/extensions/inputswitch/)).
 - `host.ui.settings.*` — the Settings-pane builders (§8).
@@ -237,6 +307,8 @@ handler = "install_rules"
 | `lid.changed` | — | clamshell open/close |
 | `url.open` | `{ url }` | a link opened while Prosper is the default browser. Every listener is asked in turn; a handler that opened the link returns the string `"handled"`. If none does (it returns nothing, declines, errors or runs out of time), Prosper opens the link in the saved fallback browser, so a handler that opens the link must return `"handled"` or the link opens twice |
 | `timer.fired` | `{ id }` | a scheduled `host.timer` fired |
+| `panel.action` | `{ view, action, value? }` | an action in one of this extension's panels (`host.panel`, section 3) |
+| `panel.closed` | `{ view }` | the person closed one of this extension's panels |
 
 A `system.launch` handler must be safe to run more than once: schedule timers by id, set key rules and menu items as a whole, and rebuild state from `host.prefs` rather than counting runs.
 

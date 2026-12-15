@@ -600,6 +600,30 @@ final class LiveExtensionHostServices: ExtensionHostServices, @unchecked Sendabl
         mainSync { self.windowCloser?() }
     }
 
+    // MARK: Extension panels (#2619 host.panel.*)
+
+    /// The panels host.panel.* drives. Injected by `AppDelegate`; nil before wiring / in headless runs, when open and
+    /// update answer "not available" and close does nothing.
+    var panels: ExtensionPanels?
+
+    func panelOpen(extensionID: String, viewID: String, nodeJSON: String, activate: Bool) -> String? {
+        mainSync { () -> String? in
+            guard let panels = self.panels else { return ExtensionHost.panelsUnavailable }
+            return panels.open(extensionID: extensionID, viewID: viewID, nodeJSON: nodeJSON, activate: activate)
+        }
+    }
+
+    func panelUpdate(extensionID: String, viewID: String, nodeJSON: String) -> String? {
+        mainSync { () -> String? in
+            guard let panels = self.panels else { return ExtensionHost.panelsUnavailable }
+            return panels.update(extensionID: extensionID, viewID: viewID, nodeJSON: nodeJSON)
+        }
+    }
+
+    func panelClose(extensionID: String, viewID: String) {
+        mainSync { self.panels?.close(extensionID: extensionID, viewID: viewID) }
+    }
+
     /// Opens the Prosper Settings window at an extension's pane. `selection` is the
     /// sidebar id ("ext:<extID>|<sectionID>") the window restores on open. Injected
     /// by `AppDelegate`; nil before wiring / in headless runs (`openSettings` no-ops).

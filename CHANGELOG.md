@@ -22,6 +22,8 @@ tag from the now-released section and put it on the new top draft.
 
 - Agent Account Pool: new sessions now stay off an account that is spending its weekly limit faster than its week runs
   out, and a session whose startup check one account refuses now starts on another account instead of failing. (#2556)
+- Extensions: an extension can open its own live panel, a window per panel that updates as its data changes, with an
+  optional hotkey (rebindable in Settings > Shortcuts) and an optional drop-down from the top of the screen. (#2619)
 
 ## v2.198.0
 

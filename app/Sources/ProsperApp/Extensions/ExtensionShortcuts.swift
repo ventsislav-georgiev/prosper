@@ -221,8 +221,38 @@ enum ExtensionShortcuts {
                 out.append(ManifestKeybinding(commandID: kb.command, extensionTitle: ext,
                                               commandTitle: title, defaultCombo: combo))
             }
+            // #2619: a panel view's `hotkey`, listed and rebindable like a keybinding (the override map is keyed by
+            // panelCommandID, which no command id can equal).
+            for view in record.manifest.contributes?.panelViews ?? [] {
+                guard let combo = view.panelHotkey else { continue }
+                out.append(ManifestKeybinding(commandID: panelCommandID(extensionID: record.id, viewID: view.id),
+                                              extensionTitle: ext, commandTitle: view.title, defaultCombo: combo))
+            }
         }
         return out.sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
+    }
+
+    // MARK: - Panel hotkeys (#2619)
+
+    /// The prefix of a panel hotkey's id: "panel" and U+0001, the separator BindableExtensionAction.id already uses.
+    static let panelCommandPrefix = "panel\u{1}"
+
+    /// The id a panel's hotkey goes by in the keybinding override map and in Registration.commandID:
+    /// "panel" U+0001 extension id U+0001 view id. No shipped or plausible command id holds a control character, so a
+    /// command's override never lands on a panel's.
+    static func panelCommandID(extensionID: String, viewID: String) -> String {
+        panelCommandPrefix + extensionID + "\u{1}" + viewID
+    }
+
+    /// The panel a hotkey id names, or nil for a command id.
+    static func panelTarget(_ commandID: String) -> ExtensionPanelKey? {
+        guard commandID.hasPrefix(panelCommandPrefix) else { return nil }
+        let rest = commandID.dropFirst(panelCommandPrefix.count)
+        guard let sep = rest.firstIndex(of: "\u{1}") else { return nil }
+        let ext = String(rest[rest.startIndex..<sep])
+        let view = String(rest[rest.index(after: sep)...])
+        guard !ext.isEmpty, !view.isEmpty else { return nil }
+        return ExtensionPanelKey(extensionID: ext, viewID: view)
     }
 
     // MARK: - Firing
@@ -388,6 +418,15 @@ enum ExtensionShortcuts {
                 out.append(Registration(
                     commandID: kb.command, item: "", combo: combo,
                     label: "\(record.manifest.extension.title) \u{00B7} \(combo.label)"))
+            }
+            // #2619: each panel view's hotkey (the user's override applied), fired as a panel toggle (panelTarget).
+            for view in record.manifest.contributes?.panelViews ?? [] {
+                let id = panelCommandID(extensionID: record.id, viewID: view.id)
+                guard let combo = overrides[id] ?? view.panelHotkey else { continue }
+                guard combo.carbonModifiers != 0 else { continue }
+                out.append(Registration(
+                    commandID: id, item: "", combo: combo,
+                    label: "\(record.manifest.extension.title) \u{203A} \(view.title) \u{00B7} \(combo.label)"))
             }
         }
         let live = Set(registry.records.filter(\.isLive)

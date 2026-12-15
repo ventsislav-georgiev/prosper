@@ -174,6 +174,8 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
         var fsWatch: FSWatchRun? = nil
         /// #1569: set only by callXref (an X-ray ref card's handler): a dropped call never starts, and its host waits go.
         var lane: LaneCall? = nil
+        /// #2619: a person started this call (a command run): host.panel.open may then take the keys.
+        var userAction = false
     }
 
     private let lock = NSLock()
@@ -187,6 +189,8 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
     private var down: Set<String> = []               // guarded by `lock`
     /// #1238: the epoch of the call now running on each id's lane; written only on that lane (see callOnLane).
     private var running: [String: Int] = [:]         // guarded by `lock`
+    /// #2619: whether the call now running on each id's lane is a person's (Spec.userAction); written only on that lane.
+    private var userActing: [String: Bool] = [:]     // guarded by `lock`
     private let services: ExtensionHostServices
     private static let log = Logger(subsystem: "com.prosper.extensions", category: "async-runtime")
 
@@ -222,6 +226,12 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
     }
 
     /// #1550: the epoch of the call running on `id`'s lane: the owner its takes record. Read on that lane.
+    /// #2619: true while the call running on `id`'s lane was started by a person (Spec.userAction). Read on that lane.
+    private func callIsUserAction(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return userActing[id] ?? false
+    }
+
     private func runningEpoch(_ id: String) -> Int {
         lock.lock(); defer { lock.unlock() }
         return running[id] ?? -1
@@ -272,7 +282,7 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
         // #983: a watch run handed off before host.fs.unwatch returned never starts after it (nil for every other call).
         if let run = spec.fsWatch, !ExtensionFSWatch.isCurrent(run) { return .failed }
         if spec.lane?.isDropped == true { return .failed }   // #1569: dropped while queued (a newer card, its timeout)
-        lock.lock(); running[spec.extensionID] = epoch; lock.unlock()
+        lock.lock(); running[spec.extensionID] = epoch; userActing[spec.extensionID] = spec.userAction; lock.unlock()
         defer {
             // #1238: only while the extension is still off (or off again); once back, the id's resources are the
             // live generation's. The VM is dropped either way: it belongs to the retired generation.
@@ -302,7 +312,8 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
                                   privileged: spec.privileged, trusted: spec.trusted,
                                   configOwner: spec.configOwner,
                                   isCurrent: { [weak self] in self?.callIsCurrent(id) ?? false },
-                                  generation: { [weak self] in self?.runningEpoch(id) ?? -1 }).install(into: rt)
+                                  generation: { [weak self] in self?.runningEpoch(id) ?? -1 },
+                                  userAction: { [weak self] in self?.callIsUserAction(id) ?? false }).install(into: rt)
                 let source = try BoundedFileRead.text(spec.entryURL, maxBytes: BoundedFileRead.entryLuaMaxBytes)
                 try rt.run(source, name: "@\(spec.extensionID)")
                 lock.lock(); cache[spec.extensionID] = rt; lock.unlock()
@@ -629,7 +640,8 @@ final class ExtensionRegistry: ObservableObject {
             }
             seen.insert(loaded.id)
             if !loaded.isSystem {
-                for w in (loaded.manifest.contributes?.phoneWarnings ?? []) + (loaded.manifest.contributes?.settingsSectionWarnings ?? []) {
+                for w in (loaded.manifest.contributes?.phoneWarnings ?? []) + (loaded.manifest.contributes?.settingsSectionWarnings ?? [])
+                    + (loaded.manifest.contributes?.viewWarnings ?? []) {
                     log.warning("extension \(loaded.id, privacy: .public): \(w, privacy: .public)")
                 }
             }
@@ -672,6 +684,7 @@ final class ExtensionRegistry: ObservableObject {
         rebuildRoutes()
         asyncRuntimes.invalidateAll()   // drop stale off-main VMs on rescan
         disarmLegacyRemoteWake()
+        onDiscovered?()   // #2619: a panel whose view went away or stopped being a panel closes (ExtensionPanels.reconcile)
     }
 
     /// Live (enabled + trusted) state of the extensions whose behaviour runs natively
@@ -922,6 +935,8 @@ final class ExtensionRegistry: ObservableObject {
         guard let (record, command) = command(id: commandID), record.isLive else { return nil }
         do {
             let rt = try activate(record)
+            mainUserAction = true   // #2619: a command run on the main VM: host.panel.open may take the keys
+            defer { mainUserAction = false }
             let result = try rt.callGlobal(Self.handlerName(for: command.id), [query], budget: MainThreadBudget.command)
             if result != nil, record.isSystem { AnalyticsStore.bumpUsage(extensionID: record.id) }
             return result
@@ -945,7 +960,7 @@ final class ExtensionRegistry: ObservableObject {
     /// another extension declaring the same command id can't stand in for it.
     func invokeAsync(_ record: ExtensionRecord, _ command: CommandContribution, query: String) async -> String? {
         guard record.isLive else { return nil }
-        let spec = AsyncExtensionRuntimes.Spec(
+        var spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id,
             entryURL: record.loaded.entryURL,
             handler: Self.handlerName(for: command.id),
@@ -953,6 +968,7 @@ final class ExtensionRegistry: ObservableObject {
             privileged: record.privileged, trusted: record.trusted,
             configOwner: record.loaded.managedConfigOwner
         )
+        spec.userAction = true   // #2619: a command run: host.panel.open may take the keys
         let result = await asyncRuntimes.invoke(spec, args: [query])
         if result != nil, record.isSystem { AnalyticsStore.bumpUsage(extensionID: record.id) }
         return result
@@ -1203,7 +1219,11 @@ final class ExtensionRegistry: ObservableObject {
         let rt = try LuaRuntime(maxInstructions: MainThreadBudget.load, allowLoad: record.isSystem || record.trusted)
         try ExtensionHost(extensionID: record.id, services: services, callTimeout: callTimeout,
                           privileged: record.privileged, trusted: record.trusted,
-                          configOwner: record.loaded.managedConfigOwner)
+                          configOwner: record.loaded.managedConfigOwner,
+                          // #2619: off main (never expected for this VM) reads false: quiet, and no isolation trap
+                          userAction: { [weak self] in
+                              Thread.isMainThread && MainActor.assumeIsolated { self?.mainUserAction ?? false }
+                          })
             .install(into: rt)
         let source = try BoundedFileRead.text(record.loaded.entryURL, maxBytes: BoundedFileRead.entryLuaMaxBytes)
         try rt.run(source, name: "@\(record.id)")
@@ -1236,6 +1256,43 @@ final class ExtensionRegistry: ObservableObject {
         record(id: id)?.runtime = nil
     }
 
+    // MARK: - Panels (#2619)
+
+    /// #2619: true while invokeSync runs a command on the main VM (a person's action), read by that VM's
+    /// host.panel.open through ExtensionHost.userAction.
+    private(set) var mainUserAction = false
+
+    /// #2619: closes every panel of an extension, with no event (ExtensionPanels.closeAll). Called by disable, untrust
+    /// and uninstall; not by a reload (reinstall over the same id, reset, rescan), which keeps the window for the next
+    /// update. Set by AppDelegate; nil (rows that do not exercise it) closes nothing.
+    var panelCloser: (@MainActor (_ extensionID: String) -> Void)?
+
+    /// #2619: runs at the end of every discover (launch, rescan, install, reset), once the new records are in place.
+    /// AppDelegate points it at ExtensionPanels.reconcile; nil does nothing.
+    var onDiscovered: (@MainActor () -> Void)?
+
+    /// #2619: the view `viewID` of `extensionID` while that extension is live (enabled and trusted); nil otherwise.
+    /// ExtensionPanels resolves every host.panel.* call and hotkey through this.
+    func panelView(extensionID: String, viewID: String) -> ViewContribution? {
+        guard let record = record(id: extensionID), record.isLive else { return nil }
+        return record.manifest.contributes?.allViews.first { $0.id == viewID }
+    }
+
+    /// #2619: the handlers `extensionID` subscribes to `event` with (`[[contributes.events]]`), in manifest order;
+    /// none unless it is live. Only that extension: a panel's events never reach another one.
+    func panelEventHandlers(extensionID: String, event: String) -> [String] {
+        guard let record = record(id: extensionID), record.isLive else { return [] }
+        return (record.manifest.contributes?.allEvents ?? []).filter { $0.event == event }.map(\.handler)
+    }
+
+    /// #2619: `panel.action` / `panel.closed` through the v1 event path: each of the owning extension's handlers for
+    /// `event`, in turn on its lane, with the JSON payload.
+    func deliverPanelEvent(extensionID: String, event: String, payloadJSON: String) async {
+        for handler in panelEventHandlers(extensionID: extensionID, event: event) {
+            await deliverEvent(extensionID: extensionID, handler: handler, payloadJSON: payloadJSON)
+        }
+    }
+
     /// Fired after an extension's enabled state changes, so the host can reconcile
     /// side effects — notably model residency (an LLM extension toggling on/off
     /// changes whether the local model must stay loaded). Set by AppDelegate.
@@ -1262,6 +1319,7 @@ final class ExtensionRegistry: ObservableObject {
         let wasEnabled = record.enabled
         record.enabled = enabled
         if !enabled { teardown(record); ManagedConfigRefresh.current?.declared[id] = nil } // #1232 r2: a disabled one declares nothing
+        if !enabled { panelCloser?(id) }   // #2619: its panels close with it, no event
         asyncRuntimes.invalidate(id: id)        // re-enable drops the stale twin too
         persistDisabled()
         persistEnabled()
@@ -1349,6 +1407,7 @@ final class ExtensionRegistry: ObservableObject {
         // list — it does not reach into the host, so without this an uninstalled
         // extension's key rules, menubar items, watches and timers all outlive it.
         teardown(record)
+        panelCloser?(id)   // #2619: an uninstalled extension's panels close, no event
         try FileManager.default.removeItem(at: record.loaded.directory)
         discover()
         // OQ-144 (b): said after the uninstall, in Extensions settings; the newest last, at most maxUninstallNotices
@@ -2074,6 +2133,7 @@ final class ExtensionRegistry: ObservableObject {
         setPhoneApproved(false, id: id)
         // #1038: same teardown as disable, after trust is off: no VM is left to release what it held.
         teardown(record)
+        panelCloser?(id)   // #2619: as disable: an untrusted extension's panels close, no event
         rebuildRoutes()
         objectWillChange.send()
         onEnabledChanged?()

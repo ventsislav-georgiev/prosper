@@ -116,6 +116,19 @@ struct Contributes: Codable, Sendable, Equatable {
     var allCommands: [CommandContribution] { commands ?? [] }
     var allKeybindings: [KeybindingContribution] { keybindings ?? [] }
     var allViews: [ViewContribution] { views ?? [] }
+    /// #2619: the extension's panel views (the only kind wired), in manifest order.
+    var panelViews: [ViewContribution] { allViews.filter { $0.kind == .panel } }
+    /// #2619: one load-log line per view that is not wired yet (sidebar, overlay) and per panel field that was
+    /// ignored or corrected. menu-bar views are left as they were (no line).
+    var viewWarnings: [String] {
+        allViews.flatMap { v -> [String] in
+            switch v.kind {
+            case .sidebar, .overlay: return ["view \(v.id): kind \"\(v.kind.rawValue)\" is not supported yet; the view does nothing"]
+            case .panel: return v.panelWarnings
+            case .menuBar: return []
+            }
+        }
+    }
     /// #1440: the id "kit" is the kit pane's own tab ("ext:<id>|kit", settingsKitTabID), compared exactly as that tab id
     /// is formed (no case folding or trimming). A section with it is dropped, the rest of the extension loads.
     static let kitSectionID = "kit"
@@ -450,12 +463,39 @@ enum ViewKind: String, Codable, Sendable {
     case menuBar = "menu-bar"
 }
 
+/// One `[[contributes.views]]` row. #2619: only `kind = "panel"` is wired (host.panel.*, ExtensionPanels.swift);
+/// `size`, `hotkey` and `anchor` are read for a panel only. Decoding the three never fails: a value that is not a
+/// string is named in `unreadable` (one load-log line each) and read as absent.
 struct ViewContribution: Codable, Sendable, Equatable {
     let id: String
     let title: String
     let kind: ViewKind
     let icon: String?
     let when: String?
+    /// #2619: "WxH" in points (minimum 320x240); see `panelSize`.
+    var size: String?
+    /// #2619: a keybinding string ("ctrl+opt+b") that toggles the panel; listed and rebindable in Settings > Shortcuts.
+    var hotkey: String?
+    /// #2619: "top" (a drop-down at the top centre of the active screen) or "center" (the default).
+    var anchor: String?
+    /// #2619: the new fields present with a value that is not a string.
+    var unreadable: [String] = []
+
+    enum CodingKeys: String, CodingKey { case id, title, kind, icon, when, size, hotkey, anchor }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        kind = try c.decode(ViewKind.self, forKey: .kind)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        when = try c.decodeIfPresent(String.self, forKey: .when)
+        func lenient(_ k: CodingKeys) -> String? { (try? c.decodeIfPresent(String.self, forKey: k)) ?? nil }
+        size = lenient(.size)
+        hotkey = lenient(.hotkey)
+        anchor = lenient(.anchor)
+        unreadable = [CodingKeys.size, .hotkey, .anchor].filter { c.contains($0) && lenient($0) == nil }.map(\.rawValue)
+    }
 }
 
 /// A heterogeneous default value for a setting (string / number / bool).
