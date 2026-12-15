@@ -130,14 +130,19 @@ final class ExtensionXPCModeBTests: XCTestCase {
     }
 
     func testAnActionStaysRefusedUntilAnsweredAndTheRefusalIsAudited() async throws {
-        let (d, store, audit) = dispatch([.sessionsStop: { _, _ in .success(.object(["stopped": .bool(true)])) }])
+        // No sessions.stop handler: with none registered the dispatch refuses a pending first use itself (#2629 3b made
+        // sessions.stop selfGated, so with a handler the pending grant would pass to it, as ExtensionActionsTests covers).
+        let (d, store, audit) = dispatch()
         let h = holder()
         store.grantFeeds(h)
         do { let c = code(try await ask(d, .sessionsStop, holder: h)); XCTAssertEqual(c, .notGranted) }
         XCTAssertEqual(audit.read(limit: 10).last?.outcome, "refused")
         XCTAssertTrue(store.answerFirstUse(h, .actSessionsStop, allow: true))
-        do { let o = try await ask(d, .sessionsStop, holder: h).outcome; XCTAssertEqual(o, .success(.object(["stopped": .bool(true)]))) }
-        XCTAssertEqual(audit.read(limit: 10).last?.outcome, "ok")
+        let served = ExtensionXPCDispatch(grants: store, audit: audit,
+                                          handlers: [.sessionsStop: { _, _ in .success(.object(["stopped": .bool(true)])) }])
+        do { let o = try await ask(served, .sessionsStop, holder: h).outcome; XCTAssertEqual(o, .success(.object(["stopped": .bool(true)]))) }
+        // A selfGated op's own handler (ExtensionActions) writes its line; the dispatch adds none.
+        XCTAssertEqual(audit.read(limit: 10).last?.outcome, "refused")
     }
 
     func testTerminalInputNeedsWriteBesideRead() async throws {
