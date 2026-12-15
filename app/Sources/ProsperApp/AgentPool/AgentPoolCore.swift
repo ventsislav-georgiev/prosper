@@ -321,10 +321,13 @@ enum AgentPoolCore {
     /// returned, as in the reference. Ties: the soonest five-hour reset, then the label (#1838).
     /// #1677: below 1.0, `share` (the pane's "Move off an account at") is a soft preference: an account whose utilization
     /// now is at or above it ranks after every account under it, before the full ones; all over: the order above. It
-    /// never excludes, so it never turns an answer into none. At 1.0 (or NaN) no account is over without being full.
+    /// never excludes, so it never turns an answer into none. At 1.0 (or NaN) the share itself puts no account over.
     /// #2556: the week weighs in through `usage` (weekPace): the score is multiplied by the pace, an account under
     /// `weekPaceFloor` ranks with the over-share ones (tier 1), one whose week is spent with the full ones. No sample:
     /// pace 1, the order above unchanged.
+    /// #2647: a five-hour window at or above `nearFullFiveHour` ranks tier 1 too, whatever the share (in effect the bound
+    /// is min(share, nearFullFiveHour), NaN share included), so the score (times 1 - util and times the pace) decides
+    /// between a nearly full window and an account under the week floor: a 99% window no longer beats an empty account.
     static func place(_ state: AgentPoolState, model: String?, exclude: Set<String>, now: Double,
                       share: Double = exhaustedDefault, usage: [String: AgentPoolUsageSample] = [:],
                       harness: any PoolHarness = ClaudeHarness()) -> String? {
@@ -333,14 +336,16 @@ enum AgentPoolCore {
         var sessions: [String: Set<Substring>] = [:]   // bounded by the pin cap
         for (key, pin) in live.pins { sessions[pin.account, default: []].insert(key.prefix { $0 != "/" }) }
         let rows = state.order.compactMap { state.accounts[$0].flatMap { state.capacity[$0.id] } }.filter(\.isValid)
-        /// tier: 0 under the share, 1 at or over it, 2 full (or a failed row).
+        /// tier: 0 under the share, 1 at or over it (or at or over nearFullFiveHour, or under the week floor), 2 full (or a
+        /// failed row, or a spent week).
         func rank(_ n: String) -> (tier: Int, score: Double) {
             let row = state.accounts[n].flatMap { state.capacity[$0.id] }
             if let row, !row.isValid { return (2, 0) }
             let util = row.flatMap { r in r.reset.map { $0 > now ? r.maxUtilization : 0 } } ?? 0
             let pace = weekPace(state.accounts[n], usage[n], model: model, now: now, harness: harness)
             let score = (1 - util) * AgentPoolCapacity.capacity(of: row, among: rows) / Double((sessions[n]?.count ?? 0) + 1) * pace
-            return (util >= 1 || pace <= 0 ? 2 : util >= share || pace < weekPaceFloor ? 1 : 0, score.isFinite && score > 0 ? score : 0)
+            let over = util >= share || util >= nearFullFiveHour || pace < weekPaceFloor
+            return (util >= 1 || pace <= 0 ? 2 : over ? 1 : 0, score.isFinite && score > 0 ? score : 0)
         }
         let ready = state.order.filter { state.accounts[$0]?.harness == harness.id && !exclude.contains($0)
             && eligible(state.accounts[$0], model: model, now: now, harness: harness) }
@@ -354,6 +359,10 @@ enum AgentPoolCore {
             return a.reset != b.reset ? a.reset < b.reset : labelFirst(a.name, b.name)
         }?.name
     }
+
+    /// #2647: at or above this five-hour use an account ranks with the over-share ones (tier 1) whatever the share: a new
+    /// session there hits the limit almost at once and moves with a cold cache.
+    static let nearFullFiveHour = 0.9
 
     /// #2556: below this pace an account ranks after every account on pace (it ran its week down faster than the clock).
     static let weekPaceFloor = 0.5

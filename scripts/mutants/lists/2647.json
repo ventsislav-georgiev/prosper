@@ -1,0 +1,55 @@
+{
+ "entry": 2647,
+ "filter": "AgentPoolPlacementTests",
+ "mutants": [
+  {
+   "name": "nearfull-dropped",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "old": "let over = util >= share || util >= nearFullFiveHour || pace < weekPaceFloor",
+   "new": "let over = util >= share || pace < weekPaceFloor",
+   "expect": "killed"
+  },
+  {
+   "name": "nearfull-strict",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "old": "let over = util >= share || util >= nearFullFiveHour || pace < weekPaceFloor",
+   "new": "let over = util >= share || util > nearFullFiveHour || pace < weekPaceFloor",
+   "expect": "killed"
+  },
+  {
+   "name": "nearfull-and-share",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "old": "let over = util >= share || util >= nearFullFiveHour || pace < weekPaceFloor",
+   "new": "let over = (util >= share && util >= nearFullFiveHour) || pace < weekPaceFloor",
+   "expect": "killed"
+  },
+  {
+   "name": "nearfull-min-nan",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "old": "let over = util >= share || util >= nearFullFiveHour || pace < weekPaceFloor",
+   "new": "let over = util >= Swift.min(share, nearFullFiveHour) || pace < weekPaceFloor",
+   "expect": "killed"
+  },
+  {
+   "name": "nearfull-tier2",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "old": "return (util >= 1 || pace <= 0 ? 2 : over ? 1 : 0,",
+   "new": "return (util >= 1 || util >= nearFullFiveHour || pace <= 0 ? 2 : over ? 1 : 0,",
+   "expect": "killed"
+  },
+  {
+   "name": "bound-095",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "old": "static let nearFullFiveHour = 0.9\n",
+   "new": "static let nearFullFiveHour = 0.95\n",
+   "expect": "killed"
+  },
+  {
+   "name": "bound-085",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolCore.swift",
+   "old": "static let nearFullFiveHour = 0.9\n",
+   "new": "static let nearFullFiveHour = 0.85\n",
+   "expect": "killed"
+  }
+ ]
+}

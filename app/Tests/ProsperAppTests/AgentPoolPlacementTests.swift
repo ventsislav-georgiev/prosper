@@ -361,11 +361,13 @@ final class AgentPoolPlacementTests: XCTestCase {
                                         share: 0.8).account, orgB)
     }
 
-    /// Every account at or over the share: placed exactly as without it (score, then the full ones last).
+    /// Every account at or over the share: placed exactly as without it (score, then the full ones last). #2647: the
+    /// second case's B was at 0.9, which now ranks over (nearFullFiveHour) at the default share too; it sits at 0.875 so
+    /// "without the share" stays all under.
     func testEveryAccountOverTheSharePlacesAsToday() {
         let cases: [[String: AgentPoolCapacityState]] = [
             [orgA: row(cap: 3, util: 0.85), orgB: row(cap: 0.25, util: 0.9)],
-            [orgA: row(cap: 0.25, util: 0.85), orgB: row(cap: 3, util: 0.9)],
+            [orgA: row(cap: 0.25, util: 0.85), orgB: row(cap: 3, util: 0.875)],
             [orgA: row(cap: 3, util: 1), orgB: row(cap: 0.25, util: 0.9)],
             [orgA: row(util: 0.8), orgB: row(util: 0.8)],
         ]
@@ -601,5 +603,78 @@ final class AgentPoolPlacementTests: XCTestCase {
         let running = AgentPoolCore.route(st, key: "sess-example-1/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: usage)
         XCTAssertEqual(running.account, orgA)
         XCTAssertTrue(running.followed)
+    }
+
+    // MARK: #2647: a nearly full five-hour window ranks with the over-share ones at any share
+
+    /// `busy` (A) at five-hour `util` on weekly pace (20% used, five days left: pace 1), `spare` (B) with an empty window and
+    /// its week `spareWeek` used half a week before the reset (pace = (1 - spareWeek) / 0.5). Equal plans unless `busyCap`.
+    private func nearFull(_ util: Double, spareWeek: Double, busyCap: Double = 0.25)
+        -> (state: AgentPoolState, usage: [String: AgentPoolUsageSample]) {
+        let st = weekly(pool([orgA, orgB], rows: [orgA: row(cap: busyCap, util: util), orgB: row(util: 0)]),
+                        [orgA: Int(t0) + 432_000, orgB: Int(t0) + 302_400])
+        return (st, [orgA: sample(["five_hour": util, "seven_day": 0.2]), orgB: sample(["five_hour": 0, "seven_day": spareWeek])])
+    }
+
+    /// The reported pair at the default share: A at 99% of its five-hour window and on pace, B empty at pace 0.49 (just
+    /// under the floor). Before, A stayed tier 0 (score 0.01) and beat B (tier 1, 0.49): the new session landed on the
+    /// nearly full window. Now both rank tier 1 and the score gives B, and the pin.
+    func testNearlyFullFiveHourLeavesTheNewSessionToTheEmptyAccountJustUnderTheWeekFloor() {
+        let (st, usage) = nearFull(0.99, spareWeek: 0.755)
+        let pace = AgentPoolCore.weekPace(st.accounts[orgB], usage[orgB], model: opus, now: t0)
+        XCTAssertLessThan(pace, AgentPoolCore.weekPaceFloor)
+        XCTAssertGreaterThan(pace, 0.48)
+        XCTAssertEqual(AgentPoolCore.weekPace(st.accounts[orgA], usage[orgA], model: opus, now: t0), 1, "A is on pace")
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, usage: usage), orgB)
+        let r = AgentPoolCore.route(st, key: "sess-example-1/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: usage)
+        XCTAssertEqual(r.account, orgB)
+        XCTAssertFalse(r.followed)
+        XCTAssertEqual(r.state.pins["sess-example-1/"]?.account, orgB)
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [orgB], now: t0, usage: usage), orgA, "never excluded: alone, A")
+        var pinned = st
+        pinned.pins["sess-example-2/"] = AgentPoolState.Pin(account: orgA, seen: t0 - 5)
+        let kept = AgentPoolCore.route(pinned, key: "sess-example-2/", quotaCheck: false, model: opus, exclude: [], now: t0, usage: usage)
+        XCTAssertEqual(kept.account, orgA, "a running conversation keeps its pin on the nearly full window")
+        XCTAssertTrue(kept.followed)
+    }
+
+    /// The bound is inclusive: at exactly 0.9 A ranks tier 1 (score 0.1 against B's 0.49: B); at 0.875 it is tier 0 and
+    /// still beats the account under the week floor, as before.
+    func testNearFullBoundIsInclusive() {
+        XCTAssertEqual(AgentPoolCore.nearFullFiveHour, 0.9)
+        let at = nearFull(0.9, spareWeek: 0.755)
+        XCTAssertEqual(AgentPoolCore.place(at.state, model: opus, exclude: [], now: t0, usage: at.usage), orgB, "at the bound")
+        let under = nearFull(0.875, spareWeek: 0.755)
+        XCTAssertEqual(AgentPoolCore.place(under.state, model: opus, exclude: [], now: t0, usage: under.usage), orgA, "under it")
+    }
+
+    /// A at 92% against B at pace 0.3 (85% of the week used, half a week left): both tier 1, so the score decides. Equal
+    /// plans: A 0.08 against B 0.3: B. A a twelve-fold plan: 0.08 x 12 = 0.96 against 0.3: A. A full window (100%) is
+    /// still tier 2: B even against the twelve-fold plan; a spent week (B 100% used) is tier 2 too: A.
+    func testNearlyFullAgainstUnderTheFloorTheScoreDecides() {
+        let even = nearFull(0.92, spareWeek: 0.85)
+        XCTAssertEqual(AgentPoolCore.weekPace(even.state.accounts[orgB], even.usage[orgB], model: opus, now: t0), 0.3, accuracy: 1e-9)
+        XCTAssertEqual(AgentPoolCore.place(even.state, model: opus, exclude: [], now: t0, usage: even.usage), orgB)
+        let big = nearFull(0.92, spareWeek: 0.85, busyCap: 3)
+        XCTAssertEqual(AgentPoolCore.place(big.state, model: opus, exclude: [], now: t0, usage: big.usage), orgA)
+        let full = nearFull(1, spareWeek: 0.85, busyCap: 3)
+        XCTAssertEqual(AgentPoolCore.place(full.state, model: opus, exclude: [], now: t0, usage: full.usage), orgB, "a full window: tier 2")
+        let spent = nearFull(0.92, spareWeek: 1)
+        XCTAssertEqual(AgentPoolCore.place(spent.state, model: opus, exclude: [], now: t0, usage: spent.usage), orgA, "a spent week: tier 2")
+    }
+
+    /// The bound is min(share, 0.9): a user share under 0.9 still puts an 85% window over (B, the score alone takes the
+    /// twelve-fold A); a share above 0.9, or a NaN one, never lifts the bound: a 92% window is over at 1.0, 0.95 and NaN.
+    func testUserShareBelowTheBoundStillWins() {
+        let st = pool([orgA, orgB], rows: [orgA: row(cap: 3, util: 0.85), orgB: row(cap: 0.25, util: 0.3)])
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0), orgA, "under 0.9, default share: the score")
+        XCTAssertEqual(AgentPoolCore.place(st, model: opus, exclude: [], now: t0, share: 0.8), orgB, "share 0.8: A is over it")
+        let high = pool([orgA, orgB], rows: [orgA: row(cap: 1, util: 0.92), orgB: row(cap: 0.25, util: 0.75)])
+        for share in [1.0, 0.95, .nan] {
+            // A 4 $/pt at 92%: 0.08 x 4 = 0.32 against B 0.25: A on the score; over the bound it ranks after B.
+            XCTAssertEqual(AgentPoolCore.place(high, model: opus, exclude: [], now: t0, share: share), orgB, "share \(share)")
+        }
+        let under = pool([orgA, orgB], rows: [orgA: row(cap: 1, util: 0.875), orgB: row(cap: 0.25, util: 0.75)])
+        XCTAssertEqual(AgentPoolCore.place(under, model: opus, exclude: [], now: t0, share: 0.95), orgA, "87.5%: under 0.9 and 0.95, the score")
     }
 }

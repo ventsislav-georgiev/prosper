@@ -30,6 +30,8 @@ tag from the now-released section and put it on the new top draft.
 - Extensions: an extension can list the grants it needs (`grants` in the manifest's `[extension]` table). Prosper
   keeps the grants each extension holds, drops them all when you uninstall or untrust it, writes grant use to an
   audit log, and agents can read, revoke and audit grants through ctl. (#2624)
+- Agent Account Pool: a new session no longer goes to an account whose five-hour window is 90% or more used when
+  another account has room, even one a little behind on its weekly pace. (#2647)
 
 ## v2.198.0
 
