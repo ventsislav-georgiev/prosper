@@ -1286,6 +1286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CodexHarness.killLiveGroupsBlocking(grace: 1)
         // #2163: the island's and the window's `dch --ls-json --follow` children, each by its own pid.
         AgentRemoteFollowChild.stopAll()
+        // #2632: every extension's resident helper, each by the pid Prosper started: SIGTERM, SIGKILL after 3 s.
+        if ExtensionHelperSupervisor.sharedStarted { ExtensionHelperSupervisor.shared.stopAll(.quit) }
         // #2641: a follower Prosper may take the lock at once (it watches this pid's exit too).
         EngineOwnerLock.shared?.close()
         // Release every extension's native resources (power assertions, pmset lid

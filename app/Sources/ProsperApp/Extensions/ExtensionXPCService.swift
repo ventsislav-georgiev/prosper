@@ -228,6 +228,7 @@ struct ExtensionXPCDispatch: Sendable {
         case .ledgerChanged: return .feedLedger
         case .ccpoolChanged: return .feedCCPool
         case .terminalOutput, .terminalResync: return .terminalRead
+        case .helperMessage: return .systemHelper   // #2632: pushed outside subscriptions, to a holder of the grant
         default: return nil
         }
     }
@@ -265,6 +266,7 @@ struct ExtensionXPCDispatch: Sendable {
             return .success(request.args["mode"]?.stringValue == "active" ? [.terminalRead, .terminalWrite] : [.terminalRead])
         case .terminalFocus, .terminalResize, .terminalAck: return .success([.terminalRead])
         case .terminalInput: return .success([.terminalRead, .terminalWrite])
+        case .helperSend: return .success([.systemHelper])   // #2632: refused before any handler; nothing is spawned
         case .panelOpen, .panelClose: return .success([])   // the extension's own scenes: no grant (section 4)
         default: return .failure(ReplyError(code: .unsupported, message: "unknown op"))
         }
@@ -672,9 +674,14 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
         // #2630 4a: passive terminal streams, their pushes on the hub's per-connection queue, closed on a revoke
         let terminals = ExtensionTerminalStreams(grants: .shared, audit: audit, pusher: hub,
                                                  sessions: LiveExtensionTerminalSessions(feeds: hub.feeds))
-        let host = ExtensionXPCHost(dispatch: .feeds(grants: .shared, audit: audit, hub: hub, actions: actions,
-                                                     terminals: terminals),
-                                    hub: hub, terminals: terminals)
+        var dispatch = ExtensionXPCDispatch.feeds(grants: .shared, audit: audit, hub: hub, actions: actions,
+                                                  terminals: terminals)
+        // #2632: helper.send to the record's resident helper (the dispatch checked system.helper first). The supervisor
+        // is read at call time: it is built over this host's hub.
+        dispatch.handlers[.helperSend] = { request, holder in
+            ExtensionHelperSupervisor.shared.send(holder.id, request.args["message"])
+        }
+        let host = ExtensionXPCHost(dispatch: dispatch, hub: hub, terminals: terminals)
         hub.setHolderLookup { [weak host] id in host?.holder(id) }
         ExtensionFeedIslandRows.shared.setListener { [weak hub] in hub?.sessionsDidChange() }
         ExtensionFeedXrayQuestions.shared.setListener { [weak hub] session in hub?.questionsDidChange(session) }
@@ -1006,6 +1013,8 @@ private final class XPCPushSink: ExtensionPushSink, @unchecked Sendable {
 enum ExtensionXPCService {
     private static var observer: AnyCancellable?
     private static var storeObserver: NSObjectProtocol?
+    /// #2632: system.helper turned on or off reconciles the helpers at once.
+    private static var grantObservers: [NSObjectProtocol] = []
     private static var refreshQueued = false
     private static var lifecycle: ModeBBrokerLifecycle?
     private static let log = Logger(subsystem: "eu.illegible.prosper", category: "extensions-xpc")
@@ -1028,6 +1037,14 @@ enum ExtensionXPCService {
                                                                object: ModeBIdentityStore.shared, queue: nil) { [weak registry] _ in
             Task { @MainActor in queueRefresh(registry) }
         }
+        // #2632: the resident helpers follow the same records, plus the system.helper grant (a grant or a revoke)
+        ExtensionHelperSupervisor.sharedStarted = true
+        grantObservers = [ExtensionGrantStore.didGrant, ExtensionGrantStore.didRevoke].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: registry.grantStore, queue: nil) { [weak registry] n in
+                guard (n.userInfo?["grants"] as? [String])?.contains(Grant.systemHelper.rawValue) == true else { return }
+                Task { @MainActor in queueRefresh(registry) }
+            }
+        }
     }
 
     private static func queueRefresh(_ registry: ExtensionRegistry?) {
@@ -1041,6 +1058,11 @@ enum ExtensionXPCService {
 
     static func refresh(_ registry: ExtensionRegistry) {
         let records = registry.modeBRecords(ModeBIdentityStore.shared)
+        if ExtensionHelperSupervisor.sharedStarted {
+            ExtensionHelperSupervisor.shared.reconcile(registry.helperSpecs(.shared)) {
+                registry.helperStopReason($0, .shared)
+            }
+        }
         guard let outcome = lifecycle?.apply(records) else { return }
         log.notice("mode (b) broker: \(records.count) record(s), \(String(describing: outcome), privacy: .public)")
     }

@@ -201,11 +201,11 @@ final class ProsperExtensionKitTests: XCTestCase {
         XCTAssertEqual(Op.known.map(\.rawValue), [
             "subscribe", "sessions.list", "questions.list", "prs.list", "refs.list", "files.open", "ledger.questions",
             "ccpool.status", "questions.answer", "sessions.start", "sessions.stop", "panel.open", "panel.close",
-            "terminal.attach", "terminal.focus", "terminal.input", "terminal.resize", "terminal.ack",
+            "terminal.attach", "terminal.focus", "terminal.input", "terminal.resize", "terminal.ack", "helper.send",
         ])
         XCTAssertEqual(Event.known.map(\.rawValue), [
             "sessions.changed", "sessions.state", "questions.changed", "prs.changed", "ledger.changed", "ccpool.changed",
-            "terminal.output", "terminal.resync",
+            "terminal.output", "terminal.resync", "helper.message",
         ])
         // An op this kit does not know still decodes, so the host can answer unsupported.
         XCTAssertEqual(try Envelope.decode(data(#"{"v":2,"id":"a","op":"forge.prs","args":{}}"#)),

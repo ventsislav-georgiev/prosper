@@ -68,12 +68,14 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
     public static let terminalInput: Op = "terminal.input"
     public static let terminalResize: Op = "terminal.resize"
     public static let terminalAck: Op = "terminal.ack"
+    // the resident helper (§9, #2632): args.message, one JSON value, goes to the extension's helper as one stdin line
+    public static let helperSend: Op = "helper.send"
 
     /// Every op the design names (`forge.*` is "not planned" in §4 and left out).
     public static let known: [Op] = [
         .subscribe, .sessionsList, .questionsList, .prsList, .refsList, .filesOpen, .ledgerQuestions, .ccpoolStatus,
         .questionsAnswer, .sessionsStart, .sessionsStop, .panelOpen, .panelClose,
-        .terminalAttach, .terminalFocus, .terminalInput, .terminalResize, .terminalAck,
+        .terminalAttach, .terminalFocus, .terminalInput, .terminalResize, .terminalAck, .helperSend,
     ]
 }
 
@@ -95,9 +97,12 @@ public struct Event: RawRepresentable, Codable, Sendable, Hashable, ExpressibleB
     public static let ccpoolChanged: Event = "ccpool.changed"
     public static let terminalOutput: Event = "terminal.output"
     public static let terminalResync: Event = "terminal.resync"
+    /// The resident helper (§9, #2632): one JSON line the helper wrote to its stdout; `data` is that JSON value. Sent to
+    /// every live connection of the extension, outside subscriptions (as terminal output is).
+    public static let helperMessage: Event = "helper.message"
 
     public static let known: [Event] = [
         .sessionsChanged, .sessionsState, .questionsChanged, .prsChanged, .ledgerChanged, .ccpoolChanged,
-        .terminalOutput, .terminalResync,
+        .terminalOutput, .terminalResync, .helperMessage,
     ]
 }

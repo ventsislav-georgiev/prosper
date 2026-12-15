@@ -205,6 +205,33 @@ final class ExtensionGrantsModel: ObservableObject {
     /// Revoke all is offered: a user extension holding at least one grant (an untrusted one holds none: isGranted).
     var canRevokeAll: Bool { !holder.isSystem && rows.contains(where: \.granted) }
 
+    // MARK: System Access, the resident helper (#2632)
+
+    static let helperFooter = "System Access granted: Prosper runs this extension's helper as you. Revoke if unsure."
+    static let helperRevokeTitle = "Revoke System Access"
+    static let helperRevokeReason = "Revoke System Access in Settings"
+
+    /// The row footer's System Access line shows: a user extension that holds system.helper now (a built-in has no
+    /// helper; an untrusted record holds nothing).
+    var holdsHelper: Bool {
+        !holder.isSystem && rows.contains { $0.grant == .systemHelper && $0.granted }
+    }
+
+    /// The footer's Revoke System Access: system.helper only (no other grant is touched), one "revoke" line; the
+    /// store's didRevoke stops the helper.
+    func revokeHelper() {
+        guard holdsHelper else {
+            status = refusal(.systemHelper)
+            return
+        }
+        if store.revoke(holder.id, .systemHelper) {
+            log?.append(ext: holder.id, grant: Grant.systemHelper.rawValue, op: "revoke", outcome: "ok",
+                        detail: .reason(Self.helperRevokeReason))
+            status = "\(Grant.systemHelper.rawValue) revoked"
+        }
+        reload()
+    }
+
     func reload() {
         let stored = store.storedGrants(holder.id).compactMap { Grant(rawValue: $0) }
         let switchable = holder.trusted && !holder.isSystem
@@ -373,7 +400,8 @@ final class ExtensionGrantsModel: ObservableObject {
     }
 
     /// Ops whose detail is a host-made reason; any other op's detail is shown only when it is a length.
-    nonisolated static let reasonOps: Set<String> = ["grant", "revoke", "restore", "scope", "reset", "ledger"]
+    nonisolated static let reasonOps: Set<String> = ["grant", "revoke", "restore", "scope", "reset", "ledger",
+                                                          "helper.start", "helper.stop", "helper.line"]   // #2632
 
     /// One audit entry as shown: time, op, grant, session, outcome, and a detail that is a length ("length N") or,
     /// for a grant change, its reason. Every field is outside data once on disk, so each is cleaned and cut again.

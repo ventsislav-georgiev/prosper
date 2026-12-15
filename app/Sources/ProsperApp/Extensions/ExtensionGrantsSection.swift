@@ -72,6 +72,26 @@ struct ExtensionGrantsSection: View {
     }
 }
 
+/// #2632: the row footer's System Access line (docs/extension-api-v2.md section 6): shown for every extension that holds
+/// system.helper, with its Revoke (system.helper only). The Grants section's switch revokes it too.
+struct SystemHelperFooter: View {
+    @ObservedObject var model: ExtensionGrantsModel
+
+    var body: some View {
+        if model.holdsHelper {
+            HStack(alignment: .firstTextBaseline, spacing: sz(12)) {
+                Text(verbatim: ExtensionGrantsModel.helperFooter)
+                    .font(Neon.font(.caption)).foregroundStyle(Neon.magenta)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: sz(8))
+                Button(role: .destructive) { model.revokeHelper() } label: { Text(ExtensionGrantsModel.helperRevokeTitle) }
+                    .rowAction()
+                    .help("Stop this extension's helper and take System Access away; no other grant changes")
+            }
+        }
+    }
+}
+
 /// One grant: its name and plain line, the switch (or its state, when it cannot be switched), then the scope picker of a
 /// feed grant or the first-use answer of an action grant.
 private struct GrantRowView: View {

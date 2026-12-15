@@ -1,0 +1,320 @@
+{
+ "entry": 2632,
+ "filter": "ExtensionHelperSupervisorTests|ExtensionHelperPathTests|ExtensionHelperRelayTests|ExtensionHelperRegistryTests|ExtensionHelperGrantsModelTests|ControlExtensionsHelperTests",
+ "mutants": [
+  {
+   "name": "backoff-cap-32",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "    static let backoffCap: TimeInterval = 30\n",
+   "new": "    static let backoffCap: TimeInterval = 32\n",
+   "expect": "killed",
+   "note": "testDelaysAre1248Then16Then30Capped, testRestartsOnExitWithBackoffCappedAt30"
+  },
+  {
+   "name": "backoff-table-no-16",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "static let backoff: [TimeInterval] = [1, 2, 4, 8, 16, 30]",
+   "new": "static let backoff: [TimeInterval] = [1, 2, 4, 8, 30]",
+   "expect": "killed",
+   "note": "testDelaysAre1248Then16Then30Capped"
+  },
+  {
+   "name": "backoff-past-table-restarts-at-1",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "return failures < backoff.count ? backoff[failures] : backoffCap",
+   "new": "return failures < backoff.count ? backoff[failures] : backoff[0]",
+   "expect": "killed",
+   "note": "testDelaysAre1248Then16Then30Capped"
+  },
+  {
+   "name": "failures-not-counted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            slot.failures += 1\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testRestartsOnExitWithBackoffCappedAt30"
+  },
+  {
+   "name": "reset-window-61",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "    static let resetAfter: TimeInterval = 60\n",
+   "new": "    static let resetAfter: TimeInterval = 61\n",
+   "expect": "killed",
+   "note": "testBackoffResetsAfterSixtySecondsUp (exactly 60 s up)"
+  },
+  {
+   "name": "reset-strict",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "scheduler.now() - slot.startedAt >= Self.resetAfter { slot.failures = 0 }",
+   "new": "scheduler.now() - slot.startedAt > Self.resetAfter { slot.failures = 0 }",
+   "expect": "killed",
+   "note": "testBackoffResetsAfterSixtySecondsUp"
+  },
+  {
+   "name": "reset-never",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "scheduler.now() - slot.startedAt >= Self.resetAfter { slot.failures = 0 }",
+   "new": "scheduler.now() - slot.startedAt >= Self.resetAfter { }",
+   "expect": "killed",
+   "note": "testBackoffResetsAfterSixtySecondsUp"
+  },
+  {
+   "name": "kill-grace-4",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "    static let killGrace: TimeInterval = 3\n",
+   "new": "    static let killGrace: TimeInterval = 4\n",
+   "expect": "killed",
+   "note": "testStopSendsTermThenKillAfterThreeSeconds"
+  },
+  {
+   "name": "no-sigkill-fallback",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            if p.isRunning { p.signal(SIGKILL) }\n",
+   "new": "            if p.isRunning { p.signal(SIGTERM) }\n",
+   "expect": "killed",
+   "note": "testStopSendsTermThenKillAfterThreeSeconds (fewer kills: the safe direction)"
+  },
+  {
+   "name": "no-sigterm-on-stop",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        p.signal(SIGTERM)\n        scheduler.after(Self.killGrace) {\n",
+   "new": "        scheduler.after(Self.killGrace) {\n",
+   "expect": "killed",
+   "note": "testStopSendsTermThenKillAfterThreeSeconds"
+  },
+  {
+   "name": "quit-never-kills",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "deadline - scheduler.now())) {\n            p.signal(SIGKILL)\n",
+   "new": "deadline - scheduler.now())) {\n            p.signal(SIGTERM)\n",
+   "expect": "killed",
+   "note": "testQuitTermsEveryHelperAndKillsOnlyStragglers"
+  },
+  {
+   "name": "stop-keeps-retry",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            slot.timer?.cancel()\n            states[id] = .stopped(reason)\n            return slot.process\n",
+   "new": "            states[id] = .stopped(reason)\n            return slot.process\n",
+   "expect": "killed",
+   "note": "testAStopWhileBackingOffCancelsTheRetry"
+  },
+  {
+   "name": "parent-allowed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        if parts.contains(\"..\") { return .parent }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTextChecks"
+  },
+  {
+   "name": "absolute-allowed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        if rel.hasPrefix(\"/\") || rel.hasPrefix(\"~\") { return .absolute }\n",
+   "new": "        if rel.hasPrefix(\"~\") { return .absolute }\n",
+   "expect": "killed",
+   "note": "testTextChecks"
+  },
+  {
+   "name": "part-symlink-followed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            if type == .typeSymbolicLink { return .failure(.symlink(part)) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testRefusesASymlinkAnywhereOnThePath"
+  },
+  {
+   "name": "bundle-symlink-followed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        if top[.type] as? FileAttributeType == .typeSymbolicLink { return .failure(.symlink(app.lastPathComponent)) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testRefusesASymlinkAnywhereOnThePath"
+  },
+  {
+   "name": "inside-prefix-only",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        return path.hasPrefix(base) && path.count > base.count\n",
+   "new": "        return path.hasPrefix(root)\n",
+   "expect": "killed",
+   "note": "testInside"
+  },
+  {
+   "name": "not-executable-allowed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                guard mode & 0o111 != 0 else { return .failure(.notExecutable) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testRefusesAFolderAMissingFileANonExecutableAndNoApp"
+  },
+  {
+   "name": "unverified-team-allowed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        guard now.teamID == nil || sig.teamVerified else { return .signatureMismatch }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testSignatureMustMatchThePinnedIdentity"
+  },
+  {
+   "name": "pin-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        guard now.peer == pinned.peer else { return .signatureMismatch }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testSignatureMustMatchThePinnedIdentity"
+  },
+  {
+   "name": "signature-skipped-at-start",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "           let r = ExtensionHelperPath.verify(appPath: appPath, pinned: spec.pinned, signature: signature) {\n",
+   "new": "           let r = Optional<ExtensionHelperPath.Refusal>.none, !appPath.isEmpty {\n",
+   "expect": "killed",
+   "note": "testAnAppWhoseSignatureNoLongerMatchesIsRefused"
+  },
+  {
+   "name": "line-cap-off-by-one",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                if buffer.count > max { out.append(.tooLong) } else if !buffer.isEmpty {",
+   "new": "                if buffer.count >= max { out.append(.tooLong) } else if !buffer.isEmpty {",
+   "expect": "killed",
+   "note": "testALineOverOneMiBIsDroppedAndOneOfExactlyOneMiBGoesOut, testFramerCutsAndSkipsAnOverlongLineWhole"
+  },
+  {
+   "name": "line-max-2mib",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "    static let lineMax = 1 << 20\n",
+   "new": "    static let lineMax = 1 << 21\n",
+   "expect": "killed",
+   "note": "testALineOverOneMiBIsDroppedAndOneOfExactlyOneMiBGoesOut"
+  },
+  {
+   "name": "audit-every-dropped-line",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                if slots[id]?.dropping == true { return false }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testDroppedLinesWriteOneAuditLinePerBurst"
+  },
+  {
+   "name": "good-line-keeps-burst",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "if value != nil { slots[id]?.dropping = false; return false }",
+   "new": "if value != nil { return false }",
+   "expect": "killed",
+   "note": "testDroppedLinesWriteOneAuditLinePerBurst"
+  },
+  {
+   "name": "stdin-no-newline",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        line.append(0x0A)\n        guard let p = lock.withLock({ slots[id]?.process }) else {\n",
+   "new": "        guard let p = lock.withLock({ slots[id]?.process }) else {\n",
+   "expect": "killed",
+   "note": "testSendWritesOneJSONLineToStdin"
+  },
+  {
+   "name": "specs-ignore-grant",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            guard !r.holder.isSystem, r.holder.trusted, grantStore.isGranted(r.holder, .systemHelper) else { return nil }\n",
+   "new": "            guard !r.holder.isSystem, r.holder.trusted else { return nil }\n",
+   "expect": "killed",
+   "note": "testWantedOnlyWhileTrustedAndGranted"
+  },
+  {
+   "name": "helper-send-ungated",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "        case .helperSend: return .success([.systemHelper])",
+   "new": "        case .helperSend: return .success([])",
+   "expect": "killed",
+   "note": "testHelperSendWithoutTheGrantIsRefusedAndSpawnsNothing"
+  },
+  {
+   "name": "footer-revokes-all",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        if store.revoke(holder.id, .systemHelper) {\n",
+   "new": "        if !store.revokeAll(holder.id).isEmpty {\n",
+   "expect": "killed",
+   "note": "testFooterRevokeTakesOnlySystemHelperAndLogsIt"
+  },
+  {
+   "name": "footer-for-built-in",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": "        !holder.isSystem && rows.contains { $0.grant == .systemHelper && $0.granted }\n",
+   "new": "        rows.contains { $0.grant == .systemHelper && $0.granted } || holder.isSystem\n",
+   "expect": "killed",
+   "note": "testTheFooterShowsOnlyWhileSystemHelperIsHeld"
+  },
+  {
+   "name": "no-did-grant",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrants.swift",
+   "old": "        if !was && on { center.post(name: Self.didGrant,",
+   "new": "        if false && on { center.post(name: Self.didGrant,",
+   "expect": "killed",
+   "note": "testGrantingSystemHelperPostsDidGrant"
+  },
+  {
+   "name": "quit-does-not-stop-helpers",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        if ExtensionHelperSupervisor.sharedStarted { ExtensionHelperSupervisor.shared.stopAll(.quit) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testWiringStopsHelpersOnQuitAndReconcilesOnChange"
+  },
+  {
+   "name": "give-up-after-9",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "    static let giveUpAfter = 8\n",
+   "new": "    static let giveUpAfter = 9\n",
+   "expect": "killed",
+   "note": "testEightQuickExitsGiveUpWithOneAuditLine, testEightLaunchThrowsGiveUpToo (a 9th attempt is scheduled)"
+  },
+  {
+   "name": "give-up-comparison-strict",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "if slot.failures >= Self.giveUpAfter {",
+   "new": "if slot.failures > Self.giveUpAfter {",
+   "expect": "killed",
+   "note": "testEightQuickExitsGiveUpWithOneAuditLine, testEightLaunchThrowsGiveUpToo"
+  },
+  {
+   "name": "give-up-comparison-flipped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "if slot.failures >= Self.giveUpAfter {",
+   "new": "if slot.failures < Self.giveUpAfter {",
+   "expect": "killed",
+   "note": "testRestartsOnExitWithBackoffCappedAt30 (the first exit gives up), testSixtySecondsUpResetsTheGiveUpCount"
+  },
+  {
+   "name": "give-up-still-retries",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                return (0, 0, true)\n",
+   "new": "                return (Self.backoffCap, slot.token, false)\n",
+   "expect": "killed",
+   "note": "testEightQuickExitsGiveUpWithOneAuditLine (a retry is pending and no gave_up line)"
+  },
+  {
+   "name": "give-up-not-remembered",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                refusedTable[id] = slot.spec\n                slots[id] = nil\n                states[id] = .stopped(.crashLoop)\n",
+   "new": "                slots[id] = nil\n                states[id] = .stopped(.crashLoop)\n",
+   "expect": "killed",
+   "note": "testAGivenUpSpecIsNotRestartedByReconcileUntilItLeavesAndComesBack (reconcile with the same spec restarts it)"
+  },
+  {
+   "name": "give-up-audit-outcome-ok",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "op: \"helper.stop\", outcome: \"gave_up\",",
+   "new": "op: \"helper.stop\", outcome: \"ok\",",
+   "expect": "killed",
+   "note": "testEightQuickExitsGiveUpWithOneAuditLine, testEightLaunchThrowsGiveUpToo"
+  }
+ ],
+ "refused": [
+  {
+   "name": "kill-even-if-ended",
+   "note": "not run: the SIGKILL timer's isRunning check guards against signalling a pid that ended (pid reuse); testAHelperThatEndsOnTermGetsNoKill pins it with a fake process"
+  },
+  {
+   "name": "live-signal-without-reap-check",
+   "note": "not run: LiveHelperProcess.signal's pid > 0 and isRunning guard protects other processes; ExtensionHelperLiveTests/testARealScriptHelperRelaysAndStopsByItsPid stops only its own pid"
+  }
+ ]
+}

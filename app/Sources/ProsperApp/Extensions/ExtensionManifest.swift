@@ -139,13 +139,18 @@ struct NativeHalf: Codable, Sendable, Equatable {
     var appex: String?
     var app: String?
     var team_id: String?
+    /// #2632: the resident helper, a path relative to the app bundle (`helper = "Contents/Helpers/BoardHelper"`). The
+    /// app's own manifest wins when it names one too (ExtensionRegistry.helperSpecs); checked at every start
+    /// (ExtensionHelperPath).
+    var helper: String?
 
-    enum CodingKeys: String, CodingKey { case appex, app, team_id }
+    enum CodingKeys: String, CodingKey { case appex, app, team_id, helper }
 
-    init(appex: String? = nil, app: String? = nil, team_id: String? = nil) {
+    init(appex: String? = nil, app: String? = nil, team_id: String? = nil, helper: String? = nil) {
         self.appex = appex
         self.app = app
         self.team_id = team_id
+        self.helper = helper
     }
 
     init(from decoder: Decoder) throws {
@@ -153,6 +158,7 @@ struct NativeHalf: Codable, Sendable, Equatable {
         appex = (try? c.decodeIfPresent(String.self, forKey: .appex)) ?? nil
         app = (try? c.decodeIfPresent(String.self, forKey: .app)) ?? nil
         team_id = (try? c.decodeIfPresent(String.self, forKey: .team_id)) ?? nil
+        helper = (try? c.decodeIfPresent(String.self, forKey: .helper)) ?? nil
     }
 
     /// The bundle ids an app may carry to be this half: `app` and `appex`, those given.

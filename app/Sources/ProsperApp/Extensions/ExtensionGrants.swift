@@ -111,6 +111,9 @@ final class ExtensionGrantStore: @unchecked Sendable {
     /// Posted on `center` when a grant's scope changes (setScope). userInfo: "id" (String), "grants" ([String], the one
     /// grant name), "scope" (String: all, groups or names). Open feeds re-filter their rows against the new scope.
     static let didChangeScope = Notification.Name("ExtensionGrantStore.didChangeScope")
+    /// #2632: posted on `center` when a grant that was off is turned on (setGrant, the Settings switch; restore, ctl's
+    /// Undo of a revoke). userInfo: "id" (String), "grants" ([String]). The helper supervisor hears system.helper here.
+    static let didGrant = Notification.Name("ExtensionGrantStore.didGrant")
     static let defaultsKey = "extensionGrants"
 
     private let defaults: UserDefaults
@@ -203,6 +206,7 @@ final class ExtensionGrantStore: @unchecked Sendable {
             return was
         }
         if was && !on { postRevoke(holder.id, [grant.rawValue]) }
+        if !was && on { center.post(name: Self.didGrant, object: self, userInfo: ["id": holder.id, "grants": [grant.rawValue]]) }
         return true
     }
 
@@ -292,14 +296,19 @@ final class ExtensionGrantStore: @unchecked Sendable {
     /// update that dropped entries in between, nothing is put back (false), so a re-trust or reinstall starts with none.
     @discardableResult
     func restore(_ id: String, _ grant: Grant, _ entry: GrantEntry?, ifGeneration generation: Int) -> Bool {
-        lock.withLock {
+        var regranted = false
+        let restored: Bool = lock.withLock {
             guard (generations[id] ?? 0) == generation else { return false }
             var row = table[id] ?? [:]
+            regranted = row[grant.rawValue]?.granted != true && entry?.granted == true
             row[grant.rawValue] = entry
             table[id] = row.isEmpty ? nil : row
             persistLocked()
             return true
         }
+        // #2632: an Undo that puts a held grant back is a grant (the helper supervisor starts it again)
+        if regranted { center.post(name: Self.didGrant, object: self, userInfo: ["id": id, "grants": [grant.rawValue]]) }
+        return restored
     }
 
     // MARK: private

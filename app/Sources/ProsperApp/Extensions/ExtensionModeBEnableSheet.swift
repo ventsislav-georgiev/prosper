@@ -162,8 +162,22 @@ struct ModeBNativeManifest: Codable, Sendable, Equatable {
     /// The trust of a native-only record: set by Enable, cleared by Untrust (ExtensionRegistry.setNativeTrust). With a
     /// Lua half the Lua record's trust is the record's one switch and this follows it.
     var trusted: Bool
+    /// #2632: the resident helper the app names (its ProsperExtension dict's `helper`), a path relative to the app
+    /// bundle, kept as written (at most `helperMax` bytes, else dropped); checked at every start (ExtensionHelperPath).
+    var helper: String?
+    /// #2632: where the app was when Add an App… read it (absolute). The helper is resolved inside this bundle, and the
+    /// bundle's signature must still match the identity's pin at every start. nil for an identity written before #2632.
+    var appPath: String?
 
-    init(title: String, grantNames: [String], apiLevel: Int? = nil, minProsper: String? = nil, trusted: Bool = false) {
+    static let helperMax = 1024
+
+    /// #2632: a helper path as kept: at most `helperMax` bytes, else none (the start's checks refuse the rest).
+    static func kept(helper: String?) -> String? { helper.flatMap { $0.utf8.count <= helperMax ? $0 : nil } }
+
+    init(title: String, grantNames: [String], apiLevel: Int? = nil, minProsper: String? = nil, trusted: Bool = false,
+         helper: String? = nil, appPath: String? = nil) {
+        self.helper = Self.kept(helper: helper)
+        self.appPath = appPath
         self.title = OutsideText.shown(title, max: ModeBEnableSheetModel.titleMax)
         var seen = Set<Grant>()
         let named = grantNames.prefix(Self.maxNames)
@@ -454,11 +468,15 @@ final class ModeBAddFlow: ObservableObject {
         var title: String = ""
         var apiLevel: Int?
         var minProsper: String?
+        /// #2632: the dict's `helper` (a path relative to the app bundle), as written.
+        var helper: String?
 
         /// The manifest kept with the identity; Enable trusts the record it makes.
         var native: ModeBNativeManifest {
-            ModeBNativeManifest(title: title.isEmpty ? extensionID : title, grantNames: grants, apiLevel: apiLevel,
-                                minProsper: minProsper, trusted: true)
+            var m = ModeBNativeManifest(title: title.isEmpty ? extensionID : title, grantNames: grants, apiLevel: apiLevel,
+                                        minProsper: minProsper, trusted: true)
+            m.helper = ModeBNativeManifest.kept(helper: helper)   // #2632
+            return m
         }
     }
 
@@ -476,7 +494,8 @@ final class ModeBAddFlow: ObservableObject {
         let names = ((ext["grants"] as? [Any]) ?? []).compactMap { $0 as? String }
         let title = (dict["CFBundleDisplayName"] as? String) ?? (dict["CFBundleName"] as? String) ?? ""
         return .success(AppManifest(bundleID: bundleID, extensionID: id, grants: names, title: title,
-                                    apiLevel: ext["api_level"] as? Int, minProsper: ext["min_prosper"] as? String))
+                                    apiLevel: ext["api_level"] as? Int, minProsper: ext["min_prosper"] as? String,
+                                    helper: ext["helper"] as? String))
     }
 
     /// The identity a signature gives: Prosper's own team (ProsperExtensionXPC.hostTeamID: route 1 signs every
@@ -509,7 +528,8 @@ final class ModeBAddFlow: ObservableObject {
         var identity = identity(bundleID: m.bundleID, sig)
         guard ExtensionPeerRequirement.text(for: identity) != nil else { return .failure(.notPinnable) }
         guard identity.teamID == nil || sig.teamVerified else { return .failure(.teamMismatch) }
-        let native = m.native
+        var native = m.native
+        native.appPath = app.standardizedFileURL.path   // #2632: the bundle its helper is resolved in
         identity.native = native
         guard let found = lookup(m.extensionID) else {
             let holder = GrantHolder(id: m.extensionID, trusted: true, isSystem: false, requested: native.requested)

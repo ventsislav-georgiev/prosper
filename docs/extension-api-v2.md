@@ -725,6 +725,47 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
   - the helper's path must be inside the extension's signed app bundle, and nowhere else;
   - on revoke, Prosper kills the helper (the pid it started, SIGTERM then SIGKILL).
 
+**What shipped (#2632, phase 6).**
+
+- **Declaration.** The app's `ProsperExtension` dict names it as `helper = "Contents/Helpers/<name>"`, a path relative
+  to the app bundle (ModeBNativeManifest.helper, PA:Extensions/ExtensionModeBEnableSheet.swift); a Lua half may name it
+  in `[extension.native] helper` (NativeHalf.helper, PA:Extensions/ExtensionManifest.swift), the app's own wins. Add an
+  App… records where the app was (ModeBNativeManifest.appPath); an app added before this has none and must be added
+  again.
+- **Checks at every start** (PA:Extensions/ExtensionHelperSupervisor.swift:15-110, ExtensionHelperPath): refused when
+  the path is empty, absolute, has `..`, `.` or an empty part, or is over 1,024 bytes; when the bundle or any part
+  under it is a symlink (each part is looked at without following it); when the last part is not a regular executable
+  file; when the resolved file is not strictly inside the resolved bundle; and when the bundle's signature, read
+  through Add an App…'s seam (ModeBAddFlow.readSignature: strict, nested code), no longer gives the identity pinned
+  at add (ModeBAddFlow.identity, a team only when verified). A refusal writes one `helper.start` line with outcome
+  `refused` and is not retried until the declaration changes.
+- **Supervision** (ExtensionHelperSupervisor, same file): it runs while the record is trusted, enabled and holds
+  `system.helper` (ExtensionRegistry.helperSpecs). An exit restarts it after 1, 2, 4, 8, 16, then 30 s (capped); a
+  helper that stayed up 60 s starts the backoff over. After 8 exits in a row (launch failures included) with no 60 s
+  uptime between them it gives up: no retry, state stopped "kept exiting", one `helper.stop` audit line with outcome
+  `gave_up`, and reconcile leaves that spec alone until the id stops being wanted and comes back, its declaration
+  changes, or Prosper relaunches. Disable, untrust, uninstall, a revoke of `system.helper`, a
+  changed declaration (restart) and quit (applicationWillTerminate, PA:AppDelegate.swift) stop it: SIGTERM to the pid
+  Prosper started, SIGKILL 3 s later if it is still there (at quit one 3 s deadline for all). Only that pid is ever
+  signalled, and only while its Process has not been reaped. The app wiring reconciles on every registry or identity
+  change and on `ExtensionGrantStore.didGrant` / `didRevoke` of `system.helper` (PA:Extensions/ExtensionXPCService.swift,
+  ExtensionXPCService.start and refresh).
+- **Relay.** Each stdout line that is JSON goes out as a `helper.message` push (its `data` the value) to every live
+  connection of the extension (ExtensionFeedHub.connections, mode (b) XPC and Lua sinks alike; there is no mode (a)
+  hosted-scene path yet). A line over 1 MiB or not JSON is dropped; the first drop of a burst (drops with no good line
+  between) writes one `helper.line` audit line. stderr goes to Prosper's log (category `extensions-helper`) only. The
+  extension sends `helper.send{message}`; the message goes to the helper's stdin as one JSON line (over 1 MiB:
+  `too_large`; no helper running: `failed`). Without `system.helper` both are refused by the dispatch (`not_granted`)
+  before any handler, and nothing is spawned (ExtensionXPCDispatch.requiredGrants, grant(for:)).
+- **Audit.** `helper.start` (`pid N, <path>`), `helper.stop` (`exit N`, `signal N`, `revoke`, `disable`, `untrust`,
+  `uninstall`, `quit`, `restart`), in the extension audit log (`ctl extensions.audit`), grant `system.helper`.
+- **ctl.** `extensions.grants{id}` carries `helper`: `{state: running, pid, path}`, `{state: backingOff, attempt,
+  nextAttemptIn}`, `{state: stopped, reason}`, or null (PA:Control/ControlExtensions.swift, helperJSON).
+- **Settings.** A record holding `system.helper` shows "System Access granted: Prosper runs this extension's helper as
+  you." in its row footer with Revoke System Access (SystemHelperFooter, PA:Extensions/ExtensionGrantsSection.swift;
+  ExtensionGrantsModel.revokeHelper), for installed and native-only records alike; the Grants section's switch
+  revokes it too. It implies no other grant.
+
 ## 10. Phases
 
 Each phase ships on its own. Sizes: S ≤ 1 day, M 2-5 days, L more than a week.
@@ -737,7 +778,7 @@ Each phase ships on its own. Sizes: S ≤ 1 day, M 2-5 days, L more than a week.
 | 3 | Actions | M | 3a `questions.answer` (S); 3b `sessions.start` / `sessions.stop` with the once-per-extension first-use strip (M) |
 | 4 | Terminal attach | L | 4a passive stream with backpressure and death handling (M); 4b active mode with the focus gate, resize and held size (M) |
 | 5 | Files and ledger | M | 5a `refs.list` and `files.open` (M); 5b `ledger.questions` and the ledger path setting (S) |
-| 6 | Resident helper supervision | M | 6a `system.helper` grant, footer entry and revoke (S); 6b helper start, restart with backoff, stop on disable, revoke or quit, stdio JSON lines relayed as v2 envelopes, and the start and stop audit lines (M) |
+| 6 | Resident helper supervision | M | done (#2632; section 9, "What shipped"): 6a `system.helper` footer line and Revoke System Access (PA:Extensions/ExtensionGrantsSection.swift SystemHelperFooter, ExtensionGrantsModel.revokeHelper) next to the Grants switch (S); 6b the helper declared in the app's manifest and checked inside its signed bundle, start, restart with backoff 1-30 s, stop on disable, untrust, uninstall, revoke or quit, stdio JSON lines relayed as `helper.message` / `helper.send` envelopes, the start and stop audit lines, and `extensions.grants` `helper` state (PA:Extensions/ExtensionHelperSupervisor.swift) (M) |
 | 7 | More surfaces | M | 7a `xray-tab` (S); 7b `sessions-section` (S); 7c `settings` (S); 7d `tile.*` in Agent Sessions panes (M) |
 | 8 | Marketplace `native` kind | L | 8a server kind, R2 archive store, size check and listing UI, with `app_bundle_id` and `appex_bundle_id` unique across listings and any id under `eu.illegible.prosper.*` refused (M); 8b Prosper download, verify, unpack and the install-path checks, update and uninstall (M); 8c the build, review, sign and notarize pipeline of route 1, which signs every extension under Prosper's team, so the broker's `checkIn` requirement pins Prosper's own bundle id and leaf certificate and the peer check relies on the unique ids from 8a (M) |
 

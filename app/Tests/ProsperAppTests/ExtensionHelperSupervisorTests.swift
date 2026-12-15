@@ -1,0 +1,1009 @@
+import Darwin
+import Foundation
+import ProsperExtensionKit
+import XCTest
+@testable import ProsperApp
+
+// #2632: the resident helper (docs/extension-api-v2.md section 9). Offscreen only: helpers are fakes (a fake launcher
+// and process, a fake clock), app bundles are folders in a tempDir() with a fake signature (no real signature is
+// read), stores are on scratch defaults with their own notification center, the audit log is in a tempDir(). The one
+// live row runs a shell script the row writes in its own tempDir() and stops it by the pid it recorded.
+
+// MARK: - fakes
+
+final class FakeHelperScheduler: ExtensionHelperScheduler, @unchecked Sendable {
+    private struct Item {
+        let at: TimeInterval
+        let cancel: ExtensionHelperCancel
+        let block: @Sendable () -> Void
+    }
+
+    private let lock = NSLock()
+    private var t: TimeInterval = 1_000
+    private var items: [Item] = []
+
+    func now() -> TimeInterval { lock.withLock { t } }
+
+    @discardableResult
+    func after(_ seconds: TimeInterval, _ block: @escaping @Sendable () -> Void) -> ExtensionHelperCancel {
+        let c = ExtensionHelperCancel()
+        lock.withLock { items.append(Item(at: t + seconds, cancel: c, block: block)) }
+        return c
+    }
+
+    /// The delays (from now) of the blocks still waiting and not cancelled, soonest first.
+    var pending: [TimeInterval] {
+        lock.withLock { items.filter { !$0.cancel.isCancelled }.map { $0.at - t }.sorted() }
+    }
+
+    /// Moves the clock by `seconds`, running every block that falls due on the way, in time order.
+    func advance(_ seconds: TimeInterval) {
+        let target = lock.withLock { t + seconds }
+        while true {
+            let next: Item? = lock.withLock {
+                guard let i = items.indices.filter({ items[$0].at <= target }).min(by: { items[$0].at < items[$1].at })
+                else { return nil }
+                let item = items.remove(at: i)
+                t = max(t, item.at)
+                return item
+            }
+            guard let next else { break }
+            if !next.cancel.isCancelled { next.block() }
+        }
+        lock.withLock { t = target }
+    }
+}
+
+final class FakeHelperProcess: ExtensionHelperProcess, @unchecked Sendable {
+    let pid: Int32
+    let io: ExtensionHelperIO
+    private let lock = NSLock()
+    private var running = true
+    private var _signals: [Int32] = []
+    private var _writes: [Data] = []
+    /// SIGTERM ends it (and reports the exit, as a real one would after a stop).
+    var endsOnTerm = false
+    /// What waitForExit answers.
+    var waitAnswer = true
+
+    init(pid: Int32, io: ExtensionHelperIO) {
+        self.pid = pid
+        self.io = io
+    }
+
+    var isRunning: Bool { lock.withLock { running } }
+    var signals: [Int32] { lock.withLock { _signals } }
+    var writes: [Data] { lock.withLock { _writes } }
+
+    func write(_ data: Data) -> Bool {
+        lock.withLock {
+            guard running else { return false }
+            _writes.append(data)
+            return true
+        }
+    }
+
+    func signal(_ sig: Int32) {
+        let end: Bool = lock.withLock {
+            _signals.append(sig)
+            let end = running && (sig == SIGKILL || (sig == SIGTERM && endsOnTerm))
+            if end { running = false }
+            return end
+        }
+        if end { io.exit(.signal(sig)) }
+    }
+
+    func waitForExit(timeout: TimeInterval) -> Bool {
+        if waitAnswer { lock.withLock { running = false } }
+        return waitAnswer
+    }
+
+    /// The helper exits by itself.
+    func exit(_ code: Int32) {
+        lock.withLock { running = false }
+        io.exit(.code(code))
+    }
+}
+
+final class FakeHelperLauncher: ExtensionHelperLauncher, @unchecked Sendable {
+    struct Failed: Error {}
+    private let lock = NSLock()
+    private var _launched: [URL] = []
+    private var _processes: [FakeHelperProcess] = []
+    private var nextPID: Int32 = 4_242
+    var throwNext = false
+    /// The next launch reports its exit before launch returns.
+    var exitDuringLaunch = false
+    var endsOnTerm = false
+
+    var launched: [URL] { lock.withLock { _launched } }
+    var processes: [FakeHelperProcess] { lock.withLock { _processes } }
+
+    func launch(_ executable: URL, io: ExtensionHelperIO) throws -> ExtensionHelperProcess {
+        if throwNext { throwNext = false; throw Failed() }
+        let p: FakeHelperProcess = lock.withLock {
+            _launched.append(executable)
+            let p = FakeHelperProcess(pid: nextPID, io: io)
+            p.endsOnTerm = endsOnTerm
+            nextPID += 1
+            _processes.append(p)
+            return p
+        }
+        if exitDuringLaunch { exitDuringLaunch = false; p.exit(7) }
+        return p
+    }
+}
+
+final class FakeHelperRelay: ExtensionHelperRelaySink, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _got: [(String, JSONValue)] = []
+    var got: [(String, JSONValue)] { lock.withLock { _got } }
+
+    func deliver(record: String, data: JSONValue) -> Int {
+        lock.withLock { _got.append((record, data)) }
+        return 1
+    }
+}
+
+final class HelperGrantLists: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [[String]] = []
+    var all: [[String]] { lock.withLock { list } }
+    func add(_ g: [String]) { lock.withLock { list.append(g) } }
+}
+
+final class StderrLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _lines: [(String, String)] = []
+    var lines: [(String, String)] { lock.withLock { _lines } }
+    func add(_ id: String, _ text: String) { lock.withLock { _lines.append((id, text)) } }
+}
+
+/// A helper fixture: a fake app bundle with an executable helper, its pinned identity and a matching fake signature.
+struct HelperRig {
+    static let ext = "com.example.board"
+    static let appID = "io.example.Board"
+    static let team = "ABCDE12345"
+    static let rel = "Contents/Helpers/BoardHelper"
+
+    let app: URL
+    let launcher = FakeHelperLauncher()
+    let clock = FakeHelperScheduler()
+    let relay = FakeHelperRelay()
+    let stderr = StderrLines()
+    let log: ExtensionAuditLog
+    let supervisor: ExtensionHelperSupervisor
+
+    static var pinned: ModeBIdentity { ModeBIdentity(appBundleID: appID, route: .sideLoad, teamID: team) }
+    static var goodSignature: ModeBAppSignature {
+        ModeBAppSignature(identifier: appID, teamID: team, cdhashes: [String(repeating: "ab", count: 20)], teamVerified: true)
+    }
+
+    init(_ test: XCTestCase, signature: ModeBAppSignature? = HelperRig.goodSignature) throws {
+        app = test.tempDir("helper-app").appendingPathComponent("Board.app", isDirectory: true)
+        try HelperRig.makeHelper(in: app, rel: HelperRig.rel)
+        log = ExtensionAuditLog(directory: test.tempDir("helper-audit"))
+        let sig = signature, lines = stderr
+        supervisor = ExtensionHelperSupervisor(launcher: launcher, scheduler: clock, audit: log, relay: relay,
+                                               signature: { _ in sig }, logStderr: { lines.add($0, $1) })
+    }
+
+    static func makeHelper(in app: URL, rel: String, mode: Int = 0o755) throws {
+        let file = app.appendingPathComponent(rel)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/bin/sh\n".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+    }
+
+    func spec(_ rel: String = HelperRig.rel, id: String = HelperRig.ext, appPath: String? = nil) -> ExtensionHelperSupervisor.Spec {
+        .init(id: id, helper: rel, appPath: appPath ?? app.path, pinned: HelperRig.pinned)
+    }
+
+    func lines(_ op: String) -> [ExtensionAuditLog.Entry] { log.read(limit: 1_000).filter { $0.op == op } }
+}
+
+// MARK: - the supervisor
+
+final class ExtensionHelperSupervisorTests: XCTestCase {
+    func testStartsTheHelperAndAuditsItsPidAndPath() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.launcher.launched.count, 1)
+        XCTAssertEqual(r.launcher.launched.last?.lastPathComponent, "BoardHelper")
+        XCTAssertEqual(r.supervisor.pid(HelperRig.ext), 4_242)
+        guard case .running(let pid, let path)? = r.supervisor.state(HelperRig.ext) else { return XCTFail("not running") }
+        XCTAssertEqual(pid, 4_242)
+        XCTAssertTrue(path.hasSuffix(HelperRig.rel))
+        let start = r.lines("helper.start")
+        XCTAssertEqual(start.count, 1)
+        XCTAssertEqual(start.last?.outcome, "ok")
+        XCTAssertEqual(start.last?.grant, "system.helper")
+        XCTAssertTrue(start.last?.detail?.hasPrefix("pid 4242, ") == true, start.last?.detail ?? "")
+        // the same spec again: nothing new
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.launcher.launched.count, 1)
+    }
+
+    func testDelaysAre1248Then16Then30Capped() {
+        XCTAssertEqual((0..<8).map { ExtensionHelperSupervisor.delay(failures: $0) }, [1, 2, 4, 8, 16, 30, 30, 30])
+        XCTAssertEqual(ExtensionHelperSupervisor.delay(failures: 1_000), 30)
+    }
+
+    /// Each exit restarts after 1, 2, 4, 8, 16, 30, 30 s; one stop line per exit with its code.
+    func testRestartsOnExitWithBackoffCappedAt30() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        var seen: [TimeInterval] = []
+        for n in 0..<7 {
+            XCTAssertEqual(r.launcher.processes.count, n + 1)
+            r.launcher.processes.last?.exit(3)
+            guard let d = r.clock.pending.first else { return XCTFail("no restart scheduled after exit \(n)") }
+            seen.append(d)
+            if case .backingOff(let attempt, _)? = r.supervisor.state(HelperRig.ext) {
+                XCTAssertEqual(attempt, n + 1)
+            } else { XCTFail("not backing off") }
+            r.clock.advance(d - 0.5)
+            XCTAssertEqual(r.launcher.processes.count, n + 1, "not before its delay")
+            r.clock.advance(0.5)
+        }
+        XCTAssertEqual(seen, [1, 2, 4, 8, 16, 30, 30])
+        let stops = r.lines("helper.stop")
+        XCTAssertEqual(stops.count, 7)
+        XCTAssertEqual(stops.last?.detail, "exit 3")
+        XCTAssertEqual(r.lines("helper.start").count, 8)
+    }
+
+    /// A helper that stayed up 60 s starts over at 1 s; one up 59.5 s does not (the clock steps are exact binary values).
+    func testBackoffResetsAfterSixtySecondsUp() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        for _ in 0..<3 {   // delays 1, 2, 4
+            r.launcher.processes.last?.exit(1)
+            r.clock.advance(r.clock.pending.first ?? 0)
+        }
+        r.clock.advance(59.5)
+        r.launcher.processes.last?.exit(1)
+        XCTAssertEqual(r.clock.pending.first, 8, "59.5 s up: the backoff goes on")
+        r.clock.advance(8)
+        r.clock.advance(60)
+        r.launcher.processes.last?.exit(1)
+        XCTAssertEqual(r.clock.pending.first, 1, "60 s up: the backoff starts over")
+    }
+
+    func testASignalExitIsAuditedAsASignal() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.launcher.processes.last?.io.exit(.signal(SIGSEGV))
+        XCTAssertEqual(r.lines("helper.stop").last?.detail, "signal \(SIGSEGV)")
+    }
+
+    /// A stop: SIGTERM to the pid it started, SIGKILL 3 s later when it is still there; one stop line with the reason.
+    func testStopSendsTermThenKillAfterThreeSeconds() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        let p = try XCTUnwrap(r.launcher.processes.last)
+        r.supervisor.reconcile([]) { _ in .revoke }
+        XCTAssertEqual(p.signals, [SIGTERM])
+        r.clock.advance(2.9)
+        XCTAssertEqual(p.signals, [SIGTERM], "no SIGKILL before 3 s")
+        r.clock.advance(0.1)
+        XCTAssertEqual(p.signals, [SIGTERM, SIGKILL])
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.revoke))
+        XCTAssertEqual(r.lines("helper.stop").last?.detail, "revoke")
+        XCTAssertTrue(r.supervisor.pid(HelperRig.ext) == nil)
+        // its exit after the stop restarts nothing
+        r.clock.advance(120)
+        XCTAssertEqual(r.launcher.launched.count, 1)
+    }
+
+    func testAHelperThatEndsOnTermGetsNoKill() throws {
+        let r = try HelperRig(self)
+        r.launcher.endsOnTerm = true
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        let p = try XCTUnwrap(r.launcher.processes.last)
+        r.supervisor.stop(HelperRig.ext, .disable)
+        r.clock.advance(5)
+        XCTAssertEqual(p.signals, [SIGTERM])
+        XCTAssertEqual(r.launcher.launched.count, 1, "its exit after a stop is not a restart")
+        XCTAssertEqual(r.lines("helper.stop").map(\.detail), ["disable"])
+    }
+
+    /// Every stop reason the reconcile is given is the one audited.
+    func testStopReasonsAreAudited() throws {
+        for reason: ExtensionHelperSupervisor.StopReason in [.disable, .untrust, .uninstall, .revoke] {
+            let r = try HelperRig(self)
+            r.supervisor.reconcile([r.spec()]) { _ in .disable }
+            r.supervisor.reconcile([]) { _ in reason }
+            XCTAssertEqual(r.lines("helper.stop").last?.detail, reason.text)
+            XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(reason))
+        }
+    }
+
+    func testAStopWhileBackingOffCancelsTheRetry() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        r.launcher.processes.last?.exit(1)
+        r.supervisor.reconcile([]) { _ in .disable }
+        r.clock.advance(120)
+        XCTAssertEqual(r.launcher.launched.count, 1)
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.disable))
+    }
+
+    func testAChangedSpecRestartsTheHelper() throws {
+        let r = try HelperRig(self)
+        try HelperRig.makeHelper(in: r.app, rel: "Contents/MacOS/Other")
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        let first = try XCTUnwrap(r.launcher.processes.last)
+        r.supervisor.reconcile([r.spec("Contents/MacOS/Other")]) { _ in .disable }
+        XCTAssertEqual(first.signals, [SIGTERM])
+        XCTAssertEqual(r.lines("helper.stop").last?.detail, "restart")
+        XCTAssertEqual(r.launcher.launched.last?.lastPathComponent, "Other")
+    }
+
+    /// Quit: SIGTERM to every helper, SIGKILL only to the one still there after the wait.
+    func testQuitTermsEveryHelperAndKillsOnlyStragglers() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec(id: "com.example.a"), r.spec(id: "com.example.b")]) { _ in .disable }
+        let ps = r.launcher.processes
+        XCTAssertEqual(ps.count, 2)
+        ps.first?.waitAnswer = true
+        ps.last?.waitAnswer = false
+        r.supervisor.stopAll()
+        XCTAssertEqual(ps.first?.signals, [SIGTERM])
+        XCTAssertEqual(ps.last?.signals, [SIGTERM, SIGKILL])
+        XCTAssertEqual(r.lines("helper.stop").map(\.detail), ["quit", "quit"])
+        XCTAssertEqual(r.supervisor.state("com.example.a"), .stopped(.quit))
+    }
+
+    func testAStopOfAnIdItNeverStartedSignalsNothing() throws {
+        let r = try HelperRig(self)
+        r.supervisor.stop("com.example.other", .revoke)
+        r.supervisor.stopAll()
+        XCTAssertTrue(r.launcher.processes.isEmpty)
+        XCTAssertTrue(r.lines("helper.stop").isEmpty)
+    }
+
+    func testARefusedPathNeverLaunchesAndIsTriedAgainOnlyWhenChanged() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec("../Evil")]) { _ in .disable }
+        XCTAssertTrue(r.launcher.launched.isEmpty)
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.refused(ExtensionHelperPath.Refusal.parent.text)))
+        XCTAssertEqual(r.lines("helper.start").last?.outcome, "refused")
+        r.supervisor.reconcile([r.spec("../Evil")]) { _ in .disable }
+        XCTAssertTrue(r.launcher.launched.isEmpty)
+        XCTAssertTrue(r.clock.pending.isEmpty, "a refusal is not retried by the backoff")
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.launcher.launched.count, 1)
+    }
+
+    func testAnAppWhoseSignatureNoLongerMatchesIsRefused() throws {
+        let other = ModeBAppSignature(identifier: HelperRig.appID, teamID: "ZZZZZ99999", cdhashes: [], teamVerified: true)
+        for sig in [nil, other] {
+            let r = try HelperRig(self, signature: sig)
+            r.supervisor.reconcile([r.spec()]) { _ in .disable }
+            XCTAssertTrue(r.launcher.launched.isEmpty)
+            XCTAssertEqual(r.lines("helper.start").last?.outcome, "refused")
+        }
+    }
+
+    func testAnExitReportedBeforeLaunchReturnedBacksOff() throws {
+        let r = try HelperRig(self)
+        r.launcher.exitDuringLaunch = true
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.clock.pending.first, 1)
+        XCTAssertEqual(r.lines("helper.start").count, 1)
+        XCTAssertEqual(r.lines("helper.stop").last?.detail, "exit 7")
+        r.clock.advance(1)
+        XCTAssertEqual(r.launcher.launched.count, 2)
+    }
+
+    func testALaunchThatThrowsBacksOff() throws {
+        let r = try HelperRig(self)
+        r.launcher.throwNext = true
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.lines("helper.start").last?.outcome, "failed")
+        XCTAssertTrue(r.lines("helper.stop").isEmpty)
+        XCTAssertEqual(r.clock.pending.first, 1)
+        r.clock.advance(1)
+        XCTAssertEqual(r.launcher.launched.count, 1)
+        XCTAssertEqual(r.supervisor.pid(HelperRig.ext), 4_242)
+    }
+
+    // MARK: the crash loop (review round 1)
+
+    /// `n` quick exits in a row, each restart run at its delay (the last exit's retry, if any, is left pending).
+    private func quickExits(_ r: HelperRig, _ n: Int) {
+        for i in 0..<n {
+            r.launcher.processes.last?.exit(3)
+            if i < n - 1 { r.clock.advance(r.clock.pending.first ?? 0) }
+        }
+    }
+
+    /// The 8th exit in a row schedules nothing, stops with crashLoop and writes one gave_up line (no plain exit line).
+    func testEightQuickExitsGiveUpWithOneAuditLine() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        quickExits(r, 7)
+        XCTAssertEqual(r.clock.pending.count, 1, "the 7th exit still retries")
+        r.clock.advance(r.clock.pending.first ?? 0)
+        XCTAssertEqual(r.launcher.processes.count, 8)
+        r.launcher.processes.last?.exit(3)
+        XCTAssertTrue(r.clock.pending.isEmpty, "\(r.clock.pending)")
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.crashLoop))
+        XCTAssertTrue(r.supervisor.pid(HelperRig.ext) == nil)
+        let stops = r.lines("helper.stop")
+        XCTAssertEqual(stops.count, 8, "7 exit lines and one gave_up")
+        XCTAssertEqual(stops.filter { $0.outcome == "gave_up" }.count, 1)
+        XCTAssertEqual(stops.last?.outcome, "gave_up")
+        XCTAssertEqual(stops.last?.detail, ExtensionHelperSupervisor.StopReason.crashLoop.text)
+        XCTAssertTrue(ExtensionHelperSupervisor.StopReason.crashLoop.text.hasPrefix("kept exiting: 8 times in a row"))
+        r.clock.advance(3_600)
+        XCTAssertEqual(r.launcher.processes.count, 8, "no start after giving up")
+        XCTAssertEqual(r.lines("helper.start").count, 8)
+    }
+
+    func testAGivenUpSpecIsNotRestartedByReconcileUntilItLeavesAndComesBack() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        quickExits(r, 8)
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.crashLoop))
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.launcher.processes.count, 8, "the same spec: not restarted")
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.crashLoop))
+        r.supervisor.reconcile([]) { _ in .disable }
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.launcher.processes.count, 9, "off and on: started again")
+        XCTAssertEqual(r.supervisor.pid(HelperRig.ext), r.launcher.processes.last?.pid)
+        // and its count starts over: 7 more quick exits still retry
+        quickExits(r, 7)
+        XCTAssertEqual(r.clock.pending.count, 1)
+    }
+
+    func testAGivenUpSpecIsRetriedWhenItChanges() throws {
+        let r = try HelperRig(self)
+        try HelperRig.makeHelper(in: r.app, rel: "Contents/Helpers/Other")
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        quickExits(r, 8)
+        r.supervisor.reconcile([r.spec("Contents/Helpers/Other")]) { _ in .disable }
+        XCTAssertEqual(r.launcher.processes.count, 9)
+        XCTAssertEqual(r.launcher.launched.last?.lastPathComponent, "Other")
+    }
+
+    /// An uptime of 60 s between exits resets the count: 7 quick, one 60 s run, 7 more quick: still retrying.
+    func testSixtySecondsUpResetsTheGiveUpCount() throws {
+        let r = try HelperRig(self)
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        quickExits(r, 7)
+        r.clock.advance(r.clock.pending.first ?? 0)
+        r.clock.advance(60)
+        quickExits(r, 7)
+        XCTAssertEqual(r.clock.pending.count, 1, "still retrying")
+        r.clock.advance(r.clock.pending.first ?? 0)
+        guard case .running? = r.supervisor.state(HelperRig.ext) else {
+            return XCTFail("not running: \(String(describing: r.supervisor.state(HelperRig.ext)))")
+        }
+        XCTAssertTrue(r.lines("helper.stop").allSatisfy { $0.outcome == "ok" })
+    }
+
+    func testEightLaunchThrowsGiveUpToo() throws {
+        let r = try HelperRig(self)
+        r.launcher.throwNext = true
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        for _ in 0..<7 {
+            XCTAssertEqual(r.clock.pending.count, 1)
+            r.launcher.throwNext = true
+            r.clock.advance(r.clock.pending.first ?? 0)
+        }
+        XCTAssertTrue(r.clock.pending.isEmpty, "\(r.clock.pending)")
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.crashLoop))
+        XCTAssertEqual(r.lines("helper.start").filter { $0.outcome == "failed" }.count, 8)
+        XCTAssertEqual(r.lines("helper.stop").map(\.outcome), ["gave_up"])
+        XCTAssertTrue(r.launcher.launched.isEmpty)
+    }
+}
+
+// MARK: - the path
+
+final class ExtensionHelperPathTests: XCTestCase {
+    func testTextChecks() {
+        typealias P = ExtensionHelperPath
+        XCTAssertTrue(P.check("Contents/Helpers/BoardHelper") == nil)
+        XCTAssertEqual(P.check(""), .empty)
+        XCTAssertEqual(P.check("/usr/bin/true"), .absolute)
+        XCTAssertEqual(P.check("~/bin/x"), .absolute)
+        XCTAssertEqual(P.check("Contents/../../x"), .parent)
+        XCTAssertEqual(P.check(".."), .parent)
+        XCTAssertEqual(P.check("Contents//x"), .badPart)
+        XCTAssertEqual(P.check("./Contents/x"), .badPart)
+        XCTAssertEqual(P.check("Contents/x/"), .badPart)
+        XCTAssertEqual(P.check(String(repeating: "a", count: ModeBNativeManifest.helperMax + 1)), .tooLong)
+        XCTAssertTrue(P.check(String(repeating: "a", count: ModeBNativeManifest.helperMax)) == nil)
+    }
+
+    func testInside() {
+        XCTAssertTrue(ExtensionHelperPath.isInside("/Apps/Board.app/Contents/x", root: "/Apps/Board.app"))
+        XCTAssertFalse(ExtensionHelperPath.isInside("/Apps/Board.app", root: "/Apps/Board.app"))
+        XCTAssertFalse(ExtensionHelperPath.isInside("/Apps/Board.app/", root: "/Apps/Board.app"))
+        XCTAssertFalse(ExtensionHelperPath.isInside("/Apps/Board.appx/y", root: "/Apps/Board.app"))
+        XCTAssertFalse(ExtensionHelperPath.isInside("/etc/passwd", root: "/Apps/Board.app"))
+        XCTAssertFalse(ExtensionHelperPath.isInside("/x", root: ""))
+    }
+
+    func testResolvesAnExecutableInsideTheBundle() throws {
+        let app = tempDir().appendingPathComponent("Board.app", isDirectory: true)
+        try HelperRig.makeHelper(in: app, rel: HelperRig.rel)
+        guard case .success(let url) = ExtensionHelperPath.resolve(HelperRig.rel, appPath: app.path) else {
+            return XCTFail("refused")
+        }
+        XCTAssertEqual(url.lastPathComponent, "BoardHelper")
+    }
+
+    func testRefusesASymlinkAnywhereOnThePath() throws {
+        let root = tempDir()
+        let app = root.appendingPathComponent("Board.app", isDirectory: true)
+        try HelperRig.makeHelper(in: app, rel: HelperRig.rel)
+        let fm = FileManager.default
+        // the last part a symlink (to a file inside the bundle)
+        try fm.createSymbolicLink(atPath: app.appendingPathComponent("Contents/Helpers/Link").path,
+                                  withDestinationPath: app.appendingPathComponent(HelperRig.rel).path)
+        if case .failure(let r) = ExtensionHelperPath.resolve("Contents/Helpers/Link", appPath: app.path) {
+            XCTAssertEqual(r, .symlink("Link"))
+        } else { XCTFail("a symlinked helper was followed") }
+        // a middle part a symlink
+        try fm.createSymbolicLink(atPath: app.appendingPathComponent("Contents/Hop").path,
+                                  withDestinationPath: app.appendingPathComponent("Contents/Helpers").path)
+        if case .failure(let r) = ExtensionHelperPath.resolve("Contents/Hop/BoardHelper", appPath: app.path) {
+            XCTAssertEqual(r, .symlink("Hop"))
+        } else { XCTFail("a symlinked folder was followed") }
+        // the bundle itself a symlink
+        let alias = root.appendingPathComponent("Alias.app")
+        try fm.createSymbolicLink(atPath: alias.path, withDestinationPath: app.path)
+        if case .failure(let r) = ExtensionHelperPath.resolve(HelperRig.rel, appPath: alias.path) {
+            XCTAssertEqual(r, .symlink("Alias.app"))
+        } else { XCTFail("a symlinked bundle was followed") }
+    }
+
+    func testRefusesAFolderAMissingFileANonExecutableAndNoApp() throws {
+        let app = tempDir().appendingPathComponent("Board.app", isDirectory: true)
+        try HelperRig.makeHelper(in: app, rel: HelperRig.rel)
+        try HelperRig.makeHelper(in: app, rel: "Contents/Resources/data.json", mode: 0o644)
+        func refusal(_ rel: String, _ appPath: String?) -> ExtensionHelperPath.Refusal? {
+            if case .failure(let r) = ExtensionHelperPath.resolve(rel, appPath: appPath) { return r }
+            return nil
+        }
+        XCTAssertEqual(refusal("Contents/Helpers", app.path), .notAFile)
+        XCTAssertEqual(refusal("Contents/Helpers/Missing", app.path), .notAFile)
+        XCTAssertEqual(refusal("Contents/Resources/data.json/x", app.path), .notAFile)
+        XCTAssertEqual(refusal("Contents/Resources/data.json", app.path), .notExecutable)
+        XCTAssertEqual(refusal(HelperRig.rel, nil), .noApp)
+        XCTAssertEqual(refusal(HelperRig.rel, "relative/Board.app"), .noApp)
+        XCTAssertEqual(refusal(HelperRig.rel, app.appendingPathComponent("Gone.app").path), .noApp)
+        XCTAssertEqual(refusal("/bin/sh", app.path), .absolute)
+        XCTAssertEqual(refusal("Contents/../../x", app.path), .parent)
+    }
+
+    /// The signature through ModeBAddFlow's seam (a fake here): the same identifier and pin, a verified team.
+    func testSignatureMustMatchThePinnedIdentity() {
+        let pinned = HelperRig.pinned
+        func verify(_ s: ModeBAppSignature?) -> ExtensionHelperPath.Refusal? {
+            ExtensionHelperPath.verify(appPath: "/Users/example/Applications/Board.app", pinned: pinned) { _ in s }
+        }
+        XCTAssertTrue(verify(HelperRig.goodSignature) == nil)
+        XCTAssertEqual(verify(nil), .unsigned)
+        XCTAssertEqual(verify(ModeBAppSignature(identifier: "io.example.Other", teamID: HelperRig.team, cdhashes: [],
+                                                teamVerified: true)), .signatureMismatch)
+        XCTAssertEqual(verify(ModeBAppSignature(identifier: HelperRig.appID, teamID: "ZZZZZ99999", cdhashes: [],
+                                                teamVerified: true)), .signatureMismatch)
+        XCTAssertEqual(verify(ModeBAppSignature(identifier: HelperRig.appID, teamID: HelperRig.team, cdhashes: [],
+                                                teamVerified: false)), .signatureMismatch, "an unverified team")
+        // an ad-hoc pin: the cdhash recorded at add
+        let hash = String(repeating: "cd", count: 20)
+        let adHoc = ModeBIdentity(appBundleID: HelperRig.appID, route: .sideLoad, cdhashes: [hash])
+        XCTAssertTrue(ExtensionHelperPath.verify(appPath: "/x/Board.app", pinned: adHoc) { _ in
+            ModeBAppSignature(identifier: HelperRig.appID, teamID: nil, cdhashes: [hash])
+        } == nil)
+        XCTAssertEqual(ExtensionHelperPath.verify(appPath: "/x/Board.app", pinned: adHoc) { _ in
+            ModeBAppSignature(identifier: HelperRig.appID, teamID: nil, cdhashes: [String(repeating: "ef", count: 20)])
+        }, .signatureMismatch, "a rebuilt app")
+    }
+
+    /// The app's own manifest carries the helper and Add an App… records where the app was.
+    @MainActor
+    func testAddAnAppKeepsTheHelperAndTheAppPath() throws {
+        let app = tempDir().appendingPathComponent("Board.app", isDirectory: true)
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let dict: [String: Any] = [
+            "CFBundleIdentifier": HelperRig.appID, "CFBundleName": "Board",
+            "ProsperExtension": ["id": HelperRig.ext, "api_level": 2, "grants": ["system.helper"],
+                                 "helper": HelperRig.rel],
+        ]
+        try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        let got = ModeBAddFlow.candidate(app, signature: { _ in HelperRig.goodSignature }, lookup: { _ in nil },
+                                         hostVersion: "9.9.9")
+        guard case .success(let rec) = got else { return XCTFail("refused: \(got)") }
+        XCTAssertEqual(rec.identity.native?.helper, HelperRig.rel)
+        XCTAssertEqual(rec.identity.native?.appPath, app.standardizedFileURL.path)
+        XCTAssertEqual(rec.holder.requested, [.systemHelper])
+        // an overlong helper path is dropped at read
+        let long = ModeBNativeManifest(title: "B", grantNames: [], helper: String(repeating: "a", count: 2_000))
+        XCTAssertTrue(long.helper == nil)
+    }
+
+    func testLuaHalfReadsItsHelper() throws {
+        let half = try JSONDecoder().decode(NativeHalf.self, from: Data(#"{"app":"io.example.Board","helper":"Contents/Helpers/H"}"#.utf8))
+        XCTAssertEqual(half.helper, "Contents/Helpers/H")
+        let bad = try JSONDecoder().decode(NativeHalf.self, from: Data(#"{"helper":7}"#.utf8))
+        XCTAssertTrue(bad.helper == nil, "not a string: absent")
+    }
+}
+
+// MARK: - the relay
+
+final class ExtensionHelperRelayTests: XCTestCase {
+    private func running(_ r: HelperRig) throws -> FakeHelperProcess {
+        r.supervisor.reconcile([r.spec()]) { _ in .disable }
+        return try XCTUnwrap(r.launcher.processes.last)
+    }
+
+    func testStdoutJSONLinesGoToTheRecordAsValues() throws {
+        let r = try HelperRig(self)
+        let p = try running(r)
+        p.io.stdout(Data("{\"a\":1}\n[2,".utf8))
+        p.io.stdout(Data("3]\n\"x\"\n".utf8))
+        XCTAssertEqual(r.relay.got.map(\.0), [HelperRig.ext, HelperRig.ext, HelperRig.ext])
+        XCTAssertEqual(r.relay.got.map(\.1), [.object(["a": .int(1)]), .array([.int(2), .int(3)]), .string("x")])
+        XCTAssertTrue(r.lines("helper.line").isEmpty)
+    }
+
+    /// Lines that are not JSON or over 1 MiB are dropped: one audit line per burst.
+    func testDroppedLinesWriteOneAuditLinePerBurst() throws {
+        let r = try HelperRig(self)
+        let p = try running(r)
+        p.io.stdout(Data("not json\nalso not\n{bad\n".utf8))
+        XCTAssertTrue(r.relay.got.isEmpty)
+        XCTAssertEqual(r.lines("helper.line").count, 1)
+        XCTAssertEqual(r.lines("helper.line").last?.detail, "not JSON")
+        XCTAssertEqual(r.lines("helper.line").last?.outcome, "dropped")
+        p.io.stdout(Data("{\"ok\":true}\nnope\n".utf8))
+        XCTAssertEqual(r.relay.got.count, 1)
+        XCTAssertEqual(r.lines("helper.line").count, 2, "a good line ends the burst")
+    }
+
+    func testALineOverOneMiBIsDroppedAndOneOfExactlyOneMiBGoesOut() throws {
+        let r = try HelperRig(self)
+        let p = try running(r)
+        let max = ExtensionHelperSupervisor.lineMax
+        XCTAssertEqual(max, 1_048_576)
+        // exactly 1 MiB: a JSON string of max - 2 letters plus its quotes
+        p.io.stdout(Data(("\"" + String(repeating: "a", count: max - 2) + "\"\n").utf8))
+        XCTAssertEqual(r.relay.got.count, 1)
+        // one byte over, in two chunks, then a good line
+        p.io.stdout(Data(("\"" + String(repeating: "b", count: max - 1)).utf8))
+        p.io.stdout(Data("\"\n{\"n\":2}\n".utf8))
+        XCTAssertEqual(r.relay.got.count, 2)
+        XCTAssertEqual(r.relay.got.last?.1, .object(["n": .int(2)]))
+        XCTAssertEqual(r.lines("helper.line").map(\.detail), ["over 1 MiB"])
+    }
+
+    func testFramerCutsAndSkipsAnOverlongLineWhole() {
+        var f = ExtensionHelperLineFramer(max: 4)
+        XCTAssertEqual(f.feed(Data("ab\ncd".utf8)), [.line(Data("ab".utf8))])
+        XCTAssertEqual(f.feed(Data("e\n".utf8)), [.line(Data("cde".utf8))])
+        XCTAssertEqual(f.feed(Data("abcd\n".utf8)), [.line(Data("abcd".utf8))])
+        XCTAssertEqual(f.feed(Data("abcde".utf8)), [.tooLong])
+        XCTAssertEqual(f.feed(Data("fgh\nok\n".utf8)), [.line(Data("ok".utf8))], "the rest of the long line is skipped")
+        XCTAssertEqual(f.feed(Data("abcdef\n".utf8)), [.tooLong])
+        XCTAssertEqual(f.feed(Data("\n\n".utf8)), [], "empty lines are nothing")
+    }
+
+    func testStderrGoesToTheLogOnly() throws {
+        let r = try HelperRig(self)
+        let p = try running(r)
+        p.io.stderr(Data("warning: rate limited\n".utf8))
+        XCTAssertEqual(r.stderr.lines.map(\.0), [HelperRig.ext])
+        XCTAssertTrue(r.stderr.lines.last?.1.contains("warning: rate limited") == true)
+        XCTAssertTrue(r.relay.got.isEmpty, "stderr is never pushed")
+        XCTAssertTrue(r.lines("helper.line").isEmpty)
+    }
+
+    func testSendWritesOneJSONLineToStdin() throws {
+        let r = try HelperRig(self)
+        let p = try running(r)
+        let out = r.supervisor.send(HelperRig.ext, .object(["q": .string("a\nb")]))
+        guard case .success = out else { return XCTFail("\(out)") }
+        XCTAssertEqual(p.writes.last.map { String(decoding: $0, as: UTF8.self) }, "{\"q\":\"a\\nb\"}\n")
+        guard case .failure(let e) = r.supervisor.send(HelperRig.ext, nil) else { return XCTFail() }
+        XCTAssertEqual(e.code, .failed)
+        let big = JSONValue.string(String(repeating: "z", count: ExtensionHelperSupervisor.lineMax))
+        guard case .failure(let tooBig) = r.supervisor.send(HelperRig.ext, big) else { return XCTFail() }
+        XCTAssertEqual(tooBig.code, .tooLarge)
+        XCTAssertEqual(p.writes.count, 1)
+        guard case .failure(let none) = r.supervisor.send("com.example.other", .null) else { return XCTFail() }
+        XCTAssertEqual(none.message, "the helper is not running")
+    }
+
+    /// helper.send without system.helper: the dispatch answers not_granted; nothing is spawned or written.
+    func testHelperSendWithoutTheGrantIsRefusedAndSpawnsNothing() async throws {
+        let r = try HelperRig(self)
+        let store = ExtensionGrantStore(defaults: scratchDefaults("helper-dispatch"), center: NotificationCenter())
+        let dispatch = ExtensionXPCDispatch(grants: store, audit: nil, handlers: [.helperSend: r.supervisor.handler()])
+        let holder = GrantHolder(id: HelperRig.ext, trusted: true, isSystem: false, requested: [.systemHelper])
+        let request = Request(id: "1", op: .helperSend, args: .object(["message": .object(["op": .string("prs")])]))
+        guard case .failure(let e) = await dispatch.outcome(request, holder: holder) else { return XCTFail("served") }
+        XCTAssertEqual(e.code, .notGranted)
+        XCTAssertTrue(r.launcher.launched.isEmpty)
+        // granted and running: the line goes to stdin
+        XCTAssertTrue(store.setGrant(holder, .systemHelper, true))
+        let p = try running(r)
+        guard case .success = await dispatch.outcome(request, holder: holder) else { return XCTFail("refused") }
+        XCTAssertEqual(p.writes.count, 1)
+        XCTAssertEqual(ExtensionXPCDispatch.grant(for: .helperMessage), .systemHelper)
+    }
+
+    /// The hub's relay: every live connection of the record gets a helper.message push; another record's gets none.
+    func testHubDeliversToEveryConnectionOfTheRecord() {
+        let store = ExtensionGrantStore(defaults: scratchDefaults("helper-hub"), center: NotificationCenter())
+        let inPlace: ExtensionFeedHub.PushRun = { _, block in block() }
+        let hub = ExtensionFeedHub(feeds: ExtensionFeeds(sources: ExtensionTerminalStreamsTests.NoSources(), grants: store),
+                                   pushRun: inPlace)
+        let a = ExtensionTerminalStreamsTests.Sink(), b = ExtensionTerminalStreamsTests.Sink()
+        let other = ExtensionTerminalStreamsTests.Sink()
+        _ = hub.register(record: HelperRig.ext, sink: a)
+        let bID = hub.register(record: HelperRig.ext, sink: b)
+        _ = hub.register(record: "com.example.other", sink: other)
+        XCTAssertEqual(hub.deliver(record: HelperRig.ext, data: .object(["k": .int(1)])), 2)
+        XCTAssertEqual(a.got.last?.event, .helperMessage)
+        XCTAssertEqual(b.got.last?.data, .object(["k": .int(1)]))
+        XCTAssertTrue(other.got.isEmpty)
+        hub.unregister(bID)
+        XCTAssertEqual(hub.connections(record: HelperRig.ext).count, 1)
+    }
+}
+
+// MARK: - what the registry wants (grant, trust, enable) and why it stops
+
+@MainActor
+final class ExtensionHelperRegistryTests: XCTestCase {
+    private func registry() throws -> (ExtensionRegistry, ModeBIdentityStore) {
+        let root = tempDir()
+        for sub in ["system", "user"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(sub), withIntermediateDirectories: true)
+        }
+        let d = scratchDefaults("helper-registry")
+        d.set([String](), forKey: "trustedExtensionIDs")
+        let reg = ExtensionRegistry(systemDir: root.appendingPathComponent("system"), userDir: root.appendingPathComponent("user"),
+                                    hostVersion: "2.0.0", defaults: d)
+        reg.discover()
+        reg.grantStore = ExtensionGrantStore(defaults: d, center: NotificationCenter())
+        let ids = ModeBIdentityStore(store: d, center: NotificationCenter())
+        return (reg, ids)
+    }
+
+    private func add(_ ids: ModeBIdentityStore, trusted: Bool = true, helper: String? = HelperRig.rel) {
+        var identity = HelperRig.pinned
+        identity.native = ModeBNativeManifest(title: "Board", grantNames: ["system.helper", "feed.sessions"], apiLevel: 2,
+                                              trusted: trusted, helper: helper, appPath: "/Users/example/Applications/Board.app")
+        ids.set(identity, for: HelperRig.ext)
+    }
+
+    /// Only a trusted record that holds system.helper and names a helper is wanted; the grant implies no other.
+    func testWantedOnlyWhileTrustedAndGranted() throws {
+        let (reg, ids) = try registry()
+        add(ids)
+        XCTAssertTrue(reg.helperSpecs(ids).isEmpty, "not granted yet")
+        XCTAssertEqual(reg.helperStopReason(HelperRig.ext, ids), .revoke)
+        let holder = try XCTUnwrap(reg.nativeOnlyRecords(ids).first?.holder)
+        XCTAssertTrue(reg.grantStore.setGrant(holder, .systemHelper, true))
+        XCTAssertFalse(reg.grantStore.isGranted(holder, .feedSessions), "system.helper implies no other grant")
+        let specs = reg.helperSpecs(ids)
+        XCTAssertEqual(specs.count, 1)
+        XCTAssertEqual(specs.first?.helper, HelperRig.rel)
+        XCTAssertEqual(specs.first?.appPath, "/Users/example/Applications/Board.app")
+        XCTAssertEqual(specs.first?.pinned, HelperRig.pinned)
+        XCTAssertEqual(reg.helperStopReason(HelperRig.ext, ids), .disable)
+        // untrusted: not wanted, and the reason says so
+        add(ids, trusted: false)
+        XCTAssertTrue(reg.helperSpecs(ids).isEmpty)
+        XCTAssertEqual(reg.helperStopReason(HelperRig.ext, ids), .untrust)
+        // removed: uninstall
+        ids.set(nil, for: HelperRig.ext)
+        XCTAssertEqual(reg.helperStopReason(HelperRig.ext, ids), .uninstall)
+    }
+
+    func testNoHelperNamedMeansNothingToRun() throws {
+        let (reg, ids) = try registry()
+        add(ids, helper: nil)
+        let holder = try XCTUnwrap(reg.nativeOnlyRecords(ids).first?.holder)
+        XCTAssertTrue(reg.grantStore.setGrant(holder, .systemHelper, true))
+        XCTAssertTrue(reg.helperSpecs(ids).isEmpty)
+    }
+
+    /// A grant turned on posts didGrant (the supervisor's wiring hears it); an Undo restore of a held one too.
+    func testGrantingSystemHelperPostsDidGrant() {
+        let center = NotificationCenter()
+        let store = ExtensionGrantStore(defaults: scratchDefaults("helper-didgrant"), center: center)
+        let got = HelperGrantLists()
+        _ = center.addObserver(forName: ExtensionGrantStore.didGrant, object: store, queue: nil) { n in
+            got.add(n.userInfo?["grants"] as? [String] ?? [])
+        }
+        let holder = GrantHolder(id: HelperRig.ext, trusted: true, isSystem: false, requested: [.systemHelper])
+        store.setGrant(holder, .systemHelper, true)
+        store.setGrant(holder, .systemHelper, true)
+        XCTAssertEqual(got.all, [["system.helper"]], "only off to on")
+        let before = store.entry(HelperRig.ext, .systemHelper), gen = store.generation(HelperRig.ext)
+        store.revoke(HelperRig.ext, .systemHelper)
+        XCTAssertTrue(store.restore(HelperRig.ext, .systemHelper, before, ifGeneration: gen))
+        XCTAssertEqual(got.all.count, 2)
+        XCTAssertFalse(store.restore(HelperRig.ext, .systemHelper, before, ifGeneration: gen + 1))
+        XCTAssertEqual(got.all.count, 2)
+    }
+
+    /// The quit path stops the helpers (a scan: applicationWillTerminate cannot run in a row), and the app wiring
+    /// reconciles them on refresh and on a system.helper grant change.
+    func testWiringStopsHelpersOnQuitAndReconcilesOnChange() throws {
+        let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp")
+        let app = try String(contentsOf: src.appendingPathComponent("AppDelegate.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(app.range(of: "func applicationWillTerminate("))
+        let end = try XCTUnwrap(app.range(of: "\n    }\n", range: start.upperBound..<app.endIndex))
+        let quit = app[start.upperBound..<end.lowerBound]
+        let call = try XCTUnwrap(quit.range(of: "ExtensionHelperSupervisor.shared.stopAll(.quit)"))
+        let exit = try XCTUnwrap(quit.range(of: "atexit { _exit"))
+        XCTAssertLessThan(call.lowerBound, exit.lowerBound)
+        let xpc = try String(contentsOf: src.appendingPathComponent("Extensions/ExtensionXPCService.swift"), encoding: .utf8)
+        XCTAssertTrue(xpc.contains("ExtensionHelperSupervisor.shared.reconcile(registry.helperSpecs(.shared))"))
+        XCTAssertTrue(xpc.contains("[ExtensionGrantStore.didGrant, ExtensionGrantStore.didRevoke]"))
+        XCTAssertTrue(xpc.contains("dispatch.handlers[.helperSend]"))
+    }
+}
+
+// MARK: - 6a: the footer and the grants section
+
+@MainActor
+final class ExtensionHelperGrantsModelTests: XCTestCase {
+    private func model(requested: [Grant] = [.systemHelper, .feedSessions], trusted: Bool = true, isSystem: Bool = false)
+        -> (ExtensionGrantsModel, ExtensionGrantStore, ExtensionAuditLog) {
+        let store = ExtensionGrantStore(defaults: scratchDefaults("helper-footer"), center: NotificationCenter())
+        let log = ExtensionAuditLog(directory: tempDir())
+        let holder = GrantHolder(id: HelperRig.ext, trusted: trusted, isSystem: isSystem, requested: requested)
+        let m = ExtensionGrantsModel(holder: holder, store: store, log: log, center: NotificationCenter(),
+                                     ledgerPaths: ExtensionLedgerPaths(defaults: scratchDefaults("helper-footer-ledger")))
+        return (m, store, log)
+    }
+
+    func testTheFooterShowsOnlyWhileSystemHelperIsHeld() {
+        let (m, _, _) = model()
+        XCTAssertFalse(m.holdsHelper)
+        m.setOn(.systemHelper, true)
+        XCTAssertTrue(m.holdsHelper)
+        XCTAssertTrue(m.rows.first { $0.grant == .systemHelper }?.switchable == true, "a switch in the Grants section")
+        XCTAssertFalse(m.rows.first { $0.grant == .feedSessions }?.granted ?? true, "it implies no other grant")
+        m.setOn(.systemHelper, false)
+        XCTAssertFalse(m.holdsHelper, "the Grants section's switch revokes it")
+        let (builtIn, _, _) = model(isSystem: true)
+        XCTAssertFalse(builtIn.holdsHelper, "a built-in has no helper")
+        let (untrusted, _, _) = model(trusted: false)
+        untrusted.setOn(.systemHelper, true)
+        XCTAssertFalse(untrusted.holdsHelper)
+    }
+
+    func testFooterRevokeTakesOnlySystemHelperAndLogsIt() {
+        let (m, store, log) = model()
+        m.setOn(.feedSessions, true)
+        m.setOn(.systemHelper, true)
+        m.revokeHelper()
+        XCTAssertFalse(m.holdsHelper)
+        XCTAssertFalse(store.isGranted(m.holder, .systemHelper))
+        XCTAssertTrue(store.isGranted(m.holder, .feedSessions), "no other grant changes")
+        let last = log.read(ext: HelperRig.ext, limit: 10).last
+        XCTAssertEqual(last?.op, "revoke")
+        XCTAssertEqual(last?.grant, "system.helper")
+        XCTAssertEqual(last?.detail, ExtensionGrantsModel.helperRevokeReason)
+        XCTAssertEqual(m.status, "system.helper revoked")
+        // a second revoke: refused, nothing logged
+        m.revokeHelper()
+        XCTAssertEqual(log.read(ext: HelperRig.ext, limit: 10).filter { $0.op == "revoke" }.count, 1)
+        XCTAssertEqual(m.status, "system.helper is off: switch it on first")
+    }
+
+    func testHelperAuditLinesShowTheirReason() {
+        let e = ExtensionAuditLog.Entry(ts: "x", ext: HelperRig.ext, grant: "system.helper", op: "helper.stop",
+                                        outcome: "ok", detail: "exit 3")
+        XCTAssertTrue(ExtensionGrantsModel.line(e, timeZone: TimeZone(identifier: "UTC")!).hasSuffix("exit 3"))
+    }
+}
+
+// MARK: - ctl
+
+@MainActor
+final class ControlExtensionsHelperTests: XCTestCase {
+    func testHelperStateJSON() {
+        XCTAssertEqual(ControlExtensions.helperJSON(.running(pid: 4242, path: "/Users/example/Board.app/Contents/Helpers/H"), now: 0),
+                       .object(["state": .string("running"), "pid": .number(4242),
+                                "path": .string("/Users/example/Board.app/Contents/Helpers/H")]))
+        XCTAssertEqual(ControlExtensions.helperJSON(.backingOff(attempt: 3, at: 1_004), now: 1_000),
+                       .object(["state": .string("backingOff"), "attempt": .number(3), "nextAttemptIn": .number(4)]))
+        XCTAssertEqual(ControlExtensions.helperJSON(.backingOff(attempt: 1, at: 999), now: 1_000),
+                       .object(["state": .string("backingOff"), "attempt": .number(1), "nextAttemptIn": .number(0)]))
+        XCTAssertEqual(ControlExtensions.helperJSON(.stopped(.exit(2)), now: 0),
+                       .object(["state": .string("stopped"), "reason": .string("exit 2")]))
+        XCTAssertEqual(ControlExtensions.helperJSON(.stopped(.revoke), now: 0),
+                       .object(["state": .string("stopped"), "reason": .string("revoke")]))
+        XCTAssertEqual(ControlExtensions.helperJSON(.stopped(.crashLoop), now: 0),
+                       .object(["state": .string("stopped"),
+                                "reason": .string(ExtensionHelperSupervisor.StopReason.crashLoop.text)]))
+    }
+
+    /// extensions.grants carries the helper key (additive): the supervisor's state, null when it has none.
+    func testGrantsReplyCarriesTheHelperState() throws {
+        let d = scratchDefaults("helper-ctl")
+        let root = tempDir()
+        for sub in ["system", "user"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(sub), withIntermediateDirectories: true)
+        }
+        let reg = ExtensionRegistry(systemDir: root.appendingPathComponent("system"), userDir: root.appendingPathComponent("user"),
+                                    hostVersion: "2.0.0", defaults: d)
+        reg.discover()
+        var identity = HelperRig.pinned
+        identity.native = ModeBNativeManifest(title: "Board", grantNames: ["system.helper"], trusted: true, helper: HelperRig.rel)
+        reg.modeBIdentities.set(identity, for: HelperRig.ext)
+        let store = ExtensionGrantStore(defaults: d, center: NotificationCenter())
+        ControlExtensions.registry = { reg }
+        ControlExtensions.grantStore = { store }
+        var state: ExtensionHelperSupervisor.State? = .running(pid: 77, path: "/Users/example/H")
+        ControlExtensions.helperState = { _ in state.map { ($0, 0) } }
+        addTeardownBlock { @MainActor in
+            ControlExtensions.registry = { (NSApp?.delegate as? AppDelegate)?.extensionRegistry }
+            ControlExtensions.grantStore = { .shared }
+            ControlExtensions.helperState = { id in
+                guard ExtensionHelperSupervisor.sharedStarted, let s = ExtensionHelperSupervisor.shared.state(id) else { return nil }
+                return (s, ExtensionHelperSupervisor.shared.now)
+            }
+        }
+        guard case .object(let o) = try ControlExtensions.grants(["id": .string(HelperRig.ext)]) else { return XCTFail() }
+        guard case .object(let h)? = o["helper"] else { return XCTFail("no helper key") }
+        XCTAssertEqual(h["pid"], .number(77))
+        state = nil
+        guard case .object(let o2) = try ControlExtensions.grants(["id": .string(HelperRig.ext)]) else { return XCTFail() }
+        XCTAssertEqual(o2["helper"], .null)
+    }
+}
+
+// MARK: - the one live row: a real shell-script helper in this row's own tempDir(), stopped by its recorded pid
+
+final class ExtensionHelperLiveTests: XCTestCase {
+    func testARealScriptHelperRelaysAndStopsByItsPid() throws {
+        let app = tempDir().appendingPathComponent("Echo.app", isDirectory: true)
+        let rel = "Contents/Helpers/echo-helper"
+        let file = app.appendingPathComponent(rel)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // echoes each stdin line back, ignores nothing: SIGTERM ends it
+        try "#!/bin/sh\necho '{\"hello\":1}'\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        let relay = FakeHelperRelay()
+        let sup = ExtensionHelperSupervisor(launcher: LiveHelperLauncher(), scheduler: LiveHelperScheduler(), audit: nil,
+                                            relay: relay, signature: { _ in HelperRig.goodSignature }, logStderr: { _, _ in })
+        let spec = ExtensionHelperSupervisor.Spec(id: HelperRig.ext, helper: rel, appPath: app.path, pinned: HelperRig.pinned)
+        sup.reconcile([spec]) { _ in .disable }
+        let pid = try XCTUnwrap(sup.pid(HelperRig.ext))
+        defer { if kill(pid, 0) == 0 { kill(pid, SIGKILL) } }   // only the pid this row started
+        XCTAssertTrue(wait { relay.got.count >= 1 })
+        guard case .success = sup.send(HelperRig.ext, .object(["ping": .int(2)])) else { return XCTFail("send") }
+        XCTAssertTrue(wait { relay.got.count >= 2 })
+        XCTAssertEqual(relay.got.last?.1, .object(["ping": .int(2)]))
+        sup.stop(HelperRig.ext, .disable)
+        XCTAssertTrue(wait { kill(pid, 0) != 0 }, "SIGTERM ended the pid it started")
+    }
+
+    private func wait(_ ok: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            if ok() { return true }
+            usleep(10_000)
+        }
+        return ok()
+    }
+}

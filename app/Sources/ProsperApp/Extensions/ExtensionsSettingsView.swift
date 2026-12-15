@@ -377,6 +377,8 @@ struct ExtensionRow: View {
                 Text("System access granted: this extension can run shell commands, the coding-agent, and delete files as you. Revoke if unsure.")
                     .font(Neon.font(.caption)).foregroundStyle(Neon.magenta)
             }
+            // #2632: the v2 System Access grant (system.helper, the resident helper), with its own Revoke
+            SystemHelperFooter(model: grants)
 
             if ExtensionsPane.showsPhoneToggle(record, commandsFromPhone: Preferences.runCommandsFromPhone) {
                 Toggle("Allow on iPhone", isOn: Binding(
@@ -847,6 +849,7 @@ struct NativeAppRow: View {
                 Text(verbatim: issue).font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
             }
             ModeBAppLine(identity: record.identity) { Self.remove(record, in: registry) }
+            SystemHelperFooter(model: grants)   // #2632
             if grants.shown { ExtensionGrantsSection(model: grants) }
             HStack(spacing: sz(12)) {
                 if record.native.trusted {

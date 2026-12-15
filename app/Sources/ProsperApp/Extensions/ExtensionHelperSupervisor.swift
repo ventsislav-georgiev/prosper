@@ -1,0 +1,715 @@
+import Darwin
+import Foundation
+import os
+import ProsperExtensionKit
+
+// #2632: the resident helper (docs/extension-api-v2.md section 9, "Decided 2026-12-15: a resident helper"). A mode (b)
+// extension may name a helper executable inside its own signed app bundle. While its record is trusted, enabled and
+// holds `system.helper`, Prosper runs it: it starts the helper, restarts it with backoff when it exits, and stops it
+// (SIGTERM to the pid it started, SIGKILL 3 s later) on disable, untrust, uninstall, revoke and quit. The helper's
+// stdout JSON lines go out as `helper.message` pushes to the extension's live connections; `helper.send` requests go
+// to its stdin as JSON lines. One audit line per start and per stop. Processes and time are seams (rows use fakes).
+
+// MARK: - the path (pure checks plus lstat; the signature through ModeBAddFlow's seam)
+
+enum ExtensionHelperPath {
+    enum Refusal: Error, Equatable, Sendable {
+        case empty, absolute, parent, badPart, tooLong
+        case noApp
+        case symlink(String)
+        case outside
+        case notAFile
+        case notExecutable
+        case unsigned
+        case signatureMismatch
+
+        var text: String {
+            switch self {
+            case .empty: return "the helper path is empty"
+            case .absolute: return "the helper path must be relative to the app bundle"
+            case .parent: return "the helper path may not contain .."
+            case .badPart: return "the helper path has an empty or . part"
+            case .tooLong: return "the helper path is too long"
+            case .noApp: return "the app's location is not known: add the app again"
+            case .symlink(let part): return "the helper path goes through a symlink (\(OutsideText.shown(part, max: 64)))"
+            case .outside: return "the helper is outside the app bundle"
+            case .notAFile: return "the helper is not a file in the app bundle"
+            case .notExecutable: return "the helper is not executable"
+            case .unsigned: return "the app's signature could not be read or is not valid"
+            case .signatureMismatch: return "the app's signature no longer matches the one recorded when it was added"
+            }
+        }
+    }
+
+    /// The text checks: a non-empty relative path of plain parts, no `..`, no `.` or empty part, at most
+    /// ModeBNativeManifest.helperMax bytes. nil: the text is fine.
+    static func check(_ rel: String) -> Refusal? {
+        if rel.isEmpty { return .empty }
+        if rel.utf8.count > ModeBNativeManifest.helperMax { return .tooLong }
+        if rel.hasPrefix("/") || rel.hasPrefix("~") { return .absolute }
+        let parts = rel.split(separator: "/", omittingEmptySubsequences: false)
+        if parts.contains("..") { return .parent }
+        if parts.contains(where: { $0.isEmpty || $0 == "." || $0.contains("\0") }) { return .badPart }
+        return nil
+    }
+
+    /// Whether `path` is strictly below `root` (both resolved, absolute).
+    static func isInside(_ path: String, root: String) -> Bool {
+        guard !root.isEmpty, root.hasPrefix("/") else { return false }
+        let base = root.hasSuffix("/") ? root : root + "/"
+        return path.hasPrefix(base) && path.count > base.count
+    }
+
+    /// `rel` inside the app bundle at `appPath`: the text checks, then every part from the bundle down is looked at
+    /// without following it (lstat): the bundle itself and every part must not be a symlink, every part but the last
+    /// a folder, the last a regular file with an execute bit; then the resolved file must be inside the resolved bundle.
+    static func resolve(_ rel: String, appPath: String?, fm: FileManager = .default) -> Result<URL, Refusal> {
+        if let r = check(rel) { return .failure(r) }
+        guard let appPath, appPath.hasPrefix("/") else { return .failure(.noApp) }
+        let app = URL(fileURLWithPath: appPath, isDirectory: true).standardizedFileURL
+        guard let top = try? fm.attributesOfItem(atPath: app.path) else { return .failure(.noApp) }
+        if top[.type] as? FileAttributeType == .typeSymbolicLink { return .failure(.symlink(app.lastPathComponent)) }
+        guard top[.type] as? FileAttributeType == .typeDirectory else { return .failure(.noApp) }
+        let parts = rel.split(separator: "/").map(String.init)
+        var cur = app
+        for (i, part) in parts.enumerated() {
+            cur = cur.appendingPathComponent(part)
+            guard let a = try? fm.attributesOfItem(atPath: cur.path) else { return .failure(.notAFile) }
+            let type = a[.type] as? FileAttributeType
+            if type == .typeSymbolicLink { return .failure(.symlink(part)) }
+            let last = i == parts.count - 1
+            if !last, type != .typeDirectory { return .failure(.notAFile) }
+            if last {
+                guard type == .typeRegular else { return .failure(.notAFile) }
+                let mode = (a[.posixPermissions] as? NSNumber)?.intValue ?? 0
+                guard mode & 0o111 != 0 else { return .failure(.notExecutable) }
+            }
+        }
+        guard isInside(cur.resolvingSymlinksInPath().path, root: app.resolvingSymlinksInPath().path) else {
+            return .failure(.outside)
+        }
+        return .success(cur)
+    }
+
+    /// The app bundle's signature against the identity recorded at add, through the same seam and the same identity
+    /// rule Add an App… uses (ModeBAddFlow.readSignature, ModeBAddFlow.identity): strict validation with nested code
+    /// (so the helper, nested code or a sealed resource of the bundle, is covered), the same identifier, and the same
+    /// pin (team and route, or the cdhashes); a team counts only when verified against its own pin.
+    static func verify(appPath: String, pinned: ModeBIdentity,
+                       signature: (URL) -> ModeBAppSignature?) -> Refusal? {
+        guard let sig = signature(URL(fileURLWithPath: appPath, isDirectory: true)) else { return .unsigned }
+        guard sig.identifier == pinned.appBundleID else { return .signatureMismatch }
+        let now = ModeBAddFlow.identity(bundleID: pinned.appBundleID, sig)
+        guard now.peer == pinned.peer else { return .signatureMismatch }
+        guard now.teamID == nil || sig.teamVerified else { return .signatureMismatch }
+        return nil
+    }
+}
+
+// MARK: - stdout framing
+
+/// The helper's stdout cut into lines of at most `max` bytes (the newline not counted). A longer line is dropped whole
+/// (its bytes up to its newline are skipped) and reported once as `.tooLong`.
+struct ExtensionHelperLineFramer: Sendable {
+    enum Item: Equatable, Sendable { case line(Data), tooLong }
+
+    let max: Int
+    private var buffer = Data()
+    private var skipping = false
+
+    init(max: Int) { self.max = max }
+
+    mutating func feed(_ chunk: Data) -> [Item] {
+        var out: [Item] = []
+        var rest = chunk[...]
+        while !rest.isEmpty {
+            guard let nl = rest.firstIndex(of: 0x0A) else {
+                if !skipping {
+                    buffer.append(contentsOf: rest)
+                    if buffer.count > max {
+                        out.append(.tooLong)
+                        buffer.removeAll()
+                        skipping = true
+                    }
+                }
+                break
+            }
+            if skipping {
+                skipping = false
+            } else {
+                buffer.append(contentsOf: rest[rest.startIndex..<nl])
+                if buffer.count > max { out.append(.tooLong) } else if !buffer.isEmpty { out.append(.line(buffer)) }
+                buffer.removeAll()
+            }
+            rest = rest[rest.index(after: nl)...]
+        }
+        return out
+    }
+}
+
+// MARK: - seams
+
+/// How a helper ended.
+enum ExtensionHelperExit: Equatable, Sendable {
+    case code(Int32)
+    case signal(Int32)
+}
+
+/// One running helper the supervisor started. `signal` reaches only this process's own pid, and only while it has not
+/// been reaped (a pid that ended may be reused).
+protocol ExtensionHelperProcess: AnyObject, Sendable {
+    var pid: Int32 { get }
+    var isRunning: Bool { get }
+    /// Writes bytes to its stdin; false when it could not (ended, pipe closed).
+    func write(_ data: Data) -> Bool
+    func signal(_ sig: Int32)
+    /// Waits for it to end, at most `timeout` seconds; true when it ended.
+    func waitForExit(timeout: TimeInterval) -> Bool
+}
+
+/// What a launched helper reports: stdout and stderr bytes, and its end (once).
+struct ExtensionHelperIO: Sendable {
+    let stdout: @Sendable (Data) -> Void
+    let stderr: @Sendable (Data) -> Void
+    let exit: @Sendable (ExtensionHelperExit) -> Void
+}
+
+protocol ExtensionHelperLauncher: Sendable {
+    func launch(_ executable: URL, io: ExtensionHelperIO) throws -> ExtensionHelperProcess
+}
+
+/// Time: now, and a block after a delay (cancellable).
+protocol ExtensionHelperScheduler: Sendable {
+    func now() -> TimeInterval
+    @discardableResult
+    func after(_ seconds: TimeInterval, _ block: @escaping @Sendable () -> Void) -> ExtensionHelperCancel
+}
+
+final class ExtensionHelperCancel: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    func cancel() { lock.withLock { cancelled = true } }
+    var isCancelled: Bool { lock.withLock { cancelled } }
+}
+
+/// Where the helper's stdout values go: every live connection of the record.
+protocol ExtensionHelperRelaySink: AnyObject, Sendable {
+    /// Returns how many connections it went to.
+    @discardableResult
+    func deliver(record: String, data: JSONValue) -> Int
+}
+
+extension ExtensionFeedHub: ExtensionHelperRelaySink {
+    @discardableResult
+    func deliver(record: String, data: JSONValue) -> Int {
+        connections(record: record).filter { push(.helperMessage, data: data, to: $0) }.count
+    }
+}
+
+// MARK: - the supervisor
+
+final class ExtensionHelperSupervisor: @unchecked Sendable {
+    /// The restart delays: 1, 2, 4, 8, 16, then 30 s for every later one.
+    static let backoff: [TimeInterval] = [1, 2, 4, 8, 16, 30]
+    static let backoffCap: TimeInterval = 30
+    /// A helper that stayed up this long starts its backoff over.
+    static let resetAfter: TimeInterval = 60
+    /// Exits in a row (no uptime of `resetAfter` between them, launch failures included) before Prosper gives up.
+    static let giveUpAfter = 8
+    /// SIGTERM, then SIGKILL after this many seconds.
+    static let killGrace: TimeInterval = 3
+    /// The longest stdout or stdin line, in bytes.
+    static let lineMax = 1 << 20
+    /// The most stderr bytes logged per chunk.
+    static let stderrMax = 1024
+    static let grant = Grant.systemHelper.rawValue
+
+    /// What to run for one record: the helper path as declared, the bundle it is resolved in, and the identity the
+    /// bundle's signature must still match.
+    struct Spec: Equatable, Sendable {
+        let id: String
+        let helper: String
+        let appPath: String?
+        let pinned: ModeBIdentity
+    }
+
+    enum StopReason: Equatable, Sendable {
+        case exit(Int32), signal(Int32), revoke, disable, untrust, uninstall, quit, restart, refused(String), crashLoop
+
+        var text: String {
+            switch self {
+            case .exit(let c): return "exit \(c)"
+            case .signal(let s): return "signal \(s)"
+            case .revoke: return "revoke"
+            case .disable: return "disable"
+            case .untrust: return "untrust"
+            case .uninstall: return "uninstall"
+            case .quit: return "quit"
+            case .restart: return "restart"
+            case .refused(let why): return "refused: \(why)"
+            case .crashLoop:
+                return "kept exiting: \(ExtensionHelperSupervisor.giveUpAfter) times in a row without staying up "
+                    + "\(Int(ExtensionHelperSupervisor.resetAfter)) s; turn the extension or System Access off and on to try again"
+            }
+        }
+    }
+
+    enum State: Equatable, Sendable {
+        case running(pid: Int32, path: String)
+        case backingOff(attempt: Int, at: TimeInterval)
+        case stopped(StopReason)
+    }
+
+    private struct Slot {
+        var spec: Spec
+        var token: UInt64
+        var process: ExtensionHelperProcess?
+        var startedAt: TimeInterval = 0
+        /// Exits since the last start that stayed up `resetAfter`; indexes `backoff`.
+        var failures = 0
+        var timer: ExtensionHelperCancel?
+        var framer = ExtensionHelperLineFramer(max: ExtensionHelperSupervisor.lineMax)
+        /// A dropped-line burst is open: its one audit line is written.
+        var dropping = false
+        /// The exit reported before `launch` returned.
+        var earlyExit: ExtensionHelperExit?
+    }
+
+    private let launcher: ExtensionHelperLauncher
+    private let scheduler: ExtensionHelperScheduler
+    private let audit: ExtensionAuditLog?
+    private let relay: ExtensionHelperRelaySink?
+    private let signature: @Sendable (URL) -> ModeBAppSignature?
+    private let logStderr: @Sendable (String, String) -> Void
+    private let fm: FileManager
+
+    private let lock = NSLock()
+    private var slots: [String: Slot] = [:]       // guarded by `lock`; running or backing off
+    private var states: [String: State] = [:]     // guarded by `lock`; the last state of every id seen
+    private var nextToken: UInt64 = 0             // guarded by `lock`
+
+    init(launcher: ExtensionHelperLauncher, scheduler: ExtensionHelperScheduler, audit: ExtensionAuditLog?,
+         relay: ExtensionHelperRelaySink?, signature: @escaping @Sendable (URL) -> ModeBAppSignature?,
+         logStderr: @escaping @Sendable (String, String) -> Void = ExtensionHelperSupervisor.osLog,
+         fm: FileManager = .default) {
+        self.launcher = launcher
+        self.scheduler = scheduler
+        self.audit = audit
+        self.relay = relay
+        self.signature = signature
+        self.logStderr = logStderr
+        self.fm = fm
+    }
+
+    private static let log = Logger(subsystem: "eu.illegible.prosper", category: "extensions-helper")
+    static let osLog: @Sendable (String, String) -> Void = { id, text in
+        ExtensionHelperSupervisor.log.notice("helper \(id, privacy: .public) stderr: \(text, privacy: .private)")
+    }
+
+    /// The restart delay after `failures` exits in a row: 1, 2, 4, 8, 16, then 30 s.
+    static func delay(failures: Int) -> TimeInterval {
+        guard failures >= 0 else { return backoff[0] }
+        return failures < backoff.count ? backoff[failures] : backoffCap
+    }
+
+    // MARK: reads
+
+    func state(_ id: String) -> State? { lock.withLock { states[id] } }
+
+    /// The pid of `id`'s running helper.
+    func pid(_ id: String) -> Int32? { lock.withLock { slots[id]?.process?.pid } }
+
+    var now: TimeInterval { scheduler.now() }
+
+    // MARK: reconcile
+
+    /// The helpers that should run now. A spec not running is started; a changed spec is restarted; a running id with
+    /// no spec is stopped with `reason(id)`. A spec refused or given up on is tried again only when it changes or after
+    /// a reconcile without it (disable, revoke or untrust, then back).
+    func reconcile(_ wanted: [Spec], reason: (String) -> StopReason) {
+        let ids = Set(wanted.map(\.id))
+        let running: [String] = lock.withLock {
+            refusedTable = refusedTable.filter { ids.contains($0.key) }
+            return slots.keys.sorted()
+        }
+        for id in running where !ids.contains(id) { stop(id, reason(id)) }
+        for spec in wanted {
+            let (current, refusedSame): (Spec?, Bool) = lock.withLock {
+                (slots[spec.id]?.spec, refusedTable[spec.id] == spec)
+            }
+            if let current {
+                if current == spec { continue }
+                stop(spec.id, .restart)
+            } else if refusedSame {
+                continue
+            }
+            start(spec)
+        }
+    }
+
+    /// The spec each id was refused for at its last start (path or signature) or given up on after `giveUpAfter` exits
+    /// in a row; cleared when the id is not wanted or starts again. In memory only: a relaunch tries every spec again.
+    private var refusedTable: [String: Spec] = [:]   // guarded by `lock`
+
+    /// Starts `spec` now (its first attempt; the backoff starts at 1 s).
+    func start(_ spec: Spec) {
+        let token: UInt64 = lock.withLock {
+            nextToken &+= 1
+            slots[spec.id] = Slot(spec: spec, token: nextToken)
+            refusedTable[spec.id] = nil
+            return nextToken
+        }
+        attempt(spec.id, token: token)
+    }
+
+    /// One launch: the path and signature checks, then the launcher. A refusal stops the slot (no retry); a launch
+    /// that throws counts as an exit and backs off.
+    private func attempt(_ id: String, token: UInt64) {
+        guard let spec = lock.withLock({ slots[id]?.token == token ? slots[id]?.spec : nil }) else { return }
+        let path: URL
+        switch ExtensionHelperPath.resolve(spec.helper, appPath: spec.appPath, fm: fm) {
+        case .failure(let r): return refuse(id, token: token, r)
+        case .success(let u): path = u
+        }
+        if let appPath = spec.appPath,
+           let r = ExtensionHelperPath.verify(appPath: appPath, pinned: spec.pinned, signature: signature) {
+            return refuse(id, token: token, r)
+        }
+        let io = ExtensionHelperIO(
+            stdout: { [weak self] data in self?.stdout(id, token: token, data) },
+            stderr: { [weak self] data in self?.stderr(id, data) },
+            exit: { [weak self] how in self?.exited(id, token: token, how) })
+        let process: ExtensionHelperProcess
+        do {
+            process = try launcher.launch(path, io: io)
+        } catch {
+            audit?.append(ext: id, grant: Self.grant, op: "helper.start", outcome: "failed",
+                          detail: .reason("could not launch \(path.path)"))
+            exited(id, token: token, .code(-1), launchFailed: true)
+            return
+        }
+        let (keep, early): (Bool, ExtensionHelperExit?) = lock.withLock {
+            guard slots[id]?.token == token else { return (false, nil) }
+            slots[id]?.process = process
+            slots[id]?.startedAt = scheduler.now()
+            states[id] = .running(pid: process.pid, path: path.path)
+            let early = slots[id]?.earlyExit
+            slots[id]?.earlyExit = nil
+            return (true, early)
+        }
+        guard keep else {
+            // stopped while it launched: it is ours (its pid recorded here), so it is ended the same way
+            terminate(process)
+            return
+        }
+        audit?.append(ext: id, grant: Self.grant, op: "helper.start", outcome: "ok",
+                      detail: .reason("pid \(process.pid), \(path.path)"))
+        if let early { exited(id, token: token, early) }
+    }
+
+    private func refuse(_ id: String, token: UInt64, _ r: ExtensionHelperPath.Refusal) {
+        let current: Bool = lock.withLock {
+            guard let slot = slots[id], slot.token == token else { return false }
+            slot.timer?.cancel()
+            refusedTable[id] = slot.spec
+            slots[id] = nil
+            states[id] = .stopped(.refused(r.text))
+            return true
+        }
+        guard current else { return }
+        audit?.append(ext: id, grant: Self.grant, op: "helper.start", outcome: "refused", detail: .reason(r.text))
+    }
+
+    /// The helper ended by itself: one stop line, then a restart after the backoff (reset by an uptime of 60 s). The
+    /// `giveUpAfter`th exit in a row writes one "gave_up" stop line instead, removes the slot and schedules nothing.
+    /// `launchFailed`: the launcher threw, so there is no process and no stop line (the start's "failed" line says it).
+    private func exited(_ id: String, token: UInt64, _ how: ExtensionHelperExit, launchFailed: Bool = false) {
+        let next: (delay: TimeInterval, token: UInt64, gaveUp: Bool)? = lock.withLock {
+            guard var slot = slots[id], slot.token == token else { return nil }
+            if slot.process == nil, !launchFailed {
+                // reported before launch returned: `attempt` handles it once the process is recorded
+                slot.earlyExit = how
+                slots[id] = slot
+                return nil
+            }
+            if slot.process != nil, scheduler.now() - slot.startedAt >= Self.resetAfter { slot.failures = 0 }
+            let delay = Self.delay(failures: slot.failures)
+            slot.failures += 1
+            if slot.failures >= Self.giveUpAfter {
+                // a crash loop: no retry; remembered like a refusal so reconcile does not start it again
+                slot.timer?.cancel()
+                refusedTable[id] = slot.spec
+                slots[id] = nil
+                states[id] = .stopped(.crashLoop)
+                return (0, 0, true)
+            }
+            slot.process = nil
+            slot.startedAt = 0
+            slot.framer = ExtensionHelperLineFramer(max: Self.lineMax)
+            slot.dropping = false
+            nextToken &+= 1
+            slot.token = nextToken
+            states[id] = .backingOff(attempt: slot.failures, at: scheduler.now() + delay)
+            slots[id] = slot
+            return (delay, nextToken, false)
+        }
+        guard let next else { return }
+        if next.gaveUp {
+            audit?.append(ext: id, grant: Self.grant, op: "helper.stop", outcome: "gave_up",
+                          detail: .reason(StopReason.crashLoop.text))
+            return
+        }
+        if !launchFailed {
+            let reason: StopReason
+            switch how {
+            case .code(let c): reason = .exit(c)
+            case .signal(let s): reason = .signal(s)
+            }
+            audit?.append(ext: id, grant: Self.grant, op: "helper.stop", outcome: "ok", detail: .reason(reason.text))
+        }
+        let retryToken = next.token
+        let timer = scheduler.after(next.delay) { [weak self] in self?.attempt(id, token: retryToken) }
+        lock.withLock {
+            if slots[id]?.token == retryToken { slots[id]?.timer = timer } else { timer.cancel() }
+        }
+    }
+
+    /// Stops `id`'s helper: SIGTERM to the pid it started, SIGKILL after `killGrace` if it is still there. One stop
+    /// line when a helper was running. A helper backing off just stops trying.
+    func stop(_ id: String, _ reason: StopReason) {
+        let process: ExtensionHelperProcess? = lock.withLock {
+            guard let slot = slots.removeValue(forKey: id) else { return nil }
+            slot.timer?.cancel()
+            states[id] = .stopped(reason)
+            return slot.process
+        }
+        guard let process else { return }
+        audit?.append(ext: id, grant: Self.grant, op: "helper.stop", outcome: "ok", detail: .reason(reason.text))
+        terminate(process)
+    }
+
+    /// SIGTERM now, SIGKILL after `killGrace` unless it ended.
+    private func terminate(_ p: ExtensionHelperProcess) {
+        p.signal(SIGTERM)
+        scheduler.after(Self.killGrace) {
+            if p.isRunning { p.signal(SIGKILL) }
+        }
+    }
+
+    /// Prosper quits (applicationWillTerminate): every helper gets SIGTERM; each still there after `killGrace` (one
+    /// deadline for all) gets SIGKILL. Blocks at most about `killGrace` seconds.
+    func stopAll(_ reason: StopReason = .quit) {
+        let ended: [(String, ExtensionHelperProcess)] = lock.withLock {
+            let all = slots
+            slots.removeAll()
+            var out: [(String, ExtensionHelperProcess)] = []
+            for (id, slot) in all {
+                slot.timer?.cancel()
+                states[id] = .stopped(reason)
+                if let p = slot.process { out.append((id, p)) }
+            }
+            return out.sorted { $0.0 < $1.0 }
+        }
+        for (id, p) in ended {
+            audit?.append(ext: id, grant: Self.grant, op: "helper.stop", outcome: "ok", detail: .reason(reason.text))
+            p.signal(SIGTERM)
+        }
+        let deadline = scheduler.now() + Self.killGrace
+        for (_, p) in ended where !p.waitForExit(timeout: max(0, deadline - scheduler.now())) {
+            p.signal(SIGKILL)
+        }
+    }
+
+    // MARK: relay
+
+    /// stdout bytes: framed into lines; each JSON line goes to the record's connections. A line over `lineMax` or not
+    /// JSON is dropped; the first drop of a burst (drops with no good line between) writes one audit line.
+    private func stdout(_ id: String, token: UInt64, _ chunk: Data) {
+        let items: [ExtensionHelperLineFramer.Item]? = lock.withLock {
+            guard slots[id]?.token == token else { return nil }
+            return slots[id]?.framer.feed(chunk)
+        }
+        for item in items ?? [] {
+            let value: JSONValue?
+            let why: String
+            switch item {
+            case .line(let d):
+                value = try? JSONDecoder().decode(JSONValue.self, from: d)
+                why = "not JSON"
+            case .tooLong:
+                value = nil
+                why = "over 1 MiB"
+            }
+            let audited: Bool = lock.withLock {
+                guard slots[id] != nil else { return false }
+                if value != nil { slots[id]?.dropping = false; return false }
+                if slots[id]?.dropping == true { return false }
+                slots[id]?.dropping = true
+                return true
+            }
+            if let value {
+                relay?.deliver(record: id, data: value)
+            } else if audited {
+                audit?.append(ext: id, grant: Self.grant, op: "helper.line", outcome: "dropped", detail: .reason(why))
+            }
+        }
+    }
+
+    /// stderr: the extension's log only (never a push, never the UI), cleaned and cut.
+    private func stderr(_ id: String, _ chunk: Data) {
+        let text = String(decoding: chunk.prefix(Self.stderrMax), as: UTF8.self)
+        logStderr(id, OutsideText.shown(text, max: Self.stderrMax))
+    }
+
+    /// `helper.send`: `value` as one JSON line to `id`'s helper stdin.
+    func send(_ id: String, _ value: JSONValue?) -> Reply.Outcome {
+        guard let value else { return .failure(ReplyError(code: .failed, message: "helper.send needs message")) }
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard var line = try? enc.encode(value) else {
+            return .failure(ReplyError(code: .failed, message: "the message is not JSON"))
+        }
+        guard line.count <= Self.lineMax else {
+            return .failure(ReplyError(code: .tooLarge, message: "the message is over 1 MiB"))
+        }
+        line.append(0x0A)
+        guard let p = lock.withLock({ slots[id]?.process }) else {
+            return .failure(ReplyError(code: .failed, message: "the helper is not running"))
+        }
+        guard p.write(line) else { return .failure(ReplyError(code: .failed, message: "the helper is not running")) }
+        return .success(.object(["sent": .bool(true)]))
+    }
+
+    /// The dispatch's `helper.send` handler (the dispatch checked system.helper before it runs).
+    func handler() -> ExtensionXPCDispatch.Handler {
+        { [weak self] request, holder in
+            guard let self else { return .failure(ReplyError(code: .failed, message: "the helper is not running")) }
+            return self.send(holder.id, request.args["message"])
+        }
+    }
+}
+
+// MARK: - live seams (rows never run these, but the one integration row runs the launcher on a temp script)
+
+final class LiveHelperProcess: ExtensionHelperProcess, @unchecked Sendable {
+    private let process: Process
+    private let stdin: FileHandle
+    let pid: Int32
+
+    init(process: Process, stdin: FileHandle) {
+        self.process = process
+        self.stdin = stdin
+        self.pid = process.processIdentifier
+    }
+
+    var isRunning: Bool { process.isRunning }
+
+    func write(_ data: Data) -> Bool {
+        guard process.isRunning else { return false }
+        do { try stdin.write(contentsOf: data); return true } catch { return false }
+    }
+
+    /// Only the pid this object started, and only while it is not reaped.
+    func signal(_ sig: Int32) {
+        guard pid > 0, process.isRunning else { return }
+        Darwin.kill(pid, sig)
+    }
+
+    func waitForExit(timeout: TimeInterval) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while process.isRunning {
+            if Date() >= end { return false }
+            usleep(20_000)
+        }
+        return true
+    }
+}
+
+struct LiveHelperLauncher: ExtensionHelperLauncher {
+    func launch(_ executable: URL, io: ExtensionHelperIO) throws -> ExtensionHelperProcess {
+        let p = Process()
+        p.executableURL = executable
+        p.arguments = []
+        p.currentDirectoryURL = executable.deletingLastPathComponent()
+        let input = Pipe(), output = Pipe(), errors = Pipe()
+        p.standardInput = input
+        p.standardOutput = output
+        p.standardError = errors
+        // a write to a helper that ended fails instead of raising SIGPIPE in Prosper
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        output.fileHandleForReading.readabilityHandler = { h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil } else { io.stdout(d) }
+        }
+        errors.fileHandleForReading.readabilityHandler = { h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil } else { io.stderr(d) }
+        }
+        p.terminationHandler = { t in
+            io.exit(t.terminationReason == .uncaughtSignal ? .signal(t.terminationStatus) : .code(t.terminationStatus))
+        }
+        try p.run()
+        return LiveHelperProcess(process: p, stdin: input.fileHandleForWriting)
+    }
+}
+
+struct LiveHelperScheduler: ExtensionHelperScheduler {
+    private static let queue = DispatchQueue(label: "eu.illegible.prosper.extension-helper", qos: .utility)
+
+    func now() -> TimeInterval { Date().timeIntervalSince1970 }
+
+    @discardableResult
+    func after(_ seconds: TimeInterval, _ block: @escaping @Sendable () -> Void) -> ExtensionHelperCancel {
+        let c = ExtensionHelperCancel()
+        Self.queue.asyncAfter(deadline: .now() + max(0, seconds)) {
+            if !c.isCancelled { block() }
+        }
+        return c
+    }
+}
+
+extension ExtensionHelperSupervisor {
+    /// The app's supervisor: the live launcher and clock, the app's audit log, the XPC host's hub, the real signature
+    /// read. Built only from the app's wiring (ExtensionXPCService.start, never under XCTest) and applicationWillTerminate.
+    static let shared = ExtensionHelperSupervisor(
+        launcher: LiveHelperLauncher(), scheduler: LiveHelperScheduler(), audit: ExtensionAuditLog.shared,
+        relay: ExtensionXPCHost.shared.hub, signature: { ModeBAddFlow.readSignature($0) })
+
+    /// Whether the app built `shared` (applicationWillTerminate stops helpers only then: it never builds it).
+    @MainActor static var sharedStarted = false
+}
+
+// MARK: - what the registry wants
+
+extension ExtensionRegistry {
+    /// #2632: the helpers that should run: every enabled, trusted mode (b) record (not built in) that holds
+    /// system.helper and names a helper (its app's manifest first, else its Lua half's `[extension.native] helper`).
+    func helperSpecs(_ identities: ModeBIdentityStore) -> [ExtensionHelperSupervisor.Spec] {
+        modeBRecords(identities).compactMap { r in
+            guard !r.holder.isSystem, r.holder.trusted, grantStore.isGranted(r.holder, .systemHelper) else { return nil }
+            guard let rel = r.identity.native?.helper ?? record(id: r.id)?.manifest.`extension`.native?.helper else {
+                return nil
+            }
+            return .init(id: r.id, helper: rel, appPath: r.identity.native?.appPath, pinned: r.identity.peer)
+        }
+    }
+
+    /// #2632: why `id` no longer has a helper to run: uninstalled (no record and no added app), untrusted, disabled,
+    /// or its system.helper grant revoked (else: disable, e.g. the helper is no longer named).
+    func helperStopReason(_ id: String, _ identities: ModeBIdentityStore) -> ExtensionHelperSupervisor.StopReason {
+        let identity = identities.identity(id)
+        let holder: GrantHolder
+        if let r = record(id: id) {
+            if !r.trusted { return .untrust }
+            if !r.enabled { return .disable }
+            guard identity != nil else { return .uninstall }
+            holder = grantHolder(for: r, identities)
+        } else if let native = identity?.native {
+            if !native.trusted { return .untrust }
+            holder = GrantHolder(id: id, trusted: true, isSystem: false, requested: native.requested)
+        } else {
+            return .uninstall
+        }
+        return grantStore.isGranted(holder, .systemHelper) ? .disable : .revoke
+    }
+}

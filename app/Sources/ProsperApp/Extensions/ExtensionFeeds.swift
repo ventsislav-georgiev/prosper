@@ -477,6 +477,11 @@ final class ExtensionFeedHub: @unchecked Sendable {
     /// The events connection `id` is subscribed to (rows).
     func events(_ id: UInt64) -> Set<Event> { lock.withLock { subs[id]?.events ?? [] } }
 
+    /// #2632: the live connections of record `record` (XPC and Lua sinks alike), in id order.
+    func connections(record: String) -> [UInt64] {
+        lock.withLock { subs.filter { $0.value.record == record }.keys.sorted() }
+    }
+
     /// #2630: one push to connection `id` outside its subscriptions (a terminal stream's output and resync: the stream
     /// checked terminal.read at attach and closes on its revoke). The seq is taken and the push queued on the
     /// connection's serial queue under `lock`, as deliver does, so pushes leave in call order. false: the connection is gone.

@@ -209,7 +209,31 @@ enum ControlExtensions {
                 if g.isAction { o["answer"] = e?.answer.map { .string($0 ? "allowed" : "refused") } ?? .null }
                 return .object(o)
             }),
+            // #2632: the resident helper's state (null: Prosper has not run or tried one for it since launch)
+            "helper": helperState(rec.id).map { helperJSON($0.state, now: $0.now) } ?? .null,
         ])
+    }
+
+    /// #2632 seam: the app's helper supervisor's state of `id` and its clock; rows put a fake here.
+    static var helperState: (String) -> (state: ExtensionHelperSupervisor.State, now: TimeInterval)? = { id in
+        guard ExtensionHelperSupervisor.sharedStarted, let s = ExtensionHelperSupervisor.shared.state(id) else { return nil }
+        return (s, ExtensionHelperSupervisor.shared.now)
+    }
+
+    /// #2632: {state: running, pid, path} | {state: backingOff, attempt, nextAttemptIn (seconds)} | {state: stopped,
+    /// reason (exit N, signal N, revoke, disable, untrust, uninstall, quit, restart, refused: why)}.
+    static func helperJSON(_ s: ExtensionHelperSupervisor.State, now: TimeInterval) -> ControlJSON {
+        switch s {
+        case let .running(pid, path):
+            return .object(["state": .string("running"), "pid": .number(Double(pid)),
+                            "path": .string(OutsideText.shown(path, max: 400))])
+        case let .backingOff(attempt, at):
+            let left = max(0, ((at - now) * 10).rounded() / 10)
+            return .object(["state": .string("backingOff"), "attempt": .number(Double(attempt)),
+                            "nextAttemptIn": .number(left)])
+        case .stopped(let reason):
+            return .object(["state": .string("stopped"), "reason": .string(OutsideText.shown(reason.text, max: 200))])
+        }
     }
 
     /// extensions.revoke{id, grant}: takes one held grant away, as the Grants section's switch will. A built-in holds
@@ -311,7 +335,7 @@ extension ControlRegistry {
                                       id) { try await ControlExtensions.publish($0) })
         // #2624: the grants model (docs/extension-api-v2.md section 6).
         r.register(ControlCommand(name: "extensions.grants",
-                                  summary: "One extension's grants: id, trusted, builtIn, requested (the names its manifest asks for), and grants [{grant, kind (feed, action, passive, system), requested, granted (held now, every session; an untrusted extension holds none, a built-in holds all), scope {kind (all, groups, names), values}, answer (action grants: allowed, refused or null until the first use is answered)}].",
+                                  summary: "One extension's grants: id, trusted, builtIn, requested (the names its manifest asks for), and grants [{grant, kind (feed, action, passive, system), requested, granted (held now, every session; an untrusted extension holds none, a built-in holds all), scope {kind (all, groups, names), values}, answer (action grants: allowed, refused or null until the first use is answered)}], and helper (its resident helper: {state: running, pid, path} | {state: backingOff, attempt, nextAttemptIn} | {state: stopped, reason}; null when none was run since launch).",
                                   args: id, mutates: false) { _, args in try ControlExtensions.grants(args) })
         r.register(.change(name: "extensions.revoke",
                            summary: "Take one grant away from an extension, effective at once: it is turned off and an action grant's first-use answer is cleared. Refused for a built-in (it holds every grant) and for a grant the extension does not hold. Logged in the audit log; Undo puts it back as it was while the extension stays installed and trusted (after an uninstall, untrust or update in between it restores nothing). Reply: the extension's grants, as extensions.grants.",

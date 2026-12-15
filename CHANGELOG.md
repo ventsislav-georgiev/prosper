@@ -58,6 +58,10 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: when two Prosper builds run at once, such as a dev build beside the installed app, only one moves
   sessions onto the bundled dch, writes the dch config and answers permission prompts. The installed Prosper always
   takes that role, and `ctl diagnostics` shows which build has it. (#2641)
+- Extensions: an extension's app can ship a helper that Prosper runs for it while you allow System Access. Prosper
+  restarts the helper if it stops, gives up after 8 quick exits in a row (turn the extension or System Access off and on
+  to try again), and stops it when you turn the extension off, take System Access away or quit. Each start and stop
+  is logged, and the extension's row in Settings shows System Access with a Revoke button. (#2632)
 
 ## v2.199.0
 
