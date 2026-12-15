@@ -307,7 +307,7 @@ stream.
 - An update that asks for new grants holds them for review, as updates that ask for new permissions are held today
   (PA:Extensions/ExtensionRegistry.swift:68-70).
 
-**Per-session scoping.** Each grant has a scope: `all`, `groups:[..]` (dch groups) or `names:[..]`. The default is
+**Grant scopes.** Each grant has a scope: `all`, `groups:[..]` (dch groups) or `names:[..]`. The default is
 `all` for every grant. The first use of each action grant shows a one-time host strip, "Allow <ext> to <action>?",
 once per extension, not per session. The answer is remembered until revoked. The user can narrow a scope in the
 Grants section. Feeds filter rows
@@ -453,7 +453,7 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
 | `gh` / `glab` (AtriumForge) | the resident helper (below) |
 | Claude Code and Codex hook adapters (A:plugins/README.md:5-14) | optional: kept as plugins if wanted; the host already reports session state |
 | screen, tmux and local-shell sources (A:ARCHITECTURE.md:1492) | not available in v2 (open question 4) |
-| Atrium's external plugin host and plugins (protocols 1 and 2, any language, JSON lines over stdin/stdout; A:ARCHITECTURE.md:1425, 1673, 1697) | kept in both modes, see "Plugins keep working" below |
+| Atrium's external plugin host and plugins (protocols 1 and 2, any language, JSON lines over stdin/stdout; A:ARCHITECTURE.md:1425, 1673, 1697) | kept in both modes, see "Plugins keep working" above |
 
 **Forge access is a real gap.** Atrium's forge needs authenticated GraphQL searches, detail, merge and close
 (A:ARCHITECTURE.md:36-60).
@@ -469,7 +469,7 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
 - **What this means.** This gives the extension system-tier power through one explicit grant. That is the
   operator's choice, for freedom and flexibility.
 - **Safeguards kept**, because they cost nothing:
-  - System Access is an explicit grant, shown in the Settings footer (section 3) and revocable;
+  - System Access is an explicit grant, shown in the Settings footer (section 6; today's footer is PA:Extensions/ExtensionsSettingsView.swift:332-368) and revocable;
   - every start is audited;
   - the helper's path must be inside the extension's signed app bundle, and nowhere else;
   - on revoke, Prosper kills the helper (the pid it started, SIGTERM then SIGKILL).
