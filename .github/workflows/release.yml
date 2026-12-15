@@ -43,8 +43,9 @@ name: Build & Release
 #                     the installer with SPARKLE_PRIVATE_KEY (Ed25519 through
 #                     scripts/windows_appcast.py, verified against SUPublicEDKey in
 #                     scripts/Info.plist before anything is published), merges the
-#                     item into the canonical Windows feed with
-#                     scripts/merge_appcast.py, and attaches the installer, the zip
+#                     item into the canonical Windows feed (windows_appcast.py
+#                     --canonical; sparkle:version is the dotted MAJ.MIN.PAT.PRE,
+#                     not the Mac's integer, QA q1612), and attaches the installer, the zip
 #                     and appcast-windows.xml to this tag's Release (Windows asset
 #                     names only; the Mac assets are never replaced). A beta's
 #                     appcast-windows.xml is also re-attached to the latest stable
@@ -712,13 +713,7 @@ jobs:
             echo "written=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Writes nothing and fails unless the signature verifies against
-          # SUPublicEDKey (scripts/Info.plist).
-          python3 -I -B scripts/windows_appcast.py \
-            --installer "dist-windows/${SETUP}" --version "${VERSION}" \
-            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${SETUP}" \
-            --out dist-windows/appcast-windows.xml "${PUBKEY_ARGS[@]}"
-          # Fold the item into the canonical Windows feed. A first release has none.
+          # The canonical Windows feed the item is folded into. A first release has none.
           rm -f canonical-windows.xml
           if [[ "${PRERELEASE}" == "true" ]]; then
             # A beta (and the dry run, -ci): latest is still the stable release.
@@ -739,11 +734,23 @@ jobs:
               echo "Previous stable ${PREV} has no appcast-windows.xml (first Windows release): starting a fresh Windows feed."
             fi
           fi
-          if [[ ! -s canonical-windows.xml ]]; then
+          CANONICAL_ARGS=()
+          if [[ -s canonical-windows.xml ]]; then
+            CANONICAL_ARGS=(--canonical canonical-windows.xml)
+          else
             echo "No canonical Windows feed fetched: the feed starts with this item only."
             rm -f canonical-windows.xml
           fi
-          python3 -I -B scripts/merge_appcast.py canonical-windows.xml dist-windows/appcast-windows.xml dist-windows/appcast-windows.xml
+          # Writes nothing and fails unless the signature verifies against
+          # SUPublicEDKey (scripts/Info.plist) and the canonical feed parses. The
+          # merge is windows_appcast.py's own (not the Mac's merge_appcast.py):
+          # sparkle:version is the dotted MAJ.MIN.PAT.PRE WinSparkle compares
+          # run by run (QA q1612), and a published item still on the old single
+          # integer is rewritten from its shortVersionString.
+          python3 -I -B scripts/windows_appcast.py \
+            --installer "dist-windows/${SETUP}" --version "${VERSION}" \
+            --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${SETUP}" \
+            --out dist-windows/appcast-windows.xml "${PUBKEY_ARGS[@]}" "${CANONICAL_ARGS[@]}"
           echo "Final appcast-windows.xml:"; cat dist-windows/appcast-windows.xml
           echo "written=true" >> "$GITHUB_OUTPUT"
 

@@ -20,7 +20,11 @@ own public half. Releases never pass it. The plist is not read when it is given.
 Usage:
     SPARKLE_PRIVATE_KEY=... windows_appcast.py --installer SETUP.exe --version 2.90.0-beta.1 \
         --url https://github.com/OWNER/REPO/releases/download/v2.90.0-beta.1/Prosper-Setup-2.90.0-beta.1.exe \
-        --out appcast-windows.xml [--plist scripts/Info.plist | --public-key B64]
+        --out appcast-windows.xml [--plist scripts/Info.plist | --public-key B64] [--canonical PUBLISHED.xml]
+
+sparkle:version is "MAJ.MIN.PAT.PRE" (build_version), not the Mac's single-integer CFBundleVersion: WinSparkle compares
+digit runs as C ints. --canonical merges the item into the published Windows feed (merge_feed); without it the feed
+holds this item only. The Mac feed is merged by merge_appcast.py, which this script does not use.
 
 OPENSSL overrides the openssl binary (default: openssl on PATH).
 """
@@ -43,33 +47,50 @@ ET.register_namespace("sparkle", SPARKLE)
 PKCS8_PREFIX = bytes.fromhex("302e020100300506032b657004220420")
 SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
-VERSION_RE = re.compile(r"^(\d{1,4})\.(\d{1,3})\.(\d{1,3})(?:-([0-9A-Za-z.-]+))?$")
+# ASCII digits only (re.ASCII): UpdaterConfig.buildVersion, the shell's copy, refuses any other digit.
+VERSION_RE = re.compile(r"^(\d{1,4})\.(\d{1,3})\.(\d{1,3})(?:-([0-9A-Za-z.-]+))?$", re.ASCII)
+
+# The newest items the merged feed keeps (merge_appcast.py's default).
+KEEP = 10
 
 
 class AppcastError(Exception):
     pass
 
 
-def build_number(version):
-    """The integer sparkle:version, bundle.sh's formula (bundle.sh:45-56): (MAJ*1e6 + MIN*1e3 + PAT)*1000 + PRE.
+def build_parts(version):
+    """(MAJ, MIN, PAT, PRE) of a package version: the four numbers of its sparkle:version (build_version).
 
     PRE is 999 for a final release and the trailing number N of a pre-release ("-beta.N", 1..998), so betas sort
     below their final. A CI package ("-ci.N", the dry run's version) takes PRE 0, so it never sorts above a beta or a
-    release of its base. Anything else is refused instead of guessed.
+    release of its base. Anything else is refused instead of guessed. Every number is at most 9999 (VERSION_RE caps
+    MAJ at four digits, MIN and PAT at three).
     """
     m = VERSION_RE.match(version or "")
     if not m:
         raise AppcastError(f"unusable version {version!r}: expected X.Y.Z or X.Y.Z-<pre>")
-    major, minor, patch, pre = m.groups()  # VERSION_RE caps minor and patch at 999 (three digits)
-    base = int(major) * 1000000 + int(minor) * 1000 + int(patch)
+    major, minor, patch, pre = m.groups()
+    base = (int(major), int(minor), int(patch))
     if pre is None:
-        return base * 1000 + 999
+        return base + (999,)
     if re.fullmatch(r"ci\.\d+", pre):
-        return base * 1000
+        return base + (0,)
     tail = re.search(r"(\d+)$", pre)
     if not tail or len(tail.group(1)) > 3 or not 1 <= int(tail.group(1)) <= 998:
         raise AppcastError(f"{version!r}: a pre-release must end in a number from 1 to 998 (e.g. -beta.3)")
-    return base * 1000 + int(tail.group(1))
+    return base + (int(tail.group(1)),)
+
+
+def build_version(version):
+    """The sparkle:version of a package version: "MAJ.MIN.PAT.PRE" (build_parts), e.g. 2.90.0-beta.1 -> 2.90.0.1.
+
+    WinSparkle 0.9.4 (UpdateChecker::CompareVersions) splits a version into runs of digits, periods and letters and
+    compares the digit runs with atoi. One integer, the Mac's CFBundleVersion formula (bundle.sh), passes INT_MAX
+    from 2.147.483 on (2.199.0 is 2,199,000,999), where atoi saturates and every later version compares equal: no
+    update would ever be seen (QA q1612). Four dotted numbers, each at most 9999, compare as the tuple does. The shell
+    hands WinSparkle the same text as its build version (UpdaterConfig.buildVersion).
+    """
+    return ".".join(str(n) for n in build_parts(version))
 
 
 def _openssl():
@@ -192,7 +213,7 @@ def appcast_xml(version, url, length, signature_b64):
     ET.SubElement(channel, "title").text = "Prosper"
     item = ET.SubElement(channel, "item")
     ET.SubElement(item, "title").text = version
-    ET.SubElement(item, f"{{{SPARKLE}}}version").text = str(build_number(version))
+    ET.SubElement(item, f"{{{SPARKLE}}}version").text = build_version(version)
     ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = version
     if "-" in version:
         ET.SubElement(item, f"{{{SPARKLE}}}channel").text = "beta"
@@ -206,6 +227,55 @@ def appcast_xml(version, url, length, signature_b64):
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True)
 
 
+def _feed_items(data, what):
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as e:
+        raise AppcastError(f"{what} is not XML: {e}") from None
+    channel = root.find("channel")
+    if channel is None:
+        raise AppcastError(f"{what} has no <channel>")
+    return channel.findall("item")
+
+
+def merge_feed(new_xml, canonical_xml, log):
+    """The new feed's items folded into the canonical Windows feed's (the one the last release published).
+
+    Every canonical item's sparkle:version is rewritten from its shortVersionString with build_version: an item from
+    before the dotted form holds the old integer (2090000999 for 2.90.0), whose first digit run alone is larger than
+    any dotted MAJ (at most 9999), so WinSparkle would offer it over every newer item. An item without a usable
+    shortVersionString or without a sparkle:version is dropped. Then as merge_appcast.py: union, the new item wins a
+    tie, newest first (the order WinSparkle compares the four numbers in), the newest KEEP kept. Each rewrite and drop
+    is logged. A canonical feed that is not an appcast is an error (nothing is written), never an empty feed.
+    """
+    version_tag = f"{{{SPARKLE}}}version"
+    old_items = []
+    for item in _feed_items(canonical_xml, "the canonical feed"):
+        short = (item.findtext(f"{{{SPARKLE}}}shortVersionString") or "").strip()
+        element = item.find(version_tag)
+        try:
+            dotted = build_version(short)
+        except AppcastError:
+            log(f"dropped a canonical item: no usable shortVersionString ({short!r})")
+            continue
+        if element is None:
+            log(f"dropped the canonical item {short}: no sparkle:version")
+            continue
+        if element.text != dotted:
+            log(f"rewrote the canonical item {short}: sparkle:version {element.text!r} -> {dotted}")
+            element.text = dotted
+        old_items.append(item)
+    by_version = {}
+    for item in old_items + _feed_items(new_xml, "the new feed"):  # new last: it wins a tie
+        by_version[tuple(int(n) for n in item.findtext(version_tag).split("."))] = item
+    rss = ET.Element("rss", {"version": "2.0"})
+    channel = ET.SubElement(rss, "channel")
+    ET.SubElement(channel, "title").text = "Prosper"
+    for key in sorted(by_version, reverse=True)[:KEEP]:
+        channel.append(by_version[key])
+    return ET.tostring(rss, encoding="utf-8", xml_declaration=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--installer", required=True)
@@ -214,9 +284,10 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--plist", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "Info.plist"))
     ap.add_argument("--public-key", help="dry run only: verify against this base64 public key, not SUPublicEDKey")
+    ap.add_argument("--canonical", help="the published appcast-windows.xml to merge the new item into (merge_feed)")
     args = ap.parse_args(argv)
     try:
-        build = build_number(args.version)
+        build = build_version(args.version)
         if args.public_key is not None:
             pinned, what = decode_public_key(args.public_key), "--public-key"
         else:
@@ -230,12 +301,16 @@ def main(argv=None):
             raise AppcastError("the installer's signature does not verify against " + what)
         data = appcast_xml(args.version, args.url, os.path.getsize(args.installer),
                            base64.b64encode(signature).decode())
+        if args.canonical is not None:
+            with open(args.canonical, "rb") as fh:
+                data = merge_feed(data, fh.read(), print)
     except (AppcastError, OSError) as e:
         print(f"windows_appcast: {e}", file=sys.stderr)
         return 1
     with open(args.out, "wb") as fh:
         fh.write(data)
-    print(f"wrote {args.out}: {args.version} (build {build}), signature verified against {what}")
+    items = len(_feed_items(data, args.out))
+    print(f"wrote {args.out}: {args.version} (build {build}), signature verified against {what}, {items} item(s)")
     return 0
 
 

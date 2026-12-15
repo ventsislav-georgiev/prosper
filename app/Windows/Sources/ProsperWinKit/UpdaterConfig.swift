@@ -6,8 +6,8 @@
 //   Mac's appcast.xml, so Mac Sparkle clients never see a Windows item.
 // - The EdDSA public key is the Mac's SUPublicEDKey (scripts/Info.plist): windows-publish signs every installer with
 //   the same Sparkle key, so WinSparkle refuses an unsigned or wrongly signed item.
-// - sparkle:version in that feed is an integer build number (scripts/windows_appcast.py build_number), so the shell
-//   reports the same integer as its build version and the text version for display.
+// - sparkle:version in that feed is the dotted "MAJ.MIN.PAT.PRE" (scripts/windows_appcast.py build_version), so the
+//   shell reports the same text as its build version (buildVersion) and the package version for display.
 // - The text version is version.txt next to Prosper.exe, written by windows-core.yml when it stages the package; a
 //   build without it (a development build) runs with the updater off.
 import Foundation
@@ -61,14 +61,14 @@ public enum UpdaterConfig {
 
     /// What the shell does with the updater at launch.
     public enum Plan: Equatable, Sendable {
-        /// Start WinSparkle with this display version and build number (both as text, as WinSparkle takes them).
+        /// Start WinSparkle with this display version and build version (buildVersion), both as text.
         case start(version: String, build: String)
         /// Leave it off, for this reason (logged).
         case off(String)
     }
 
     /// The launch decision: off in a test run (`testRunVariable` set and not empty), off without a usable
-    /// version.txt, else start with its version and build number.
+    /// version.txt, else start with its version and build version.
     public static func plan(environment: [String: String], versionFile: Data?) -> Plan {
         if let root = environment[testRunVariable], !root.isEmpty {
             return .off("\(testRunVariable) is set (a test run): no registry key, no live feed")
@@ -77,10 +77,10 @@ public enum UpdaterConfig {
         guard let version = version(from: versionFile) else {
             return .off("\(versionFileName) holds no usable version")
         }
-        guard let build = buildNumber(version) else {
-            return .off("\(versionFileName) holds \(version), which has no build number")
+        guard let build = buildVersion(version) else {
+            return .off("\(versionFileName) holds \(version), which has no build version")
         }
-        return .start(version: version, build: String(build))
+        return .start(version: version, build: build)
     }
 
     /// The version in version.txt's bytes: UTF-8, an optional BOM and surrounding whitespace dropped, one line of
@@ -89,36 +89,38 @@ public enum UpdaterConfig {
         guard data.count <= versionFileMaxBytes, var text = String(data: data, encoding: .utf8) else { return nil }
         if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, buildNumber(text) != nil else { return nil }
+        guard !text.isEmpty, buildVersion(text) != nil else { return nil }
         return text
     }
 
-    /// scripts/windows_appcast.py build_number, the integer sparkle:version: (MAJ*1e6 + MIN*1e3 + PAT)*1000 + PRE,
-    /// PRE 999 for a release, 0 for a CI package (-ci.N), else the pre-release's trailing number N (1...998). MAJ has
-    /// at most 4 digits, MIN and PAT at most 3. Nil for anything the script refuses.
-    public static func buildNumber(_ version: String) -> UInt64? {
+    /// scripts/windows_appcast.py build_version, the feed's sparkle:version and WinSparkle's build version:
+    /// "MAJ.MIN.PAT.PRE", PRE 999 for a release, 0 for a CI package (-ci.N), else the pre-release's trailing number N
+    /// (1...998), so ci < beta.1 < beta.2 < release < the next version's ci. MAJ has at most 4 digits, MIN and PAT at
+    /// most 3, so every number is at most 9999. Not one integer: WinSparkle 0.9.4 compares digit runs with atoi, and the
+    /// Mac's (MAJ*1e6 + MIN*1e3 + PAT)*1000 + PRE passes INT_MAX from 2.147.483 on, where every later version compared
+    /// equal (QA q1612). Nil for anything the script refuses.
+    public static func buildVersion(_ version: String) -> String? {
         let parts = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
         guard let core = parts.first else { return nil }
         let numbers = core.split(separator: ".", omittingEmptySubsequences: false)
         guard numbers.count == 3 else { return nil }
         let limits = [4, 3, 3]
-        var values: [UInt64] = []
+        var values: [Int] = []
         for (number, limit) in zip(numbers, limits) {
             guard !number.isEmpty, number.count <= limit, number.allSatisfy(isASCIIDigit),
-                  let value = UInt64(number) else { return nil }
+                  let value = Int(number) else { return nil }
             values.append(value)
         }
-        guard values.count == 3 else { return nil }
-        let base = (values[0] * 1_000_000 + values[1] * 1_000 + values[2]) * 1_000
-        guard parts.count == 2 else { return base + 999 }
+        let base = values.map(String.init).joined(separator: ".")
+        guard parts.count == 2 else { return base + ".999" }
         let pre = parts[1]
         guard !pre.isEmpty, pre.allSatisfy({ isASCIIDigit($0) || ($0.isASCII && $0.isLetter) || $0 == "." || $0 == "-" })
         else { return nil }
-        if pre.hasPrefix("ci."), pre.count > 3, pre.dropFirst(3).allSatisfy(isASCIIDigit) { return base }
+        if pre.hasPrefix("ci."), pre.count > 3, pre.dropFirst(3).allSatisfy(isASCIIDigit) { return base + ".0" }
         let tail = pre.reversed().prefix(while: isASCIIDigit)
-        guard !tail.isEmpty, tail.count <= 3, let number = UInt64(String(tail.reversed())),
+        guard !tail.isEmpty, tail.count <= 3, let number = Int(String(tail.reversed())),
               (1...998).contains(number) else { return nil }
-        return base + number
+        return base + "." + String(number)
     }
 
     private static func isASCIIDigit(_ character: Character) -> Bool {

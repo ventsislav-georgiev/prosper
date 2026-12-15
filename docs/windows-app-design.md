@@ -219,7 +219,12 @@ the Mac implements where one exists.
 - **Updates: WinSparkle** (C DLL, reads a Sparkle appcast; EdDSA `sparkle:edSignature` support since 0.8, check),
   loaded by the shell, checking a separate `appcast-windows.xml` so the Mac feed and its Sparkle clients are never
   touched. The item's EdDSA signature is made with the same Sparkle `sign_update` the Mac job already fetches
-  (`release.yml:358-366`), so no new key. WinSparkle's release is pinned by sha256 like Sparkle's.
+  (`release.yml:358-366`), so no new key. WinSparkle's release is pinned by sha256 like Sparkle's. The Windows
+  `sparkle:version` (and the build version the shell hands WinSparkle) is `MAJ.MIN.PAT.PRE`, PRE 999 for a release,
+  0 for `-ci.N` and N for `-beta.N`, not the Mac's single-integer `CFBundleVersion`: WinSparkle 0.9.4 compares
+  digit runs with `atoi`, and that integer passes `INT_MAX` from 2.147.483 on, where every version compares equal
+  (QA q1612). `scripts/windows_appcast.py` writes it and merges the Windows feed itself, rewriting a published item
+  still on the old integer from its `shortVersionString`; `merge_appcast.py` stays the Mac feed's.
 - **Release flow.** `scripts/release.sh` needs no change: it only tags (`release.sh:96-101`). `release.yml` gains a
   `windows` job on windows-2022 on the same `v*` tag, in parallel with the Mac job: build release, stage DLLs, Inno
   Setup, sign if a secret exists, upload the installer and zip as job artifacts. The Mac job (or a small final job
@@ -246,7 +251,7 @@ The shell is a new SwiftPM package `app/Windows` (depends on `../Core` by path),
 | W9 | Snippet expansion | keyboard hook, `WindowsSnippetKeyboard`, secure-input focus tracker; snippets from `snippets.json` | seam rows: expander driven with fake key events, recorder for SendInput batches, secure-input states (unknown = secure); no hook installed in tests | `.../KeyboardHook.swift`, `.../WindowsSnippetKeyboard.swift`, `.../SecureFocus.swift`, tests | Needs C4, W2 |
 | W10 | Settings file and start at login | `settings.json` (C5 keys) read at launch and on change; tray toggles start at login (HKCU Run) | rows over a temp settings file; Run-key writer behind a seam (CI writes under a test key name only) | `.../Settings.swift`, `.../LoginItem.swift`, tests | After W2 |
 | W11 | Installer and portable zip | Inno Setup script builds `Prosper-Setup-<ver>.exe` and a zip with all DLLs | windows-core.yml (or a new windows-package job) builds both and installs silently into the runner's profile, runs `Prosper.exe --selftest` from the install dir, uninstalls | `app/Windows/Installer/prosper.iss`, workflow | After W2 |
-| W12 | Updater and release job | WinSparkle wired to `appcast-windows.xml`; release.yml windows job; signed appcast item | a `workflow_dispatch` dry run on a `ci/**` tag that produces the artifacts and the appcast without publishing | `app/Windows/Sources/ProsperWin/Updater.swift`, `.github/workflows/release.yml`, `scripts/merge_appcast.py` if reused | After W11 |
+| W12 | Updater and release job | WinSparkle wired to `appcast-windows.xml`; release.yml windows job; signed appcast item | a `workflow_dispatch` dry run on a `ci/**` tag that produces the artifacts and the appcast without publishing | `app/Windows/Sources/ProsperWin/Updater.swift`, `.github/workflows/release.yml`, `scripts/windows_appcast.py` (its own merge, not `merge_appcast.py`) | After W11 |
 | W13 | Code signing | signtool step active with the operator's chosen certificate | release dry run shows signed files (`signtool verify /pa`) | release.yml | Waits on Q2 |
 
 Core moves C1-C5 (section 2) can start now, in parallel with W1-W2. Suggested order for one lane: W1, C2, W2, W3,

@@ -70,27 +70,151 @@ final class WindowsUpdaterTests: XCTestCase {
         XCTAssertTrue(release.contains("gh release upload \"${STABLE}\" dist-windows/appcast-windows.xml"))
     }
 
-    /// The build number is windows_appcast.py's sparkle:version, on its own test vectors.
-    func testTheBuildNumberIsTheAppcastWritersSparkleVersion() {
-        XCTAssertEqual(UpdaterConfig.buildNumber("2.55.0-beta.1"), 2_055_000_001)
-        XCTAssertEqual(UpdaterConfig.buildNumber("2.55.0-beta.2"), 2_055_000_002)
-        XCTAssertEqual(UpdaterConfig.buildNumber("2.55.0"), 2_055_000_999)
-        XCTAssertEqual(UpdaterConfig.buildNumber("2.54.0"), 2_054_000_999)
-        XCTAssertEqual(UpdaterConfig.buildNumber("2.90.0-ci.1234"), 2_090_000_000)
-        XCTAssertEqual(UpdaterConfig.buildNumber("2.90.0-beta.998"), 2_090_000_998)
-        XCTAssertEqual(UpdaterConfig.buildNumber("2.90.0-rc.5"), 2_090_000_005)
-        XCTAssertEqual(UpdaterConfig.buildNumber("9999.999.999"), 9_999_999_999_999)
-        XCTAssertEqual(UpdaterConfig.buildNumber("0.0.1"), 1_999)
-        XCTAssertEqual(UpdaterConfig.buildNumber("1.2.3-x-y.7"), 1_002_003_007)
+    /// The build version is windows_appcast.py's sparkle:version, on its own test vectors (windows_appcast_test.py
+    /// BuildVersionTests.test_the_dotted_form).
+    func testTheBuildVersionIsTheAppcastWritersSparkleVersion() {
+        XCTAssertEqual(UpdaterConfig.buildVersion("2.55.0-beta.1"), "2.55.0.1")
+        XCTAssertEqual(UpdaterConfig.buildVersion("2.55.0-beta.2"), "2.55.0.2")
+        XCTAssertEqual(UpdaterConfig.buildVersion("2.55.0"), "2.55.0.999")
+        XCTAssertEqual(UpdaterConfig.buildVersion("2.54.0"), "2.54.0.999")
+        XCTAssertEqual(UpdaterConfig.buildVersion("2.90.0-ci.1234"), "2.90.0.0")
+        XCTAssertEqual(UpdaterConfig.buildVersion("2.90.0-beta.998"), "2.90.0.998")
+        XCTAssertEqual(UpdaterConfig.buildVersion("2.90.0-rc.5"), "2.90.0.5")
+        XCTAssertEqual(UpdaterConfig.buildVersion("9999.999.999"), "9999.999.999.999")
+        XCTAssertEqual(UpdaterConfig.buildVersion("0.0.1"), "0.0.1.999")
+        XCTAssertEqual(UpdaterConfig.buildVersion("1.2.3-x-y.7"), "1.2.3.7")
+        XCTAssertEqual(UpdaterConfig.buildVersion("02.090.000-beta.007"), "2.90.0.7")
     }
 
-    /// What the script refuses has no build number (its list, shapes its pattern refuses, and non-ASCII digits).
-    func testUnusableVersionsHaveNoBuildNumber() {
+    /// What the script refuses has no build version (its list, shapes its pattern refuses, and non-ASCII digits).
+    func testUnusableVersionsHaveNoBuildVersion() {
         for bad in ["v2.90.0", "2.90", "", "2.90.0-beta.999", "2.90.0-beta.0", "2.90.0-rc", "2.1000.0", "2.1.1000",
                     "2.90.0-beta.0001", "10000.0.0", "2.90.0-", "2.90.0-ci.", "2..0", "2.90.0.1", " 2.90.0",
                     "2.90.0-beta 1", "2.90.0-beta_1", "\u{0661}.2.3", "2.90.0-beta.\u{0661}", "2.90.0-\u{0661}.7"] {
-            XCTAssertTrue(UpdaterConfig.buildNumber(bad) == nil, "\(bad) has a build number")
+            XCTAssertTrue(UpdaterConfig.buildVersion(bad) == nil, "\(bad) has a build version")
         }
+    }
+
+    // MARK: - WinSparkle's comparison (QA q1612)
+
+    /// Every build version is four digit runs split by periods, each within Int32 (WinSparkle reads a run with atoi).
+    func testEveryDigitRunOfTheBuildVersionFitsWinSparklesAtoi() {
+        for version in ["9999.999.999", "9999.999.999-beta.998", "9999.999.999-ci.4294967296", "2.199.0", "2.147.483",
+                        "0.0.0-ci.1"] {
+            let runs = Self.split(UpdaterConfig.buildVersion(version) ?? "")
+            XCTAssertEqual(runs.count, 7, version)
+            for (offset, run) in runs.enumerated() {
+                let first = run.first.map(Self.kind)
+                if offset % 2 == 1 {
+                    XCTAssertTrue(run == [UInt8(ascii: ".")], "\(version): run \(offset) is not a period")
+                } else {
+                    XCTAssertTrue(first == .number, "\(version): run \(offset) is not a number")
+                    XCTAssertTrue(run.count <= 10 && (Int64(String(decoding: run, as: UTF8.self)) ?? .max) <= Int64(Int32.max),
+                                  "\(version): run \(offset) is past Int32.max")
+                }
+            }
+        }
+    }
+
+    /// The port, on the cases WinSparkle's own comments name, and the old single integer saturating past INT_MAX.
+    func testThePortOfWinSparklesCompareVersions() {
+        XCTAssertEqual(Self.split("1.20rc3").map { String(decoding: $0, as: UTF8.self) }, ["1", ".", "20", "rc", "3"])
+        XCTAssertEqual(Self.split("1..2").map { String(decoding: $0, as: UTF8.self) }, ["1", ".", ".", "2"])
+        XCTAssertGreaterThan(Self.compare("1.2.0", "1.2rc1"), 0)
+        XCTAssertLessThan(Self.compare("1.2rc1", "1.2.0"), 0)
+        XCTAssertGreaterThan(Self.compare("1.5", "1.5b3"), 0)
+        XCTAssertGreaterThan(Self.compare("1.5.1", "1.5"), 0)
+        XCTAssertLessThan(Self.compare("1.5", "1.5.1"), 0)
+        XCTAssertEqual(Self.compare("1.10", "1.10"), 0)
+        XCTAssertGreaterThan(Self.compare("1.10", "1.9"), 0)
+        // QA q1612: (MAJ*1e6 + MIN*1e3 + PAT)*1000 + PRE for 2.199.0 and 2.200.0 both read as INT_MAX.
+        XCTAssertEqual(Self.compare("2147483647", "2147483648"), 0)
+        XCTAssertEqual(Self.compare("2199000999", "2200000999"), 0)
+    }
+
+    /// ci < beta.1 < beta.2 < release < the next version's ci, also past 2.147.483 where the integer saturated.
+    func testWinSparkleOrdersCIBetaReleaseAndTheNextVersion() {
+        let chains = [
+            ["2.90.0-ci.1234", "2.90.0-beta.1", "2.90.0-beta.2", "2.90.0-rc.3", "2.90.0", "2.91.0-ci.1", "2.91.0"],
+            ["2.147.483", "2.199.0-ci.9", "2.199.0-beta.1", "2.199.0-beta.998", "2.199.0", "2.199.1-ci.1", "2.200.0",
+             "3.0.0-beta.1", "3.0.0", "10.0.0", "9999.999.999"],
+            ["0.0.1", "0.1.0", "0.10.0", "1.0.0"],
+        ]
+        for chain in chains {
+            for (older, newer) in zip(chain, chain.dropFirst()) {
+                guard let a = UpdaterConfig.buildVersion(older), let b = UpdaterConfig.buildVersion(newer) else {
+                    XCTFail("\(older) or \(newer) has no build version")
+                    continue
+                }
+                XCTAssertLessThan(Self.compare(a, b), 0, "\(a) (\(older)) is not below \(b) (\(newer))")
+                XCTAssertGreaterThan(Self.compare(b, a), 0, "\(b) (\(newer)) is not above \(a) (\(older))")
+            }
+        }
+        XCTAssertEqual(Self.compare(UpdaterConfig.buildVersion("2.90.0-ci.1") ?? "", UpdaterConfig.buildVersion("2.90.0-ci.2") ?? "x"), 0)
+    }
+
+    /// A port of WinSparkle 0.9.4's version comparison (src/updatechecker.cpp: ClassifyChar, SplitVersionString,
+    /// UpdateChecker::CompareVersions, itself after Sparkle's SUStandardVersionComparator), reconstructed from memory of
+    /// that source, not copied; scripts/windows_appcast_test.py holds the same port. WinSparkle offers an item only when
+    /// compare(the app's build version, the item's sparkle:version) < 0. It works on the bytes (std::string).
+    private enum RunKind { case number, period, string }
+
+    private static func kind(_ c: UInt8) -> RunKind {
+        if c == UInt8(ascii: ".") { return .period }
+        if c >= UInt8(ascii: "0") && c <= UInt8(ascii: "9") { return .number }
+        return .string
+    }
+
+    /// Runs of one kind; every period is a run of its own.
+    private static func split(_ version: String) -> [[UInt8]] {
+        let bytes = Array(version.utf8)
+        guard let first = bytes.first else { return [] }
+        var parts: [[UInt8]] = []
+        var run = [first]
+        var previous = kind(first)
+        for c in bytes.dropFirst() {
+            let current = kind(c)
+            if current != previous || previous == .period {
+                parts.append(run)
+                run = [c]
+            } else {
+                run.append(c)
+            }
+            previous = current
+        }
+        parts.append(run)
+        return parts
+    }
+
+    /// MSVC atoi on a run of ASCII digits: past INT_MAX it returns INT_MAX.
+    private static func atoi(_ run: [UInt8]) -> Int64 {
+        var value: Int64 = 0
+        for c in run { value = min(value * 10 + Int64(c - UInt8(ascii: "0")), Int64(Int32.max)) }
+        return value
+    }
+
+    /// <0, 0 or >0 as WinSparkle's CompareVersions(a, b).
+    private static func compare(_ a: String, _ b: String) -> Int {
+        let partsA = split(a), partsB = split(b)
+        for (x, y) in zip(partsA, partsB) {
+            guard let fx = x.first, let fy = y.first else { continue }
+            let tx = kind(fx), ty = kind(fy)
+            if tx == ty {
+                if tx == .string, x != y { return x.lexicographicallyPrecedes(y) ? -1 : 1 }
+                if tx == .number, atoi(x) != atoi(y) { return atoi(x) < atoi(y) ? -1 : 1 }
+            } else if tx != .string && ty == .string {
+                return 1   // 1.2.0 > 1.2rc1
+            } else if tx == .string {
+                return -1  // 1.2rc1 < 1.2.0
+            } else {
+                return tx == .number ? 1 : -1  // a number against a period
+            }
+        }
+        if partsA.count == partsB.count { return 0 }
+        let sign = partsA.count > partsB.count ? 1 : -1
+        let longer = partsA.count > partsB.count ? partsA : partsB
+        let missing = longer.dropFirst(min(partsA.count, partsB.count)).first?.first.map(kind)
+        return missing == .string ? -sign : sign  // 1.5 > 1.5b3, 1.5.1 > 1.5
     }
 
     // MARK: - The launch decision
@@ -99,9 +223,9 @@ final class WindowsUpdaterTests: XCTestCase {
 
     func testAPackagedVersionStartsTheUpdater() {
         XCTAssertEqual(UpdaterConfig.plan(environment: [:], versionFile: data("2.90.0-beta.1\n")),
-                       .start(version: "2.90.0-beta.1", build: "2090000001"))
+                       .start(version: "2.90.0-beta.1", build: "2.90.0.1"))
         XCTAssertEqual(UpdaterConfig.plan(environment: ["PATH": "C:\\Windows"], versionFile: data("\u{FEFF}2.90.0\r\n")),
-                       .start(version: "2.90.0", build: "2090000999"))
+                       .start(version: "2.90.0", build: "2.90.0.999"))
     }
 
     /// A test run (PROSPER_DATA_ROOT set) never starts it, even with a good version; an empty value is not a test run.
@@ -109,7 +233,7 @@ final class WindowsUpdaterTests: XCTestCase {
         let plan = UpdaterConfig.plan(environment: ["PROSPER_DATA_ROOT": "C:\\runner\\temp"], versionFile: data("2.90.0"))
         XCTAssertEqual(plan, .off("PROSPER_DATA_ROOT is set (a test run): no registry key, no live feed"))
         XCTAssertEqual(UpdaterConfig.plan(environment: ["PROSPER_DATA_ROOT": ""], versionFile: data("2.90.0")),
-                       .start(version: "2.90.0", build: "2090000999"))
+                       .start(version: "2.90.0", build: "2.90.0.999"))
         XCTAssertEqual(UpdaterConfig.testRunVariable, "PROSPER_DATA_ROOT")
     }
 
@@ -296,6 +420,27 @@ final class WindowsUpdaterTests: XCTestCase {
         XCTAssertTrue(fetch != nil && build != nil && fetch! < build!, "WinSparkle is fetched after the build that needs it")
         XCTAssertEqual(workflow.filter { $0.contains("'version.txt'") },
                        ["[System.IO.File]::WriteAllText((Join-Path $stage 'version.txt'), \"$env:PROSPER_VERSION`n\", [System.Text.UTF8Encoding]::new($false))"])
+    }
+
+    /// QA q1612: the installed self-test must log a dotted build version of this package's X.Y.Z, and the Windows feed
+    /// is merged by windows_appcast.py (dotted sparkle:version), never by the Mac's integer merge_appcast.py.
+    func testTheWorkflowsCheckAndMergeTheDottedBuildVersion() throws {
+        let core = try lines(".github", "workflows", "windows-core.yml")
+        XCTAssertEqual(core.filter { $0.hasPrefix("$build = [regex]::Match($stderr, ") },
+                       [#"$build = [regex]::Match($stderr, [regex]::Escape($gives) + '(\d{1,4})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\)')"#])
+        XCTAssertTrue(core.contains { $0.hasPrefix("if (-not $build.Success) { throw ") })
+        XCTAssertTrue(core.contains { $0.hasPrefix("foreach ($i in 1..3) { if ([int]$build.Groups[$i].Value -ne [int]$core.Groups[$i].Value) { throw ") })
+
+        let release = try lines(".github", "workflows", "release.yml")
+        XCTAssertEqual(release.filter { $0.contains("scripts/merge_appcast.py") && !$0.hasPrefix("#") },
+                       ["python3 scripts/merge_appcast.py canonical.xml dist/appcast.xml dist/appcast.xml"],
+                       "merge_appcast.py merges a feed other than the Mac's")
+        XCTAssertEqual(release.filter { $0.contains("\"${CANONICAL_ARGS[@]}\"") },
+                       [#"--out dist-windows/appcast-windows.xml "${PUBKEY_ARGS[@]}" "${CANONICAL_ARGS[@]}""#])
+        XCTAssertTrue(release.contains("CANONICAL_ARGS=(--canonical canonical-windows.xml)"))
+        let fetched = release.firstIndex { $0.contains("-p appcast-windows.xml -O canonical-windows.xml") }
+        let signed = release.firstIndex(of: "python3 -I -B scripts/windows_appcast.py \\")
+        XCTAssertTrue(fetched != nil && signed != nil && fetched! < signed!, "the canonical feed is fetched after the merge")
     }
 
     /// The installer is not built without WinSparkle.dll and version.txt in the stage, and the uninstaller deletes

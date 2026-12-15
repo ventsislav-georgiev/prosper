@@ -9,7 +9,6 @@ import base64
 import os
 import plistlib
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -125,23 +124,151 @@ class DecodeSeedTests(unittest.TestCase):
             wa.decode_seed("QUJD!REVG")
 
 
-class BuildNumberTests(unittest.TestCase):
-    def test_matches_bundle_sh(self):
-        # The examples in bundle.sh's comment.
-        self.assertEqual(wa.build_number("2.55.0-beta.1"), 2055000001)
-        self.assertEqual(wa.build_number("2.55.0-beta.2"), 2055000002)
-        self.assertEqual(wa.build_number("2.55.0"), 2055000999)
-        self.assertEqual(wa.build_number("2.54.0"), 2054000999)
+INT_MAX = 2 ** 31 - 1
 
-    def test_ci_package_sorts_below_every_beta_and_release_of_its_base(self):
-        self.assertEqual(wa.build_number("2.90.0-ci.1234"), 2090000000)
-        self.assertLess(wa.build_number("2.90.0-ci.1234"), wa.build_number("2.90.0-beta.1"))
+
+# A port of WinSparkle 0.9.4's version comparison (src/updatechecker.cpp: ClassifyChar, SplitVersionString,
+# UpdateChecker::CompareVersions, itself a port of Sparkle's SUStandardVersionComparator), reconstructed from memory of
+# that source, not copied from it. WinSparkle offers an item only when CompareVersions(app build version, item
+# sparkle:version) < 0. UpdaterTests.swift (WindowsUpdaterTests) holds the same port.
+NUMBER, PERIOD, STRING = "number", "period", "string"
+
+
+def classify(c):
+    if c == ".":
+        return PERIOD
+    if "0" <= c <= "9":
+        return NUMBER
+    return STRING
+
+
+def split_version(version):
+    """Runs of one class; every period is a run of its own ("1.20rc3" -> 1 . 20 rc 3, "1..2" -> 1 . . 2)."""
+    if not version:
+        return []
+    parts, run, prev = [], version[0], classify(version[0])
+    for c in version[1:]:
+        kind = classify(c)
+        if kind != prev or prev == PERIOD:
+            parts.append(run)
+            run = c
+        else:
+            run += c
+        prev = kind
+    parts.append(run)
+    return parts
+
+
+def atoi(run):
+    """MSVC atoi on a run of digits: past INT_MAX it returns INT_MAX."""
+    return min(int(run), INT_MAX)
+
+
+def compare_versions(a, b):
+    """<0, 0 or >0 as WinSparkle's CompareVersions(a, b)."""
+    pa, pb = split_version(a), split_version(b)
+    for x, y in zip(pa, pb):
+        tx, ty = classify(x[0]), classify(y[0])
+        if tx == ty:
+            if tx == STRING and x != y:
+                return -1 if x < y else 1
+            if tx == NUMBER and atoi(x) != atoi(y):
+                return -1 if atoi(x) < atoi(y) else 1
+        elif tx != STRING and ty == STRING:
+            return 1    # 1.2.0 > 1.2rc1
+        elif tx == STRING:
+            return -1   # 1.2rc1 < 1.2.0
+        else:
+            return 1 if tx == NUMBER else -1  # a number against a period
+    if len(pa) == len(pb):
+        return 0
+    longer, sign = (pa, 1) if len(pa) > len(pb) else (pb, -1)
+    if classify(longer[min(len(pa), len(pb))][0]) == STRING:
+        return -sign  # 1.5 > 1.5b3: the longer one is a pre-release
+    return sign       # 1.5.1 > 1.5
+
+
+def legacy_integer(version):
+    """The single-integer sparkle:version before QA q1612: (MAJ*1e6 + MIN*1e3 + PAT)*1000 + PRE."""
+    major, minor, patch, pre = wa.build_parts(version)
+    return str((major * 1000000 + minor * 1000 + patch) * 1000 + pre)
+
+
+class CompareVersionsPortTests(unittest.TestCase):
+    """The port against the cases WinSparkle's own comments name."""
+
+    def test_the_port_on_winsparkle_s_own_examples(self):
+        self.assertEqual(split_version("1.20rc3"), ["1", ".", "20", "rc", "3"])
+        self.assertEqual(split_version("1..2"), ["1", ".", ".", "2"])
+        self.assertGreater(compare_versions("1.2.0", "1.2rc1"), 0)
+        self.assertLess(compare_versions("1.2rc1", "1.2.0"), 0)
+        self.assertGreater(compare_versions("1.5", "1.5b3"), 0)
+        self.assertGreater(compare_versions("1.5.1", "1.5"), 0)
+        self.assertLess(compare_versions("1.5", "1.5.1"), 0)
+        self.assertEqual(compare_versions("1.10", "1.10"), 0)
+        self.assertGreater(compare_versions("1.10", "1.9"), 0)
+
+    def test_atoi_saturates_so_the_old_integers_past_int_max_compare_equal(self):
+        # QA q1612: 2.147.483 and everything after it read as INT_MAX, so 2.199.0 never sees 2.200.0.
+        self.assertEqual(compare_versions("2147483647", "2147483648"), 0)
+        self.assertEqual(legacy_integer("2.199.0"), "2199000999")
+        self.assertEqual(compare_versions(legacy_integer("2.199.0"), legacy_integer("2.200.0")), 0)
+        self.assertEqual(compare_versions(legacy_integer("2.147.483"), legacy_integer("3.0.0")), 0)
+
+
+class BuildVersionTests(unittest.TestCase):
+    def test_the_dotted_form(self):
+        self.assertEqual(wa.build_version("2.55.0-beta.1"), "2.55.0.1")
+        self.assertEqual(wa.build_version("2.55.0-beta.2"), "2.55.0.2")
+        self.assertEqual(wa.build_version("2.55.0"), "2.55.0.999")
+        self.assertEqual(wa.build_version("2.54.0"), "2.54.0.999")
+        self.assertEqual(wa.build_version("2.90.0-ci.1234"), "2.90.0.0")
+        self.assertEqual(wa.build_version("2.90.0-beta.998"), "2.90.0.998")
+        self.assertEqual(wa.build_version("2.90.0-rc.5"), "2.90.0.5")
+        self.assertEqual(wa.build_version("9999.999.999"), "9999.999.999.999")
+        self.assertEqual(wa.build_version("0.0.1"), "0.0.1.999")
+        self.assertEqual(wa.build_version("1.2.3-x-y.7"), "1.2.3.7")
+        self.assertEqual(wa.build_version("02.090.000-beta.007"), "2.90.0.7")
+
+    def test_every_digit_run_fits_winsparkle_s_atoi(self):
+        for version in ["9999.999.999", "9999.999.999-beta.998", "9999.999.999-ci.4294967296", "2.199.0",
+                        "2.147.483", "0.0.0-ci.1"]:
+            with self.subTest(version=version):
+                runs = split_version(wa.build_version(version))
+                self.assertEqual(len(runs), 7)
+                self.assertEqual(runs[1::2], ["."] * 3)
+                for run in runs[0::2]:
+                    self.assertEqual(classify(run[0]), NUMBER)
+                    self.assertLessEqual(int(run), INT_MAX)
+
+    def test_winsparkle_orders_ci_beta_release_and_the_next_version(self):
+        for chain in [
+            ["2.90.0-ci.1234", "2.90.0-beta.1", "2.90.0-beta.2", "2.90.0-rc.3", "2.90.0", "2.91.0-ci.1", "2.91.0"],
+            # Past 2.147.483, where the single integer saturated.
+            ["2.147.483", "2.199.0-ci.9", "2.199.0-beta.1", "2.199.0-beta.998", "2.199.0", "2.199.1-ci.1",
+             "2.200.0", "3.0.0-beta.1", "3.0.0", "10.0.0", "9999.999.999"],
+            ["0.0.1", "0.1.0", "0.10.0", "1.0.0"],
+        ]:
+            builds = [wa.build_version(v) for v in chain]
+            for (va, a), (vb, b) in zip(zip(chain, builds), zip(chain[1:], builds[1:])):
+                with self.subTest(older=va, newer=vb):
+                    self.assertLess(compare_versions(a, b), 0, f"{a} is not below {b}")
+                    self.assertGreater(compare_versions(b, a), 0, f"{b} is not above {a}")
+                    self.assertLess(wa.build_parts(va), wa.build_parts(vb))
+        self.assertEqual(compare_versions(wa.build_version("2.90.0-ci.1"), wa.build_version("2.90.0-ci.2")), 0)
+
+    def test_an_old_integer_item_outranks_the_dotted_versions_after_it(self):
+        # Why merge_feed rewrites the published items: the old 2.90.0 item would be offered to a 2.91.0 install. From
+        # 1.0.0 on the old integer's first run (at least 1000000999) is above any dotted MAJ (at most 9999).
+        self.assertGreater(compare_versions(legacy_integer("2.90.0"), wa.build_version("2.91.0")), 0)
+        self.assertGreater(compare_versions(legacy_integer("1.0.0"), wa.build_version("9999.999.999")), 0)
 
     def test_unusable_versions_are_refused(self):
         for bad in ["v2.90.0", "2.90", "", "2.90.0-beta.999", "2.90.0-beta.0", "2.90.0-rc", "2.1000.0", "2.1.1000",
-                    "2.90.0-beta.0001"]:
+                    "2.90.0-beta.0001", "10000.0.0", "2.90.0.1", "٢.90.0", "2.90.0-beta.١",
+                    "2.90.0-ci.١", "2.90.0-١.7"]:
             with self.subTest(bad=bad), self.assertRaises(wa.AppcastError):
-                wa.build_number(bad)
+                wa.build_version(bad)
 
 
 class AppcastXmlTests(unittest.TestCase):
@@ -153,7 +280,7 @@ class AppcastXmlTests(unittest.TestCase):
 
     def test_beta_item(self):
         item = self.item("2.90.0-beta.1")
-        self.assertEqual(item.findtext(SP + "version"), "2090000001")
+        self.assertEqual(item.findtext(SP + "version"), "2.90.0.1")
         self.assertEqual(item.findtext(SP + "shortVersionString"), "2.90.0-beta.1")
         self.assertEqual(item.findtext(SP + "channel"), "beta")
         enc = item.find("enclosure")
@@ -164,26 +291,47 @@ class AppcastXmlTests(unittest.TestCase):
 
     def test_stable_item_has_no_channel(self):
         item = self.item("2.90.0")
-        self.assertEqual(item.findtext(SP + "version"), "2090000999")
+        self.assertEqual(item.findtext(SP + "version"), "2.90.0.999")
         self.assertTrue(item.find(SP + "channel") is None)
 
 
 class MainTests(Base):
-    def run_main(self, secret, pub, version="2.90.0-beta.1"):
+    def run_main(self, secret, pub, version="2.90.0-beta.1", extra=()):
         setup = self.file("Prosper-Setup.exe", b"MZ fake installer bytes")
         out = os.path.join(self.dir, "appcast-windows.xml")
         os.environ["SPARKLE_PRIVATE_KEY"] = secret
         self.addCleanup(os.environ.pop, "SPARKLE_PRIVATE_KEY", None)
         rc = wa.main(["--installer", setup, "--version", version, "--url", URL, "--out", out,
-                      "--plist", self.plist(pub)])
+                      "--plist", self.plist(pub)] + list(extra))
         return rc, setup, out
 
     def test_writes_a_signed_item_that_verifies(self):
         rc, setup, out = self.run_main(b64(SEED1), PUB1)
         self.assertEqual(rc, 0)
+        items = ET.parse(out).getroot().find("channel").findall("item")
+        self.assertEqual(len(items), 1)
         enc = ET.parse(out).getroot().find("channel/item/enclosure")
         self.assertEqual(enc.get("length"), str(os.path.getsize(setup)))
         self.assertTrue(wa.verify(PUB1, setup, base64.b64decode(enc.get(SP + "edSignature"))))
+
+    def test_canonical_merges_the_signed_item_into_the_published_feed(self):
+        canonical = self.file("canonical-windows.xml", MergeTests.feed(self, ("2.89.0", "2089000999", b64(SIG2))))
+        rc, setup, out = self.run_main(b64(SEED1), PUB1, extra=["--canonical", canonical])
+        self.assertEqual(rc, 0)
+        items = ET.parse(out).getroot().find("channel").findall("item")
+        self.assertEqual([(i.findtext(SP + "shortVersionString"), i.findtext(SP + "version")) for i in items],
+                         [("2.90.0-beta.1", "2.90.0.1"), ("2.89.0", "2.89.0.999")])
+        sig = items[0].find("enclosure").get(SP + "edSignature") if items else ""
+        self.assertTrue(wa.verify(PUB1, setup, base64.b64decode(sig)))
+
+    def test_a_canonical_feed_that_cannot_be_read_or_parsed_writes_nothing(self):
+        for name, data in [("missing.xml", None), ("broken.xml", b"<rss><channel>")]:
+            path = os.path.join(self.dir, name) if data is None else self.file(name, data)
+            with self.subTest(name=name), _Stderr() as err:
+                rc, _, out = self.run_main(b64(SEED1), PUB1, extra=["--canonical", path])
+            self.assertEqual(rc, 1)
+            self.assertFalse(os.path.exists(out))
+            self.assertIn("windows_appcast: ", err.text)
 
     def test_a_key_that_is_not_the_pinned_key_writes_nothing(self):
         with _Stderr() as err:
@@ -260,19 +408,82 @@ class MainTests(Base):
 
 
 class MergeTests(Base):
-    """merge_appcast.py, unchanged, keeps the Windows item whole and orders it by its integer sparkle:version."""
+    """merge_feed: the new item folded into the published Windows feed, every item on the dotted sparkle:version."""
 
-    def test_merge_keeps_the_windows_enclosure(self):
-        old = self.file("canonical.xml", wa.appcast_xml("2.89.0", URL.replace("2.90.0-beta.1", "2.89.0"), 1, b64(SIG2)))
-        new = self.file("new.xml", wa.appcast_xml("2.90.0-beta.1", URL, 12345, b64(SIG1)))
-        out = os.path.join(self.dir, "out.xml")
-        subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "merge_appcast.py"), old, new, out],
-                       check=True, capture_output=True)
-        items = ET.parse(out).getroot().find("channel").findall("item")
-        self.assertEqual([i.findtext(SP + "shortVersionString") for i in items], ["2.90.0-beta.1", "2.89.0"])
-        enc = items[0].find("enclosure")
-        self.assertEqual(enc.get(SP + "os"), "windows")
-        self.assertEqual(enc.get(SP + "edSignature"), b64(SIG1))
+    def feed(self, *items):
+        """A published feed of (shortVersionString or None, sparkle:version or None, signature) items, as an older
+        windows_appcast.py wrote them."""
+        rss = ET.Element("rss", {"version": "2.0"})
+        channel = ET.SubElement(rss, "channel")
+        ET.SubElement(channel, "title").text = "Prosper"
+        for short, version, sig in items:
+            item = ET.SubElement(channel, "item")
+            if version is not None:
+                ET.SubElement(item, SP + "version").text = version
+            if short is not None:
+                ET.SubElement(item, SP + "shortVersionString").text = short
+            ET.SubElement(item, "enclosure", {"url": URL, SP + "os": "windows", SP + "edSignature": sig})
+        return ET.tostring(rss, encoding="utf-8", xml_declaration=True)
+
+    def merge(self, canonical, new_version="2.90.0-beta.1", sig=b64(SIG1)):
+        lines = []
+        out = wa.merge_feed(wa.appcast_xml(new_version, URL, 12345, sig), canonical, lines.append)
+        items = ET.fromstring(out).find("channel").findall("item")
+        return [(i.findtext(SP + "shortVersionString"), i.findtext(SP + "version"),
+                 i.find("enclosure").get(SP + "edSignature")) for i in items], lines
+
+    def test_merge_keeps_both_newest_first_with_the_windows_enclosure(self):
+        canonical = wa.appcast_xml("2.89.0", URL.replace("2.90.0-beta.1", "2.89.0"), 1, b64(SIG2))
+        items, lines = self.merge(canonical)
+        self.assertEqual(items, [("2.90.0-beta.1", "2.90.0.1", b64(SIG1)), ("2.89.0", "2.89.0.999", b64(SIG2))])
+        self.assertEqual(lines, [])
+        out = ET.fromstring(wa.merge_feed(wa.appcast_xml("2.90.0-beta.1", URL, 12345, b64(SIG1)), canonical, print))
+        self.assertEqual(out.find("channel/item/enclosure").get(SP + "os"), "windows")
+        self.assertEqual(out.findtext("channel/title"), "Prosper")
+
+    def test_an_old_integer_item_is_rewritten_from_its_short_version(self):
+        # As the feed before QA q1612 held them: 2.89.0 would otherwise outrank the new 2.90.0-beta.1 under WinSparkle.
+        canonical = self.feed(("2.89.0", "2089000999", b64(SIG2)), ("2.89.0-beta.2", "2089000002", b64(SIG2)))
+        items, lines = self.merge(canonical)
+        self.assertEqual([(s, v) for s, v, _ in items],
+                         [("2.90.0-beta.1", "2.90.0.1"), ("2.89.0", "2.89.0.999"), ("2.89.0-beta.2", "2.89.0.2")])
+        self.assertEqual(lines, ["rewrote the canonical item 2.89.0: sparkle:version '2089000999' -> 2.89.0.999",
+                                 "rewrote the canonical item 2.89.0-beta.2: sparkle:version '2089000002' -> 2.89.0.2"])
+        for _, version, _ in items:
+            self.assertLessEqual(compare_versions(version, "2.90.0.1"), 0, version)
+
+    def test_items_without_a_usable_short_version_or_a_version_are_dropped(self):
+        canonical = self.feed((None, "2089000999", b64(SIG2)), ("garbage", "2.89.0.999", b64(SIG2)),
+                              ("2.88.0", None, b64(SIG2)), ("2.87.0", "2.87.0.999", b64(SIG2)))
+        items, lines = self.merge(canonical)
+        self.assertEqual([(s, v) for s, v, _ in items], [("2.90.0-beta.1", "2.90.0.1"), ("2.87.0", "2.87.0.999")])
+        self.assertEqual(lines, ["dropped a canonical item: no usable shortVersionString ('')",
+                                 "dropped a canonical item: no usable shortVersionString ('garbage')",
+                                 "dropped the canonical item 2.88.0: no sparkle:version"])
+
+    def test_the_new_item_wins_a_tie(self):
+        # The same version published before (a re-run), once as the old integer: the new signature is kept.
+        canonical = self.feed(("2.90.0-beta.1", "2090000001", b64(SIG2)), ("2.89.0", "2.89.0.999", b64(SIG2)))
+        items, _ = self.merge(canonical)
+        self.assertEqual(items, [("2.90.0-beta.1", "2.90.0.1", b64(SIG1)), ("2.89.0", "2.89.0.999", b64(SIG2))])
+
+    def test_the_newest_ten_are_kept_in_winsparkle_order(self):
+        # 2.9.0 < 2.10.0 < 2.100.0 by number, not by text.
+        olds = [f"2.{m}.0" for m in [9, 10, 100, 11, 12, 13, 14, 15, 16, 17, 18]]
+        canonical = self.feed(*[(v, wa.build_version(v), b64(SIG2)) for v in olds])
+        items, _ = self.merge(canonical, new_version="2.99.0-ci.5")
+        self.assertEqual([s for s, _, _ in items], ["2.100.0", "2.99.0-ci.5", "2.18.0", "2.17.0", "2.16.0", "2.15.0",
+                                                    "2.14.0", "2.13.0", "2.12.0", "2.11.0"])
+        self.assertEqual(wa.KEEP, 10)
+
+    def test_a_canonical_feed_that_is_not_an_appcast_is_an_error(self):
+        new = wa.appcast_xml("2.90.0-beta.1", URL, 12345, b64(SIG1))
+        with self.assertRaisesRegex(wa.AppcastError, "the canonical feed is not XML"):
+            wa.merge_feed(new, b"<rss><channel>", print)
+        with self.assertRaisesRegex(wa.AppcastError, "the canonical feed has no <channel>"):
+            wa.merge_feed(new, b"<rss version='2.0'/>", print)
+        with self.assertRaisesRegex(wa.AppcastError, "the new feed has no <channel>"):
+            wa.merge_feed(b"<rss/>", wa.appcast_xml("2.89.0", URL, 1, b64(SIG2)), print)
 
 
 class _Stderr:

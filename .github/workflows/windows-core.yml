@@ -399,9 +399,14 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "installed Prosper.exe --selftest exited $($p.ExitCode)" }
           if (-not $stdout.StartsWith('selftest ok:')) { throw "installed Prosper.exe --selftest printed '$stdout'" }
           # #2595: the installed WinSparkle.dll loaded (the ok line's "updater") and the installed version.txt parses
-          # to this package's version, which the shell hands WinSparkle.
+          # to this package's version, which the shell hands WinSparkle. Its build version is MAJ.MIN.PAT.PRE of that
+          # version, every number within WinSparkle's atoi (QA q1612: one integer past INT_MAX compared equal).
           $gives = "updater: version.txt gives $env:PROSPER_VERSION (build "
           if (-not $stderr.Contains($gives)) { throw "installed Prosper.exe --selftest did not log '$gives...'" }
+          $build = [regex]::Match($stderr, [regex]::Escape($gives) + '(\d{1,4})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\)')
+          if (-not $build.Success) { throw "installed Prosper.exe --selftest logged no MAJ.MIN.PAT.PRE build version after '$gives'" }
+          $core = [regex]::Match($env:PROSPER_VERSION, '^(\d+)\.(\d+)\.(\d+)')
+          foreach ($i in 1..3) { if ([int]$build.Groups[$i].Value -ne [int]$core.Groups[$i].Value) { throw "build version $($build.Value) is not $env:PROSPER_VERSION's X.Y.Z" } }
 
           # #2608 (QA q1608 n2): the tray's "Start at login" value, as LoginItem writes it; the uninstaller must delete it.
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
