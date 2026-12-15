@@ -18,10 +18,8 @@ pipeline matches on the `vX.Y.Z` substring and never prints the heading line, so
 never leaks into release notes. When you start the next version's draft, drop the
 tag from the now-released section and put it on the new top draft.
 
-## v2.199.0 *(unreleased)*
+## v2.200.0 *(unreleased)*
 
-- Agent Account Pool: new sessions now stay off an account that is spending its weekly limit faster than its week runs
-  out, and a session whose startup check one account refuses now starts on another account instead of failing. (#2556)
 - Extensions: an extension can open its own live panel, a window per panel that updates as its data changes, with an
   optional hotkey (rebindable in Settings > Shortcuts) and an optional drop-down from the top of the screen. (#2619)
 - Extensions: a live panel can now show a board, a grid of cells holding stacks, text, values, cards, sessions,
@@ -35,6 +33,11 @@ tag from the now-released section and put it on the new top draft.
 - Agent Sessions: when two Prosper builds run at once, such as a dev build beside the installed app, only one moves
   sessions onto the bundled dch, writes the dch config and answers permission prompts. The installed Prosper always
   takes that role, and `ctl diagnostics` shows which build has it. (#2641)
+
+## v2.199.0
+
+- Agent Account Pool: new sessions now stay off an account that is spending its weekly limit faster than its week runs
+  out, and a session whose startup check one account refuses now starts on another account instead of failing. (#2556)
 
 ## v2.198.0
 
