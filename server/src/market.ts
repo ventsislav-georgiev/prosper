@@ -547,6 +547,9 @@ async function archive(c: Ctx) {
       "Content-Type": "application/zip",
       "Content-Length": String(row.size),
       "X-Archive-SHA256": row.sha256,
+      // Publisher bytes served from our domain: always a download, never sniffed or rendered (QA q1658 n1).
+      "Content-Disposition": 'attachment; filename="extension.zip"',
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

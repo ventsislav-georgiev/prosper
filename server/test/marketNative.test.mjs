@@ -307,6 +307,8 @@ test("native publish then download: rows keep the manifest, size, hash and both 
   assert.equal(res.headers.get("content-type"), "application/zip");
   assert.equal(res.headers.get("content-length"), String(a.length));
   assert.equal(res.headers.get("x-archive-sha256"), sha(a));
+  assert.equal(res.headers.get("content-disposition"), 'attachment; filename="extension.zip"');
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
   assert.deepEqual(await drain(res.body), a, "the stored bytes, streamed");
 });
 
