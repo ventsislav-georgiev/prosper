@@ -309,10 +309,10 @@
   {
    "name": "s4-guard-xray-pin-raised",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "@Published var tab = Preferences.xrayBottomTab {",
-   "new": "@Published var tab = Preferences.xrayBottomTab == .prs ? Preferences.xrayBottomTab : Preferences.xrayBottomTab {",
+   "old": "@Published var tab = EngineSettings.current.xrayBottomTab {",
+   "new": "@Published var tab = Preferences.xrayBottomTab {",
    "expect": "killed",
-   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: the Xray* bucket stays pinned at 48 until slice 5 (slice 5 drops or re-anchors this row)"
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: slice 5 removed the Xray* pin; a read back on Preferences under a listed write's name is a second xrayBottomTab hit (re-anchored by slice 5)"
   },
   {
    "name": "s4-reader-key-renamed",
@@ -365,8 +365,8 @@
   {
    "name": "s4-sidebar-width-takes-negative",
    "file": "app/Sources/ProsperApp/EngineSettings.swift",
-   "old": "n.doubleValue > 0 else { return nil }\n        return n.doubleValue",
-   "new": "true else { return nil }\n        return n.doubleValue",
+   "old": "n.doubleValue > 0 else { return nil }\n        return n.doubleValue\n    }\n\n    /// #1463",
+   "new": "true else { return nil }\n        return n.doubleValue\n    }\n\n    /// #1463",
    "expect": "killed",
    "note": "EngineHostTests reader table: a width that is not positive reads as unset"
   },
@@ -521,6 +521,142 @@
    "new": "Key.xrayGithubLookups) as? Bool ?? false",
    "expect": "killed",
    "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: unset reads on (#1623)"
+  },
+  {
+   "name": "s5-follows-theme-reads-the-app-store",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayLook.swift",
+   "old": "static var follows: Bool { EngineSettings.current.xrayFollowsTheme }",
+   "new": "static var follows: Bool { Preferences.xrayFollowsTheme }",
+   "expect": "killed",
+   "note": "EngineHostTests.testXrayReadsFollowASwappedHostStore (XrayInk.follows follows the host's store) and testNoEngineFolderUsesAPreferencesAccessor (an unlisted read)"
+  },
+  {
+   "name": "s5-sidebar-split-reads-the-app-store",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "case .sidebar: EngineSettings.current.xraySidebarFraction",
+   "new": "case .sidebar: Preferences.xraySidebarFraction",
+   "expect": "killed",
+   "note": "EngineHostTests.testXrayReadsFollowASwappedHostStore (XraySplit.stored(.sidebar) reads 0.25 from the host) and the guard (a second xraySidebarFraction hit)"
+  },
+  {
+   "name": "s5-band-width-reads-the-app-store",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "points = EngineSettings.current.xrayBandWidth(band)",
+   "new": "points = Preferences.xrayBandWidth(band)",
+   "expect": "killed",
+   "note": "EngineHostTests.testXrayReadsFollowASwappedHostStore (XrayDrawerWidth(.bottom) reads 560 then 460 from the host) and the guard (an unlisted read)"
+  },
+  {
+   "name": "s5-guard-hidden-band-read-back",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
+   "old": "&& EngineSettings.current.xrayHiddenBand == .top ? standard : f",
+   "new": "&& Preferences.xrayHiddenBand == .top ? standard : f",
+   "expect": "killed",
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: xrayHiddenBand is a listed XrayPanel write; a read under that name is a second hit"
+  },
+  {
+   "name": "s5-guard-refcard-lookups-read-back",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefCard.swift",
+   "old": "version: XrayPanels.probed?.version, lookups: EngineSettings.current.xrayGithubLookups)",
+   "new": "version: XrayPanels.probed?.version, lookups: Preferences.xrayGithubLookups)",
+   "expect": "killed",
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: an unlisted read in a moved file"
+  },
+  {
+   "name": "s5-reader-key-renamed",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "static let xrayHiddenBand = \"xrayHiddenBand\"",
+   "new": "static let xrayHiddenBand = \"xrayHidden\"",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: each name is the literal Preferences used"
+  },
+  {
+   "name": "s5-follows-theme-unset-on",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "var xrayFollowsTheme: Bool { store.bool(forKey: Key.xrayFollowsTheme) }",
+   "new": "var xrayFollowsTheme: Bool { store.object(forKey: Key.xrayFollowsTheme) as? Bool ?? true }",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: #2041 off when unset"
+  },
+  {
+   "name": "s5-docked-unset-off",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "Key.xrayDocked) as? Bool ?? true",
+   "new": "Key.xrayDocked) as? Bool ?? false",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: #2055 on when unset"
+  },
+  {
+   "name": "s5-band-placement-keys-swapped",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "band == .top ? Key.xrayPlacementTop : Key.xrayPlacementBottom",
+   "new": "band == .top ? Key.xrayPlacementBottom : Key.xrayPlacementTop",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: top stored quake, bottom sidebar, each read under its own key"
+  },
+  {
+   "name": "s5-quake-keys-swapped",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "band == .top ? Key.xrayQuakeFractionTop : Key.xrayQuakeFractionBottom",
+   "new": "band == .top ? Key.xrayQuakeFractionBottom : Key.xrayQuakeFractionTop",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: Quake top 0.3, bottom 0.6"
+  },
+  {
+   "name": "s5-split-fraction-takes-a-bool",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }\n        return n.doubleValue",
+   "new": "n.doubleValue.isFinite else { return nil }\n        return n.doubleValue",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: a stored Bool is not a split fraction"
+  },
+  {
+   "name": "s5-drawer-width-takes-negative",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "n.doubleValue > 0 else { return nil }\n        return n.doubleValue\n    }\n\n    /// #2066",
+   "new": "true else { return nil }\n        return n.doubleValue\n    }\n\n    /// #2066",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: a bottom width of -1 reads as unset (the top's) and not set"
+  },
+  {
+   "name": "s5-bottom-width-own-key-only",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "drawerWidth(band == .top ? Key.xrayDrawerWidth : Key.xrayDrawerWidthBottom) != nil",
+   "new": "drawerWidth(Key.xrayDrawerWidth) != nil",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: with only the top's width stored, the bottom's is not set"
+  },
+  {
+   "name": "s5-top-collapsed-unset-on",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "Key.xrayTopCollapsed) as? Bool ?? false",
+   "new": "Key.xrayTopCollapsed) as? Bool ?? true",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: #2332 not folded when unset"
+  },
+  {
+   "name": "s5-bottom-tab-skips-the-migration",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "migrateXrayTabs(); return XrayBottomTab(rawValue:",
+   "new": "return XrayBottomTab(rawValue:",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: a stored Questions last tab moves to the bottom pane on the bottom tab's read"
+  },
+  {
+   "name": "s5-drawer-open-seed-ignores-the-old-setting",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "let v = store.object(forKey: Key.xrayOpenWithNewSessions) as? Bool ?? true",
+   "new": "let v = true",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: the dropped setting stored off seeds a closed drawer"
+  },
+  {
+   "name": "s5-drawer-open-seed-not-stored",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "store.set(v, forKey: Key.xrayDrawerOpen)",
+   "new": "_ = Key.xrayDrawerOpen",
+   "expect": "killed",
+   "note": "EngineHostTests reader table: the seeded value is written once into the store read"
   }
  ],
  "refused": [

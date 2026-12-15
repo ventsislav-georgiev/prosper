@@ -245,6 +245,16 @@ final class EngineHostTests: XCTestCase {
             (K.agentWindowRoundedCorners, "agentWindowRoundedCorners"), (K.agentWindowKeepsLastScreen, "agentWindowKeepsLastScreen"),
             (K.agentSidebarMode, "agentSidebarMode"), (K.agentSidebarWidth, "agentSidebarWidth"),
             (K.agentTerminalColours, "agentTerminalColours"), (K.xrayLastTab, "xrayLastTab"), (K.xrayBottomTab, "xrayBottomTab"),
+            // #2652 slice 5: the AgentWindow folder's X-ray files.
+            (K.xrayFollowsTheme, "xrayFollowsTheme"), (K.xrayHideAgentMessages, "xrayHideAgentMessages"),
+            (K.xrayDocked, "xrayDocked"), (K.xrayPlacement, "xrayPlacement"), (K.xrayPlacementTop, "xrayPlacementTop"),
+            (K.xrayPlacementBottom, "xrayPlacementBottom"), (K.xrayHiddenBand, "xrayHiddenBand"),
+            (K.xraySidebarFraction, "xraySidebarFraction"), (K.xrayDockBottomFraction, "xrayDockBottomFraction"),
+            (K.xrayQuakeFractionTop, "xrayQuakeFractionTop"), (K.xrayQuakeFractionBottom, "xrayQuakeFractionBottom"),
+            (K.xrayDrawerOpen, "xrayDrawerOpen"), (K.xrayOpenWithNewSessions, "xrayOpenWithNewSessions"),
+            (K.xrayRemembered, "xrayRemembered"), (K.xrayDrawerWidth, "xrayDrawerWidth"),
+            (K.xrayDrawerWidthBottom, "xrayDrawerWidthBottom"), (K.xrayBottomFraction, "xrayBottomFraction"),
+            (K.xrayTopCollapsed, "xrayTopCollapsed"),
         ]
         defer { for (_, k) in names { s.removeObject(forKey: k) } }
         for (name, literal) in names { XCTAssertEqual(name, literal, "the name Preferences used") }
@@ -313,6 +323,29 @@ final class EngineHostTests: XCTestCase {
         XCTAssertTrue(s.object(forKey: "xrayBottomTab") == nil, "nothing to migrate: nothing written")
         XCTAssertEqual(EngineSettings.agentWindowTerminalFontRange, 8.0...32.0)
         XCTAssertEqual(Preferences.agentWindowTerminalFontRange, EngineSettings.agentWindowTerminalFontRange, "one range")
+        // #2652 slice 5, unset.
+        XCTAssertFalse(e.xrayFollowsTheme, "#2041: off when unset")
+        XCTAssertTrue(e.xrayHideAgentMessages, "#1815: on when unset")
+        XCTAssertTrue(e.xrayDocked, "#2055: on when unset")
+        XCTAssertEqual(e.xrayPlacement, .right)
+        XCTAssertEqual(e.xrayBandPlacement(.top), .right)
+        XCTAssertEqual(e.xrayBandPlacement(.bottom), .right)
+        XCTAssertTrue(e.xrayHiddenBand == nil, "both bands shown")
+        XCTAssertTrue(e.xraySidebarFraction == nil)
+        XCTAssertTrue(e.xrayDockBottomFraction == nil)
+        XCTAssertTrue(e.xrayQuakeFraction(.top) == nil)
+        XCTAssertTrue(e.xrayQuakeFraction(.bottom) == nil)
+        XCTAssertTrue(e.xrayDrawerWidth == nil)
+        XCTAssertTrue(e.xrayBandWidth(.top) == nil)
+        XCTAssertTrue(e.xrayBandWidth(.bottom) == nil)
+        XCTAssertFalse(e.xrayBandWidthSet(.top))
+        XCTAssertFalse(e.xrayBandWidthSet(.bottom))
+        XCTAssertTrue(e.xrayBottomFraction == nil)
+        XCTAssertFalse(e.xrayTopCollapsed)
+        XCTAssertEqual(e.xrayBottomTab, .prs, "#2145: PRs unless set")
+        // #2263: unset, the drawer's open state seeds from the dropped setting (on when that is unset too), once.
+        XCTAssertTrue(e.xrayDrawerOpen, "nothing stored: open")
+        XCTAssertEqual(s.object(forKey: "xrayDrawerOpen") as? Bool, true, "seeded into the store read")
 
         // Written: the value read back.
         let model = try XCTUnwrap(AgentModelRegistry.models.last?.id)
@@ -444,6 +477,77 @@ final class EngineHostTests: XCTestCase {
         XCTAssertEqual(e.xrayLastTab, .tasks)
         XCTAssertEqual(s.string(forKey: "xrayBottomTab"), "Questions", "migrated into the store read")
         XCTAssertEqual(s.string(forKey: "xrayLastTab"), "Tasks")
+        XCTAssertEqual(e.xrayBottomTab, .questions, "the migrated tab reads in the bottom pane")
+        s.set("Questions", forKey: "xrayLastTab")
+        s.set("Agents", forKey: "xrayBottomTab")
+        XCTAssertEqual(e.xrayBottomTab, .questions, "the bottom pane's read migrates first, as Preferences' did")
+        s.set("Shells", forKey: "xrayBottomTab")
+        XCTAssertEqual(e.xrayBottomTab, .shells)
+
+        // #2652 slice 5, written: each value stored away from its default, so a key read from the wrong name fails.
+        s.set(true, forKey: "xrayFollowsTheme")
+        s.set(false, forKey: "xrayHideAgentMessages")
+        s.set(false, forKey: "xrayDocked")
+        s.set("bottom", forKey: "xrayHiddenBand")
+        s.set(true, forKey: "xrayTopCollapsed")
+        XCTAssertTrue(e.xrayFollowsTheme)
+        XCTAssertFalse(e.xrayHideAgentMessages)
+        XCTAssertFalse(e.xrayDocked)
+        XCTAssertEqual(e.xrayHiddenBand, .bottom)
+        XCTAssertTrue(e.xrayTopCollapsed)
+        // #2483: a band's own placement wins; unset or unknown, the shared one.
+        s.set("left", forKey: "xrayPlacement")
+        XCTAssertEqual(e.xrayPlacement, .left)
+        XCTAssertEqual(e.xrayBandPlacement(.top), .left, "no band key: the shared placement")
+        s.set("quake", forKey: "xrayPlacementTop")
+        s.set("sidebar", forKey: "xrayPlacementBottom")
+        XCTAssertEqual(e.xrayBandPlacement(.top), .quake)
+        XCTAssertEqual(e.xrayBandPlacement(.bottom), .sidebar)
+        s.set("nowhere", forKey: "xrayPlacementTop")
+        XCTAssertEqual(e.xrayBandPlacement(.top), .left, "an unknown band value reads as unset")
+        // #2458, #2521: the split fractions, each under its own key; a Bool is not a fraction.
+        s.set(0.25, forKey: "xraySidebarFraction")
+        s.set(0.5, forKey: "xrayDockBottomFraction")
+        s.set(0.3, forKey: "xrayQuakeFractionTop")
+        s.set(0.6, forKey: "xrayQuakeFractionBottom")
+        XCTAssertEqual(e.xraySidebarFraction, 0.25)
+        XCTAssertEqual(e.xrayDockBottomFraction, 0.5)
+        XCTAssertEqual(e.xrayQuakeFraction(.top), 0.3)
+        XCTAssertEqual(e.xrayQuakeFraction(.bottom), 0.6)
+        s.set(true, forKey: "xraySidebarFraction")
+        XCTAssertTrue(e.xraySidebarFraction == nil, "a Bool is not a fraction")
+        // #1473, #2486: the widths: the bottom reads the top's until its own is stored; not positive reads as unset.
+        s.set(560.0, forKey: "xrayDrawerWidth")
+        XCTAssertEqual(e.xrayDrawerWidth, 560)
+        XCTAssertEqual(e.xrayBandWidth(.top), 560)
+        XCTAssertEqual(e.xrayBandWidth(.bottom), 560, "no own width: the top's")
+        XCTAssertTrue(e.xrayBandWidthSet(.top))
+        XCTAssertFalse(e.xrayBandWidthSet(.bottom))
+        s.set(460.0, forKey: "xrayDrawerWidthBottom")
+        XCTAssertEqual(e.xrayBandWidth(.bottom), 460)
+        XCTAssertTrue(e.xrayBandWidthSet(.bottom))
+        s.set(-1.0, forKey: "xrayDrawerWidthBottom")
+        XCTAssertEqual(e.xrayBandWidth(.bottom), 560, "not positive: unset, the top's")
+        XCTAssertFalse(e.xrayBandWidthSet(.bottom))
+        // #2066: the bottom pane's fraction, clamped to 0...1; a Bool reads as unset.
+        s.set(0.3, forKey: "xrayBottomFraction")
+        XCTAssertEqual(e.xrayBottomFraction, 0.3)
+        s.set(1.5, forKey: "xrayBottomFraction")
+        XCTAssertEqual(e.xrayBottomFraction, 1, "clamped to the top")
+        s.set(-0.2, forKey: "xrayBottomFraction")
+        XCTAssertEqual(e.xrayBottomFraction, 0, "clamped to the bottom: folded")
+        s.set(true, forKey: "xrayBottomFraction")
+        XCTAssertTrue(e.xrayBottomFraction == nil, "a Bool is not a fraction")
+        // #2263: a stored open state reads as stored; unset, the dropped setting seeds it and both old keys go.
+        s.set(false, forKey: "xrayDrawerOpen")
+        XCTAssertFalse(e.xrayDrawerOpen)
+        s.removeObject(forKey: "xrayDrawerOpen")
+        s.set(false, forKey: "xrayOpenWithNewSessions")
+        s.set(["api": true], forKey: "xrayRemembered")
+        XCTAssertFalse(e.xrayDrawerOpen, "seeded from the dropped setting")
+        XCTAssertEqual(s.object(forKey: "xrayDrawerOpen") as? Bool, false, "written once")
+        XCTAssertTrue(s.object(forKey: "xrayOpenWithNewSessions") == nil, "the dropped setting is gone")
+        XCTAssertTrue(s.object(forKey: "xrayRemembered") == nil, "the per-session store is gone")
 
         // A stored list: the groups read it, the pattern is its first non-manual group's, and 0x2d's refusal reads it.
         let list = [SessionGroup(id: "g1", name: "Manual", pattern: ""), SessionGroup(id: "g2", name: "QA", pattern: "-qa"),
@@ -480,6 +584,11 @@ final class EngineHostTests: XCTestCase {
         let other: AgentSidebarMode = mode == .slide ? .mini : .slide
         Preferences.agentSidebarMode = other
         XCTAssertEqual(EngineSettings(store: EngineHost.standard.defaults).agentSidebarMode, other)
+        // #2652 slice 5: the same for X-ray drawer state XrayPanel writes and reads back (the bottom pane's fraction).
+        let fraction = Preferences.xrayBottomFraction
+        defer { Preferences.xrayBottomFraction = fraction }
+        Preferences.xrayBottomFraction = 0.35
+        XCTAssertEqual(EngineSettings(store: EngineHost.standard.defaults).xrayBottomFraction, 0.35)
     }
 
     /// #2652 slice 2: Server sites read the host's store. Each is read twice with the scratch value flipped, so the
@@ -578,6 +687,42 @@ final class EngineHostTests: XCTestCase {
         s.set(20.0, forKey: "agentWindowTerminalFontSize")
         XCTAssertEqual(AgentTerminalController.fontSize, 20, "the stored size from the host's store")
         XCTAssertTrue(Preferences.defaults.string(forKey: "agentIslandCodexCommand") != "codex --search",
+                      "the app's store is not written")
+    }
+
+    /// #2652 slice 5: the X-ray files' reads follow the host's store: the drawer's Follow theme (XrayInk), the split
+    /// fractions (XraySplit.stored: sidebar, bottom dock, Quake) and a band's width (XrayDrawerWidth). Each is read with
+    /// the scratch value set and then removed, so the answer follows the swapped store whatever the app's store holds;
+    /// the app's store is never written. tearDown restores EngineHost.current.
+    @MainActor
+    func testXrayReadsFollowASwappedHostStore() throws {
+        let s = scratchDefaults("engine-settings-xray-sites")
+        let keys = ["xrayFollowsTheme", "xraySidebarFraction", "xrayDockBottomFraction", "xrayQuakeFractionTop",
+                    "xrayDrawerWidth", "xrayDrawerWidthBottom"]
+        defer { for k in keys { s.removeObject(forKey: k) } }
+        for k in keys { s.removeObject(forKey: k) }
+        EngineHost.current.defaults = s
+
+        for on in [true, false] {
+            s.set(on, forKey: "xrayFollowsTheme")
+            XCTAssertEqual(XrayInk.follows, on, "the drawer's Follow theme")
+        }
+        XCTAssertTrue(XraySplit.stored(.sidebar) == nil, "unset: the default split")
+        XCTAssertTrue(XraySplit.stored(.bottom) == nil)
+        XCTAssertTrue(XraySplit.stored(.quake(.top)) == nil)
+        s.set(0.25, forKey: "xraySidebarFraction")
+        s.set(0.45, forKey: "xrayDockBottomFraction")
+        s.set(0.55, forKey: "xrayQuakeFractionTop")
+        XCTAssertEqual(XraySplit.stored(.sidebar), 0.25, "the sidebar dock's height from the host's store")
+        XCTAssertEqual(XraySplit.stored(.bottom), 0.45, "the bottom dock's height from the host's store")
+        XCTAssertEqual(XraySplit.stored(.quake(.top)), 0.55, "Quake's height from the host's store")
+
+        XCTAssertEqual(XrayDrawerWidth(.bottom).points, XrayDrawerWidth.standard, "unset: the standard width")
+        s.set(560.0, forKey: "xrayDrawerWidth")
+        XCTAssertEqual(XrayDrawerWidth(.bottom).points, 560, accuracy: 0.001, "the top's width from the host's store")
+        s.set(460.0, forKey: "xrayDrawerWidthBottom")
+        XCTAssertEqual(XrayDrawerWidth(.bottom).points, 460, accuracy: 0.001, "the bottom's own width from the host's store")
+        XCTAssertTrue(Preferences.defaults.object(forKey: "xrayDrawerWidthBottom") as? Double != 460,
                       "the app's store is not written")
     }
 
@@ -893,10 +1038,9 @@ final class EngineHostTests: XCTestCase {
     }
 
     /// #2652: an engine folder reads its settings through EngineSettings (the host's store), not through a
-    /// `Preferences.<accessor>`, which reads the app's store whatever the host holds. A read or write of one in a moved
-    /// folder fails here by file and line. The folders not moved yet are a pinned count of such sites: a slice that
-    /// moves a folder lists it in `moved` and drops it here; a new site anywhere raises a count and fails.
-    /// Preferences.defaults is the row above's. Writes stay on Preferences (#2652 slice 2): a moved folder's write sites
+    /// `Preferences.<accessor>`, which reads the app's store whatever the host holds. Every engine folder is moved (#2652
+    /// slice 5 was the last), so any such site fails here by file and line unless it is a listed write.
+    /// Preferences.defaults is the row above's. Writes stay on Preferences (#2652 slice 2): the write sites
     /// are listed by file and name in `writes`, each exactly once; any other site, a read included, fails.
     /// - Server/DchConnection.swift adoptSidekickPattern, adoptSessionGroups: the phone's 0x2d and 0x2f adopts store
     ///   the winner. sessionGroupColors: it stores the Automatic colours it hands out (#2061) as it reads them.
@@ -904,14 +1048,15 @@ final class EngineHostTests: XCTestCase {
     ///   Always allow, the New session and Codex commands, the terminal, Show sessions, the row click), the controller's
     ///   inferred New session command, the dch-groups adopt flag and adopt (editSessionGroups), the retired row-detail
     ///   keys' removal, and sessionGroupColors (stores the Automatic colours; four call sites, one entry each).
-    /// - #2652 slice 4, AgentWindow (its Xray*.swift files are slice 5's, pinned as "AgentWindow/Xray*"): the sidebar's
+    /// - #2652 slice 4, AgentWindow (but its Xray*.swift files): the sidebar's
     ///   mode, hidden flag, collapsed sections and dragged width, the menu's sort and row-detail toggles, the groups edit,
     ///   the layouts save, the last new-session folder, and the terminal's text size (Command-0 and Command-plus/minus).
     /// - #2652 slice 6, Control: settings.set's writable rows (31 setters in ControlSettings, listed per call site: under
     ///   the 40 where one file-level entry would be clearer), the groups edit and sessionGroupColors (ControlSessionGroups).
     ///   ControlSettings' three Preferences.defaults sites (the trace log, the mixer's Hide inactive apps) are the row above's.
+    /// - #2652 slice 5, AgentWindow's X-ray files: XrayPanel stores the drawer's state as the person changes it (24 call
+    ///   sites, one entry each: xrayBottomFraction and xrayTopCollapsed five times, the band setters twice).
     func testNoEngineFolderUsesAPreferencesAccessor() throws {
-        let moved: Set<String> = ["AgentPool", "Server", "Harness", "SessionBackend", "AgentIsland", "AgentWindow", "Control"]
         let island = "AgentIsland/AgentIslandController.swift", pane = "AgentIsland/AgentIslandPane.swift"
         let model = "AgentWindow/AgentWindowModel.swift", controls = "AgentWindow/AgentWindowControls.swift"
         var listed: [String] = ["Server/DchConnection.swift adoptSessionGroups", "Server/DchConnection.swift adoptSidekickPattern",
@@ -937,29 +1082,32 @@ final class EngineHostTests: XCTestCase {
                    "snapMode", "suppressOnTypo", "trailingSpaceAfterWordAccept", "useClipboardContext"]
             .map { "Control/ControlSettings.swift \($0)" }
         listed += ["Control/ControlSessionGroups.swift editSessionGroups", "Control/ControlSessionGroups.swift sessionGroupColors"]
+        // #2652 slice 5, AgentWindow's X-ray files (XrayPanel): the drawer's own state as it changes (docked, each band's
+        // placement and the shared one, open, Hide agent messages, the last top and bottom tabs, each band's width, the
+        // bottom pane's fraction and the top's fold, the hidden band, the sidebar, bottom-dock and Quake split fractions).
+        listed += ["setXrayBandWidth", "setXrayBandWidth", "setXrayBandPlacement", "setXrayBandPlacement", "setXrayQuakeFraction",
+                   "xrayBottomTab", "xrayDockBottomFraction", "xrayDocked", "xrayDrawerOpen", "xrayHiddenBand",
+                   "xrayHideAgentMessages", "xrayLastTab", "xrayPlacement", "xraySidebarFraction"]
+            .map { "AgentWindow/XrayPanel.swift \($0)" }
+        listed += Array(repeating: "AgentWindow/XrayPanel.swift xrayBottomFraction", count: 5)
+        listed += Array(repeating: "AgentWindow/XrayPanel.swift xrayTopCollapsed", count: 5)
         let writes = listed.sorted()
-        let left = ["AgentWindow/Xray*": 48]
         let accessor = try NSRegularExpression(pattern: #"\bPreferences\s*\.\s*([a-z_][A-Za-z0-9_]*)"#)
-        var movedHits: [String] = [], writeHits: [String] = [], counts: [String: Int] = [:]
+        var readHits: [String] = [], writeHits: [String] = []
         let sources = try engineSources()
-        XCTAssertGreaterThan(sources.count, 50, "the guard read the engine folders")
-        for folder in moved { XCTAssertTrue(sources.contains { $0.name.hasPrefix(folder + "/") }, "the guard read \(folder)/") }
+        XCTAssertGreaterThan(sources.count, 50, "the guard read the engine folders (engineSources checks each one has files)")
         for (name, text) in sources {
-            // #2652 slice 4: AgentWindow's Xray files are a pinned bucket of their own until slice 5 moves them.
-            let folder = name.hasPrefix("AgentWindow/Xray") ? "AgentWindow/Xray*" : String(name.prefix(while: { $0 != "/" }))
             for (i, line) in text.components(separatedBy: "\n").enumerated()
             where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
                 for m in accessor.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
                     guard let r = Range(m.range(at: 1), in: line), line[r] != "defaults" else { continue }
-                    if !moved.contains(folder) { counts[folder, default: 0] += 1 }
-                    else if writes.contains("\(name) \(line[r])") { writeHits.append("\(name) \(line[r])") }
-                    else { movedHits.append("\(name):\(i + 1)") }
+                    if writes.contains("\(name) \(line[r])") { writeHits.append("\(name) \(line[r])") }
+                    else { readHits.append("\(name):\(i + 1)") }
                 }
             }
         }
-        XCTAssertEqual(movedHits, [], "read it through EngineSettings")
+        XCTAssertEqual(readHits, [], "read it through EngineSettings")
         XCTAssertEqual(writeHits.sorted(), writes, "each listed write site once: a second one is a new write, a missing one a stale row")
-        XCTAssertEqual(counts, left, "Preferences accessor sites left per engine folder: a slice only lowers these")
     }
 }
 

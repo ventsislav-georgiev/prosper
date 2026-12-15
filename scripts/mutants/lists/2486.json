@@ -32,9 +32,9 @@
   },
   {
    "name": "2486-width-migration",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "drawerWidth(Keys.xrayDrawerWidthBottom) ?? xrayDrawerWidth\n",
-   "new": "drawerWidth(Keys.xrayDrawerWidthBottom)\n",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "drawerWidth(Key.xrayDrawerWidthBottom) ?? xrayDrawerWidth\n",
+   "new": "drawerWidth(Key.xrayDrawerWidthBottom)\n",
    "expect": "killed"
   },
   {
@@ -68,7 +68,7 @@
   {
    "name": "2486-place-republish",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "guard bands.contains(where: { bandPlacement($0) != p || Preferences.xrayBandPlacement($0) != p }) else { return }",
+   "old": "guard bands.contains(where: { bandPlacement($0) != p || EngineSettings.current.xrayBandPlacement($0) != p }) else { return }",
    "new": "_ = bands",
    "expect": "killed"
   },
@@ -103,7 +103,7 @@
   {
    "name": "2486-follow-gate",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "if let bottom, !Preferences.xrayBandWidthSet(.bottom) {",
+   "old": "if let bottom, !EngineSettings.current.xrayBandWidthSet(.bottom) {",
    "new": "if let bottom {",
    "expect": "killed"
   },

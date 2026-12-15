@@ -8,7 +8,7 @@ import SwiftUI
 /// hairline alone sets it apart. A change redraws as a theme switch does (ThemeStore).
 @MainActor
 enum XrayInk {
-    static var follows: Bool { Preferences.xrayFollowsTheme }
+    static var follows: Bool { EngineSettings.current.xrayFollowsTheme }
 
     /// Off, full white: at least the themed default's 15.6:1 (17.4:1 on the lifted black); secondary 9.0:1 against 6.5:1.
     static var textPrimary: Color { follows ? Neon.textPrimary : AgentIslandInk.white(1) }

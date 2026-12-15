@@ -52,9 +52,9 @@
   },
   {
    "name": "2145-default-bottom-agents",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "?? \"\") ?? .prs }",
-   "new": "?? \"\") ?? .agents }",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "?? \"\") ?? .prs\n",
+   "new": "?? \"\") ?? .agents\n",
    "expect": "killed",
    "note": "XrayTabPriorityTests/testStoredTabsMigrate (row 1), XrayBottomPaneTests/testSelectedTabIsRememberedPerMac; filter: XrayTabPriorityTests|XrayBottomPaneTests"
   },

@@ -4,9 +4,9 @@
  "mutants": [
   {
    "name": "2144-default-off",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "Keys.xrayOpenWithNewSessions) as? Bool ?? true",
-   "new": "Keys.xrayOpenWithNewSessions) as? Bool ?? false",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "Key.xrayOpenWithNewSessions) as? Bool ?? true",
+   "new": "Key.xrayOpenWithNewSessions) as? Bool ?? false",
    "expect": "killed",
    "note": "XrayRememberedTests/testTheFirstReadSeedsFromTheOldSettingAndRemovesTheOldKeys (#2263: the seed with the old setting unset reads off)"
   },

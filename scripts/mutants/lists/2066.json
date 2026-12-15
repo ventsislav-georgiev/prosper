@@ -4,9 +4,9 @@
  "mutants": [
   {
    "name": "bottom-clamp-removed",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "            return min(max(n.doubleValue, 0), 1)\n",
-   "new": "            return n.doubleValue\n",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "        return min(max(n.doubleValue, 0), 1)\n",
+   "new": "        return n.doubleValue\n",
    "expect": "killed"
   },
   {

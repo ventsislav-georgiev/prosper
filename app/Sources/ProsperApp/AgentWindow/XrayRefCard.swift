@@ -515,9 +515,9 @@ extension XrayPanels {
         if let hit { m.takeRef((0, hit.out), parsed: hit.parsed, text: shown ?? text, light: true, cached: true, more: true) }
         let lightRead = early && hit == nil && m.target.dir != nil && Self.lightFirst()
             ? m.target.refCall(m.target.lightArgs(arg, budget: Self.budget()), version: XrayPanels.probed?.version,
-                               lookups: Preferences.xrayGithubLookups) : nil
+                               lookups: EngineSettings.current.xrayGithubLookups) : nil
         let plain = m.target.refArgs(arg, scope: scope)
-        let (a, env, flagged) = m.target.refCall(plain, version: XrayPanels.probed?.version, lookups: Preferences.xrayGithubLookups)   // #1623
+        let (a, env, flagged) = m.target.refCall(plain, version: XrayPanels.probed?.version, lookups: EngineSettings.current.xrayGithubLookups)   // #1623
         refReading = Task { [weak m, weak cache] in
             // #1824: a child of this read: the card's close, or the full answer landing first, cancels (SIGTERMs) it
             let (pm, pc): (XrayPanelModel?, XrayRefResults?) = lightRead == nil ? (nil, nil) : (m, cache)

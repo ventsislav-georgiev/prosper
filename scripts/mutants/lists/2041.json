@@ -26,7 +26,7 @@
   {
    "name": "follow_branch_ignored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayLook.swift",
-   "old": "static var follows: Bool { Preferences.xrayFollowsTheme }",
+   "old": "static var follows: Bool { EngineSettings.current.xrayFollowsTheme }",
    "new": "static var follows: Bool { false }",
    "expect": "killed"
   },

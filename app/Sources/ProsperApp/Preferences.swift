@@ -429,7 +429,7 @@ enum Preferences {
         static let agentIslandAutoAllow = EngineSettings.Key.agentIslandAutoAllow   // #751, per Mac
         static let agentIslandFollowsTheme = EngineSettings.Key.agentIslandFollowsTheme   // #1452, per Mac
         static let agentIslandShowPlanUsage = EngineSettings.Key.agentIslandShowPlanUsage   // #1552, per Mac
-        static let xrayFollowsTheme = "xrayFollowsTheme"   // #2041, per Mac
+        static let xrayFollowsTheme = EngineSettings.Key.xrayFollowsTheme   // #2041, per Mac
         // #828: the Agent Sessions window's collapsed sidebar sections (titles); per Mac, not in SyncedKeys.
         static let agentWindowCollapsedSections = EngineSettings.Key.agentWindowCollapsedSections
         // OQ-66: a session's terminal may set the clipboard (OSC 52) while you view it; per Mac, not in SyncedKeys.
@@ -467,40 +467,40 @@ enum Preferences {
         // #1463: the X-ray window's last chosen tab (XrayTab raw value); per Mac, not in SyncedKeys.
         static let xrayLastTab = EngineSettings.Key.xrayLastTab
         // #1473: the X-ray drawer's width in points at UI scale 1.0, shared by every pane; per Mac, not in SyncedKeys.
-        static let xrayDrawerWidth = "xrayDrawerWidth"
+        static let xrayDrawerWidth = EngineSettings.Key.xrayDrawerWidth
         // #2486: the bottom band's own drawer width (the top's is xrayDrawerWidth); unset: xrayDrawerWidth. Per Mac, not in SyncedKeys.
-        static let xrayDrawerWidthBottom = "xrayDrawerWidthBottom"
+        static let xrayDrawerWidthBottom = EngineSettings.Key.xrayDrawerWidthBottom
         // #2066: the X-ray drawer's bottom pane height as a fraction of the drawer (0: folded to its strip), and its tab; per Mac, not in SyncedKeys.
-        static let xrayBottomFraction = "xrayBottomFraction"
+        static let xrayBottomFraction = EngineSettings.Key.xrayBottomFraction
         static let xrayBottomTab = EngineSettings.Key.xrayBottomTab
         // #2332: the X-ray drawer's top half (its X-ray tabs) folded to its strip; per Mac, not in SyncedKeys.
-        static let xrayTopCollapsed = "xrayTopCollapsed"
+        static let xrayTopCollapsed = EngineSettings.Key.xrayTopCollapsed
         // #2055: whether the X-ray drawer docks beside the terminal (the terminal makes room); on unless set off; per Mac, not in SyncedKeys.
-        static let xrayDocked = "xrayDocked"
+        static let xrayDocked = EngineSettings.Key.xrayDocked
         // #2457: where the X-ray drawer sits (XrayPlacement raw value: right, bottom, left, sidebar, quake), the band hidden (XrayBand raw value:
         // top, bottom; unset: both shown) and the sidebar dock's height as a fraction of the sidebar; per Mac, not in SyncedKeys.
-        static let xrayPlacement = "xrayPlacement"
-        static let xrayHiddenBand = "xrayHiddenBand"
+        static let xrayPlacement = EngineSettings.Key.xrayPlacement
+        static let xrayHiddenBand = EngineSettings.Key.xrayHiddenBand
         // #2483: each band's own placement; unset: xrayPlacement (both bands). Per Mac, not in SyncedKeys.
-        static let xrayPlacementTop = "xrayPlacementTop"
-        static let xrayPlacementBottom = "xrayPlacementBottom"
-        static let xraySidebarFraction = "xraySidebarFraction"
+        static let xrayPlacementTop = EngineSettings.Key.xrayPlacementTop
+        static let xrayPlacementBottom = EngineSettings.Key.xrayPlacementBottom
+        static let xraySidebarFraction = EngineSettings.Key.xraySidebarFraction
         // #2458: the pane area's bottom dock's height as a fraction of the pane area; per Mac, not in SyncedKeys.
-        static let xrayDockBottomFraction = "xrayDockBottomFraction"
+        static let xrayDockBottomFraction = EngineSettings.Key.xrayDockBottomFraction
         // #2521: each band's Quake height as a fraction of the pane's height; per Mac, not in SyncedKeys.
-        static let xrayQuakeFractionTop = "xrayQuakeFractionTop"
-        static let xrayQuakeFractionBottom = "xrayQuakeFractionBottom"
+        static let xrayQuakeFractionTop = EngineSettings.Key.xrayQuakeFractionTop
+        static let xrayQuakeFractionBottom = EngineSettings.Key.xrayQuakeFractionBottom
         // #2263: whether the Agent Sessions window's X-ray drawer is open, one value for every session; per Mac, not in SyncedKeys.
-        static let xrayDrawerOpen = "xrayDrawerOpen"
+        static let xrayDrawerOpen = EngineSettings.Key.xrayDrawerOpen
         // #2263: gone (#2055's "open with new sessions" setting, #2239's per-session choices); read once by xrayDrawerOpen's seed, then removed.
-        static let xrayOpenWithNewSessions = "xrayOpenWithNewSessions"
-        static let xrayRemembered = "xrayRemembered"
+        static let xrayOpenWithNewSessions = EngineSettings.Key.xrayOpenWithNewSessions
+        static let xrayRemembered = EngineSettings.Key.xrayRemembered
         // #1923: the Agent Sessions Full sidebar's dragged width in points at UI scale 1.0; per Mac, not in SyncedKeys.
         static let agentSidebarWidth = EngineSettings.Key.agentSidebarWidth
         // #1623: whether an X-ray ref read may look an issue or PR up through the user's gh login (dch 1.111.0+); on unless set off; per Mac, not in SyncedKeys.
         static let xrayGithubLookups = EngineSettings.Key.xrayGithubLookups
         // #1815: whether X-ray's Prompts hides other agent sessions' messages; on unless set off; per Mac, not in SyncedKeys.
-        static let xrayHideAgentMessages = "xrayHideAgentMessages"
+        static let xrayHideAgentMessages = EngineSettings.Key.xrayHideAgentMessages
         // MCP servers for the coding agent (JSON-encoded [MCPServer]). Rendered into
         // codex config.toml at harness spawn. See MCPServer.swift.
         static let agentMCPServers = EngineSettings.Key.agentMCPServers
@@ -1533,7 +1533,7 @@ enum Preferences {
 
     /// #1815: X-ray's Prompts hides other agent sessions' messages; on unless set off.
     static var xrayHideAgentMessages: Bool {
-        get { defaults.object(forKey: Keys.xrayHideAgentMessages) as? Bool ?? true }
+        get { EngineSettings(store: defaults).xrayHideAgentMessages }
         set { defaults.set(newValue, forKey: Keys.xrayHideAgentMessages) }
     }
 
@@ -1555,13 +1555,13 @@ enum Preferences {
 
     /// #2055: the X-ray drawer docks beside the terminal, which makes room for it; on unless set off (off: over it, #1351).
     static var xrayDocked: Bool {
-        get { defaults.object(forKey: Keys.xrayDocked) as? Bool ?? true }
+        get { EngineSettings(store: defaults).xrayDocked }
         set { defaults.set(newValue, forKey: Keys.xrayDocked) }
     }
 
     /// #2457: where the X-ray drawer sits; right (the default, #2055's docked or over) unless set to another case.
     static var xrayPlacement: XrayPlacement {
-        get { XrayPlacement(rawValue: defaults.string(forKey: Keys.xrayPlacement) ?? "") ?? .right }
+        get { EngineSettings(store: defaults).xrayPlacement }
         set {
             if newValue == .right { defaults.removeObject(forKey: Keys.xrayPlacement) }
             else { defaults.set(newValue.rawValue, forKey: Keys.xrayPlacement) }
@@ -1570,10 +1570,7 @@ enum Preferences {
 
     /// #2483: where one band sits: its own key while set, else xrayPlacement (both bands' value: a Mac from before #2483
     /// keeps its drawer where it was, both bands together). An unknown value reads as unset. nil removes the band's key.
-    static func xrayBandPlacement(_ band: XrayBand) -> XrayPlacement {
-        defaults.string(forKey: band == .top ? Keys.xrayPlacementTop : Keys.xrayPlacementBottom).flatMap(XrayPlacement.init(rawValue:))
-            ?? xrayPlacement
-    }
+    static func xrayBandPlacement(_ band: XrayBand) -> XrayPlacement { EngineSettings(store: defaults).xrayBandPlacement(band) }
 
     static func setXrayBandPlacement(_ band: XrayBand, _ p: XrayPlacement?) {
         let key = band == .top ? Keys.xrayPlacementTop : Keys.xrayPlacementBottom
@@ -1583,7 +1580,7 @@ enum Preferences {
     /// #2457: the drawer band hidden from the header's menu; nil (both shown) unless set to a case. At most one: the type
     /// holds one. nil removes the key.
     static var xrayHiddenBand: XrayBand? {
-        get { defaults.string(forKey: Keys.xrayHiddenBand).flatMap(XrayBand.init(rawValue:)) }
+        get { EngineSettings(store: defaults).xrayHiddenBand }
         set {
             if let newValue { defaults.set(newValue.rawValue, forKey: Keys.xrayHiddenBand) }
             else { defaults.removeObject(forKey: Keys.xrayHiddenBand) }
@@ -1593,32 +1590,23 @@ enum Preferences {
     /// #2457: the sidebar dock's height as a fraction of the sidebar, nil when unset (the default 1/3). Outside data:
     /// anything but a finite number reads as unset; the dock clamps the rest (XraySidebarDock.height). nil removes the key.
     static var xraySidebarFraction: Double? {
-        get { splitFraction(Keys.xraySidebarFraction) }
+        get { EngineSettings(store: defaults).xraySidebarFraction }
         set { setSplitFraction(newValue, Keys.xraySidebarFraction) }
     }
 
     /// #2458: the pane area's bottom dock's height as a fraction of the pane area, nil when unset (the default 1/3); read
     /// and clamped as xraySidebarFraction (XraySplit.height). nil removes the key.
     static var xrayDockBottomFraction: Double? {
-        get { splitFraction(Keys.xrayDockBottomFraction) }
+        get { EngineSettings(store: defaults).xrayDockBottomFraction }
         set { setSplitFraction(newValue, Keys.xrayDockBottomFraction) }
     }
 
     /// #2521: a band's Quake height as a fraction of the pane's height, nil when unset (the default 40%); read and clamped
     /// as xraySidebarFraction (XraySplit.height). nil removes the key.
-    static func xrayQuakeFraction(_ band: XrayBand) -> Double? {
-        splitFraction(band == .top ? Keys.xrayQuakeFractionTop : Keys.xrayQuakeFractionBottom)
-    }
+    static func xrayQuakeFraction(_ band: XrayBand) -> Double? { EngineSettings(store: defaults).xrayQuakeFraction(band) }
 
     static func setXrayQuakeFraction(_ band: XrayBand, _ v: Double?) {
         setSplitFraction(v, band == .top ? Keys.xrayQuakeFractionTop : Keys.xrayQuakeFractionBottom)
-    }
-
-    /// #2458: an XraySplit's stored fraction: anything but a finite number (a Bool, a string) reads as unset.
-    private static func splitFraction(_ key: String) -> Double? {
-        guard let n = defaults.object(forKey: key) as? NSNumber,
-              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
-        return n.doubleValue
     }
 
     private static func setSplitFraction(_ v: Double?, _ key: String) {
@@ -1629,21 +1617,14 @@ enum Preferences {
     /// first read after #2263): seeded from the dropped "open with new sessions" setting (on unless set off, #2144), and that
     /// key and #2239's per-session store are removed, once.
     static var xrayDrawerOpen: Bool {
-        get {
-            if let v = defaults.object(forKey: Keys.xrayDrawerOpen) as? Bool { return v }
-            let v = defaults.object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true
-            defaults.set(v, forKey: Keys.xrayDrawerOpen)
-            defaults.removeObject(forKey: Keys.xrayOpenWithNewSessions)
-            defaults.removeObject(forKey: Keys.xrayRemembered)
-            return v
-        }
+        get { EngineSettings(store: defaults).xrayDrawerOpen }
         set { defaults.set(newValue, forKey: Keys.xrayDrawerOpen) }
     }
 
     /// #1473: the X-ray drawer's width in points at UI scale 1.0, nil when unset (the default). Outside data (another build
     /// or a hand edit): anything but a finite positive number reads as unset; the drawer clamps the rest. nil removes the key.
     static var xrayDrawerWidth: Double? {
-        get { drawerWidth(Keys.xrayDrawerWidth) }
+        get { EngineSettings(store: defaults).xrayDrawerWidth }
         set {
             if let newValue { defaults.set(newValue, forKey: Keys.xrayDrawerWidth) }
             else { defaults.removeObject(forKey: Keys.xrayDrawerWidth) }
@@ -1652,14 +1633,10 @@ enum Preferences {
 
     /// #2486: one band's drawer width: the top's is xrayDrawerWidth; the bottom's its own key while set, else the top's
     /// (a Mac from before #2486 keeps one width). Read as xrayDrawerWidth (outside data checked); nil when unset.
-    static func xrayBandWidth(_ band: XrayBand) -> Double? {
-        band == .top ? xrayDrawerWidth : drawerWidth(Keys.xrayDrawerWidthBottom) ?? xrayDrawerWidth
-    }
+    static func xrayBandWidth(_ band: XrayBand) -> Double? { EngineSettings(store: defaults).xrayBandWidth(band) }
 
     /// #2486: the band's own width is stored (the top's: xrayDrawerWidth; the bottom's: its own key, a valid value).
-    static func xrayBandWidthSet(_ band: XrayBand) -> Bool {
-        drawerWidth(band == .top ? Keys.xrayDrawerWidth : Keys.xrayDrawerWidthBottom) != nil
-    }
+    static func xrayBandWidthSet(_ band: XrayBand) -> Bool { EngineSettings(store: defaults).xrayBandWidthSet(band) }
 
     /// #2486: one band's width written; nil removes that band's key.
     static func setXrayBandWidth(_ band: XrayBand, _ v: Double?) {
@@ -1667,21 +1644,10 @@ enum Preferences {
         if let v { defaults.set(v, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 
-    /// #1473: a stored drawer width: anything but a finite positive number (a Bool, a string) reads as unset.
-    private static func drawerWidth(_ key: String) -> Double? {
-        guard let n = defaults.object(forKey: key) as? NSNumber,
-              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return nil }
-        return n.doubleValue
-    }
-
     /// #2066: the drawer's bottom pane height as a fraction of the drawer, nil when unset (the default 0.4). Outside data:
     /// anything but a finite number reads as unset; a number is clamped to 0...1 (0: folded to its strip). nil removes the key.
     static var xrayBottomFraction: Double? {
-        get {
-            guard let n = defaults.object(forKey: Keys.xrayBottomFraction) as? NSNumber,
-                  CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
-            return min(max(n.doubleValue, 0), 1)
-        }
+        get { EngineSettings(store: defaults).xrayBottomFraction }
         set {
             if let newValue { defaults.set(newValue, forKey: Keys.xrayBottomFraction) }
             else { defaults.removeObject(forKey: Keys.xrayBottomFraction) }
@@ -1690,7 +1656,7 @@ enum Preferences {
 
     /// #2332: the drawer's top half folded to its tab strip; false unless set to a Bool true. false removes the key.
     static var xrayTopCollapsed: Bool {
-        get { defaults.object(forKey: Keys.xrayTopCollapsed) as? Bool ?? false }
+        get { EngineSettings(store: defaults).xrayTopCollapsed }
         set {
             if newValue { defaults.set(true, forKey: Keys.xrayTopCollapsed) }
             else { defaults.removeObject(forKey: Keys.xrayTopCollapsed) }
@@ -1699,7 +1665,7 @@ enum Preferences {
 
     /// #2066: the bottom pane's chosen tab (#2145: PRs unless set, also for any other value).
     static var xrayBottomTab: XrayBottomTab {
-        get { migrateXrayTabs(); return XrayBottomTab(rawValue: defaults.string(forKey: Keys.xrayBottomTab) ?? "") ?? .prs }
+        get { EngineSettings(store: defaults).xrayBottomTab }
         set { defaults.set(newValue.rawValue, forKey: Keys.xrayBottomTab) }
     }
 
@@ -1757,7 +1723,7 @@ enum Preferences {
 
     /// #2041: the X-ray drawer and its cards follow the theme; off when unset, the Agent Island's dark look.
     static var xrayFollowsTheme: Bool {
-        get { defaults.bool(forKey: Keys.xrayFollowsTheme) }
+        get { EngineSettings(store: defaults).xrayFollowsTheme }
         set { defaults.set(newValue, forKey: Keys.xrayFollowsTheme) }
     }
 

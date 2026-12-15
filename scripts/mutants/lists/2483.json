@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2483-migration",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
    "old": "            ?? xrayPlacement\n    }",
    "new": "            ?? .right\n    }",
    "expect": "killed"

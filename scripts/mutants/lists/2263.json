@@ -12,9 +12,9 @@
   },
   {
    "name": "2263-no-seed",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "object(forKey: Keys.xrayOpenWithNewSessions) as? Bool ?? true",
-   "new": "object(forKey: Keys.xrayDrawerOpen) as? Bool ?? true",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "object(forKey: Key.xrayOpenWithNewSessions) as? Bool ?? true",
+   "new": "object(forKey: Key.xrayDrawerOpen) as? Bool ?? true",
    "expect": "killed",
    "note": "The old setting is not carried over (the seed reads the unset new key: always on): testTheFirstReadSeedsFromTheOldSettingAndRemovesTheOldKeys (the \"off\" line)."
   },

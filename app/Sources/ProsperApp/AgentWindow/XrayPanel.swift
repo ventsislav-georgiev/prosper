@@ -712,18 +712,18 @@ final class XrayPanels: ObservableObject {
     }
 
     /// #2055: the drawer docks beside the terminal, which makes room (Preferences.xrayDocked; the Settings toggle sets it).
-    @Published var docked = Preferences.xrayDocked {
+    @Published var docked = EngineSettings.current.xrayDocked {
         didSet { if docked != oldValue { Preferences.xrayDocked = docked } }
     }
 
     /// #2457: where the drawer sits (the header's menu sets it). A move redraws the drawers and docks (their room), never a
     /// terminal: only paddings and overlays change (#1645). #2483: each band has its own (Preferences.xrayBandPlacement:
     /// unset, both read Preferences.xrayPlacement, so a Mac from before keeps its one drawer).
-    @Published private(set) var topPlacement = Preferences.xrayBandPlacement(.top)
-    @Published private(set) var bottomPlacement = Preferences.xrayBandPlacement(.bottom)
+    @Published private(set) var topPlacement = EngineSettings.current.xrayBandPlacement(.top)
+    @Published private(set) var bottomPlacement = EngineSettings.current.xrayBandPlacement(.bottom)
     /// #2483: the band hidden (XrayBottomPane.hiddenBand's copy, set by its setHidden), so the docks that make room observe
     /// this one model, not the bottom pane's every drag tick.
-    @Published var hiddenBand = Preferences.xrayHiddenBand
+    @Published var hiddenBand = EngineSettings.current.xrayHiddenBand
 
     func bandPlacement(_ b: XrayBand) -> XrayPlacement { b == .top ? topPlacement : bottomPlacement }
 
@@ -738,7 +738,7 @@ final class XrayPanels: ObservableObject {
     /// #2486 (n3): a placement already in force and stored changes nothing (no publish, no write).
     func place(_ p: XrayPlacement, band: XrayBand?, bottom: XrayBottomPane = .shared) {
         let bands = band.map { [$0] } ?? XrayBand.allCases
-        guard bands.contains(where: { bandPlacement($0) != p || Preferences.xrayBandPlacement($0) != p }) else { return }
+        guard bands.contains(where: { bandPlacement($0) != p || EngineSettings.current.xrayBandPlacement($0) != p }) else { return }
         if let band {
             Preferences.setXrayBandPlacement(band, p)
             if band == .top { topPlacement = p } else { bottomPlacement = p }
@@ -767,7 +767,7 @@ final class XrayPanels: ObservableObject {
 
     /// #2263: the drawer is open or closed for the whole window (Shift-Command-X, the pane's button, the panel's close);
     /// every session shown takes it. Kept in Preferences.xrayDrawerOpen (written on a change, the one place: didSet).
-    var drawerOpen = Preferences.xrayDrawerOpen {
+    var drawerOpen = EngineSettings.current.xrayDrawerOpen {
         didSet { if drawerOpen != oldValue { Preferences.xrayDrawerOpen = drawerOpen } }
     }
 
@@ -1271,7 +1271,7 @@ final class XrayPanelModel: ObservableObject {
     /// hide is the person's saved choice (Preferences.xrayHideAgentMessages, on unless set off), stored only behind the
     /// rememberTab seam as the last tab is.
     @Published var showAuto = false { didSet { if showAuto != oldValue { listChanged() } } }
-    @Published var hidePeer = Preferences.xrayHideAgentMessages {
+    @Published var hidePeer = EngineSettings.current.xrayHideAgentMessages {
         didSet {
             if hidePeer != oldValue { listChanged() }   // #1979
             if XrayPanels.rememberTab() { Preferences.xrayHideAgentMessages = hidePeer }
@@ -2663,7 +2663,7 @@ final class XrayDrawerWidth: ObservableObject {
 
     init(_ band: XrayBand = .top, bottom: XrayDrawerWidth? = nil) {
         (self.band, self.bottom) = (band, bottom)
-        points = Preferences.xrayBandWidth(band).map { CGFloat($0) } ?? Self.standard
+        points = EngineSettings.current.xrayBandWidth(band).map { CGFloat($0) } ?? Self.standard
     }
     /// The drawn width when the drag began; nil between drags.
     @Published private var start: CGFloat?   // published: ended() clears it, and a docked terminal reads `settled` (#2055)
@@ -2702,7 +2702,7 @@ final class XrayDrawerWidth: ObservableObject {
     /// the top's width), its points follow (it reads the top's key on the next launch); apart, the bottom is pinned to
     /// the width it shows (its points), so the PRs drawer keeps it now and on the next launch.
     private func store(_ v: Double?) {
-        if let bottom, !Preferences.xrayBandWidthSet(.bottom) {
+        if let bottom, !EngineSettings.current.xrayBandWidthSet(.bottom) {
             if XrayBottomPane.shared.apart { Preferences.setXrayBandWidth(.bottom, Double(bottom.points)) }
             else { bottom.points = points }
         }
@@ -2773,7 +2773,7 @@ final class XrayBottomPane: ObservableObject {
     static var snap: CGFloat { sz(24) }
     /// #2457: the band hidden from the header's menu (Preferences.xrayHiddenBand), fully: no strip. The other band takes
     /// the drawer's whole height and cannot fold (its chevron goes); at most one is hidden (one optional).
-    @Published private(set) var hiddenBand = Preferences.xrayHiddenBand {
+    @Published private(set) var hiddenBand = EngineSettings.current.xrayHiddenBand {
         didSet { if hiddenBand != oldValue { shownMoved() } }   // a band left or came back: its tab left or joined the shown
     }
     // #2457: a stored hidden top reads with the bottom unfolded (a fold of the only band shown would leave a strip alone)
@@ -2782,7 +2782,7 @@ final class XrayBottomPane: ObservableObject {
     }
     /// The drawn height and the fraction when the drag began; nil between drags.
     @Published private var start: (drawn: CGFloat, fraction: CGFloat)?
-    @Published var tab = Preferences.xrayBottomTab {
+    @Published var tab = EngineSettings.current.xrayBottomTab {
         didSet { if tab != oldValue { Preferences.xrayBottomTab = tab; shownMoved() } }   // #2375
     }
     /// #2375: the tab shown here (`shown`) moved: each open panel (below() reads it) ticks now, so the ready clock of the
@@ -2791,13 +2791,13 @@ final class XrayBottomPane: ObservableObject {
     private func shownMoved() { for p in XrayPanels.shared.open.values { p.tick() } }
     /// #2332: the X-ray tabs above folded to their strip (Preferences.xrayTopCollapsed); the pane takes the rest. At most
     /// one half is folded: a stored pair of folds reads as the bottom's alone.
-    @Published private(set) var topFold = Preferences.xrayTopCollapsed && Preferences.xrayBottomFraction != 0
-        && Preferences.xrayHiddenBand != .bottom {   // #2457: nor with the bottom hidden
+    @Published private(set) var topFold = EngineSettings.current.xrayTopCollapsed && EngineSettings.current.xrayBottomFraction != 0
+        && EngineSettings.current.xrayHiddenBand != .bottom {   // #2457: nor with the bottom hidden
         didSet { if topFold != oldValue { shownMoved() } }   // #2376: the top folded or unfolded: its tab left or joined the shown
     }
     /// #2483: the bands' stored placements differ (XrayPanels.place sets it): each band fills its own drawer, so neither
     /// folds (the stored folds are kept for when they are together again) and the fold buttons go.
-    @Published private(set) var apart = Preferences.xrayBandPlacement(.top) != Preferences.xrayBandPlacement(.bottom)
+    @Published private(set) var apart = EngineSettings.current.xrayBandPlacement(.top) != EngineSettings.current.xrayBandPlacement(.bottom)
     func setApart(_ on: Bool) {
         guard apart != on else { return }
         start = nil
@@ -2816,8 +2816,8 @@ final class XrayBottomPane: ObservableObject {
     var topShown: Bool { !topCollapsed && hiddenBand != .top }
 
     static func initialFraction() -> CGFloat {
-        let f = Preferences.xrayBottomFraction.map { CGFloat($0) } ?? standard
-        return f == 0 && Preferences.xrayHiddenBand == .top ? standard : f
+        let f = EngineSettings.current.xrayBottomFraction.map { CGFloat($0) } ?? standard
+        return f == 0 && EngineSettings.current.xrayHiddenBand == .top ? standard : f
     }
 
     /// #2457: the header menu's band checkbox. Hiding refuses the last band shown (the other already hidden); a hide
@@ -5318,9 +5318,9 @@ final class XraySplit: ObservableObject {
 
     static func stored(_ key: Key) -> Double? {
         switch key {
-        case .sidebar: Preferences.xraySidebarFraction
-        case .bottom: Preferences.xrayDockBottomFraction
-        case let .quake(b): Preferences.xrayQuakeFraction(b)
+        case .sidebar: EngineSettings.current.xraySidebarFraction
+        case .bottom: EngineSettings.current.xrayDockBottomFraction
+        case let .quake(b): EngineSettings.current.xrayQuakeFraction(b)
         }
     }
 

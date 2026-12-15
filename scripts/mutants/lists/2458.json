@@ -26,8 +26,8 @@
   {
    "name": "bottom-key",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "case .bottom: Preferences.xrayDockBottomFraction\n        case let .quake(b): Preferences.xrayQuakeFraction(b)",
-   "new": "case .bottom: Preferences.xraySidebarFraction\n        case let .quake(b): Preferences.xrayQuakeFraction(b)",
+   "old": "case .bottom: EngineSettings.current.xrayDockBottomFraction\n        case let .quake(b): EngineSettings.current.xrayQuakeFraction(b)",
+   "new": "case .bottom: EngineSettings.current.xraySidebarFraction\n        case let .quake(b): EngineSettings.current.xrayQuakeFraction(b)",
    "expect": "killed"
   },
   {

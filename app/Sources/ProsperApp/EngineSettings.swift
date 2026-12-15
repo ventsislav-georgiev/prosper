@@ -8,7 +8,7 @@ import ProsperCore
 /// One source per setting: the key name and the read rule (the value when the key is unset) live here, and the
 /// Preferences accessor for the same setting reads through this type and keeps only its setter (trim, remove when
 /// empty). Each engine folder's slice adds the settings it reads; EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor
-/// pins which folders are done (AgentPool, Server, Harness, SessionBackend, AgentIsland, Control, AgentWindow but its Xray files so far) and the counts left in the others.
+/// holds every engine folder to its named write sites (all moved since slice 5, the AgentWindow folder's X-ray files).
 /// Writes stay on Preferences: the guard lists the engine's few write sites by name.
 struct EngineSettings {
     /// The store read. Not Sendable (UserDefaults is not marked so); build one where it is read.
@@ -138,6 +138,25 @@ struct EngineSettings {
         static let snapMode = "snapMode"
         static let layoutGap = "layoutGap"
         static let xrayGithubLookups = "xrayGithubLookups"   // #1623
+        // #2652 slice 5: the AgentWindow folder's X-ray files' settings (the drawer's look, placement, sizes and folds).
+        static let xrayFollowsTheme = "xrayFollowsTheme"   // #2041
+        static let xrayHideAgentMessages = "xrayHideAgentMessages"   // #1815
+        static let xrayDocked = "xrayDocked"   // #2055
+        static let xrayPlacement = "xrayPlacement"   // #2457
+        static let xrayPlacementTop = "xrayPlacementTop"   // #2483
+        static let xrayPlacementBottom = "xrayPlacementBottom"   // #2483
+        static let xrayHiddenBand = "xrayHiddenBand"   // #2457
+        static let xraySidebarFraction = "xraySidebarFraction"   // #2457
+        static let xrayDockBottomFraction = "xrayDockBottomFraction"   // #2458
+        static let xrayQuakeFractionTop = "xrayQuakeFractionTop"   // #2521
+        static let xrayQuakeFractionBottom = "xrayQuakeFractionBottom"   // #2521
+        static let xrayDrawerOpen = "xrayDrawerOpen"   // #2263
+        static let xrayOpenWithNewSessions = "xrayOpenWithNewSessions"   // #2263: read once by xrayDrawerOpen's seed
+        static let xrayRemembered = "xrayRemembered"   // #2263: removed by xrayDrawerOpen's seed
+        static let xrayDrawerWidth = "xrayDrawerWidth"   // #1473
+        static let xrayDrawerWidthBottom = "xrayDrawerWidthBottom"   // #2486
+        static let xrayBottomFraction = "xrayBottomFraction"   // #2066
+        static let xrayTopCollapsed = "xrayTopCollapsed"   // #2332
     }
 
     /// #1997: the Codex command words the New session form, sessions.new agent codex and the pool's Codex login run,
@@ -689,6 +708,102 @@ struct EngineSettings {
 
     /// #1623: X-ray ref reads may look issues and pull requests up through gh; on unless set off.
     var xrayGithubLookups: Bool { store.object(forKey: Key.xrayGithubLookups) as? Bool ?? true }
+
+    // MARK: The X-ray drawer (#2652 slice 5: AgentWindow/Xray*.swift)
+
+    /// #2041: the X-ray drawer and its cards follow the theme; off when unset, the Agent Island's dark look.
+    var xrayFollowsTheme: Bool { store.bool(forKey: Key.xrayFollowsTheme) }
+
+    /// #1815: X-ray's Prompts hides other agent sessions' messages; on unless set off.
+    var xrayHideAgentMessages: Bool { store.object(forKey: Key.xrayHideAgentMessages) as? Bool ?? true }
+
+    /// #2055: the X-ray drawer docks beside the terminal, which makes room for it; on unless set off (off: over it, #1351).
+    var xrayDocked: Bool { store.object(forKey: Key.xrayDocked) as? Bool ?? true }
+
+    /// #2457: where the X-ray drawer sits; right (the default, #2055's docked or over) unless set to another case.
+    var xrayPlacement: XrayPlacement { XrayPlacement(rawValue: store.string(forKey: Key.xrayPlacement) ?? "") ?? .right }
+
+    /// #2483: where one band sits: its own key while set, else xrayPlacement (both bands' value: a Mac from before #2483
+    /// keeps its drawer where it was, both bands together). An unknown value reads as unset.
+    func xrayBandPlacement(_ band: XrayBand) -> XrayPlacement {
+        store.string(forKey: band == .top ? Key.xrayPlacementTop : Key.xrayPlacementBottom).flatMap(XrayPlacement.init(rawValue:))
+            ?? xrayPlacement
+    }
+
+    /// #2457: the drawer band hidden from the header's menu; nil (both shown) unless set to a case.
+    var xrayHiddenBand: XrayBand? { store.string(forKey: Key.xrayHiddenBand).flatMap(XrayBand.init(rawValue:)) }
+
+    /// #2457: the sidebar dock's height as a fraction of the sidebar, nil when unset (the default 1/3). Outside data:
+    /// anything but a finite number reads as unset; the dock clamps the rest (XraySidebarDock.height).
+    var xraySidebarFraction: Double? { splitFraction(Key.xraySidebarFraction) }
+
+    /// #2458: the pane area's bottom dock's height as a fraction of the pane area, nil when unset (the default 1/3); read
+    /// and clamped as xraySidebarFraction (XraySplit.height).
+    var xrayDockBottomFraction: Double? { splitFraction(Key.xrayDockBottomFraction) }
+
+    /// #2521: a band's Quake height as a fraction of the pane's height, nil when unset (the default 40%); read and clamped
+    /// as xraySidebarFraction (XraySplit.height).
+    func xrayQuakeFraction(_ band: XrayBand) -> Double? {
+        splitFraction(band == .top ? Key.xrayQuakeFractionTop : Key.xrayQuakeFractionBottom)
+    }
+
+    /// #2458: an XraySplit's stored fraction: anything but a finite number (a Bool, a string) reads as unset.
+    private func splitFraction(_ key: String) -> Double? {
+        guard let n = store.object(forKey: key) as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
+        return n.doubleValue
+    }
+
+    /// #2263: the X-ray drawer is open or closed for the whole Agent Sessions window, whichever session it shows. Unset (the
+    /// first read after #2263): seeded from the dropped "open with new sessions" setting (on unless set off, #2144), and that
+    /// key and #2239's per-session store are removed, once. Like migrateXrayTabs, the seed writes the store it reads (the
+    /// host's), as Preferences' getter did in the app's.
+    var xrayDrawerOpen: Bool {
+        if let v = store.object(forKey: Key.xrayDrawerOpen) as? Bool { return v }
+        let v = store.object(forKey: Key.xrayOpenWithNewSessions) as? Bool ?? true
+        store.set(v, forKey: Key.xrayDrawerOpen)
+        store.removeObject(forKey: Key.xrayOpenWithNewSessions)
+        store.removeObject(forKey: Key.xrayRemembered)
+        return v
+    }
+
+    /// #1473: the X-ray drawer's width in points at UI scale 1.0, nil when unset (the default). Outside data (another build
+    /// or a hand edit): anything but a finite positive number reads as unset; the drawer clamps the rest.
+    var xrayDrawerWidth: Double? { drawerWidth(Key.xrayDrawerWidth) }
+
+    /// #2486: one band's drawer width: the top's is xrayDrawerWidth; the bottom's its own key while set, else the top's
+    /// (a Mac from before #2486 keeps one width). Read as xrayDrawerWidth (outside data checked); nil when unset.
+    func xrayBandWidth(_ band: XrayBand) -> Double? {
+        band == .top ? xrayDrawerWidth : drawerWidth(Key.xrayDrawerWidthBottom) ?? xrayDrawerWidth
+    }
+
+    /// #2486: the band's own width is stored (the top's: xrayDrawerWidth; the bottom's: its own key, a valid value).
+    func xrayBandWidthSet(_ band: XrayBand) -> Bool {
+        drawerWidth(band == .top ? Key.xrayDrawerWidth : Key.xrayDrawerWidthBottom) != nil
+    }
+
+    /// #1473: a stored drawer width: anything but a finite positive number (a Bool, a string) reads as unset.
+    private func drawerWidth(_ key: String) -> Double? {
+        guard let n = store.object(forKey: key) as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite, n.doubleValue > 0 else { return nil }
+        return n.doubleValue
+    }
+
+    /// #2066: the drawer's bottom pane height as a fraction of the drawer, nil when unset (the default 0.4). Outside data:
+    /// anything but a finite number reads as unset; a number is clamped to 0...1 (0: folded to its strip).
+    var xrayBottomFraction: Double? {
+        guard let n = store.object(forKey: Key.xrayBottomFraction) as? NSNumber,
+              CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
+        return min(max(n.doubleValue, 0), 1)
+    }
+
+    /// #2332: the drawer's top half folded to its tab strip; false unless set to a Bool true.
+    var xrayTopCollapsed: Bool { store.object(forKey: Key.xrayTopCollapsed) as? Bool ?? false }
+
+    /// #2066: the bottom pane's chosen tab (#2145: PRs unless set, also for any other value; migrateXrayTabs first).
+    var xrayBottomTab: XrayBottomTab {
+        migrateXrayTabs(); return XrayBottomTab(rawValue: store.string(forKey: Key.xrayBottomTab) ?? "") ?? .prs
+    }
 
     /// #2069 round 2 (QA R2069a F1, n10a): the 0x2d writes that are refused, in the 0x2d error reply.
     static let legacyClearRefused = "clear this group's pattern in Prosper's Settings: other groups have patterns"

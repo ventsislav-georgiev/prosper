@@ -110,8 +110,8 @@
   {
    "name": "2521-stored",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "case let .quake(b): Preferences.xrayQuakeFraction(b)",
-   "new": "case .quake: Preferences.xrayDockBottomFraction",
+   "old": "case let .quake(b): EngineSettings.current.xrayQuakeFraction(b)",
+   "new": "case .quake: EngineSettings.current.xrayDockBottomFraction",
    "expect": "killed"
   },
   {
@@ -130,9 +130,9 @@
   },
   {
    "name": "2521-pref-key",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "splitFraction(band == .top ? Keys.xrayQuakeFractionTop : Keys.xrayQuakeFractionBottom)",
-   "new": "splitFraction(Keys.xrayQuakeFractionTop)",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "splitFraction(band == .top ? Key.xrayQuakeFractionTop : Key.xrayQuakeFractionBottom)",
+   "new": "splitFraction(Key.xrayQuakeFractionTop)",
    "expect": "killed"
   },
   {

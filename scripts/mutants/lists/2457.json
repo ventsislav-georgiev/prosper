@@ -4,9 +4,9 @@
  "mutants": [
   {
    "name": "placement-default",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "Keys.xrayPlacement) ?? \"\") ?? .right",
-   "new": "Keys.xrayPlacement) ?? \"\") ?? .sidebar",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "Key.xrayPlacement) ?? \"\") ?? .right",
+   "new": "Key.xrayPlacement) ?? \"\") ?? .sidebar",
    "expect": "killed"
   },
   {

@@ -18,9 +18,9 @@
   },
   {
    "name": "peer-default-shown",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "forKey: Keys.xrayHideAgentMessages) as? Bool ?? true",
-   "new": "forKey: Keys.xrayHideAgentMessages) as? Bool ?? false",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "forKey: Key.xrayHideAgentMessages) as? Bool ?? true",
+   "new": "forKey: Key.xrayHideAgentMessages) as? Bool ?? false",
    "expect": "killed",
    "note": "#1884/#1885 past GUARD: read only (flips the default of a read of a display flag)"
   },
@@ -41,7 +41,7 @@
   {
    "name": "hide-not-read",
    "file": "app/Sources/ProsperApp/AgentWindow/XrayPanel.swift",
-   "old": "@Published var hidePeer = Preferences.xrayHideAgentMessages {",
+   "old": "@Published var hidePeer = EngineSettings.current.xrayHideAgentMessages {",
    "new": "@Published var hidePeer = true {",
    "expect": "killed"
   }
