@@ -22,7 +22,7 @@
    "old": "let taken = luaRequested.map { grants.dropUnrequested(id, requested: $0) } ?? grants.revokeAll(id)",
    "new": "let taken: [String] = luaRequested.map { _ in [] } ?? []", "expect": "killed"},
   {"name": "N8-remove-lua-requests-unwired", "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
-   "old": "luaRequested: lookup(id)?.holder.requested)", "new": "luaRequested: nil)", "expect": "killed"},
+   "old": "luaRequested: lookup(id)?.holder.requested, ledgerPaths: ledgerPaths)", "new": "luaRequested: nil, ledgerPaths: ledgerPaths)", "expect": "killed"},
   {"name": "N9-grants-all-or-nothing", "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
    "old": "let names = ((ext[\"grants\"] as? [Any]) ?? []).compactMap { $0 as? String }",
    "new": "let names = ext[\"grants\"] as? [String] ?? []", "expect": "killed"},
@@ -110,13 +110,13 @@
    "old": "        if let refusal = hostRefusal(m, hostVersion: hostVersion) { return .failure(refusal) }",
    "new": "", "expect": "killed"},
   {"name": "H4-host-version-unwired", "file": "app/Sources/ProsperApp/Extensions/ExtensionModeBEnableSheet.swift",
-   "old": "                     hostVersion: registry.hostVersion)",
-   "new": "                     hostVersion: \"99.0.0\")", "expect": "killed"},
+   "old": "                     hostVersion: registry.hostVersion, ledgerPaths: registry.ledgerPaths)",
+   "new": "                     hostVersion: \"99.0.0\", ledgerPaths: registry.ledgerPaths)", "expect": "killed"},
   {"name": "B1-row-trust-unwired", "file": "app/Sources/ProsperApp/Extensions/ExtensionsSettingsView.swift",
    "old": "        registry.setNativeTrust(id: record.id, on)",
    "new": "        registry.setNativeTrust(id: record.id, true)", "expect": "killed"},
   {"name": "B2-row-remove-unwired", "file": "app/Sources/ProsperApp/Extensions/ExtensionsSettingsView.swift",
-   "old": "        ModeBAddFlow.remove(record.id, identities: registry.modeBIdentities, grants: registry.grantStore,\n                            log: registry.grantAudit, luaRequested: nil)",
-   "new": "        ModeBAddFlow.remove(record.id, identities: registry.modeBIdentities, grants: nil,\n                            log: registry.grantAudit, luaRequested: nil)", "expect": "killed"}
+   "old": "        ModeBAddFlow.remove(record.id, identities: registry.modeBIdentities, grants: registry.grantStore,\n                            log: registry.grantAudit, luaRequested: nil, ledgerPaths: registry.ledgerPaths)",
+   "new": "        ModeBAddFlow.remove(record.id, identities: registry.modeBIdentities, grants: nil,\n                            log: registry.grantAudit, luaRequested: nil, ledgerPaths: registry.ledgerPaths)", "expect": "killed"}
  ]
 }
