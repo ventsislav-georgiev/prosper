@@ -19,6 +19,9 @@ import { hmacSha256Hex, intEnv, normalizeEmail, nowSec } from "./util";
  * Publish trusts the client-parsed manifest (Option B in the plan): the app
  * already parsed the TOML locally, so it sends the manifest as JSON and the
  * tarball as base64. The server treats the tarball as opaque and signs its bytes.
+ *
+ * #2634: kind "native" (an extension app) is published on its own route, its archive streamed into R2
+ * (MARKET_ARCHIVES, keyed by sha256, see migrations/0013_market_native.sql) and streamed back from /archive.
  */
 const market = new Hono<Env>();
 
@@ -126,6 +129,9 @@ async function publish(c: Ctx) {
 
   // Category + look-and-feel preview are client-computed (the app already parsed
   // the manifest + theme.json). The server treats both as opaque metadata.
+  // #2634: a native app is published with its archive streamed (POST /publish/native), never as a base64 blob here.
+  // Refused rather than read as an extension, so a native manifest can never land as an extension listing.
+  if (body.kind === "native") return c.json({ error: "native_publish_route" }, 400);
   const kind = body.kind === "theme" || body.kind === "kit" ? body.kind : "extension";
   // A kit is listed by its preview; refuse before any D1/KV work.
   if (kind === "kit" && (typeof body.preview !== "object" || body.preview === null || Array.isArray(body.preview))) {
@@ -218,7 +224,8 @@ async function publish(c: Ctx) {
   }
   // A kit is never swapped with another kind: apps that installed the extension would auto-update into a kit artifact.
   // Same SELECT as the owner check, so no extra D1 statement. theme <-> extension stays allowed.
-  if (existing && (existing.kind === "kit") !== (kind === "kit")) return c.json({ error: "kind_change" }, 409);
+  // #2634: a native listing is never swapped with any other kind either (kindChanges).
+  if (existing && kindChanges(existing.kind, kind)) return c.json({ error: "kind_change" }, 409);
 
   // Versions are immutable once published.
   const dupe = await c.env.DB.prepare(
@@ -273,6 +280,277 @@ async function publish(c: Ctx) {
   return c.json({ ok: true, id, version, sha256: sha, kind });
 }
 
+/** #2634: a kind never changes once published. A kit or a native app is never swapped with any other kind (an app
+ *  that installed one would auto-update into another kind's artifact); theme <-> extension stays allowed. */
+function kindChanges(from: string, to: string): boolean {
+  return from !== to && (from === "kit" || to === "kit" || from === "native" || to === "native");
+}
+
+// --- #2634: kind "native" (docs/extension-api-v2.md section 7, "Marketplace-delivered apps") ---
+
+/** 64 MiB unless MARKET_NATIVE_MAX_BYTES says otherwise. */
+const NATIVE_MAX_BYTES = 67_108_864;
+/** Prosper's own namespace: no listing id and no bundle id may sit in it (section 7: the peer check's identifier is
+ *  what separates one extension, all signed under Prosper's team, from Prosper itself). */
+const PROSPER_NAMESPACE = "eu.illegible.prosper";
+/** Reverse-DNS: two or more dot-separated runs of ASCII letters, digits and '-'. */
+const BUNDLE_ID_RE = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+const MAX_BUNDLE_ID_LEN = 128;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+/** The manifest signature as it is carried: base64url, opaque here (8b verifies it, 8c makes it). */
+const SIGNATURE_RE = /^[A-Za-z0-9_-]{16,1024}$/;
+/** The X-Market-Manifest header (base64url JSON): bounded before it is decoded. Base64 of the 16 KB manifest cap
+ *  plus the signature and framing. */
+const MAX_NATIVE_HEADER = 24_576;
+
+/** Native publishing is closed unless the session's email is in MARKET_NATIVE_PUBLISHERS (comma-separated, trimmed,
+ *  case-insensitive). Unset or empty closes it to everyone: until 8c builds, signs and notarizes from source, an open
+ *  route would let any publisher host arbitrary binaries on our domain. 8c replaces this with the pipeline's identity. */
+function nativePublisherAllowed(list: string | undefined, email: string): boolean {
+  const who = normalizeEmail(email);
+  if (!who) return false;
+  return (list ?? "").split(",").some((entry) => normalizeEmail(entry) === who);
+}
+
+const inProsperNamespace = (id: string) => {
+  const l = id.toLowerCase();
+  return l === PROSPER_NAMESPACE || l.startsWith(`${PROSPER_NAMESPACE}.`);
+};
+
+type NativeOk = {
+  id: string;
+  version: string;
+  title: string;
+  app: string;
+  appex: string | null;
+  sha: string;
+  bytes: number;
+  manifest: Record<string, unknown>;
+};
+type NativeRefusal = { refusal: { error: string; max?: string }; status: 400 | 413 };
+
+/** The section 7 manifest, field by field. Nothing here touches D1, KV, R2 or the body. */
+function checkNativeManifest(raw: unknown, cap: number): NativeOk | NativeRefusal {
+  const no = (error: string, status: 400 | 413 = 400, max?: string): NativeRefusal =>
+    ({ refusal: max === undefined ? { error } : { error, max }, status });
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return no("invalid_body");
+  const m = raw as Record<string, unknown>;
+  if (m.kind !== "native") return no("invalid_kind");
+  const id = typeof m.id === "string" ? m.id.trim() : "";
+  const version = typeof m.version === "string" ? m.version.trim() : "";
+  if (id.length > MAX_ID_LEN || !ID_RE.test(id)) return no("invalid_id");
+  if ((id.toLowerCase() + ".").startsWith(RESERVED_PREFIX) || inProsperNamespace(id)) return no("reserved_id");
+  if (!SEMVER_RE.test(version)) return no("invalid_version");
+  if (typeof m.title !== "string" || m.title === "") return no("missing_fields");
+  const bundle = (v: unknown) => typeof v === "string" && v.length <= MAX_BUNDLE_ID_LEN && BUNDLE_ID_RE.test(v);
+  if (!bundle(m.app_bundle_id)) return no("invalid_bundle_id");
+  // Absent (or null) for an own-windows-only extension; otherwise held to the same rule.
+  if (m.appex_bundle_id != null && !bundle(m.appex_bundle_id)) return no("invalid_bundle_id");
+  const app = m.app_bundle_id as string;
+  const appex = (m.appex_bundle_id ?? null) as string | null;
+  if (inProsperNamespace(app) || (appex !== null && inProsperNamespace(appex))) return no("reserved_bundle_id");
+  // One listing's app and appex are two code identities: one id cannot name both.
+  if (appex !== null && appex.toLowerCase() === app.toLowerCase()) return no("invalid_bundle_id");
+  for (const k of ["name", "description", "author", "icon", "license", "min_macos", "min_prosper"]) {
+    if (m[k] != null && typeof m[k] !== "string") return no("invalid_fields");
+  }
+  if (m.grants != null && !(Array.isArray(m.grants) && m.grants.every((g) => typeof g === "string"))) {
+    return no("invalid_fields");
+  }
+  if (m.source != null && (typeof m.source !== "object" || Array.isArray(m.source))) return no("invalid_fields");
+  if (m.system === true) return no("system_not_allowed");
+  const archive = m.archive as { sha256?: unknown; bytes?: unknown } | null | undefined;
+  if (typeof archive !== "object" || archive === null || Array.isArray(archive)) return no("invalid_archive");
+  const sha = archive.sha256;
+  const bytes = archive.bytes;
+  if (typeof sha !== "string" || !SHA256_RE.test(sha)) return no("invalid_archive");
+  if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 1) return no("invalid_archive");
+  // The cap, from the manifest alone: before the body is touched.
+  if (bytes > cap) return no("too_large", 413, String(cap));
+  if (JSON.stringify(m).length > MAX_MANIFEST_LEN) return no("manifest_too_large");
+  return { id, version, title: m.title, app, appex, sha, bytes, manifest: m };
+}
+
+/** Streams `body` into R2 under `key`: never held in memory whole. Each chunk is counted and hashed on its way
+ *  (crypto.DigestStream), and R2 itself refuses the write unless the bytes hash to `sha` (the put's sha256 option),
+ *  so a mismatched upload never replaces what the key holds. The answer is this Worker's own count and hash. */
+async function storeArchive(
+  bucket: R2Bucket,
+  key: string,
+  body: ReadableStream<Uint8Array>,
+  bytes: number,
+  sha: string,
+): Promise<"ok" | "size_mismatch" | "sha256_mismatch" | "storage_failed"> {
+  const digest = new crypto.DigestStream("SHA-256");
+  const hasher = digest.getWriter();
+  let seen = 0;
+  let over = false;
+  let ended = false;
+  const meter = new TransformStream<Uint8Array, Uint8Array>({
+    async transform(chunk, ctl) {
+      seen += chunk.byteLength;
+      if (seen > bytes) {
+        over = true;
+        throw new Error("the archive is longer than declared");
+      }
+      await hasher.write(chunk);
+      ctl.enqueue(chunk);
+    },
+    flush() {
+      ended = true;
+    },
+  });
+  let putFailed = false;
+  try {
+    await bucket.put(key, body.pipeThrough(meter).pipeThrough(new FixedLengthStream(bytes)), {
+      sha256: sha,
+      httpMetadata: { contentType: "application/zip" },
+    });
+  } catch {
+    putFailed = true;
+  }
+  if (over || (ended && seen !== bytes)) {
+    hasher.abort().catch(() => {});
+    return "size_mismatch";
+  }
+  if (!ended) {
+    hasher.abort().catch(() => {});
+    return "storage_failed"; // the store stopped reading before the body ended
+  }
+  await hasher.close();
+  if (hexBytes(await digest.digest) !== sha) return "sha256_mismatch";
+  return putFailed ? "storage_failed" : "ok";
+}
+
+// POST /market/publish/native — a native app: the manifest and its signature ride the X-Market-Manifest header
+// (base64url JSON {"manifest": {...}, "signature": "..."}); the body is the archive itself, streamed to R2.
+async function publishNative(c: Ctx) {
+  const email = c.get("email");
+  // First: before the header is decoded, the body is read, or anything is written to R2 or D1.
+  if (!nativePublisherAllowed(c.env.MARKET_NATIVE_PUBLISHERS, email)) {
+    return c.json({ error: "native_publish_closed" }, 403);
+  }
+  const cap = intEnv(c.env.MARKET_NATIVE_MAX_BYTES, NATIVE_MAX_BYTES);
+  const header = c.req.header("x-market-manifest") ?? "";
+  if (header.length > MAX_NATIVE_HEADER) return c.json({ error: "manifest_too_large" }, 400);
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(utf8.decode(b64ToBytes(header.replace(/-/g, "+").replace(/_/g, "/"))));
+  } catch {
+    parsed = null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return c.json({ error: "invalid_body" }, 400);
+  }
+  const envelope = parsed as { manifest?: unknown; signature?: unknown };
+  const m = checkNativeManifest(envelope.manifest, cap);
+  if ("refusal" in m) return c.json(m.refusal, m.status);
+  if (typeof envelope.signature !== "string" || !SIGNATURE_RE.test(envelope.signature)) {
+    return c.json({ error: "invalid_signature" }, 400);
+  }
+  // The cap again, from the declared length: all before one byte of the body is read, stored or charged.
+  const declared = c.req.header("content-length");
+  if (declared === undefined || !/^\d{1,15}$/.test(declared)) return c.json({ error: "length_required" }, 411);
+  if (Number(declared) > cap) return c.json({ error: "too_large", max: String(cap) }, 413);
+  if (Number(declared) !== m.bytes) return c.json({ error: "size_mismatch" }, 400);
+  const stream = c.req.raw.body;
+  if (!stream) return c.json({ error: "empty_artifact" }, 400);
+
+  const existing = await c.env.DB.prepare(
+    `SELECT owner_email, kind, app_bundle_id, appex_bundle_id FROM packages WHERE id = ?1`,
+  )
+    .bind(m.id)
+    .first<{ owner_email: string; kind: string; app_bundle_id: string | null; appex_bundle_id: string | null }>();
+  if (existing && existing.owner_email !== email) return c.json({ error: "not_owner" }, 403);
+  if (existing && kindChanges(existing.kind, "native")) return c.json({ error: "kind_change" }, 409);
+  // A listing's code identities are fixed at its first publish: the installed app and its grants are bound to them.
+  if (existing && (existing.app_bundle_id !== m.app || existing.appex_bundle_id !== m.appex)) {
+    return c.json({ error: "bundle_id_change" }, 409);
+  }
+  // Unique across every listing (any status, any kind), both columns against both ids, case-folded.
+  // shortcut: this app-id vs appex-id cross-column lookup is not atomic against a concurrent publish (the lower()
+  // UNIQUE indexes cover only the same-column case). Acceptable while only the allowlisted pipeline publishes
+  // (MARKET_NATIVE_PUBLISHERS); if publishers multiply, upgrade to a single bundle-id claims table with a unique index.
+  const taken = await c.env.DB.prepare(
+    `SELECT id FROM packages
+     WHERE id != ?1 AND (lower(app_bundle_id) IN (?2, ?3) OR lower(appex_bundle_id) IN (?2, ?3)) LIMIT 1`,
+  )
+    .bind(m.id, m.app.toLowerCase(), (m.appex ?? m.app).toLowerCase())
+    .first();
+  if (taken) return c.json({ error: "bundle_id_taken" }, 409);
+  const dupe = await c.env.DB.prepare(
+    `SELECT 1 FROM package_versions WHERE package_id = ?1 AND version = ?2`,
+  )
+    .bind(m.id, m.version)
+    .first();
+  if (dupe) return c.json({ error: "version_exists" }, 409);
+
+  // The same publish rate limit as every kind.
+  const rlKey = `rl:publish:${email}`;
+  const count = parseInt((await c.env.KV.get(rlKey)) ?? "0", 10);
+  if (count >= 20) return c.json({ error: "rate_limited" }, 429);
+  await c.env.KV.put(rlKey, String(count + 1), { expirationTtl: 3600 });
+
+  // Keyed by content: two versions with the same bytes share one object.
+  const artifactKey = `native/${m.sha}`;
+  const stored = await storeArchive(c.env.MARKET_ARCHIVES, artifactKey, stream, m.bytes, m.sha);
+  if (stored === "storage_failed") return c.json({ error: "storage_failed" }, 502);
+  if (stored !== "ok") return c.json({ error: stored }, 400);
+
+  const now = nowSec();
+  const publisher = await publisherValue(c.env.SUPPORTER_SIGNING_JWK, email);
+  const signature = await signDetached(
+    c.env.SUPPORTER_SIGNING_JWK,
+    claimMessage({ id: m.id, version: m.version, sha256: m.sha, publisher_email: publisher, published_at: now }),
+  );
+  const mf = m.manifest;
+  const opt = (k: string) => (typeof mf[k] === "string" ? (mf[k] as string) : null);
+  // As publish: both rows in one transaction. The archive is put first; an orphaned object is unreachable.
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO package_versions
+         (package_id, version, manifest, sha256, signature, size, artifact_key, published_at, publisher, manifest_signature)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+    ).bind(m.id, m.version, JSON.stringify(mf), m.sha, signature, m.bytes, artifactKey, now, publisher, envelope.signature),
+    c.env.DB.prepare(
+      `INSERT INTO packages
+         (id, owner_email, name, title, description, author, icon, license,
+          latest_version, downloads, status, created_at, updated_at, kind, preview, app_bundle_id, appex_bundle_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, 'active', ?10, ?10, 'native', NULL, ?11, ?12)
+       ON CONFLICT(id) DO UPDATE SET
+         name = ?3, title = ?4, description = ?5, author = ?6, icon = ?7,
+         license = ?8, latest_version = ?9, status = 'active', updated_at = ?10`,
+    ).bind(
+      m.id, email, opt("name") ?? m.title, m.title, opt("description") ?? "", opt("author") ?? "",
+      opt("icon"), opt("license"), m.version, now, m.app, m.appex,
+    ),
+  ]);
+
+  return c.json({ ok: true, id: m.id, version: m.version, sha256: m.sha, kind: "native" });
+}
+
+// GET /market/archive/:id/:version — a native version's archive, streamed from R2 as stored.
+async function archive(c: Ctx) {
+  const row = await c.env.DB.prepare(
+    `SELECT v.sha256, v.size, v.artifact_key, p.status, p.kind
+     FROM package_versions v JOIN packages p ON p.id = v.package_id
+     WHERE v.package_id = ?1 AND v.version = ?2`,
+  )
+    .bind(c.req.param("id"), c.req.param("version"))
+    .first<{ sha256: string; size: number; artifact_key: string; status: string; kind: string }>();
+  if (!row || row.kind !== "native") return c.json({ error: "not_found" }, 404);
+  if (row.status !== "active") return c.json({ error: "yanked" }, 410);
+  const obj = await c.env.MARKET_ARCHIVES.get(row.artifact_key);
+  if (!obj) return c.json({ error: "artifact_missing" }, 404);
+  return new Response(obj.body, {
+    headers: {
+      "Content-Type": "application/zip",
+      "Content-Length": String(row.size),
+      "X-Archive-SHA256": row.sha256,
+    },
+  });
+}
+
 // GET /market/index — one call the app makes to learn every package's latest
 // version (drives auto-update for prosper://market/<id> extensions).
 async function index(c: Ctx) {
@@ -292,18 +570,22 @@ async function listPackages(c: Ctx) {
   const limit = Math.min(intEnv(c.req.query("limit"), 50), 100);
   const offset = Math.max(intEnv(c.req.query("cursor"), 0), 0);
 
-  const cols = `id, title, description, author, icon, license, latest_version, downloads, updated_at, kind, preview`;
+  const cols = `id, title, description, author, icon, license, latest_version, downloads, updated_at, kind, preview, ${NATIVE_COLS}`;
   const where: string[] = ["status = 'active'"];
   const binds: unknown[] = [];
   if (q) {
     binds.push(`%${q}%`);
     where.push(`(title LIKE ?${binds.length} OR description LIKE ?${binds.length} OR author LIKE ?${binds.length} OR id LIKE ?${binds.length})`);
   }
-  if (kind === "theme" || kind === "extension" || kind === "kit") {
+  if (kind === "theme" || kind === "extension" || kind === "kit" || kind === "native") {
     binds.push(kind);
     where.push(`kind = ?${binds.length}`);
-  } else if (c.req.query("kits") !== "1") {
-    where.push(`kind IN ('theme', 'extension')`);
+  } else {
+    // #2634: native rows are listed only to a build that asks for them (native=1), as kits are (kits=1).
+    const shown = ["'theme'", "'extension'"];
+    if (c.req.query("kits") === "1") shown.push("'kit'");
+    if (c.req.query("native") === "1") shown.push("'native'");
+    where.push(`kind IN (${shown.join(", ")})`);
   }
   binds.push(limit, offset);
   const stmt = c.env.DB.prepare(
@@ -312,9 +594,24 @@ async function listPackages(c: Ctx) {
   ).bind(...binds);
 
   const rows = await stmt.all();
-  const results = (rows.results ?? []).map(decodePreview);
+  const results = (rows.results ?? []).map((r) => nativeFields(decodePreview(r as Record<string, unknown>)));
   const nextCursor = results.length === limit ? offset + limit : null;
   return c.json({ packages: results, cursor: nextCursor });
+}
+
+/** #2634: a native listing's code identities and its latest archive size. Selected for every row; nativeFields
+ *  drops them from the rows of the other kinds, whose payload stays as it was. */
+const NATIVE_COLS = `app_bundle_id, appex_bundle_id,
+  CASE WHEN kind = 'native' THEN (SELECT v.size FROM package_versions v
+    WHERE v.package_id = packages.id AND v.version = packages.latest_version) END AS archive_bytes`;
+
+function nativeFields<T extends Record<string, unknown>>(row: T): T {
+  if (row.kind !== "native") {
+    delete row.app_bundle_id;
+    delete row.appex_bundle_id;
+    delete row.archive_bytes;
+  }
+  return row;
 }
 
 /** Parse the stored preview JSON string back into an object for the client. */
@@ -333,13 +630,13 @@ async function packageDetail(c: Ctx) {
   // publisherValue the claim is signed over.
   const pkg = await c.env.DB.prepare(
     `SELECT id, name, title, description, author, icon, license,
-            latest_version, downloads, status, created_at, updated_at, kind, preview
+            latest_version, downloads, status, created_at, updated_at, kind, preview, ${NATIVE_COLS}
      FROM packages WHERE id = ?1`,
   )
     .bind(id)
-    .first();
+    .first<Record<string, unknown>>();
   if (!pkg) return c.json({ error: "not_found" }, 404);
-  decodePreview(pkg);
+  nativeFields(decodePreview(pkg));
   const versions = await c.env.DB.prepare(
     `SELECT version, sha256, size, published_at FROM package_versions
      WHERE package_id = ?1 ORDER BY published_at DESC`,
@@ -355,7 +652,8 @@ async function download(c: Ctx) {
   const version = c.req.param("version");
 
   const row = await c.env.DB.prepare(
-    `SELECT v.sha256, v.signature, v.size, v.artifact_key, v.published_at, v.publisher, p.owner_email, p.status
+    `SELECT v.sha256, v.signature, v.size, v.artifact_key, v.published_at, v.publisher, p.owner_email, p.status,
+            p.kind, v.manifest, v.manifest_signature
      FROM package_versions v JOIN packages p ON p.id = v.package_id
      WHERE v.package_id = ?1 AND v.version = ?2`,
   )
@@ -369,9 +667,35 @@ async function download(c: Ctx) {
       publisher: string | null;
       owner_email: string;
       status: string;
+      kind: string;
+      manifest: string;
+      manifest_signature: string | null;
     }>();
   if (!row) return c.json({ error: "not_found" }, 404);
   if (row.status !== "active") return c.json({ error: "yanked" }, 410);
+
+  // #2634: a native version answers its signed claim, manifest and size here; the archive streams from /archive (R2),
+  // never through KV or base64. Every native row was published after #1138, so its publisher is set.
+  if (row.kind === "native") {
+    c.executionCtx.waitUntil(
+      c.env.DB.prepare(`UPDATE packages SET downloads = downloads + 1 WHERE id = ?1`)
+        .bind(id)
+        .run(),
+    );
+    return c.json({
+      id,
+      version,
+      kind: "native",
+      sha256: row.sha256,
+      signature: row.signature,
+      publisher_email: row.publisher,
+      published_at: row.published_at,
+      size: row.size,
+      manifest: JSON.parse(row.manifest),
+      manifest_signature: row.manifest_signature,
+      archive: `/market/archive/${id}/${version}`,
+    });
+  }
 
   const bytes = await c.env.KV.get(row.artifact_key, "arrayBuffer");
   if (!bytes) return c.json({ error: "artifact_missing" }, 404);
@@ -624,7 +948,10 @@ function tarMembers(data: Uint8Array): { names: string[]; owner: boolean } | "to
 }
 
 async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return hexBytes(await crypto.subtle.digest("SHA-256", bytes));
+}
+
+function hexBytes(digest: ArrayBuffer): string {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -639,7 +966,9 @@ market.get("/index", index);
 market.get("/packages", listPackages);
 market.get("/packages/:id", packageDetail);
 market.get("/download/:id/:version", download);
+market.get("/archive/:id/:version", archive);
 market.post("/publish", requireSession, publish);
+market.post("/publish/native", requireSession, publishNative);
 market.delete("/packages/:id", requireSession, yank);
 
-export { market, claimMessage, publisherValue, gunzipPadded };
+export { market, claimMessage, publisherValue, gunzipPadded, storeArchive };

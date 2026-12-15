@@ -1,0 +1,76 @@
+{
+ "entry": 2634,
+ "filter": "MarketNativeListingTests",
+ "mutants": [
+  {
+   "name": "N1-installer-guard-gone",
+   "file": "app/Sources/ProsperApp/MarketKitSheet.swift",
+   "old": "guard MarketplaceNativeText.installEnabled(pkg) else {\n            installError = MarketplaceNativeText.footnote\n            return\n        }",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "N2-install-enabled-always",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "static func installEnabled(_ pkg: MarketClient.Package) -> Bool { !pkg.isNative }",
+   "new": "static func installEnabled(_ pkg: MarketClient.Package) -> Bool { true }",
+   "expect": "killed"
+  },
+  {
+   "name": "N3-is-native-kind",
+   "file": "app/Sources/ProsperApp/Extensions/MarketClient.swift",
+   "old": "var isNative: Bool { kind == \"native\" }",
+   "new": "var isNative: Bool { kind == \"app\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "N4-browse-native-param-gone",
+   "file": "app/Sources/ProsperApp/Extensions/MarketClient.swift",
+   "old": "URLQueryItem(name: \"kits\", value: \"1\"),\n                     URLQueryItem(name: \"native\", value: \"1\")]",
+   "new": "URLQueryItem(name: \"kits\", value: \"1\")]",
+   "expect": "killed"
+  },
+  {
+   "name": "N5-detail-size-guard",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "if let bytes = pkg.archive_bytes, bytes > 0 {",
+   "new": "if let bytes = pkg.archive_bytes, bytes != 0 {",
+   "expect": "killed"
+  },
+  {
+   "name": "N6-detail-empty-id",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "if let id = pkg.app_bundle_id, !id.isEmpty {",
+   "new": "if let id = pkg.app_bundle_id {",
+   "expect": "killed"
+  },
+  {
+   "name": "N7-detail-outside-text",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "parts.append(OutsideText.shown(id, max: bundleIDMax))",
+   "new": "parts.append(id)",
+   "expect": "killed"
+  },
+  {
+   "name": "N8-size-mib-boundary",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "if bytes < mib {",
+   "new": "if bytes <= mib {",
+   "expect": "killed"
+  },
+  {
+   "name": "N9-size-round-up",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "return \"\\((bytes + 1023) / 1024) KB\"",
+   "new": "return \"\\(bytes / 1024) KB\"",
+   "expect": "killed"
+  },
+  {
+   "name": "N10-size-tenths-rounding",
+   "file": "app/Sources/ProsperApp/MarketplaceWindow.swift",
+   "old": "let tenths = (bytes / 1024 * 10 + 512) / 1024",
+   "new": "let tenths = (bytes / 1024 * 10) / 1024",
+   "expect": "killed"
+  }
+ ]
+}

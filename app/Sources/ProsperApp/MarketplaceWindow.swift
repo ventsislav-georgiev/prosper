@@ -329,11 +329,16 @@ struct MarketplaceRootView: View {
     private func row(_ pkg: MarketClient.Package, installed: Set<String>) -> some View {
         VStack(alignment: .leading, spacing: sz(6)) {
             HStack(alignment: .top) {
-                Image(systemName: pkg.icon ?? (pkg.isTheme ? "paintpalette" : pkg.isKit ? "terminal" : "puzzlepiece.extension"))
+                Image(systemName: pkg.icon ?? (pkg.isTheme ? "paintpalette" : pkg.isKit ? "terminal"
+                                               : pkg.isNative ? "macwindow" : "puzzlepiece.extension"))
                     .foregroundColor(.accentColor).frame(width: sz(22))
                 MarketplacePackageTexts(pkg: pkg)
                 Spacer()
-                if installer.installingID == pkg.id {
+                if !MarketplaceNativeText.installEnabled(pkg) {
+                    // #2634: listed, not installable yet (8b wires it); the footnote under the texts says why.
+                    Button("Install") {}.buttonStyle(.neon).disabled(true)
+                        .help(MarketplaceNativeText.footnote)
+                } else if installer.installingID == pkg.id {
                     ProgressView().controlSize(.small)
                 } else if installed.contains(pkg.id) {
                     Text("Installed").font(Neon.font(.caption)).foregroundStyle(Neon.textSecondary)
@@ -374,11 +379,22 @@ struct MarketplacePackageTexts: View {
                         .clipShape(Capsule())
                 }
                 if pkg.isKit { MarketKitBadge(id: pkg.id) }
+                if pkg.isNative {
+                    Text(MarketplaceNativeText.badge).font(Neon.font(.caption2)).bold()
+                        .padding(.horizontal, sz(5)).padding(.vertical, sz(1))
+                        .background(Color.accentColor.opacity(0.25))
+                        .clipShape(Capsule())
+                }
                 Text(verbatim: ExtensionRowText.version(pkg.latestVersion)).font(Neon.font(.caption)).foregroundColor(.secondary)
             }
             Text(verbatim: ExtensionRowText.description(pkg.description)).font(Neon.font(.caption)).foregroundColor(.secondary)
             Text(verbatim: ExtensionRowText.byLine(pkg.author) + " \u{00B7} \(pkg.downloads) downloads")
                 .font(Neon.font(.caption2)).foregroundColor(.secondary)
+            if pkg.isNative {
+                Text(verbatim: MarketplaceNativeText.detail(pkg)).font(Neon.font(.caption2)).foregroundColor(.secondary)
+                    .lineLimit(1).clipped()
+                Text(MarketplaceNativeText.footnote).font(Neon.font(.caption2)).foregroundStyle(Neon.textSecondary)
+            }
             if pkg.isKit {
                 MarketKitStatusLine(id: pkg.id, font: Neon.font(.caption2)).lineLimit(1)
                 ForEach(Array(MarketKitText.lines(pkg.preview?.kit?.summary ?? [], max: MarketKitText.rowSummaryLines).enumerated()),
@@ -387,6 +403,36 @@ struct MarketplacePackageTexts: View {
                 }
             }
         }
+    }
+}
+
+/// #2634: a native listing's texts (docs/extension-api-v2.md section 7). The bundle id is publisher data and is drawn
+/// through OutsideText, as the other row texts are.
+enum MarketplaceNativeText {
+    static let badge = "APP"
+    static let footnote = "Native installs arrive in a later version"
+    /// Longest bundle id shown; the server refuses one past 128.
+    static let bundleIDMax = 128
+
+    /// Install is offered for every kind but native in this build.
+    static func installEnabled(_ pkg: MarketClient.Package) -> Bool { !pkg.isNative }
+
+    /// "<app bundle id> · <size>", either part left out when the listing does not carry it.
+    static func detail(_ pkg: MarketClient.Package) -> String {
+        var parts: [String] = []
+        if let id = pkg.app_bundle_id, !id.isEmpty { parts.append(OutsideText.shown(id, max: bundleIDMax)) }
+        if let bytes = pkg.archive_bytes, bytes > 0 { parts.append(size(bytes)) }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    /// Whole KB under 1 MB, else MB with one decimal (1 MB = 1,048,576 bytes; the server's cap is 64 MB). A fixed
+    /// format, not the locale's, so the row reads the same everywhere.
+    static func size(_ bytes: Int) -> String {
+        let mib = 1_048_576
+        if bytes < mib { return "\((bytes + 1023) / 1024) KB" }   // rounded up: 1 byte reads 1 KB
+        // Divided before it is multiplied: Int.max / 1024 * 10 + 512 is below Int.max, so no server value overflows.
+        let tenths = (bytes / 1024 * 10 + 512) / 1024
+        return "\(tenths / 10).\(tenths % 10) MB"
     }
 }
 

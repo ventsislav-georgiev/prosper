@@ -3,6 +3,7 @@ import type { Context, MiddlewareHandler } from "hono";
 export type Bindings = {
   DB: D1Database;
   KV: KVNamespace;
+  MARKET_ARCHIVES: R2Bucket; // #2634: Marketplace "native" archives, keyed "native/<sha256>"
 
   // Secrets (set via `wrangler secret put …`)
   RESEND_API_KEY: string;
@@ -24,6 +25,11 @@ export type Bindings = {
   SYNC_MAX_BYTES?: string;
   MARKET_MAX_BYTES?: string;
   MARKET_KIT_MAX_BYTES?: string; // packed cap for kind "kit"; default 524288
+  MARKET_NATIVE_MAX_BYTES?: string; // #2634: archive cap for kind "native"; default 67108864 (64 MiB)
+  // #2634: who may POST /market/publish/native — comma-separated emails, trimmed, case-insensitive. Unset or empty =
+  // closed to everyone (the shipped default; deliberately not in wrangler.jsonc vars). 8c replaces it with the
+  // build/sign/notarize pipeline's identity.
+  MARKET_NATIVE_PUBLISHERS?: string;
   APNS_TOPIC?: string; // bundle id; falls back to "eu.illegible.prosperios"
   PUSH_CRON_BUDGET?: string; // subrequests (APNs + D1) per live-status cron run; default 44
 };

@@ -23,10 +23,18 @@ enum MarketClient {
         let updated_at: Int
         let kind: String?
         let preview: Preview?
+        /// #2634: a native listing's code identities and its latest archive size; the server sends them on native rows
+        /// only, so every other row decodes them as nil.
+        var app_bundle_id: String? = nil
+        var appex_bundle_id: String? = nil
+        var archive_bytes: Int? = nil
 
         var latestVersion: String { latest_version }
         var isTheme: Bool { kind == "theme" }
         var isKit: Bool { kind == "kit" }
+        /// #2634: an extension app delivered as an archive (docs/extension-api-v2.md section 7). Listed, not installable
+        /// in this build (8b wires the install).
+        var isNative: Bool { kind == "native" }
     }
 
     /// #919 S2: a listing's preview, read field by field: a field (or a whole preview) of a shape this build does not
@@ -125,9 +133,11 @@ enum MarketClient {
     }
 
     /// #919 S4: kits=1 on every page: this build shows kits, so the server lists them (in All and under kind "kit").
+    /// #2634: native=1 likewise: this build shows native listings (Install disabled until 8b).
     static func browseURL(query: String = "", sort: String = "updated_at", kind: String? = nil, cursor: Int = 0) -> URL? {
         var comps = URLComponents(url: base("/market/packages"), resolvingAgainstBaseURL: false)
-        var items = [URLQueryItem(name: "sort", value: sort), URLQueryItem(name: "kits", value: "1")]
+        var items = [URLQueryItem(name: "sort", value: sort), URLQueryItem(name: "kits", value: "1"),
+                     URLQueryItem(name: "native", value: "1")]
         if !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
         if let kind { items.append(URLQueryItem(name: "kind", value: kind)) }
         if cursor > 0 { items.append(URLQueryItem(name: "cursor", value: String(cursor))) }

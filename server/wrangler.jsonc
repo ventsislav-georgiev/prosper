@@ -27,6 +27,12 @@
 			"id": "52c4ed86272b411399fd829e9b7751cb"
 		}
 	],
+	"r2_buckets": [
+		{
+			"binding": "MARKET_ARCHIVES",
+			"bucket_name": "prosper-market-archives"
+		}
+	],
 	"d1_databases": [
 		{
 			"binding": "DB",

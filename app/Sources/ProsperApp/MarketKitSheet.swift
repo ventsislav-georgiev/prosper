@@ -166,6 +166,12 @@ final class MarketInstaller: ObservableObject {
 
     func install(_ pkg: MarketClient.Package) {
         installError = nil
+        // #2634: a native listing has no install path in this build (8b); its row's Install is disabled, and nothing
+        // else reaches the one-click path with it.
+        guard MarketplaceNativeText.installEnabled(pkg) else {
+            installError = MarketplaceNativeText.footnote
+            return
+        }
         if pkg.isKit {
             closeSheet()
             let m = MarketKitSheetModel(pkg: pkg, seams: seams)
