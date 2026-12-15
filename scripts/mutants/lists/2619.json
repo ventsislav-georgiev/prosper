@@ -1,0 +1,405 @@
+{
+ "entry": 2619,
+ "filter": "ExtensionPanelManifestTests|ExtensionPanelsTests|ExtensionPanelHostTests|ExtensionPanelRegistryTests|ExtensionRetiredCallTests|ExtensionShortcutsTests|ExtensionManifestTests|ShortcutCatalogTests",
+ "mutants": [
+  {
+   "name": "coalesce-off",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if !s.flushScheduled, t - s.lastShown >= Self.minUpdateInterval {",
+   "new": "if true {",
+   "expect": "killed"
+  },
+  {
+   "name": "update-while-closed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "guard var s = states[key], s.open else { return nil }",
+   "new": "guard var s = states[key] else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "close-keeps-pending",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "        s.open = false\n        s.pending = nil\n",
+   "new": "        s.open = false\n",
+   "expect": "killed"
+  },
+  {
+   "name": "reopen-resets-frame",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "frame: wasOpen ? nil : frame(for: v, key)",
+   "new": "frame: frame(for: v, key)",
+   "expect": "killed"
+  },
+  {
+   "name": "kind-not-checked",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "guard v.kind == .panel else {",
+   "new": "guard true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "tree-accepts-form",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "case .form, .loading, .converter, .chart: return nil",
+   "new": "case .form, .loading, .converter, .chart: return node",
+   "expect": "killed"
+  },
+  {
+   "name": "toggle-never-hides",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if presenter?.isFocused(key) == true {",
+   "new": "if false {",
+   "expect": "killed"
+  },
+  {
+   "name": "toggle-hide-no-event",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "                presenter?.hide(key)\n                emitClosed(key)\n",
+   "new": "                presenter?.hide(key)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "userclosed-twice",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "    func userClosed(_ key: ExtensionPanelKey) {\n        guard markClosed(key) else { return }\n",
+   "new": "    func userClosed(_ key: ExtensionPanelKey) {\n        _ = markClosed(key)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "action-when-closed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "        guard isOpen(key) else { return }\n        var payload",
+   "new": "        var payload",
+   "expect": "killed"
+  },
+  {
+   "name": "action-drops-value",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if let value { payload[\"value\"] = value }",
+   "new": "_ = value",
+   "expect": "killed"
+  },
+  {
+   "name": "frame-saved-when-closed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "        guard isOpen(key) else { return }\n        frames.save(key, frame)",
+   "new": "        frames.save(key, frame)",
+   "expect": "killed"
+  },
+  {
+   "name": "closeall-no-hide",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if wasOpen { presenter?.hide(key) }",
+   "new": "_ = wasOpen",
+   "expect": "killed"
+  },
+  {
+   "name": "closeall-every-extension",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "states.keys.filter({ $0.extensionID == extensionID })",
+   "new": "states.keys.filter({ _ in true })",
+   "expect": "killed"
+  },
+  {
+   "name": "frame-key-no-view",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "keyPrefix + panel.extensionID + \"/\" + panel.viewID",
+   "new": "keyPrefix + panel.extensionID",
+   "expect": "killed"
+  },
+  {
+   "name": "frame-load-zero-size",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "r.width > 0, r.height > 0 else { return nil }",
+   "new": "true else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "top-anchor-centred",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "y: active.maxY - h,",
+   "new": "y: (active.midY - h / 2).rounded(),",
+   "expect": "killed"
+  },
+  {
+   "name": "saved-origin-offscreen",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if let saved, screens.contains(where: { $0.intersects(saved) }) {",
+   "new": "if let saved {",
+   "expect": "killed"
+  },
+  {
+   "name": "geometry-no-min-height",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "min(max(want.height, ViewContribution.panelMinSize.height),",
+   "new": "min(want.height,",
+   "expect": "killed"
+  },
+  {
+   "name": "size-no-max",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "n > 0, n <= panelMaxSide else { return nil }",
+   "new": "n > 0 else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "size-non-ascii-digits",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "p.allSatisfy({ $0.isASCII && $0.isNumber })",
+   "new": "p.allSatisfy({ $0.isNumber })",
+   "expect": "survives"
+  },
+  {
+   "name": "size-not-raised",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "return CGSize(width: max(CGFloat(p.width), Self.panelMinSize.width),",
+   "new": "return CGSize(width: CGFloat(p.width),",
+   "expect": "killed"
+  },
+  {
+   "name": "hotkey-without-modifier",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "guard let hotkey, let combo = KeyCombo.parse(hotkey), combo.carbonModifiers != 0 else { return nil }",
+   "new": "guard let hotkey, let combo = KeyCombo.parse(hotkey) else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "sidebar-no-warning",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "old": "case .sidebar, .overlay: return [\"view \\(v.id): kind",
+   "new": "case .sidebar, .overlay: return []; _ = [\"view \\(v.id): kind",
+   "expect": "killed"
+  },
+  {
+   "name": "unreadable-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionManifest.swift",
+   "old": ".filter { c.contains($0) && lenient($0) == nil }",
+   "new": ".filter { _ in false }",
+   "expect": "killed"
+  },
+  {
+   "name": "panel-reg-unset-combo",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionShortcuts.swift",
+   "old": "                guard let combo = overrides[id] ?? view.panelHotkey else { continue }\n                guard combo.carbonModifiers != 0 else { continue }\n",
+   "new": "                guard let combo = overrides[id] ?? view.panelHotkey else { continue }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "panel-reg-ignores-override",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionShortcuts.swift",
+   "old": "guard let combo = overrides[id] ?? view.panelHotkey else { continue }",
+   "new": "guard let combo = view.panelHotkey else { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "panel-not-listed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionShortcuts.swift",
+   "old": "guard let combo = view.panelHotkey else { continue }",
+   "new": "guard let combo = view.panelHotkey, false else { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "panel-target-empty-parts",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionShortcuts.swift",
+   "old": "guard !ext.isEmpty, !view.isEmpty else { return nil }",
+   "new": "_ = 0",
+   "expect": "killed"
+  },
+  {
+   "name": "disable-keeps-panels",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "if !enabled { panelCloser?(id) }",
+   "new": "if false { panelCloser?(id) }",
+   "expect": "killed"
+  },
+  {
+   "name": "uninstall-keeps-panels",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        panelCloser?(id)   // #2619: an uninstalled extension's panels close, no event",
+   "new": "        // removed",
+   "expect": "killed"
+  },
+  {
+   "name": "untrust-keeps-panels",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        panelCloser?(id)   // #2619: as disable: an untrusted extension's panels close, no event",
+   "new": "        // removed",
+   "expect": "killed"
+  },
+  {
+   "name": "panel-view-not-live",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        guard let record = record(id: extensionID), record.isLive else { return nil }\n        return record.manifest.contributes?.allViews",
+   "new": "        guard let record = record(id: extensionID) else { return nil }\n        return record.manifest.contributes?.allViews",
+   "expect": "killed"
+  },
+  {
+   "name": "panel-events-any-event",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": ".filter { $0.event == event }.map(\\.handler)",
+   "new": ".map(\\.handler)",
+   "expect": "killed"
+  },
+  {
+   "name": "main-vm-not-user",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "            mainUserAction = true   // #2619",
+   "new": "            mainUserAction = false   // #2619",
+   "expect": "killed"
+  },
+  {
+   "name": "activate-ignores-user",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "old": "activate: wants && userAction())",
+   "new": "activate: wants)",
+   "expect": "killed"
+  },
+  {
+   "name": "open-error-swallowed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "old": "nodeJSON: rt.stringArgument(2) ?? \"\", activate: wants && userAction())\n            if let err { rt.pushNil(); rt.push(err); return 2 }",
+   "new": "nodeJSON: rt.stringArgument(2) ?? \"\", activate: wants && userAction())\n            if let err, false { rt.pushNil(); rt.push(err); return 2 }",
+   "expect": "killed"
+  },
+  {
+   "name": "reconcile-kind-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if let v = view(key.extensionID, key.viewID), v.kind == .panel { continue }",
+   "new": "if let _ = view(key.extensionID, key.viewID) { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "reconcile-event-when-unloaded",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if isLoaded(key.extensionID) { emitClosed(key) }",
+   "new": "emitClosed(key)",
+   "expect": "killed"
+  },
+  {
+   "name": "reconcile-no-event",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "if isLoaded(key.extensionID) { emitClosed(key) }",
+   "new": "_ = isLoaded(key.extensionID)",
+   "expect": "killed"
+  },
+  {
+   "name": "reconcile-no-hide",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionPanels.swift",
+   "old": "            guard markClosed(key) else { continue }\n            presenter?.hide(key)\n",
+   "new": "            guard markClosed(key) else { continue }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "discover-no-hook",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        onDiscovered?()   // #2619",
+   "new": "        // removed   // #2619",
+   "expect": "killed"
+  },
+  {
+   "name": "lua-opts-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "old": "local activate = not (type(opts) == \"table\" and opts.activate == false)",
+   "new": "local activate = true",
+   "expect": "killed"
+  },
+  {
+   "name": "lua-empty-id",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "old": "if type(id) ~= \"string\" or id == \"\" then return nil, \"panel id must be a non-empty string\" end",
+   "new": "if type(id) ~= \"string\" then return nil, \"panel id must be a non-empty string\" end",
+   "expect": "killed"
+  },
+  {
+   "name": "lua-tree-any-type",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHostAPI.swift",
+   "old": "        if type(tree) ~= \"table\" then return nil, \"panel tree must be a table\" end\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "lane-flag-always-true",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        spec.userAction = userAction   // #2619",
+   "new": "        spec.userAction = true   // #2619",
+   "expect": "killed"
+  },
+  {
+   "name": "lane-flag-always-false",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        spec.userAction = userAction   // #2619",
+   "new": "        spec.userAction = false   // #2619",
+   "expect": "killed"
+  },
+  {
+   "name": "two-arg-form-loud",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        await invokeAsync(commandID: commandID, query: query, userAction: false)\n",
+   "new": "        await invokeAsync(commandID: commandID, query: query, userAction: true)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "three-arg-drops-flag",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionRegistry.swift",
+   "old": "        return await invokeAsync(record, command, query: query, userAction: userAction)\n",
+   "new": "        return await invokeAsync(record, command, query: query)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "router-universal-quiet",
+   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+   "old": "invokeAsync(commandID: routed.id, query: query, userAction: true)",
+   "new": "invokeAsync(commandID: routed.id, query: query)",
+   "expect": "killed"
+  },
+  {
+   "name": "router-locked-quiet",
+   "file": "app/Sources/ProsperApp/Commands/CommandRouter.swift",
+   "old": "invokeAsync(commandID: id, query: handlerQuery, userAction: true)",
+   "new": "invokeAsync(commandID: id, query: handlerQuery)",
+   "expect": "killed"
+  },
+  {
+   "name": "fire-always-loud",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionShortcuts.swift",
+   "old": "invokeAsync(commandID: commandID, query: query, userAction: userAction),",
+   "new": "invokeAsync(commandID: commandID, query: query, userAction: true),",
+   "expect": "killed"
+  },
+  {
+   "name": "fire-always-quiet",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionShortcuts.swift",
+   "old": "invokeAsync(commandID: commandID, query: query, userAction: userAction),",
+   "new": "invokeAsync(commandID: commandID, query: query, userAction: false),",
+   "expect": "killed"
+  },
+  {
+   "name": "listing-loud",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionShortcuts.swift",
+   "old": "invokeAsync(commandID: commandID, query: prefix),",
+   "new": "invokeAsync(commandID: commandID, query: prefix, userAction: true),",
+   "expect": "killed"
+  },
+  {
+   "name": "dch-allowlist-loud",
+   "file": "app/Sources/ProsperApp/Server/DchCommands.swift",
+   "old": "reg.invokeAsync(commandID: id, query: argument)",
+   "new": "reg.invokeAsync(commandID: id, query: argument, userAction: true)",
+   "expect": "killed"
+  },
+  {
+   "name": "dch-user-loud",
+   "file": "app/Sources/ProsperApp/Server/DchCommands.swift",
+   "old": "reg.invokeAsync(record, cmd, query: (cmd.prefix ?? \"\") + argument)",
+   "new": "reg.invokeAsync(record, cmd, query: (cmd.prefix ?? \"\") + argument, userAction: true)",
+   "expect": "killed"
+  },
+  {
+   "name": "xray-click-quiet",
+   "file": "app/Sources/ProsperApp/AgentWindow/XrayPRRefresh.swift",
+   "old": "invokeAsync(commandID: XrayPRRefresh.commandID, query: query, userAction: true)",
+   "new": "invokeAsync(commandID: XrayPRRefresh.commandID, query: query)",
+   "expect": "killed"
+  }
+ ]
+}

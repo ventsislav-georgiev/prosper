@@ -723,7 +723,8 @@ final class ExtensionPanelRegistryTests: XCTestCase {
         XCTAssertEqual(reg.panelEventHandlers(extensionID: a, event: "panel.action"), [], "an extension that is off gets none")
     }
 
-    /// A command run (main VM or async lane) may make the panel key; the same handler run as an event may not.
+    /// A command run on the main VM, or on the async lane with userAction, may make the panel key; the lane's default
+    /// (no person here) and the same handler run as an event may not.
     func testOnlyACommandRunActivates() async throws {
         let services = PanelServicesRecorder()
         let u = "com.test.panel-cmd"
@@ -739,9 +740,92 @@ final class ExtensionPanelRegistryTests: XCTestCase {
         XCTAssertFalse(reg.mainUserAction, "the flag ends with the call")
         let laneResult = await reg.invokeAsync(commandID: "board.show", query: "")
         XCTAssertEqual(laneResult, "ok")
+        let personResult = await reg.invokeAsync(commandID: "board.show", query: "", userAction: true)
+        XCTAssertEqual(personResult, "ok")
         await reg.deliverEvent(extensionID: u, handler: "board_show", payloadJSON: "{}")
         XCTAssertEqual(services.calls.map { $0.split(separator: " ").dropFirst(3).first.map(String.init) ?? "" },
-                       ["true", "true", "false"], "main VM command, lane command, event")
+                       ["true", "false", "true", "false"],
+                       "main VM command, lane command by default, lane command with userAction, event")
+    }
+
+    /// QA q1627 n1: a panel takes the keys only when a person at this Mac started the call. The phone's Remote
+    /// Terminal run (allowlisted system command and approved user command), the Settings > Shortcuts listing and an
+    /// agent's actions.run (fire without userAction) open it quietly; the palette (locked mode and the universal
+    /// route), a person's hotkey (fire with userAction) and the PR-refresh click take the keys.
+    func testOnlyAPersonAtThisMacActivates() async throws {
+        let services = PanelServicesRecorder()
+        let sys = "com.prosper.toggles", u = "com.test.panel-who"
+        let open = #"local function open(tag) host.panel.open("board", host.ui.list{ items = { { id = tag, title = tag } } }) end"#
+        let sysExtra = """
+        [[contributes.commands]]
+        id = "toggles.lock"
+        title = "Lock"
+        mode = "no-view"
+        """
+        let userExtra = """
+        [[contributes.commands]]
+        id = "board.show"
+        title = "Show Board"
+        mode = "no-view"
+        match = "^boardgo"
+        phone = true
+
+        [[contributes.commands]]
+        id = "board.list"
+        title = "List Boards"
+        mode = "no-view"
+        prefix = "bl "
+        list_on_empty = true
+        bindable_items = true
+
+        [[contributes.commands]]
+        id = "\(XrayPRRefresh.commandID)"
+        title = "Refresh"
+        mode = "no-view"
+        """
+        let userLua = open + "\n" + """
+        function board_show(q) open("show"); return "ok" end
+        function board_list(q) open("list"); return host.ui.render(host.ui.list{ items = { { id = "a", title = "A" } } }) end
+        function prs_refresh(q) open("prs"); return "" end
+        """
+        let sysLua = open + "\n" + #"function toggles_lock(q) open("lock"); return "locked" end"#
+        let reg = try registry(services, [Fixture(id: sys, system: true, extra: sysExtra, lua: sysLua),
+                                          Fixture(id: u, system: false, extra: userExtra, lua: userLua)])
+        reg.setPhoneApproved(true, id: u)
+        let previous = CommandRouter.registry
+        CommandRouter.registry = reg
+        defer { CommandRouter.registry = previous }
+        // "<ext> <activate>" for each host.panel.open, in order.
+        func opens() -> [String] {
+            services.calls.map { $0.split(separator: " ").dropFirst(1).prefix(3).enumerated()
+                .filter { $0.offset != 1 }.map { String($0.element) }.joined(separator: " ") }
+        }
+
+        _ = await DchCommandOps.invoke("toggles.lock", "", { reg })
+        _ = await DchCommandOps.invoke(DchCommandOps.phoneID(u, "board.show"), "", { reg })
+        XCTAssertEqual(opens(), ["\(sys) false", "\(u) false"], "phone runs: allowlisted system command, user command")
+
+        let listed = await ExtensionShortcuts.bindableActions(registry: reg)
+        XCTAssertTrue(listed.contains { $0.commandID == "board.list" && $0.item == "A" }, "the listing ran the handler")
+        XCTAssertEqual(opens().last, "\(u) false", "the Settings > Shortcuts listing")
+        XCTAssertEqual(opens().count, 3)
+
+        await ExtensionShortcuts.fire(commandID: "board.list", item: "A", registry: reg)
+        XCTAssertEqual(opens().last, "\(u) false", "fire without userAction (an agent's actions.run)")
+        await ExtensionShortcuts.fire(commandID: "board.list", item: "A", registry: reg, userAction: true)
+        XCTAssertEqual(opens().last, "\(u) true", "fire with userAction (a person's hotkey)")
+        XCTAssertEqual(opens().count, 5)
+
+        _ = await CommandRouter.run("", mode: .ext(id: "board.show", title: "Show Board", icon: "square"))
+        XCTAssertEqual(opens().last, "\(u) true", "the palette's locked mode")
+        XCTAssertEqual(opens().count, 6)
+        _ = await CommandRouter.run("boardgo")
+        XCTAssertEqual(opens().last, "\(u) true", "the palette's universal route")
+        XCTAssertEqual(opens().count, 7)
+
+        _ = await XrayPRRefresh().run("q")
+        XCTAssertEqual(opens().last, "\(u) true", "the PR-refresh click")
+        XCTAssertEqual(opens().count, 8)
     }
 
     /// Every discover (a rescan) runs the onDiscovered hook after the new records are in, so a view whose kind changed

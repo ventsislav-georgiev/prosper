@@ -166,7 +166,28 @@ Built-in **retry + exponential backoff** on transient failures (no response / 5x
 
 - `host.window.frame()` → `{ x, y, w, h, screen = { x, y, w, h } } | nil` — focused-window geometry via Accessibility; nil when no window is focused, Accessibility permission is missing, or macOS reports a non-finite frame · `host.window.set(x,y,w,h)` → bool (move/resize). A missing argument becomes 0; a non-finite one makes it return false. Powers [`window`](app/Sources/ProsperApp/Resources/extensions/window/).
 - `host.window.open(node)` opens a standalone host-rendered window from a `host.ui.*` node; `host.window.close()` dismisses it (used by form/dialog submit handlers).
-- `host.panel.open(id, tree [, opts])`, `host.panel.update(id, tree)` and `host.panel.close(id)` drive the extension's own live panels (below).
+- `host.panel.open(id, tree [, opts])`, `host.panel.update(id, tree)` and `host.panel.close(id)` drive the extension's own live panels (see `host.panel` below).
+- `host.ui.{list,detail,form,grid,chart,converter,loading,render}` build native SwiftUI trees — **no HTML, the host owns every pixel.** Renderer: [`ExtensionViewRenderer.swift`](app/Sources/ProsperApp/Extensions/ExtensionViewRenderer.swift).
+- `host.ui.chooseApp()` → `{ bundleID=, name= }` | nil — native app picker (used by [`inputswitch`](app/Sources/ProsperApp/Resources/extensions/inputswitch/)).
+- `host.ui.settings.*` — the Settings-pane builders (§8).
+
+A list item's `actions` are the per-row verbs the runner surfaces (Enter runs the first, ⌘K lists them all). An action `id` is either a **reserved** `file.*` id the host runs natively (`file.open`, `file.reveal`, `file.quicklook`, `file.copyPath`, `file.copyFile`, `file.openWith`, `file.enclosingFolder`, `file.trash` — see [`FileActions.swift`](app/Sources/ProsperApp/Commands/FileActions.swift)) or **any other id**, which dispatches back into your extension: the host calls the global `<command>_action(actionID, value, formJSON)` — `<command>` being your command id with non-alphanumerics replaced by `_` — and dismisses the runner. `value` defaults to the row's payload and can be overridden per action, so one handler can fan out over rows (e.g. a per-package `upgrade` action carrying the package name).
+
+`host.ui.loading{ title=, subtitle=, progress= }` renders an Apple-style loading state — an **infinite** spinner when `progress` is absent, a **progressive** bar (0…1 with a percentage) when set. The host also shows this spinner automatically while an async view action is in flight, so every async operation gets a polished loading state for free.
+
+`host.ui.converter{ title=, left={label,placeholder,value}, right={…}, forward=, backward=, mono= }` is a live bidirectional two-pane transform window (open it via `host.window.open`): `forward`/`backward` name global Lua functions (text → text) — editing the left pane runs `forward` into the right, editing the right runs `backward` into the left. [`base64`](app/Sources/ProsperApp/Resources/extensions/base64/) is the worked example. The transforms run on the extension's background lane, like window button actions, so typing stays responsive while a large paste converts and the latest edit wins; they do not see globals that a main-thread command set, so keep a transform a pure function of its input.
+
+`host.ui.chart{ title=, kind="line"|"bar", x_label=, y_label=, series={ { name=, points={ {x=, y=}, … } }, … }, empty_text= }` draws a native line or bar chart (Swift Charts) with axis labels, a light grid, and a legend with one theme colour per series. `x` is text (a date or label, drawn in the order given) or a number (a numeric axis, used only when every `x` in the chart is a number); `y` is a number. A point whose `x` or `y` is NaN or infinite is dropped. More than 12 series, more than 1000 points in one series, or more than 2000 points across all series is an error like any malformed view. With no points the chart shows `empty_text` (default "No data"). A chart is a top-level node: return it from a view command or open it with `host.window.open`.
+
+```lua
+return host.ui.render(host.ui.chart{
+    title = "Closed per day", kind = "line", x_label = "Day", y_label = "Closed",
+    series = {
+        { name = "opus",   points = { { x = "11-25", y = 4 }, { x = "11-26", y = 6 } } },
+        { name = "sonnet", points = { { x = "11-25", y = 2 }, { x = "11-26", y = 3 } } },
+    },
+})
+```
 
 ### `host.panel` — live panels
 
@@ -184,7 +205,7 @@ anchor = "top"          # optional: "top" drops down at the top centre of the ac
 
 Only `kind = "panel"` is wired. A `sidebar` or `overlay` view still loads, with one warning line in the extension's load log, and does nothing. A `size` that is not `WxH`, an unknown `anchor` and a `hotkey` that does not parse (or has no modifier) are ignored with one warning line each; a size below 320x240 is raised to it.
 
-- `host.panel.open(id, tree [, opts])` → `true | nil, err` opens the panel's window with `tree`, or raises it with the tree replaced. `err` names an unknown view id, a view that is not a panel, or a tree that is not a `list`, `detail` or `grid` (`host.ui.list{…}`, `host.ui.detail{…}`, `host.ui.grid{…}` or their `host.ui.render` string). The panel takes the keyboard only when a command the person ran opened it; from a timer or an event it appears without activating Prosper. `opts = { activate = false }` keeps it quiet even from a command.
+- `host.panel.open(id, tree [, opts])` → `true | nil, err` opens the panel's window with `tree`, or raises it with the tree replaced. `err` names an unknown view id, a view that is not a panel, or a tree that is not a `list`, `detail` or `grid` (`host.ui.list{…}`, `host.ui.detail{…}`, `host.ui.grid{…}` or their `host.ui.render` string). The panel takes the keyboard only when a person at this Mac started the call: a palette run, a hotkey press, or a Prosper button the person clicked. Opened from a timer, an event, the iPhone's Remote Terminal, an agent's `actions.run` or the Settings › Shortcuts listing, it appears without activating Prosper. `opts = { activate = false }` keeps it quiet even from a person's run.
 - `host.panel.update(id, tree)` → `true | nil, err` replaces the tree. Updates are applied at most 10 times a second, and the latest one wins. While the panel is closed an update is dropped (it still returns `true`).
 - `host.panel.close(id)` closes the panel. It sends no `panel.closed`.
 
@@ -213,6 +234,10 @@ handler = "on_panel_action"
 [[contributes.events]]
 event   = "panel.closed"
 handler = "on_panel_closed"
+
+[[contributes.events]]
+event   = "system.launch"
+handler = "on_launch"
 ```
 
 ```lua
@@ -235,28 +260,11 @@ function on_panel_action(p)
 end
 
 function on_panel_closed(p) host.timer.cancel("tick") end
+
+function on_launch() host.timer.cancel("tick"); host.panel.close("clock") end
 ```
-- `host.ui.{list,detail,form,grid,chart,converter,loading,render}` build native SwiftUI trees — **no HTML, the host owns every pixel.** Renderer: [`ExtensionViewRenderer.swift`](app/Sources/ProsperApp/Extensions/ExtensionViewRenderer.swift).
-- `host.ui.chooseApp()` → `{ bundleID=, name= }` | nil — native app picker (used by [`inputswitch`](app/Sources/ProsperApp/Resources/extensions/inputswitch/)).
-- `host.ui.settings.*` — the Settings-pane builders (§8).
 
-A list item's `actions` are the per-row verbs the runner surfaces (Enter runs the first, ⌘K lists them all). An action `id` is either a **reserved** `file.*` id the host runs natively (`file.open`, `file.reveal`, `file.quicklook`, `file.copyPath`, `file.copyFile`, `file.openWith`, `file.enclosingFolder`, `file.trash` — see [`FileActions.swift`](app/Sources/ProsperApp/Commands/FileActions.swift)) or **any other id**, which dispatches back into your extension: the host calls the global `<command>_action(actionID, value, formJSON)` — `<command>` being your command id with non-alphanumerics replaced by `_` — and dismisses the runner. `value` defaults to the row's payload and can be overridden per action, so one handler can fan out over rows (e.g. a per-package `upgrade` action carrying the package name).
-
-`host.ui.loading{ title=, subtitle=, progress= }` renders an Apple-style loading state — an **infinite** spinner when `progress` is absent, a **progressive** bar (0…1 with a percentage) when set. The host also shows this spinner automatically while an async view action is in flight, so every async operation gets a polished loading state for free.
-
-`host.ui.converter{ title=, left={label,placeholder,value}, right={…}, forward=, backward=, mono= }` is a live bidirectional two-pane transform window (open it via `host.window.open`): `forward`/`backward` name global Lua functions (text → text) — editing the left pane runs `forward` into the right, editing the right runs `backward` into the left. [`base64`](app/Sources/ProsperApp/Resources/extensions/base64/) is the worked example. The transforms run on the extension's background lane, like window button actions, so typing stays responsive while a large paste converts and the latest edit wins; they do not see globals that a main-thread command set, so keep a transform a pure function of its input.
-
-`host.ui.chart{ title=, kind="line"|"bar", x_label=, y_label=, series={ { name=, points={ {x=, y=}, … } }, … }, empty_text= }` draws a native line or bar chart (Swift Charts) with axis labels, a light grid, and a legend with one theme colour per series. `x` is text (a date or label, drawn in the order given) or a number (a numeric axis, used only when every `x` in the chart is a number); `y` is a number. A point whose `x` or `y` is NaN or infinite is dropped. More than 12 series, more than 1000 points in one series, or more than 2000 points across all series is an error like any malformed view. With no points the chart shows `empty_text` (default "No data"). A chart is a top-level node: return it from a view command or open it with `host.window.open`.
-
-```lua
-return host.ui.render(host.ui.chart{
-    title = "Closed per day", kind = "line", x_label = "Day", y_label = "Closed",
-    series = {
-        { name = "opus",   points = { { x = "11-25", y = 4 }, { x = "11-26", y = 6 } } },
-        { name = "sonnet", points = { { x = "11-25", y = 2 }, { x = "11-26", y = 3 } } },
-    },
-})
-```
+The `system.launch` handler is there because a durable timer survives a relaunch but a panel does not, and quitting Prosper sends no `panel.closed`: without it the tick would go on firing into a closed panel after the next launch. `system.launch` also runs when the extension is switched back on or reset, so the handler closes the panel too, keeping the panel and its timer in step.
 
 ### Async & timeouts
 
@@ -286,7 +294,7 @@ Each extension's off-main work runs on its **own serial lane**, so a slow handle
 
 Not every extension is a palette command. Prosper drives the kind of system automation people reach for Hammerspoon to do — global hotkeys, key remaps, app launchers, screen/power control, filesystem watches — on a **stateless event model**: by default there is no resident VM holding live closures. The host owns every watcher (timers, key taps, FSEvents, the menubar); when something happens it spins a short-lived runtime, runs **one named Lua handler**, and tears it down. Durable state lives in `host.prefs`; durable timers in the scheduler; native resources (key rules, watches, power assertions) in the host.
 
-**Subscribe to a native event** in the manifest — the handler is a Lua global invoked with a JSON payload pre-decoded to a Lua table:
+**Subscribe to a native event** in the manifest — the handler is a Lua global invoked with one argument, the payload as a JSON string (`"{}"` for an event with no payload); decode it with `host.json.decode(payload)`:
 
 ```toml
 [[contributes.events]]

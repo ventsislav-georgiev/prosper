@@ -174,7 +174,7 @@ final class AsyncExtensionRuntimes: @unchecked Sendable {
         var fsWatch: FSWatchRun? = nil
         /// #1569: set only by callXref (an X-ray ref card's handler): a dropped call never starts, and its host waits go.
         var lane: LaneCall? = nil
-        /// #2619: a person started this call (a command run): host.panel.open may then take the keys.
+        /// #2619: a person at this Mac started this call (invokeAsync's userAction): host.panel.open may then take the keys.
         var userAction = false
     }
 
@@ -951,14 +951,24 @@ final class ExtensionRegistry: ObservableObject {
     /// host APIs (`host.http` / `host.llm` / `host.shell`) — the bridge blocks
     /// its worker thread, which must never be the main thread. The async lane
     /// keeps a separate VM cache (see `AsyncExtensionRuntimes`).
+    /// #2619: no person at this Mac started this call (a phone run, an agent's run, a listing): host.panel.open
+    /// stays quiet. Also CommandExtensionHost's requirement (ProsperCore PlatformServices), which a defaulted
+    /// third parameter would not meet.
     func invokeAsync(commandID: String, query: String) async -> String? {
+        await invokeAsync(commandID: commandID, query: query, userAction: false)
+    }
+
+    /// #2619: `userAction` is true only when a person at this Mac started the call (the palette, a hotkey, a click);
+    /// only then may host.panel.open take the keys.
+    func invokeAsync(commandID: String, query: String, userAction: Bool) async -> String? {
         guard let (record, command) = command(id: commandID) else { return nil }
-        return await invokeAsync(record, command, query: query)
+        return await invokeAsync(record, command, query: query, userAction: userAction)
     }
 
     /// #726: `record`'s own `command`, never through the last-writer-wins route table, so
     /// another extension declaring the same command id can't stand in for it.
-    func invokeAsync(_ record: ExtensionRecord, _ command: CommandContribution, query: String) async -> String? {
+    func invokeAsync(_ record: ExtensionRecord, _ command: CommandContribution, query: String,
+                     userAction: Bool = false) async -> String? {
         guard record.isLive else { return nil }
         var spec = AsyncExtensionRuntimes.Spec(
             extensionID: record.id,
@@ -968,7 +978,7 @@ final class ExtensionRegistry: ObservableObject {
             privileged: record.privileged, trusted: record.trusted,
             configOwner: record.loaded.managedConfigOwner
         )
-        spec.userAction = true   // #2619: a command run: host.panel.open may take the keys
+        spec.userAction = userAction   // #2619: only a person's run here lets host.panel.open take the keys
         let result = await asyncRuntimes.invoke(spec, args: [query])
         if result != nil, record.isSystem { AnalyticsStore.bumpUsage(extensionID: record.id) }
         return result

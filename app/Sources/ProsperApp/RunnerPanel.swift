@@ -707,7 +707,7 @@ final class RunnerPanel {
             return
         }
         Task { @MainActor in
-            _ = await CommandRouter.registry?.invokeAsync(commandID: commandID, query: query)
+            _ = await CommandRouter.registry?.invokeAsync(commandID: commandID, query: query, userAction: true)
         }
     }
 }

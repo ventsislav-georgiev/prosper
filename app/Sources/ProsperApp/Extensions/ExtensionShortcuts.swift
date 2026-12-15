@@ -183,7 +183,8 @@ enum ExtensionShortcuts {
     /// Row titles a listing command returns for a bare prefix (its `list_on_empty`
     /// listing). Empty when the command declines, returns a plain string, or
     /// renders anything other than a list — all of which just mean "nothing to
-    /// enumerate", never an error worth surfacing.
+    /// enumerate", never an error worth surfacing. #2619: run while Settings builds its list, not by a person's
+    /// action: invokeAsync without userAction, so a panel the handler opens stays quiet.
     @MainActor
     static func itemTitles(commandID: String, prefix: String,
                            registry: ExtensionRegistry) async -> [String] {
@@ -322,8 +323,11 @@ enum ExtensionShortcuts {
     /// Silent when nothing resolves. A pane id renamed by a macOS release, or a
     /// script deleted since the binding was made, leaves a shortcut that does
     /// nothing rather than one that does something unexpected.
+    ///
+    /// #2619: `userAction` is true for a person's hotkey press on this Mac and false for an agent's actions.run;
+    /// only a person's press lets the handler's host.panel.open take the keys.
     @MainActor
-    static func fire(commandID: String, item: String, registry: ExtensionRegistry) async {
+    static func fire(commandID: String, item: String, registry: ExtensionRegistry, userAction: Bool = false) async {
         // Native branch, ahead of the Lua invoke — see `NativeFireAction`.
         if let action = nativeFireAction(commandID: commandID, item: item) {
             switch action {
@@ -339,7 +343,7 @@ enum ExtensionShortcuts {
         }
 
         let query = query(commandID: commandID, item: item, registry: registry)
-        guard let json = await registry.invokeAsync(commandID: commandID, query: query),
+        guard let json = await registry.invokeAsync(commandID: commandID, query: query, userAction: userAction),
               let node = try? ExtensionViewNode.decode(json: json),
               case .list(let list) = node
         else { return }

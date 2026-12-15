@@ -27,7 +27,7 @@ enum ControlActions {
                 },
                 fireExtension: { commandID, item, done in
                     guard let app = NSApp?.delegate as? AppDelegate else { return done() }
-                    app.pressExtensionAction(commandID: commandID, item: item, done: done)
+                    app.pressExtensionAction(commandID: commandID, item: item, userAction: false, done: done)   // #2619: an agent
                 })
         }
     }

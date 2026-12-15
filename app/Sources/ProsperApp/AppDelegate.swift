@@ -1024,7 +1024,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         if let panel {
                             ExtensionPanels.shared.toggle(extensionID: panel.extensionID, viewID: panel.viewID)
                         } else {
-                            self?.pressExtensionAction(commandID: commandID, item: item)
+                            self?.pressExtensionAction(commandID: commandID, item: item, userAction: true)
                         }
                     }
                 },
@@ -1094,7 +1094,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // handler opens its own window via host.window.open (→ windowPresenter).
         if Self.openWindowCommand(prefill: prefill, registry: extensions, panel: extensionViewPanel, invoke: { id, pressed in
             Task { @MainActor in
-                _ = await self.extensions.invokeAsync(commandID: id, query: prefill)
+                _ = await self.extensions.invokeAsync(commandID: id, query: prefill, userAction: true)
                 self.extensionViewPanel.pressEnded(pressed)
             }
         }) { return }
@@ -1120,12 +1120,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// One extension-action press: the hotkey's path, and actions.run's (#1818). #1113/#1123: a window command
-    /// whose window holds this press's view toggles it instead.
-    func pressExtensionAction(commandID: String, item: String, done: @escaping @MainActor () -> Void = {}) {
+    /// whose window holds this press's view toggles it instead. #2619: `userAction` is true for the hotkey (a person
+    /// here) and false for actions.run (an agent): only a person's press lets a panel take the keys.
+    func pressExtensionAction(commandID: String, item: String, userAction: Bool,
+                              done: @escaping @MainActor () -> Void = {}) {
         Self.extensionHotkeyPressed(commandID: commandID, item: item, registry: extensions,
                                     panel: extensionViewPanel) { pressed in
             Task { @MainActor in
-                await ExtensionShortcuts.fire(commandID: commandID, item: item, registry: self.extensions)
+                await ExtensionShortcuts.fire(commandID: commandID, item: item, registry: self.extensions,
+                                               userAction: userAction)
                 self.extensionViewPanel.pressEnded(pressed)
                 done()
             }

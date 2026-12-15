@@ -213,6 +213,7 @@ struct DchCommandOps: Sendable {
 
     /// The check and invokeAsync's own lookup in one main-actor turn: no discover() can swap
     /// the record between them. Lua then runs on the extension's own lane, never on main.
+    /// #2619: a phone run is no person at this Mac: invokeAsync without userAction, so a panel opens quietly.
     @MainActor static func invoke(_ id: String, _ argument: String,
                                   _ registry: @Sendable @MainActor () -> ExtensionRegistry?) async -> Data {
         guard let reg = registry() else { return error("not allowed") }

@@ -31,7 +31,7 @@ import SwiftUI
     /// #2403: the command is there from a live extension that lacks System Access (the footer says so in the button's place).
     var needsAccess: @MainActor () -> Bool = { XrayPRRefresh.lacksAccess(CommandRouter.registry?.command(id: XrayPRRefresh.commandID)?.record) }
     var run: @MainActor (String) async -> String? = { query in
-        await CommandRouter.registry?.invokeAsync(commandID: XrayPRRefresh.commandID, query: query)
+        await CommandRouter.registry?.invokeAsync(commandID: XrayPRRefresh.commandID, query: query, userAction: true)
     }
     var timeout: Duration = .seconds(15)
     var failureShown: Duration = .seconds(30)

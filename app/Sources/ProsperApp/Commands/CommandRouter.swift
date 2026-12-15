@@ -200,7 +200,7 @@ enum CommandRouter {
         }
         guard let routed,
               let registry = await MainActor.run(body: { registry }),
-              let raw = await registry.invokeAsync(commandID: routed.id, query: query)
+              let raw = await registry.invokeAsync(commandID: routed.id, query: query, userAction: true)
         else { return nil }
         // A handler that answers a bare `match` hit with a declarative component
         // tree (Kill Process on "kill", Menu Commands on "m") is a runner-mode
@@ -725,7 +725,7 @@ enum CommandRouter {
         // sees the same string it would in the universal launcher (e.g. "ql add x").
         let handlerQuery = (info.prefix ?? "") + query
         guard let registry = await MainActor.run(body: { registry }),
-              let raw = await registry.invokeAsync(commandID: id, query: handlerQuery) else {
+              let raw = await registry.invokeAsync(commandID: id, query: handlerQuery, userAction: true) else {
             return .ext(kind: title, value: "", detail: "")
         }
         // A handler may return a declarative component tree (host.ui.render(...))
