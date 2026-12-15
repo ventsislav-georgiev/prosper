@@ -1,7 +1,7 @@
 # Extension API v2: native extensions, a typed host data API, and Lua live panels
 
 Status: design, 2026-12-15 (ledger #2617). The ExtensionKit spike is #2618 and Lua live panels are #2619.
-Driving client: Atrium (github.com/deyanginev/atrium), a native board of dch sessions, questions, PRs and files.
+Driving client: Atrium, an externally developed native board of dch sessions, questions, PRs and files.
 
 Path prefixes: `P:` is this repo and `PA:` is `app/Sources/ProsperApp/`. `A:` is the Atrium tree, read as data at
 the revision the research report #2616 used. Any line marked **TO VERIFY IN SPIKE** is a belief about Apple's
