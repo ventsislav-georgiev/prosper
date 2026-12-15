@@ -228,7 +228,8 @@ final class ExtensionActionsTests: XCTestCase {
         XCTAssertTrue(f.strip.current?.text.hasPrefix("Allow Board to ") == true)
         XCTAssertTrue(f.sinks.answers.isEmpty, "nothing runs before the answer")
         f.strip.answer(allow: true)
-        XCTAssertEqual(outcome(await task.value), Self.delivered)
+        let taskOutcome = outcome(await task.value)
+        XCTAssertEqual(taskOutcome, Self.delivered)
         XCTAssertEqual(f.sinks.answers.count, 1)
         XCTAssertTrue(f.store.entry(ext, .actAnswer)?.answer == true)
         XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.outcome, "ok")
@@ -241,7 +242,8 @@ final class ExtensionActionsTests: XCTestCase {
         let task = Task.detached { await d.handle(data, holder: h) }
         await waitForStrip(f.strip)
         f.strip.answer(allow: false)
-        XCTAssertEqual(code(outcome(await task.value)), .notGranted)
+        let taskOutcome = outcome(await task.value)
+        XCTAssertEqual(code(taskOutcome), .notGranted)
         XCTAssertTrue(f.sinks.answers.isEmpty)
         XCTAssertTrue(f.store.entry(ext, .actAnswer)?.answer == false)
         let lines = f.audit.read(ext: ext, limit: 10)
@@ -259,7 +261,8 @@ final class ExtensionActionsTests: XCTestCase {
         let first = Task.detached { await d.handle(data, holder: h) }
         await waitForStrip(f.strip)
         f.strip.answer(allow: true)
-        XCTAssertEqual(outcome(await first.value), Self.delivered)
+        let firstOutcome = outcome(await first.value)
+        XCTAssertEqual(firstOutcome, Self.delivered)
         let second = await askNoStrip(f, args("api-qa", "OQ-8"))
         XCTAssertEqual(second, Self.delivered)
         XCTAssertEqual(f.sinks.answers.count, 2)
@@ -363,7 +366,8 @@ final class ExtensionActionsTests: XCTestCase {
             withUnsafeCurrentTask { $0?.cancel() }
             return await d.handle(data, holder: h)
         }
-        XCTAssertEqual(outcome(await task.value), Self.delivered)
+        let taskOutcome = outcome(await task.value)
+        XCTAssertEqual(taskOutcome, Self.delivered)
         XCTAssertEqual(f.sinks.answers.count, 1)
     }
 
@@ -817,7 +821,8 @@ final class ExtensionActionsTests: XCTestCase {
         let again = Task.detached { await d.handle(data, holder: h) }
         await waitForStrip(f.strip)
         f.strip.answer(allow: true)
-        XCTAssertEqual(outcome(await again.value), Self.stopped)
+        let againOutcome = outcome(await again.value)
+        XCTAssertEqual(againOutcome, Self.stopped)
         XCTAssertEqual(f.sinks.stops, ["api"])
     }
 
@@ -855,7 +860,7 @@ final class ExtensionActionsTests: XCTestCase {
         ControlSessions.showWindow = { nil }
         st.controlDch = DchCommand.Binary(path: "/fake/dch", version: [1, 195, 9])
         let a: [String: ControlJSON] = ["agent": .string("shell"), "name": .string("api"), "cwd": .string("/Users/example/api")]
-        AgentWindowD1Tests().withNewSessionPrefs {
+        try AgentWindowD1Tests().withNewSessionPrefs {
             XCTAssertThrowsError(try ControlSessions.new(a, group: "Work")) { e in
                 XCTAssertEqual((e as? ControlError)?.message, "no group Work to start in")
             }
