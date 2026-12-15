@@ -24,8 +24,13 @@
 // clipboard; a failed own-write format is reported by name (QA q1588 n4). The clipboard is a seam (`clipboard`, a
 // `ClipboardSource`); with none, a previous clip Prosper cannot put back (nothing it reads, or a busy clipboard), or
 // (supervisor, D2) a previous clip that carries a privacy marker or comes from an ignored owner (never read, not even
-// to put it back), the body is typed as before. Only the previous clip's text or file list is restored (other formats, such as rich
-// text, are not: an accepted limit).
+// to put it back), the body is typed as before. Only the previous clip's text or file list is restored.
+//
+// #2603 (QA q1594 on #2599): a clip Prosper would not put back whole is never pasted over. The formats on the clipboard
+// are listed first (`ClipboardFormatListing`, EnumClipboardFormats, no data fetched): any format but CF_UNICODETEXT,
+// CF_TEXT, CF_OEMTEXT, CF_LOCALE, CF_HDROP, the privacy marker formats and OLE's "DataObject" and "Ole Private Data"
+// (a Word paragraph's RTF and HTML, an Excel range, an image, Explorer's shell formats) types the body instead (n1). A CF_UNICODETEXT over `ClipboardListener.maxTextUnits` (its GlobalSize,
+// checked before any decoding) types it too (n2). main.swift passes the loop window, so the long paste is live.
 //
 // Not in this slice: rich (RTF) snippets (no RTF reader on Windows yet; the library leaves them out of the keywords, so
 // they never fire), and `{argument}` fill-ins (no panel: the expander's frontmostPID stays nil, so such a keyword is
@@ -108,6 +113,22 @@ public struct SyntheticBatchSummary: Equatable, Sendable {
     }
 }
 
+/// #2603 n1: one format on the clipboard, as EnumClipboardFormats lists it.
+public enum ClipboardFormatEntry: Equatable, Sendable {
+    /// A format number: a standard one (below 0xC000: predefined, private or GDI), or a registered one whose name did
+    /// not read (GetClipboardFormatNameW failed).
+    case number(UInt32)
+    /// A registered format (0xC000 and up) by its name.
+    case registered(String)
+}
+
+/// #2603 n1: the EnumClipboardFormats seam of the long paste's clipboard (Windows: `Win32ClipboardSource`).
+public protocol ClipboardFormatListing: AnyObject {
+    /// Every format on the open clipboard, in EnumClipboardFormats' order; nil when the enumeration failed. Reads no
+    /// format's data, so nothing is rendered.
+    func formatsPresent() -> [ClipboardFormatEntry]?
+}
+
 /// Records the batches the keyboard would send and the work it schedules, so a test or the self-test drives an
 /// expansion with no hook and no SendInput. `runPending()` plays the role of the main queue after the hook returned.
 @MainActor
@@ -186,8 +207,9 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     /// keys come straight to the router. `insertPlain` takes its mark when it is called, the job checks it.
     public var handoff: @MainActor () -> HookHandoff? = { nil }
     /// #2599: the clipboard the long paste writes through (Windows: `Win32ClipboardSource` on the loop's window, which
-    /// must own the clipboard for SetClipboardData to work); nil types every body.
-    public var clipboard: (any ClipboardSource)?
+    /// must own the clipboard for SetClipboardData to work); nil types every body. #2603: it also lists the formats
+    /// present (`ClipboardFormatListing`).
+    public var clipboard: (any ClipboardSource & ClipboardFormatListing)?
     private let scheduleAfter: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void
 
     /// `send` performs a batch and returns how many events went in (Windows: SendInput); `schedule` runs work after
@@ -197,7 +219,7 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     public init(send: @escaping @MainActor ([SyntheticKey]) -> Int,
                 schedule: @escaping @MainActor (@escaping @MainActor @Sendable () -> Void) -> Void,
                 focus: @escaping @MainActor () -> FocusReading,
-                clipboard: (any ClipboardSource)? = nil,
+                clipboard: (any ClipboardSource & ClipboardFormatListing)? = nil,
                 scheduleAfter: (@MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void)? = nil) {
         self.send = send
         self.schedule = schedule
@@ -207,7 +229,8 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     }
 
     /// The real keyboard: SendInput, the main queue and the real focus read. Nil off Windows. `clipboardOwner`
-    /// (#2599) is the loop window's HWND bits; with it long bodies paste, without it they are typed.
+    /// (#2599) is the loop window's HWND bits; with it long bodies paste, without it they are typed. #2603: main.swift
+    /// passes the loop window (`startSnippets(owner:)`).
     public static func live(clipboardOwner: Int? = nil) -> WindowsSnippetKeyboard? {
         #if os(Windows)
         return WindowsSnippetKeyboard(send: { Win32SendInput.send($0) },
@@ -315,9 +338,11 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
     /// #2599: in one open section, saves the clip there now (its file list, else its text), then puts `text` on the
     /// clipboard through `ClipboardListener.writeOwn` and reads the paste's sequence number before CloseClipboard.
     /// Returns the saved clip and the paste's sequence number for the restore, or nil (type instead) when the clipboard
-    /// stayed busy, held nothing Prosper can put back, or the write failed (the saved clip is then put back at once). A
+    /// stayed busy, held a private clip, (#2603) held a format Prosper would not put back or a text over
+    /// `ClipboardListener.maxTextUnits`, held nothing Prosper can put back, or the write failed (the saved clip is
+    /// then put back at once). A
     /// failed own-write format is reported by name and the paste goes on (the text is on the clipboard).
-    private func pasteBody(_ text: String, on source: any ClipboardSource)
+    private func pasteBody(_ text: String, on source: any ClipboardSource & ClipboardFormatListing)
         -> (previous: ClipboardContent, sequence: Int)? {
         let prepared = Self.withOpenClipboard(source) { () -> (previous: ClipboardContent, sequence: Int)? in
             // Supervisor on #2599 (D2): a clip a password manager marked private is never read, not even to put it
@@ -326,7 +351,24 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
                 report("snippet: long snippet typed, the clipboard holds a private clip")
                 return nil
             }
-            guard let previous = Self.savedContent(source) else {
+            // #2603 n1: a clip with any format Prosper would not put back (rich text, a spreadsheet range, an image)
+            // is never replaced; the formats are listed with no data fetched.
+            guard let formats = source.formatsPresent() else {
+                report("snippet: long snippet typed, the clipboard formats did not list")
+                return nil
+            }
+            guard Self.onlyRestorableFormats(formats) else {
+                report("snippet: long snippet typed, the clipboard holds formats Prosper cannot put back")
+                return nil
+            }
+            let previous: ClipboardContent
+            switch Self.savedContent(source) {
+            case .restorable(let content):
+                previous = content
+            case .textTooLong:
+                report("snippet: long snippet typed, the clipboard text is too long to put back")
+                return nil
+            case .nothing:
                 report("snippet: long snippet typed, the clipboard holds nothing Prosper can put back")
                 return nil
             }
@@ -389,15 +431,53 @@ public final class WindowsSnippetKeyboard: SnippetKeyboard {
         return ClipboardListener.ignoresOwner(source.ownerExeName())
     }
 
+    /// #2603: what `savedContent` found.
+    enum SavedClip: Equatable {
+        /// The clip to put back.
+        case restorable(ClipboardContent)
+        /// n2: a CF_UNICODETEXT over `ClipboardListener.maxTextUnits`, not decoded.
+        case textTooLong
+        /// No file list and no non-empty text.
+        case nothing
+    }
+
     /// #2599: the clip to put back after a paste: its CF_HDROP paths, else its CF_UNICODETEXT (read whole; the
-    /// GlobalSize in bytes is checked before it is halved); nil when it has neither (or only an empty text).
-    nonisolated static func savedContent(_ source: any ClipboardSource) -> ClipboardContent? {
+    /// GlobalSize in bytes is checked before it is halved). #2603 n2: a text over `ClipboardListener.maxTextUnits`
+    /// units (GlobalSize / 2) is not decoded at all (`textTooLong`): the decode runs on the main queue.
+    static func savedContent(_ source: any ClipboardSource) -> SavedClip {
         let files = source.files()
-        if !files.isEmpty { return .files(files) }
-        guard let bytes = source.textByteCount(), bytes > 0, let text = source.text(maxUnits: bytes / 2),
-              !text.isEmpty
-        else { return nil }
-        return .text(text)
+        if !files.isEmpty { return .restorable(.files(files)) }
+        guard let bytes = source.textByteCount(), bytes > 0 else { return .nothing }
+        guard bytes / 2 <= ClipboardListener.maxTextUnits else { return .textTooLong }
+        guard let text = source.text(maxUnits: bytes / 2), !text.isEmpty else { return .nothing }
+        return .restorable(.text(text))
+    }
+
+    /// #2603 n1: the format numbers a restorable clip may carry: CF_TEXT (1), CF_OEMTEXT (7), CF_UNICODETEXT (13),
+    /// CF_HDROP (15), CF_LOCALE (16). Windows synthesizes CF_TEXT, CF_OEMTEXT and CF_LOCALE from CF_UNICODETEXT, so a
+    /// plain text copy lists all four.
+    public nonisolated static let restorableFormatNumbers: Set<UInt32> = [1, 7, 13, 15, 16]
+
+    /// #2603 n1: the registered formats a restorable clip may carry: the privacy marker formats (a Can* format
+    /// holding a non-zero DWORD reaches this check; the others conceal before it). Supervisor on #2603: also OLE's
+    /// "DataObject" and "Ole Private Data", plumbing any OleSetClipboard copy adds (modern Notepad, browsers) with no
+    /// content the restore would lose; every other registered name still types the snippet.
+    public static let restorableFormatNames: Set<String> = [
+        ClipboardListener.excludeFormat, ClipboardListener.viewerIgnoreFormat,
+        ClipboardListener.canIncludeInHistoryFormat, ClipboardListener.canUploadToCloudFormat,
+        "DataObject", "Ole Private Data",
+    ]
+
+    /// #2603 n1: whether every format present is one `savedContent` and the own-write formats cover, so putting the
+    /// clip back loses nothing. Any other format (RTF, HTML, an Excel range's formats, an image, Explorer's shell formats, a
+    /// registered format whose name did not read) means the snippet is typed.
+    static func onlyRestorableFormats(_ formats: [ClipboardFormatEntry]) -> Bool {
+        formats.allSatisfy { entry in
+            switch entry {
+            case .number(let number): return restorableFormatNumbers.contains(number)
+            case .registered(let name): return restorableFormatNames.contains(name)
+            }
+        }
     }
 
     /// #2599: `body` with the clipboard open, as `ClipboardListener` opens it: tried once and then
@@ -595,6 +675,36 @@ extension Win32 {
     static let keyeventfKeyUp: DWORD = 0x0002
     /// KEYEVENTF_UNICODE.
     static let keyeventfUnicode: DWORD = 0x0004
+}
+
+/// #2603 n1: the long paste's format listing on the real clipboard (open, as every `ClipboardSource` read).
+extension Win32ClipboardSource: ClipboardFormatListing {
+    /// More formats than any clip carries: past it the listing counts as failed (the snippet is typed).
+    static let maxListedFormats = 512
+
+    /// EnumClipboardFormats from 0 until it returns 0; the end is told from a failure by the last error (ERROR_SUCCESS
+    /// at the end). A number from 0xC000 up is a registered format, named by GetClipboardFormatNameW.
+    public func formatsPresent() -> [ClipboardFormatEntry]? {
+        var entries: [ClipboardFormatEntry] = []
+        var format: UINT = 0
+        while entries.count < Self.maxListedFormats {
+            SetLastError(0)
+            format = EnumClipboardFormats(format)
+            if format == 0 { return GetLastError() == 0 ? entries : nil }
+            entries.append(Self.entry(format))
+        }
+        return nil
+    }
+
+    /// One listed format: a registered one by name (up to 255 units, the longest a registered name may be), else its
+    /// number.
+    static func entry(_ format: UINT) -> ClipboardFormatEntry {
+        guard format >= 0xC000 else { return .number(UInt32(format)) }
+        var buffer = [WCHAR](repeating: 0, count: 256)
+        let count = GetClipboardFormatNameW(format, &buffer, Int32(buffer.count))
+        guard count > 0, Int(count) < buffer.count else { return .number(UInt32(format)) }
+        return .registered(String(decoding: buffer.prefix(Int(count)), as: UTF16.self))
+    }
 }
 
 /// The real send: one SendInput call for the whole batch, so no physical key can land between its events.

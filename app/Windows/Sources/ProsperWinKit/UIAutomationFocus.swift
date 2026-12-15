@@ -217,9 +217,19 @@ public final class FocusEvaluator {
 /// another process) nothing expands, which fails closed as intended, but silently. This logs one line per new
 /// foreground window when the reading's key does not match the evaluated one; never per key, never typed text (the
 /// line holds window numbers, pids and the exe name). It decides nothing. Lock-guarded (read on the main queue).
+///
+/// #2603 (QA q1594 n3): at a foreground switch the first key can beat the focus event, so its reading is a false
+/// mismatch. A line is logged only after `missesBeforeReport` non-matching readings of the same foreground in a row;
+/// a matching reading, or a reading of another foreground, starts the count again.
 public final class FocusKeyDiagnostic: @unchecked Sendable {
+    /// Non-matching readings of one foreground in a row before its line.
+    public static let missesBeforeReport = 2
+
     private let lock = NSLock()
     private var lastForeground: UInt?
+    /// The foreground of the last reading and its non-matching readings in a row.
+    private var countedForeground: UInt?
+    private var misses = 0
     private var sink: @Sendable (String) -> Void = { _ in }
 
     public init() {}
@@ -239,13 +249,27 @@ public final class FocusKeyDiagnostic: @unchecked Sendable {
     }
 
     /// One reading: when the evaluated key (`unmatched`, from `FocusVerdictCache.unmatchedKey`) is not the reading's
-    /// and `foreground` is not the window last logged, reports one line. Returns whether it reported.
+    /// for the `missesBeforeReport`th reading of `foreground` in a row (#2603), and `foreground` is not the window
+    /// last logged, reports one line. Returns whether it reported.
     @discardableResult
     public func note(foreground: UInt, unmatched: (window: UInt, pid: UInt32)?, focusWindow: UInt, pid: UInt32,
                      exe: String?) -> Bool {
-        guard let unmatched else { return false }
         lock.lock()
+        if countedForeground != foreground {
+            countedForeground = foreground
+            misses = 0
+        }
+        guard let unmatched else {
+            misses = 0
+            lock.unlock()
+            return false
+        }
         guard lastForeground != foreground else {
+            lock.unlock()
+            return false
+        }
+        misses += 1
+        guard misses >= Self.missesBeforeReport else {
             lock.unlock()
             return false
         }

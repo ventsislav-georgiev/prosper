@@ -422,8 +422,8 @@ func snippetSelfTest() -> String? {
 /// #2577: the snippet expander on the real hook, keyboard and focus, over the data folder's snippets.json. Nil (logged)
 /// when the data folder does not resolve or the hook is refused; the shell runs on without snippets.
 @MainActor
-func startSnippets() -> KeyboardHookRouter? {
-    guard let keyboard = WindowsSnippetKeyboard.live() else { return nil }
+func startSnippets(owner: Int) -> KeyboardHookRouter? {
+    guard let keyboard = WindowsSnippetKeyboard.live(clipboardOwner: owner) else { return nil }
     let folder: DataFolder
     do {
         folder = try dataFolder().create()
@@ -582,7 +582,7 @@ func runShell() -> Int32 {
     }
     let tray = Tray.add(onQuit: { loop.quit(0) }, onEndSession: flush, onLauncher: openLauncher,
                         onClipboardHistory: openHistory, drainMainQueue: { loop.pump.drain() })
-    let snippets = MainActor.assumeIsolated { startSnippets() }
+    let snippets = MainActor.assumeIsolated { startSnippets(owner: owner) }
     let code = loop.run()
     flush()
     MainActor.assumeIsolated { hotKeys.unbindAll() }

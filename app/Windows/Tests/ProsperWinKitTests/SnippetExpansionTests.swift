@@ -800,6 +800,188 @@ final class SnippetExpansionTests: XCTestCase {
         XCTAssertEqual(allowed.writes.last, .text("before"))
     }
 
+    // MARK: - #2603 (QA q1594): rich and huge clips are never pasted over; the privacy rules agree
+
+    static let richReport = "snippet: long snippet typed, the clipboard holds formats Prosper cannot put back"
+
+    /// n1: every format of a plain text or file clip, and each marker format, is restorable; any other format is not
+    /// (CF_BITMAP, CF_DIB, CF_ENHMETAFILE, a private format, RTF, HTML, an Excel range, Explorer's shell formats, a
+    /// registered format whose name did not read), and one such format among restorable ones makes the clip
+    /// unrestorable. OLE's "DataObject" and "Ole Private Data" are restorable (supervisor on #2603).
+    func testOnlyPlainTextFileAndMarkerFormatsAreRestorable() {
+        for number: UInt32 in [1, 7, 13, 15, 16] {
+            XCTAssertTrue(WindowsSnippetKeyboard.onlyRestorableFormats([.number(number)]), "format \(number)")
+        }
+        for name in [ClipboardListener.excludeFormat, ClipboardListener.viewerIgnoreFormat,
+                     ClipboardListener.canIncludeInHistoryFormat, ClipboardListener.canUploadToCloudFormat,
+                     "DataObject", "Ole Private Data"] {
+            XCTAssertTrue(WindowsSnippetKeyboard.onlyRestorableFormats([.registered(name)]), name)
+        }
+        XCTAssertTrue(WindowsSnippetKeyboard.onlyRestorableFormats([]))
+        for number: UInt32 in [2, 8, 14, 17, 0x0200, 0xC123] {
+            XCTAssertFalse(WindowsSnippetKeyboard.onlyRestorableFormats([.number(number)]), "format \(number)")
+        }
+        for name in ["Rich Text Format", "HTML Format", "XML Spreadsheet", "Biff12", "Shell IDList Array",
+                     "Preferred DropEffect", "FileNameW", "PNG", ""] {
+            XCTAssertFalse(WindowsSnippetKeyboard.onlyRestorableFormats([.registered(name)]), name)
+        }
+        XCTAssertFalse(WindowsSnippetKeyboard.onlyRestorableFormats([.number(13), .number(1), .registered("HTML Format")]),
+                       "one rich format among plain ones was restorable")
+    }
+
+    /// n1: a copied Word paragraph, Excel range or image is never replaced by a long snippet (it would come back as
+    /// plain text, or not at all): the snippet is typed, with no content read and no write. A listing that fails types
+    /// it too. A plain text clip that also carries an allowing Can* format still pastes (the existing D2 row).
+    func testARichClipboardMakesALongSnippetTypeAndIsNeverReplaced() {
+        let cases: [(String, ClipboardContent, [ClipboardFormatEntry])] = [
+            ("word", .text("para"), [.registered("Rich Text Format"), .registered("HTML Format")]),
+            ("excel", .text("1\t2"), [.registered("XML Spreadsheet"), .registered("Biff12"), .number(14)]),
+            ("image beside text", .text("caption"), [.number(8)]),
+            ("files with shell formats", .files([#"C:\Users\example\a.txt"#]), [.registered("Shell IDList Array")]),
+            ("unnamed registered", .text("x"), [.number(0xC123)]),
+            ("image", .image(png: Data([1]), dib: [1]), []),
+        ]
+        for (name, content, extra) in cases {
+            let clipboard = FakeSnippetClipboard(content: content)
+            clipboard.extraFormats = extra
+            let rig = Rig(json: Self.longJSON, clipboard: clipboard)
+            rig.type(";lg")
+            rig.recorder.runPending()
+            XCTAssertEqual(rig.summaries.last?.text, Self.longText, "\(name): the long snippet was not typed")
+            XCTAssertEqual(rig.summaries.last?.pastes, 0, name)
+            XCTAssertEqual(clipboard.formatLists, 1, name)
+            XCTAssertEqual(clipboard.dataReads, 0, "\(name): the clip was read though it cannot be put back")
+            XCTAssertTrue(clipboard.writes.isEmpty, "\(name): a rich clip was replaced")
+            XCTAssertTrue(rig.delayed.delays.isEmpty, name)
+            XCTAssertEqual(rig.reports, [Self.richReport], name)
+            XCTAssertEqual(clipboard.opens, clipboard.closes, name)
+        }
+
+        let failing = FakeSnippetClipboard(content: .text("before"))
+        failing.listFails = true
+        let rig = Rig(json: Self.longJSON, clipboard: failing)
+        rig.type(";lg")
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.summaries.last?.text, Self.longText)
+        XCTAssertEqual(failing.dataReads, 0)
+        XCTAssertTrue(failing.writes.isEmpty, "a clip whose formats did not list was replaced")
+        XCTAssertEqual(rig.reports, ["snippet: long snippet typed, the clipboard formats did not list"])
+    }
+
+    /// Supervisor on #2603: an OLE plain-text copy (text plus "DataObject" and "Ole Private Data", as modern Notepad puts
+    /// it) pastes and is restored; the same with "HTML Format" beside it is typed and never replaced.
+    func testAnOLEPlainTextCopyPastesAndOneWithHTMLTypes() {
+        let ole: [ClipboardFormatEntry] = [.registered("DataObject"), .registered("Ole Private Data")]
+        let plain = FakeSnippetClipboard(content: .text("before"))
+        plain.extraFormats = ole
+        let pasted = Rig(json: Self.longJSON, clipboard: plain)
+        pasted.type(";lg")
+        pasted.recorder.runPending()
+        XCTAssertEqual(pasted.summaries.last?.pastes, 1, "an OLE plain-text copy was not pasted over")
+        XCTAssertEqual(pasted.summaries.last?.text, "")
+        XCTAssertEqual(plain.writes.first, .text(Self.longText))
+        pasted.delayed.runAll()
+        XCTAssertEqual(plain.writes.count, 2)
+        XCTAssertEqual(plain.writes.last, .text("before"), "the OLE plain-text copy was not put back")
+        XCTAssertEqual(pasted.reports, [])
+
+        let html = FakeSnippetClipboard(content: .text("before"))
+        html.extraFormats = ole + [.registered("HTML Format")]
+        let typed = Rig(json: Self.longJSON, clipboard: html)
+        typed.type(";lg")
+        typed.recorder.runPending()
+        XCTAssertEqual(typed.summaries.last?.text, Self.longText, "a copy with HTML Format was not typed")
+        XCTAssertEqual(typed.summaries.last?.pastes, 0)
+        XCTAssertTrue(html.writes.isEmpty, "a copy with HTML Format was replaced")
+        XCTAssertEqual(html.dataReads, 0)
+        XCTAssertEqual(typed.reports, [Self.richReport])
+    }
+
+    /// n2: a CF_UNICODETEXT over the listener's `maxTextUnits` (its GlobalSize / 2) is never decoded on the main queue
+    /// and never replaced: the long snippet is typed. At the cap it is decoded and put back.
+    func testAClipboardTextOverTheCapMakesALongSnippetTypeWithNoDecode() {
+        let cap = ClipboardListener.maxTextUnits
+        let huge = FakeSnippetClipboard(content: .text("before"))
+        huge.textBytesOverride = (cap + 1) * 2
+        let rig = Rig(json: Self.longJSON, clipboard: huge)
+        rig.type(";lg")
+        rig.recorder.runPending()
+        XCTAssertEqual(rig.summaries.last?.text, Self.longText, "the long snippet was not typed over a huge clip")
+        XCTAssertEqual(rig.summaries.last?.pastes, 0)
+        XCTAssertEqual(huge.textDecodes, 0, "a huge clip was decoded")
+        XCTAssertTrue(huge.writes.isEmpty, "a huge clip was replaced")
+        XCTAssertEqual(rig.reports, ["snippet: long snippet typed, the clipboard text is too long to put back"])
+
+        let atCap = FakeSnippetClipboard(content: .text("before"))
+        atCap.textBytesOverride = cap * 2 + 1
+        XCTAssertEqual(WindowsSnippetKeyboard.savedContent(atCap), .restorable(.text("before")))
+        XCTAssertEqual(atCap.textDecodes, 1)
+        let over = FakeSnippetClipboard(content: .text("before"))
+        over.textBytesOverride = cap * 2 + 2
+        XCTAssertEqual(WindowsSnippetKeyboard.savedContent(over), .textTooLong)
+        XCTAssertEqual(over.textDecodes, 0)
+    }
+
+    /// n5: until the two are one rule, the long paste's `isConcealed` and the listener's privacy rule (its markers, and
+    /// what its public `clipboardDidUpdate` decides) agree over the same fake clips.
+    func testTheLongPastePrivacyRuleAgreesWithTheListeners() throws {
+        let history = ClipboardListener.canIncludeInHistoryFormat, cloud = ClipboardListener.canUploadToCloudFormat
+        let cases: [(String, Set<String>, [String: UInt32], String?)] = [
+            ("plain", [], [:], nil),
+            ("exclude", [ClipboardListener.excludeFormat], [:], nil),
+            ("viewer ignore", [ClipboardListener.viewerIgnoreFormat], [:], nil),
+            ("history 0", [history], [history: 0], nil),
+            ("history 1", [history], [history: 1], nil),
+            ("history, no DWORD", [history], [:], nil),
+            ("cloud 0", [cloud], [cloud: 0], nil),
+            ("cloud 1", [cloud], [cloud: 1], nil),
+            ("cloud, no DWORD", [cloud], [:], nil),
+            ("history 1, cloud 0", [history, cloud], [history: 1, cloud: 0], nil),
+            ("both 1", [history, cloud], [history: 1, cloud: 1], nil),
+            ("ignored owner", [], [:], #"C:\Program Files\KeePassXC\KeePassXC.exe"#),
+            ("ignored owner, upper case", [], [:], #"C:\Program Files\Bitwarden\BITWARDEN.EXE"#),
+            ("ignored owner, history 1", [history], [history: 1], #"C:\Program Files\KeePass\KeePass.exe"#),
+            ("other owner", [], [:], #"C:\Windows\notepad.exe"#),
+        ]
+        var concealedCount = 0
+        for (index, (name, markers, dwords, owner)) in cases.enumerated() {
+            let clipboard = FakeSnippetClipboard(content: .text("clip \(index)"))
+            clipboard.markers = markers
+            clipboard.dwords = dwords
+            clipboard.owner = owner
+            let concealed = WindowsSnippetKeyboard.isConcealed(clipboard)
+            if concealed { concealedCount += 1 }
+            let store = ClipboardStore(dir: try tempFolder("agree\(index)"),
+                                       keySource: { ClipboardCrypto.key(secret: "fake-test-secret") },
+                                       maxItems: { 500 })
+            let listener = ClipboardListener(source: clipboard, store: store)
+            XCTAssertEqual(ClipboardCapture.isConcealed(listener.privacyMarkers()), concealed,
+                           "\(name): the listener's markers disagree")
+            XCTAssertTrue(listener.start(), name)
+            clipboard.sequence += 1
+            let decision = listener.clipboardDidUpdate()
+            XCTAssertTrue(decision != nil, "\(name): the listener read nothing")
+            XCTAssertEqual(decision?.kind == nil, concealed, "\(name): the listener's decision disagrees")
+        }
+        XCTAssertEqual(concealedCount, 10, "the cases no longer cover both answers as written")
+    }
+
+    /// #2603: main.swift passes the loop window to the live keyboard, so the long paste is wired (Windows-only code, so
+    /// its source is checked).
+    func testTheShellWiresTheLoopWindowAsTheClipboardOwner() throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources").appendingPathComponent("ProsperWin")
+            .appendingPathComponent("main.swift")
+        let text = try String(contentsOf: source, encoding: .utf8)
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertEqual(lines.filter { $0.contains("WindowsSnippetKeyboard.live(") },
+                       ["guard let keyboard = WindowsSnippetKeyboard.live(clipboardOwner: owner) else { return nil }"])
+        XCTAssertEqual(lines.filter { $0.contains("startSnippets(") },
+                       ["func startSnippets(owner: Int) -> KeyboardHookRouter? {",
+                        "let snippets = MainActor.assumeIsolated { startSnippets(owner: owner) }"])
+        XCTAssertTrue(lines.contains("let owner = Int(bitPattern: loop.hwnd)"), "the loop window is not the owner")
+    }
+
     /// q1580 n1 still holds for a paste: a key through between the fire and the job drops it before the clipboard is
     /// touched.
     func testADroppedLongSnippetNeverTouchesTheClipboard() throws {
@@ -1176,8 +1358,17 @@ final class DelayedWork {
 
 /// #2599: a fake clipboard for the long paste (no real clipboard is touched). `content` is what is on it; every
 /// `write` moves the sequence number and starts a new `formats` entry, which `setData` fills with the names that set.
-final class FakeSnippetClipboard: ClipboardSource {
+final class FakeSnippetClipboard: ClipboardSource, ClipboardFormatListing {
     var content: ClipboardContent?
+    /// #2603 n1: formats listed after the content's own and the markers (a rich clip's RTF, an image's CF_DIB).
+    var extraFormats: [ClipboardFormatEntry] = []
+    /// #2603 n1: the listing fails (EnumClipboardFormats with a last error).
+    var listFails = false
+    private(set) var formatLists = 0
+    /// #2603 n2: CF_UNICODETEXT's GlobalSize when set; else the text's UTF-16 size with its NUL.
+    var textBytesOverride: Int?
+    /// #2603 n2: CF_UNICODETEXT decodes (`text(maxUnits:)` calls).
+    private(set) var textDecodes = 0
     var sequence = 100
     /// Names whose setData fails.
     var failing: Set<String> = []
@@ -1228,12 +1419,13 @@ final class FakeSnippetClipboard: ClipboardSource {
 
     func textByteCount() -> Int? {
         dataReads += 1
-        if case let .text(text)? = content { return (text.utf16.count + 1) * 2 }
+        if case let .text(text)? = content { return textBytesOverride ?? (text.utf16.count + 1) * 2 }
         return nil
     }
 
     func text(maxUnits: Int) -> String? {
         dataReads += 1
+        textDecodes += 1
         guard case let .text(text)? = content else { return nil }
         return String(decoding: Array(text.utf16.prefix(maxUnits)), as: UTF16.self)
     }
@@ -1258,6 +1450,21 @@ final class FakeSnippetClipboard: ClipboardSource {
     }
 
     func pause(milliseconds: Int) { pauses += 1 }
+
+    /// #2603 n1: what EnumClipboardFormats would list: plain text as CF_UNICODETEXT with the three formats Windows
+    /// synthesizes from it, a file list as CF_HDROP, then the marker formats by name, then `extraFormats`.
+    func formatsPresent() -> [ClipboardFormatEntry]? {
+        formatLists += 1
+        guard !listFails else { return nil }
+        var listed: [ClipboardFormatEntry] = []
+        switch content {
+        case .text?: listed = [.number(13), .number(1), .number(16), .number(7)]
+        case .files?: listed = [.number(15)]
+        case .image?: listed = [.registered(ClipboardImages.pngFormatName), .number(8)]
+        case nil: break
+        }
+        return listed + markers.sorted().map(ClipboardFormatEntry.registered) + extraFormats
+    }
 }
 
 /// Which step ran, in order, whether on the main thread, and on which thread.

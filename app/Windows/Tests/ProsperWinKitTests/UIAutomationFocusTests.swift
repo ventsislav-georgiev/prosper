@@ -299,7 +299,9 @@ final class UIAutomationFocusTests: XCTestCase {
         let line = lines.last ?? ""
         XCTAssertTrue(line.contains("0x100") && line.contains("0x300") && line.contains("notepad.exe"), line)
         _ = read(0x300, foreground: 0x901)
+        _ = read(0x300, foreground: 0x901)
         XCTAssertEqual(lines.count, 2, "a new foreground window was not logged")
+        _ = read(Self.window, pid: Self.pid + 1, foreground: 0x902)
         _ = read(Self.window, pid: Self.pid + 1, foreground: 0x902)
         XCTAssertEqual(lines.count, 3, "another pid in the same window was not logged")
         XCTAssertEqual(read(Self.window, foreground: 0x903).security, .notSecure)
@@ -310,6 +312,34 @@ final class UIAutomationFocusTests: XCTestCase {
         _ = SecureFocus.reading(focusWindow: 0x300, pid: Self.pid, windowClass: nil, classic: .unknown,
                                 process: Self.notepad, automation: evaluated(.isPassword(false)))
         XCTAssertEqual(lines.count, 3, "a reading with no diagnostic logged")
+    }
+
+    /// #2603 (QA q1594 n3): the first key at a foreground switch can beat the focus event, so one non-matching reading
+    /// logs nothing; the second of the same foreground in a row does. A matching reading, or a reading of another
+    /// foreground, in between starts the count again; a foreground already logged is not logged again.
+    func testOnlyTheSecondMismatchOfTheSameForegroundInARowIsLogged() {
+        let diagnostic = FocusKeyDiagnostic()
+        let lines = LineBox()
+        diagnostic.report = { lines.add($0) }
+        let stale: (window: UInt, pid: UInt32)? = (window: Self.window, pid: Self.pid)
+        func note(_ foreground: UInt, _ unmatched: (window: UInt, pid: UInt32)?) -> Bool {
+            diagnostic.note(foreground: foreground, unmatched: unmatched, focusWindow: 0x300, pid: Self.pid,
+                            exe: "notepad.exe")
+        }
+        XCTAssertEqual(FocusKeyDiagnostic.missesBeforeReport, 2)
+        XCTAssertFalse(note(0x900, stale), "the first mismatch at a foreground switch was logged")
+        XCTAssertFalse(note(0x900, nil))
+        XCTAssertFalse(note(0x900, stale), "a mismatch after a matching reading counted the one before it")
+        XCTAssertEqual(lines.count, 0)
+        XCTAssertFalse(note(0x910, stale))
+        XCTAssertFalse(note(0x911, stale))
+        XCTAssertFalse(note(0x910, stale), "a mismatch of another foreground in between did not restart the count")
+        XCTAssertEqual(lines.count, 0)
+        XCTAssertTrue(note(0x920, stale) == false && note(0x920, stale), "two mismatches in a row were not logged")
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertFalse(note(0x920, stale))
+        XCTAssertFalse(note(0x920, stale), "a logged foreground was logged again")
+        XCTAssertEqual(lines.count, 1)
     }
 
     /// n3: an evaluation that came back unknown keeps its key, so a mismatch is still told apart from no evaluation;
