@@ -236,8 +236,9 @@ final class ExtensionLuaFeeds: @unchecked Sendable {
         for e in add {
             let id = e.holder.id
             // #2661: a lane that drops resyncs with a sessions.changed, so only one that subscribes to it gets one.
-            let resync: (@Sendable () -> String?)? = e.events.contains(.sessionsChanged)
-                ? { [weak self] in self?.resyncPayload(id) } : nil
+            // Typed on its own let: a closure literal in a ternary branch does not take @Sendable from the result type.
+            let build: @Sendable () -> String? = { [weak self] in self?.resyncPayload(id) }
+            let resync: (@Sendable () -> String?)? = e.events.contains(.sessionsChanged) ? build : nil
             let lane = ExtensionLuaFeedLane(extensionID: id, handler: deliver, resync: resync)
             let sink = ExtensionLuaFeedSink(extensionID: id, deliver: { _, event, json in lane.send(event, json) })
             let conn = hub.register(record: id, sink: sink, holder: { [weak self] in self?.holder(id) })
