@@ -8,7 +8,7 @@ import ProsperCore
 /// One source per setting: the key name and the read rule (the value when the key is unset) live here, and the
 /// Preferences accessor for the same setting reads through this type and keeps only its setter (trim, remove when
 /// empty). Each engine folder's slice adds the settings it reads; EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor
-/// pins which folders are done (AgentPool, Server, Harness, SessionBackend, AgentIsland, AgentWindow but its Xray files so far) and the counts left in the others.
+/// pins which folders are done (AgentPool, Server, Harness, SessionBackend, AgentIsland, Control, AgentWindow but its Xray files so far) and the counts left in the others.
 /// Writes stay on Preferences: the guard lists the engine's few write sites by name.
 struct EngineSettings {
     /// The store read. Not Sendable (UserDefaults is not marked so); build one where it is read.
@@ -83,6 +83,61 @@ struct EngineSettings {
         static let agentTerminalColours = "agentTerminalColours"   // #1456
         static let xrayLastTab = "xrayLastTab"   // #1463
         static let xrayBottomTab = "xrayBottomTab"   // #2145: written by xrayLastTab's migration
+        // #2652 slice 6: the Control folder's settings (ctl's settings table, its agent-control gate, perf, sensors, X-ray).
+        static let agentControlEnabled = "agentControlEnabled"   // #1808
+        static let perfDiagnosticsEnabled = "perfDiagnosticsEnabled"   // #2079
+        static let launchAtLogin = "launchAtLogin"
+        static let showMenuBarIcon = "showMenuBarIcon"
+        static let showDockIcon = "showDockIcon"
+        static let runnerPlacement = "runnerPlacement"
+        static let quickSelectModifier = "quickSelectModifier"
+        static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryMaxItems
+        static let useClipboardContext = "useClipboardContext"
+        static let liveStatusEnabled = "liveStatusEnabled"   // #523
+        static let autocompleteEnabled = "autocompleteEnabled"
+        static let agentEnabled = "agentEnabled"
+        static let hyperKeyEnabled = "hyperKeyEnabled"
+        static let doubleTapQuitEnabled = "doubleTapQuitEnabled"
+        static let finderF2RenameEnabled = "finderF2RenameEnabled"
+        static let finderCutPasteEnabled = "finderCutPasteEnabled"
+        static let finderPasteImageEnabled = "finderPasteImageEnabled"
+        static let menuBarIconSize = "menuBarIconSize"
+        static let uiScale = "prosper.uiScale"
+        static let uiOpacity = "prosper.uiOpacity"
+        static let uiFrost = "prosper.uiFrost"
+        static let completionsEnabledByDefault = "completionsEnabledByDefault"
+        static let showAccessoryButton = "showAccessoryButton"
+        static let dismissOverlaysOnClick = "dismissOverlaysOnClick"
+        static let completionLength = "completionLength"
+        static let midlineCompletionsEnabled = "midlineCompletionsEnabled"
+        static let emojiSuggestionsEnabled = SettingsKeys.emojiSuggestionsEnabled
+        static let suppressOnTypo = "suppressOnTypo"
+        static let showSuggestedFixes = "showSuggestedFixes"
+        static let trailingSpaceAfterWordAccept = "trailingSpaceAfterWordAccept"
+        static let emojiSkinTone = SettingsKeys.emojiSkinTone
+        static let emojiGender = SettingsKeys.emojiGender
+        static let useScreenshotContext = "useScreenshotContext"
+        static let useOCRContext = "useOCRContext"
+        static let improveAppearanceFromScreenshot = "improveAppearanceFromScreenshot"
+        static let collectTypingHistory = "collectTypingHistory"
+        static let personalizeWordChoice = "personalizeWordChoice"
+        static let agentNetworkAccess = "agentNetworkAccess"
+        static let analyticsEnabled = "analyticsEnabled"
+        static let automaticUpdateChecks = "automaticUpdateChecks"
+        static let allowBetaUpdates = "allowBetaUpdates"
+        static let systemStatsEnabled = "systemStatsEnabled"
+        static let statsRefreshInterval = "statsRefreshInterval"
+        static let statsSensorsInterval = "statsSensorsInterval"
+        static let sensorsHeadlineSensor = "sensorsHeadlineSensor"
+        static let mixerEnabled = "mixerEnabled"
+        static let mixerIconEnabled = "mixerIconEnabled"
+        static let dragSnapEnabled = "dragSnapEnabled"
+        static let dragSnapModifier = "dragSnapModifier"
+        static let dragSnapEdgeMargin = "dragSnapEdgeMargin"
+        static let dragSnapCornerSize = "dragSnapCornerSize"
+        static let snapMode = "snapMode"
+        static let layoutGap = "layoutGap"
+        static let xrayGithubLookups = "xrayGithubLookups"   // #1623
     }
 
     /// #1997: the Codex command words the New session form, sessions.new agent codex and the pool's Codex login run,
@@ -337,6 +392,303 @@ struct EngineSettings {
         store.set(b.rawValue, forKey: Key.xrayBottomTab)
         store.set(XrayTab.tasks.rawValue, forKey: Key.xrayLastTab)
     }
+
+    // MARK: The Control folder (#2652 slice 6): ctl's settings table and the settings ctl's commands read
+
+    /// #1808: "Let agents control Prosper". Off makes every state-changing `ctl` command refuse; reads still work.
+    /// Absent key → on (operator ruling: allowed by default).
+    var agentControlEnabled: Bool { store.object(forKey: Key.agentControlEnabled) as? Bool ?? true }
+
+    /// #2079: "Record performance diagnostics" (PerfRecorder). Off by default.
+    var perfDiagnosticsEnabled: Bool { store.bool(forKey: Key.perfDiagnosticsEnabled) }
+
+    /// Login item intent (LaunchAtLogin owns the registration); on when unset.
+    var launchAtLogin: Bool {
+        if store.object(forKey: Key.launchAtLogin) == nil { return true }
+        return store.bool(forKey: Key.launchAtLogin)
+    }
+
+    /// The menu-bar status icon; on when unset.
+    var showMenuBarIcon: Bool {
+        if store.object(forKey: Key.showMenuBarIcon) == nil { return true }
+        return store.bool(forKey: Key.showMenuBarIcon)
+    }
+
+    /// A temporary Dock icon while a Prosper window is on screen; on when unset.
+    var showDockIcon: Bool {
+        if store.object(forKey: Key.showDockIcon) == nil { return true }
+        return store.bool(forKey: Key.showDockIcon)
+    }
+
+    /// Which screen the command runner and Clipboard History open on; unset or unknown reads as the cursor's screen.
+    var runnerPlacement: RunnerPlacement { RunnerPlacement(rawValue: store.string(forKey: Key.runnerPlacement) ?? "") ?? .cursorScreen }
+
+    /// Modifier for the numbered quick-select shortcuts; unset or unknown reads as Command.
+    var quickSelectModifier: QuickSelectModifier {
+        guard let raw = store.string(forKey: Key.quickSelectModifier),
+              let value = QuickSelectModifier(rawValue: raw) else { return .command }
+        return value
+    }
+
+    /// Max retained unpinned clipboard entries; unset reads 500, a stored value is clamped to the history range.
+    var clipboardHistoryMaxItems: Int {
+        let range = SettingsKeys.Defaults.clipboardHistoryMaxRange
+        if store.object(forKey: Key.clipboardHistoryMaxItems) == nil { return SettingsKeys.Defaults.clipboardHistoryMaxItems }
+        let v = store.integer(forKey: Key.clipboardHistoryMaxItems)
+        return min(max(v, range.lowerBound), range.upperBound)
+    }
+
+    /// Clipboard text as completion context; off when unset.
+    var useClipboardContext: Bool { store.bool(forKey: Key.useClipboardContext) }
+
+    /// #523 "Live status on iPhone"; on when unset.
+    var liveStatusEnabled: Bool { store.object(forKey: Key.liveStatusEnabled) as? Bool ?? true }
+
+    /// Inline autocomplete; off when unset.
+    var autocompleteEnabled: Bool {
+        if store.object(forKey: Key.autocompleteEnabled) == nil { return false }
+        return store.bool(forKey: Key.autocompleteEnabled)
+    }
+
+    /// The coding agent; off when unset (opt-in).
+    var agentEnabled: Bool {
+        if store.object(forKey: Key.agentEnabled) == nil { return false }
+        return store.bool(forKey: Key.agentEnabled)
+    }
+
+    /// Caps Lock as a hyper key; off when unset (it installs a global hidutil mapping).
+    var hyperKeyEnabled: Bool {
+        if store.object(forKey: Key.hyperKeyEnabled) == nil { return false }
+        return store.bool(forKey: Key.hyperKeyEnabled)
+    }
+
+    /// Double-press Command-Q to quit; off when unset.
+    var doubleTapQuitEnabled: Bool {
+        if store.object(forKey: Key.doubleTapQuitEnabled) == nil { return false }
+        return store.bool(forKey: Key.doubleTapQuitEnabled)
+    }
+
+    /// F2 renames the Finder selection; off when unset.
+    var finderF2RenameEnabled: Bool {
+        if store.object(forKey: Key.finderF2RenameEnabled) == nil { return false }
+        return store.bool(forKey: Key.finderF2RenameEnabled)
+    }
+
+    /// Command-X then Command-V moves Finder files; off when unset.
+    var finderCutPasteEnabled: Bool {
+        if store.object(forKey: Key.finderCutPasteEnabled) == nil { return false }
+        return store.bool(forKey: Key.finderCutPasteEnabled)
+    }
+
+    /// Command-V in Finder saves a copied image as a PNG; off when unset.
+    var finderPasteImageEnabled: Bool {
+        if store.object(forKey: Key.finderPasteImageEnabled) == nil { return false }
+        return store.bool(forKey: Key.finderPasteImageEnabled)
+    }
+
+    /// #102: the menu-bar icon size; unset or unknown reads as medium.
+    var menuBarIconSize: MenuBarIconSize { MenuBarIconSize(rawValue: store.string(forKey: Key.menuBarIconSize) ?? "") ?? .medium }
+
+    /// The UI Size and Transparency ranges a stored value is clamped to.
+    static let uiScaleRange: ClosedRange<Double> = 0.7...1.45
+    static let uiOpacityRange: ClosedRange<Double> = 0.35...1.0
+
+    /// Global UI size multiplier; unset reads 1.0, a stored value is clamped to uiScaleRange.
+    var uiScale: Double {
+        // `object(forKey:)` so an unset default reads as 1.0, not 0.0.
+        guard store.object(forKey: Key.uiScale) != nil else { return 1.0 }
+        return min(max(store.double(forKey: Key.uiScale), Self.uiScaleRange.lowerBound), Self.uiScaleRange.upperBound)
+    }
+
+    /// Global window opacity; unset reads 0.9, a stored value is clamped to uiOpacityRange.
+    var uiOpacity: Double {
+        guard store.object(forKey: Key.uiOpacity) != nil else { return 0.9 }
+        return min(max(store.double(forKey: Key.uiOpacity), Self.uiOpacityRange.lowerBound), Self.uiOpacityRange.upperBound)
+    }
+
+    /// Frosted-glass window backgrounds; off when unset.
+    var uiFrost: Bool { store.bool(forKey: Key.uiFrost) }
+
+    /// Completions on in every app (off: per-app opt-in); on when unset.
+    var completionsEnabledByDefault: Bool {
+        if store.object(forKey: Key.completionsEnabledByDefault) == nil { return true }
+        return store.bool(forKey: Key.completionsEnabledByDefault)
+    }
+
+    /// The floating accessory button near the active text field; on when unset.
+    var showAccessoryButton: Bool {
+        if store.object(forKey: Key.showAccessoryButton) == nil { return true }
+        return store.bool(forKey: Key.showAccessoryButton)
+    }
+
+    /// A mouse click hides the ghost text and accessory button; on when unset.
+    var dismissOverlaysOnClick: Bool {
+        if store.object(forKey: Key.dismissOverlaysOnClick) == nil { return true }
+        return store.bool(forKey: Key.dismissOverlaysOnClick)
+    }
+
+    /// Max length band for inline completions; unset or unknown reads as medium.
+    var completionLength: CompletionLength {
+        guard let raw = store.string(forKey: Key.completionLength),
+              let value = CompletionLength(rawValue: raw) else { return .medium }
+        return value
+    }
+
+    /// Mid-line completions; on when unset.
+    var midlineCompletionsEnabled: Bool {
+        if store.object(forKey: Key.midlineCompletionsEnabled) == nil { return true }
+        return store.bool(forKey: Key.midlineCompletionsEnabled)
+    }
+
+    /// `:name` emoji completions; unset reads the shared catalog's value (on).
+    var emojiSuggestionsEnabled: Bool {
+        if store.object(forKey: Key.emojiSuggestionsEnabled) == nil { return SettingsKeys.Defaults.emojiSuggestionsEnabled }
+        return store.bool(forKey: Key.emojiSuggestionsEnabled)
+    }
+
+    /// No completion when a typo is suspected; off when unset.
+    var suppressOnTypo: Bool { store.bool(forKey: Key.suppressOnTypo) }
+
+    /// Suspected typos struck through with a fix beside them; on when unset.
+    var showSuggestedFixes: Bool {
+        if store.object(forKey: Key.showSuggestedFixes) == nil { return true }
+        return store.bool(forKey: Key.showSuggestedFixes)
+    }
+
+    /// A space after accepting the last word with Tab; off when unset.
+    var trailingSpaceAfterWordAccept: Bool { store.bool(forKey: Key.trailingSpaceAfterWordAccept) }
+
+    /// Preferred emoji skin tone; unset or unknown reads the shared catalog's value.
+    var emojiSkinTone: EmojiSkinTone {
+        guard let raw = store.string(forKey: Key.emojiSkinTone),
+              let v = EmojiSkinTone(rawValue: raw) else { return SettingsKeys.Defaults.emojiSkinTone }
+        return v
+    }
+
+    /// Preferred emoji gender; unset or unknown reads the shared catalog's value.
+    var emojiGender: EmojiGender {
+        guard let raw = store.string(forKey: Key.emojiGender),
+              let v = EmojiGender(rawValue: raw) else { return SettingsKeys.Defaults.emojiGender }
+        return v
+    }
+
+    /// A screenshot around the caret as model context; on when unset.
+    var useScreenshotContext: Bool {
+        if store.object(forKey: Key.useScreenshotContext) == nil { return true }
+        return store.bool(forKey: Key.useScreenshotContext)
+    }
+
+    /// On-screen text (OCR) as model context; on when unset.
+    var useOCRContext: Bool {
+        if store.object(forKey: Key.useOCRContext) == nil { return true }
+        return store.bool(forKey: Key.useOCRContext)
+    }
+
+    /// Ghost text colours sampled near the caret; on when unset.
+    var improveAppearanceFromScreenshot: Bool {
+        if store.object(forKey: Key.improveAppearanceFromScreenshot) == nil { return true }
+        return store.bool(forKey: Key.improveAppearanceFromScreenshot)
+    }
+
+    /// Accepted completions recorded for personalization; on when unset.
+    var collectTypingHistory: Bool {
+        if store.object(forKey: Key.collectTypingHistory) == nil { return true }
+        return store.bool(forKey: Key.collectTypingHistory)
+    }
+
+    /// Word-choice personalization strength (0...1); 0.5 when unset.
+    var personalizeWordChoice: Double {
+        if store.object(forKey: Key.personalizeWordChoice) == nil { return 0.5 }
+        return store.double(forKey: Key.personalizeWordChoice)
+    }
+
+    /// The sandboxed coding agent may reach the network; off when unset.
+    var agentNetworkAccess: Bool { store.bool(forKey: Key.agentNetworkAccess) }
+
+    /// Anonymous usage analytics; on when unset.
+    var analyticsEnabled: Bool {
+        if store.object(forKey: Key.analyticsEnabled) == nil { return true }
+        return store.bool(forKey: Key.analyticsEnabled)
+    }
+
+    /// Automatic update checks; on when unset.
+    var automaticUpdateChecks: Bool {
+        if store.object(forKey: Key.automaticUpdateChecks) == nil { return true }
+        return store.bool(forKey: Key.automaticUpdateChecks)
+    }
+
+    /// Beta (pre-release) updates; off when unset.
+    var allowBetaUpdates: Bool { store.bool(forKey: Key.allowBetaUpdates) } // absent → false
+
+    /// System Stats; off when unset.
+    var systemStatsEnabled: Bool {
+        if store.object(forKey: Key.systemStatsEnabled) == nil { return false }
+        return store.bool(forKey: Key.systemStatsEnabled)
+    }
+
+    /// System Stats' fast sampling period in seconds; 5 when unset (#769), clamped 1...10.
+    var statsRefreshInterval: Double {
+        let v = store.object(forKey: Key.statsRefreshInterval) as? Double ?? 5.0
+        return Swift.min(10, Swift.max(1, v))
+    }
+
+    /// System Stats' sensors sampling period in seconds; 10 when unset (#769), clamped 1...10.
+    var statsSensorsInterval: Double {
+        let v = store.object(forKey: Key.statsSensorsInterval) as? Double ?? 10.0
+        return Swift.min(10, Swift.max(1, v))
+    }
+
+    /// The temperature sensor pinned as the Sensors headline, by name; nil (auto) when unset.
+    var sensorsHeadlineSensor: String? { store.string(forKey: Key.sensorsHeadlineSensor) }
+
+    /// The per-app volume mixer; off when unset.
+    var mixerEnabled: Bool {
+        if store.object(forKey: Key.mixerEnabled) == nil { return false }
+        return store.bool(forKey: Key.mixerEnabled)
+    }
+
+    /// The mixer's menu-bar item; on when unset.
+    var mixerIconEnabled: Bool {
+        if store.object(forKey: Key.mixerIconEnabled) == nil { return true }
+        return store.bool(forKey: Key.mixerIconEnabled)
+    }
+
+    /// Drag-to-snap; on when unset.
+    var dragSnapEnabled: Bool { store.object(forKey: Key.dragSnapEnabled) as? Bool ?? true }
+
+    /// The modifier a drag needs before it snaps; unset or unknown reads as none.
+    var dragSnapModifier: DragSnapModifier { DragSnapModifier(rawValue: store.string(forKey: Key.dragSnapModifier) ?? "") ?? .none }
+
+    /// The snap edge margin and corner size ranges (px) a stored value is clamped to.
+    static let dragSnapEdgeMarginRange: ClosedRange<Double> = 4...40
+    static let dragSnapCornerSizeRange: ClosedRange<Double> = 30...160
+
+    /// How far in from a screen edge (px) the cursor triggers an edge snap; 8 when unset.
+    var dragSnapEdgeMargin: CGFloat {
+        let v = store.object(forKey: Key.dragSnapEdgeMargin) as? Double ?? 8
+        return CGFloat(min(max(v, Self.dragSnapEdgeMarginRange.lowerBound), Self.dragSnapEdgeMarginRange.upperBound))
+    }
+
+    /// Side length (px) of the corner squares that snap to quarters; 70 when unset.
+    var dragSnapCornerSize: CGFloat {
+        let v = store.object(forKey: Key.dragSnapCornerSize) as? Double ?? 70
+        return CGFloat(min(max(v, Self.dragSnapCornerSizeRange.lowerBound), Self.dragSnapCornerSizeRange.upperBound))
+    }
+
+    /// Drag-to-snap behaviour; unset or unknown reads as edges.
+    var snapMode: SnapMode { SnapMode(rawValue: store.string(forKey: Key.snapMode) ?? "") ?? .edges }
+
+    /// The layout gap range (px) a stored value is clamped to.
+    static let layoutGapRange: ClosedRange<Double> = 0...40
+
+    /// Breathing room (px) between layout zones and the screen edge; 8 when unset.
+    var layoutGap: CGFloat {
+        let v = store.object(forKey: Key.layoutGap) as? Double ?? 8
+        return CGFloat(min(max(v, Self.layoutGapRange.lowerBound), Self.layoutGapRange.upperBound))
+    }
+
+    /// #1623: X-ray ref reads may look issues and pull requests up through gh; on unless set off.
+    var xrayGithubLookups: Bool { store.object(forKey: Key.xrayGithubLookups) as? Bool ?? true }
 
     /// #2069 round 2 (QA R2069a F1, n10a): the 0x2d writes that are refused, in the 0x2d error reply.
     static let legacyClearRefused = "clear this group's pattern in Prosper's Settings: other groups have patterns"

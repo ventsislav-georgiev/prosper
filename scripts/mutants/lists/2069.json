@@ -19,8 +19,8 @@
   {
    "name": "list-unfiltered",
    "file": "app/Sources/ProsperApp/Control/ControlSessionGroups.swift",
-   "old": "Preferences.agentIslandSessionGroups.filter { !$0.isOff }.map {",
-   "new": "Preferences.agentIslandSessionGroups.map {",
+   "old": "EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.map {",
+   "new": "EngineSettings.current.agentIslandSessionGroups.map {",
    "expect": "killed"
   },
   {

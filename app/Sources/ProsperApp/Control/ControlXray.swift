@@ -158,7 +158,7 @@ enum ControlXray {
         let cache = cache(), key = XrayRefResults.Key(target: t, ref: text, light: false, scope: "project")
         let lightKey = XrayRefResults.Key(target: t, ref: text, light: true, scope: "project")
         let hit = cache?.get(key) ?? (fast ? cache?.get(lightKey) : nil)
-        let lookups = Preferences.xrayGithubLookups, remote = t.dir == nil
+        let lookups = EngineSettings.current.xrayGithubLookups, remote = t.dir == nil
         let light = fast && hit == nil && !remote && XrayPanels.lightFirst()
             ? t.refCall(t.lightArgs(arg, budget: XrayPanels.budget()), version: version, lookups: lookups) : nil
         let plain = t.refArgs(arg)

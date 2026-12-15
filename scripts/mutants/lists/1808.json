@@ -5,22 +5,22 @@
   {
    "name": "switch-ignored",
    "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
-   "old": "if cmd.mutates, !Preferences.agentControlEnabled {",
-   "new": "if false, !Preferences.agentControlEnabled {",
+   "old": "if cmd.mutates, !EngineSettings.current.agentControlEnabled {",
+   "new": "if false, !EngineSettings.current.agentControlEnabled {",
    "expect": "killed"
   },
   {
    "name": "switch-blocks-reads",
    "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
-   "old": "if cmd.mutates, !Preferences.agentControlEnabled {",
-   "new": "if !Preferences.agentControlEnabled {",
+   "old": "if cmd.mutates, !EngineSettings.current.agentControlEnabled {",
+   "new": "if !EngineSettings.current.agentControlEnabled {",
    "expect": "killed"
   },
   {
    "name": "switch-default-off",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
-   "old": "agentControlKey) as? Bool ?? true }",
-   "new": "agentControlKey) as? Bool ?? false }",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "Key.agentControlEnabled) as? Bool ?? true }",
+   "new": "Key.agentControlEnabled) as? Bool ?? false }",
    "expect": "killed",
    "note": "#1884/#1885 past GUARD: read only (flips the default of a read; no write, no control action)"
   },

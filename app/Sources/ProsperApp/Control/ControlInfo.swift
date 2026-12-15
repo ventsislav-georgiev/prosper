@@ -72,7 +72,7 @@ enum ControlInfo {
             o["battery"] = .object(["charge": num(b.charge), "charging": .bool(b.isCharging), "pluggedIn": .bool(b.isPluggedIn),
                                     "cycles": num(Double(b.cycleCount)), "health": num(b.health)])
         }
-        if let t = s.headlineTemperature(pinned: Preferences.sensorsHeadlineSensor) { o["temperature"] = num(t) }
+        if let t = s.headlineTemperature(pinned: EngineSettings.current.sensorsHeadlineSensor) { o["temperature"] = num(t) }
         return .object(o)
     }
 

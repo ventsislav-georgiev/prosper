@@ -47,7 +47,7 @@
   {
    "name": "drop-setting",
    "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
-   "old": "            .bool(\"suppressOnTypo\", \"Don't complete when a typo is suspected\", \"Completions\", false,\n                  get: { Preferences.suppressOnTypo }, set: { Preferences.suppressOnTypo = $0 }),\n",
+   "old": "            .bool(\"suppressOnTypo\", \"Don't complete when a typo is suspected\", \"Completions\", false,\n                  get: { EngineSettings.current.suppressOnTypo }, set: { Preferences.suppressOnTypo = $0 }),\n",
    "new": "",
    "expect": "killed"
   },

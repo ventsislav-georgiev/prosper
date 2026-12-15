@@ -581,6 +581,177 @@ final class EngineHostTests: XCTestCase {
                       "the app's store is not written")
     }
 
+    /// #2652 slice 6: one reader setting, its key name against the literal Preferences used, the value with the key unset
+    /// (the default Preferences' getter had), then a stored value and what reads back (clamped where the getter clamps).
+    private func checkReader<T: Equatable>(_ s: UserDefaults, _ key: String, _ literal: String, unset: T, store stored: Any,
+                                           reads written: T, _ read: () -> T, line: UInt = #line) {
+        XCTAssertEqual(key, literal, "the name Preferences used", line: line)
+        s.removeObject(forKey: key)
+        XCTAssertEqual(read(), unset, "\(key) unset", line: line)
+        s.set(stored, forKey: key)
+        XCTAssertEqual(read(), written, "\(key) stored", line: line)
+        s.removeObject(forKey: key)
+    }
+
+    /// The first case of an enum setting that is not `def`, stored by its raw value.
+    private func other<E: RawRepresentable & CaseIterable & Equatable>(_ def: E) -> E {
+        E.allCases.first { $0 != def } ?? def
+    }
+
+    /// #2652 slice 6: the Control folder's settings (ctl's settings table, the agent-control gate, perf, the Sensors
+    /// headline, X-ray's gh lookups). A scratch suite, never the app's store.
+    func testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues() {
+        let s = scratchDefaults("engine-settings-control")
+        let e = EngineSettings(store: s)
+        typealias K = EngineSettings.Key
+        checkReader(s, K.agentControlEnabled, "agentControlEnabled", unset: true, store: false, reads: false) { e.agentControlEnabled }
+        checkReader(s, K.perfDiagnosticsEnabled, "perfDiagnosticsEnabled", unset: false, store: true, reads: true) { e.perfDiagnosticsEnabled }
+        checkReader(s, K.launchAtLogin, "launchAtLogin", unset: true, store: false, reads: false) { e.launchAtLogin }
+        checkReader(s, K.showMenuBarIcon, "showMenuBarIcon", unset: true, store: false, reads: false) { e.showMenuBarIcon }
+        checkReader(s, K.showDockIcon, "showDockIcon", unset: true, store: false, reads: false) { e.showDockIcon }
+        checkReader(s, K.runnerPlacement, "runnerPlacement", unset: RunnerPlacement.cursorScreen,
+                    store: other(RunnerPlacement.cursorScreen).rawValue, reads: other(RunnerPlacement.cursorScreen)) { e.runnerPlacement }
+        checkReader(s, K.runnerPlacement, "runnerPlacement", unset: RunnerPlacement.cursorScreen, store: "nowhere",
+                    reads: .cursorScreen) { e.runnerPlacement }
+        checkReader(s, K.quickSelectModifier, "quickSelectModifier", unset: QuickSelectModifier.command,
+                    store: other(QuickSelectModifier.command).rawValue, reads: other(QuickSelectModifier.command)) { e.quickSelectModifier }
+        checkReader(s, K.clipboardHistoryMaxItems, SettingsKeys.clipboardHistoryMaxItems, unset: 500, store: 900, reads: 900) {
+            e.clipboardHistoryMaxItems
+        }
+        checkReader(s, K.clipboardHistoryMaxItems, SettingsKeys.clipboardHistoryMaxItems, unset: 500, store: -4,
+                    reads: Preferences.clipboardHistoryMaxRange.lowerBound) { e.clipboardHistoryMaxItems }
+        checkReader(s, K.useClipboardContext, "useClipboardContext", unset: false, store: true, reads: true) { e.useClipboardContext }
+        checkReader(s, K.liveStatusEnabled, "liveStatusEnabled", unset: true, store: false, reads: false) { e.liveStatusEnabled }
+        checkReader(s, K.autocompleteEnabled, "autocompleteEnabled", unset: false, store: true, reads: true) { e.autocompleteEnabled }
+        checkReader(s, K.agentEnabled, "agentEnabled", unset: false, store: true, reads: true) { e.agentEnabled }
+        checkReader(s, K.hyperKeyEnabled, "hyperKeyEnabled", unset: false, store: true, reads: true) { e.hyperKeyEnabled }
+        checkReader(s, K.doubleTapQuitEnabled, "doubleTapQuitEnabled", unset: false, store: true, reads: true) { e.doubleTapQuitEnabled }
+        checkReader(s, K.finderF2RenameEnabled, "finderF2RenameEnabled", unset: false, store: true, reads: true) { e.finderF2RenameEnabled }
+        checkReader(s, K.finderCutPasteEnabled, "finderCutPasteEnabled", unset: false, store: true, reads: true) { e.finderCutPasteEnabled }
+        checkReader(s, K.finderPasteImageEnabled, "finderPasteImageEnabled", unset: false, store: true, reads: true) {
+            e.finderPasteImageEnabled
+        }
+        checkReader(s, K.menuBarIconSize, "menuBarIconSize", unset: MenuBarIconSize.medium, store: "large", reads: .large) { e.menuBarIconSize }
+        checkReader(s, K.uiScale, "prosper.uiScale", unset: 1.0, store: 1.2, reads: 1.2) { e.uiScale }
+        checkReader(s, K.uiScale, "prosper.uiScale", unset: 1.0, store: 5.0, reads: 1.45) { e.uiScale }
+        checkReader(s, K.uiOpacity, "prosper.uiOpacity", unset: 0.9, store: 0.1, reads: 0.35) { e.uiOpacity }
+        checkReader(s, K.uiOpacity, "prosper.uiOpacity", unset: 0.9, store: 0.5, reads: 0.5) { e.uiOpacity }
+        checkReader(s, K.uiFrost, "prosper.uiFrost", unset: false, store: true, reads: true) { e.uiFrost }
+        checkReader(s, K.completionsEnabledByDefault, "completionsEnabledByDefault", unset: true, store: false, reads: false) {
+            e.completionsEnabledByDefault
+        }
+        checkReader(s, K.showAccessoryButton, "showAccessoryButton", unset: true, store: false, reads: false) { e.showAccessoryButton }
+        checkReader(s, K.dismissOverlaysOnClick, "dismissOverlaysOnClick", unset: true, store: false, reads: false) {
+            e.dismissOverlaysOnClick
+        }
+        checkReader(s, K.completionLength, "completionLength", unset: CompletionLength.medium, store: "long", reads: .long) {
+            e.completionLength
+        }
+        checkReader(s, K.midlineCompletionsEnabled, "midlineCompletionsEnabled", unset: true, store: false, reads: false) {
+            e.midlineCompletionsEnabled
+        }
+        let emoji = SettingsKeys.Defaults.emojiSuggestionsEnabled
+        checkReader(s, K.emojiSuggestionsEnabled, SettingsKeys.emojiSuggestionsEnabled, unset: emoji, store: !emoji, reads: !emoji) {
+            e.emojiSuggestionsEnabled
+        }
+        checkReader(s, K.suppressOnTypo, "suppressOnTypo", unset: false, store: true, reads: true) { e.suppressOnTypo }
+        checkReader(s, K.showSuggestedFixes, "showSuggestedFixes", unset: true, store: false, reads: false) { e.showSuggestedFixes }
+        checkReader(s, K.trailingSpaceAfterWordAccept, "trailingSpaceAfterWordAccept", unset: false, store: true, reads: true) {
+            e.trailingSpaceAfterWordAccept
+        }
+        let tone = SettingsKeys.Defaults.emojiSkinTone, gender = SettingsKeys.Defaults.emojiGender
+        checkReader(s, K.emojiSkinTone, SettingsKeys.emojiSkinTone, unset: tone, store: other(tone).rawValue, reads: other(tone)) {
+            e.emojiSkinTone
+        }
+        checkReader(s, K.emojiGender, SettingsKeys.emojiGender, unset: gender, store: other(gender).rawValue, reads: other(gender)) {
+            e.emojiGender
+        }
+        checkReader(s, K.useScreenshotContext, "useScreenshotContext", unset: true, store: false, reads: false) { e.useScreenshotContext }
+        checkReader(s, K.useOCRContext, "useOCRContext", unset: true, store: false, reads: false) { e.useOCRContext }
+        checkReader(s, K.improveAppearanceFromScreenshot, "improveAppearanceFromScreenshot", unset: true, store: false, reads: false) {
+            e.improveAppearanceFromScreenshot
+        }
+        checkReader(s, K.collectTypingHistory, "collectTypingHistory", unset: true, store: false, reads: false) { e.collectTypingHistory }
+        checkReader(s, K.personalizeWordChoice, "personalizeWordChoice", unset: 0.5, store: 0.0, reads: 0.0) { e.personalizeWordChoice }
+        checkReader(s, K.agentNetworkAccess, "agentNetworkAccess", unset: false, store: true, reads: true) { e.agentNetworkAccess }
+        checkReader(s, K.analyticsEnabled, "analyticsEnabled", unset: true, store: false, reads: false) { e.analyticsEnabled }
+        checkReader(s, K.automaticUpdateChecks, "automaticUpdateChecks", unset: true, store: false, reads: false) { e.automaticUpdateChecks }
+        checkReader(s, K.allowBetaUpdates, "allowBetaUpdates", unset: false, store: true, reads: true) { e.allowBetaUpdates }
+        checkReader(s, K.systemStatsEnabled, "systemStatsEnabled", unset: false, store: true, reads: true) { e.systemStatsEnabled }
+        checkReader(s, K.statsRefreshInterval, "statsRefreshInterval", unset: 5.0, store: 3.0, reads: 3.0) { e.statsRefreshInterval }
+        checkReader(s, K.statsRefreshInterval, "statsRefreshInterval", unset: 5.0, store: 99.0, reads: 10.0) { e.statsRefreshInterval }
+        checkReader(s, K.statsSensorsInterval, "statsSensorsInterval", unset: 10.0, store: 0.2, reads: 1.0) { e.statsSensorsInterval }
+        checkReader(s, K.sensorsHeadlineSensor, "sensorsHeadlineSensor", unset: nil, store: "CPU die", reads: "CPU die") {
+            e.sensorsHeadlineSensor
+        }
+        checkReader(s, K.mixerEnabled, "mixerEnabled", unset: false, store: true, reads: true) { e.mixerEnabled }
+        checkReader(s, K.mixerIconEnabled, "mixerIconEnabled", unset: true, store: false, reads: false) { e.mixerIconEnabled }
+        checkReader(s, K.dragSnapEnabled, "dragSnapEnabled", unset: true, store: false, reads: false) { e.dragSnapEnabled }
+        checkReader(s, K.dragSnapModifier, "dragSnapModifier", unset: DragSnapModifier.none, store: "option", reads: .option) {
+            e.dragSnapModifier
+        }
+        checkReader(s, K.dragSnapEdgeMargin, "dragSnapEdgeMargin", unset: CGFloat(8), store: 1.0, reads: 4) { e.dragSnapEdgeMargin }
+        checkReader(s, K.dragSnapEdgeMargin, "dragSnapEdgeMargin", unset: CGFloat(8), store: 20.0, reads: 20) { e.dragSnapEdgeMargin }
+        checkReader(s, K.dragSnapCornerSize, "dragSnapCornerSize", unset: CGFloat(70), store: 500.0, reads: 160) { e.dragSnapCornerSize }
+        checkReader(s, K.snapMode, "snapMode", unset: SnapMode.edges, store: "layouts", reads: .layouts) { e.snapMode }
+        checkReader(s, K.layoutGap, "layoutGap", unset: CGFloat(8), store: 100.0, reads: 40) { e.layoutGap }
+        checkReader(s, K.layoutGap, "layoutGap", unset: CGFloat(8), store: 0.0, reads: 0) { e.layoutGap }
+        checkReader(s, K.xrayGithubLookups, "xrayGithubLookups", unset: true, store: false, reads: false) { e.xrayGithubLookups }
+        // The clamp ranges are one value: Preferences' constants are the reader's.
+        XCTAssertEqual(Preferences.uiScaleRange, EngineSettings.uiScaleRange)
+        XCTAssertEqual(Preferences.layoutGapRange, 0...40)
+    }
+
+    /// #2652 slice 6: ctl's settings.get answers from the host's store, and the agent-control gate reads it; settings.set
+    /// still writes through Preferences (the app's store), not the host's. tearDown restores EngineHost.current; the
+    /// app's store (the XCTest scratch store) gets back the value found.
+    @MainActor
+    func testControlSettingsGetFollowsASwappedHostStoreAndSetWritesThroughPreferences() async throws {
+        let s = scratchDefaults("engine-settings-control-sites")
+        let keys = ["suppressOnTypo", "agentControlEnabled", "completionLength"]
+        defer { for k in keys { s.removeObject(forKey: k) } }
+        var r = ControlRegistry()
+        ControlRegistry.registerSettings(&r)
+        let registry = r
+        func call(_ cmd: String, _ args: [String: ControlJSON]) async throws -> ControlReply {
+            let data = try JSONEncoder().encode(ControlRequest(cmd: cmd, args: args))
+            return await registry.reply(to: data)
+        }
+        let app = Preferences.suppressOnTypo, length = Preferences.completionLength
+        defer { Preferences.suppressOnTypo = app; Preferences.completionLength = length }
+        EngineHost.current.defaults = s
+
+        // settings.get: the host's value, both ways, whatever the app's store holds.
+        for on in [true, false] {
+            Preferences.suppressOnTypo = !on
+            s.set(on, forKey: "suppressOnTypo")
+            let got = try await call("settings.get", ["key": .string("suppressOnTypo")])
+            XCTAssertEqual(got.result, .object(["key": .string("suppressOnTypo"), "value": .bool(on)]), "the host's store")
+        }
+        s.set("long", forKey: "completionLength")
+        let schema = try await call("settings.get", ["key": .string("completionLength")])
+        XCTAssertEqual(schema.result, .object(["key": .string("completionLength"), "value": .string("long")]))
+
+        // The gate reads the host's store: off there refuses settings.set and writes nothing.
+        Preferences.suppressOnTypo = false
+        s.set(false, forKey: "agentControlEnabled")
+        let refused = try await call("settings.set", ["values": .object(["suppressOnTypo": .bool(true)])])
+        XCTAssertFalse(refused.ok, "Let agents control Prosper is off in the host's store")
+        XCTAssertFalse(Preferences.suppressOnTypo, "refused: nothing written")
+
+        // settings.set: written through Preferences into the app's store; the host's store is not written.
+        s.removeObject(forKey: "agentControlEnabled")
+        s.set(true, forKey: "suppressOnTypo")
+        let set = try await call("settings.set", ["values": .object(["suppressOnTypo": .bool(true)])])
+        XCTAssertTrue(set.ok, "\(set.error ?? "")")
+        XCTAssertTrue(Preferences.suppressOnTypo, "written through Preferences")
+        XCTAssertTrue(Preferences.defaults.object(forKey: "suppressOnTypo") as? Bool == true)
+        s.set(false, forKey: "suppressOnTypo")
+        _ = try await call("settings.set", ["values": .object(["suppressOnTypo": .bool(false)])])
+        XCTAssertFalse(Preferences.suppressOnTypo, "the app's store took the write")
+        XCTAssertTrue(s.object(forKey: "suppressOnTypo") as? Bool == false, "the host's store holds what the row put there")
+    }
+
     func testProsperLogKeepsTodaysSubsystems() {
         let pairs = ["DchServer": "com.prosper.app", "ccpool": "com.prosper.app", "JSONL": "com.prosper.app",
                      "LLMServer": "com.prosper.app", "BunHarness": "com.prosper.app", "CodexHarness": "com.prosper.app",
@@ -736,8 +907,11 @@ final class EngineHostTests: XCTestCase {
     /// - #2652 slice 4, AgentWindow (its Xray*.swift files are slice 5's, pinned as "AgentWindow/Xray*"): the sidebar's
     ///   mode, hidden flag, collapsed sections and dragged width, the menu's sort and row-detail toggles, the groups edit,
     ///   the layouts save, the last new-session folder, and the terminal's text size (Command-0 and Command-plus/minus).
+    /// - #2652 slice 6, Control: settings.set's writable rows (31 setters in ControlSettings, listed per call site: under
+    ///   the 40 where one file-level entry would be clearer), the groups edit and sessionGroupColors (ControlSessionGroups).
+    ///   ControlSettings' three Preferences.defaults sites (the trace log, the mixer's Hide inactive apps) are the row above's.
     func testNoEngineFolderUsesAPreferencesAccessor() throws {
-        let moved: Set<String> = ["AgentPool", "Server", "Harness", "SessionBackend", "AgentIsland", "AgentWindow"]
+        let moved: Set<String> = ["AgentPool", "Server", "Harness", "SessionBackend", "AgentIsland", "AgentWindow", "Control"]
         let island = "AgentIsland/AgentIslandController.swift", pane = "AgentIsland/AgentIslandPane.swift"
         let model = "AgentWindow/AgentWindowModel.swift", controls = "AgentWindow/AgentWindowControls.swift"
         var listed: [String] = ["Server/DchConnection.swift adoptSessionGroups", "Server/DchConnection.swift adoptSidekickPattern",
@@ -752,8 +926,19 @@ final class EngineHostTests: XCTestCase {
         listed += ["agentSidebarMode", "agentSidebarWidth", "agentWindowCollapsedSections", "agentWindowNewSessionFolder",
                    "agentWindowSidebarHidden", "editSessionGroups", "setAgentWindowLayouts"].map { "\(model) \($0)" }
         listed += Array(repeating: "AgentWindow/AgentTerminal.swift agentWindowTerminalFontSize", count: 2)
+        // #2652 slice 6, Control: ctl's settings.set table writes through Preferences' setters (each writable row's
+        // `set:` closure, one call site each), and sessions.groups' edit and its Automatic colours (ControlSessionGroups).
+        listed += ["agentEnabled", "agentTemperature", "agentTopP", "autocompleteEnabled", "completionLength",
+                   "completionsEnabledByDefault", "dismissOverlaysOnClick", "doubleTapQuitEnabled", "dragSnapCornerSize",
+                   "dragSnapEdgeMargin", "dragSnapModifier", "emojiGender", "emojiSkinTone", "emojiSuggestionsEnabled",
+                   "finderCutPasteEnabled", "finderF2RenameEnabled", "finderPasteImageEnabled", "hyperKeyEnabled",
+                   "improveAppearanceFromScreenshot", "layoutGap", "midlineCompletionsEnabled", "perfDiagnosticsEnabled",
+                   "personalizeWordChoice", "quickSelectModifier", "runnerPlacement", "showAccessoryButton", "showSuggestedFixes",
+                   "snapMode", "suppressOnTypo", "trailingSpaceAfterWordAccept", "useClipboardContext"]
+            .map { "Control/ControlSettings.swift \($0)" }
+        listed += ["Control/ControlSessionGroups.swift editSessionGroups", "Control/ControlSessionGroups.swift sessionGroupColors"]
         let writes = listed.sorted()
-        let left = ["AgentWindow/Xray*": 48, "Control": 108]
+        let left = ["AgentWindow/Xray*": 48]
         let accessor = try NSRegularExpression(pattern: #"\bPreferences\s*\.\s*([a-z_][A-Za-z0-9_]*)"#)
         var movedHits: [String] = [], writeHits: [String] = [], counts: [String: Int] = [:]
         let sources = try engineSources()

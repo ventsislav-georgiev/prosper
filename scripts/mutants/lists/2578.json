@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "pref-key-maxitems",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
    "old": "        static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryMaxItems\n",
    "new": "        static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryEnabled\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "pref-key-gender",
-   "file": "app/Sources/ProsperApp/Preferences.swift",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
    "old": "        static let emojiGender = SettingsKeys.emojiGender\n",
    "new": "        static let emojiGender = SettingsKeys.emojiSkinTone\n",
    "expect": "killed",

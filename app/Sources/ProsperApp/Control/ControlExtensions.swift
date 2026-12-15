@@ -123,7 +123,7 @@ enum ControlExtensions {
         let plan = await Task.detached { RemoteInstaller.publishPlan(dir) }.value
         if let why = plan.refusal ?? plan.uploadRefusal(rec.manifest) { throw ControlError(OutsideText.shown(why, max: 600)) }
         // the switch again after the awaits, before the upload (checked first in ControlRegistry.reply)
-        guard Preferences.agentControlEnabled else { throw ControlError(ControlChanges.offError) }
+        guard EngineSettings.current.agentControlEnabled else { throw ControlError(ControlChanges.offError) }
         do {
             try await ExtensionRow.upload(rec.manifest, dir: dir, plan: plan, workRoot: publishWorkRoot, publishCall: publishCall)
         } catch {

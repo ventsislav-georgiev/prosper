@@ -214,7 +214,7 @@ struct ControlRegistry: Sendable {
     @MainActor
     private static func run(_ cmd: ControlCommand, _ registry: ControlRegistry, _ args: [String: ControlJSON],
                             from: String?) async throws -> ControlJSON {
-        if cmd.mutates, !Preferences.agentControlEnabled { throw ControlError(ControlChanges.offError) }
+        if cmd.mutates, !EngineSettings.current.agentControlEnabled { throw ControlError(ControlChanges.offError) }
         var registry = registry
         // #2047: once per change, never for a read; one pass over the live sessions.
         if cmd.mutates, let from { registry.sender = ControlSessions.sender(from) }

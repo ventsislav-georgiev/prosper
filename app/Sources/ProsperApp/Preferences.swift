@@ -277,17 +277,17 @@ enum Preferences {
     }()
 
     private enum Keys {
-        static let autocompleteEnabled = "autocompleteEnabled"
-        static let agentEnabled = "agentEnabled"
-        static let systemStatsEnabled = "systemStatsEnabled"
-        static let mixerEnabled = "mixerEnabled"
-        static let mixerIconEnabled = "mixerIconEnabled"
+        static let autocompleteEnabled = EngineSettings.Key.autocompleteEnabled
+        static let agentEnabled = EngineSettings.Key.agentEnabled
+        static let systemStatsEnabled = EngineSettings.Key.systemStatsEnabled
+        static let mixerEnabled = EngineSettings.Key.mixerEnabled
+        static let mixerIconEnabled = EngineSettings.Key.mixerIconEnabled
         static let mixerPreferredInputDevice = "mixerPreferredInputDevice"
-        static let doubleTapQuitEnabled = "doubleTapQuitEnabled"
-        static let finderF2RenameEnabled = "finderF2RenameEnabled"
-        static let finderCutPasteEnabled = "finderCutPasteEnabled"
-        static let finderPasteImageEnabled = "finderPasteImageEnabled"
-        static let hyperKeyEnabled = "hyperKeyEnabled"
+        static let doubleTapQuitEnabled = EngineSettings.Key.doubleTapQuitEnabled
+        static let finderF2RenameEnabled = EngineSettings.Key.finderF2RenameEnabled
+        static let finderCutPasteEnabled = EngineSettings.Key.finderCutPasteEnabled
+        static let finderPasteImageEnabled = EngineSettings.Key.finderPasteImageEnabled
+        static let hyperKeyEnabled = EngineSettings.Key.hyperKeyEnabled
         static let hyperKeyModifiers = "hyperKeyModifiers"
         static let hyperKeySoloAction = "hyperKeySoloAction"
         static let fanManualEnabled = "fanManualEnabled"
@@ -296,67 +296,67 @@ enum Preferences {
         static let fanHoldUnlock = "fanHoldUnlock"
         // Entry 981: the helper's overheat latch refused this Mac's speed; per Mac, not in SyncedKeys.
         static let fanTripHeld = "fanTripHeld"
-        static let statsRefreshInterval = "statsRefreshInterval"
-        static let statsSensorsInterval = "statsSensorsInterval"
-        static let sensorsHeadlineSensor = "sensorsHeadlineSensor"
+        static let statsRefreshInterval = EngineSettings.Key.statsRefreshInterval
+        static let statsSensorsInterval = EngineSettings.Key.statsSensorsInterval
+        static let sensorsHeadlineSensor = EngineSettings.Key.sensorsHeadlineSensor
         static let sensorsNamedOrder = "sensorsNamedOrder"
-        static let dragSnapEnabled = "dragSnapEnabled"
+        static let dragSnapEnabled = EngineSettings.Key.dragSnapEnabled
         static let dragSnapStyle = "dragSnapStyle"
-        static let dragSnapModifier = "dragSnapModifier"
-        static let dragSnapEdgeMargin = "dragSnapEdgeMargin"
-        static let dragSnapCornerSize = "dragSnapCornerSize"
+        static let dragSnapModifier = EngineSettings.Key.dragSnapModifier
+        static let dragSnapEdgeMargin = EngineSettings.Key.dragSnapEdgeMargin
+        static let dragSnapCornerSize = EngineSettings.Key.dragSnapCornerSize
         static let dragSnapIgnoredBundleIds = "dragSnapIgnoredBundleIds"
         /// One list per mouse scope — see `MouseScope`.
         static func mouseExceptions(_ scope: String) -> String { "mouseExceptions_\(scope)" }
         static let mouseScrollInvertVertical = "mouseScrollInvertVertical"
         static let mouseScrollInvertHorizontal = "mouseScrollInvertHorizontal"
         static let mouseSideButtonNavigation = "mouseSideButtonNavigation"
-        static let runnerPlacement = "runnerPlacement"
-        static let snapMode = "snapMode"
-        static let layoutGap = "layoutGap"
+        static let runnerPlacement = EngineSettings.Key.runnerPlacement
+        static let snapMode = EngineSettings.Key.snapMode
+        static let layoutGap = EngineSettings.Key.layoutGap
         static let layoutStoreJSON = "layoutStoreJSON"
         static let layoutStoreBackupJSON = "layoutStoreBackupJSON"   // newer-schema blob preserved on downgrade
         static let menuBarStoreJSON = "menuBarStoreJSON"
         static let menuBarStoreBackupJSON = "menuBarStoreBackupJSON"
-        static let uiScale = "prosper.uiScale"
-        static let uiOpacity = "prosper.uiOpacity"
-        static let uiFrost = "prosper.uiFrost"
+        static let uiScale = EngineSettings.Key.uiScale
+        static let uiOpacity = EngineSettings.Key.uiOpacity
+        static let uiFrost = EngineSettings.Key.uiFrost
         static let coreModel = "coreModel"
-        static let launchAtLogin = "launchAtLogin"
-        static let completionLength = "completionLength"
+        static let launchAtLogin = EngineSettings.Key.launchAtLogin
+        static let completionLength = EngineSettings.Key.completionLength
         static let customInstructions = "customInstructions"
         static let userName = "userName"
         static let userLanguages = "userLanguages"
         static let voiceStyle = "voiceStyle"
         static let disabledBundleIds = "disabledBundleIds"
         static let disableTabBundleIds = "disableTabBundleIds"
-        static let quickSelectModifier = "quickSelectModifier"
+        static let quickSelectModifier = EngineSettings.Key.quickSelectModifier
         static let clipboardHistoryEnabled = EngineSettings.Key.clipboardHistoryEnabled
-        static let clipboardHistoryMaxItems = SettingsKeys.clipboardHistoryMaxItems
-        static let completionsEnabledByDefault = "completionsEnabledByDefault"
+        static let clipboardHistoryMaxItems = EngineSettings.Key.clipboardHistoryMaxItems
+        static let completionsEnabledByDefault = EngineSettings.Key.completionsEnabledByDefault
         static let enabledBundleIds = "enabledBundleIds"
-        static let useClipboardContext = "useClipboardContext"
-        static let midlineCompletionsEnabled = "midlineCompletionsEnabled"
-        static let emojiSuggestionsEnabled = SettingsKeys.emojiSuggestionsEnabled
-        static let suppressOnTypo = "suppressOnTypo"
-        static let collectTypingHistory = "collectTypingHistory"
-        static let personalizeWordChoice = "personalizeWordChoice"
+        static let useClipboardContext = EngineSettings.Key.useClipboardContext
+        static let midlineCompletionsEnabled = EngineSettings.Key.midlineCompletionsEnabled
+        static let emojiSuggestionsEnabled = EngineSettings.Key.emojiSuggestionsEnabled
+        static let suppressOnTypo = EngineSettings.Key.suppressOnTypo
+        static let collectTypingHistory = EngineSettings.Key.collectTypingHistory
+        static let personalizeWordChoice = EngineSettings.Key.personalizeWordChoice
         static let disabledDomains = "disabledDomains"
-        static let automaticUpdateChecks = "automaticUpdateChecks"
-        static let allowBetaUpdates = "allowBetaUpdates"
-        static let useScreenshotContext = "useScreenshotContext"
-        static let improveAppearanceFromScreenshot = "improveAppearanceFromScreenshot"
-        static let useOCRContext = "useOCRContext"
-        static let showMenuBarIcon = "showMenuBarIcon"
+        static let automaticUpdateChecks = EngineSettings.Key.automaticUpdateChecks
+        static let allowBetaUpdates = EngineSettings.Key.allowBetaUpdates
+        static let useScreenshotContext = EngineSettings.Key.useScreenshotContext
+        static let improveAppearanceFromScreenshot = EngineSettings.Key.improveAppearanceFromScreenshot
+        static let useOCRContext = EngineSettings.Key.useOCRContext
+        static let showMenuBarIcon = EngineSettings.Key.showMenuBarIcon
         static let menuBarIconChoice = "menuBarIconChoice"
-        static let menuBarIconSize = "menuBarIconSize"
-        static let showDockIcon = "showDockIcon"
-        static let showAccessoryButton = "showAccessoryButton"
-        static let dismissOverlaysOnClick = "dismissOverlaysOnClick"
-        static let trailingSpaceAfterWordAccept = "trailingSpaceAfterWordAccept"
-        static let showSuggestedFixes = "showSuggestedFixes"
-        static let emojiSkinTone = SettingsKeys.emojiSkinTone
-        static let emojiGender = SettingsKeys.emojiGender
+        static let menuBarIconSize = EngineSettings.Key.menuBarIconSize
+        static let showDockIcon = EngineSettings.Key.showDockIcon
+        static let showAccessoryButton = EngineSettings.Key.showAccessoryButton
+        static let dismissOverlaysOnClick = EngineSettings.Key.dismissOverlaysOnClick
+        static let trailingSpaceAfterWordAccept = EngineSettings.Key.trailingSpaceAfterWordAccept
+        static let showSuggestedFixes = EngineSettings.Key.showSuggestedFixes
+        static let emojiSkinTone = EngineSettings.Key.emojiSkinTone
+        static let emojiGender = EngineSettings.Key.emojiGender
         static let improveCompatBundleIds = "improveCompatBundleIds"
         static let perAppCustomInstructions = "perAppCustomInstructions"
         static let modelDirMigrated = "modelDirMigrated"
@@ -387,7 +387,7 @@ enum Preferences {
         // #777: let a peer in when Tailscale isn't answering. Per Mac.
         static let remoteAllowWhenTailscaleDown = EngineSettings.Key.remoteAllowWhenTailscaleDown
         // #523: post dch session states to the Worker for the iPhone Live Activity.
-        static let liveStatusEnabled = "liveStatusEnabled"
+        static let liveStatusEnabled = EngineSettings.Key.liveStatusEnabled
         // #523: POST /activate succeeded for this Mac on the signed-in account.
         static let liveStatusActivated = "liveStatusActivated"
         // #532: the last live status seq sent; per Mac, so not in SyncedKeys.
@@ -498,7 +498,7 @@ enum Preferences {
         // #1923: the Agent Sessions Full sidebar's dragged width in points at UI scale 1.0; per Mac, not in SyncedKeys.
         static let agentSidebarWidth = EngineSettings.Key.agentSidebarWidth
         // #1623: whether an X-ray ref read may look an issue or PR up through the user's gh login (dch 1.111.0+); on unless set off; per Mac, not in SyncedKeys.
-        static let xrayGithubLookups = "xrayGithubLookups"
+        static let xrayGithubLookups = EngineSettings.Key.xrayGithubLookups
         // #1815: whether X-ray's Prompts hides other agent sessions' messages; on unless set off; per Mac, not in SyncedKeys.
         static let xrayHideAgentMessages = "xrayHideAgentMessages"
         // MCP servers for the coding agent (JSON-encoded [MCPServer]). Rendered into
@@ -517,7 +517,7 @@ enum Preferences {
         // Dev override (#168): run a Homebrew/PATH codex instead of the pinned release.
         // `defaults write eu.illegible.prosper agentAllowPathCodex -bool true`; not synced.
         static let agentAllowPathCodex = "agentAllowPathCodex"
-        static let agentNetworkAccess = "agentNetworkAccess"
+        static let agentNetworkAccess = EngineSettings.Key.agentNetworkAccess
         static let agentWritableRoots = EngineSettings.Key.agentWritableRoots     // extra sandbox roots
         // Sampling for the coding agent. Read per-request by the LLM server (no
         // harness respawn needed), overriding whatever codex sends.
@@ -537,7 +537,7 @@ enum Preferences {
         static let loraBaselineShown = "loraBaselineShown"
         static let loraBaselineAccepted = "loraBaselineAccepted"
         // Opt-out usage analytics (Aptabase). On by default; see Analytics/.
-        static let analyticsEnabled = "analyticsEnabled"
+        static let analyticsEnabled = EngineSettings.Key.analyticsEnabled
         // Snippets (text-expansion library + inline auto-expansion). See Snippets/.
         static let snippetsEnabled = SettingsKeys.snippetsEnabled
         static let snippetsAutoExpand = SettingsKeys.snippetsAutoExpand
@@ -799,22 +799,22 @@ enum Preferences {
     /// it's a headline feature and still gated by Accessibility trust before any
     /// monitor starts. Absent key → treated as on.
     static var dragSnapEnabled: Bool {
-        get { defaults.object(forKey: Keys.dragSnapEnabled) as? Bool ?? true }
+        get { EngineSettings(store: defaults).dragSnapEnabled }
         set { defaults.set(newValue, forKey: Keys.dragSnapEnabled) }
     }
 
     /// #1808: "Let agents control Prosper". Off makes every state-changing `ctl` command refuse; reads still work.
     /// Absent key → on (operator ruling: allowed by default).
-    static let agentControlKey = "agentControlEnabled"
+    static let agentControlKey = EngineSettings.Key.agentControlEnabled
     static var agentControlEnabled: Bool {
-        get { defaults.object(forKey: agentControlKey) as? Bool ?? true }
+        get { EngineSettings(store: defaults).agentControlEnabled }
         set { defaults.set(newValue, forKey: agentControlKey) }
     }
 
     /// #2079: "Record performance diagnostics" (PerfRecorder). Off by default.
-    static let perfDiagnosticsKey = "perfDiagnosticsEnabled"
+    static let perfDiagnosticsKey = EngineSettings.Key.perfDiagnosticsEnabled
     static var perfDiagnosticsEnabled: Bool {
-        get { defaults.bool(forKey: perfDiagnosticsKey) }
+        get { EngineSettings(store: defaults).perfDiagnosticsEnabled }
         set { defaults.set(newValue, forKey: perfDiagnosticsKey) }
     }
 
@@ -828,24 +828,17 @@ enum Preferences {
 
     /// Global UI size multiplier (Appearance → UI Size). Default 1.0 = unchanged.
     /// Clamped so a stale/garbage default can never blow the layout up or collapse it.
-    static let uiScaleRange: ClosedRange<Double> = 0.7...1.45
+    static let uiScaleRange = EngineSettings.uiScaleRange
     static var uiScale: Double {
-        get {
-            // `object(forKey:)` so an unset default reads as 1.0, not 0.0.
-            guard defaults.object(forKey: Keys.uiScale) != nil else { return 1.0 }
-            return min(max(defaults.double(forKey: Keys.uiScale), uiScaleRange.lowerBound), uiScaleRange.upperBound)
-        }
+        get { EngineSettings(store: defaults).uiScale }
         set { defaults.set(min(max(newValue, uiScaleRange.lowerBound), uiScaleRange.upperBound), forKey: Keys.uiScale) }
     }
 
     /// Global window opacity (Appearance → Transparency). Default 0.9 = a slight
     /// see-through so windows sit on the desktop instead of reading as opaque slabs.
-    static let uiOpacityRange: ClosedRange<Double> = 0.35...1.0
+    static let uiOpacityRange = EngineSettings.uiOpacityRange
     static var uiOpacity: Double {
-        get {
-            guard defaults.object(forKey: Keys.uiOpacity) != nil else { return 0.9 }
-            return min(max(defaults.double(forKey: Keys.uiOpacity), uiOpacityRange.lowerBound), uiOpacityRange.upperBound)
-        }
+        get { EngineSettings(store: defaults).uiOpacity }
         set { defaults.set(min(max(newValue, uiOpacityRange.lowerBound), uiOpacityRange.upperBound), forKey: Keys.uiOpacity) }
     }
 
@@ -854,7 +847,7 @@ enum Preferences {
     /// of just fading. Default false. Disabled at runtime when system "Reduce
     /// transparency" is on (see `ThemeStore.effectiveFrost`).
     static var uiFrost: Bool {
-        get { defaults.bool(forKey: Keys.uiFrost) }
+        get { EngineSettings(store: defaults).uiFrost }
         set { defaults.set(newValue, forKey: Keys.uiFrost) }
     }
 
@@ -872,41 +865,35 @@ enum Preferences {
     /// install AND an existing install with no stored value (or a corrupted
     /// one). An explicit stored size still round-trips.
     static var menuBarIconSize: MenuBarIconSize {
-        get { MenuBarIconSize(rawValue: defaults.string(forKey: Keys.menuBarIconSize) ?? "") ?? .medium }
+        get { EngineSettings(store: defaults).menuBarIconSize }
         set { defaults.set(newValue.rawValue, forKey: Keys.menuBarIconSize) }
     }
 
     /// Which screen the command runner and Clipboard History open on. Default
     /// `.cursorScreen` (follow the pointer, like Raycast/Ditto).
     static var runnerPlacement: RunnerPlacement {
-        get { RunnerPlacement(rawValue: defaults.string(forKey: Keys.runnerPlacement) ?? "") ?? .cursorScreen }
+        get { EngineSettings(store: defaults).runnerPlacement }
         set { defaults.set(newValue.rawValue, forKey: Keys.runnerPlacement) }
     }
 
     /// Optional modifier required during a drag before it will snap. Default `.none`.
     static var dragSnapModifier: DragSnapModifier {
-        get { DragSnapModifier(rawValue: defaults.string(forKey: Keys.dragSnapModifier) ?? "") ?? .none }
+        get { EngineSettings(store: defaults).dragSnapModifier }
         set { defaults.set(newValue.rawValue, forKey: Keys.dragSnapModifier) }
     }
 
-    static let dragSnapEdgeMarginRange: ClosedRange<Double> = 4...40
-    static let dragSnapCornerSizeRange: ClosedRange<Double> = 30...160
+    static let dragSnapEdgeMarginRange = EngineSettings.dragSnapEdgeMarginRange
+    static let dragSnapCornerSizeRange = EngineSettings.dragSnapCornerSizeRange
 
     /// How far in from a screen edge (px) the cursor triggers an edge snap. Default 8.
     static var dragSnapEdgeMargin: CGFloat {
-        get {
-            let v = defaults.object(forKey: Keys.dragSnapEdgeMargin) as? Double ?? 8
-            return CGFloat(min(max(v, dragSnapEdgeMarginRange.lowerBound), dragSnapEdgeMarginRange.upperBound))
-        }
+        get { EngineSettings(store: defaults).dragSnapEdgeMargin }
         set { defaults.set(Double(newValue), forKey: Keys.dragSnapEdgeMargin) }
     }
 
     /// Side length (px) of the corner squares that snap to quarters. Default 70.
     static var dragSnapCornerSize: CGFloat {
-        get {
-            let v = defaults.object(forKey: Keys.dragSnapCornerSize) as? Double ?? 70
-            return CGFloat(min(max(v, dragSnapCornerSizeRange.lowerBound), dragSnapCornerSizeRange.upperBound))
-        }
+        get { EngineSettings(store: defaults).dragSnapCornerSize }
         set { defaults.set(Double(newValue), forKey: Keys.dragSnapCornerSize) }
     }
 
@@ -956,18 +943,15 @@ enum Preferences {
     /// Drag-to-snap behavior: classic edges/corners (default) or drop-into-zone of
     /// the active custom layout. Absence ⇒ `.edges` (unchanged shipping behavior).
     static var snapMode: SnapMode {
-        get { SnapMode(rawValue: defaults.string(forKey: Keys.snapMode) ?? "") ?? .edges }
+        get { EngineSettings(store: defaults).snapMode }
         set { defaults.set(newValue.rawValue, forKey: Keys.snapMode) }
     }
 
-    static let layoutGapRange: ClosedRange<Double> = 0...40
+    static let layoutGapRange = EngineSettings.layoutGapRange
 
     /// Breathing room (px) between layout zones and the screen edge. Default 8.
     static var layoutGap: CGFloat {
-        get {
-            let v = defaults.object(forKey: Keys.layoutGap) as? Double ?? 8
-            return CGFloat(min(max(v, layoutGapRange.lowerBound), layoutGapRange.upperBound))
-        }
+        get { EngineSettings(store: defaults).layoutGap }
         set { defaults.set(Double(newValue), forKey: Keys.layoutGap) }
     }
 
@@ -1179,7 +1163,7 @@ enum Preferences {
     /// #523 "Live status on iPhone". Absent key = on: it only posts while signed in
     /// and activated, and the operator asked for it on by default.
     static var liveStatusEnabled: Bool {
-        get { defaults.object(forKey: Keys.liveStatusEnabled) as? Bool ?? true }
+        get { EngineSettings(store: defaults).liveStatusEnabled }
         set { defaults.set(newValue, forKey: Keys.liveStatusEnabled) }
     }
 
@@ -1555,7 +1539,7 @@ enum Preferences {
 
     /// #1623: X-ray ref reads may look issues and pull requests up through gh; on unless set off.
     static var xrayGithubLookups: Bool {
-        get { defaults.object(forKey: Keys.xrayGithubLookups) as? Bool ?? true }
+        get { EngineSettings(store: defaults).xrayGithubLookups }
         set { defaults.set(newValue, forKey: Keys.xrayGithubLookups) }
     }
 
@@ -1855,7 +1839,7 @@ enum Preferences {
 
     /// Allow the sandboxed agent to reach the network (workspace-write mode).
     static var agentNetworkAccess: Bool {
-        get { defaults.bool(forKey: Keys.agentNetworkAccess) }
+        get { EngineSettings(store: defaults).agentNetworkAccess }
         set { defaults.set(newValue, forKey: Keys.agentNetworkAccess) }
     }
 
@@ -1891,10 +1875,7 @@ enum Preferences {
     }
 
     static var autocompleteEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.autocompleteEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.autocompleteEnabled)
-        }
+        get { EngineSettings(store: defaults).autocompleteEnabled }
         set { defaults.set(newValue, forKey: Keys.autocompleteEnabled) }
     }
 
@@ -1902,20 +1883,14 @@ enum Preferences {
     /// the menu-bar "Coding Agent…" item are hidden. Defaults off so a fresh
     /// install is opt-in.
     static var agentEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.agentEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.agentEnabled)
-        }
+        get { EngineSettings(store: defaults).agentEnabled }
         set { defaults.set(newValue, forKey: Keys.agentEnabled) }
     }
 
     /// Whether the System Stats menu-bar monitors are enabled. Off by default —
     /// the whole feature (status items + poller) stays torn down until opted in.
     static var systemStatsEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.systemStatsEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.systemStatsEnabled)
-        }
+        get { EngineSettings(store: defaults).systemStatsEnabled }
         set { defaults.set(newValue, forKey: Keys.systemStatsEnabled) }
     }
 
@@ -1923,10 +1898,7 @@ enum Preferences {
     /// `double_tap` rule for cmd+q is fed to the shared key-rule engine by
     /// `ShortcutRulesStore.apply()`. Absent reads as off (plain ⌘Q passthrough).
     static var doubleTapQuitEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.doubleTapQuitEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.doubleTapQuitEnabled)
-        }
+        get { EngineSettings(store: defaults).doubleTapQuitEnabled }
         set { defaults.set(newValue, forKey: Keys.doubleTapQuitEnabled) }
     }
 
@@ -1934,10 +1906,7 @@ enum Preferences {
     /// `f2 → return` remap scoped to `com.apple.finder` is fed to the shared key-rule
     /// engine by `ShortcutRulesStore.apply()`. Absent reads as off.
     static var finderF2RenameEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.finderF2RenameEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.finderF2RenameEnabled)
-        }
+        get { EngineSettings(store: defaults).finderF2RenameEnabled }
         set { defaults.set(newValue, forKey: Keys.finderF2RenameEnabled) }
     }
 
@@ -1946,10 +1915,7 @@ enum Preferences {
     /// remap this one rides the shared keystroke tap and scripts Finder, so it
     /// needs Accessibility AND Automation permission. Absent reads as off.
     static var finderCutPasteEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.finderCutPasteEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.finderCutPasteEnabled)
-        }
+        get { EngineSettings(store: defaults).finderCutPasteEnabled }
         set { defaults.set(newValue, forKey: Keys.finderCutPasteEnabled) }
     }
 
@@ -1958,20 +1924,14 @@ enum Preferences {
     /// consulted when no cut is pending and the pasteboard holds no file URL.
     /// Absent reads as off.
     static var finderPasteImageEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.finderPasteImageEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.finderPasteImageEnabled)
-        }
+        get { EngineSettings(store: defaults).finderPasteImageEnabled }
         set { defaults.set(newValue, forKey: Keys.finderPasteImageEnabled) }
     }
 
     /// Remap Caps Lock to a hyper key (hold = modifiers, tap = lone action). Off by
     /// default — it installs a global `hidutil` mapping, so it must be opted into.
     static var hyperKeyEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.hyperKeyEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.hyperKeyEnabled)
-        }
+        get { EngineSettings(store: defaults).hyperKeyEnabled }
         set { defaults.set(newValue, forKey: Keys.hyperKeyEnabled) }
     }
 
@@ -1999,10 +1959,7 @@ enum Preferences {
 
     /// Master switch for the per-app volume mixer. Absent reads as off.
     static var mixerEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.mixerEnabled) == nil { return false }
-            return defaults.bool(forKey: Keys.mixerEnabled)
-        }
+        get { EngineSettings(store: defaults).mixerEnabled }
         set { defaults.set(newValue, forKey: Keys.mixerEnabled) }
     }
 
@@ -2010,10 +1967,7 @@ enum Preferences {
     /// switch above: the engine keeps running with the icon hidden. Absent reads
     /// as on, so everyone who had the old single toggle enabled keeps the icon.
     static var mixerIconEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.mixerIconEnabled) == nil { return true }
-            return defaults.bool(forKey: Keys.mixerIconEnabled)
-        }
+        get { EngineSettings(store: defaults).mixerIconEnabled }
         set { defaults.set(newValue, forKey: Keys.mixerIconEnabled) }
     }
 
@@ -2036,10 +1990,7 @@ enum Preferences {
     /// (CPU/RAM/Net/GPU) sample at this rate, temps/power at `statsSensorsInterval`,
     /// battery far slower — so one knob scales the whole cost profile. Clamped 1…10s.
     static var statsRefreshInterval: Double {
-        get {
-            let v = defaults.object(forKey: Keys.statsRefreshInterval) as? Double ?? 5.0
-            return Swift.min(10, Swift.max(1, v))
-        }
+        get { EngineSettings(store: defaults).statsRefreshInterval }
         set { defaults.set(Swift.min(10, Swift.max(1, newValue)), forKey: Keys.statsRefreshInterval) }
     }
 
@@ -2048,10 +1999,7 @@ enum Preferences {
     /// livelier temps can lower it. Effective cadence rounds to a multiple of
     /// `statsRefreshInterval` and can never be faster than it. Clamped 1…10s.
     static var statsSensorsInterval: Double {
-        get {
-            let v = defaults.object(forKey: Keys.statsSensorsInterval) as? Double ?? 10.0
-            return Swift.min(10, Swift.max(1, v))
-        }
+        get { EngineSettings(store: defaults).statsSensorsInterval }
         set { defaults.set(Swift.min(10, Swift.max(1, newValue)), forKey: Keys.statsSensorsInterval) }
     }
 
@@ -2131,7 +2079,7 @@ enum Preferences {
     /// static calibration references). Stored by sensor name; an absent/renamed
     /// sensor falls back to auto.
     static var sensorsHeadlineSensor: String? {
-        get { defaults.string(forKey: Keys.sensorsHeadlineSensor) }
+        get { EngineSettings(store: defaults).sensorsHeadlineSensor }
         set {
             if let v = newValue { defaults.set(v, forKey: Keys.sensorsHeadlineSensor) }
             else { defaults.removeObject(forKey: Keys.sensorsHeadlineSensor) }
@@ -2141,30 +2089,19 @@ enum Preferences {
     /// Whether Prosper registers as a login item (SMAppService). The actual
     /// registration state is owned by `LaunchAtLogin`; this mirrors user intent.
     static var launchAtLogin: Bool {
-        get {
-            if defaults.object(forKey: Keys.launchAtLogin) == nil { return true }
-            return defaults.bool(forKey: Keys.launchAtLogin)
-        }
+        get { EngineSettings(store: defaults).launchAtLogin }
         set { defaults.set(newValue, forKey: Keys.launchAtLogin) }
     }
 
     /// Max length band for inline completions. Defaults to medium.
     static var completionLength: CompletionLength {
-        get {
-            guard let raw = defaults.string(forKey: Keys.completionLength),
-                  let value = CompletionLength(rawValue: raw) else { return .medium }
-            return value
-        }
+        get { EngineSettings(store: defaults).completionLength }
         set { defaults.set(newValue.rawValue, forKey: Keys.completionLength) }
     }
 
     /// Modifier for the numbered quick-select shortcuts. Defaults to Command.
     static var quickSelectModifier: QuickSelectModifier {
-        get {
-            guard let raw = defaults.string(forKey: Keys.quickSelectModifier),
-                  let value = QuickSelectModifier(rawValue: raw) else { return .command }
-            return value
-        }
+        get { EngineSettings(store: defaults).quickSelectModifier }
         set { defaults.set(newValue.rawValue, forKey: Keys.quickSelectModifier) }
     }
 
@@ -2244,10 +2181,7 @@ enum Preferences {
     /// off, completions show only in apps explicitly added to `enabledBundleIds`
     /// (per-app opt-in). Defaults to true.
     static var completionsEnabledByDefault: Bool {
-        get {
-            if defaults.object(forKey: Keys.completionsEnabledByDefault) == nil { return true }
-            return defaults.bool(forKey: Keys.completionsEnabledByDefault)
-        }
+        get { EngineSettings(store: defaults).completionsEnabledByDefault }
         set { defaults.set(newValue, forKey: Keys.completionsEnabledByDefault) }
     }
 
@@ -2262,26 +2196,20 @@ enum Preferences {
 
     /// Whether clipboard text is included as context in the completion prompt.
     static var useClipboardContext: Bool {
-        get { defaults.bool(forKey: Keys.useClipboardContext) }
+        get { EngineSettings(store: defaults).useClipboardContext }
         set { defaults.set(newValue, forKey: Keys.useClipboardContext) }
     }
 
     /// Whether completions are offered when text exists after the caret
     /// (mid-line). When off, suggestions show only at end-of-line. Default true.
     static var midlineCompletionsEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.midlineCompletionsEnabled) == nil { return true }
-            return defaults.bool(forKey: Keys.midlineCompletionsEnabled)
-        }
+        get { EngineSettings(store: defaults).midlineCompletionsEnabled }
         set { defaults.set(newValue, forKey: Keys.midlineCompletionsEnabled) }
     }
 
     /// Whether typing `:name` offers an emoji completion. Default true.
     static var emojiSuggestionsEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.emojiSuggestionsEnabled) == nil { return SettingsKeys.Defaults.emojiSuggestionsEnabled }
-            return defaults.bool(forKey: Keys.emojiSuggestionsEnabled)
-        }
+        get { EngineSettings(store: defaults).emojiSuggestionsEnabled }
         set { defaults.set(newValue, forKey: Keys.emojiSuggestionsEnabled) }
     }
 
@@ -2289,14 +2217,14 @@ enum Preferences {
     /// the user can keep typing the next word without pressing Space themselves.
     /// Default false (matches the raw insertion behavior).
     static var trailingSpaceAfterWordAccept: Bool {
-        get { defaults.bool(forKey: Keys.trailingSpaceAfterWordAccept) }
+        get { EngineSettings(store: defaults).trailingSpaceAfterWordAccept }
         set { defaults.set(newValue, forKey: Keys.trailingSpaceAfterWordAccept) }
     }
 
     /// Whether to suppress completions when the word at the caret looks
     /// misspelled (NSSpellChecker). Default false.
     static var suppressOnTypo: Bool {
-        get { defaults.bool(forKey: Keys.suppressOnTypo) }
+        get { EngineSettings(store: defaults).suppressOnTypo }
         set { defaults.set(newValue, forKey: Keys.suppressOnTypo) }
     }
 
@@ -2321,20 +2249,14 @@ enum Preferences {
     /// store for word-choice personalization. **On by default** (local-only store;
     /// "Delete All" in Settings clears it).
     static var collectTypingHistory: Bool {
-        get {
-            if defaults.object(forKey: Keys.collectTypingHistory) == nil { return true }
-            return defaults.bool(forKey: Keys.collectTypingHistory)
-        }
+        get { EngineSettings(store: defaults).collectTypingHistory }
         set { defaults.set(newValue, forKey: Keys.collectTypingHistory) }
     }
 
     /// How strongly to bias completions toward the user's frequent words
     /// (0 = off … 1 = max). Default 0.5. Only used when `collectTypingHistory` is on.
     static var personalizeWordChoice: Double {
-        get {
-            if defaults.object(forKey: Keys.personalizeWordChoice) == nil { return 0.5 }
-            return defaults.double(forKey: Keys.personalizeWordChoice)
-        }
+        get { EngineSettings(store: defaults).personalizeWordChoice }
         set { defaults.set(newValue, forKey: Keys.personalizeWordChoice) }
     }
 
@@ -2361,10 +2283,7 @@ enum Preferences {
     /// Whether Sparkle checks for updates automatically in the background.
     /// Default true (matches the reference app); user-controllable in Settings → About.
     static var automaticUpdateChecks: Bool {
-        get {
-            if defaults.object(forKey: Keys.automaticUpdateChecks) == nil { return true }
-            return defaults.bool(forKey: Keys.automaticUpdateChecks)
-        }
+        get { EngineSettings(store: defaults).automaticUpdateChecks }
         set { defaults.set(newValue, forKey: Keys.automaticUpdateChecks) }
     }
 
@@ -2373,7 +2292,7 @@ enum Preferences {
     /// appcast channel (see `AppUpdater`/`UpdaterChannelDelegate`), so it picks up
     /// the highest of stable *or* beta. User-controllable in Settings → About.
     static var allowBetaUpdates: Bool {
-        get { defaults.bool(forKey: Keys.allowBetaUpdates) } // absent → false
+        get { EngineSettings(store: defaults).allowBetaUpdates }
         set { defaults.set(newValue, forKey: Keys.allowBetaUpdates) }
     }
 
@@ -2389,11 +2308,7 @@ enum Preferences {
     /// the store unbounded or empty. Pinned entries are exempt from the cap.
     static let clipboardHistoryMaxRange = SettingsKeys.Defaults.clipboardHistoryMaxRange
     static var clipboardHistoryMaxItems: Int {
-        get {
-            if defaults.object(forKey: Keys.clipboardHistoryMaxItems) == nil { return SettingsKeys.Defaults.clipboardHistoryMaxItems }
-            let v = defaults.integer(forKey: Keys.clipboardHistoryMaxItems)
-            return min(max(v, clipboardHistoryMaxRange.lowerBound), clipboardHistoryMaxRange.upperBound)
-        }
+        get { EngineSettings(store: defaults).clipboardHistoryMaxItems }
         set {
             let clamped = min(max(newValue, clipboardHistoryMaxRange.lowerBound),
                               clipboardHistoryMaxRange.upperBound)
@@ -2477,10 +2392,7 @@ enum Preferences {
     /// extra context (multimodal gemma4 path). **Off by default** (privacy +
     /// requires Screen Recording permission + heavier inference).
     static var useScreenshotContext: Bool {
-        get {
-            if defaults.object(forKey: Keys.useScreenshotContext) == nil { return true }
-            return defaults.bool(forKey: Keys.useScreenshotContext)
-        }
+        get { EngineSettings(store: defaults).useScreenshotContext }
         set { defaults.set(newValue, forKey: Keys.useScreenshotContext) }
     }
 
@@ -2488,10 +2400,7 @@ enum Preferences {
     /// host UI (light/dark adaptation). **On by default** (degrades to nil without
     /// Screen Recording permission).
     static var improveAppearanceFromScreenshot: Bool {
-        get {
-            if defaults.object(forKey: Keys.improveAppearanceFromScreenshot) == nil { return true }
-            return defaults.bool(forKey: Keys.improveAppearanceFromScreenshot)
-        }
+        get { EngineSettings(store: defaults).improveAppearanceFromScreenshot }
         set { defaults.set(newValue, forKey: Keys.improveAppearanceFromScreenshot) }
     }
 
@@ -2501,10 +2410,7 @@ enum Preferences {
     /// Cheaper than the multimodal image path and works with the text-only model.
     /// **Off by default** (privacy + requires Screen Recording permission).
     static var useOCRContext: Bool {
-        get {
-            if defaults.object(forKey: Keys.useOCRContext) == nil { return true }
-            return defaults.bool(forKey: Keys.useOCRContext)
-        }
+        get { EngineSettings(store: defaults).useOCRContext }
         set { defaults.set(newValue, forKey: Keys.useOCRContext) }
     }
 
@@ -2513,10 +2419,7 @@ enum Preferences {
     /// Whether the menu-bar status icon is shown. Default true. When off the app
     /// keeps running headless (still reachable via hotkeys).
     static var showMenuBarIcon: Bool {
-        get {
-            if defaults.object(forKey: Keys.showMenuBarIcon) == nil { return true }
-            return defaults.bool(forKey: Keys.showMenuBarIcon)
-        }
+        get { EngineSettings(store: defaults).showMenuBarIcon }
         set { defaults.set(newValue, forKey: Keys.showMenuBarIcon) }
     }
 
@@ -2525,20 +2428,14 @@ enum Preferences {
     /// Default true. When off the app stays a pure `.accessory` agent (no Dock
     /// tile, not in Cmd-Tab) even with a window open.
     static var showDockIcon: Bool {
-        get {
-            if defaults.object(forKey: Keys.showDockIcon) == nil { return true }
-            return defaults.bool(forKey: Keys.showDockIcon)
-        }
+        get { EngineSettings(store: defaults).showDockIcon }
         set { defaults.set(newValue, forKey: Keys.showDockIcon) }
     }
 
     /// Whether a small floating accessory button appears near the active text
     /// field for quick access to the menu. **On by default.**
     static var showAccessoryButton: Bool {
-        get {
-            if defaults.object(forKey: Keys.showAccessoryButton) == nil { return true }
-            return defaults.bool(forKey: Keys.showAccessoryButton)
-        }
+        get { EngineSettings(store: defaults).showAccessoryButton }
         set { defaults.set(newValue, forKey: Keys.showAccessoryButton) }
     }
 
@@ -2546,20 +2443,14 @@ enum Preferences {
     /// the accessory indicator immediately (the click is about to move focus or
     /// the caret). **On by default.**
     static var dismissOverlaysOnClick: Bool {
-        get {
-            if defaults.object(forKey: Keys.dismissOverlaysOnClick) == nil { return true }
-            return defaults.bool(forKey: Keys.dismissOverlaysOnClick)
-        }
+        get { EngineSettings(store: defaults).dismissOverlaysOnClick }
         set { defaults.set(newValue, forKey: Keys.dismissOverlaysOnClick) }
     }
 
     /// Whether suspected typos at the caret are shown struck-through with a
     /// suggested fix beside them (accept replaces the word). **On by default.**
     static var showSuggestedFixes: Bool {
-        get {
-            if defaults.object(forKey: Keys.showSuggestedFixes) == nil { return true }
-            return defaults.bool(forKey: Keys.showSuggestedFixes)
-        }
+        get { EngineSettings(store: defaults).showSuggestedFixes }
         set { defaults.set(newValue, forKey: Keys.showSuggestedFixes) }
     }
 
@@ -2567,21 +2458,13 @@ enum Preferences {
 
     /// Preferred skin tone applied to skin-tone-capable emoji. Default `.none`.
     static var emojiSkinTone: EmojiSkinTone {
-        get {
-            guard let raw = defaults.string(forKey: Keys.emojiSkinTone),
-                  let v = EmojiSkinTone(rawValue: raw) else { return SettingsKeys.Defaults.emojiSkinTone }
-            return v
-        }
+        get { EngineSettings(store: defaults).emojiSkinTone }
         set { defaults.set(newValue.rawValue, forKey: Keys.emojiSkinTone) }
     }
 
     /// Preferred gender for gendered emoji. Default `.male`.
     static var emojiGender: EmojiGender {
-        get {
-            guard let raw = defaults.string(forKey: Keys.emojiGender),
-                  let v = EmojiGender(rawValue: raw) else { return SettingsKeys.Defaults.emojiGender }
-            return v
-        }
+        get { EngineSettings(store: defaults).emojiGender }
         set { defaults.set(newValue.rawValue, forKey: Keys.emojiGender) }
     }
 
@@ -2737,10 +2620,7 @@ enum Preferences {
     /// the exact payload. Only counters/booleans + an anonymous id are sent; never
     /// PII. See Analytics/AnalyticsService.swift.
     static var analyticsEnabled: Bool {
-        get {
-            if defaults.object(forKey: Keys.analyticsEnabled) == nil { return true }
-            return defaults.bool(forKey: Keys.analyticsEnabled)
-        }
+        get { EngineSettings(store: defaults).analyticsEnabled }
         set { defaults.set(newValue, forKey: Keys.analyticsEnabled) }
     }
 

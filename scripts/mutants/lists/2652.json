@@ -409,6 +409,118 @@
    "new": "static let agentSidebarMode = \"agentSidebarModeX\"",
    "expect": "killed",
    "note": "EngineHostTests.testPreferencesWritesTheReadersKey: the setter writes a name the reader does not read"
+  },
+  {
+   "name": "s6-settings-get-reads-the-app-store",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "get: { EngineSettings.current.suppressOnTypo }",
+   "new": "get: { Preferences.suppressOnTypo }",
+   "expect": "killed",
+   "note": "EngineHostTests.testControlSettingsGetFollowsASwappedHostStoreAndSetWritesThroughPreferences: settings.get answers the app's value, not the swapped host's (also the accessor guard)"
+  },
+  {
+   "name": "s6-settings-set-writes-the-host-store",
+   "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
+   "old": "set: { Preferences.suppressOnTypo = $0 }",
+   "new": "set: { EngineSettings.current.store.set($0, forKey: \"suppressOnTypo\") }",
+   "expect": "killed",
+   "note": "EngineHostTests.testControlSettingsGetFollowsASwappedHostStoreAndSetWritesThroughPreferences: settings.set no longer writes through Preferences (also the accessor guard's listed write goes missing)"
+  },
+  {
+   "name": "s6-gate-reads-the-app-store",
+   "file": "app/Sources/ProsperApp/Control/ControlRegistry.swift",
+   "old": "if cmd.mutates, !EngineSettings.current.agentControlEnabled {",
+   "new": "if cmd.mutates, !Preferences.agentControlEnabled {",
+   "expect": "killed",
+   "note": "EngineHostTests.testControlSettingsGetFollowsASwappedHostStoreAndSetWritesThroughPreferences: the host's store has the switch off, the app's has it on, so settings.set is not refused"
+  },
+  {
+   "name": "s6-perf-seam-reads-the-app-store",
+   "file": "app/Sources/ProsperApp/Control/ControlPerf.swift",
+   "old": "{ EngineSettings.current.perfDiagnosticsEnabled }",
+   "new": "{ Preferences.perfDiagnosticsEnabled }",
+   "expect": "killed",
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: a Preferences accessor read in the moved Control folder"
+  },
+  {
+   "name": "s6-kits-gate-reads-the-app-store",
+   "file": "app/Sources/ProsperApp/Control/ControlKits.swift",
+   "old": "guard EngineSettings.current.agentControlEnabled else",
+   "new": "guard Preferences.agentControlEnabled else",
+   "expect": "killed",
+   "note": "EngineHostTests.testNoEngineFolderUsesAPreferencesAccessor: a Preferences accessor read in the moved Control folder"
+  },
+  {
+   "name": "s6-launch-at-login-unset-off",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "if store.object(forKey: Key.launchAtLogin) == nil { return true }",
+   "new": "if store.object(forKey: Key.launchAtLogin) == nil { return false }",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: unset reads on, the value Preferences' getter had"
+  },
+  {
+   "name": "s6-mixer-icon-unset-off",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "if store.object(forKey: Key.mixerIconEnabled) == nil { return true }",
+   "new": "if store.object(forKey: Key.mixerIconEnabled) == nil { return false }",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: unset reads on"
+  },
+  {
+   "name": "s6-ui-scale-unclamped",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "return min(max(store.double(forKey: Key.uiScale), Self.uiScaleRange.lowerBound), Self.uiScaleRange.upperBound)",
+   "new": "return store.double(forKey: Key.uiScale)",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: a stored 5.0 reads 1.45"
+  },
+  {
+   "name": "s6-history-size-unclamped",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "min(max(v, range.lowerBound), range.upperBound)",
+   "new": "v",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: a stored -4 reads the history range's floor"
+  },
+  {
+   "name": "s6-layout-gap-range",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "static let layoutGapRange: ClosedRange<Double> = 0...40",
+   "new": "static let layoutGapRange: ClosedRange<Double> = 0...80",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: a stored 100 reads 40, and Preferences' range is 0...40"
+  },
+  {
+   "name": "s6-stats-interval-unset",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "as? Double ?? 5.0",
+   "new": "as? Double ?? 3.0",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: unset reads 5 s (#769)"
+  },
+  {
+   "name": "s6-snap-edge-unset",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "Key.dragSnapEdgeMargin) as? Double ?? 8",
+   "new": "Key.dragSnapEdgeMargin) as? Double ?? 12",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: unset reads 8 px"
+  },
+  {
+   "name": "s6-sensor-key-renamed",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "static let sensorsHeadlineSensor = \"sensorsHeadlineSensor\"",
+   "new": "static let sensorsHeadlineSensor = \"sensorsHeadline\"",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: the name is the literal Preferences used"
+  },
+  {
+   "name": "s6-gh-lookups-unset-off",
+   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "old": "Key.xrayGithubLookups) as? Bool ?? true",
+   "new": "Key.xrayGithubLookups) as? Bool ?? false",
+   "expect": "killed",
+   "note": "EngineHostTests.testTheEngineReaderReturnsTheControlDefaultsThenTheWrittenValues: unset reads on (#1623)"
   }
  ],
  "refused": [

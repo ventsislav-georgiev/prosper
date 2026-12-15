@@ -36,8 +36,8 @@ enum ControlSessionGroups {
     /// shows no group tabs (Settings' toggle). Names and patterns are outside text (a phone or dch's file may have set them).
     static func list() -> ControlJSON {
         let colors = Preferences.sessionGroupColors()
-        return .object(["tabs": .bool(Preferences.agentIslandSidekickTabs),
-                 "groups": .array(Preferences.agentIslandSessionGroups.filter { !$0.isOff }.map {   // #2069
+        return .object(["tabs": .bool(EngineSettings.current.agentIslandSidekickTabs),
+                 "groups": .array(EngineSettings.current.agentIslandSessionGroups.filter { !$0.isOff }.map {   // #2069
                      .object(["id": .string(OutsideText.shown($0.id, max: 64)),
                               "name": .string(OutsideText.shown($0.name, max: ControlSessionsTalk.maxLine)),
                               "pattern": .string(OutsideText.shown($0.pattern, max: ControlSessionsTalk.maxLine)),
@@ -59,7 +59,7 @@ enum ControlSessionGroups {
     static func set(_ args: [String: ControlJSON]) throws -> ControlChange {
         guard case .array(let items)? = args["groups"] else { throw ControlError("argument 'groups' must be a list") }
         guard items.count <= SessionGroup.maxCount else { throw ControlError("at most \(SessionGroup.maxCount) groups") }
-        let old = Preferences.agentIslandSessionGroups
+        let old = EngineSettings.current.agentIslandSessionGroups
         var rows: [SessionGroup] = []
         for (i, item) in items.enumerated() {
             guard case .object(let o) = item, case .string(let name)? = o["name"], case .string(let pattern)? = o["pattern"] else {
@@ -99,7 +99,7 @@ enum ControlSessionGroups {
         return ControlChange(summary: list.isEmpty ? "no session groups" : "groups " + list.map(\.name).joined(separator: ", "),
                              result: .number(Double(list.count)), verb: "set", object: "Session groups", undo: {
             // n168: only while the groups are still what this call stored (Settings or a phone may have changed them).
-            guard Preferences.agentIslandSessionGroups == list else { return }
+            guard EngineSettings.current.agentIslandSessionGroups == list else { return }
             store(old)
         })
     }

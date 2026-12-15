@@ -10,7 +10,7 @@ enum ControlPerf {
 
     static var now: () -> Date = { Date() }
     static var store: @MainActor () -> PerfStore = { PerfRecorder.shared.store }
-    static var enabled: @MainActor () -> Bool = { Preferences.perfDiagnosticsEnabled }
+    static var enabled: @MainActor () -> Bool = { EngineSettings.current.perfDiagnosticsEnabled }
 
     nonisolated static let day: Double = 86_400
     nonisolated static let maxRange: Double = 14 * day

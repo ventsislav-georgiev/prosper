@@ -61,15 +61,15 @@
   {
    "name": "C6_ctl_history_enabled_default_drift",
    "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
-   "old": ".clipboardHistoryEnabled,\n                  get: { Preferences.clipboardHistoryEnabled }",
-   "new": ".clipboardHistoryEnabled == false,\n                  get: { Preferences.clipboardHistoryEnabled }",
+   "old": ".clipboardHistoryEnabled,\n                  get: { EngineSettings.current.clipboardHistoryEnabled }",
+   "new": ".clipboardHistoryEnabled == false,\n                  get: { EngineSettings.current.clipboardHistoryEnabled }",
    "expect": "killed"
   },
   {
    "name": "C7_ctl_suggestions_default_drift",
    "file": "app/Sources/ProsperApp/Control/ControlSettings.swift",
-   "old": ".emojiSuggestionsEnabled,\n                  get: { Preferences.emojiSuggestionsEnabled }",
-   "new": ".emojiSuggestionsEnabled == false,\n                  get: { Preferences.emojiSuggestionsEnabled }",
+   "old": ".emojiSuggestionsEnabled,\n                  get: { EngineSettings.current.emojiSuggestionsEnabled }",
+   "new": ".emojiSuggestionsEnabled == false,\n                  get: { EngineSettings.current.emojiSuggestionsEnabled }",
    "expect": "killed"
   },
   {

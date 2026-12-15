@@ -45,7 +45,7 @@ enum ControlKits {
 
     /// The switch, again after an await and before the next write (checked first in ControlRegistry.reply).
     private static func gate() throws {
-        guard Preferences.agentControlEnabled else { throw ControlError(ControlChanges.offError) }
+        guard EngineSettings.current.agentControlEnabled else { throw ControlError(ControlChanges.offError) }
     }
 
     // MARK: - arguments

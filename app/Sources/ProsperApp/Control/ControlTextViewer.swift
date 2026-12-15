@@ -107,7 +107,7 @@ enum ControlTextViewer {
         let raw = try ControlSessions.required(args, "path"), home = home()
         let url = try await Task.detached(priority: .userInitiated) { try check(raw, home: home) }.value
         // The switch was checked before the await: a flip during the off-main check lands here, before the window.
-        guard Preferences.agentControlEnabled else { throw ControlError(ControlChanges.offError) }
+        guard EngineSettings.current.agentControlEnabled else { throw ControlError(ControlChanges.offError) }
         open(url)
         let shown = OutsideText.shown(url.path, max: 200)
         return ControlChange(summary: shown, result: .object(["opened": .string(shown)]), verb: "opened in Text Viewer",
