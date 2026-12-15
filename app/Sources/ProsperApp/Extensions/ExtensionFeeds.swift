@@ -461,6 +461,23 @@ final class ExtensionFeedHub: @unchecked Sendable {
     /// The events connection `id` is subscribed to (rows).
     func events(_ id: UInt64) -> Set<Event> { lock.withLock { subs[id]?.events ?? [] } }
 
+    /// #2630: one push to connection `id` outside its subscriptions (a terminal stream's output and resync: the stream
+    /// checked terminal.read at attach and closes on its revoke). The seq is taken and the push queued on the
+    /// connection's serial queue under `lock`, as deliver does, so pushes leave in call order. false: the connection is gone.
+    @discardableResult
+    func push(_ event: Event, data: JSONValue, to id: UInt64) -> Bool {
+        lock.withLock {
+            guard let sub = subs[id] else { return false }
+            subs[id]?.seq += 1
+            let seq = subs[id]?.seq ?? 0, sink = sub.sink, queue = sub.queue
+            pushRun(queue) {
+                guard let bytes = try? Envelope.push(Push(event: event, seq: seq, data: data)).encoded() else { return }
+                sink.push(bytes)
+            }
+            return true
+        }
+    }
+
     /// The dispatch's `subscribe` handler (the grants were checked there): adds the events to the connection's set.
     func subscribe(_ request: Request, connection id: UInt64) -> Reply.Outcome {
         guard case .array(let list)? = request.args["events"] else {

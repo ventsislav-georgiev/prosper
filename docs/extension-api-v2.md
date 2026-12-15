@@ -318,16 +318,42 @@ Nothing about an action is trusted from the client.
 
 ## 5. Terminal attach
 
+**(4a built: passive)** #2630: attach, output, backpressure, limits and death are built for passive streams
+(PA:Extensions/ExtensionTerminalStreams.swift). The attach is `attach` (:318-376): the arguments, `mode: "active"` answered
+`unsupported` until 4b, a live local session (a remote one is `unsupported`), the `terminal.read` scope, the caps
+(:342-347), then `start` (:393-462). dch has no attach-time passive flag: `--passive`
+is a control verb that flips a client already attached, found by its pid. So `start` spawns the Agents window's own
+attach through the session backend (AgentTerminalSpawn.backendAttach: a dch shim's `attach NAME`, else `dch -E -a
+<name>`; DCH_SOCKET_DIR = the key's dir), runs it, and then runs the toggle `passiveToggle` builds (:123-135), as
+AgentTerminalController.setPassive does: `dch --passive NAME --pid PID` when dch is >= 1.130.0, or the shim's
+`passive NAME --pid PID` when its info lists both passive and active. The toggle waits for the client's first output (the client is registered with the master then; `Client.firstOutput`, :165, bounded at 2 s on the wait seam) and runs again up to twice, 250 ms apart, while it exits non-zero (a timeout is not run again). The client's bytes wait in the buffer until that
+toggle exits 0. With no passive (an older dch, a shim without both verbs), or three toggle runs that exit non-zero, or one that times out,
+the client is ended (SIGTERM, then SIGKILL by its recorded pid) and the attach is `unsupported` ("this session's dch
+cannot attach passive"): a read-only stream never stays an active client that sizes the user's session. Until the toggle
+lands, the client is briefly an active one. Output and credit are `received` and `pumpLocked` (:485-546); the data is
+base64 in a JSON string. Acks are `ack` (:552-567). An overflow reattaches on its own task (`reattach`, :518-527) and
+toggles the new client the same way. The pushes run on the connection's own queue
+(PA:Extensions/ExtensionFeeds.swift:468). A connection's end (PA:Extensions/ExtensionXPCService.swift:889) and a revoke
+(PA:Extensions/ExtensionTerminalStreams.swift:273) both close the streams through `end` (:616-625): SIGTERM to each
+recorded client pid, SIGKILL 1 s later unless it exited, one `terminal.detached` audit line. A client that exits on its
+own (the session ended) closes its stream with one `terminal.detached` line, reason "session ended" (`exited`, :574-585),
+so the extension's next ack is `not_found`. A refused attach writes one audit line, including a refusal for a missing
+grant (PA:Extensions/ExtensionXPCService.swift:278). Input, focus, resize and active mode are 4b (#2662).
+
 Prosper owns the dch client and the extension owns the pixels. The extension renders with its own libghostty.
 Atrium and Prosper pin the same fork, `ventsislav-georgiev/libghostty-spm` at `2.2.2026110702-prosper.2`
 (P:app/Package.swift:65-68; A:Package.swift:23). A version skew therefore affects only rendering, never the byte
 stream.
 
-- **Attach.** `terminal.attach{session, cols, rows, mode: "passive"|"active"}` makes the host spawn
-  `dch -E --passive -a <name>` on a pty it owns, with `DCH_SOCKET_DIR` set as AgentTerminal sets it. That is
-  AgentTerminal's attach (PA:AgentWindow/AgentTerminal.swift:47, `dch -E -a <name>` with `DCH_SOCKET_DIR`) plus dch's
-  attach-time `--passive`, as Atrium already does (A:plugins/built-in/AtriumDch/DchTerminal.swift:124-125). The host records
-  the client's pid. The reply is `{stream, cols, rows}`.
+- **Attach.** `terminal.attach{session, cols, rows, mode: "passive"|"active"}` makes the host spawn the Agents
+  window's own attach on a pty it owns: AgentTerminalSpawn.backendAttach (PA:AgentWindow/AgentTerminal.swift:75-79), a
+  dch shim's `attach NAME`, else `dch -E -a <name>`, with `DCH_SOCKET_DIR` set as AgentTerminal sets it. The host records
+  the client's pid. dch has no attach-time passive flag: a passive stream is reached with the control verb that flips
+  an attached client by its pid, `dch --passive NAME --pid PID` (dch >= 1.130.0) or a shim's `passive NAME --pid PID`
+  (only when it offers passive and active), as AgentTerminal's kept panes do (PA:AgentWindow/AgentTerminal.swift:632-655).
+  It runs once the client has given its first output (it is registered with the master), at most 2 s after the spawn,
+  and again up to twice, 250 ms apart, while it exits non-zero. No passive, or no exit 0, ends the client and answers
+  `unsupported`. The reply is `{stream, cols, rows}`.
 - **Output.** `terminal.output{stream, seq, data}` arrives in chunks of at most 64 KiB, in order, with no gaps. On
   attach, dch's own redraw is the first output. There is no separate replay.
 - **Passive vs active.** A passive stream never accepts input. Going active needs `terminal.write` and runs
@@ -614,7 +640,7 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
 | Atrium runs today | Replace with |
 | --- | --- |
 | `dch --ls-json --follow` (A:ARCHITECTURE.md:30-60) | `sessions.changed` |
-| `dch -E --passive -a`, `--active/--passive` (A:DchTerminal.swift:124-128) | `terminal.attach` |
+| `dch -E -a` and its `--active/--passive NAME --pid PID` toggles (A:DchTerminal.swift:124-128) | `terminal.attach` |
 | `dch --xray <n> --answer` (A:ARCHITECTURE.md:283-300) | `questions.answer` |
 | spawn and stop | `sessions.start` / `sessions.stop` |
 | `dch --read --recent 500` and transcript reads, for prompts, PR links and files (A:ARCHITECTURE.md:253-275) | `questions.changed`, `prs.changed`, `refs.list` and `files.open`; no transcript access |

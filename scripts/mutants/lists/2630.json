@@ -1,0 +1,370 @@
+{
+ "entry": 2630,
+ "filter": "ExtensionTerminalStreamsTests",
+ "mutants": [
+  {
+   "name": "active-mode-accepted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard mode == \"passive\" else { return refused(.unsupported, Self.activeMessage) }",
+   "new": "guard mode == \"passive\" || mode == \"active\" else { return refused(.unsupported, Self.activeMessage) }",
+   "expect": "killed"
+  },
+  {
+   "name": "scope-unchecked",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard scope.covers(target.subject) else {",
+   "new": "guard scope.covers(target.subject) || true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "remote-session-attached",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard AgentTerminalSpawn.remoteHost(target.key) == nil else {",
+   "new": "guard AgentTerminalSpawn.remoteHost(target.key) == nil || true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "dch-toggle-not-passive",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "args: [\"--passive\", key.name, \"--pid\", String(pid)]",
+   "new": "args: [\"--active\", key.name, \"--pid\", String(pid)]",
+   "expect": "killed"
+  },
+  {
+   "name": "per-extension-cap-off-by-one",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "count < Self.perExtension else {",
+   "new": "count < Self.perExtension + 1 else {",
+   "expect": "killed"
+  },
+  {
+   "name": "per-app-cap-off-by-one",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard streams.count < Self.perApp else {",
+   "new": "guard streams.count < Self.perApp + 1 else {",
+   "expect": "killed"
+  },
+  {
+   "name": "refusal-audited-as-ok",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "session: session, outcome: \"refused\",",
+   "new": "session: session, outcome: \"ok\",",
+   "expect": "killed"
+  },
+  {
+   "name": "cancelled-attach-kept",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        if Task.isCancelled {\n",
+   "new": "        if false {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "chunk-uncapped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let n = min(Self.chunkMax, Self.unackedMax - s.unacked, s.buffer.count)",
+   "new": "let n = min(Self.unackedMax - s.unacked, s.buffer.count)",
+   "expect": "killed"
+  },
+  {
+   "name": "credit-overshoots",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let n = min(Self.chunkMax, Self.unackedMax - s.unacked, s.buffer.count)",
+   "new": "let n = min(Self.chunkMax, s.buffer.count)",
+   "expect": "killed"
+  },
+  {
+   "name": "seq-not-advanced",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            s.seq += 1\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "ack-does-not-pump",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            streams[id]?.unacked = s.unacked - bytes\n            pumpLocked(id)\n",
+   "new": "            streams[id]?.unacked = s.unacked - bytes\n",
+   "expect": "killed"
+  },
+  {
+   "name": "ack-over-unacked-taken",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard bytes <= s.unacked else {",
+   "new": "guard bytes <= s.unacked + 1 else {",
+   "expect": "killed"
+  },
+  {
+   "name": "ack-of-another-extension-taken",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard let s = streams[id], s.ext == holder.id else {",
+   "new": "guard let s = streams[id] else {",
+   "expect": "killed"
+  },
+  {
+   "name": "overflow-at-the-cap",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "if s.buffer.count > Self.bufferMax {",
+   "new": "if s.buffer.count >= Self.bufferMax {",
+   "expect": "killed"
+  },
+  {
+   "name": "no-resync-push",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                pusher.push(.terminalResync, data: .object([\"stream\": .string(id)]), to: s.connection)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "old-client-not-ended-on-reattach",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        end(old)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "no-reattach",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        let started = await start(id)\n        guard started != .live else { return }\n",
+   "new": "        let started = Started.failed\n        guard started != .live else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "old-client-output-kept",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard var s = streams[id], s.client === client else { return nil }",
+   "new": "guard var s = streams[id] else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "exited-client-keeps-stream",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard let s = streams[id], s.client === client else { return nil }\n            streams[id] = nil\n            return s\n",
+   "new": "            guard let s = streams[id], s.client === client else { return nil }\n            return s\n",
+   "expect": "killed"
+  },
+  {
+   "name": "connection-end-closes-nothing",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "close({ $0.connection == connection }, .extensionExited)",
+   "new": "close({ _ in false }, .extensionExited)",
+   "expect": "killed"
+  },
+  {
+   "name": "revoke-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "names.contains(Grant.terminalRead.rawValue) else { return }",
+   "new": "names.contains(\"never.a.grant\") else { return }",
+   "expect": "killed"
+  },
+  {
+   "name": "no-sigkill-after-term",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard !client.exited else { return }\n            signal(pid, SIGKILL)\n",
+   "new": "            guard !client.exited else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "detached-reason-lost",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "session: names.count == 1 ? names.first : nil, outcome: \"ok\", detail: .reason(why.rawValue))",
+   "new": "session: names.count == 1 ? names.first : nil, outcome: \"ok\", detail: .reason(\"closed\"))",
+   "expect": "killed"
+  },
+  {
+   "name": "no-grant-refusal-unaudited",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "if g.isAction || request.op == .terminalAttach {",
+   "new": "if g.isAction {",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-not-registered",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": ".merging(terminals?.connectionHandlers() ?? [:]) { first, _ in first })",
+   "new": ".merging([:]) { first, _ in first })",
+   "expect": "killed"
+  },
+  {
+   "name": "hub-push-seq-not-advanced",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "            subs[id]?.seq += 1\n            let seq = subs[id]?.seq ?? 0, sink = sub.sink, queue = sub.queue\n",
+   "new": "            let seq = subs[id]?.seq ?? 0, sink = sub.sink, queue = sub.queue\n",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-not-through-backend",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        AgentTerminalSpawn.backendAttach(key, cols: cols, rows: rows, shim: shim)\n",
+   "new": "        AgentTerminalSpawn.local(key, cols: cols, rows: rows)\n",
+   "expect": "killed"
+  },
+  {
+   "name": "attach-ignores-the-shim",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "let request = attachRequest(s.key, s.cols, s.rows, shim)",
+   "new": "let request = attachRequest(s.key, s.cols, s.rows, nil)",
+   "expect": "killed"
+  },
+  {
+   "name": "shim-toggle-not-passive",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "args: [\"passive\", key.name, \"--pid\", String(pid)]",
+   "new": "args: [\"active\", key.name, \"--pid\", String(pid)]",
+   "expect": "killed"
+  },
+  {
+   "name": "shim-needs-only-passive",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "guard shim.offers(\"passive\"), shim.offers(\"active\") else { return nil }",
+   "new": "guard shim.offers(\"passive\") else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "shim-falls-to-dch",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        if let shim {\n",
+   "new": "        if let shim, Bool(\"false\") == true {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "dch-version-gate-off",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "minimum: DchCommand.passiveDch).isOK",
+   "new": "minimum: [0]).isOK",
+   "expect": "killed"
+  },
+  {
+   "name": "toggle-never-run",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                status = await toggle(flip)\n",
+   "new": "                status = 0\n",
+   "expect": "killed"
+  },
+  {
+   "name": "toggle-status-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        guard status == 0 else {\n",
+   "new": "        guard status == 0 || flip != nil else {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "no-passive-client-kept",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            guard held else { return .gone }\n            end(client)\n",
+   "new": "            guard held else { return .gone }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "no-passive-answered-failed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "case .noPassive: return refused(.unsupported, Self.noPassiveMessage)",
+   "new": "case .noPassive: return refused(.failed, Self.noPassiveMessage)",
+   "expect": "killed"
+  },
+  {
+   "name": "pushes-before-passive",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        guard var s = streams[id], s.passive else { return }\n",
+   "new": "        guard var s = streams[id] else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "never-marked-passive",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            streams[id]?.passive = true\n",
+   "new": "            streams[id]?.passive = false\n",
+   "expect": "killed"
+  },
+  {
+   "name": "no-session-ended-line",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        guard let ended, ended.announced else { return }\n",
+   "new": "        guard let ended, ended.announced, Bool(\"false\") == true else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "session-ended-line-for-an-unanswered-attach",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        guard let ended, ended.announced else { return }\n",
+   "new": "        guard let ended else { return }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "session-ended-reason-lost",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "detail: .reason(Ending.sessionEnded.rawValue))",
+   "new": "detail: .reason(Ending.extensionExited.rawValue))",
+   "expect": "killed"
+  },
+  {
+   "name": "reattach-failure-unaudited",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                          outcome: \"ok\", detail: .reason(Ending.reattachFailed.rawValue))\n",
+   "new": "                          outcome: \"ok\", detail: .reason(Ending.extensionExited.rawValue))\n",
+   "expect": "killed"
+  },
+  {
+   "name": "toggle-not-waiting-for-output",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            await client.firstOutput(within: Self.registerWait, timer: wait)\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "output-not-noted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "        client.noteOutput()   // the client is registered: its toggle may run\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "earlier-output-ignored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                    guard !_sawOutput else { return true }\n",
+   "new": "                    guard !_sawOutput || true else { return true }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "register-bound-not-2s",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "    static let registerWait: TimeInterval = 2\n",
+   "new": "    static let registerWait: TimeInterval = 3\n",
+   "expect": "killed"
+  },
+  {
+   "name": "no-toggle-retry",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "            for run in 0..<Self.toggleTries {\n",
+   "new": "            for run in 0..<1 {\n",
+   "expect": "killed"
+  },
+  {
+   "name": "timed-out-toggle-retried",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                guard let exit = status, exit != 0 else { break }\n",
+   "new": "                guard status != 0 else { break }\n",
+   "expect": "killed"
+  },
+  {
+   "name": "no-retry-spacing",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                if run > 0 { await pause(Self.toggleRetry) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "retry-spacing-not-250ms",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "    static let toggleRetry: TimeInterval = 0.25\n",
+   "new": "    static let toggleRetry: TimeInterval = 0.5\n",
+   "expect": "killed"
+  },
+  {
+   "name": "retry-after-the-stream-closed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionTerminalStreams.swift",
+   "old": "                guard lock.withLock({ streams[id]?.client === client }) else { break }\n",
+   "new": "",
+   "expect": "killed"
+  }
+ ]
+}

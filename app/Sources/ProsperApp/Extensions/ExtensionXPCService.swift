@@ -185,11 +185,16 @@ struct ExtensionXPCDispatch: Sendable {
 
     /// #2626: the dispatch with the feed handlers (sessions.list, questions.list, prs.list, ccpool.status) and the
     /// hub's subscribe. #2629: plus the action handlers (questions.answer, sessions.start, sessions.stop) when `actions` is given.
+    /// #2630 4a: plus terminal.attach (a connection handler: its stream pushes to that connection) and terminal.ack
+    /// when `terminals` is given.
     static func feeds(grants: ExtensionGrantStore, audit: ExtensionAuditLog?, hub: ExtensionFeedHub,
-                      actions: ExtensionActions? = nil) -> ExtensionXPCDispatch {
-        ExtensionXPCDispatch(grants: grants, audit: audit,
-                             handlers: hub.feeds.handlers().merging(actions?.handlers() ?? [:]) { feed, _ in feed },
-                             connectionHandlers: [.subscribe: { request, _, id in hub.subscribe(request, connection: id) }])
+                      actions: ExtensionActions? = nil, terminals: ExtensionTerminalStreams? = nil) -> ExtensionXPCDispatch {
+        let handlers = hub.feeds.handlers().merging(actions?.handlers() ?? [:]) { feed, _ in feed }
+            .merging(terminals?.handlers() ?? [:]) { first, _ in first }
+        let subscribe: ConnectionHandler = { request, _, id in hub.subscribe(request, connection: id) }
+        return ExtensionXPCDispatch(grants: grants, audit: audit, handlers: handlers,
+                                    connectionHandlers: [.subscribe: subscribe]
+                                        .merging(terminals?.connectionHandlers() ?? [:]) { first, _ in first })
     }
 
     /// #2629: the action ops whose handler gates itself (ExtensionActions): the first-use strip is asked there, after the
@@ -269,7 +274,8 @@ struct ExtensionXPCDispatch: Sendable {
             // #2629: a first use the op's own handler asks for (selfGated) is not a refusal yet
             if g.isAction, Self.selfGated.contains(request.op), handlers[request.op] != nil,
                grants.needsFirstUse(holder, g) { continue }
-            if g.isAction {
+            // #2630: a refused terminal attach writes its one line too (terminal.read is not an action grant)
+            if g.isAction || request.op == .terminalAttach {
                 audit?.append(ext: holder.id, grant: g.rawValue, op: request.op.rawValue, outcome: "refused",
                               detail: .reason("not granted"))
             }
@@ -644,7 +650,12 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
                                        firstUse: { holder, grant in
                                            await ExtensionFirstUseModel.shared.requestFirstUse(holder: holder, grant: grant)
                                        })
-        let host = ExtensionXPCHost(dispatch: .feeds(grants: .shared, audit: audit, hub: hub, actions: actions), hub: hub)
+        // #2630 4a: passive terminal streams, their pushes on the hub's per-connection queue, closed on a revoke
+        let terminals = ExtensionTerminalStreams(grants: .shared, audit: audit, pusher: hub,
+                                                 sessions: LiveExtensionTerminalSessions(feeds: hub.feeds))
+        let host = ExtensionXPCHost(dispatch: .feeds(grants: .shared, audit: audit, hub: hub, actions: actions,
+                                                     terminals: terminals),
+                                    hub: hub, terminals: terminals)
         hub.setHolderLookup { [weak host] id in host?.holder(id) }
         ExtensionFeedIslandRows.shared.setListener { [weak hub] in hub?.sessionsDidChange() }
         ExtensionFeedXrayQuestions.shared.setListener { [weak hub] session in hub?.questionsDidChange(session) }
@@ -655,6 +666,8 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
     private let dispatch: ExtensionXPCDispatch
     /// #2626: the pushes of every accepted connection; nil: a host with no feeds (rows).
     let hub: ExtensionFeedHub?
+    /// #2630: the extension terminal streams; a connection that ends closes its own. nil: a host with none (rows).
+    let terminals: ExtensionTerminalStreams?
     private let lock = NSLock()
     private var records: [ModeBRecord] = []              // guarded by `lock`
     private var listeners: [String: NSXPCListener] = [:] // record id -> its listener; guarded by `lock`
@@ -664,10 +677,11 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
     private var accepted: [String: [ObjectIdentifier: PeerConnection]] = [:]
     private let checkIns: BrokerCheckInLoop
 
-    init(dispatch: ExtensionXPCDispatch, hub: ExtensionFeedHub? = nil,
+    init(dispatch: ExtensionXPCDispatch, hub: ExtensionFeedHub? = nil, terminals: ExtensionTerminalStreams? = nil,
          checkInSchedule: @escaping BrokerCheckInLoop.Schedule = BrokerCheckInLoop.dispatchSchedule) {
         self.dispatch = dispatch
         self.hub = hub
+        self.terminals = terminals
         self.checkIns = BrokerCheckInLoop(schedule: checkInSchedule)
     }
 
@@ -870,7 +884,11 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
             c.invalidationHandler = { @Sendable [weak self] in
                 inFlight.cancelAll()
                 self?.forget(key, record: id)
-                if let pushID { self?.hub?.unregister(pushID) }
+                // #2630: its terminal streams close (TERM, then KILL, to each recorded client pid) before its pushes end
+                if let pushID {
+                    self?.terminals?.connectionEnded(pushID)
+                    self?.hub?.unregister(pushID)
+                }
             }
         }
         // #2654: the host holds each accepted connection, so a record that leaves or changes ends it (update).
