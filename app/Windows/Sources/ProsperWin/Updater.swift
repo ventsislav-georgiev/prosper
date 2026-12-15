@@ -123,7 +123,7 @@ final class Updater {
     /// posted to `window`) and starts it. Every setting comes before win_sparkle_init, as WinSparkle requires. Nil when
     /// it started, else why not (then nothing was started).
     func start(version: String, build: String, window: HWND) -> String? {
-        UpdaterConfig.appcastURL.withCString { api.setAppcastURL($0) }
+        UpdaterConfig.appcastURL(forVersion: version).withCString { api.setAppcastURL($0) }
         guard acceptsPublicKey() else { return "WinSparkle refused the EdDSA public key" }
         UpdaterConfig.companyName.withCString(encodedAs: UTF16.self) { company in
             UpdaterConfig.appName.withCString(encodedAs: UTF16.self) { app in

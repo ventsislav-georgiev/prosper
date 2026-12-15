@@ -296,41 +296,110 @@ class AppcastXmlTests(unittest.TestCase):
 
 
 class MainTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.beta = os.path.join(self.dir, "appcast-windows-beta.xml")
+
     def run_main(self, secret, pub, version="2.90.0-beta.1", extra=()):
         setup = self.file("Prosper-Setup.exe", b"MZ fake installer bytes")
         out = os.path.join(self.dir, "appcast-windows.xml")
         os.environ["SPARKLE_PRIVATE_KEY"] = secret
         self.addCleanup(os.environ.pop, "SPARKLE_PRIVATE_KEY", None)
         rc = wa.main(["--installer", setup, "--version", version, "--url", URL, "--out", out,
-                      "--plist", self.plist(pub)] + list(extra))
+                      "--beta-out", self.beta, "--plist", self.plist(pub)] + list(extra))
         return rc, setup, out
 
+    def shorts(self, path):
+        """(shortVersionString, sparkle:version) of every item of the feed at `path`, in feed order."""
+        self.assertTrue(os.path.exists(path), f"{os.path.basename(path)} was not written")
+        items = ET.parse(path).getroot().find("channel").findall("item")
+        return [(i.findtext(SP + "shortVersionString"), i.findtext(SP + "version")) for i in items]
+
+    def published(self, name, *versions):
+        """A published feed holding these versions (dotted sparkle:version), signed with SIG2."""
+        return self.file(name, MergeTests.feed(self, *[(v, wa.build_version(v), b64(SIG2)) for v in versions]))
+
     def test_writes_a_signed_item_that_verifies(self):
+        # A beta with no published feed: the beta feed holds its item; there is no stable feed to rewrite.
         rc, setup, out = self.run_main(b64(SEED1), PUB1)
         self.assertEqual(rc, 0)
-        items = ET.parse(out).getroot().find("channel").findall("item")
+        items = ET.parse(self.beta).getroot().find("channel").findall("item")
         self.assertEqual(len(items), 1)
-        enc = ET.parse(out).getroot().find("channel/item/enclosure")
+        enc = ET.parse(self.beta).getroot().find("channel/item/enclosure")
         self.assertEqual(enc.get("length"), str(os.path.getsize(setup)))
         self.assertTrue(wa.verify(PUB1, setup, base64.b64decode(enc.get(SP + "edSignature"))))
+        self.assertFalse(os.path.exists(out), "a beta without a published stable feed wrote one")
 
-    def test_canonical_merges_the_signed_item_into_the_published_feed(self):
-        canonical = self.file("canonical-windows.xml", MergeTests.feed(self, ("2.89.0", "2089000999", b64(SIG2))))
-        rc, setup, out = self.run_main(b64(SEED1), PUB1, extra=["--canonical", canonical])
+    def test_a_stable_without_a_published_feed_starts_both_feeds_with_its_item(self):
+        rc, setup, out = self.run_main(b64(SEED1), PUB1, version="2.90.0")
         self.assertEqual(rc, 0)
-        items = ET.parse(out).getroot().find("channel").findall("item")
-        self.assertEqual([(i.findtext(SP + "shortVersionString"), i.findtext(SP + "version")) for i in items],
-                         [("2.90.0-beta.1", "2.90.0.1"), ("2.89.0", "2.89.0.999")])
-        sig = items[0].find("enclosure").get(SP + "edSignature") if items else ""
+        self.assertEqual(self.shorts(out), [("2.90.0", "2.90.0.999")])
+        self.assertEqual(self.shorts(self.beta), [("2.90.0", "2.90.0.999")])
+        sig = ET.parse(out).getroot().find("channel/item/enclosure").get(SP + "edSignature")
         self.assertTrue(wa.verify(PUB1, setup, base64.b64decode(sig)))
 
+    def test_canonical_merges_the_signed_item_into_the_published_feed(self):
+        # Before #2613 the one published feed held betas too: the beta feed starts from it (no --beta-canonical), the
+        # stable feed is rewritten from it without its beta and without the new beta.
+        canonical = self.file("canonical-windows.xml", MergeTests.feed(
+            self, ("2.89.0", "2089000999", b64(SIG2)), ("2.89.0-beta.2", "2.89.0.2", b64(SIG2))))
+        rc, setup, out = self.run_main(b64(SEED1), PUB1, extra=["--canonical", canonical])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.shorts(self.beta),
+                         [("2.90.0-beta.1", "2.90.0.1"), ("2.89.0", "2.89.0.999"), ("2.89.0-beta.2", "2.89.0.2")])
+        items = ET.parse(self.beta).getroot().find("channel").findall("item")
+        sig = items[0].find("enclosure").get(SP + "edSignature") if items else ""
+        self.assertTrue(wa.verify(PUB1, setup, base64.b64decode(sig)))
+        self.assertEqual(self.shorts(out), [("2.89.0", "2.89.0.999")])
+
+    def test_a_beta_leaves_a_stable_feed_of_only_betas_empty(self):
+        # The state a beta-only Windows history published before #2613: a stable install is offered nothing.
+        canonical = self.published("canonical-windows.xml", "2.89.0-beta.3", "2.89.0-beta.2")
+        rc, _, out = self.run_main(b64(SEED1), PUB1, extra=["--canonical", canonical])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.shorts(out), [])
+        self.assertEqual([s for s, _ in self.shorts(self.beta)], ["2.90.0-beta.1", "2.89.0-beta.3", "2.89.0-beta.2"])
+
+    def test_a_beta_merges_into_the_published_beta_feed(self):
+        canonical = self.published("canonical-windows.xml", "2.89.0")
+        beta = self.published("canonical-windows-beta.xml", "2.90.0-beta.1", "2.89.0")
+        rc, _, out = self.run_main(b64(SEED1), PUB1, version="2.90.0-beta.2",
+                                   extra=["--canonical", canonical, "--beta-canonical", beta])
+        self.assertEqual(rc, 0)
+        self.assertEqual([s for s, _ in self.shorts(self.beta)], ["2.90.0-beta.2", "2.90.0-beta.1", "2.89.0"])
+        self.assertEqual([s for s, _ in self.shorts(out)], ["2.89.0"])
+
+    def test_a_stable_joins_both_feeds_and_the_beta_feed_keeps_its_betas(self):
+        canonical = self.published("canonical-windows.xml", "2.89.0")
+        beta = self.published("canonical-windows-beta.xml", "2.90.0-beta.2", "2.90.0-beta.1", "2.89.0")
+        rc, _, out = self.run_main(b64(SEED1), PUB1, version="2.90.0",
+                                   extra=["--canonical", canonical, "--beta-canonical", beta])
+        self.assertEqual(rc, 0)
+        self.assertEqual([s for s, _ in self.shorts(out)], ["2.90.0", "2.89.0"])
+        self.assertEqual([s for s, _ in self.shorts(self.beta)], ["2.90.0", "2.90.0-beta.2", "2.90.0-beta.1", "2.89.0"])
+
+    def test_a_ci_package_is_a_pre_release(self):
+        # The dry run's -ci.N: beta feed only, never into the stable feed.
+        canonical = self.published("canonical-windows.xml", "2.89.0")
+        rc, _, out = self.run_main(b64(SEED1), PUB1, version="2.90.0-ci.7", extra=["--canonical", canonical])
+        self.assertEqual(rc, 0)
+        self.assertEqual([s for s, _ in self.shorts(out)], ["2.89.0"])
+        self.assertEqual([s for s, _ in self.shorts(self.beta)], ["2.90.0-ci.7", "2.89.0"])
+
     def test_a_canonical_feed_that_cannot_be_read_or_parsed_writes_nothing(self):
-        for name, data in [("missing.xml", None), ("broken.xml", b"<rss><channel>")]:
+        # Either published feed, on a beta and on a stable run: neither feed is written.
+        good = self.published("good.xml", "2.89.0")
+        cases = [(option, version, name, data)
+                 for option in ["--canonical", "--beta-canonical"] for version in ["2.90.0-beta.1", "2.90.0"]
+                 for name, data in [("missing.xml", None), ("broken.xml", b"<rss><channel>")]]
+        for option, version, name, data in cases:
             path = os.path.join(self.dir, name) if data is None else self.file(name, data)
-            with self.subTest(name=name), _Stderr() as err:
-                rc, _, out = self.run_main(b64(SEED1), PUB1, extra=["--canonical", path])
+            extra = [option, path] + (["--canonical", good] if option == "--beta-canonical" else [])
+            with self.subTest(option=option, version=version, name=name), _Stderr() as err:
+                rc, _, out = self.run_main(b64(SEED1), PUB1, version=version, extra=extra)
             self.assertEqual(rc, 1)
             self.assertFalse(os.path.exists(out))
+            self.assertFalse(os.path.exists(self.beta))
             self.assertIn("windows_appcast: ", err.text)
 
     def test_a_key_that_is_not_the_pinned_key_writes_nothing(self):
@@ -338,6 +407,7 @@ class MainTests(Base):
             rc, _, out = self.run_main(b64(SEED2), PUB1)
         self.assertEqual(rc, 1)
         self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(self.beta))
         self.assertIn("is not the key pair of SUPublicEDKey", err.text)
 
     def test_a_signature_that_fails_verification_writes_nothing(self):
@@ -348,6 +418,7 @@ class MainTests(Base):
             rc, _, out = self.run_main(b64(SEED1), PUB1)
         self.assertEqual(rc, 1)
         self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(self.beta))
         self.assertIn("does not verify against SUPublicEDKey", err.text)
 
     def run_public_key(self, secret, public_key, plist_pub=PUB2):
@@ -356,14 +427,14 @@ class MainTests(Base):
         os.environ["SPARKLE_PRIVATE_KEY"] = secret
         self.addCleanup(os.environ.pop, "SPARKLE_PRIVATE_KEY", None)
         rc = wa.main(["--installer", setup, "--version", "2.90.0-ci.7", "--url", URL, "--out", out,
-                      "--plist", self.plist(plist_pub), "--public-key", public_key])
+                      "--beta-out", self.beta, "--plist", self.plist(plist_pub), "--public-key", public_key])
         return rc, setup, out
 
     def test_public_key_option_verifies_with_a_matching_key_and_ignores_the_plist(self):
         # The plist pins PUB2; the key pair given on the command line is SEED1/PUB1.
         rc, setup, out = self.run_public_key(b64(SEED1), b64(PUB1))
         self.assertEqual(rc, 0)
-        enc = ET.parse(out).getroot().find("channel/item/enclosure")
+        enc = ET.parse(self.beta).getroot().find("channel/item/enclosure")
         self.assertTrue(wa.verify(PUB1, setup, base64.b64decode(enc.get(SP + "edSignature"))))
 
     def test_public_key_option_refuses_a_mismatched_key(self):
@@ -371,6 +442,7 @@ class MainTests(Base):
             rc, _, out = self.run_public_key(b64(SEED1), b64(PUB2), plist_pub=PUB1)
         self.assertEqual(rc, 1)
         self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(self.beta))
         self.assertIn("is not the key pair of --public-key", err.text)
 
     def test_public_key_option_refuses_a_malformed_key(self):
@@ -379,6 +451,7 @@ class MainTests(Base):
                 rc, _, out = self.run_public_key(b64(SEED1), bad, plist_pub=PUB1)
             self.assertEqual(rc, 1)
             self.assertFalse(os.path.exists(out))
+            self.assertFalse(os.path.exists(self.beta))
             self.assertIn("--public-key is not a 32-byte base64", err.text)
 
     def test_public_key_option_failed_verification_writes_nothing(self):
@@ -389,6 +462,7 @@ class MainTests(Base):
             rc, _, out = self.run_public_key(b64(SEED1), b64(PUB1))
         self.assertEqual(rc, 1)
         self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(self.beta))
         self.assertIn("does not verify against --public-key", err.text)
 
     def test_a_bad_version_writes_nothing(self):
@@ -396,6 +470,7 @@ class MainTests(Base):
             rc, _, out = self.run_main(b64(SEED1), PUB1, version="2.90.0-beta.999")
         self.assertEqual(rc, 1)
         self.assertFalse(os.path.exists(out))
+        self.assertFalse(os.path.exists(self.beta))
 
     def test_the_repo_plist_pins_a_32_byte_key(self):
         self.assertEqual(len(wa.pinned_public_key(os.path.join(HERE, "Info.plist"))), 32)
@@ -484,6 +559,42 @@ class MergeTests(Base):
             wa.merge_feed(new, b"<rss version='2.0'/>", print)
         with self.assertRaisesRegex(wa.AppcastError, "the new feed has no <channel>"):
             wa.merge_feed(b"<rss/>", wa.appcast_xml("2.89.0", URL, 1, b64(SIG2)), print)
+
+    def stable(self, new_xml, canonical):
+        lines = []
+        out = wa.merge_feed(new_xml, canonical, lines.append, stable_only=True)
+        items = ET.fromstring(out).find("channel").findall("item")
+        return [i.findtext(SP + "shortVersionString") for i in items], lines
+
+    def test_the_stable_feed_holds_no_pre_release_item(self):
+        # #2613: WinSparkle ignores sparkle:channel, so a beta in the stable feed reaches every stable install. Left out
+        # by its shortVersionString, channel tag or not (feed() writes none), the new item too.
+        canonical = self.feed(*[(v, wa.build_version(v), b64(SIG2))
+                                for v in ["2.90.0-beta.2", "2.89.0", "2.89.0-rc.1", "2.88.0-ci.4", "2.88.0"]])
+        items, lines = self.stable(wa.appcast_xml("2.90.0-beta.3", URL, 1, b64(SIG1)), canonical)
+        self.assertEqual(items, ["2.89.0", "2.88.0"])
+        self.assertEqual(lines, [f"left the pre-release item {v} out of the stable feed"
+                                 for v in ["2.90.0-beta.2", "2.89.0-rc.1", "2.88.0-ci.4", "2.90.0-beta.3"]])
+        items, lines = self.stable(wa.appcast_xml("2.90.0", URL, 1, b64(SIG1)), canonical)
+        self.assertEqual(items, ["2.90.0", "2.89.0", "2.88.0"])
+
+    def test_the_stable_feed_without_a_new_item_or_without_a_canonical_feed(self):
+        canonical = self.feed(("2.89.0", "2.89.0.999", b64(SIG2)), ("2.90.0-beta.1", "2.90.0.1", b64(SIG2)))
+        self.assertEqual(self.stable(None, canonical), (["2.89.0"], [
+            "left the pre-release item 2.90.0-beta.1 out of the stable feed"]))
+        self.assertEqual(self.stable(wa.appcast_xml("2.90.0", URL, 1, b64(SIG1)), None), (["2.90.0"], []))
+        # Without stable_only the merge keeps every item (the beta feed).
+        lines = []
+        out = wa.merge_feed(None, canonical, lines.append)
+        self.assertEqual([i.findtext(SP + "shortVersionString") for i in ET.fromstring(out).find("channel")
+                          .findall("item")], ["2.90.0-beta.1", "2.89.0"])
+        self.assertEqual(lines, [])
+
+    def test_a_pre_release_is_any_version_with_a_suffix(self):
+        for version, expected in [("2.90.0", False), ("2.90.0-beta.1", True), ("2.90.0-rc.2", True),
+                                  ("2.90.0-ci.7", True), ("9999.999.999", False)]:
+            with self.subTest(version=version):
+                self.assertEqual(wa.is_prerelease(version), expected)
 
 
 class _Stderr:

@@ -43,23 +43,30 @@ name: Build & Release
 #                     the installer with SPARKLE_PRIVATE_KEY (Ed25519 through
 #                     scripts/windows_appcast.py, verified against SUPublicEDKey in
 #                     scripts/Info.plist before anything is published), merges the
-#                     item into the canonical Windows feed (windows_appcast.py
-#                     --canonical; sparkle:version is the dotted MAJ.MIN.PAT.PRE,
-#                     not the Mac's integer, QA q1612), and attaches the installer, the zip
-#                     and appcast-windows.xml to this tag's Release (Windows asset
-#                     names only; the Mac assets are never replaced). A beta's
-#                     appcast-windows.xml is also re-attached to the latest stable
-#                     release, as the Mac appcast.xml is. Without
+#                     item into the published Windows feeds (windows_appcast.py
+#                     --canonical/--beta-canonical; sparkle:version is the dotted
+#                     MAJ.MIN.PAT.PRE, not the Mac's integer, QA q1612), and attaches
+#                     the installer, the zip and the feeds to this tag's Release
+#                     (Windows asset names only; the Mac assets are never replaced).
+#                     Two feeds (#2613; WinSparkle 0.9.4 ignores sparkle:channel):
+#                     appcast-windows.xml, stable items only, read by stable
+#                     installs; appcast-windows-beta.xml, betas and stables, read by
+#                     pre-release installs (the build picks the URL from its own
+#                     version, UpdaterConfig.appcastURL). A stable tag changes both;
+#                     a beta tag adds itself to the beta feed only and rewrites the
+#                     stable feed without betas. A beta's feeds are also re-attached
+#                     to the latest stable release, where both URLs point. Without
 #                     SPARKLE_PRIVATE_KEY: installer and zip only, no appcast, a
 #                     warning.
-#                     The canonical feed: for a beta, releases/latest/download/
-#                     appcast-windows.xml (latest is still the stable release). For
-#                     a stable tag, latest is already THIS run's new Release (the
-#                     Mac job published first) and has no Windows feed yet, so the
-#                     feed is fetched from the newest earlier stable release
+#                     The published feeds: for a beta, releases/latest/download/
+#                     (latest is still the stable release). For a stable tag,
+#                     latest is already THIS run's new Release (the Mac job
+#                     published first) and has no Windows feed yet, so the feeds
+#                     are fetched from the newest earlier stable release
 #                     (gh release list --exclude-pre-releases, skipping this tag);
 #                     none, or none with a feed (the first Windows release) →
-#                     start fresh, logged (#2597).
+#                     start fresh, logged (#2597). No beta feed published yet →
+#                     the beta feed starts from the stable feed.
 #   The Windows jobs never hold the Mac release: "release" needs neither of them,
 #   and on a release both are continue-on-error, so a Windows failure leaves the
 #   Mac job and the run green (the failed job is still shown).
@@ -67,7 +74,7 @@ name: Build & Release
 # Windows dry run: workflow_dispatch on any ref with windows_dry_run = true (tag
 # not needed). The Mac job is skipped; windows-build builds the dispatched ref
 # with windows-core's non-tag version (latest stable tag plus -ci.<run>), and
-# windows-publish signs, verifies and writes appcast-windows.xml as on a release
+# windows-publish signs, verifies and writes the Windows feeds as on a release
 # but uploads everything as the workflow artifact
 # prosper-windows-dry-run-<version> and touches no GitHub Release. In a dry run
 # both Windows jobs are blocking, so a failure turns the run red. The dry run
@@ -684,7 +691,7 @@ jobs:
           openssl version
           python3 -I -B scripts/windows_appcast_test.py
 
-      - name: Sign the installer + write appcast-windows.xml
+      - name: Sign the installer + write the Windows feeds
         id: appcast
         env:
           # Never the production key in a dry run (it generates its own below).
@@ -709,49 +716,76 @@ jobs:
             echo "Dry run: signing with a job-generated key, verifying against its own public half."
           fi
           if [[ -z "${SPARKLE_PRIVATE_KEY}" ]]; then
-            echo "::warning::SPARKLE_PRIVATE_KEY not set — publishing the Windows installer and zip without appcast-windows.xml (no update feed)."
+            echo "::warning::SPARKLE_PRIVATE_KEY not set — publishing the Windows installer and zip without the Windows feeds (no update feed)."
             echo "written=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The canonical Windows feed the item is folded into. A first release has none.
-          rm -f canonical-windows.xml
+          # The two published Windows feeds the item is folded into (#2613): the
+          # stable feed appcast-windows.xml (stable items only, read by stable
+          # installs) and the beta feed appcast-windows-beta.xml (betas and
+          # stables, read by pre-release installs). Both live on the latest
+          # stable Release. A first release has neither.
+          rm -f canonical-windows.xml canonical-windows-beta.xml \
+            dist-windows/appcast-windows.xml dist-windows/appcast-windows-beta.xml
           if [[ "${PRERELEASE}" == "true" ]]; then
             # A beta (and the dry run, -ci): latest is still the stable release.
             curl -fsSL -o canonical-windows.xml \
               "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows.xml" || true
+            curl -fsSL -o canonical-windows-beta.xml \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/appcast-windows-beta.xml" || true
           else
             # A stable tag: the Mac job already published, so "latest" is THIS
             # Release, which has no Windows feed. Take the previous stable's.
             PREV=$(gh release list -R "${GITHUB_REPOSITORY}" --exclude-pre-releases -L 10 --json tagName |
               jq -r --arg t "${TAG}" '[.[] | select(.tagName != $t)][0].tagName // empty')
             if [[ -z "${PREV}" ]]; then
-              echo "No previous stable release: starting a fresh Windows feed."
-            elif ASSETS=$(gh release view "${PREV}" -R "${GITHUB_REPOSITORY}" --json assets -q '.assets[].name') &&
-                grep -qx 'appcast-windows.xml' <<< "${ASSETS}"; then
-              gh release download "${PREV}" -R "${GITHUB_REPOSITORY}" -p appcast-windows.xml -O canonical-windows.xml
-              echo "Merging into the Windows feed of ${PREV}."
+              echo "No previous stable release: starting fresh Windows feeds."
+            elif ASSETS=$(gh release view "${PREV}" -R "${GITHUB_REPOSITORY}" --json assets -q '.assets[].name'); then
+              if grep -qx 'appcast-windows.xml' <<< "${ASSETS}"; then
+                gh release download "${PREV}" -R "${GITHUB_REPOSITORY}" -p appcast-windows.xml -O canonical-windows.xml
+                echo "Merging into the stable Windows feed of ${PREV}."
+              else
+                echo "Previous stable ${PREV} has no appcast-windows.xml (first Windows release): starting a fresh stable feed."
+              fi
+              if grep -qx 'appcast-windows-beta.xml' <<< "${ASSETS}"; then
+                gh release download "${PREV}" -R "${GITHUB_REPOSITORY}" -p appcast-windows-beta.xml -O canonical-windows-beta.xml
+                echo "Merging into the beta Windows feed of ${PREV}."
+              fi
             else
-              echo "Previous stable ${PREV} has no appcast-windows.xml (first Windows release): starting a fresh Windows feed."
+              echo "::warning::Could not list the assets of ${PREV}: starting fresh Windows feeds."
             fi
           fi
           CANONICAL_ARGS=()
           if [[ -s canonical-windows.xml ]]; then
-            CANONICAL_ARGS=(--canonical canonical-windows.xml)
+            CANONICAL_ARGS+=(--canonical canonical-windows.xml)
           else
-            echo "No canonical Windows feed fetched: the feed starts with this item only."
+            echo "No published stable Windows feed fetched: a beta leaves it unwritten, a stable starts it with this item."
             rm -f canonical-windows.xml
           fi
+          if [[ -s canonical-windows-beta.xml ]]; then
+            CANONICAL_ARGS+=(--beta-canonical canonical-windows-beta.xml)
+          else
+            echo "No published beta Windows feed fetched: it starts from the stable feed (which held the betas before #2613)."
+            rm -f canonical-windows-beta.xml
+          fi
           # Writes nothing and fails unless the signature verifies against
-          # SUPublicEDKey (scripts/Info.plist) and the canonical feed parses. The
-          # merge is windows_appcast.py's own (not the Mac's merge_appcast.py):
-          # sparkle:version is the dotted MAJ.MIN.PAT.PRE WinSparkle compares
-          # run by run (QA q1612), and a published item still on the old single
-          # integer is rewritten from its shortVersionString.
+          # SUPublicEDKey (scripts/Info.plist) and every published feed parses.
+          # The merge is windows_appcast.py's own (not the Mac's
+          # merge_appcast.py): sparkle:version is the dotted MAJ.MIN.PAT.PRE
+          # WinSparkle compares run by run (QA q1612), a published item still on
+          # the old single integer is rewritten from its shortVersionString, and
+          # the stable feed never holds a pre-release item (WinSparkle 0.9.4
+          # ignores sparkle:channel, #2613). The beta feed is always written; the
+          # stable feed on a stable tag, and on a beta only when one was fetched
+          # (it is rewritten without betas, its stable items unchanged).
           python3 -I -B scripts/windows_appcast.py \
             --installer "dist-windows/${SETUP}" --version "${VERSION}" \
             --url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${SETUP}" \
-            --out dist-windows/appcast-windows.xml "${PUBKEY_ARGS[@]}" "${CANONICAL_ARGS[@]}"
-          echo "Final appcast-windows.xml:"; cat dist-windows/appcast-windows.xml
+            --out dist-windows/appcast-windows.xml --beta-out dist-windows/appcast-windows-beta.xml \
+            "${PUBKEY_ARGS[@]}" "${CANONICAL_ARGS[@]}"
+          for FEED in appcast-windows.xml appcast-windows-beta.xml; do
+            if [[ -f "dist-windows/${FEED}" ]]; then echo "Final ${FEED}:"; cat "dist-windows/${FEED}"; fi
+          done
           echo "written=true" >> "$GITHUB_OUTPUT"
 
       - name: Dry run — upload as workflow artifacts
@@ -772,15 +806,22 @@ jobs:
           WRITTEN: ${{ steps.appcast.outputs.written }}
         run: |
           FILES=("dist-windows/${SETUP}" "dist-windows/${ZIP}")
-          if [[ "${WRITTEN}" == "true" ]]; then FILES+=(dist-windows/appcast-windows.xml); fi
+          # The beta feed whenever a feed was written; the stable feed only when
+          # windows_appcast.py wrote one (a beta without a published one does not).
+          if [[ "${WRITTEN}" == "true" ]]; then
+            FILES+=(dist-windows/appcast-windows-beta.xml)
+            if [[ -f dist-windows/appcast-windows.xml ]]; then FILES+=(dist-windows/appcast-windows.xml); fi
+          fi
           # --clobber replaces only assets of these names (a re-run's Windows
           # files); the Mac zip and appcast.xml have other names and are untouched.
           gh release upload "${TAG}" "${FILES[@]}" --clobber -R "${GITHUB_REPOSITORY}"
           echo "Attached to ${TAG}: ${FILES[*]##*/}"
 
-      - name: Update stable Windows feed with beta item
-        # As the Mac "Update stable feed with beta item": a beta Release is not
-        # "latest", so re-attach the merged feed to the latest stable release.
+      - name: Update the Windows feeds on the latest stable release
+        # Both feed URLs are releases/latest/download/... (UpdaterConfig): a
+        # beta Release is not "latest", so re-attach the feeds to the latest
+        # stable release. The beta feed carries the new beta; the stable feed
+        # (when written) is the published one without betas, never this beta.
         if: ${{ steps.wver.outputs.dry_run != 'true' && steps.wver.outputs.is_prerelease == 'true' && steps.appcast.outputs.written == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -791,9 +832,11 @@ jobs:
           if [[ -z "${STABLE}" ]]; then
             STABLE=$(gh release view -R "${GITHUB_REPOSITORY}" --json tagName -q .tagName 2>/dev/null || true)
           fi
+          FEEDS=(dist-windows/appcast-windows-beta.xml)
+          if [[ -f dist-windows/appcast-windows.xml ]]; then FEEDS+=(dist-windows/appcast-windows.xml); fi
           if [[ -n "${STABLE}" ]]; then
-            gh release upload "${STABLE}" dist-windows/appcast-windows.xml --clobber -R "${GITHUB_REPOSITORY}"
-            echo "Updated stable Windows feed (${STABLE}) to include beta ${VERSION}."
+            gh release upload "${STABLE}" "${FEEDS[@]}" --clobber -R "${GITHUB_REPOSITORY}"
+            echo "Updated the Windows feeds on ${STABLE} (${FEEDS[*]##*/}): beta ${VERSION} is in the beta feed only."
           else
-            echo "::warning::No stable release found to host the beta appcast-windows.xml — Windows beta users won't see it via the latest feed until a stable release exists."
+            echo "::warning::No stable release found to host appcast-windows-beta.xml — Windows beta users won't see it via the latest feed until a stable release exists."
           fi

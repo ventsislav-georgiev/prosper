@@ -225,12 +225,19 @@ the Mac implements where one exists.
   digit runs with `atoi`, and that integer passes `INT_MAX` from 2.147.483 on, where every version compares equal
   (QA q1612). `scripts/windows_appcast.py` writes it and merges the Windows feed itself, rewriting a published item
   still on the old integer from its `shortVersionString`; `merge_appcast.py` stays the Mac feed's.
+  Two Windows feeds (#2613, QA q1614): WinSparkle 0.9.4 ignores `sparkle:channel` and offers the newest item of its
+  feed, so the channel is the URL. `appcast-windows.xml` holds stable items only and is read by a release build;
+  `appcast-windows-beta.xml` holds betas and stables (a beta install is offered the next stable) and is read by any
+  pre-release build, `-ci.N` included (`UpdaterConfig.appcastURL(forVersion:)`, the same "-" rule as release.yml's
+  PRERELEASE). Both are assets of the latest stable Release: a stable tag adds its item to both; a beta tag adds its
+  item to the beta feed only and rewrites the stable feed without any pre-release item, then re-attaches both to the
+  latest stable. Until a beta feed is published, the beta feed starts from the stable feed (which held the betas).
 - **Release flow.** `scripts/release.sh` needs no change: it only tags (`release.sh:96-101`). `release.yml` gains a
   `windows` job on windows-2022 on the same `v*` tag, in parallel with the Mac job: build release, stage DLLs, Inno
   Setup, sign if a secret exists, upload the installer and zip as job artifacts. The Mac job (or a small final job
   that `needs:` both) downloads them, signs with `sign_update`, writes `appcast-windows.xml` (betas tagged the same
-  way the Mac appcast does) and attaches all to the one GitHub Release. Beta channel works the same: a `-beta.N` tag
-  is a pre-release for both platforms.
+  way the Mac appcast does) and attaches all to the one GitHub Release. A `-beta.N` tag is a pre-release for both
+  platforms; on Windows the beta channel is the separate beta feed above, not the channel tag.
 
 ## 6. Phase plan (ledger-ready slices)
 

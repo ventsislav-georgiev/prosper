@@ -59,15 +59,42 @@ final class WindowsUpdaterTests: XCTestCase {
         XCTAssertEqual(Data(base64Encoded: UpdaterConfig.edPublicKey)?.count, 32, "not a 32-byte Ed25519 public key")
     }
 
-    /// The feed is the Mac feed's sibling, appcast-windows.xml of the latest Release, the name release.yml publishes.
-    func testTheAppcastIsTheWindowsFeedOfTheLatestRelease() throws {
+    /// The feeds are the Mac feed's siblings, appcast-windows.xml and appcast-windows-beta.xml of the latest Release,
+    /// the names release.yml publishes there (a beta's feeds re-attached to the latest stable).
+    func testTheAppcastsAreTheWindowsFeedsOfTheLatestRelease() throws {
         let mac = try XCTUnwrap(try macInfo()["SUFeedURL"] as? String)
         XCTAssertTrue(mac.hasSuffix("/releases/latest/download/appcast.xml"), mac)
-        XCTAssertEqual(UpdaterConfig.appcastURL,
-                       String(mac.dropLast("appcast.xml".count)) + "appcast-windows.xml")
-        let release = try text(".github", "workflows", "release.yml")
-        XCTAssertTrue(release.contains("/releases/latest/download/appcast-windows.xml"))
-        XCTAssertTrue(release.contains("gh release upload \"${STABLE}\" dist-windows/appcast-windows.xml"))
+        let folder = String(mac.dropLast("appcast.xml".count))
+        XCTAssertEqual(UpdaterConfig.stableAppcastURL, folder + "appcast-windows.xml")
+        XCTAssertEqual(UpdaterConfig.betaAppcastURL, folder + "appcast-windows-beta.xml")
+        let release = try lines(".github", "workflows", "release.yml")
+        XCTAssertTrue(release.contains { $0.contains("/releases/latest/download/appcast-windows.xml\"") })
+        XCTAssertTrue(release.contains { $0.contains("/releases/latest/download/appcast-windows-beta.xml\"") })
+        XCTAssertTrue(release.contains("FEEDS=(dist-windows/appcast-windows-beta.xml)"))
+        XCTAssertTrue(release.contains(
+            "if [[ -f dist-windows/appcast-windows.xml ]]; then FEEDS+=(dist-windows/appcast-windows.xml); fi"))
+        XCTAssertTrue(release.contains(
+            #"gh release upload "${STABLE}" "${FEEDS[@]}" --clobber -R "${GITHUB_REPOSITORY}""#))
+    }
+
+    /// #2613: WinSparkle ignores sparkle:channel, so the build picks its feed from its own version: a release reads the
+    /// stable-only feed and is never offered a beta; any pre-release, -ci.N included, reads the beta feed.
+    func testTheFeedIsChosenByTheBuildsOwnVersion() {
+        let rows: [(String, String)] = [
+            ("2.90.0", UpdaterConfig.stableAppcastURL),
+            ("9999.999.999", UpdaterConfig.stableAppcastURL),
+            ("0.0.1", UpdaterConfig.stableAppcastURL),
+            ("2.90.0-beta.1", UpdaterConfig.betaAppcastURL),
+            ("2.90.0-rc.2", UpdaterConfig.betaAppcastURL),
+            ("2.90.0-ci.1234", UpdaterConfig.betaAppcastURL),
+            ("2.90.0-beta.998", UpdaterConfig.betaAppcastURL),
+        ]
+        for (version, url) in rows {
+            XCTAssertEqual(UpdaterConfig.appcastURL(forVersion: version), url, version)
+            // Every row is a version the shell starts with (version.txt), so it reaches the choice.
+            XCTAssertTrue(UpdaterConfig.version(from: Data(version.utf8)) == version, version)
+        }
+        XCTAssertNotEqual(UpdaterConfig.stableAppcastURL, UpdaterConfig.betaAppcastURL)
     }
 
     /// The build version is windows_appcast.py's sparkle:version, on its own test vectors (windows_appcast_test.py
@@ -297,7 +324,9 @@ final class WindowsUpdaterTests: XCTestCase {
             return XCTFail("Updater.start not found")
         }
         let body = Array(source[(start + 1)..<end])
-        XCTAssertEqual(body.first, "UpdaterConfig.appcastURL.withCString { api.setAppcastURL($0) }")
+        // #2613: the feed of this build's own version (the `version` start was given), not one fixed URL.
+        XCTAssertEqual(body.first,
+                       "UpdaterConfig.appcastURL(forVersion: version).withCString { api.setAppcastURL($0) }")
         XCTAssertEqual(body.dropFirst().first,
                        #"guard acceptsPublicKey() else { return "WinSparkle refused the EdDSA public key" }"#)
         let initialize = body.firstIndex(of: "api.initialize()")
@@ -436,11 +465,17 @@ final class WindowsUpdaterTests: XCTestCase {
                        ["python3 scripts/merge_appcast.py canonical.xml dist/appcast.xml dist/appcast.xml"],
                        "merge_appcast.py merges a feed other than the Mac's")
         XCTAssertEqual(release.filter { $0.contains("\"${CANONICAL_ARGS[@]}\"") },
-                       [#"--out dist-windows/appcast-windows.xml "${PUBKEY_ARGS[@]}" "${CANONICAL_ARGS[@]}""#])
-        XCTAssertTrue(release.contains("CANONICAL_ARGS=(--canonical canonical-windows.xml)"))
-        let fetched = release.firstIndex { $0.contains("-p appcast-windows.xml -O canonical-windows.xml") }
+                       [#""${PUBKEY_ARGS[@]}" "${CANONICAL_ARGS[@]}""#])
+        XCTAssertTrue(release.contains(
+            #"--out dist-windows/appcast-windows.xml --beta-out dist-windows/appcast-windows-beta.xml \"#))
+        XCTAssertTrue(release.contains("CANONICAL_ARGS+=(--canonical canonical-windows.xml)"))
+        XCTAssertTrue(release.contains("CANONICAL_ARGS+=(--beta-canonical canonical-windows-beta.xml)"))
         let signed = release.firstIndex(of: "python3 -I -B scripts/windows_appcast.py \\")
-        XCTAssertTrue(fetched != nil && signed != nil && fetched! < signed!, "the canonical feed is fetched after the merge")
+        for fetch in ["-p appcast-windows.xml -O canonical-windows.xml",
+                      "-p appcast-windows-beta.xml -O canonical-windows-beta.xml"] {
+            let fetched = release.firstIndex { $0.contains(fetch) }
+            XCTAssertTrue(fetched != nil && signed != nil && fetched! < signed!, "\(fetch) not before the merge")
+        }
     }
 
     /// The installer is not built without WinSparkle.dll and version.txt in the stage, and the uninstaller deletes

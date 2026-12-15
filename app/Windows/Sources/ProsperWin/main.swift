@@ -654,7 +654,7 @@ func startUpdater(window: HWND) -> Updater? {
         updater.unload()
         return nil
     }
-    Console.error("prosper: updater on: \(version) (build \(build)), \(UpdaterConfig.appcastURL)")
+    Console.error("prosper: updater on: \(version) (build \(build)), \(UpdaterConfig.appcastURL(forVersion: version))")
     return updater
 }
 

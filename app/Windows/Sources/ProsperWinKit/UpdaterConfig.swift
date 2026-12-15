@@ -2,8 +2,9 @@
 // 8 "W12, release jobs"). The shell's Updater.swift (ProsperWin) loads WinSparkle.dll and hands it these; everything
 // here is plain Foundation, so the Mac build compiles it and its rows run on both.
 //
-// - The feed is appcast-windows.xml of the latest GitHub Release (release.yml windows-publish writes it), never the
-//   Mac's appcast.xml, so Mac Sparkle clients never see a Windows item.
+// - The feed is one of two assets of the latest GitHub Release (release.yml windows-publish writes both), never the
+//   Mac's appcast.xml, so Mac Sparkle clients never see a Windows item: appcast-windows.xml (stable items only) for a
+//   release, appcast-windows-beta.xml (betas and stables) for a pre-release, chosen by appcastURL(forVersion:) (#2613).
 // - The EdDSA public key is the Mac's SUPublicEDKey (scripts/Info.plist): windows-publish signs every installer with
 //   the same Sparkle key, so WinSparkle refuses an unsigned or wrongly signed item.
 // - sparkle:version in that feed is the dotted "MAJ.MIN.PAT.PRE" (scripts/windows_appcast.py build_version), so the
@@ -15,8 +16,21 @@ import Foundation
 public enum UpdaterConfig {
     /// The DLL, shipped next to Prosper.exe (windows-core.yml stages it, prosper.iss refuses to build without it).
     public static let dllName = "WinSparkle.dll"
-    /// The Windows feed (release.yml windows-publish), the latest Release's asset.
-    public static let appcastURL = "https://github.com/ventsislav-georgiev/prosper/releases/latest/download/appcast-windows.xml"
+    /// The stable Windows feed (release.yml windows-publish), the latest Release's asset: stable items only.
+    public static let stableAppcastURL =
+        "https://github.com/ventsislav-georgiev/prosper/releases/latest/download/appcast-windows.xml"
+    /// The beta Windows feed, beside it: betas and stables, so a beta install is offered the next stable too.
+    public static let betaAppcastURL =
+        "https://github.com/ventsislav-georgiev/prosper/releases/latest/download/appcast-windows-beta.xml"
+
+    /// #2613: the feed a build of `version` reads. WinSparkle 0.9.4 ignores sparkle:channel and offers the newest item
+    /// of its feed, so the channel is the URL. A pre-release (any "-" suffix, release.yml's PRERELEASE rule and
+    /// windows_appcast.py is_prerelease) reads the beta feed, a release the stable feed. A -ci.N build (the dry run's
+    /// package, never published) is a pre-release too: on the stable feed it would only ever be offered the stable it
+    /// was cut from, on the beta feed it gets the newest beta or stable.
+    public static func appcastURL(forVersion version: String) -> String {
+        version.contains("-") ? betaAppcastURL : stableAppcastURL
+    }
     /// scripts/Info.plist SUPublicEDKey: the Sparkle Ed25519 public key, base64.
     public static let edPublicKey = "FDGYa9u6ip6f93IilJhHfof0DgQnggdXx5Ow/LhbBVs="
     /// The package version, one line, next to Prosper.exe.

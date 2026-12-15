@@ -20,11 +20,21 @@ own public half. Releases never pass it. The plist is not read when it is given.
 Usage:
     SPARKLE_PRIVATE_KEY=... windows_appcast.py --installer SETUP.exe --version 2.90.0-beta.1 \
         --url https://github.com/OWNER/REPO/releases/download/v2.90.0-beta.1/Prosper-Setup-2.90.0-beta.1.exe \
-        --out appcast-windows.xml [--plist scripts/Info.plist | --public-key B64] [--canonical PUBLISHED.xml]
+        --out appcast-windows.xml --beta-out appcast-windows-beta.xml \
+        [--plist scripts/Info.plist | --public-key B64] [--canonical PUBLISHED.xml] \
+        [--beta-canonical PUBLISHED-BETA.xml]
 
 sparkle:version is "MAJ.MIN.PAT.PRE" (build_version), not the Mac's single-integer CFBundleVersion: WinSparkle compares
-digit runs as C ints. --canonical merges the item into the published Windows feed (merge_feed); without it the feed
-holds this item only. The Mac feed is merged by merge_appcast.py, which this script does not use.
+digit runs as C ints. The Mac feed is merged by merge_appcast.py, which this script does not use.
+
+Two feeds (#2613; WinSparkle 0.9.4 ignores sparkle:channel and offers the newest item of its feed, so a channel tag
+cannot keep a beta from a stable install). The shell picks the URL from its own version (UpdaterConfig.appcastURL):
+  --out       appcast-windows.xml, read by stable installs: stable items only. The published one (--canonical) is
+              rewritten without its pre-release items; a stable version adds its item. A pre-release run without
+              --canonical writes no stable feed.
+  --beta-out  appcast-windows-beta.xml, read by pre-release installs: betas and stables, so a beta install is offered
+              the next stable too. Merged into --beta-canonical, or into --canonical when no beta feed is published yet
+              (the stable feed held the betas before #2613); without either, this item only.
 
 OPENSSL overrides the openssl binary (default: openssl on PATH).
 """
@@ -238,7 +248,12 @@ def _feed_items(data, what):
     return channel.findall("item")
 
 
-def merge_feed(new_xml, canonical_xml, log):
+def is_prerelease(version):
+    """True for a pre-release version (any '-' suffix: -beta.N, -rc.N, -ci.N), release.yml's PRERELEASE rule."""
+    return "-" in version
+
+
+def merge_feed(new_xml, canonical_xml, log, stable_only=False):
     """The new feed's items folded into the canonical Windows feed's (the one the last release published).
 
     Every canonical item's sparkle:version is rewritten from its shortVersionString with build_version: an item from
@@ -247,10 +262,15 @@ def merge_feed(new_xml, canonical_xml, log):
     shortVersionString or without a sparkle:version is dropped. Then as merge_appcast.py: union, the new item wins a
     tie, newest first (the order WinSparkle compares the four numbers in), the newest KEEP kept. Each rewrite and drop
     is logged. A canonical feed that is not an appcast is an error (nothing is written), never an empty feed.
+
+    stable_only (the stable feed, #2613): every pre-release item, canonical or new, is left out and logged, because
+    WinSparkle 0.9.4 ignores sparkle:channel and would offer it to a stable install. new_xml None: no new item (a
+    beta's run rewrites the stable feed from its canonical alone). canonical_xml None: no published feed yet.
     """
     version_tag = f"{{{SPARKLE}}}version"
     old_items = []
-    for item in _feed_items(canonical_xml, "the canonical feed"):
+    canonical = [] if canonical_xml is None else _feed_items(canonical_xml, "the canonical feed")
+    for item in canonical:
         short = (item.findtext(f"{{{SPARKLE}}}shortVersionString") or "").strip()
         element = item.find(version_tag)
         try:
@@ -265,8 +285,14 @@ def merge_feed(new_xml, canonical_xml, log):
             log(f"rewrote the canonical item {short}: sparkle:version {element.text!r} -> {dotted}")
             element.text = dotted
         old_items.append(item)
+    new_items = [] if new_xml is None else _feed_items(new_xml, "the new feed")
     by_version = {}
-    for item in old_items + _feed_items(new_xml, "the new feed"):  # new last: it wins a tie
+    for item in old_items + new_items:  # new last: it wins a tie
+        if stable_only:
+            short = (item.findtext(f"{{{SPARKLE}}}shortVersionString") or "").strip()
+            if is_prerelease(short):
+                log(f"left the pre-release item {short} out of the stable feed")
+                continue
         by_version[tuple(int(n) for n in item.findtext(version_tag).split("."))] = item
     rss = ET.Element("rss", {"version": "2.0"})
     channel = ET.SubElement(rss, "channel")
@@ -276,15 +302,25 @@ def merge_feed(new_xml, canonical_xml, log):
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True)
 
 
+def _read(path):
+    if path is None:
+        return None
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--installer", required=True)
     ap.add_argument("--version", required=True)
     ap.add_argument("--url", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", required=True, help="the stable feed, appcast-windows.xml (stable items only)")
+    ap.add_argument("--beta-out", required=True, help="the beta feed, appcast-windows-beta.xml (betas and stables)")
     ap.add_argument("--plist", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "Info.plist"))
     ap.add_argument("--public-key", help="dry run only: verify against this base64 public key, not SUPublicEDKey")
-    ap.add_argument("--canonical", help="the published appcast-windows.xml to merge the new item into (merge_feed)")
+    ap.add_argument("--canonical", help="the published stable feed to merge the new item into (merge_feed)")
+    ap.add_argument("--beta-canonical",
+                    help="the published beta feed; without it the beta feed starts from --canonical")
     args = ap.parse_args(argv)
     try:
         build = build_version(args.version)
@@ -301,16 +337,27 @@ def main(argv=None):
             raise AppcastError("the installer's signature does not verify against " + what)
         data = appcast_xml(args.version, args.url, os.path.getsize(args.installer),
                            base64.b64encode(signature).decode())
-        if args.canonical is not None:
-            with open(args.canonical, "rb") as fh:
-                data = merge_feed(data, fh.read(), print)
+        canonical = _read(args.canonical)
+        # The beta feed: betas and stables. Before the first beta feed is published, the stable feed is where the
+        # betas so far were merged (BASE wrote them all into appcast-windows.xml), so it seeds the beta feed.
+        beta_source = _read(args.beta_canonical) if args.beta_canonical is not None else canonical
+        beta = data if beta_source is None else merge_feed(data, beta_source, print)
+        # The stable feed: stable items only. A pre-release run without a published stable feed has nothing to
+        # rewrite and leaves it unwritten (the published one stays); with one, it rewrites it without its betas.
+        stable = None
+        if not is_prerelease(args.version) or canonical is not None:
+            stable = merge_feed(data, canonical, print, stable_only=True)
     except (AppcastError, OSError) as e:
         print(f"windows_appcast: {e}", file=sys.stderr)
         return 1
-    with open(args.out, "wb") as fh:
-        fh.write(data)
-    items = len(_feed_items(data, args.out))
-    print(f"wrote {args.out}: {args.version} (build {build}), signature verified against {what}, {items} item(s)")
+    for path, feed in ((args.beta_out, beta), (args.out, stable)):
+        if feed is None:
+            print(f"did not write {path}: a pre-release without a published stable feed leaves that feed as it is")
+            continue
+        with open(path, "wb") as fh:
+            fh.write(feed)
+        items = len(_feed_items(feed, path))
+        print(f"wrote {path}: {args.version} (build {build}), signature verified against {what}, {items} item(s)")
     return 0
 
 
