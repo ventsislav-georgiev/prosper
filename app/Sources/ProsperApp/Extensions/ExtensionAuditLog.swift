@@ -10,7 +10,8 @@ import Foundation
 /// rotate the grant changes and action lines out of the two generations: per (ext, grant, op, reason) at most one
 /// refused line is written per `refusedWindow`; the ones dropped in between are counted, and the key's next written
 /// refused line carries that count as `dropped`. A user's own answer (op "grant", the first-use strip's Don't Allow) is
-/// never coalesced, nor is any line whose outcome is not "refused".
+/// never coalesced, nor is any line whose outcome is not "refused". #2661 (QA q1677 r2): the count is kept in memory
+/// only, so a dropped count still pending when the extension stops or Prosper quits is never written.
 final class ExtensionAuditLog: @unchecked Sendable {
     static let shared = ExtensionAuditLog()
 

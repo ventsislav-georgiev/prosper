@@ -289,6 +289,28 @@ final class ControlExtensionsGrantsTests: XCTestCase {
         XCTAssertTrue(notices.isEmpty)
     }
 
+    /// #2661 (QA q1677 r3): a coalesced refused line's `dropped` count is in the reply; a line without one has no
+    /// `dropped` key, nor does an edited line whose count is 0 or less.
+    func testAuditCarriesDroppedWhenPresent() async throws {
+        try fixture()
+        let lines = [
+            #"{"ts":"2026-01-01T00:00:00.000Z","ext":"com.example.board","grant":"feed.prs","op":"prs.list","outcome":"refused","detail":"not_granted","dropped":5}"#,
+            #"{"ts":"2026-01-01T00:00:01.000Z","ext":"com.example.board","grant":"feed.prs","op":"prs.list","outcome":"refused","detail":"not_granted"}"#,
+            #"{"ts":"2026-01-01T00:00:02.000Z","ext":"com.example.board","grant":"feed.prs","op":"prs.list","outcome":"refused","dropped":0}"#,
+            #"{"ts":"2026-01-01T00:00:03.000Z","ext":"com.example.board","grant":"feed.prs","op":"prs.list","outcome":"refused","dropped":-3}"#,
+        ]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: audit.fileURL)
+        let reply = await call(registry(), "extensions.audit")
+        guard case .object(let o)? = reply.result, case .array(let rows)? = o["entries"] else { return XCTFail("\(reply)") }
+        XCTAssertEqual(rows.count, 4)
+        let dropped = rows.map { r -> ControlJSON? in
+            guard case .object(let row) = r else { return .string("not an object") }
+            return row["dropped"]
+        }
+        XCTAssertEqual(dropped, [.number(5), nil, nil, nil])
+        XCTAssertTrue(registry().commands["extensions.audit"]?.summary.contains("dropped") == true, "describe names it")
+    }
+
     func testAuditDefaultLimitIsAHundred() async throws {
         try fixture()
         for i in 0..<105 { audit.append(ext: "e", grant: "g", op: "op\(i)", outcome: "ok") }

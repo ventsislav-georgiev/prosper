@@ -33,10 +33,19 @@ final class ExtensionLuaFeedSink: ExtensionPushSink, @unchecked Sendable {
 /// connection dropped) finishes the stream: what was sent before is still handed on, in order, then the task ends; a
 /// send after it is dropped.
 ///
-/// #2660 (QA q1675 n3): the stream keeps at most `bufferLimit` pushes waiting for the handler (sessions.state has no
-/// rate of its own); past it the oldest waiting push is dropped, so a slow handler sees the newest state, in order.
-/// A drop writes at most one os log line per lane (one extension's connection) per `dropLogInterval`, carrying how
-/// many were dropped since the last one; no audit line.
+/// #2660 (QA q1675 n3): the stream keeps at most `bufferLimit` pushes waiting for the handler; past it the oldest
+/// waiting push is dropped, so a slow handler sees the newest state, in order. The hub holds sessions.changed to 4/s,
+/// ccpool.changed to 1/s and sessions.state to 20/s per extension (ExtensionFeedHub), but questions.changed and
+/// prs.changed have no rate of their own, and a handler slower than the sum falls behind: `bufferLimit` is what
+/// bounds the lane. A drop writes at most one os log line per lane (one extension's connection) per
+/// `dropLogInterval`, carrying how many were dropped since the last one; no audit line.
+///
+/// #2661 (QA q1677 r1): a dropped push may be the only sessions.state of a session, which would stay stale in Lua
+/// until the next sessions.changed. So the first drop since the last resync queues one resync after every push
+/// waiting then: a sessions.changed whose payload `resync` builds at that moment (the extension's current
+/// sessions.list, built as the hub builds its sessions.changed; nil: none, and the next drop asks again). The drops
+/// that follow while it waits queue none; a resync that is itself dropped is queued again at the end. No `resync`
+/// (an extension that does not subscribe to sessions.changed): no resync.
 final class ExtensionLuaFeedLane: @unchecked Sendable {
     static let bufferLimit = 256
     static let dropLogInterval: TimeInterval = 60
@@ -46,31 +55,89 @@ final class ExtensionLuaFeedLane: @unchecked Sendable {
         ExtensionLuaFeedLane.logger.notice("lua feed lane \(id, privacy: .public): \(n) push(es) dropped, handler behind")
     }
 
+    /// One waiting element: a hub push, or the resync queued after a drop (its sessions.changed payload).
+    private enum Item: Sendable {
+        case push(event: String, json: String)
+        case resync(json: String)
+    }
+
+    /// #2661: whether a resync waits in the stream. Its own object so the lane's task does not hold the lane.
+    private final class ResyncFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var queued = false   // guarded by `lock`
+
+        /// True when the caller is to queue a resync now: none waits (or the one waiting was just dropped,
+        /// `lostOne`). It then counts as waiting until `release` (taken by the handler, or no payload was built).
+        func claim(lostOne: Bool) -> Bool {
+            lock.withLock {
+                if lostOne { queued = false }
+                if queued { return false }
+                queued = true
+                return true
+            }
+        }
+
+        func release() { lock.withLock { queued = false } }
+    }
+
     private let extensionID: String
-    private let continuation: AsyncStream<(event: String, json: String)>.Continuation
+    private let continuation: AsyncStream<Item>.Continuation
     private let now: @Sendable () -> Date
     private let dropLog: @Sendable (_ extensionID: String, _ dropped: Int) -> Void
+    private let resync: (@Sendable () -> String?)?
+    private let resyncFlag = ResyncFlag()
     private let lock = NSLock()
     private var droppedSinceLog = 0   // guarded by `lock`
     private var lastDropLog: Date?    // guarded by `lock`
 
     init(extensionID: String, handler: @escaping ExtensionLuaFeeds.Handler,
          now: @escaping @Sendable () -> Date = { Date() },
-         dropLog: @escaping @Sendable (_ extensionID: String, _ dropped: Int) -> Void = ExtensionLuaFeedLane.logDrops) {
-        let (stream, continuation) = AsyncStream<(event: String, json: String)>
+         dropLog: @escaping @Sendable (_ extensionID: String, _ dropped: Int) -> Void = ExtensionLuaFeedLane.logDrops,
+         resync: (@Sendable () -> String?)? = nil) {
+        let (stream, continuation) = AsyncStream<Item>
             .makeStream(bufferingPolicy: .bufferingNewest(ExtensionLuaFeedLane.bufferLimit))
         self.extensionID = extensionID
         self.continuation = continuation
         self.now = now
         self.dropLog = dropLog
+        self.resync = resync
+        let flag = resyncFlag
         Task {
-            for await push in stream { await handler(extensionID, push.event, push.json) }
+            for await item in stream {
+                switch item {
+                case .push(let event, let json): await handler(extensionID, event, json)
+                case .resync(let json):
+                    flag.release()   // a drop while this one runs starts the next burst
+                    await handler(extensionID, Event.sessionsChanged.rawValue, json)
+                }
+            }
         }
     }
 
     func send(_ event: String, _ json: String) {
-        guard case .dropped = continuation.yield((event, json)) else { return }
-        noteDrop()
+        guard case .dropped(let lost) = continuation.yield(.push(event: event, json: json)) else { return }
+        dropped(lost)
+    }
+
+    /// `lost` left the full stream: a push is counted; then a resync is queued unless one waits. Queuing it drops one
+    /// more (the stream is full), handled the same way; that one is never the resync just queued (it is the newest),
+    /// so this ends after at most two rounds.
+    private func dropped(_ lost: Item) {
+        var next: Item? = lost
+        while let item = next {
+            next = nil
+            var lostResync = false
+            switch item {
+            case .push: noteDrop()
+            case .resync: lostResync = true
+            }
+            guard let resync, resyncFlag.claim(lostOne: lostResync) else { continue }
+            guard let json = resync() else {
+                resyncFlag.release()
+                continue
+            }
+            if case .dropped(let again) = continuation.yield(.resync(json: json)) { next = again }
+        }
     }
 
     func close() { continuation.finish() }
@@ -168,13 +235,25 @@ final class ExtensionLuaFeeds: @unchecked Sendable {
         }
         for e in add {
             let id = e.holder.id
-            let lane = ExtensionLuaFeedLane(extensionID: id, handler: deliver)
+            // #2661: a lane that drops resyncs with a sessions.changed, so only one that subscribes to it gets one.
+            let resync: (@Sendable () -> String?)? = e.events.contains(.sessionsChanged)
+                ? { [weak self] in self?.resyncPayload(id) } : nil
+            let lane = ExtensionLuaFeedLane(extensionID: id, handler: deliver, resync: resync)
             let sink = ExtensionLuaFeedSink(extensionID: id, deliver: { _, event, json in lane.send(event, json) })
             let conn = hub.register(record: id, sink: sink, holder: { [weak self] in self?.holder(id) })
             let names = Self.events.filter { e.events.contains($0) }.map { JSONValue.string($0.rawValue) }
             _ = hub.subscribe(Request(id: "lua", op: .subscribe, args: .object(["events": .array(names)])), connection: conn)
             lock.withLock { connections[id] = (conn, e.events, lane) }
         }
+    }
+
+    /// #2661: the sessions.changed payload a lane resyncs with after a drop, as JSON text: extension `id`'s current
+    /// sessions.list, built as the hub builds its sessions.changed (its holder now, the event's grant held now, the
+    /// rows its scope covers). nil when it is not live or does not hold the grant (the hub would send it nothing).
+    func resyncPayload(_ id: String) -> String? {
+        guard let holder = holder(id), let grant = ExtensionXPCDispatch.grant(for: .sessionsChanged),
+              feeds.grants.isGranted(holder, grant) else { return nil }
+        return Self.text(feeds.sessionsList(holder))
     }
 
     /// One host.feed.* call of extension `extensionID`: the result as JSON text, or the error code Lua gets as

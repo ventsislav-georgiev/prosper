@@ -91,6 +91,24 @@ private final class DropLogRecorder: @unchecked Sendable {
     var record: @Sendable (String, Int) -> Void { { [self] id, n in lock.withLock { _got.append((id, n)) } } }
 }
 
+/// #2661: a lane's resync payloads: "R1", "R2", ... by call; the calls listed in `nils` return nil (none built).
+private final class ResyncSource: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    private let nils: Set<Int>
+    init(nils: Set<Int> = []) { self.nils = nils }
+    var calls: Int { lock.withLock { n } }
+    var next: @Sendable () -> String? {
+        { [self] in
+            let k = lock.withLock { () -> Int in
+                n += 1
+                return n
+            }
+            return nils.contains(k) ? nil : "R\(k)"
+        }
+    }
+}
+
 /// The rig: sources, store, clock, and a hub whose pushes run in place (on the connection's queue, synchronously).
 private struct FeedRig {
     let src: FeedSources
@@ -577,6 +595,142 @@ final class ExtensionLuaFeedsPushTests: XCTestCase {
         XCTAssertEqual(logs.got.map(\.n), [1, 4])
         XCTAssertTrue(logs.got.allSatisfy { $0.id == ext })
         lane.close()
+    }
+
+    /// #2661 (QA q1677 r1): the first drop queues one sessions.changed resync after every push waiting then; the drops
+    /// that follow while it waits queue none; once the handler took it, the next burst gets its own.
+    func testADropResyncsOnceAfterTheBacklog() {
+        let rec = DeliverRecorder(), gate = LaneGate(), gate2 = LaneGate(), resyncs = ResyncSource()
+        defer { gate.release(); gate2.release() }
+        let lane = ExtensionLuaFeedLane(extensionID: ext, handler: { id, event, json in
+            rec.deliver(id, event, json)
+            if event == "p0" { await gate.wait() }
+            if event == "q0" { await gate2.wait() }
+        }, dropLog: { _, _ in }, resync: resyncs.next)
+        lane.send("p0", "0")
+        XCTAssertTrue(rec.waitFor("p0"), "the lane's task holds p0: nothing is waiting")
+        for i in 1...300 { lane.send("p\(i)", "\(i)") }
+        XCTAssertEqual(resyncs.calls, 1, "one resync for the burst, not one per drop")
+        gate.release()
+        XCTAssertTrue(rec.waitFor("p300"))
+        usleep(50_000)
+        // p257 dropped p1 and queued the resync, which dropped p2; p258...p300 dropped p3...p45 and wait after it.
+        XCTAssertEqual(rec.got.map(\.event),
+                       ["p0"] + (46...257).map { "p\($0)" } + ["sessions.changed"] + (258...300).map { "p\($0)" })
+        XCTAssertEqual(rec.of("sessions.changed"), ["R1"])
+
+        lane.send("q0", "")
+        XCTAssertTrue(rec.waitFor("q0"))
+        for i in 1...(ExtensionLuaFeedLane.bufferLimit + 1) { lane.send("q\(i)", "") }
+        gate2.release()
+        XCTAssertTrue(rec.waitFor("sessions.changed", 2), "a later burst resyncs again")
+        XCTAssertEqual(resyncs.calls, 2)
+        XCTAssertEqual(rec.of("sessions.changed").last, "R2")
+        XCTAssertTrue(rec.got.allSatisfy { $0.id == ext })
+        lane.close()
+    }
+
+    /// #2661: a resync that is itself dropped (the handler still behind) is built again and queued at the end; its
+    /// drop is not counted as a push dropped.
+    func testADroppedResyncIsQueuedAgainAndNotCounted() {
+        let clock = FeedClock(), rec = DeliverRecorder(), gate = LaneGate(), logs = DropLogRecorder()
+        let resyncs = ResyncSource()
+        defer { gate.release() }
+        let lane = ExtensionLuaFeedLane(extensionID: ext, handler: { id, event, json in
+            rec.deliver(id, event, json)
+            if event == "p0" { await gate.wait() }
+        }, now: { Date(timeIntervalSince1970: clock.t) }, dropLog: logs.record, resync: resyncs.next)
+        lane.send("p0", "0")
+        XCTAssertTrue(rec.waitFor("p0"))
+        // p257 queues R1 (p1, p2 dropped); p258...p512 drop p3...p257; p513 drops R1, and R2 queued drops p258.
+        for i in 1...513 { lane.send("p\(i)", "") }
+        XCTAssertEqual(resyncs.calls, 2)
+        clock.t += ExtensionLuaFeedLane.dropLogInterval
+        lane.send("x", "")   // drops p259 and flushes the count
+        XCTAssertEqual(logs.got.map(\.n).reduce(0, +), 259, "p1...p259: the pushes dropped, not R1")
+        gate.release()
+        XCTAssertTrue(rec.waitFor("x"))
+        usleep(50_000)
+        XCTAssertEqual(rec.got.map(\.event), ["p0"] + (260...513).map { "p\($0)" } + ["sessions.changed", "x"])
+        XCTAssertEqual(rec.of("sessions.changed"), ["R2"])
+        lane.close()
+    }
+
+    /// #2661: when no resync payload is built (nil), nothing is queued and the next drop asks again.
+    func testAResyncNotBuiltIsAskedForAgain() {
+        let rec = DeliverRecorder(), gate = LaneGate(), resyncs = ResyncSource(nils: [1])
+        defer { gate.release() }
+        let lane = ExtensionLuaFeedLane(extensionID: ext, handler: { id, event, json in
+            rec.deliver(id, event, json)
+            if event == "p0" { await gate.wait() }
+        }, dropLog: { _, _ in }, resync: resyncs.next)
+        lane.send("p0", "0")
+        XCTAssertTrue(rec.waitFor("p0"))
+        for i in 1...(ExtensionLuaFeedLane.bufferLimit + 2) { lane.send("p\(i)", "") }
+        XCTAssertEqual(resyncs.calls, 2)
+        gate.release()
+        XCTAssertTrue(rec.waitFor("sessions.changed"))
+        usleep(50_000)
+        // p257 dropped p1 (no resync built); p258 dropped p2 and queued R2, which dropped p3.
+        XCTAssertEqual(rec.got.map(\.event), ["p0"] + (4...258).map { "p\($0)" } + ["sessions.changed"])
+        XCTAssertEqual(rec.of("sessions.changed"), ["R2"])
+        lane.close()
+    }
+
+    /// #2661: floods `events`' connection with ccpool.changed while its handler holds the first push, then lets it go;
+    /// what the handler got.
+    private func flood(_ r: FeedRig, _ events: Set<Event>) -> DeliverRecorder {
+        let rec = DeliverRecorder(), gate = LaneGate()
+        defer { gate.release() }
+        r.src.pool = CCPoolStatus(running: true, port: 1, accounts: [])
+        r.feeds.reconcile([entry(events)]) { id, event, json in
+            rec.deliver(id, event, json)
+            if rec.got.count == 1 { await gate.wait() }
+        }
+        for _ in 0...ExtensionLuaFeedLane.bufferLimit + 10 {
+            r.clock.t += ExtensionFeedHub.ccpoolInterval
+            r.hub.ccpoolDidChange()
+        }
+        gate.release()
+        _ = rec.waitFor("ccpool.changed", ExtensionLuaFeedLane.bufferLimit)
+        usleep(100_000)
+        return rec
+    }
+
+    /// #2661: through reconcile, a lane that drops resyncs with the extension's current sessions.list as the hub
+    /// builds it: only the rows its scope covers, as they are when the drop happened.
+    func testAFloodedLaneResyncsWithTheScopedRowsNow() throws {
+        let r = rig()
+        r.store.grantFeeds(holder)
+        XCTAssertTrue(r.store.setScope(holder, .feedSessions, .names(["docs"])))
+        defer { r.feeds.reconcile([], deliver: { _, _, _ in }) }
+        r.src.rows = [FeedRig.row("api", group: "work"), FeedRig.row("docs", state: "working")]
+        let rec = flood(r, [.sessionsChanged, .ccpoolChanged])
+        XCTAssertEqual(rec.of("sessions.changed").count, 1, "one resync for the flood")
+        let v = try JSONDecoder().decode(JSONValue.self, from: Data(try XCTUnwrap(rec.of("sessions.changed").last).utf8))
+        XCTAssertEqual(v, r.hub.feeds.sessionsList(holder), "the sessions.changed shape, scoped")
+        guard case .array(let rows)? = v["rows"] else { return XCTFail("no rows") }
+        XCTAssertEqual(rows.compactMap { $0["name"]?.stringValue }, ["docs"], "only what the scope covers")
+        XCTAssertEqual(rows.first?["state"]?.stringValue, "working", "the rows as they are now")
+        XCTAssertTrue(rec.got.allSatisfy { $0.id == ext })
+    }
+
+    /// #2661: no resync for an extension that does not subscribe to sessions.changed, nor for one without the
+    /// feed.sessions grant (the hub would send it no sessions.changed either).
+    func testNoResyncWithoutTheEventOrTheGrant() {
+        let unsubscribed = rig()
+        unsubscribed.store.grantFeeds(holder)
+        defer { unsubscribed.feeds.reconcile([], deliver: { _, _, _ in }) }
+        let a = flood(unsubscribed, [.ccpoolChanged])
+        XCTAssertGreaterThanOrEqual(a.of("ccpool.changed").count, ExtensionLuaFeedLane.bufferLimit, "the flood arrived")
+        XCTAssertEqual(a.of("sessions.changed").count, 0, "not subscribed")
+
+        let ungranted = rig()
+        XCTAssertTrue(ungranted.store.setGrant(holder, .feedCCPool, true))
+        defer { ungranted.feeds.reconcile([], deliver: { _, _, _ in }) }
+        let b = flood(ungranted, [.sessionsChanged, .ccpoolChanged])
+        XCTAssertGreaterThanOrEqual(b.of("ccpool.changed").count, ExtensionLuaFeedLane.bufferLimit, "the flood arrived")
+        XCTAssertEqual(b.of("sessions.changed").count, 0, "feed.sessions not held")
     }
 
     /// The sink drops bytes that are not a push.

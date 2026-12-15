@@ -213,7 +213,8 @@ enum ControlExtensions {
         }
     }
 
-    /// extensions.audit{id?, limit?}: the audit log's last `limit` lines (default 100, 1...10,000), oldest first.
+    /// extensions.audit{id?, limit?}: the audit log's last `limit` lines (default 100, 1...10,000), oldest first. A
+    /// field the line does not carry (session, detail, dropped) is absent.
     static func audit(_ args: [String: ControlJSON]) throws -> ControlJSON {
         // The registry's validate has checked the types (id a string, limit a number) before this runs.
         var id: String?
@@ -232,6 +233,9 @@ enum ControlExtensions {
                                             "op": .string(c(e.op)), "outcome": .string(c(e.outcome))]
             if let s = e.session { o["session"] = .string(c(s)) }
             if let d = e.detail { o["detail"] = .string(c(d)) }
+            // #2661 (QA q1677 r3): a coalesced refused line's count. The log writes only counts of 1 or more, so an
+            // edited line's 0 or less is left out like any other field it should not carry.
+            if let n = e.dropped, n > 0 { o["dropped"] = .number(Double(n)) }
             return .object(o)
         }
         return .object(["entries": .array(lines)])
@@ -283,7 +287,7 @@ extension ControlRegistry {
             try ControlExtensions.revoke(args, changes: reg.changes)
         })
         r.register(ControlCommand(name: "extensions.audit",
-                                  summary: "The extensions' audit log, oldest first: entries [{ts, ext, grant, op, session, outcome, detail}]. Message text is never logged, only its length.",
+                                  summary: "The extensions' audit log, oldest first: entries [{ts, ext, grant, op, session, outcome, detail, dropped}] (dropped: on a refused line, how many like it were left out since the last one; absent when none). Message text is never logged, only its length.",
                                   args: ["id": ControlArg(type: "string", summary: "only this extension's lines (an id from extensions.list); every extension's when absent"),
                                          "limit": ControlArg(type: "number", summary: "the last this many lines, 1 to 10000 (default 100)")],
                                   mutates: false) { _, args in try ControlExtensions.audit(args) })
