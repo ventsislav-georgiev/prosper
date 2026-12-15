@@ -311,6 +311,10 @@ grant returns `nil, "not_granted"`, the same pattern as today's refused calls (P
 | `ccpool.status` / `ccpool.changed` | today's shape `{running, port, current, accounts:[{label, state, until}]}` | pull and push | `feed.ccpool` | ≤ 1/s |
 | `forge.prs` / `forge.detail{url}` | not planned: forge access goes through the resident helper (section 9) | | | |
 
+The ledger file follows the `feed.ledger` grant: any revoke of it (the switch, Revoke all, ctl, uninstall, untrust,
+an update that stops asking for it) clears the file, and Settings offers the file only while the grant is on. An Undo
+of a revoke restores the grant but not the file, so the user picks it again (#2664).
+
 `SessionRow` is the full `--ls-json` row as Atrium decodes it (A:plugins/built-in/AtriumDchFeed/SessionRow.swift:33-57,
 83-86): `name, alias, state, state_reason, activity_epoch, agents, cwd, group, harness, shells, subagents, meta,
 clients, passive_clients, cols, rows`, plus `host` for a remote session. Two fields are always **removed**:
