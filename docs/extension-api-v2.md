@@ -202,9 +202,10 @@ Prosper.
   (`identifier "eu.illegible.prosper"`) and Prosper's own leaf certificate (`certificate leaf = H"<sha1 of Prosper's
   signing certificate>"`), not only the team. With route 1 (section 7) every Marketplace extension is signed under
   Prosper's team, so a team-only requirement would let a same-team extension check in as the host. Route 1 signs
-  extensions with the same certificate as Prosper, so the leaf pin only shuts out the team's other certificates; the
-  `identifier` pin is what separates the host, and it holds because the Marketplace does the signing and refuses any
-  id under `eu.illegible.prosper.*` (section 7). A sandboxed client would still
+  extensions with a dedicated certificate (section 7), so the leaf pin alone refuses an extension's `checkIn`; the
+  `identifier` pin, with the Marketplace refusing any id under `eu.illegible.prosper.*`, is defence in depth. The pin
+  is computed by `bundle.sh` from the signing identity at signing time, never checked in, since it changes when
+  Prosper's certificate is renewed. A sandboxed client would still
   need the `com.apple.security.temporary-exception.mach-lookup.global-name` entitlement for the name (not run: the
   spike's client was unsandboxed, as mode (b) allows).
 - **Verifying the peer.** On every new connection Prosper reads the peer's audit token, not its pid, and checks the
@@ -475,8 +476,8 @@ part of the same in-process check as the team and identifier. The peer check is 
 `anchor apple generic and certificate leaf[subject.OU] = "<Prosper's team>" and identifier "<app_bundle_id>"`.
 
 Every route 1 extension is signed under Prosper's team, so two rules follow. The broker's `checkIn` requirement pins
-Prosper's own bundle id and its own leaf certificate, not only the team (section 3, mode (b)). Extensions share that
-certificate, so the bundle id pin is the one that keeps an extension from checking in as the host. And the peer check's `identifier` is the only thing that separates one extension from another,
+Prosper's own bundle id and its own leaf certificate, not only the team (section 3, mode (b)). Extensions are signed with
+their own dedicated certificate, so the leaf pin refuses them, and the bundle id pin backs it up. And the peer check's `identifier` is the only thing that separates one extension from another,
 so the Marketplace keeps `app_bundle_id` and `appex_bundle_id` unique across all listings (a second listing may not
 claim an id another listing holds) and refuses any id in Prosper's own namespace, `eu.illegible.prosper.*`.
 
