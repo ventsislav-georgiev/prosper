@@ -78,10 +78,13 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   landed list (PA:AgentIsland/SessionFeed.swift). `DchActionRunner` (PA:AgentIsland/AgentIslandActions.swift).
   `DchFollows` (PA:Server/DchCtl.swift:520).
 - **AppKit/SwiftUI coupling.** Step 2 (#2642) moved the pure parts out of the UI files: `AgentSession` and the
-  poller have Foundation-only files, and `AgentState.color` (SwiftUI) stays in AgentIslandModel.swift as an
-  extension. `DchCommand` has its own file (Foundation and `os`), apart from the phone server's `NSImage`
-  pasteboard path in `DchConnection.swift`. Even the clean `SessionBackend.swift` names UI types:
-  `AgentTerminalController.passiveDch` and `AgentIsland.controlMinimum` (step 2c).
+  poller have Foundation-only files, and `AgentState.color` (SwiftUI) lives with its main reader, as an extension
+  in PA:AgentIsland/AgentIslandView.swift:9-20. `DchCommand` has its own file (Foundation and `os`), apart from the
+  phone server's `NSImage` pasteboard path in `DchConnection.swift`. `SessionBackend.swift` names no UI type
+  (step 2c): `DchListRow` and its siblings are in PA:Server/DchListRow.swift, `AgentIsland.listEnv` in
+  PA:AgentIsland/AgentIslandCommands.swift, the version minimums in `DchCommand`, the X-ray gate in
+  `XrayTabs.gate(_:shim:)`. The guard row `EngineHostTests.testTheSessionBackendFilesNameNoUIType` reads those
+  eight files with comments and strings stripped, and fails on `AppKit`/`SwiftUI` imports or a UI type name.
   The feed is `SessionFeed` (Foundation only); `AgentIslandController`, a `@MainActor` class that also owns the
   notch panel, click monitors and screen observers, starts and stops it in `reload()` and `teardown()` and observes
   it through `SessionFeed.onList`. The `--follow` stream is wired in `SessionFeed.start`.
@@ -89,7 +92,7 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
   (AgentIslandModel.swift), `DchFollows.shared`, `DchSessionServer.shared` (PA:Server/DchSessionServer.swift:95),
   `DchOwnerCheck.shared` (PA:Server/DchOwnerCheck.swift:89).
 - **Paths and resources.** The bundled dch is `Bundle.main.resourceURL/dch` (AgentIslandController.swift:2158-2162;
-  DchCommand.swift:36-39). It writes dch's own config file, `~/.config/dch/config` or `$DCH_CONFIG`
+  DchCommand.swift:49-52). It writes dch's own config file, `~/.config/dch/config` or `$DCH_CONFIG`
   (PA:AgentIsland/DchConfigWriter.swift:1-30). The #2378 master move restarts every local master older than the
   bundled dch onto it (AgentIslandController.swift:2247-2249; AgentIslandActions.swift:614-645).
 - **Launch wiring.** AppDelegate sets `extLive`, `onSessions` and `onRowDetails` and calls `reload()`
