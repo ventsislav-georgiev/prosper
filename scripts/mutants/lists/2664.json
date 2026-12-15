@@ -1,6 +1,6 @@
 {
  "entry": 2664,
- "filter": "ExtensionModeBNativeTests",
+ "filter": "ExtensionModeBNativeTests|ExtensionLedgerPathsRevokeTests",
  "mutants": [
   {
    "name": "helper-never-clears",
@@ -81,6 +81,70 @@
    "new": "luaRequested: lookup(id)?.holder.requested)",
    "expect": "killed",
    "note": "testTheAddFlowsRemoveClearsTheLedgerPath"
+  },
+  {
+   "name": "revoke-grant-check-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "                      grants.contains(Grant.feedLedger.rawValue) else { return }\n",
+   "new": "                      !grants.isEmpty else { return }\n",
+   "expect": "killed",
+   "note": "testRevokingAnotherGrantKeepsThePath"
+  },
+  {
+   "name": "revoke-store-scope-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "object: revokes, queue: nil)",
+   "new": "object: nil, queue: nil)",
+   "expect": "killed",
+   "note": "testARevokeOnADifferentStoreWithTheSameIdKeepsThePath"
+  },
+  {
+   "name": "revoke-clear-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "                self?.set(id, nil)\n",
+   "new": "                _ = id\n",
+   "expect": "killed",
+   "note": "testRevokingFeedLedgerClearsThePathAndStopsTheWatch, testTheAddFlowsRemoveWithNoPathStoreStillClearsThePath"
+  },
+  {
+   "name": "revoke-observer-on-default-center",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "revokeObserver = center.addObserver(forName:",
+   "new": "revokeObserver = NotificationCenter.default.addObserver(forName:",
+   "expect": "killed",
+   "note": "every clear row of ExtensionLedgerPathsRevokeTests (they post on a private center)"
+  },
+  {
+   "name": "init-prune-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "            if kept.count != table.count {\n",
+   "new": "            if false {\n",
+   "expect": "killed",
+   "note": "testANewPathStorePrunesPathsWhoseGrantIsGoneAndPersistsIt"
+  },
+  {
+   "name": "init-prune-keeps-ungranted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "revokes.entry($0.key, .feedLedger)?.granted == true }",
+   "new": "revokes.entry($0.key, .feedLedger) != nil }",
+   "expect": "killed",
+   "note": "testANewPathStorePrunesPathsWhoseGrantIsGoneAndPersistsIt (the revoked id keeps an entry with granted false)"
+  },
+  {
+   "name": "ledger-row-ignores-grant",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionGrantsModel.swift",
+   "old": " && store.isGranted(holder, .feedLedger)\n",
+   "new": "\n",
+   "expect": "killed",
+   "note": "testTheSettingsLedgerRowNeedsTheGrantOn"
+  },
+  {
+   "name": "revoke-observer-not-removed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": "        if let revokeObserver { revokeCenter?.removeObserver(revokeObserver) }\n",
+   "new": "",
+   "expect": "survives",
+   "note": "the observer holds self weakly, so a leaked registration only costs a token on the center; no row can see it"
   }
  ]
 }

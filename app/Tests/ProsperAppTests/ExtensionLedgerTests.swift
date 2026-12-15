@@ -564,6 +564,7 @@ final class ExtensionLedgerTests: XCTestCase {
         let store = ExtensionGrantStore(defaults: scratchDefaults("ledger-settings-grants"), center: NotificationCenter())
         let log = ExtensionAuditLog(directory: tempDir("ledger-settings-audit"))
         let h = GrantHolder(id: ext, trusted: true, isSystem: false, requested: [.feedLedger])
+        XCTAssertTrue(store.setGrant(h, .feedLedger, true))   // #2664: the row needs the grant on
         let model = ExtensionGrantsModel(holder: h, store: store, log: log, center: NotificationCenter(), ledgerPaths: paths)
         XCTAssertTrue(model.showsLedgerFile)
         XCTAssertTrue(model.ledgerPath == nil)

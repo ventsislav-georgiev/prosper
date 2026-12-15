@@ -15,15 +15,24 @@ import SQLite3
 /// (SecretPaths.denies) or one inside ~/.claude. Thread-safe: the feed reads it off main. `listener` runs after a
 /// change with the record id (the ledger feed re-watches that record's file).
 final class ExtensionLedgerPaths: @unchecked Sendable {
-    static let shared = ExtensionLedgerPaths()
+    static let shared = ExtensionLedgerPaths(revokes: ExtensionGrantStore.shared)
     static let storeKey = "extensionLedgerPaths"
 
     private let store: UserDefaults
     private let lock = NSLock()
     private var table: [String: String]                    // guarded by `lock`
     private var listener: (@Sendable (String) -> Void)?    // guarded by `lock`
+    /// #2664 (QA q1702 n1, r1): the didRevoke observation of one grant store, on the center that store posts on; both
+    /// set once in init, removed in deinit.
+    private let revokeCenter: NotificationCenter?
+    private var revokeObserver: NSObjectProtocol?
 
-    init(defaults: UserDefaults = Preferences.defaults) {
+    /// `revokes`: the grant store whose didRevoke this observes (posted on `center`, the one that store was made with):
+    /// a revoke that takes feed.ledger from a record clears that record's path, whatever route took the grant (Settings'
+    /// Remove, an update that stops asking, the Grants switch, Revoke all, ctl). nil: no observation. Only that store's
+    /// notifications count (a different store's revoke of the same id is not this one's).
+    init(defaults: UserDefaults = Preferences.defaults, revokes: ExtensionGrantStore? = nil,
+         center: NotificationCenter = .default) {
         store = defaults
         if let data = defaults.data(forKey: Self.storeKey),
            let t = try? JSONDecoder().decode([String: String].self, from: data) {
@@ -31,6 +40,33 @@ final class ExtensionLedgerPaths: @unchecked Sendable {
         } else {
             table = [:]
         }
+        if let revokes {
+            // A revoke that landed before this store existed (it is lazy) was missed: a stored path with no
+            // feed.ledger grant in `revokes` goes now, and the result is persisted.
+            let kept = table.filter { revokes.entry($0.key, .feedLedger)?.granted == true }
+            if kept.count != table.count {
+                table = kept
+                if kept.isEmpty {
+                    defaults.removeObject(forKey: Self.storeKey)
+                } else if let data = try? JSONEncoder().encode(kept) {
+                    defaults.set(data, forKey: Self.storeKey)
+                }
+            }
+            revokeCenter = center
+            revokeObserver = center.addObserver(forName: ExtensionGrantStore.didRevoke, object: revokes, queue: nil) {
+                [weak self] note in
+                guard let id = note.userInfo?["id"] as? String,
+                      let grants = note.userInfo?["grants"] as? [String],
+                      grants.contains(Grant.feedLedger.rawValue) else { return }
+                self?.set(id, nil)
+            }
+        } else {
+            revokeCenter = nil
+        }
+    }
+
+    deinit {
+        if let revokeObserver { revokeCenter?.removeObserver(revokeObserver) }
     }
 
     func setListener(_ l: (@Sendable (String) -> Void)?) { lock.withLock { listener = l } }

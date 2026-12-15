@@ -311,8 +311,11 @@ final class ExtensionGrantsModel: ObservableObject {
     static let ledgerSetReason = "ledger file set in Settings"
     static let ledgerClearedReason = "ledger file cleared in Settings"
 
-    /// The "Ledger file…" row shows: a trusted user extension that requests feed.ledger.
-    var showsLedgerFile: Bool { holder.trusted && !holder.isSystem && holder.requested.contains(.feedLedger) }
+    /// The "Ledger file…" row shows: a trusted user extension that requests feed.ledger and holds it now (#2664: a stored
+    /// path never outlives its grant, so a file cannot be picked while the grant is off).
+    var showsLedgerFile: Bool {
+        holder.trusted && !holder.isSystem && holder.requested.contains(.feedLedger) && store.isGranted(holder, .feedLedger)
+    }
 
     /// "Ledger file…": the chooser, then `setLedgerFile` with what was picked (nil: cancelled).
     func pickLedgerFile() {
@@ -351,6 +354,7 @@ final class ExtensionGrantsModel: ObservableObject {
     private func refusal(_ grant: Grant) -> String {
         if holder.isSystem { return ExtensionGrantText.builtIn }
         if !holder.trusted { return ExtensionGrantText.untrusted }
+        if holder.requested.contains(grant) { return "\(grant.rawValue) is off: switch it on first" }
         return "\(grant.rawValue) is not requested by this extension"
     }
 
