@@ -7,6 +7,7 @@ import ProsperEngineKernel
 import Network
 import os.log
 import ProsperCore
+import ProsperTerminal
 
 /// Wire protocol between DchTerm and `DchSessionServer`. Length-prefixed binary
 /// frames over a raw TCP connection (both ends are ours, so no HTTP/WebSocket

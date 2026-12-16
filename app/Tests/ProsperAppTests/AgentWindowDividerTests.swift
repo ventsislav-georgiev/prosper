@@ -4,6 +4,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 
 /// #900 (#831 B2 step 5a; spec 3.3, 7.5, 7.6, 8.1, 14.2 WINCH): the dividers by mouse, split gate on only. The hit area
 /// (the 1 pt line widened to 6·s, clipped to its split), a live drag through setRatio that saves once at its end, a

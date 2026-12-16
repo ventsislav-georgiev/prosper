@@ -76,8 +76,12 @@ final class ExtensionReservedIDTests: XCTestCase {
         let shortcuts = (fm.enumerator(at: sources.deletingLastPathComponent().appendingPathComponent("ProsperShortcuts"), includingPropertiesForKeys: nil)?
             .allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
         XCTAssertTrue(shortcuts.contains { $0.lastPathComponent == "KeyCombo.swift" }, "the scan read ProsperShortcuts' sources")
+        // #2682: ProsperTerminal's too.
+        let terminal = (fm.enumerator(at: sources.deletingLastPathComponent().appendingPathComponent("ProsperTerminal"), includingPropertiesForKeys: nil)?
+            .allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(terminal.contains { $0.lastPathComponent == "PtyChild.swift" }, "the scan read ProsperTerminal's sources")
         let app = (fm.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
-        for url in app + kernel + dch + shortcuts where url.pathExtension == "swift" {
+        for url in app + kernel + dch + shortcuts + terminal where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
                 .filter { !$0.drop(while: { $0 == " " }).hasPrefix("//") }.joined(separator: "\n")
             for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {

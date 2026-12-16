@@ -93,7 +93,10 @@ final class AgentPoolGuardTests: XCTestCase {
         // #2694: ProsperShortcuts too (a component of its own; it never reaches the pool).
         let shortcuts = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperShortcuts"))
         XCTAssertTrue(shortcuts.contains { $0.lastPathComponent == "KeyCombo.swift" }, "the guard read ProsperShortcuts' sources")
-        for f in swiftFiles(under: sourcesDir) + kernel + dch + shortcuts where !f.path.contains("/AgentPool/") {
+        // #2682: ProsperTerminal too (the pty and the attach parts; it never reaches the pool).
+        let terminal = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperTerminal"))
+        XCTAssertTrue(terminal.contains { $0.lastPathComponent == "PtyChild.swift" }, "the guard read ProsperTerminal's sources")
+        for f in swiftFiles(under: sourcesDir) + kernel + dch + shortcuts + terminal where !f.path.contains("/AgentPool/") {
             let text = try String(contentsOf: f, encoding: .utf8)
             for m in symbol.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 hits.insert("\(f.lastPathComponent): \((text as NSString).substring(with: m.range))")

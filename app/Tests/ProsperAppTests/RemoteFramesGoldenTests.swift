@@ -4,6 +4,7 @@ import Network
 import os.log
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #776: docs/protocol/golden's fixtures against a real DchSessionServer on 127.0.0.1, on a

@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1178: dch 1.66.0 serve parity of the 0x2e watch stream. Driven in process through DchConnection.ingest,

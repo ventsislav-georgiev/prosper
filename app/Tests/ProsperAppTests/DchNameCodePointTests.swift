@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #879: dch 1.55.0's cp_ctl (v1.57.0 rframe.c:70-81) also counts the bidi marks U+200E, U+200F, U+061C and

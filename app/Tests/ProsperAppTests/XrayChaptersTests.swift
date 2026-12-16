@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1389 (#1346 P6 step B): X-ray's Prompts and Responses tabs for a Terminal-mode pane and a remote session, read from

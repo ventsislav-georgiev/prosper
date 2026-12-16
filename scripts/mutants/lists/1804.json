@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "1804-no-held-slave",
-   "file": "app/Sources/ProsperApp/Server/PtyChild.swift",
+   "file": "app/Sources/ProsperTerminal/PtyChild.swift",
    "old": "        slaveFD = aslave\n",
    "new": "        close(aslave)\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "1804-no-login-tty",
-   "file": "app/Sources/ProsperApp/Server/PtyChild.swift",
+   "file": "app/Sources/ProsperTerminal/PtyChild.swift",
    "old": "            if login_tty(aslave) != 0 { _exit(1) }   // like forkpty; else the held slave means no EOF ever\n",
    "new": "\n",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "1804-login-tty-check-inverted",
-   "file": "app/Sources/ProsperApp/Server/PtyChild.swift",
+   "file": "app/Sources/ProsperTerminal/PtyChild.swift",
    "old": "if login_tty(aslave) != 0 { _exit(1) }",
    "new": "if login_tty(aslave) == 0 { _exit(1) }",
    "expect": "killed",

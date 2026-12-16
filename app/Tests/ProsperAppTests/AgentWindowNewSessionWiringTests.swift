@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #847 P1b: the New session form and the title row's [>_] New shell and [+] New session, wired into the Agent

@@ -2,6 +2,7 @@ import AppKit
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1538, #1895 (operator 2026-11-23: no edit mode): on a layout the person made, a pick of a session it shows focuses that

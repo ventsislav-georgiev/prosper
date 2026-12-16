@@ -2,6 +2,7 @@ import AppKit
 import ProsperDCH
 import Combine
 import CryptoKit
+import ProsperTerminal
 
 // #1109 (design #1105 D13, riders R7, R8, R9; OQ-118 Q2, Q3): Edit in a terminal. The editor named by the
 // Settings field, else the login shell's VISUAL or EDITOR, runs in a dch session the Text Viewer window shows.

@@ -1,6 +1,7 @@
 import Foundation
 import ProsperDCH
 import ProsperExtensionKit
+import ProsperTerminal
 
 // #2671 (Atrium port GAP-6): sessions.read {name, recent}, one plain-text read of a live session's last lines, so an
 // extension that wants a session's scrollback once does not hold a terminal.attach stream open. Behind terminal.read

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1555: with a client dch >= 1.62.0 the remote list comes from one `dch --ls-json --remote --follow` child while the

@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #850: dch 1.46.1+ serve refuses a session_id-shaped new name (attach/create, v1.57.0 serve.c:1007-1012) and

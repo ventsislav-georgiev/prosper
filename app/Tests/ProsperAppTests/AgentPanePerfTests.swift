@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #2077 (phase 1, measure only): the main-thread time of the Agent Sessions window's pane and X-ray drawer operations,

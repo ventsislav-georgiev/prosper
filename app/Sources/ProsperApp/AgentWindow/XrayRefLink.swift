@@ -1,6 +1,7 @@
 import AppKit
 import ProsperDCH
 import SwiftUI
+import ProsperTerminal
 
 // #1418 (#1356 step 4, spec 5.1): clickable refs. Each ref dch marks `underline` gets a dotted underline and a
 // prosper-xray link (the chapter card's answer text); a click opens the ref card (XrayRefPopover) through the window's presenter.

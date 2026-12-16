@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #2500: agents.switch (AgentWindowModel.select) records its steps as their own floored ops, as term.drain and

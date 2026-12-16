@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #2373 (operator 2026-12-03, the 10 ms rule as the person sees it): each shown X-ray tab is timed from its show to

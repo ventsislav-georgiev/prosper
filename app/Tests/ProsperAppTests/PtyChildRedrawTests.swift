@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 
 /// PtyChild.redraw() must force a repaint a Node/Ink TUI cannot ignore: a real
 /// size jiggle (rows-1, then restore) — two genuine SIGWINCHes with CHANGED

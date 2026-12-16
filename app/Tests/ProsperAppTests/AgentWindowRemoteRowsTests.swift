@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #836 step A (#822 P3): sessions on other machines from `dch --ls-json --remote`, in an "Other machines" section,

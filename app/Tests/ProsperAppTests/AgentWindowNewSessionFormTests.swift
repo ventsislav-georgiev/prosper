@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1370 (#847 P1d part 3), #1820 (the Sidekick row gone): the New session form's Prompt disclosure and editor, the New shell guard,

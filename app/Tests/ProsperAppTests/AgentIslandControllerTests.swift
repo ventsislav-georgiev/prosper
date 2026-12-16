@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #2360 (stalls R1): the island's 1 s apply. Lists that pile up behind a busy main thread land once (one apply, one

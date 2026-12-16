@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1477 (spec 15 C, 11.2): local terminal panes in splits, model half. Every pane terminal is on recorders (no dch, no

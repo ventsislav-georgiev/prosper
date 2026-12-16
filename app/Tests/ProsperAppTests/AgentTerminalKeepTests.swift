@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1782 (#1778 R1): a pane keeps its last `keptSessions` sessions attached; a switch back swaps the kept surface in with

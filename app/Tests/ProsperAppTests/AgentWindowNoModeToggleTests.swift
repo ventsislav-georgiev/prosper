@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1471: Terminal is the only pane mode. No mode toggle (Command-T, the Go menu), a stored Transcript choice changes

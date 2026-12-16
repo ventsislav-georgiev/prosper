@@ -1,0 +1,62 @@
+{
+ "entry": 2682,
+ "filter": "TerminalTargetTests|TOMLGuardTests",
+ "mutants": [
+  {
+   "name": "T1-remote-host-prefix",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
+   "old": "key.dir.hasPrefix(\"@\") ? String(key.dir.dropFirst()) : nil",
+   "new": "key.dir.hasPrefix(\"#\") ? String(key.dir.dropFirst()) : nil",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheAttachArgvIsTheTargetsOwn: remoteHost of the @mini key is nil and the remote attach runs the local argv"
+  },
+  {
+   "name": "T2-local-socket-dir-dropped",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
+   "old": "        env[\"DCH_SOCKET_DIR\"] = key.dir\n",
+   "new": "",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheAttachArgvIsTheTargetsOwn: the local spawn's env has no DCH_SOCKET_DIR"
+  },
+  {
+   "name": "T3-release-writes-nothing",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
+   "old": "if !h.isEmpty { self.child?.write(h) }",
+   "new": "if h.isEmpty { self.child?.write(h) }",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testTheWriterHoldsAndReleasesThroughTheChildSeam: the held [1, 2] never reach the child"
+  },
+  {
+   "name": "T4-pty-imports-appkit",
+   "file": "app/Sources/ProsperTerminal/PtyChild.swift",
+   "old": "import Darwin\nimport Foundation\n",
+   "new": "import AppKit\nimport Darwin\nimport Foundation\n",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testProsperTerminalImportsNoUIAndNamesNoAppKitType: AppKit is not an allowed import"
+  },
+  {
+   "name": "T5-writer-public",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
+   "old": "package final class AgentTerminalWriter: @unchecked Sendable {",
+   "new": "public final class AgentTerminalWriter: @unchecked Sendable {",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testProsperTerminalDeclaresNothingPublic (and the declared-types set in the moved-files row)"
+  },
+  {
+   "name": "T6-target-depends-on-ghostty",
+   "file": "app/Package.swift",
+   "old": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", .product(name: \"ProsperCore\", package: \"Core\")]",
+   "new": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", .product(name: \"ProsperCore\", package: \"Core\"), .product(name: \"GhosttyTerminal\", package: \"libghostty-spm\")]",
+   "expect": "killed",
+   "note": "TerminalTargetTests.testThePackageWiresProsperTerminalAsAnInternalTarget: the dependency list is exactly the kernel, ProsperDCH and ProsperCore"
+  },
+  {
+   "name": "T7-toml-scan-skips-terminal",
+   "file": "app/Tests/ProsperAppTests/TOMLGuardTests.swift",
+   "old": "            if url.path.contains(\"/Sources/ProsperTerminal/\") { terminal += 1 }   // #2682: and ProsperTerminal\n",
+   "new": "",
+   "expect": "killed",
+   "note": "TOMLGuardTests.testNoSourceBypassesTheGuard: the scan-read-ProsperTerminal count stays 0"
+  }
+ ]
+}

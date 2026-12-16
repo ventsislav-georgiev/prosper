@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 
 /// #517: Prosper.app runs with cwd "/", so a phone-created session started its shell
 /// there. PtyChild chdirs the child to `cwd` (default: home) before exec, and falls
@@ -94,7 +95,7 @@ final class PtyChildTests: XCTestCase {
     func testForkedChildBridgesNoSwiftString() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/ProsperApp/Server/PtyChild.swift"), encoding: .utf8)
+            .appendingPathComponent("Sources/ProsperTerminal/PtyChild.swift"), encoding: .utf8)
         let start = try XCTUnwrap(source.range(of: "if child == 0 {"))
         let end = try XCTUnwrap(source.range(of: "_exit(127)", range: start.upperBound..<source.endIndex))
         let code = source[start.upperBound..<end.lowerBound].split(separator: "\n")

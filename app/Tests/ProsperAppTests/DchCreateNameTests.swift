@@ -3,6 +3,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #877: the 0x01 attach / 0x02 create name checks of dch serve's on_attach, in its order (serve.c:990-1011

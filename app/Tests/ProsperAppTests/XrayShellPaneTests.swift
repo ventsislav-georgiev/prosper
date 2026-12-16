@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 
 /// #2196 (operator 2026-11-30: "the whole new right sidebar is only for agentic sessions from claude and codex only"): a
 /// shell pane (a live session AgentKind.of names no agent for) has no X-ray: no header button, no menu item, the key

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1491: a pane's title is a menu button: a popover list of the sidebar's live rows (History left out) with a search

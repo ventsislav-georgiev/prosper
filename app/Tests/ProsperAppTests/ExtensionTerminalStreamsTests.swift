@@ -2,6 +2,7 @@ import Foundation
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #2630 4a: passive terminal streams (docs/extension-api-v2.md section 5) through the dispatch, with an injected

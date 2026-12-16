@@ -18,9 +18,9 @@
   },
   {
    "name": "queue-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "    func hold() { queue.async { if self.held == nil { self.held = [] } } }",
-   "new": "    func hold() {}",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
+   "old": "    package func hold() { queue.async { if self.held == nil { self.held = [] } } }",
+   "new": "    package func hold() {}",
    "expect": "killed"
   },
   {

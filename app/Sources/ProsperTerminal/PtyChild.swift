@@ -9,7 +9,7 @@ import Foundation
 /// key handling behave exactly as in a terminal. Output is pumped on a dedicated
 /// thread with back-pressure (the next read waits until the previous chunk is
 /// handed off), so a fast stream (Claude Code) can't run the process out of memory.
-final class PtyChild: @unchecked Sendable {
+package final class PtyChild: @unchecked Sendable {
     private var masterFD: Int32 = -1
     /// #1804: the parent's own slave fd, closed after the reap. With it open, the child's exit waits for the master
     /// to read its output; without it, Darwin flushes unread output ~0.6 s after the last slave close (EOF, 0 bytes).
@@ -28,14 +28,14 @@ final class PtyChild: @unchecked Sendable {
     private var lastRows = 24
     private var jiggling = false
     /// Test seam (#212): true from redraw()'s shrink until its delayed restore has run.
-    var isJiggling: Bool { lock.withLock { jiggling } }
+    package var isJiggling: Bool { lock.withLock { jiggling } }
     /// How the read loop ended, e.g. "EIO after 12 bytes" (#1942). Set before onExit, so a test reads it there.
     private var _endReason = ""
-    var endReason: String { lock.withLock { _endReason } }
+    package var endReason: String { lock.withLock { _endReason } }
 
-    enum PtyError: Error { case forkFailed }
+    package enum PtyError: Error { case forkFailed }
 
-    init(exe: String, args: [String], env: [String: String], cols: Int, rows: Int,
+    package init(exe: String, args: [String], env: [String: String], cols: Int, rows: Int,
          cwd: String = NSHomeDirectory(),
          signal: @escaping @Sendable (pid_t, Int32) -> Void = { _ = Darwin.kill($0, $1) },
          scheduleRestore: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = {
@@ -97,7 +97,7 @@ final class PtyChild: @unchecked Sendable {
     }
 
     /// Start the output pump + the SIGCHLD-free reaper. Idempotent-ish: call once.
-    func run() {
+    package func run() {
         let thread = Thread { [weak self] in self?.pump() }
         thread.stackSize = 1 << 20
         thread.start()
@@ -146,7 +146,7 @@ final class PtyChild: @unchecked Sendable {
     }
 
     /// Write client keystrokes / pasted bytes to the pty. Partial writes are looped.
-    func write(_ bytes: [UInt8]) {
+    package func write(_ bytes: [UInt8]) {
         let fd = lock.withLock { masterFD }
         guard fd >= 0 else { return }
         var off = 0
@@ -163,7 +163,7 @@ final class PtyChild: @unchecked Sendable {
     /// Push a new window size; dch's client gets SIGWINCH and forwards MSG_WINCH.
     /// The size record and the ioctl stay under one lock so redraw()'s restore
     /// can never interleave and leave the pty at a stale size.
-    func resize(cols: Int, rows: Int) {
+    package func resize(cols: Int, rows: Int) {
         lock.lock()
         defer { lock.unlock() }
         guard masterFD >= 0 else { return }
@@ -186,12 +186,12 @@ final class PtyChild: @unchecked Sendable {
     /// :1134-1149); an older one ignores it, SIGURG's default. Sent under the lock and only while !done:
     /// reap() sets done under this lock before its waitpid, the only reap of this pid, so the pid is still
     /// this child (at worst a zombie), never one the system has handed to another process.
-    func redraw() { redraw(rearm: false) }
+    package func redraw() { redraw(rearm: false) }
 
     /// #1793: the client's pid while it runs (dch's `--passive`/`--active <name> --pid` names it); nil once reaped.
-    var clientPid: pid_t? { lock.withLock { !done && pid > 0 ? pid : nil } }
+    package var clientPid: pid_t? { lock.withLock { !done && pid > 0 ? pid : nil } }
 
-    func redraw(rearm: Bool) {
+    package func redraw(rearm: Bool) {
         lock.lock()
         defer { lock.unlock() }
         guard !done else { return }
@@ -229,7 +229,7 @@ final class PtyChild: @unchecked Sendable {
     /// size per session, so a leak doesn't just waste a process: it narrows the session
     /// for the phone actually looking at it. Hence the escalation. The client is a leaf —
     /// the master daemon and everything running inside the session are untouched.
-    func terminate() {
+    package func terminate() {
         lock.lock()
         let alreadyDone = done
         let p = pid

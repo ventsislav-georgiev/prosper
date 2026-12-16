@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #896 (#822 P4): the "Sized for another window · Fit here" chip (dch ask 1) and the automatic reconnect of a remote

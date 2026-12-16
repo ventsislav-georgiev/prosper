@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1472: X-ray in Terminal mode (no transcript to jump in): a Prompts or Responses row (a click, or Return: the row's

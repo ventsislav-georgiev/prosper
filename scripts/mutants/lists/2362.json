@@ -28,7 +28,7 @@
   },
   {
    "name": "2362-first-waits",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
    "old": "guard let last = lastTake else { return 0 }",
    "new": "guard let last = lastTake else { return Double(frameNs) / 1e9 }",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2362-empty-take-stamps",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
    "old": "if !out.isEmpty { lastTake = now() }",
    "new": "lastTake = now()",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2362-whole-frame",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
    "old": ": Double(frameNs - elapsed) / 1e9",
    "new": ": Double(frameNs) / 1e9",
    "expect": "killed",

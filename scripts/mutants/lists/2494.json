@@ -123,14 +123,14 @@
   },
   {
    "name": "B19",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
    "old": "guard remoteHost(key) == nil, let shim else { return attach(key, cols: cols, rows: rows) }",
    "new": "guard remoteHost(key) == nil, let shim, shim.path.isEmpty else { return attach(key, cols: cols, rows: rows) }",
    "expect": "killed"
   },
   {
    "name": "B20",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalAttach.swift",
    "old": "guard let n, args.first != \"attach\" else { return self }",
    "new": "guard let n else { return self }",
    "expect": "killed"

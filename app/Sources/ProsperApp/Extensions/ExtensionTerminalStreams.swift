@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import os
 import ProsperExtensionKit
+import ProsperTerminal
 
 // #2630 4a: docs/extension-api-v2.md section 5, terminal attach, PASSIVE streams only. `terminal.attach{session, cols,
 // rows, mode}` behind `terminal.read` spawns the Agents window's own attach (AgentTerminalSpawn.backendAttach: a dch

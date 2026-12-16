@@ -6,6 +6,7 @@ import IOSurface
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #822 P1: the Agent Sessions window's terminal. The controller runs on fakes (a recorded spawn,

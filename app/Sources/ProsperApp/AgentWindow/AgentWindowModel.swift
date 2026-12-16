@@ -4,6 +4,7 @@ import ProsperEngineKernel
 import Combine
 import Foundation
 import SwiftUI
+import ProsperTerminal
 
 // #797 Agent window D1: the sidebar of every dch session and the one conversation
 // model behind the detail pane. Fed only by Agent Island's store (its poller is

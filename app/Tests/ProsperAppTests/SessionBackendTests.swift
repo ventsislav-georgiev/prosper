@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 import ProsperEngineKernel
 @testable import ProsperDCH
 

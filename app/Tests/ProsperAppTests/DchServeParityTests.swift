@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #885: parity with dch serve 1.58.0. 0x07 re-arms the attached dch client with SIGURG after the jiggle

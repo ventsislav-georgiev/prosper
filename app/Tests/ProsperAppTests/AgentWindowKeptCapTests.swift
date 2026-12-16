@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #1790: the window's kept clients (#1782) under one cap across its panes, held through the hide (#1784's grace) at zero

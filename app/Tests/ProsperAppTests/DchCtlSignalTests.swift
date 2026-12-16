@@ -3,6 +3,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 
 /// QA #729 F1: a ctl's dch gets one SIGTERM per request, whatever edge comes after the cut (a 0x34, a close,
 /// a server stop), as dch serve (conn_end cuts only an uncut ctl, serve.c:1827-1828@v1.54.0; a stop only moves

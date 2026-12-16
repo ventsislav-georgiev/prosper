@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperTerminal
 @testable import ProsperDCH
 
 /// #891 (OQ-86, "Yes, keep everything"): a theme, accent, light or dark, opacity, frost or UI-size change re-themes the

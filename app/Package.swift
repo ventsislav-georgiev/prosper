@@ -155,6 +155,14 @@ let package = Package(
             name: "ProsperLedger",
             dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")]
         ),
+        // #2682 (docs/prosper-as-library.md section 3 step 6, phase 6a): the Terminal component, an internal target (no
+        // product; `package` access): PtyChild and the Foundation-only attach parts (the child seam, the attach argv, the
+        // inbox, the writer). The kernel, ProsperDCH (DchCommand, the shim backend, AgentSessionKey) and ProsperCore only:
+        // never GhosttyTerminal (phase 6c), AppKit, SwiftUI or ProsperApp (TerminalTargetTests pins that).
+        .target(
+            name: "ProsperTerminal",
+            dependencies: ["ProsperEngineKernel", "ProsperDCH", .product(name: "ProsperCore", package: "Core")]
+        ),
         // The actual app.
         .executableTarget(
             name: "ProsperApp",
@@ -177,6 +185,8 @@ let package = Package(
                 "ProsperShortcuts",
                 // #2684: the Ledger component (section 3 step 10).
                 "ProsperLedger",
+                // #2682: the Terminal component (section 3 step 6, phase 6a).
+                "ProsperTerminal",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -282,7 +292,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),
