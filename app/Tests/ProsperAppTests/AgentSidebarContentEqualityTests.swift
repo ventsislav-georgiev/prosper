@@ -20,8 +20,9 @@ extension AgentWindowD1Tests {
 
     /// The real sidebar column (the column, the shell, the content) hosted offscreen over `names` (idle, no group).
     @MainActor
-    func columnRig(_ names: [String]) -> (AgentIslandStore, AgentWindowModel, NSWindow, () -> Void) {
-        let st = store(names.enumerated().map { session($1, .idle, ago: Double($0 + 1) * 10) })
+    /// `tag`: see rowTag (#2696, QA q1757: a row count sees only its own rig's rows).
+    func columnRig(_ names: [String], tag: String = "") -> (AgentIslandStore, AgentWindowModel, NSWindow, () -> Void) {
+        let st = store(names.enumerated().map { rigSession($1, .idle, ago: Double($0 + 1) * 10, tag: tag) })
         let m = windowModel(st)
         _ = fakeTerminal(m)
         m.setVisible(true)
@@ -38,10 +39,11 @@ extension AgentWindowD1Tests {
     @MainActor
     func testSessionSwitchEvaluatesNoCutSidebarBody() {
         withCachePrefs {
-            let (_, m, win, spin) = columnRig(["s1", "s2", "s3", "s4", "s5", "s6"])
+            let tag = rowTag()   // #2696: only this rig's rows are counted
+            let (_, m, win, spin) = columnRig(["s1", "s2", "s3", "s4", "s5", "s6"], tag: tag)
             defer { win.contentView = nil; win.close(); m.close() }
             withCutBodies { cut in
-                withRowBodies { rows in
+                withRowBodies(tag: tag) { rows in
                     m.click(live("s1"))
                     spin()
                     _ = cut()   // the first draw happened at hosting, before the probe; what the first click drew
