@@ -57,12 +57,11 @@ public actor ProsperTerminalStream {
     }
 
     private func read(_ pushes: AsyncStream<ProsperExtensionClient.TerminalPush>) {
-        Task { [weak self] in
-            for await p in pushes {
-                guard let self else { return }
-                await self.take(p)
-            }
-            await self?.finish()
+        // Holds self strongly (QA q1736 r1): a caller keeping only `updates` still gets acks and a finish; the Task
+        // ends when `pushes` finishes (detach or the connection's end), so the cycle does not outlive the stream.
+        Task {
+            for await p in pushes { await self.take(p) }
+            await self.finish()
         }
     }
 
