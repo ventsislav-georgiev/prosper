@@ -83,13 +83,22 @@ package final class AgentPoolLifecycle: @unchecked Sendable {
         armReprobe()
     }
 
+    /// #2700 (QA q1774): the pid whose watch last fired. It is not watched again until the status leaves
+    /// .heldByAgentPool or names another pid: a pid that is no live local process (a forwarded or containerized ccpool
+    /// reporting its own namespace pid) fires at once, and re-watching it would probe back to back. On `queue` only.
+    private var fired: pid_t?
+
     private func watchHolderExit() {
         var pid: pid_t?
         if case .heldByAgentPool(let p?) = service.status, p > 1, p != Int(getpid()) { pid = pid_t(exactly: p) }
+        if pid != fired { fired = nil }
+        if pid != nil, pid == fired { pid = nil }
         guard pid != watched?.pid else { return }
         watched?.cancel()
         watched = nil
-        guard let pid else { return }
+        // The take-over's own checks (AgentPoolService.takeOver): only a process of this user that listens on the port is
+        // watched; anything else waits for the 10 s re-probe (armed while .heldByAgentPool).
+        guard let pid, service.config.ownedByUser(pid), service.config.listensOn(pid, service.config.port) else { return }
         let cancel = service.config.watchExit(pid) { [weak self] in self?.holderExited(pid) }
         watched = (pid, cancel)
     }
@@ -99,6 +108,7 @@ package final class AgentPoolLifecycle: @unchecked Sendable {
             guard watched?.pid == pid else { return }
             watched?.cancel()
             watched = nil
+            fired = pid
             service.logger.note(nil, "the ccpool that held the port exited; probing again")
             settleNow(restart: false)
             watchHolder()

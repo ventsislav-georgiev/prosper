@@ -14,8 +14,12 @@ final class AgentPoolExitWatches: @unchecked Sendable {
     private var fires: [pid_t: @Sendable () -> Void] = [:]
     var watched: [pid_t] { lock.withLock { _watched } }
     var cancelled: [pid_t] { lock.withLock { _cancelled } }
+    private var _gone = false
+    /// QA q1774: every pid watched is gone already, so the watch fires inside watch() (kqueue delivers ESRCH as NOTE_EXIT).
+    var gone: Bool { get { lock.withLock { _gone } } set { lock.withLock { _gone = newValue } } }
     func watch(_ pid: pid_t, _ fire: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
-        lock.withLock { _watched.append(pid); fires[pid] = fire }
+        let now = lock.withLock { _watched.append(pid); fires[pid] = fire; return _gone }
+        if now { fire() }
         return { [self] in lock.withLock { _cancelled.append(pid) } }
     }
     func exit(_ pid: pid_t) { lock.withLock { fires[pid] }?() }
@@ -76,7 +80,7 @@ final class AgentPoolClientModeTests: XCTestCase {
     }
 
     private func config(port: UInt16, probe: AgentPoolProbeScript, client: Bool, watches: AgentPoolExitWatches? = nil,
-                        timers: AgentPoolReprobeTimers? = nil) -> AgentPoolServiceConfig {
+                        timers: AgentPoolReprobeTimers? = nil, owned: Bool = true, listens: Bool = true) -> AgentPoolServiceConfig {
         var cfg = AgentPoolServiceConfig()
         cfg.port = port
         cfg.upstream = dead
@@ -85,14 +89,23 @@ final class AgentPoolClientModeTests: XCTestCase {
         cfg.ownedByUser = { _ in false }
         cfg.signal = { _, _ in false }
         cfg.clientMode = client
-        if let watches { cfg.watchExit = { watches.watch($0, $1) } }
+        if let watches {
+            // QA q1774: only a holder of this user that listens on the port is watched. The rows with an exit-watch
+            // recorder name a local holder unless they say otherwise (the take-over's fake signal still refuses).
+            cfg.ownedByUser = { _ in owned }
+            cfg.listensOn = { _, _ in listens }
+            cfg.parentPid = { _ in nil }
+            cfg.watchExit = { watches.watch($0, $1) }
+        }
         if let timers { cfg.every = { timers.every($0, $1, $2) } }
         return cfg
     }
 
     private func service(port: UInt16, probe: AgentPoolProbeScript, client: Bool, watches: AgentPoolExitWatches? = nil,
-                         timers: AgentPoolReprobeTimers? = nil, logger: AgentPoolCapturingLogger = AgentPoolCapturingLogger()) -> AgentPoolService {
-        AgentPoolService(config: config(port: port, probe: probe, client: client, watches: watches, timers: timers),
+                         timers: AgentPoolReprobeTimers? = nil, logger: AgentPoolCapturingLogger = AgentPoolCapturingLogger(),
+                         owned: Bool = true, listens: Bool = true) -> AgentPoolService {
+        AgentPoolService(config: config(port: port, probe: probe, client: client, watches: watches, timers: timers,
+                                        owned: owned, listens: listens),
                          store: AgentPoolStore(directory: tempDir("cm").appendingPathComponent("ccpool")),
                          secrets: AgentPoolMemorySecrets(), logger: logger)
     }
@@ -220,6 +233,43 @@ final class AgentPoolClientModeTests: XCTestCase {
         XCTAssertEqual(watches2.watched, [4343], "the take-over's answer is watched")
         XCTAssertTrue(life2.quit(timeout: 5))
         XCTAssertEqual(watches2.cancelled, [4343], "the quit ends the watch")
+    }
+
+    /// QA q1774: a holder pid that is no live local process fires its watch at once. That is one more settle, not a
+    /// loop: the fired pid is not watched again while the same pid holds the port (the 10 s re-probe covers it).
+    func testAWatchThatFiresAtOnceSettlesOnceAndIsNotRewatched() async throws {
+        let watches = AgentPoolExitWatches()
+        watches.gone = true
+        let log = AgentPoolCapturingLogger()
+        let probe = AgentPoolProbeScript([.ccpool(pid: 4242, impl: "python")])
+        let svc = service(port: fakePort, probe: probe, client: false, watches: watches, logger: log)
+        try svc.store.addAccount(label: "api", token: "tok-api", secrets: svc.secrets)
+        let life = AgentPoolLifecycle(service: svc)
+        life.live = true
+        await life.settle()
+        await life.settle()   // the same serial queue: after the exit's settle
+        await life.settle()
+        XCTAssertEqual(svc.status, .heldByAgentPool(pid: 4242))
+        XCTAssertEqual(log.lines.filter { $0.contains("exited; probing again") }.count, 1, "one extra settle, no loop")
+        XCTAssertEqual(probe.calls, 4, "three settles and the exit's one")
+        XCTAssertEqual(watches.watched, [4242], "the fired pid is not watched again")
+        XCTAssertTrue(life.quit(timeout: 5))
+    }
+
+    /// QA q1774: as the take-over, only a ccpool of this user that listens on the port is watched.
+    func testAHolderNotOwnedOrNotListeningIsNotWatched() async throws {
+        for (owned, listens) in [(false, true), (true, false)] {
+            let watches = AgentPoolExitWatches()
+            let svc = service(port: fakePort, probe: AgentPoolProbeScript([.ccpool(pid: 4242, impl: "python")]), client: false,
+                              watches: watches, owned: owned, listens: listens)
+            try svc.store.addAccount(label: "api", token: "tok-api", secrets: svc.secrets)
+            let life = AgentPoolLifecycle(service: svc)
+            life.live = true
+            await life.settle()
+            XCTAssertEqual(svc.status, .heldByAgentPool(pid: 4242))
+            XCTAssertEqual(watches.watched, [], "owned \(owned), listens \(listens): nothing is watched")
+            XCTAssertTrue(life.quit(timeout: 5))
+        }
     }
 
     /// The hand-over (OQ-251): a client-mode host's running pool stops when Prosper.app takes the owner lock, re-probes and

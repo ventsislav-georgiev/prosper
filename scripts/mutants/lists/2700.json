@@ -315,6 +315,30 @@
    "note": "AgentPoolClientModeTests.testAnEndedWatchIsIgnoredAndTakeOverAndQuitKeepItCurrent: the quit leaves the watch (cancelled [])"
   },
   {
+   "name": "watch-not-owned",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "guard let pid, service.config.ownedByUser(pid), service.config.listensOn",
+   "new": "guard let pid, service.config.listensOn",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderNotOwnedOrNotListeningIsNotWatched: a pid of another user is watched ([4242])"
+  },
+  {
+   "name": "watch-not-listening",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "service.config.ownedByUser(pid), service.config.listensOn(pid, service.config.port) else { return }",
+   "new": "service.config.ownedByUser(pid) else { return }",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderNotOwnedOrNotListeningIsNotWatched: a pid not listening on the port is watched ([4242])"
+  },
+  {
+   "name": "watch-fired-again",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        if pid != nil, pid == fired { pid = nil }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAWatchThatFiresAtOnceSettlesOnceAndIsNotRewatched: the gone pid is re-watched and fires again (a probe loop: more than one exit log line)"
+  },
+  {
    "name": "keeper-any-identity",
    "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
    "old": "        guard pool.keeperPeerIdentity == PoolConfig.keeperAppIdentifier else { return nil }\n",
