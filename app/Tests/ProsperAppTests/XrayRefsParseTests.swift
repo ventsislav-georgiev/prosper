@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1415 (#1356 step 1): the `refs` of `dch --xray <n> --json` (dch README "Refs"). Literal JSON, no dch, no process.
 final class XrayRefsParseTests: XCTestCase {

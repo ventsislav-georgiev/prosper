@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 
 /// #1480: a file path in a terminal link (Cmd-click) opens in the Text Viewer, never in another app.
 /// `resolve` is pure (text + the session's folder + a home seam -> a standardized file URL);

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1415 (#1356 step 1): the Refs tab behind gate A (XrayPanels.refsTab, restored by every row). A fake runner answers
 /// by form with literal JSON, the clock is injected and the ticks are called by hand. No dch, no window, no key posted.

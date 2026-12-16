@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "local-reader-start-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "        if first != nil { Perf.end(\"xray.reader.start\", start) }\n",
    "new": "        _ = start\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "remote-line-start-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "        if first != nil { Perf.end(\"xray.reader.start\", sp) }   // #2519: the spawn to its first line (none: no op)\n",
    "new": "        _ = sp\n",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "local-reader-start-without-first-line",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "        if first != nil { Perf.end(\"xray.reader.start\", start) }\n",
    "new": "        Perf.end(\"xray.reader.start\", start)\n",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "remote-line-start-without-first-line",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "        if first != nil { Perf.end(\"xray.reader.start\", sp) }   // #2519: the spawn to its first line (none: no op)\n",
    "new": "        Perf.end(\"xray.reader.start\", sp)\n",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "local-ask-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "            if let op = a.op { Perf.end(a.name, op) }   // #2519: its end line is in\n",
    "new": "            _ = a.op\n",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "remote-ask-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "                if let op { Perf.end(name, op) }\n",
    "new": "                _ = op\n",
    "expect": "killed",
@@ -52,24 +52,24 @@
   },
   {
    "name": "local-ask-kind-from-session",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": "        let name = XrayRequests.askOp(argv.dropFirst().first), timed = XrayPanels.firstFill.get()   // #2519: the flag after the session\n",
-   "new": "        let name = XrayRequests.askOp(argv.first), timed = XrayPanels.firstFill.get()\n",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
+   "old": "        let name = XrayRequestForms.askOp(argv.dropFirst().first), timed = XrayReads.firstFill.get()   // #2519: the flag after the session\n",
+   "new": "        let name = XrayRequestForms.askOp(argv.first), timed = XrayReads.firstFill.get()\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },
   {
    "name": "local-ask-first-fill-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": ", timed = XrayPanels.firstFill.get()   // #2519: the flag after the session\n",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
+   "old": ", timed = XrayReads.firstFill.get()   // #2519: the flag after the session\n",
    "new": ", timed = true\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"
   },
   {
    "name": "remote-ask-first-fill-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": "        let sp = XrayPanels.firstFill.get() ? Perf.begin(op) : nil\n",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
+   "old": "        let sp = XrayReads.firstFill.get() ? Perf.begin(op) : nil\n",
    "new": "        let sp: PerfOp? = Perf.begin(op)\n",
    "expect": "killed",
    "filter": "XrayReaderPerfTests"

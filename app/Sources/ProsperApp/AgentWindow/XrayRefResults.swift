@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #1567 (X-ray C1, spec 5.8): one window's --ref results, keyed (session target, ref, mode, scope); the oldest use goes

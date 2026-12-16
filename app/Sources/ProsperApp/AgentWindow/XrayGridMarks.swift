@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import Combine
 import GhosttyTerminal
 import SwiftUI

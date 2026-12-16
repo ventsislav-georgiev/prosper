@@ -876,7 +876,8 @@ final class XrayPanels: ObservableObject {
     /// #2519: bound true around a read that serves a tab's first fill (the open's reads; a shown tab's first read while it
     /// is not ready: XrayPanelModel.firstFill): its ask ("xray.ask.<kind>", XrayRequests) and decode ("xray.decode.<kind>")
     /// are timed, unfloored. Every other read (the steady polls, a person's search or ref) is not timed.
-    nonisolated static let firstFill = TaskLocal<Bool>(wrappedValue: false)
+    /// #2695: ProsperDCH's one TaskLocal (XrayReads.firstFill), so the readers there see this binding.
+    nonisolated static let firstFill = XrayReads.firstFill
 
     /// The product's: the shared runCapturingBoth, bounded like a Remote Terminal call. Never under XCTest (rows put a
     /// fake here; no row runs a real dch).

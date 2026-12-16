@@ -1,4 +1,5 @@
 import Darwin
+import ProsperDCH
 import Foundation
 import ProsperExtensionKit
 

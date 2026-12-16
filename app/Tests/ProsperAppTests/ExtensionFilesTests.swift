@@ -2,6 +2,7 @@ import Foundation
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2631: refs.list and files.open (docs/extension-api-v2.md section 4) over a fake refs source, fake rows, a scratch
 /// grant store and temp dirs only: SecretPaths.home points at a temp home with a fake secret root (.ssh) and a fake

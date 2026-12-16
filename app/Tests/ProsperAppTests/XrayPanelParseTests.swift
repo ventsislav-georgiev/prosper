@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2091: the open read's and the polls' answers are parsed off the main thread (XrayPanelModel.parsed); the main actor
 /// takes the parsed values only. The parse equals the main-actor apply's, a parse on the main thread is counted

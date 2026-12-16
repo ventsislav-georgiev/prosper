@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1760 (was #1432's popover rows): the product presenter is a Prosper card panel, never an NSPopover. Its `order`
 /// seam is a recorder here: no panel is ever ordered front or made key; resign-key (a click outside) is posted for the

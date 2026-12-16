@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1625 (dch #516, 1.113.0 `--since`): the "since you were last here" recap: the parse pinned to dch's shape (fixture
 /// Tests/Fixtures/dch-xray-since, from dch README v1.113.0:2135, fakes only), the 30 min gap, the version gate, the

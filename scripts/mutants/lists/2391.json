@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "kept-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "kept: o.keys.contains(\"kept_ms\"),",
    "new": "kept: false,",
    "expect": "killed",
@@ -20,9 +20,9 @@
   },
   {
    "name": "gate-lowered",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
-   "old": "nonisolated static let keptDch = [1, 280, 0]",
-   "new": "nonisolated static let keptDch = [1, 279, 0]",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
+   "old": "package static let keptDch = [1, 280, 0]",
+   "new": "package static let keptDch = [1, 279, 0]",
    "expect": "killed",
    "note": "keptDch lowered to 1.279.0, which never sends kept_ms"
   },

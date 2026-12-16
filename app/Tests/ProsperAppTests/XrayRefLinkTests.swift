@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1418 (#1356 step 4): clickable refs in Transcript mode, gate B. Literal JSON, a fake dch runner, an injected clock,
 /// a fake presenter (XrayRefPopoverTests.Cards); views laid out in NSHostingViews that are never in a window. No click,

@@ -53,7 +53,7 @@
   },
   {
    "name": "form_ungated",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "return since && rest.count == 3",
    "new": "return rest.count == 3",
    "expect": "killed"

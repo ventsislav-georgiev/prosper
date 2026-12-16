@@ -11,21 +11,21 @@
   },
   {
    "name": "refused2-status",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "        case \"refused\" where e == 2: return nil",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "max-groups-unbounded",
-   "file": "app/Sources/ProsperApp/AgentWindow/XraySearch.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XraySearchParse.swift",
    "old": ".dropFirst().prefix(maxGroups)",
    "new": ".dropFirst()",
    "expect": "killed"
   },
   {
    "name": "max-groups-off-by-one",
-   "file": "app/Sources/ProsperApp/AgentWindow/XraySearch.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XraySearchParse.swift",
    "old": "maxGroups = 64",
    "new": "maxGroups = 65",
    "expect": "killed"

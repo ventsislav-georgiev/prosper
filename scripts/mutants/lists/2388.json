@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2388-route-in-order",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "let id = Int32(r)\n",
    "new": "let id = asks.keys.min() ?? Int32(r)\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2388-one-ask-at-a-time",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "static let maxAsks = 8\n",
    "new": "static let maxAsks = 1\n",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2388-refused-not-cold",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "case \"refused\", \"lost\", \"busy\": return nil",
    "new": "case \"lost\", \"busy\": return nil",
    "expect": "killed",

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1760: open-to-first-frame of the ref card, offscreen (a never-shown window, cacheDisplay): the stream parse, the
 /// context, the hosted card on Mentions laid out and drawn once. A timing row: it prints, it asserts no time. The same

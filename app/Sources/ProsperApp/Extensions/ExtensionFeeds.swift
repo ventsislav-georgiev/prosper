@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperExtensionKit
 
 // #2626: phase 1d of docs/extension-api-v2.md section 4, the host FEEDS over the mode (b) connection: sessions.list,

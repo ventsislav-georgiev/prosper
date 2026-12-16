@@ -18,28 +18,28 @@
   },
   {
    "name": "m3-no-cancel-write",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "await withTaskCancellationHandler { await answer(child, id, op, sp) } onCancel: { child.write(Self.cancel(id)) }",
    "new": "await withTaskCancellationHandler { await answer(child, id, op, sp) } onCancel: { }",
    "expect": "killed"
   },
   {
    "name": "m4-lost-keeps-exit",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "case \"lost\": return (7, Data())",
    "new": "case \"lost\": return (Int32(clamping: e), Data())",
    "expect": "killed"
   },
   {
    "name": "m5-busy-is-exit",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "case \"busy\": return nil",
    "new": "case \"busy\": return (Int32(clamping: e), out)",
    "expect": "killed"
   },
   {
    "name": "m6-no-ready-check",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "guard o?[\"ready\"] is [String: Any] else {",
    "new": "guard o != nil || o == nil else {",
    "expect": "killed"
@@ -53,7 +53,7 @@
   },
   {
    "name": "m8-dial-per-request",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "        if let child { return child }\n        let sp = Perf.begin(\"xray.reader.start\")   // #2519\n        guard let c = spawn(path, [\"--xray\", name,",
    "new": "\n        let sp = Perf.begin(\"xray.reader.start\")   // #2519\n        guard let c = spawn(path, [\"--xray\", name,",
    "expect": "killed"

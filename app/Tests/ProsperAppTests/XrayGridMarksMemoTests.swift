@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 extension XrayGridMarksTests {
     /// #1655: a hop that runs the compute and its apply at once, on main (the rigs' rows read the marks right after).

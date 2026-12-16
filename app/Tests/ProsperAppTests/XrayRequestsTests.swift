@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1561 (Phase H, X-R b): the warm `dch --xray host:name --requests --json` connection (XrayRequests.swift) through
 /// a fake child with scripted NDJSON and a recorder cold run. A private XrayPanels and NotificationCenter; no dch, no

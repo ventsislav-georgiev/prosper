@@ -4,21 +4,21 @@
  "mutants": [
   {
    "name": "ref-cache-ignores-changed",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefs.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefsParse.swift",
    "old": "if let key, !changed.contains(key), let hit = cache.rows[key]",
    "new": "if let key, let hit = cache.rows[key]",
    "expect": "killed"
   },
   {
    "name": "ref-cache-never-hits",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefs.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefsParse.swift",
    "old": "if let key, !changed.contains(key), let hit = cache.rows[key]",
    "new": "if let key, false, let hit = cache.rows[key]",
    "expect": "killed"
   },
   {
    "name": "ref-cache-keeps-twice-keys",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRefs.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRefsParse.swift",
    "old": "for key in twice { next.removeValue(forKey: key) }",
    "new": "_ = twice",
    "expect": "killed"

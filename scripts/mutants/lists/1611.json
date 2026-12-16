@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "scope-gate-off",
-   "file": "app/Sources/ProsperApp/AgentWindow/XraySearch.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XraySearchParse.swift",
    "old": "static func scoped(_ version: [Int]?) -> Bool { version.map { DchCommand.isAtLeast($0, scopeMinimum) } ?? false }",
    "new": "static func scoped(_ version: [Int]?) -> Bool { false }",
    "expect": "killed"
@@ -18,14 +18,14 @@
   },
   {
    "name": "resort-by-time",
-   "file": "app/Sources/ProsperApp/AgentWindow/XraySearch.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XraySearchParse.swift",
    "old": "hits: h.hits, more: g[\"more\"]",
    "new": "hits: h.hits.sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }, more: g[\"more\"]",
    "expect": "killed"
   },
   {
    "name": "keep-empty-groups",
-   "file": "app/Sources/ProsperApp/AgentWindow/XraySearch.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XraySearchParse.swift",
    "old": "        }.filter { !$0.hits.isEmpty }\n",
    "new": "        }\n",
    "expect": "killed"
@@ -39,21 +39,21 @@
   },
   {
    "name": "requests-search-ungated",
-   "file": "app/Sources/ProsperApp/AgentWindow/XrayRequests.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XrayRequestReaders.swift",
    "old": "guard search, rest.last == \"--json\"",
    "new": "guard rest.last == \"--json\"",
    "expect": "killed"
   },
   {
    "name": "answer-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/XraySearch.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XraySearchParse.swift",
    "old": "answer: h[\"answer\"] as? Bool == true)",
    "new": "answer: false)",
    "expect": "killed"
   },
   {
    "name": "moments-dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/XraySearch.swift",
+   "file": "app/Sources/ProsperDCH/Xray/XraySearchParse.swift",
    "old": "(s.first, s.latest) = (moment(o[\"first\"]), moment(o[\"latest\"]))",
    "new": "(s.first, s.latest) = (nil, nil)",
    "expect": "killed"

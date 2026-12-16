@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2396 (operator 2026-12-04: "the size and positions to always be fixed, never moving around asynchronously"): the
 /// X-ray drawer's frame is laid out at its final size from the first frame and data only fills in place. The tab strip

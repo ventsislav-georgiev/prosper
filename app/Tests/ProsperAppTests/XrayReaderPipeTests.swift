@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2552: the product's reader child (XrayRequestProcess, XrayRequests.swift) over real pipes, with no process: the row
 /// plays dch on the other ends, writing the bytes dch writes when dch writes them. dch writes its ready line at once and
