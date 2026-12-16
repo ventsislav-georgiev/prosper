@@ -29,7 +29,8 @@ extractions, ordered by what Atrium duplicates first: the terminal and the dch s
 shortcuts, then the Account Pool. Each component is its own SwiftPM product and starts only when the host asks for
 it. Prosper.app becomes the host that turns all of them on, and keeps only its windows, panels, themes, local models
 and updater. Two processes on one Mac need a strict single-owner rule (section 2.5). Without it they would fight over
-dch masters, the dch config file, port 8790, the Keychain, global hotkeys and the snippet expander.
+dch masters, the dch config file, port 8790, the Keychain, global hotkeys and the snippet expander. Section 2.6
+sketches how Atrium would ship these components as one Prosper plugin.
 
 **Name clash.** `ProsperCore` is taken. It is the platform-neutral package for the Windows work (#2557,
 P:app/Core/Package.swift:4-25), and the app already links it (P:app/Package.swift:71, 146). This doc calls the
@@ -188,11 +189,12 @@ Of these, the engine needs only the keychain group (the Account Pool) and the la
 
 #### Perf
 
-- **Where.** `Perf` is signposts only and imports only `os` (PA:Perf.swift:1-17). `PerfRecorder` imports AppKit and
-  MetricKit and counts `NSApp.windows` (PA:PerfRecorder.swift:1-4, 234-236). It writes to
+- **Where.** `Perf` is signposts only and imports only Darwin and `os` (P:app/Sources/ProsperEngine/Perf.swift:1-9,
+  moved there by #2643). `PerfRecorder` imports AppKit and MetricKit and counts `NSApp.windows`
+  (PA:PerfRecorder.swift:1-4, 234-236). It writes to
   `Application Support/Prosper/perf` (:35-43). Its singleton is `PerfRecorder.shared` (:221).
 - **Logging.** The subsystem is hard-coded: 20 loggers use `eu.illegible.prosper`, 21 use `com.prosper.app`, and two
-  use other names. `Perf.subsystem` is a constant (Perf.swift:6).
+  use other names. `Perf.subsystem` is a constant (Perf.swift:7).
 - **Separate target.** No.
 
 ### 1.3 The rest of what drives Prosper
@@ -315,7 +317,7 @@ in Atrium is its domain, its board and views, its plugin model and its config: a
 - **Transcript decoding** pinned to tested Claude Code versions (`AgentTranscriptModel`).
 - **Prompt answering and Always allow**, with the dch config writer (PA:AgentIsland/AgentIslandPrompt.swift,
   DchConfigWriter.swift). Owner-only (2.5).
-- **The owner lock and the #2378 master move** (PA:EngineOwnerLock.swift:111).
+- **The owner lock and the #2378 master move** (P:app/Sources/ProsperEngine/EngineOwnerLock.swift:112).
 - **Many global shortcuts** with a recorder, per-action storage and conflict checks. Atrium registers one chord.
 - **Window actions** through Accessibility (`WindowManager`).
 - **Notifications.** Atrium posts none.
@@ -332,10 +334,11 @@ own package beside `app/Core`, so an outside app resolves none of MLX, swift-tra
 
 **The kernel** (`ProsperEngineKernel`) is what every component needs and nothing more:
 
-- the host context, `EngineHost` and `ToolLocator` (today PA:EngineHost.swift:16-114, step 1);
+- the host context, `EngineHost` and `ToolLocator` (today P:app/Sources/ProsperEngine/EngineHost.swift:17-117, step 1);
 - settings storage: reads and writes by `SettingsKeys` name on `host.defaults`, without `Preferences.swift`'s AppKit
   accessors (PA:Preferences.swift:3);
-- logging (`EngineLog`), `Perf` signposts (PA:Perf.swift:1-17) and the owner lock (PA:EngineOwnerLock.swift:111);
+- logging (`EngineLog`), `Perf` signposts (P:app/Sources/ProsperEngine/Perf.swift) and the owner lock
+  (P:app/Sources/ProsperEngine/EngineOwnerLock.swift:112);
 - the ports components meet at, so they need not link each other: `SessionBackend`, `BackendSpawn`, `BackendInfo`,
   `BackendScreen` (today PA:SessionBackend/SessionBackend.swift:9-80) and a `Notifier` the host implements;
 - `ProcessRun`, the bounded one-shot child (PA:Extensions/ProcessRun.swift:11).
@@ -424,7 +427,12 @@ Kernel:
 - `EngineHost` (struct): what the host app supplies. See 2.4.
 - `Engine` (actor): `init(host:components:)`, `start() async throws`, `stop() async`, `role: OwnerRole`,
   `setPaused(_:)`, and a typed accessor per started component (`engine.dch`, `engine.terminal`, ...), nil when that
-  component was not started.
+  component was not started. For a host whose set changes while it runs (2.6), it also has `start(_ component:) async
+  throws` and `stop(_ component:) async` (stopping a component first stops the components that depend on it),
+  `componentStates` (each listed component with `running`, `off`, `unavailable` or `deferred` and a reason), and
+  `onRoleChange`.
+- `EngineError` (enum): `missingDependency(_:needs:)`, `notGranted(_:reason:)`, `notStarted(_:)`,
+  `unavailable(_:reason:)`. A host shows its description as one line.
 - `EngineComponent` (enum): `.dch`, `.terminal`, `.shortcuts`, `.agentPool`, `.launcher`, `.clipboard`, `.snippets`,
   `.ledger`, `.control`, `.extensions`, `.stats`.
 - `OwnerRole` (enum): `.owner` or `.follower(ownerPID:)`. See 2.5.
@@ -432,6 +440,9 @@ Kernel:
   (SessionBackend.swift:9-80), made public.
 - `EngineLog` (protocol): `note(category:message:)` and `error(category:message:)`.
 - `Notifier` (protocol): `post(title:body:id:)`. The host implements it.
+- `ProcessIdentity` (protocol): `bundleID(of:)`, the owner lock's yield check (2.6). The host implements it.
+- `GrantChecker` (protocol): `allows(_ component:) -> EngineGrant`, what a host lets this run start (2.6). Without one,
+  every listed component is allowed.
 - `PermissionState` (enum): `.granted`, `.denied`, `.notAsked`, for the TCC checks in 2.4.
 
 DCH:
@@ -453,7 +464,8 @@ Terminal:
 - `TerminalView` (an `NSView`): `init(look: TerminalLook)`, `attach(_ spawn: BackendSpawn, mode: .active|.passive)`,
   `detach()`, `find(_:)`, `screenText() -> String`, `onExit`, `onTitle`. It owns the libghostty surface, the pty, the
   back-pressured drain and the kept-session swap.
-- `TerminalLook` (struct): font, size, colours, cursor and scrollback budget. The host maps its own theme into it.
+- `TerminalLook` (struct): font, size, colours, cursor and scrollback budget. The host maps its own theme into it,
+  through a `TerminalLookProvider` (protocol: `look`, `onChange`) when the theme can change while views are open.
 - `TerminalKeep` (class): keeps the recent attaches alive while hidden (Prosper's kept sessions, Atrium's
   `TerminalPool`), with a size limit the host sets.
 
@@ -511,6 +523,8 @@ public struct EngineHost: Sendable {
     public var tools: ToolLocator        // dch, CCPoolKeeper, ccpool-launch; replaces Bundle.main lookups
     public var ownerLock: URL            // see "Single owner" below
     public var notifier: (any Notifier)? // nil: components post nothing
+    public var processIdentity: (any ProcessIdentity)? // nil: no yield request is honored (2.6)
+    public var grants: (any GrantChecker)? // nil: every listed component may start (2.6)
 }
 ```
 
@@ -580,6 +594,316 @@ of this lock. It is separated by storage root, port and Keychain service, as the
 This also helps Prosper by itself. Today a dev build and an installed build can both move masters. The
 single-instance guard only covers one bundle id (PA:main.swift:30-38).
 
+### 2.6 A Prosper plugin in Atrium
+
+Atrium's author asked on 2026-12-16 (#2692) for one Prosper plugin in Atrium. It would be installed once, with its
+capabilities granted one by one. It would compose DCH, Terminal, Shortcuts, AgentPool and Ledger, feed Atrium's New
+Session, Focus, Budgets, Questions and PRs surfaces, and work without Prosper.app. This section sketches that plugin
+on the 2.1 components and the 2.5 rule, and changes neither. Prosper.app still owns sessions whenever it runs, and v2
+mode (b) stays the route to a running Prosper.
+
+**What Atrium's plugin model offers today.**
+
+- An external plugin is a long-lived process of its own that speaks JSON lines (A:ARCHITECTURE.md:1695-1699).
+- Protocol 2 adds grants per plugin (A:docs/plugin-runtime.md:92-100, 193-199). Message contracts are granted
+  one by one. Five provider permissions are also granted one by one: `terminal`, `selection`, `files`, `prDetail`
+  and `prActions` (A:Sources/AtriumDomain/Models.swift:37-38). The `terminalContents` grant is separate.
+- A plugin with `terminal` names a `terminalCommand`. Atrium runs that command on a pty in Atrium's own process, with
+  `ATRIUM_SESSION_PROVIDER` and `ATRIUM_SESSION_KEY` set, and only for an active attach
+  (A:Sources/AtriumPluginHost/ExternalTerminals.swift:33-50).
+- A grant change restarts the plugin with a fresh hello (A:ARCHITECTURE.md:1585-1592). A revoked grant also stops
+  the plugin's terminal clients (A:docs/plugin-runtime.md:195, 207).
+- The hello carries only the plugin's own config (A:Sources/AtriumPluginHost/PluginWire.swift:173). External plugins
+  get no state folder; only built-ins do (A:Sources/AtriumDomain/Plugin.swift:311).
+- Atrium already chooses where its sessions come from: `sessions.from` is `dch` or `prosper`, the latter over v2
+  (A:Sources/AtriumProsper/ProsperLink.swift:5-40).
+
+**The shape.** The plugin is one folder with two GPLv3 executables. Atrium's own process holds the rest:
+
+- `prosper-atrium`, the plugin process. It links the kernel, DCH, AgentPool and Ledger.
+- `prosper-attach`, the plugin's `terminalCommand`. It finds one session's attach through DCH's `SessionBackend` and
+  runs it in its own place.
+- Atrium's process holds the terminal view and the global shortcuts. These can be Prosper's Terminal and Shortcuts
+  components or Atrium's own code; see (a).
+
+The plugin uses its own id (`prosper` here), because Atrium leaves out an external plugin whose id is already taken,
+and the built-in dch plugin holds `dch` (A:ARCHITECTURE.md:1710-1711).
+
+#### (a) Which pieces live in Atrium's process
+
+**Recommendation.** Rendering, each attach's pty and the global shortcuts live in Atrium's process. The feed, dch
+commands, prompt reading and answering, the pool, the ledger and the owner lock live in the plugin process. Across the
+pipe go snapshots out and actions in. For a terminal, only the session key crosses. Terminal bytes and hotkey presses
+never cross.
+
+| Piece | Process | Why | What crosses |
+| --- | --- | --- | --- |
+| DCH: `SessionFeed` and its `--follow` child, session actions, X-ray, transcript and PR reads | plugin | Foundation only (1.2). One feed per plugin serves every surface | `topics`, `questions`, `pullRequests` and `health` snapshots out; `spawn`, `stop`, `revive` and `answer` actions in (A:ARCHITECTURE.md:1737-1785) |
+| DCH owner work: the prompt answerer, `DchConfigWriter`, the #2378 master move, and the owner lock that gates them | plugin | The gate and the work it gates belong in one process (P:app/Sources/ProsperEngine/EngineOwnerLock.swift:18-22, 26-59) | the role, as the components state in (b) |
+| Terminal attach argv (`SessionBackend.attach`, today `AgentTerminalSpawn`, PA:AgentWindow/AgentTerminal.swift:35-90) | plugin (`prosper-attach`) | The dch rules (trusted path, version floor, shim) stay with DCH (PA:Server/DchCommand.swift:103-117) | the session key, in the environment Atrium sets. `prosper-attach` runs the `BackendSpawn` in its own place, so the pty talks to dch directly |
+| Terminal: the pty, the drain, the libghostty surface, kept sessions, find | Atrium | The surface is an `NSView` (PA:AgentWindow/AgentTerminal.swift:1282), and a view cannot sit in another process's window. The pty pump hands each chunk to the renderer and waits for it to be taken (PA:Server/PtyChild.swift:6-11), and a pipe hop per chunk would add a copy and lose that back-pressure | nothing: the bytes go from the pty to the surface inside one process |
+| Shortcuts: Carbon hotkeys, `KeyTap`, window actions | Atrium | A Carbon hotkey reaches the application event target of the process that registered it, pumped by that process's main run loop (PA:GlobalHotKey.swift:6-12, 92-107, 123-131). Atrium's own chord works the same way (A:Sources/Atrium/GlobalShortcut.swift:54, 77). The action shows an Atrium window, and the pipe has no message that tells Atrium to show one | nothing |
+| AgentPool: the proxy, the routing env, the status | plugin | Foundation, Security and Network (2.1). It must outlive any window | the pool state on a contract (b). The routing env is applied inside the plugin's own `spawn` |
+| Ledger reader and watcher | plugin | read-only SQLite (2.5) | `questions` snapshots |
+| `Notifier` | Atrium | A notification shows under the posting app's name and permission (2.1) | a notify event on a contract (b) |
+
+**GPLv3 on each side.** `prosper-atrium` and `prosper-attach` link ProsperEngine, so they are GPLv3 programs. Atrium
+ships them in the plugin folder with their source. Atrium's process talks to them only over the JSON-lines pipe, and
+it runs `prosper-attach` as a child on a pty, as it does for any external plugin. That is the separate-program case in
+section 4's table. If Atrium's process also links `ProsperTerminal` or `ProsperShortcuts` (in place of AtriumTerminal
+and `GlobalShortcut`, 1.5), Atrium itself becomes a combined work and must be released under GPLv3-compatible terms
+(question 5). If it keeps its own terminal and hotkey code, its process links no Prosper code. This describes the
+split. It is not legal advice, and question 5's lawyer check still stands.
+
+**Alternatives.**
+
+- **The pty in the plugin process, with the bytes sent over the pipe.** The pipe carries no terminal transport
+  (A:ARCHITECTURE.md:1682), and each chunk would cost a copy and a JSON frame.
+- **Hotkeys in the plugin process.** The plugin would need a main run loop for Carbon's event target, plus a "show"
+  message back to Atrium that the pipe does not have.
+- **Everything in Atrium's process, as a built-in plugin.** There would be no process boundary. But all of Atrium
+  would then be bound by GPLv3, and an engine crash would take Atrium down with it.
+
+#### (b) Discovery, start and stop, and a revoked grant
+
+**Recommendation.** On every hello, the plugin turns Atrium's grants and its own config switches into a set of
+components and starts that set through `Engine(host:components:)`. It publishes what runs as a retained state. A
+revoked grant reaches the plugin as a restart with a smaller set, which it handles like any other start.
+
+| Component | Atrium surface | Declared in plugin.json | Gate | When it is off |
+| --- | --- | --- | --- | --- |
+| DCH sessions | New Session, the topic list | `topics`, `spawn`, `stop`, `revive` | enabling the plugin | no sessions. The plugin reports `down` with the reason |
+| DCH prompts and transcripts | Questions | `questions`, `answer`, `terminalContents` | the terminal-contents grant (A:ARCHITECTURE.md:1800-1806) | no questions read from the screen. dch's `--xray --questions` still come through |
+| DCH PR reads | PRs | `prs` (later `prDetail`, `prActions`) | none for `prs`. Detail and merge need their own grants | PR links without detail |
+| Terminal attach | Focus | `terminal` and `terminalCommand` | the `terminal` provider grant | topics are shown with no terminal |
+| AgentPool | Budgets, and New Session's routing | publishes the state contract `eu.illegible.prosper.pool.status.v1` | its message grant, plus a "Run the pool" config switch | no routing env and no budget data |
+| Ledger | Questions | `questions` | a config switch and the ledger path | no ledger questions |
+| Shortcuts | none: they are Atrium's own (a) | none | Atrium's settings | not applicable |
+
+Atrium has no Budgets surface in its source yet (a search for it finds only frame and scrollback budgets). The pool's
+state contract is what such a surface would read.
+
+- **Discovery.** plugin.json declares every capability that any component can serve. Atrium reads plugin.json before
+  the plugin runs, and a change to the manifest needs a relaunch (A:docs/plugin-runtime.md:94-95). At each hello the
+  plugin works out which components can run. It looks at:
+  - the config switches and the dch path in the hello;
+  - the tools it can find (`ToolLocator`);
+  - the pool probe in (c);
+  - the owner lock.
+
+  Its handshake then narrows the capabilities to what will really run (A:ARCHITECTURE.md:1739-1743;
+  A:docs/plugin-runtime.md:99-100). It also publishes `eu.illegible.prosper.components.v1` as a retained state, with one
+  entry per component: `{id, state: running | off | unavailable | deferred, reason}`. Atrium's surfaces read the
+  handshake to learn what they may ask for, and the state to learn what to show. Contract names follow Atrium's
+  reverse-DNS rule (A:docs/plugin-runtime.md:19-21).
+- **Start and stop.** `Engine(host:components:)` starts only the components it lists (2.1). Some changes happen inside
+  one run: Prosper.app starts or quits (c), or a tool appears. For those, the engine needs `start(_ component:)` and
+  `stop(_ component:)` beside `start()` and `stop()` (added to 2.2). Stopping a component ends its children, timers
+  and sockets and leaves the other components running. Stopping DCH stops AgentPool first, because the pool depends on
+  it (2.1). On the pipe's `stop` message (A:ARCHITECTURE.md:1785) the plugin calls `engine.stop()`, which also closes
+  the owner lock.
+- **A revoked grant.** Atrium does the stopping. A grant change restarts the plugin with a fresh hello, and a revoked
+  `terminal` grant also closes every attach (A:docs/plugin-runtime.md:195, 207). The new run never starts the affected
+  component, and the components state marks it `off` and gives the reason. An action can still reach a component that
+  is not running, for example one routed before the restart. The plugin answers it with
+  `{"type": "reply", "ok": false, "line": ...}`, the line taken from `EngineError.notGranted(.agentPool, reason:)` or
+  `.notStarted(...)`. Atrium shows that line, and the plugin stays `live`.
+
+Atrium has two gaps here, both for its author to decide:
+
+1. **A missing permission blocks the whole plugin.** A declared provider permission without its grant refuses the
+   whole plugin (A:Sources/AtriumPluginHost/ExternalPlugin.swift:84-86; A:Sources/Atrium/Plugins.swift:262-265). So
+   revoking `terminal` would also stop DCH, AgentPool and Ledger. The host already narrows inside the provider
+   (ExternalPlugin.swift:144-145). If a plugin could start with an optional permission withheld, grants would really
+   work one by one.
+2. **The plugin cannot see its grants.** The hello carries only config, so the plugin learns about a missing message
+   grant only from a `denied` reply (A:docs/plugin-runtime.md:113-117). If the hello carried the grants, the plugin
+   could report `off: not granted` from the start.
+
+Until those change, the plugin declares only `terminal` among the five provider permissions, and the user grants it
+when enabling the plugin.
+
+**Alternatives.**
+
+- **One Atrium plugin per component (five folders).** Each grant would be its own switch today. But that means five
+  processes and five owner-lock clients, and the pool could not see the sessions DCH spawns.
+- **Polling the grants instead of restarting.** The pipe has no message that asks for grants.
+- **A built-in plugin compiled into Atrium.** Its plugin switch would be its grant (A:ARCHITECTURE.md:1800-1806), at
+  the GPLv3 cost described in (a).
+
+#### (c) Ownership, duplicate feeds and pool proxies
+
+**Recommendation.** There is one owner per machine, chosen through the owner lock, and Prosper.app is always the owner
+when it runs (2.5).
+
+- **While Prosper.app runs, the plugin defers.** It runs no feed, no owner work and no pool of its own. Atrium reads
+  sessions from Prosper over v2 mode (b). Terminal attaches keep working, because each attach is just another dch
+  client.
+- **While Prosper.app is down, the plugin is the owner** and runs everything.
+- **The plugin never starts a pool while any ccpool proxy answers on the port.**
+
+| | Prosper.app up | Prosper.app down |
+| --- | --- | --- |
+| Session feed | Prosper's `SessionFeed`. Atrium reads `sessions.changed` over v2 | the plugin's: one `--follow` child |
+| Master move, dch config writes, prompt answers | Prosper (the owner) | the plugin (the owner) |
+| Pool proxy | Prosper's, or a standalone ccpool. The plugin routes to whichever answers | the plugin's, only when nothing answers and the operator allows it (question 9) |
+| Terminal attach | `prosper-attach`, a dch client like any other | the same |
+
+- **Prosper.app starts while the plugin is the owner.**
+  - Prosper's lock finds a holder that is not the release bundle. It asks that holder to yield, through a distributed
+    notification, then retries once a second, five times (P:app/Sources/ProsperEngine/EngineOwnerLock.swift:257-282).
+  - The plugin is not the release build, so it yields when the asker's bundle id is `eu.illegible.prosper` (:292-302).
+    For that check the plugin needs a pid-to-bundle-id lookup. When the lookup is unset, every yield request is
+    ignored (:173-177), so the plugin's `EngineHost` supplies one: `processIdentity`, below.
+  - When its role changes to follower, the plugin stops its feed, its owner work and any pool proxy it ran. It marks
+    those components `deferred: Prosper is managing sessions`, and Atrium moves to `sessions.from: prosper`.
+  - Today `sessions.from` is a setting in atrium.json. To follow Prosper.app starting and quitting, Atrium would switch
+    it by itself, driven by the components state. That is a change for Atrium's author.
+  - Prosper's pool probes a held port again only when an event comes in, never in a loop
+    (PA:AgentPool/AgentPoolRuntime.swift:48-50). If the plugin still holds the port when Prosper's pool settles,
+    Prosper shows "Another ccpool proxy holds port" (PA:AgentPool/AgentPoolPaneModel.swift:170-172). Section 3 adds a
+    probe again when the holder's pid exits.
+- **Prosper.app quits.**
+  - Prosper closes the lock when it terminates (PA:AppDelegate.swift:1293; EngineOwnerLock.swift:213-225).
+  - The plugin follows the owner's pid. It tries the lock as soon as that pid exits (:167-172, 284-290) and becomes the
+    owner. Its role-change handler then starts the feed and the owner work, as Prosper's own promotion does
+    (PA:AgentIsland/AgentIslandController.swift:2528-2532).
+  - Masters that Prosper moved stay on Prosper's bundled dch. The plugin moves only masters older than its own dch
+    (2.5), so a master never moves down a version.
+  - Prosper's pool stops at quit, and its keeper exits unless the quit is an update relaunch
+    (AgentPoolRuntime.swift:38-43). During an update relaunch the keeper holds port 8790 without accepting connections
+    (P:app/Sources/CCPoolKeeperCore/PortKeeper.swift:7-9). The plugin's probe then times out to "held by another
+    program", so the plugin waits.
+- **Duplicate feeds.** There is one feed per machine: Prosper's while it runs, and the plugin's while it does not.
+  Inside Atrium, though, the built-in dch plugin runs its own `--follow`
+  (A:plugins/built-in/AtriumDchFeed/SessionFeed.swift:5, 69). It would list every session a second time, under its
+  own provider id. So when the Prosper plugin is enabled, the built-in dch plugin and its stream and files features
+  are turned off. Atrium could do that with a "replaces" field in the manifest (another change for its author); until
+  then, the user turns them off. The standalone read-only dch plugin (A:plugins/standalone/dch/README.md) is a
+  substitute for the built-in, and the same applies to it.
+- **Standalone dch.** Each dch master is a process of its own. It outlives both Prosper and the plugin, and it serves
+  any number of clients (2.5: anyone may read `--follow` and X-ray). A person who runs `dch` in a shell is one more
+  client and never conflicts with anything. The owner lock coordinates only the owner work in 2.5's table.
+- **Pool proxies.** Before it binds, the plugin's AgentPool probes the port as Prosper does. It sends
+  `GET /ccpool/health`. A `Server` header whose first word is `ccpool` names a ccpool proxy, and the JSON answer
+  carries its `pid` and `impl` (PA:AgentPool/AgentPoolService.swift:625, 633-697). Prosper never binds over another
+  ccpool (:205-214), and the plugin keeps the same rule. The probe has three answers:
+  - **`.ccpool(pid, impl)`: use it.** The plugin binds nothing. It gives the sessions it spawns
+    `ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`, as `ccpool-launch` does
+    (PA:Resources/extensions/ccpool/bin/ccpool-launch:1-10), and it publishes the holder's health (the current
+    account and the sessions, never a token) as the pool state.
+  - **`.other`: held.** Another program has the port, or a keeper is holding it through a relaunch. The plugin binds
+    nothing and routes nothing, and it probes again later.
+  - **`.free`: may start.** The plugin starts its own proxy only if question 9 allows it.
+
+  This client mode is new. Today Prosper routes only through a pool it runs itself
+  (PA:AgentPool/AgentPoolSessionEnv.swift:279-280). The keeper does not help the plugin either. It hands its socket only
+  to a peer signed as `eu.illegible.prosper` by its own team (PortKeeper.swift:22-23, 162), and a host without a team
+  gets no keeper link (PA:AgentPool/AgentPoolKeeperLink.swift:9-12). The plugin runs without a keeper. When the plugin
+  restarts, its proxy closes the port and binds it again.
+
+**Alternatives.**
+
+- **The plugin stays a follower engine while Prosper runs,** with its own feed and Prosper doing the owner work. This
+  works under 2.5, but it gives two `--follow` children and two session models, against the ruling that v2 is the
+  route while Prosper runs.
+- **The plugin's pool on its own port and storage root** (2.5's "one pool per storage root and port"). This avoids any
+  race with Prosper on port 8790, but two pools would then spend the same accounts without seeing each other's
+  benching.
+- **Atrium reads only v2 and never runs the plugin's DCH.** Atrium would then need Prosper.app, which the request rules
+  out.
+
+#### Sketch: DCH and Terminal through the SessionBackend port
+
+This is a sketch and has not been compiled. Names follow 2.2. `start(_:)`, `stop(_:)`, `onRoleChange`,
+`componentStates`, `EngineError`, `ProcessIdentity`, `GrantChecker` and `TerminalLookProvider` are this section's
+additions (2.2, 2.4). The helpers (`appSupport`, `.inFolder`, `EngineHost.plugin(folder:)`,
+`EngineHost.sharedOwnerLock`, `SessionKey(atriumKey:)` and the `Pipe` types) are the plugin's own.
+
+```swift
+// prosper-attach: the plugin's terminalCommand (GPLv3). Atrium runs it on its own pty for one active attach.
+import Darwin
+import ProsperEngineKernel     // SessionBackend, BackendSpawn
+import ProsperDCH              // DchBackend
+
+let env = ProcessInfo.processInfo.environment
+guard let key = SessionKey(atriumKey: env["ATRIUM_SESSION_KEY"] ?? "") else { exit(64) }   // outside text: checked
+let host = EngineHost.plugin(folder: pluginFolder)          // the dch Atrium ships, the plugin's storage root
+guard let dch = host.tools.dch else { exit(69) }
+let backend: any SessionBackend = DchBackend(path: dch.path)
+let spawn: BackendSpawn = backend.attach(key, create: nil, force: false, scrollback: nil)
+execve(spawn.path, spawn.args, spawn.env)                   // from here on the pty talks to dch directly
+
+// Atrium's side, only if Atrium links ProsperTerminal (the GPLv3 choice in (a)). Terminal never links DCH: it
+// attaches whatever BackendSpawn it gets, here one that runs prosper-attach.
+@MainActor func focus(_ topic: Topic, look: TerminalLookProvider) -> TerminalView {
+    let view = TerminalView(look: look.look)
+    view.attach(BackendSpawn(path: pluginFolder + "/prosper-attach", args: [],
+                             env: ["ATRIUM_SESSION_PROVIDER": "prosper", "ATRIUM_SESSION_KEY": topic.key]),
+                mode: .active)
+    return view
+}
+
+// prosper-atrium: the plugin process (GPLv3). One hello builds one engine.
+@MainActor func run(_ hello: Hello, pipe: Pipe) async throws {
+    let host = EngineHost(storageRoot: appSupport("Atrium/prosper"),   // no state folder for external plugins
+                          defaults: UserDefaults(suiteName: "org.example.atrium.prosper")!,
+                          log: PipeLog(pipe), signpostSubsystem: "org.example.atrium.prosper",
+                          tools: .inFolder(pluginFolder),
+                          ownerLock: EngineHost.sharedOwnerLock,      // ~/.local/state/prosper-engine/owner.lock
+                          notifier: PipeNotifier(pipe),               // eu.illegible.prosper.notify.v1
+                          processIdentity: CodeSignIdentity(),        // pid -> signing id, for the yield check
+                          grants: HelloGrants(hello))                 // GrantChecker over the hello
+    var wanted: [EngineComponent] = [.dch]
+    if hello.bool("pool") { wanted.append(.agentPool) }
+    if hello.bool("ledger") { wanted.append(.ledger) }
+    let allowed = wanted.filter { (host.grants?.allows($0) ?? .granted) == .granted }
+    let engine = Engine(host: host, components: allowed)
+    try await engine.start()
+    pipe.handshake(narrowedTo: engine.componentStates)
+    pipe.state("eu.illegible.prosper.components.v1", engine.componentStates)
+    engine.onRoleChange = { role in Task {
+        if case .follower(let pid?) = role,                      // Prosper.app took over: defer
+           host.processIdentity?.bundleID(of: pid) == "eu.illegible.prosper" {
+            await engine.stop(.agentPool); await engine.stop(.dch)
+        } else if role == .owner {                                // Prosper.app quit: run again
+            try? await engine.start(.dch)
+            if allowed.contains(.agentPool) { try? await engine.start(.agentPool) }
+        }
+        pipe.state("eu.illegible.prosper.components.v1", engine.componentStates)
+    } }
+    if let feed = engine.dch?.feed {
+        Task { for await rows in feed.rows { pipe.topics(rows.map(Topic.init(row:))) } }
+    }
+}
+```
+
+**What Atrium implements.** These are the types the plugin (built by Atrium's author, GPLv3) and Atrium's process fill
+in:
+
+```swift
+// Plugin process: EngineHost (2.4), with two new fields.
+public protocol EngineLog: Sendable { ... }              // 2.2: to the plugin's stderr log (Atrium keeps it per plugin)
+public protocol Notifier: Sendable {                     // 2.2: sends a notify event; Atrium posts it under its own name
+    func post(title: String, body: String, id: String)
+}
+public protocol ProcessIdentity: Sendable {              // new: who asks to yield (EngineOwnerLock.bundleIDOf today)
+    func bundleID(of pid: pid_t) -> String?              // e.g. the code-signing identifier by pid; no AppKit needed
+}
+public protocol GrantChecker: Sendable {                 // new: what this run may start
+    func allows(_ component: EngineComponent) -> EngineGrant
+}
+public enum EngineGrant: Sendable, Equatable { case granted, denied(reason: String) }
+
+// Atrium's process, only when it links Terminal and Shortcuts (a).
+@MainActor public protocol TerminalLookProvider: AnyObject {   // Atrium's theme mapped into TerminalLook (2.2)
+    var look: TerminalLook { get }
+    var onChange: (@MainActor (TerminalLook) -> Void)? { get set }
+}
+// Shortcuts: Atrium registers its own chords and binds them to its own actions.
+let reveal = shortcuts.register(combo, id: "atrium.reveal") { board.reveal() }
+```
+
 ## 3. Effort
 
 Sizes as in extension-api-v2 §10: S ≤ 1 day, M 2-5 days, L more than a week. Each step ships on its own, with no
@@ -615,6 +939,27 @@ is small, but the operator named it, and Atrium has its own copy. AgentPool (ste
 module for at all. Publishing (step 9) comes as soon as those four exist, because Atrium can use nothing before it.
 Ledger and the session reads (steps 10-11) remove the rest of Atrium's duplicates. Launcher, Clipboard, Snippets,
 Control and Extensions (steps 12-14) are what drives Prosper but Atrium does not duplicate today, so they come last.
+
+**Added for the Atrium plugin (2.6, #2692).** These fold into existing steps, so no step is renumbered:
+
+- **Step 5.** `Engine.start(_:)` and `stop(_:)` per component, `componentStates`, `onRoleChange` and `EngineError`
+  (2.2). The `ProcessIdentity` and `GrantChecker` host fields (2.4). The owner lock's `bundleIDOf` seam becomes
+  `host.processIdentity`. (S on top of step 5.)
+- **Step 8.** A client mode for AgentPool. Before it binds, the pool probes the port. If a ccpool proxy answers, the
+  pool routes new sessions to it and binds nothing. If anything else answers, the pool waits. `PoolConfig` gains the
+  keeper's peer identity, which `PortKeeper.appIdentifier` fixes today
+  (P:app/Sources/CCPoolKeeperCore/PortKeeper.swift:22-23), or a host runs without a keeper. Prosper's own pool probes
+  again when the pid that held its port exits; the pid comes from the holder's health answer
+  (PA:AgentPool/AgentPoolService.swift:625). Without that probe, Prosper started after a plugin pool shows the port
+  as held until the user clicks (2.6 (c)). Worth doing for Prosper alone: today a standalone ccpool that quits leaves
+  Prosper's pool stopped until the next event, such as an add, an enable or a click
+  (PA:AgentPool/AgentPoolRuntime.swift:48-50). (M on top of step 8.)
+- **Step 9.** The sample host is the plugin skeleton from 2.6: `prosper-atrium` and `prosper-attach`, with an Atrium
+  protocol 2 `plugin.json`.
+- **Not Prosper work.** For Atrium's author, three changes would help. Starting a plugin with an optional provider
+  permission withheld, instead of refusing the plugin whole. Putting the grants in the hello. Switching `sessions.from`
+  (and turning off the built-in dch plugin) from the plugin's components state. The plugin works without them, but
+  then the `terminal` grant is all-or-nothing and the user switches sources by hand.
 
 Steps 1 to 4 are worth doing for Prosper even if no library ships. They are the same seams the v2 host data API
 needs. Steps 5 to 8, 10 to 12 and 14 also pay for themselves in Prosper. Steps 9, 13 and 17 are the real cost of a
@@ -674,7 +1019,8 @@ An author who mostly wants the agent kit and the ledger needs no Swift library.
 
 Questions 1-5 were answered on 2026-12-15: steps 1-4 start now (done but #2643), the library is planned (#2644-#2646),
 Prosper.app always owns sessions, the name is ProsperEngine, and the licence stays GPLv3. The 2026-12-16 scope
-change widened the plan to every component in 2.1. The questions below are kept with those answers, and 6-8 are new.
+change widened the plan to every component in 2.1. The questions below are kept with those answers. 6-8 were new on
+2026-12-16, and 9 comes from the Atrium plugin sketch (2.6, #2692).
 
 1. **Do we take steps 1-4 now, whatever happens to the library?** Recommended: **yes**, after v2 phase 1d. They help
    Prosper's tests and build times, and they give the v2 feeds one session source. They commit us to no public API.
@@ -697,3 +1043,10 @@ change widened the plan to every component in 2.1. The questions below are kept 
    GPLv3-compatible terms and Prosper wants to show them.
 8. **Is the umbrella product enough for Prosper.app, or does it list components one by one?** Recommended: **the
    umbrella.** Prosper enables every component, and the umbrella keeps its `Package.swift` short.
+9. **May the pool run in a non-Prosper host while Prosper.app is down?** In 2.6 (c), the Atrium plugin uses any ccpool
+   proxy that answers on the port and never starts a second one. This question is about the case where nothing
+   answers. Recommended: **yes, on port 8790,** with the host's own storage root, accounts and Keychain service (2.5).
+   It starts only when the probe finds the port free, and stops when Prosper.app takes the owner lock. Prosper's own
+   pool then probes again (section 3, step 8). The alternative is client-only: the plugin routes only to a proxy that
+   is already running, and sessions started while Prosper.app is down run without the pool. A third option, the
+   host's pool on its own port, avoids the handover but lets two pools spend the same accounts blind to each other.
