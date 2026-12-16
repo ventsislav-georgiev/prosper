@@ -1,5 +1,5 @@
 // The global hotkey (#2574, W5; docs/windows-app-design.md section 4 "Global hotkey" and section 6 row W5): the
-// Windows twin of the Mac's GlobalHotKey (app/Sources/ProsperApp/GlobalHotKey.swift).
+// Windows twin of the Mac's GlobalHotKey (app/Sources/ProsperShortcuts/GlobalHotKey.swift).
 //
 //   - RegisterHotKey(hwnd, id, modifiers | MOD_NOREPEAT, vk) on the loop's message-only window; WM_HOTKEY carries the
 //     id in wParam and `HotKeyRegistry.handleHotKey` runs that id's action. UnregisterHotKey runs when an id is bound

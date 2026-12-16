@@ -508,7 +508,7 @@ app's signature. The #2378 master move (`--restart NAME --json` with the bundled
 
 ## Step 3 plan
 
-**Protocol `SessionBackend`** (`app/Sources/ProsperApp/SessionBackend/SessionBackend.swift`), `Sendable`,
+**Protocol `SessionBackend`** (`app/Sources/ProsperEngineKernel/SessionBackend.swift`), `Sendable`,
 every method synchronous and called off main, as today's `DchCommand` calls are. The backend files are UI-free
 (Foundation only, no AppKit or SwiftUI type): the guard row `EngineHostTests.testTheSessionBackendFilesNameNoUIType`
 reads `SessionBackend.swift`, `AgentSession.swift`, `AgentIslandPoller.swift`, `SessionFeed.swift`,

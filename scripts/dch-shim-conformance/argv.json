@@ -1,5 +1,5 @@
 {
-  "comment": "The argv the kit sends, word for word as Prosper sends it (#2497). NAME is the session name, PID a process id; every other word is literal. app/Tests/ProsperAppTests/SessionBackendConformanceTests.swift builds each one with Prosper's own code (DchShimBackend in app/Sources/ProsperApp/SessionBackend/SessionBackend.swift: createArgs, attach, actArgs, xrayArgs, and the calls list, kill, rename, read, send, keys, status, say, history, config-set make) and fails when one differs, so the kit and Prosper cannot drift.",
+  "comment": "The argv the kit sends, word for word as Prosper sends it (#2497). NAME is the session name, PID a process id; every other word is literal. app/Tests/ProsperAppTests/SessionBackendConformanceTests.swift builds each one with Prosper's own code (DchShimBackend in app/Sources/ProsperDCH/DchBackends.swift: createArgs, attach, actArgs; xrayArgs in app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift; and the calls list, kill, rename, read, send, keys, status, say, history, config-set make) and fails when one differs, so the kit and Prosper cannot drift.",
   "argv": {
     "info": ["info"],
     "list": ["list"],

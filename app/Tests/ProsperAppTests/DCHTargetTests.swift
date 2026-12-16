@@ -234,8 +234,9 @@ final class DCHTargetTests: XCTestCase {
 
     /// DchBackend.spawn names a Claude program through the seam, as AgentIsland.newSessionArgs does once the app wired it.
     func testTheWiringNamesASpawnAsTheIslandDoes() {
-        let was = DchBackend.naming
-        defer { DchBackend.naming = was }
+        // install() sets both seams: restore both (QA q1751: transportCheck would otherwise stay on the real check).
+        let was = DchBackend.naming, wasTransport = DchCommand.transportCheck
+        defer { DchBackend.naming = was; DchCommand.transportCheck = wasTransport }
         let key = AgentSessionKey(dir: "/tmp/dch-x", name: "api")
         DchBackend.naming = { argv, _ in argv }
         XCTAssertEqual(DchBackend(path: "/bin/true").spawn(key, argv: ["claude"], group: "g").args, ["--spawn", "api", "--group", "g", "--", "claude"])
