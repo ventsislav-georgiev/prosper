@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 
 // #786 Agent window, spike A: Claude Code transcript decoding (design rules 1-3).
 //

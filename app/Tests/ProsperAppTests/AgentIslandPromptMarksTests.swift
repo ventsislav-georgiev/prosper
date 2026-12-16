@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 
 /// #1251: on the island's permission card a base with more than three combining marks (Mn, Me, R1251-s1a) makes the prompt
 /// hidden (only a deny answers, the hidden caption shows) and the card shows the further marks escaped after the

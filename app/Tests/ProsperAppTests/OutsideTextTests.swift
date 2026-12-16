@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+import ProsperDCH
 
 final class OutsideTextTests: XCTestCase {
     func testUnseenScalarsAreDropped() {

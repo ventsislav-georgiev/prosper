@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 
 // #2393 (operator 2026-12-04): Run and Copy on a "! " line in Claude's reply sent the paragraph under it too. The screen
 // join (XrayGridMarksView.commandBlock) takes a row as a wrap whenever its first word would not have fit after the row

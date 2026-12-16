@@ -1,6 +1,7 @@
 import Combine
 import XCTest
 @testable import ProsperApp
+import ProsperDCH
 import ProsperHelperProtocol
 
 /// #1632 (perf audit): an open transcript pane whose file is quiet does no SwiftUI work per tick, and the Agents window's

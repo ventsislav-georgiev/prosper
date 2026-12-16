@@ -4,32 +4,34 @@ import os
 // #786 rule 9 (bounded cost): read a transcript incrementally from the last offset,
 // never re-parse the file; start from the last page of a long one; re-open on an
 // inode change or a shrink (rule 6). Read-only: files are opened for reading only.
+// #2685: ProsperDCH's (the session reads), moved from ProsperApp/AgentWindow unchanged but for `package` access;
+// the main-queue file watch stays in the app.
 
 /// Splits bytes into JSONL lines, buffering a partial trailing line until its
 /// newline (rule 1). A line longer than `maxLine` is dropped as it streams in and
 /// comes out as one `.oversized` marker, so a pasted image cannot balloon memory.
-struct LineBuffer {
-    enum Line: Equatable {
+package struct LineBuffer {
+    package enum Line: Equatable {
         case line(Data, Range<UInt64>)
         case oversized(Range<UInt64>)
 
-        var range: Range<UInt64> {
+        package var range: Range<UInt64> {
             switch self { case .line(_, let r), .oversized(let r): r }
         }
     }
 
-    var maxLine = 16 << 20
+    package var maxLine = 16 << 20
     private var pending = Data()
     private var start: UInt64 = 0
     private var skipping = false
 
     /// `offset` must be a line start: callers find one first (TranscriptTail.pageStart).
-    init(at offset: UInt64 = 0, maxLine: Int = 16 << 20) {
+    package init(at offset: UInt64 = 0, maxLine: Int = 16 << 20) {
         self.maxLine = maxLine
         start = offset
     }
 
-    mutating func feed(_ d: Data, at offset: UInt64) -> [Line] {
+    package mutating func feed(_ d: Data, at offset: UInt64) -> [Line] {
         var out: [Line] = []
         var i = d.startIndex
         var pos = offset
@@ -64,35 +66,35 @@ struct LineBuffer {
 }
 
 /// One transcript file followed from an offset. Value type; the model owns it.
-struct TranscriptTail {
-    enum Poll: Equatable {
+package struct TranscriptTail {
+    package enum Poll: Equatable {
         case missing
         /// The file was replaced (inode) or shrank: the caller starts over.
         case reopened
         case lines([LineBuffer.Line], more: Bool)
     }
 
-    let path: String
+    package let path: String
     /// A long file opens on its last `pageBytes`; earlier pages load on demand.
-    var pageBytes: UInt64 = 1 << 20
+    package var pageBytes: UInt64 = 1 << 20
     /// Bytes read per poll, so one poll never stalls the main thread on a huge append.
-    var chunkBytes = 4 << 20
-    var maxLine = 16 << 20
-    private(set) var offset: UInt64 = 0
-    private(set) var inode: UInt64?
+    package var chunkBytes = 4 << 20
+    package var maxLine = 16 << 20
+    package private(set) var offset: UInt64 = 0
+    package private(set) var inode: UInt64?
     private var buffer = LineBuffer()
     /// The line start the live tail opened at; 0 = the whole file is in.
-    private(set) var earliest: UInt64 = 0
+    package private(set) var earliest: UInt64 = 0
     private var pagedEarliest: UInt64?
 
-    init(path: String, pageBytes: UInt64 = 1 << 20) {
+    package init(path: String, pageBytes: UInt64 = 1 << 20) {
         self.path = path
         self.pageBytes = pageBytes
     }
 
-    var earliestLoaded: UInt64 { pagedEarliest ?? earliest }
+    package var earliestLoaded: UInt64 { pagedEarliest ?? earliest }
 
-    mutating func poll() -> Poll {
+    package mutating func poll() -> Poll {
         var st = stat()
         guard stat(path, &st) == 0 else { return .missing }
         let ino = UInt64(st.st_ino), size = UInt64(max(0, st.st_size))
@@ -119,7 +121,7 @@ struct TranscriptTail {
 
     /// The page before everything loaded so far: whole lines only, at least one
     /// (a line longer than a page comes whole, or as `.oversized` past `maxLine`).
-    mutating func previousPage() -> [LineBuffer.Line] {
+    package mutating func previousPage() -> [LineBuffer.Line] {
         var end = earliestLoaded
         // #797: a line longer than lineStart's bound was shown as `.oversized` from the
         // bound's floor, inside the line. Skip back over the rest of it (a few bounded
@@ -147,7 +149,7 @@ struct TranscriptTail {
     /// The first line start at or after `end - pageBytes` and before `end`, where `end`
     /// is a line start: [result, end) then holds at least one whole line. When the
     /// line before `end` is longer than a page, its own start.
-    func pageStart(end: UInt64) -> UInt64? {
+    package func pageStart(end: UInt64) -> UInt64? {
         guard end > pageBytes else { return 0 }
         let lo = end - pageBytes
         // From lo - 1: a line starting exactly at lo (its newline at lo - 1) belongs to this page.
@@ -161,7 +163,7 @@ struct TranscriptTail {
     /// longer than that is oversized whatever its start, so the scan's floor stands in for
     /// it: reading on from there, LineBuffer passes more than `maxLine` bytes before the
     /// newline and yields one `.oversized` marker.
-    func lineStart(before pos: UInt64) -> UInt64? {
+    package func lineStart(before pos: UInt64) -> UInt64? {
         let (cap, over) = UInt64(maxLine).addingReportingOverflow(pageBytes)
         let floor = !over && pos > cap ? pos - cap : 0
         var hi = pos
@@ -176,10 +178,10 @@ struct TranscriptTail {
 
     /// #1635: bytes every tail in the process has read (one lock per read call, a chunk or a probe): the row that
     /// proves a transcript is read once.
-    static let bytesRead = OSAllocatedUnfairLock(initialState: UInt64(0))
+    package static let bytesRead = OSAllocatedUnfairLock(initialState: UInt64(0))
 
     /// Bytes at `range`, read-only; nil when the file cannot be read.
-    func read(_ range: Range<UInt64>) -> Data? {
+    package func read(_ range: Range<UInt64>) -> Data? {
         guard let h = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? h.close() }
         do {
@@ -189,22 +191,4 @@ struct TranscriptTail {
             return d
         } catch { return nil }
     }
-}
-
-/// A kqueue (DispatchSource) watch on one file; fires on the main queue. Cancelled
-/// on deinit, so dropping it stops all work (nothing runs while the view is closed).
-final class TranscriptWatch {
-    private let source: DispatchSourceFileSystemObject
-
-    init?(path: String, onChange: @escaping @MainActor () -> Void) {
-        let fd = open(path, O_EVTONLY)
-        guard fd >= 0 else { return nil }
-        source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename], queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { onChange() } }
-        source.setCancelHandler { close(fd) }
-        source.resume()
-    }
-
-    deinit { source.cancel() }
 }
