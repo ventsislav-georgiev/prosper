@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #988 R988c-1: runCapturingBoth drains stderr while it drains stdout and keeps only stderr's first 4096 bytes.
 /// Each row runs /bin/sh through runCapturingBoth (as AgentIslandTests' B14 row does) with a literal command whose

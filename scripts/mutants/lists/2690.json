@@ -1,0 +1,77 @@
+{
+ "entry": 2690,
+ "filter": "DCHTargetTests|PreferencesScratchStoreTests|PerfSignpostTests",
+ "note": "reserved-no-dch (tg2690a/mutate.py) is left out: its text matches run.py's GUARD, which would make the whole list BROKEN.",
+ "mutants": [
+  {
+   "name": "transport-ignored",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "    package static var transportUp: Bool { transportCheck() }",
+   "new": "    package static var transportUp: Bool { true }",
+   "expect": "killed"
+  },
+  {
+   "name": "transport-default-true",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "package static var transportCheck: @Sendable () -> Bool = { false }",
+   "new": "package static var transportCheck: @Sendable () -> Bool = { true }",
+   "expect": "killed"
+  },
+  {
+   "name": "wiring-no-transport",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
+   "old": "        DchCommand.transportCheck = { SystemInfo.networkReachable() && DchSessionServer.tailscaleIPv4() != nil }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "wiring-no-naming",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
+   "old": "        DchBackend.naming = { argv, name in AgentIsland.naming(argv, name: name) }\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "spawn-skips-naming",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
+   "old": "[\"--\"] + Self.naming(argv, key.name),",
+   "new": "[\"--\"] + argv,",
+   "expect": "killed"
+  },
+  {
+   "name": "launch-no-install",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "        ProsperDCHWiring.install()\n",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "listenv-keeps-session",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "        env.removeValue(forKey: \"DCH_SESSION\")   // inside a dch session dch refuses to nest\n        env[\"DCH_SOCKET_DIR\"] = dir",
+   "new": "        env[\"DCH_SOCKET_DIR\"] = dir",
+   "expect": "killed"
+  },
+  {
+   "name": "setting-wrong-key",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
+   "old": "package var sessionBackendPath: String { store.string(forKey: Key.sessionBackendPath) ?? \"\" }",
+   "new": "package var sessionBackendPath: String { store.string(forKey: Key.isolateRemoteSessions) ?? \"\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "scratch-no-dch",
+   "file": "app/Tests/ProsperAppTests/ScratchDefaults.swift",
+   "old": "let files = try [\"Sources/ProsperApp\", \"Sources/ProsperEngineKernel\", \"Sources/ProsperDCH\", \"Core/Sources/ProsperCore\"].flatMap { dir in\n            try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))\n                .compactMap { $0 as? URL }\n        }\n        XCTAssertTrue(files.contains { $0.lastPathComponent == \"CommandRouterCore.swift\" }",
+   "new": "let files = try [\"Sources/ProsperApp\", \"Sources/ProsperEngineKernel\", \"Core/Sources/ProsperCore\"].flatMap { dir in\n            try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))\n                .compactMap { $0 as? URL }\n        }\n        XCTAssertTrue(files.contains { $0.lastPathComponent == \"CommandRouterCore.swift\" }",
+   "expect": "killed"
+  },
+  {
+   "name": "perf-no-dch",
+   "file": "app/Tests/ProsperAppTests/PerfSignpostTests.swift",
+   "old": ".compactMap { $0 as? URL }.filter { $0.pathExtension == \"swift\" }\n        XCTAssertTrue(files.contains { $0.path.contains(\"/Sources/ProsperDCH/\") }, \"#2690: the scan reads ProsperDCH\")\n        var begun",
+   "new": ".compactMap { $0 as? URL }.filter { $0.pathExtension == \"swift\" && !$0.path.contains(\"/Sources/ProsperDCH/\") }\n        XCTAssertTrue(files.contains { $0.path.contains(\"/Sources/ProsperDCH/\") }, \"#2690: the scan reads ProsperDCH\")\n        var begun",
+   "expect": "killed"
+  }
+ ]
+}

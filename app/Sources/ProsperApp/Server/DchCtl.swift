@@ -1,4 +1,5 @@
 import Darwin
+import ProsperDCH
 import Foundation
 
 /// #838: the remote-frames "ctl" op (docs/protocol/remote-frames.md, 0x30-0x33). A client sends

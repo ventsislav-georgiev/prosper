@@ -87,7 +87,10 @@ final class AgentPoolGuardTests: XCTestCase {
         // #2681: the engine kernel target too (a pool symbol there would put the pool in every component's base).
         let kernel = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperEngineKernel"))
         XCTAssertFalse(kernel.isEmpty, "the guard read the kernel's sources")
-        for f in swiftFiles(under: sourcesDir) + kernel where !f.path.contains("/AgentPool/") {
+        // #2690: ProsperDCH too (AgentPool reaches DCH through its env contributors, never the other way).
+        let dch = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperDCH"))
+        XCTAssertTrue(dch.contains { $0.lastPathComponent == "DchCommand.swift" }, "the guard read ProsperDCH's sources")
+        for f in swiftFiles(under: sourcesDir) + kernel + dch where !f.path.contains("/AgentPool/") {
             let text = try String(contentsOf: f, encoding: .utf8)
             for m in symbol.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 hits.insert("\(f.lastPathComponent): \((text as NSString).substring(with: m.range))")

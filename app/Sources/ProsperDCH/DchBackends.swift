@@ -1,40 +1,23 @@
 import Darwin
-import ProsperDCH
 import ProsperEngineKernel
 import Foundation
 
-// #2494 (#2489 step 3a): the session backend interface of docs/session-backend.md, core verbs only. Two backends:
-// DchBackend speaks today's dch argv exactly (no behaviour change), DchShimBackend speaks interface 1.0's uniform
-// form (`<shim> <verb> [args]`, one JSON value on stdout, `{"error":{"code","message"}}` + exit 1) that a "dch shim"
-// for another multiplexer implements. #2495 (3b): history, the actions and config-set in the shim's form (actArgs,
-// history, configSet). #2496 (3c): X-ray as the optional `xray` verb (xrayArgs; XrayTabs.gate(_:shim:), routed).
+// #2494 (#2489 step 3a): the two session backends of docs/session-backend.md. DchBackend speaks today's dch argv
+// exactly (no behaviour change), DchShimBackend speaks interface 1.0's uniform form (`<shim> <verb> [args]`, one JSON
+// value on stdout, `{"error":{"code","message"}}` + exit 1) that a "dch shim" for another multiplexer implements.
+// #2690 (phase 5c1): out of ProsperApp's SessionBackend.swift. The port (SessionBackend, BackendInfo, BackendSpawn,
+// BackendScreen) is the kernel's; the shim verbs whose types are still ProsperApp's (history, the action results, the
+// X-ray forms) stay there as an extension (SessionBackend/SessionBackendApp.swift). `package` access.
 
-/// The `<shim> info` handshake (docs/session-backend.md "Handshake and versioning"); for dch, derived.
-struct BackendInfo: Equatable, Sendable {
-    /// `"major.minor"` as two numbers.
-    let interface: [Int]
-    let name: String
-    let version: String
-    let verbs: Set<String>
-    /// Q4: a dch shim that also forwards dch's raw argv names the dch version it speaks; nil: none (no phone ctl).
-    let compatDch: [Int]?
-    /// #2495 (F3): the `config-set` keys the shim acts on (`config_keys`, parsed like `verbs`; absent: none). Only these are
-    /// sent, and Prosper's island stands down on permission prompts only when it lists `auto_allow`.
-    var configKeys: Set<String> = []
-
-    /// The interface major Prosper speaks; a backend with a newer major is refused.
-    static let major = 1
-    /// Every verb a backend must answer (docs "Required verbs").
-    static let required: Set<String> = ["list", "attach", "create", "kill", "rename", "read", "send", "keys"]
+/// dch's side of the handshake: dch answers none, so its BackendInfo is derived, and a shim's `compat_dch` is a dch version.
+extension BackendInfo {
     /// The optional 3a verbs dch has offered since before every gate Prosper still keeps (`--status`, `--say`,
     /// `--ls-json --follow`); Appendix C maps the later ones.
-    static let dchVerbs: Set<String> = required.union(["status", "say", "list-follow", "run", "detach"])
-
-    func offers(_ verb: String) -> Bool { verbs.contains(verb) }
+    package static let dchVerbs: Set<String> = required.union(["status", "say", "list-follow", "run", "detach"])
 
     /// dch answers no handshake (it is recognised by the empty setting): its verbs come from `--version` through
     /// Appendix C (only the 3a ones so far).
-    static func dch(version: [Int]?) -> BackendInfo {
+    package static func dch(version: [Int]?) -> BackendInfo {
         var verbs = dchVerbs
         if let version {
             if DchCommand.isAtLeast(version, DchCommand.passiveDch) { verbs.formUnion(["passive", "active"]) }
@@ -46,7 +29,7 @@ struct BackendInfo: Equatable, Sendable {
 
     /// One handshake answer; nil when it is not the JSON object the interface defines. The interface is two short ASCII numbers, so `Int(` never sees
     /// more than four digits; `compat_dch` must parse as a dch version.
-    static func parse(_ data: Data) -> BackendInfo? {
+    package static func parse(_ data: Data) -> BackendInfo? {
         guard data.count <= 65_536, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let iface = o["interface"] as? String, let name = o["name"] as? String, !name.isEmpty,
               let verbs = o["verbs"] as? [String] else { return nil }
@@ -59,55 +42,10 @@ struct BackendInfo: Equatable, Sendable {
     }
 }
 
-/// A client or stream child Prosper starts itself (attach on its own pty, list-follow on pipes): what to exec.
-struct BackendSpawn: Equatable, Sendable {
-    let path: String
-    let args: [String]
-    let env: [String: String]
-}
-
-/// `read`'s answer: the screen bytes, the caret as dch's `--cursor` line reports it (stderr), or no mirror (exit 3).
-struct BackendScreen: Equatable, Sendable {
-    let screen: Data
-    let cursor: String?
-    let noMirror: Bool
-}
-
-/// The core verbs (docs "Step 3 plan", 3a). Every method is synchronous and called off main, as DchCommand's are.
-protocol SessionBackend: Sendable {
-    /// The executable every verb runs.
-    var path: String { get }
-    /// True only for the bundled dch (no Settings path): the #2378 master move and the control-candidate search run for it alone.
-    var isDefault: Bool { get }
-    /// True when dch's socket-dir side channels answer isLive and activity; false: `list` answers them (Q5).
-    var sideChannels: Bool { get }
-    func info() -> BackendInfo?
-    func list(dir: String) -> [DchListRow]?
-    /// The streamed list's child; nil when the backend does not offer `list-follow`.
-    func followList(dir: String) -> BackendSpawn?
-    func attach(_ key: AgentSessionKey, create: [String]?, force: Bool, scrollback: Int?) -> BackendSpawn
-    func spawn(_ key: AgentSessionKey, argv: [String], group: String?) -> BackendSpawn
-    /// true: killed; false: no such session; nil: no answer.
-    func kill(_ key: AgentSessionKey) -> Bool?
-    /// nil on success, else the line to show.
-    func rename(_ key: AgentSessionKey, alias: String) -> String?
-    func read(_ key: AgentSessionKey, ansi: Bool, cursor: Bool) -> BackendScreen?
-    /// false only for dch's "input dropped" (the program is not reading); a timeout counts as delivered.
-    func send(_ key: AgentSessionKey, text: String) -> Bool
-    func keys(_ key: AgentSessionKey, _ keys: [String]) -> Bool
-    func say(_ key: AgentSessionKey, text: String) -> Data?
-    func status(_ key: AgentSessionKey) -> String?
-    func isLive(_ key: AgentSessionKey) -> Bool
-    /// Each live session of `dirs` with the epoch (s) of its last output.
-    func activity(dirs: [String]) -> [AgentSessionKey: TimeInterval]
-}
-
-/// Every backend: the verb gate and one bounded call in a session's namespace (DCH_SOCKET_DIR = the key's dir).
+/// Every backend: one bounded call in a session's namespace (DCH_SOCKET_DIR = the key's dir).
 extension SessionBackend {
-    func offers(_ verb: String) -> Bool { info()?.offers(verb) ?? BackendInfo.required.contains(verb) }
-
-    func run(_ args: [String], dir: String, timeout: TimeInterval? = nil) -> (out: Data, err: String, status: Int32)? {
-        let path = path, env = AgentIsland.listEnv(dir: dir)
+    package func run(_ args: [String], dir: String, timeout: TimeInterval? = nil) -> (out: Data, err: String, status: Int32)? {
+        let path = path, env = DchCommand.listEnv(dir: dir)
         return DchCommand.bounded(timeout ?? DchCommand.islandTimeout) { onPid, onExit in
             DchCommand.runCapturingBoth(args: args, env: env, path: path, onPid: onPid, onExit: onExit)
         }
@@ -116,18 +54,27 @@ extension SessionBackend {
 
 /// dch, the bundled one (the empty setting). Its verbs are today's dch argv, exactly as the call sites build them, and
 /// its side channels are the socket dir's own files.
-struct DchBackend: SessionBackend {
-    let path: String
-    var isDefault: Bool { true }
-    var sideChannels: Bool { true }
+package struct DchBackend: SessionBackend {
+    package typealias Key = AgentSessionKey
+    package typealias Row = DchListRow
 
-    func info() -> BackendInfo? {
+    package let path: String
+    package var isDefault: Bool { true }
+    package var sideChannels: Bool { true }
+
+    package init(path: String) { self.path = path }
+
+    /// #2690 seam: AgentIsland.naming (a Claude program gets `--name NAME`), which is ProsperApp's; the app sets it at
+    /// start (ProsperDCHWiring.install). The default leaves the argv as it is.
+    nonisolated(unsafe) package static var naming: @Sendable (_ argv: [String], _ name: String) -> [String] = { argv, _ in argv }
+
+    package func info() -> BackendInfo? {
         BackendInfo.dch(version: NSClassFromString("XCTestCase") == nil ? DchCommand.probedVersion(path) : nil)
     }
 
     /// AgentIsland.list's body for one dir: `--ls-json`, else dch's legacy `-lj`; nil when `-lj` timed out too.
-    func list(dir: String) -> [DchListRow]? {
-        let env = AgentIsland.listEnv(dir: dir)
+    package func list(dir: String) -> [DchListRow]? {
+        let env = DchCommand.listEnv(dir: dir)
         let json = DchCommand.runIsland(args: ["--ls-json"], env: env, path: path) ?? Data()
         let rows = DchCommand.parseListJSON(json)
         guard rows.isEmpty else { return rows }
@@ -135,12 +82,12 @@ struct DchBackend: SessionBackend {
         return DchCommand.parseListTSV(String(decoding: tsv, as: UTF8.self))
     }
 
-    func followList(dir: String) -> BackendSpawn? {
-        BackendSpawn(path: path, args: AgentIslandPoller.followArgs, env: AgentIsland.listEnv(dir: dir))
+    package func followList(dir: String) -> BackendSpawn? {
+        BackendSpawn(path: path, args: DchCommand.followArgs, env: DchCommand.listEnv(dir: dir))
     }
 
     /// The window's `-E -a NAME` (attach only) or the phone's `-E [-f] -n NAME [-- ARGV]` when `create` is given.
-    func attach(_ key: AgentSessionKey, create: [String]?, force: Bool, scrollback: Int?) -> BackendSpawn {
+    package func attach(_ key: AgentSessionKey, create: [String]?, force: Bool, scrollback: Int?) -> BackendSpawn {
         var env = DchCommand.childEnv()
         env["DCH_SOCKET_DIR"] = key.dir
         var args = create.map { DchCommand.spawnArgs(name: key.name, command: $0, attach: force) } ?? ["-E", "-a", key.name]
@@ -148,44 +95,45 @@ struct DchBackend: SessionBackend {
         return BackendSpawn(path: path, args: args, env: env)
     }
 
-    func spawn(_ key: AgentSessionKey, argv: [String], group: String?) -> BackendSpawn {
-        BackendSpawn(path: path, args: AgentIsland.newSessionArgs(folder: "", command: argv, taken: [], name: key.name, group: group),
-                     env: AgentIsland.listEnv(dir: key.dir))
+    /// AgentIsland.newSessionArgs with the name given: `--spawn NAME [--group G] -- ARGV` (ARGV named by `naming`).
+    package func spawn(_ key: AgentSessionKey, argv: [String], group: String?) -> BackendSpawn {
+        BackendSpawn(path: path, args: ["--spawn", key.name] + (group.map { ["--group", $0] } ?? []) + ["--"] + Self.naming(argv, key.name),
+                     env: DchCommand.listEnv(dir: key.dir))
     }
 
-    func kill(_ key: AgentSessionKey) -> Bool? { run(["-k", key.name], dir: key.dir).map { $0.status == 0 } }
+    package func kill(_ key: AgentSessionKey) -> Bool? { run(["-k", key.name], dir: key.dir).map { $0.status == 0 } }
 
-    func rename(_ key: AgentSessionKey, alias: String) -> String? {
+    package func rename(_ key: AgentSessionKey, alias: String) -> String? {
         guard let r = run(["-m", key.name, alias], dir: key.dir) else { return DchCommand.renameTimedOut(key.name) }
         return r.status == 0 ? nil : DchCommand.renameFailure(key.name, err: r.err, status: r.status)
     }
 
-    func read(_ key: AgentSessionKey, ansi: Bool, cursor: Bool) -> BackendScreen? {
+    package func read(_ key: AgentSessionKey, ansi: Bool, cursor: Bool) -> BackendScreen? {
         let args = ["--read", key.name] + (ansi ? ["--ansi"] : []) + (cursor ? ["--cursor"] : [])
         guard let r = run(args, dir: key.dir) else { return nil }
         return BackendScreen(screen: r.out, cursor: cursor ? DchCommand.cursorCUP(r.err) : nil, noMirror: r.status == 3)
     }
 
-    func send(_ key: AgentSessionKey, text: String) -> Bool {
+    package func send(_ key: AgentSessionKey, text: String) -> Bool {
         guard let r = run(["--send", key.name, "--", text], dir: key.dir) else { return true }
         return !(r.status == 1 && r.err.contains("input dropped"))
     }
 
-    func keys(_ key: AgentSessionKey, _ keys: [String]) -> Bool { run(["--keys", key.name] + keys, dir: key.dir)?.status == 0 }
+    package func keys(_ key: AgentSessionKey, _ keys: [String]) -> Bool { run(["--keys", key.name] + keys, dir: key.dir)?.status == 0 }
 
-    func say(_ key: AgentSessionKey, text: String) -> Data? {
-        run(["--say", key.name, "--json", "--", text], dir: key.dir, timeout: AgentPromptIO.sayTimeout)?.out
+    package func say(_ key: AgentSessionKey, text: String) -> Data? {
+        run(["--say", key.name, "--json", "--", text], dir: key.dir, timeout: DchCommand.sayTimeout)?.out
     }
 
-    func status(_ key: AgentSessionKey) -> String? { run(["--status", key.name], dir: key.dir).map { String(decoding: $0.out, as: UTF8.self) } }
+    package func status(_ key: AgentSessionKey) -> String? { run(["--status", key.name], dir: key.dir).map { String(decoding: $0.out, as: UTF8.self) } }
 
-    func isLive(_ key: AgentSessionKey) -> Bool { DchCommand.sessionLive("\(key.dir)/\(key.name).sock") }
+    package func isLive(_ key: AgentSessionKey) -> Bool { DchCommand.sessionLive("\(key.dir)/\(key.name).sock") }
 
-    func activity(dirs: [String]) -> [AgentSessionKey: TimeInterval] {
+    package func activity(dirs: [String]) -> [AgentSessionKey: TimeInterval] {
         var out: [AgentSessionKey: TimeInterval] = [:]
         for dir in dirs {
             for n in (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] where n.hasSuffix(".sock") {
-                out[AgentSessionKey(dir: dir, name: String(n.dropLast(5)))] = AgentDirScanner.mtime("\(dir)/\(n).act") ?? 0
+                out[AgentSessionKey(dir: dir, name: String(n.dropLast(5)))] = DchCommand.mtime("\(dir)/\(n).act") ?? 0
             }
         }
         return out
@@ -196,22 +144,27 @@ struct DchBackend: SessionBackend {
 /// Interface 1.0's uniform form: `<shim> <verb> [args]`, one JSON value on stdout, an error is
 /// `{"error":{"code","message"}}` on stdout with exit 1. Its `info` verbs gate the optional features, `list` answers
 /// liveness and activity (Q5), and the master move and control-candidate search never run for it.
-struct DchShimBackend: SessionBackend {
-    let path: String
+package struct DchShimBackend: SessionBackend {
+    package typealias Key = AgentSessionKey
+    package typealias Row = DchListRow
+
+    package let path: String
     /// nil until the handshake lands (only the required verbs are offered meanwhile).
-    let handshake: BackendInfo?
-    var isDefault: Bool { false }
-    var sideChannels: Bool { false }
-    func info() -> BackendInfo? { handshake }
+    package let handshake: BackendInfo?
+    package var isDefault: Bool { false }
+    package var sideChannels: Bool { false }
+    package func info() -> BackendInfo? { handshake }
+
+    package init(path: String, handshake: BackendInfo?) { (self.path, self.handshake) = (path, handshake) }
 
     /// The fixed error codes of interface 1.0.
-    static let errorCodes: Set<String> = ["no_session", "bad_name", "name_taken", "no_mirror", "not_reading", "unsupported", "failed"]
+    package static let errorCodes: Set<String> = ["no_session", "bad_name", "name_taken", "no_mirror", "not_reading", "unsupported", "failed"]
 
     /// One call's JSON answer, or its error (code, message); nil: no answer (timeout, could not run, not JSON).
-    enum Answer { case value(Any), error(code: String, message: String) }
+    package enum Answer { case value(Any), error(code: String, message: String) }
 
     /// A non-zero exit without the error object is `failed` with "exit N" as its message.
-    func call(_ args: [String], dir: String, timeout: TimeInterval? = nil) -> Answer? {
+    package func call(_ args: [String], dir: String, timeout: TimeInterval? = nil) -> Answer? {
         guard let r = run(args, dir: dir, timeout: timeout) else { return nil }
         if let e = Self.decodeError(r.out) { return .error(code: e.code, message: e.message) }
         guard r.status == 0 else { return .error(code: "failed", message: "exit \(r.status)") }
@@ -221,7 +174,7 @@ struct DchShimBackend: SessionBackend {
 
     /// The one decoder of interface 1.0's `{"error":{"code","message"}}`: a code off the fixed list reads `failed`,
     /// the message is cut at 300 characters. nil: not an error object.
-    static func decodeError(_ data: Data) -> (code: String, message: String)? {
+    package static func decodeError(_ data: Data) -> (code: String, message: String)? {
         guard data.count <= 1 << 20, data.first(where: { !($0 == 0x20 || $0 == 0x0a || $0 == 0x09 || $0 == 0x0d) }) == UInt8(ascii: "{"),
               let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let e = o["error"] as? [String: Any] else { return nil }
         let code = (e["code"] as? String).flatMap { errorCodes.contains($0) ? $0 : nil } ?? "failed"
@@ -230,45 +183,45 @@ struct DchShimBackend: SessionBackend {
 
     /// What a person reads for a failed shim call: the last error object's message, else its code, else the exit status;
     /// never the raw JSON.
-    static func failureText(_ lines: [String], status: Int32) -> String {
+    package static func failureText(_ lines: [String], status: Int32) -> String {
         for l in lines.reversed() {
             if let e = decodeError(Data(l.utf8)) { return e.message.isEmpty ? e.code : e.message }
         }
         return "exit \(status)"
     }
 
-    func list(dir: String) -> [DchListRow]? { listJSON(dir: dir).map(DchCommand.parseListJSON) }
+    package func list(dir: String) -> [DchListRow]? { listJSON(dir: dir).map(DchCommand.parseListJSON) }
 
     /// `list`'s array as JSON bytes (dch's `--ls-json` row keys); nil: no answer or an error.
-    func listJSON(dir: String) -> Data? {
+    package func listJSON(dir: String) -> Data? {
         guard case .value(let v)? = call(["list"], dir: dir), v is [Any] else { return nil }
         return try? JSONSerialization.data(withJSONObject: v)
     }
 
-    func followList(dir: String) -> BackendSpawn? {
+    package func followList(dir: String) -> BackendSpawn? {
         guard offers("list-follow") else { return nil }
-        return BackendSpawn(path: path, args: ["list", "--follow"], env: AgentIsland.listEnv(dir: dir))
+        return BackendSpawn(path: path, args: ["list", "--follow"], env: DchCommand.listEnv(dir: dir))
     }
 
     /// `attach NAME [--force] [--create [--cwd DIR] -- ARGV...]` on Prosper's pty (--force before --create: after `--`
     /// every word is the program's). No scrollback in 1.0.
-    func attach(_ key: AgentSessionKey, create: [String]?, force: Bool, scrollback: Int?) -> BackendSpawn {
+    package func attach(_ key: AgentSessionKey, create: [String]?, force: Bool, scrollback: Int?) -> BackendSpawn {
         var env = DchCommand.childEnv()
         env["DCH_SOCKET_DIR"] = key.dir
         let args = ["attach", key.name] + (force ? ["--force"] : []) + (create.map { ["--create", "--"] + $0 } ?? [])
         return BackendSpawn(path: path, args: args, env: env)
     }
 
-    func spawn(_ key: AgentSessionKey, argv: [String], group: String?) -> BackendSpawn {
-        BackendSpawn(path: path, args: Self.createArgs(key.name, argv: argv, group: group, cwd: nil), env: AgentIsland.listEnv(dir: key.dir))
+    package func spawn(_ key: AgentSessionKey, argv: [String], group: String?) -> BackendSpawn {
+        BackendSpawn(path: path, args: Self.createArgs(key.name, argv: argv, group: group, cwd: nil), env: DchCommand.listEnv(dir: key.dir))
     }
 
     /// `create NAME [--group G] [--cwd DIR] -- ARGV...` (empty ARGV: the shim's default shell).
-    static func createArgs(_ name: String, argv: [String], group: String?, cwd: String?) -> [String] {
+    package static func createArgs(_ name: String, argv: [String], group: String?, cwd: String?) -> [String] {
         ["create", name] + (group.map { ["--group", $0] } ?? []) + (cwd.map { ["--cwd", $0] } ?? []) + ["--"] + argv
     }
 
-    func kill(_ key: AgentSessionKey) -> Bool? {
+    package func kill(_ key: AgentSessionKey) -> Bool? {
         switch call(["kill", key.name], dir: key.dir) {
         case .value?: true
         case .error(let code, _)?: code == "no_session" ? false : nil
@@ -277,7 +230,7 @@ struct DchShimBackend: SessionBackend {
     }
 
     /// `rename NAME -- ALIAS` (#2495, QA n1: an alias that starts with "-" is never read as a flag).
-    func rename(_ key: AgentSessionKey, alias: String) -> String? {
+    package func rename(_ key: AgentSessionKey, alias: String) -> String? {
         switch call(["rename", key.name, "--", alias], dir: key.dir) {
         case .value?: nil
         case .error(let code, let message)?:
@@ -288,7 +241,7 @@ struct DchShimBackend: SessionBackend {
     }
 
     /// `read NAME [--ansi]` answers `{"screen": TEXT, "cursor": {"row": R, "col": C}}` (1-based; cursor optional).
-    func read(_ key: AgentSessionKey, ansi: Bool, cursor: Bool) -> BackendScreen? {
+    package func read(_ key: AgentSessionKey, ansi: Bool, cursor: Bool) -> BackendScreen? {
         switch call(["read", key.name] + (ansi ? ["--ansi"] : []), dir: key.dir) {
         case .value(let v)?:
             guard let o = v as? [String: Any], let screen = o["screen"] as? String else { return nil }
@@ -301,52 +254,39 @@ struct DchShimBackend: SessionBackend {
         }
     }
 
-    func send(_ key: AgentSessionKey, text: String) -> Bool {
+    package func send(_ key: AgentSessionKey, text: String) -> Bool {
         if case .error("not_reading", _)? = call(["send", key.name, "--", text], dir: key.dir) { return false }
         return true
     }
 
-    func keys(_ key: AgentSessionKey, _ keys: [String]) -> Bool {
+    package func keys(_ key: AgentSessionKey, _ keys: [String]) -> Bool {
         if case .value? = call(["keys", key.name] + keys, dir: key.dir) { return true }
         return false
     }
 
-    func say(_ key: AgentSessionKey, text: String) -> Data? {
+    package func say(_ key: AgentSessionKey, text: String) -> Data? {
         guard offers("say") else { return nil }
-        return run(["say", key.name, "--", text], dir: key.dir, timeout: AgentPromptIO.sayTimeout)?.out
+        return run(["say", key.name, "--", text], dir: key.dir, timeout: DchCommand.sayTimeout)?.out
     }
 
     /// `status NAME` answers `{"state": "working"|"idle"|"blocked"|"done"|""}`.
-    func status(_ key: AgentSessionKey) -> String? {
+    package func status(_ key: AgentSessionKey) -> String? {
         guard offers("status"), case .value(let v)? = call(["status", key.name], dir: key.dir) else { return nil }
         return (v as? [String: Any])?["state"] as? String
     }
 
-    // MARK: - #2495 (#2489 step 3b): the optional action, history and config verbs, each offered only when `info` lists it
-
-    /// `history` in one namespace: an array of records with dch's `--history --json` keys (DchHistoryRecord's parser);
-    /// nil when the shim does not offer it, errs or does not answer. Live records come in it too (Q5: no record file is read).
-    /// r2b: a shim record is addressed by its NAME only: its `file` is set to the name, whatever the shim sent, so no
-    /// record reads as moved aside and Resume, pin, unpin and forget always send NAME.
-    func history(dir: String) -> [DchHistoryRecord]? {
-        guard offers("history"), case .value(let v)? = call(["history"], dir: dir), v is [Any],
-              let data = try? JSONSerialization.data(withJSONObject: v) else { return nil }
-        return AgentIsland.parseHistory(data, dir: dir).map { r in
-            var r = r
-            r.file = r.name
-            return r
-        }
-    }
+    // MARK: - #2495 (#2489 step 3b): the optional action and config verbs, each offered only when `info` lists it
+    // (history, the action results and the X-ray forms: ProsperApp's SessionBackendApp.swift)
 
     /// dch's flag of each action Prosper builds (the AgentIsland `*Args` builders) and the shim verb it is.
-    static let dchVerbs: [String: String] = [
+    package static let dchVerbs: [String: String] = [
         "--revive": "revive", "--stop": "stop", "--restart": "restart", "--pin": "pin", "--unpin": "unpin", "--forget": "forget",
         "--group-set": "group-set", "--stop-shell": "stop-shell", "--view-agent": "view-agent", "--passive": "passive",
         "--active": "active", "-k": "kill", "-m": "rename", "--say": "say",
     ]
     /// The flags each verb's uniform form takes and how many words follow each (docs "Optional verbs"). Any other flag
     /// (dch's `--codex-*`, `--all` where the form has none) makes the whole call nil: never dch argv to a shim.
-    static let verbFlags: [String: [String: Int]] = [
+    package static let verbFlags: [String: [String: Int]] = [
         "revive": ["--as": 1, "--no-message": 0, "--env": 1, "--unset": 1], "restart": ["--include-agents": 0, "-f": 0],
         "forget": ["--all": 0], "group-set": ["--auto": 0], "passive": ["--pid": 1], "active": ["--pid": 1],
     ]
@@ -355,7 +295,7 @@ struct DchShimBackend: SessionBackend {
     /// form's output), `-f` reads `--force`, free text goes after `--` (rename, say). nil: the shim does not offer the
     /// verb, or the argv is no form it has (Resume interrupted's and Restart all's `--all`); nothing runs then.
     /// 3a's New session already builds the shim's own `create` and passes through.
-    func actArgs(_ a: [String]) -> [String]? {
+    package func actArgs(_ a: [String]) -> [String]? {
         guard let first = a.first else { return nil }
         if first == "create" { return a }
         guard let verb = Self.dchVerbs[first], offers(verb) else { return nil }
@@ -373,66 +313,28 @@ struct DchShimBackend: SessionBackend {
         return out.count > 1 ? out : nil
     }
 
-    /// #2495: a shim action's result read as dch's: an error object's line becomes its message (never the raw JSON),
-    /// and a `kill` (dch's `-k`, which prints text) reads "killed: NAME" on exit 0 or "no session: NAME" for `no_session`.
-    static func normalized(_ r: DchActionResult, kill name: String?) -> DchActionResult {
-        var r = r, gone = false
-        r.text = r.text.map { l in
-            guard let e = decodeError(Data(l.utf8)) else { return l }
-            if e.code == "no_session" { gone = true }
-            return e.message.isEmpty ? e.code : e.message
-        }
-        if let name, !r.stopped {
-            if r.status == 0 { r.text.append("killed: \(name)") } else if gone { r.text.append("no session: \(name)") }
-        }
-        return r
-    }
-
-    /// #2496 (3c): the X-ray forms' flags that take a value (DchCtl's lists) and `--answer`'s two (QID, then TEXT or "-").
-    static let xrayValued: [String: Int] = Dictionary(uniqueKeysWithValues: DchCtl.xrayValued.union(DchCtl.xrayGatedValued).map { ($0, 1) })
-        .merging(["--answer": 2]) { $1 }
-
-    /// #2496 (3c): Prosper's dch X-ray argv (`--xray NAME FORM... --json`) in the `xray` verb's uniform form,
-    /// `xray NAME FORM...`: `--json` goes (one JSON value is the form's output; the follow form JSON lines), every value
-    /// after a valued flag is kept as it is, so a search text "--json" stays. A record target (`NAME.json`) is addressed
-    /// by its NAME (3b's history rule). nil: no `--xray`, no NAME (dch's all-session `--xray --requests`), or a path as
-    /// the target: nothing runs then.
-    static func xrayArgs(_ a: [String]) -> [String]? {
-        guard a.count >= 2, a[0] == "--xray", !a[1].hasPrefix("-"), !a[1].contains("/") else { return nil }
-        let name = a[1].hasSuffix(".json") ? String(a[1].dropLast(5)) : a[1]
-        guard !name.isEmpty else { return nil }
-        var out = ["xray", name], i = 2
-        while i < a.count {
-            let t = a[i], n = xrayValued[t] ?? 0
-            guard i + n < a.count else { return nil }
-            if t != "--json" { out += a[i...(i + n)] }
-            i += n + 1
-        }
-        return out
-    }
-
     /// `config-set KEY -- VALUE...`: auto_allow and sidekick_pattern take one value, group and group_color every line's
     /// value in order (none clears them). false: a key the shim does not take (takes), an error or no answer.
-    static let configKeys: Set<String> = ["auto_allow", "sidekick_pattern", "group", "group_color"]
-    func configSet(_ key: String, _ values: [String]) -> Bool {
+    package static let configKeys: Set<String> = ["auto_allow", "sidekick_pattern", "group", "group_color"]
+    package func configSet(_ key: String, _ values: [String]) -> Bool {
         guard takes(key), case .value? = call(["config-set", key, "--"] + values, dir: DchCommand.defaultSocketDir) else { return false }
         return true
     }
 
     /// #2495 (F3): one of the four keys, `config-set` offered and `info`'s `config_keys` listing the key.
-    func takes(_ key: String) -> Bool {
+    package func takes(_ key: String) -> Bool {
         Self.configKeys.contains(key) && offers("config-set") && handshake?.configKeys.contains(key) == true
     }
 
     /// #2495 (F3): the shim answers permission prompts itself (it takes auto_allow), so Prosper's island stands down;
     /// offering `config-set` alone does not say so.
-    var answersPrompts: Bool { takes("auto_allow") }
+    package var answersPrompts: Bool { takes("auto_allow") }
 
     /// Q5: list membership (one fork), never a socket file.
-    func isLive(_ key: AgentSessionKey) -> Bool { list(dir: key.dir)?.contains { $0.name == key.name } ?? false }
+    package func isLive(_ key: AgentSessionKey) -> Bool { list(dir: key.dir)?.contains { $0.name == key.name } ?? false }
 
     /// Q5: `activity_epoch` from `list`.
-    func activity(dirs: [String]) -> [AgentSessionKey: TimeInterval] {
+    package func activity(dirs: [String]) -> [AgentSessionKey: TimeInterval] {
         var out: [AgentSessionKey: TimeInterval] = [:]
         for dir in dirs {
             for row in list(dir: dir) ?? [] { out[AgentSessionKey(dir: dir, name: row.name)] = TimeInterval(max(0, row.activityEpoch)) }
@@ -443,13 +345,13 @@ struct DchShimBackend: SessionBackend {
 
 /// The one shared current backend: Settings › Agent Sessions › "dch shim" (Q1): empty is the bundled dch, a set and
 /// trusted path is a dch shim.
-enum SessionBackends {
+package enum SessionBackends {
     /// Test seam: stands in for `EngineSettings.current.sessionBackendPath`; nil reads it.
-    nonisolated(unsafe) static var pathOverride: String?
+    nonisolated(unsafe) package static var pathOverride: String?
 
     /// The bundled dch's resolution (Contents/Resources/dch, then the fallbacks DchCommand always had).
     /// #2639: the bundled copy is the engine host's ToolLocator.dch.
-    static var bundledPath: String {
+    package static var bundledPath: String {
         let candidates = [
             EngineHost.current.tools.dch?.path,
             "/opt/homebrew/bin/dch",
@@ -462,7 +364,7 @@ enum SessionBackends {
     /// Why a set path is not used (and the bundled dch is), or nil when it is usable or empty.
     /// The control-candidate search's own trust rule (DchCommand.trusted): an absolute path to a regular executable
     /// whose file and directory are owned by you or root and not group- or world-writable.
-    static func refusal(_ raw: String, home: String = NSHomeDirectory()) -> String? {
+    package static func refusal(_ raw: String, home: String = NSHomeDirectory()) -> String? {
         let p = raw.trimmingCharacters(in: .whitespaces)
         guard !p.isEmpty else { return nil }
         guard p.hasPrefix("/") else { return "Not an absolute path; using the bundled dch." }
@@ -478,7 +380,7 @@ enum SessionBackends {
     }
 
     /// The configured path when it passes `refusal`; nil: the bundled dch.
-    static var configuredPath: String? {
+    package static var configuredPath: String? {
         let p = (pathOverride ?? EngineSettings.current.sessionBackendPath).trimmingCharacters(in: .whitespaces)
         return p.isEmpty || refusal(p) != nil ? nil : p
     }
@@ -492,8 +394,8 @@ enum SessionBackends {
     private static let cache = Cache()
 
     /// `<shim> info`, bounded at the island's 4 s; nil for an error, no JSON or a timeout.
-    static func handshake(_ path: String) -> BackendInfo? {
-        let env = AgentIsland.listEnv(dir: DchCommand.defaultSocketDir)
+    package static func handshake(_ path: String) -> BackendInfo? {
+        let env = DchCommand.listEnv(dir: DchCommand.defaultSocketDir)
         guard let out = DchCommand.bounded(DchCommand.islandTimeout, { onPid, onExit in
             DchCommand.runCapturingBoth(args: ["info"], env: env, path: path, onPid: onPid, onExit: onExit)
         }), out.status == 0 else { return nil }
@@ -504,8 +406,9 @@ enum SessionBackends {
     /// probed there (the 4 s bound must never hold main): the shim offers only the required verbs until the probe lands.
     /// A shim that does not answer `info` keeps the required verbs only; a newer interface major is refused: the
     /// bundled dch.
-    static func backend(at path: String, probe: @escaping @Sendable (String) -> BackendInfo? = { handshake($0) }) -> any SessionBackend {
-        let m = AgentDirScanner.mtime(path) ?? 0
+    package static func backend(at path: String, probe: @escaping @Sendable (String) -> BackendInfo? = { handshake($0) })
+        -> any SessionBackend<AgentSessionKey, DchListRow> {
+        let m = DchCommand.mtime(path) ?? 0
         let hit = cache.lock.withLock { cache.map[path] }.flatMap { $0.mtime == m ? $0 : nil }
         let info: BackendInfo?
         if let hit { info = hit.info } else if Thread.isMainThread {
@@ -526,29 +429,38 @@ enum SessionBackends {
     }
 
     /// The shared current backend: the bundled dch for the empty setting (or a refused one), else the dch shim.
-    static var current: any SessionBackend {
+    package static var current: any SessionBackend<AgentSessionKey, DchListRow> {
         guard let p = configuredPath else { return DchBackend(path: bundledPath) }
         return backend(at: p)
     }
 
     /// Q1: outer nil when no dch shim is in use (the control-candidate search runs as before); `.some(nil)` for a dch
     /// shim: no dch control binary, so every dch version gate refuses; #2495: the shim's own verbs gate its actions.
-    static func controlBinary() -> DchCommand.Binary?? {
+    package static func controlBinary() -> DchCommand.Binary?? {
         guard configuredPath != nil, !current.isDefault else { return nil }
         return .some(nil)
     }
 
     /// #2494: the dch shim in use, or nil for the bundled dch: every core call site keeps its dch branch byte-identical
     /// and takes the shim's uniform form only when this is set. Never probes on main (backend(at:)).
-    static var shim: DchShimBackend? { configuredPath.flatMap { backend(at: $0) as? DchShimBackend } }
+    package static var shim: DchShimBackend? { configuredPath.flatMap { backend(at: $0) as? DchShimBackend } }
 
     /// Q4: the binary the phone's raw ctl (dch argv) runs: `dch` with no shim, the shim itself when its `info` names a
     /// `compat_dch` (it forwards dch's argv), else nil (ctl and ctl-cancel are not offered, a 0x30 is refused).
-    static func ctlPath(dch: String, shim: DchShimBackend? = shim) -> String? {
+    package static func ctlPath(dch: String, shim: DchShimBackend? = shim) -> String? {
         guard let shim else { return dch }
         return shim.handshake?.compatDch != nil ? shim.path : nil
     }
 
     /// Tests: forget every handshake.
-    static func resetCache() { cache.lock.withLock { cache.map = [:]; cache.pending = [] } }
+    package static func resetCache() { cache.lock.withLock { cache.map = [:]; cache.pending = [] } }
+}
+
+/// #2690: the two DCH settings SessionBackends and DchCommand read (out of ProsperApp's EngineSettings.swift).
+extension EngineSettings {
+    /// App-served sessions in a private socket dir; unset reads off (shared).
+    package var isolateRemoteSessions: Bool { store.bool(forKey: Key.isolateRemoteSessions) }
+
+    /// #2494: the dch shim path as stored; "" (unset) is the bundled dch. SessionBackends.configuredPath checks it.
+    package var sessionBackendPath: String { store.string(forKey: Key.sessionBackendPath) ?? "" }
 }

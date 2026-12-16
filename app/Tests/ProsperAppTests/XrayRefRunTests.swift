@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1416 (#1356 step 2): the --ref runner (XrayPanels.runRef) through a fake XrayPanels.Run that records each argv and
 /// each cancel. A private XrayPanels, never the shared one. No dch, no process, no window shown.

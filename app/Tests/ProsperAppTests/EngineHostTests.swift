@@ -940,7 +940,7 @@ final class EngineHostTests: XCTestCase {
             "Harness/JSONLProtocol.swift": "JSONL com.prosper.app",
             "Server/DchChat.swift": "DchServer com.prosper.app",
             "Server/DchClipboard.swift": "clipboard eu.illegible.prosper",
-            "Server/DchCommand.swift": "DchServer com.prosper.app",   // #2642: DchCommand left DchConnection.swift
+            "../ProsperDCH/DchCommand.swift": "DchServer com.prosper.app",   // #2642: DchCommand left DchConnection.swift; #2690: ProsperDCH
             "Server/DchOwnerCheck.swift": "DchServer com.prosper.app",
             "Server/DchSessionServer.swift": "DchServer com.prosper.app",
             "Server/ProsperLLMServer.swift": "LLMServer com.prosper.app",
@@ -966,7 +966,9 @@ final class EngineHostTests: XCTestCase {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp")
     }
-    static let engineFolders = ["SessionBackend", "Server", "AgentIsland", "AgentWindow", "AgentPool", "Control", "Harness", "ManagedConfig"]
+    // #2690: ProsperDCH (DchCommand and the backends, out of Server and SessionBackend) is read with them.
+    static let engineFolders = ["SessionBackend", "Server", "AgentIsland", "AgentWindow", "AgentPool", "Control", "Harness", "ManagedConfig",
+                                "../ProsperDCH"]
 
     private func engineSources() throws -> [(name: String, text: String)] {
         var out: [(String, String)] = []
@@ -1120,10 +1122,12 @@ final class EngineHostTests: XCTestCase {
     /// #2642 (engine step 2): the session backend and the session model, poller, feed and dch command files it reads build
     /// without UI: none imports AppKit, SwiftUI or Cocoa, and none names a UI-only type. Comments and string contents are
     /// stripped first (uiFreeCode), so a doc line or a label never trips it.
-    static let uiFreeFiles = ["SessionBackend/SessionBackend.swift", "../ProsperDCH/AgentSession.swift",   // #2689: ProsperDCH
+    static let uiFreeFiles = ["SessionBackend/SessionBackendApp.swift", "../ProsperDCH/AgentSession.swift",   // #2689: ProsperDCH
+                              "../ProsperEngineKernel/SessionBackend.swift", "../ProsperDCH/DchBackends.swift",   // #2690
+                              "../ProsperDCH/LoginPath.swift",
                               "AgentIsland/AgentIslandPoller.swift", "AgentIsland/SessionFeed.swift",
                               "AgentIsland/AgentIslandCommands.swift", "AgentIsland/AgentIslandActions.swift",
-                              "Server/DchCommand.swift", "../ProsperDCH/DchListRow.swift"]
+                              "../ProsperDCH/DchCommand.swift", "../ProsperDCH/DchListRow.swift"]
     static let uiOnlyNames = #"\b(NSView|NSWindow|NSColor|Color|View|AgentTerminalController|XrayPanels|AgentIslandController)\b"#
     static let uiImport = #"(?m)^\s*(@\w+\s+)*import\s+(\w+\s+)?(AppKit|SwiftUI|Cocoa)\b"#
 

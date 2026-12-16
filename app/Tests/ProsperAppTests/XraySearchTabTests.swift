@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1355 (#1346 P7): X-ray's Search tab runs `dch --xray <n> --search <text> --json` on Return through the
 /// XrayPanels.run seam, for a local name or a remote "host:name"; never on a timer. A fake runner answers by form; the

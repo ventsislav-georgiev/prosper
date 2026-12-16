@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #1416 (#1356 step 2, dch README "--ref"): `dch --xray <n> --ref <text> --scope project --full --json`'s NDJSON, one

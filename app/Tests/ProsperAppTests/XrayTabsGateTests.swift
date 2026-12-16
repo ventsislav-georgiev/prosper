@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 final class XrayTabsGateTests: XCTestCase {
     private func gate(_ v: [Int]) -> DchCommand.Gate { XrayTabs.gate(DchCommand.Binary(path: "/opt/example/dch", version: v)) }

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1417 (#1356 step 3): the ref card. A fake presenter records each card and runs its `closed` as XrayPopoverPresenter
 /// does (one at a time; the shown card's closed runs when it goes); a fake runner (XrayRefRunTests.Run) answers the --ref

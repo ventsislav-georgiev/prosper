@@ -46,14 +46,14 @@
   },
   {
    "name": "backend-dch-standard",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "            EngineHost.current.tools.dch?.path,",
    "new": "            EngineHost.standard.tools.dch?.path,",
    "expect": "killed"
   },
   {
    "name": "candidates-dch-standard",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
    "old": "controlCandidates(bundled: EngineHost.current.tools.dch?.path,",
    "new": "controlCandidates(bundled: EngineHost.standard.tools.dch?.path,",
    "expect": "killed"

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2517 (operator report: the Questions pane's loader past 5 s while dch answers `--questions` in 0.04 s): a Questions
 /// read never waits for the follow's first snapshot, for the open's other reads (the reader's snapshot ask beside the

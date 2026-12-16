@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #1860: xray.chapters, xray.tasks, xray.memory and xray.recap, read-only, for a live session named by `session` or

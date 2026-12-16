@@ -2,6 +2,7 @@ import Combine
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1475 (dch #445 phase 1): X-ray's chapters and refs from one `dch --xray <n> --follow --json` per target, through
 /// the XrayPanels.follow seam. A fake stream records each start (argv) and each stop (the SIGTERM) and hands lines in by

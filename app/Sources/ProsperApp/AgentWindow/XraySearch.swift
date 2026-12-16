@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #1355 (X-ray P7, dch README "Search"): `dch --xray <n> --search <text> --json`'s one object as the Search tab's

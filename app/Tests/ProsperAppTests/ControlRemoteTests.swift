@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1863: remote.list, remote.resume and sessions.new {host, images}. The window model's own fakes (AgentWindowRemoteRowsTests,
 /// AgentWindowRemoteHistoryTests, AgentWindowRemoteSpawnTests, AgentWindowD1Tests): no dch, no host dialled, no window shown,

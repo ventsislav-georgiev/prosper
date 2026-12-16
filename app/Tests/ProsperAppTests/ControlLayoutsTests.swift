@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1841: saved layouts over the control channel, on the window model's own seams (no dch, no window shown).
 final class ControlLayoutsTests: XCTestCase {

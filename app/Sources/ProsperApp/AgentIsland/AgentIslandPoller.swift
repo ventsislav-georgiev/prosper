@@ -67,11 +67,8 @@ final class AgentDirScanner {
         return cache[dir]?.names ?? []
     }
 
-    static func mtime(_ path: String) -> TimeInterval? {
-        var st = stat()
-        guard stat(path, &st) == 0 else { return nil }
-        return TimeInterval(st.st_mtimespec.tv_sec) + TimeInterval(st.st_mtimespec.tv_nsec) / 1e9
-    }
+    /// #2690: DchCommand.mtime's (ProsperDCH).
+    static func mtime(_ path: String) -> TimeInterval? { DchCommand.mtime(path) }
 }
 
 /// When to fork `dch --ls-json`. Clock is wall time, the same clock as the mtimes.
@@ -160,7 +157,7 @@ final class AgentIslandPoller: @unchecked Sendable {
     /// did not start (retried after the backoff, the poll covers the dir). None under XCTest: tests pass a fake.
     typealias FollowStart = (_ dir: String, _ queue: DispatchQueue, _ onData: @escaping @Sendable (Data) -> Void,
                              _ onExit: @escaping @Sendable (Int32) -> Void) -> AgentRemoteFollowHandle?
-    static let followArgs = ["--ls-json", "--follow"]
+    static let followArgs = DchCommand.followArgs   // #2690: ProsperDCH's, which DchBackend reads
     /// The restart delay after an exit: 1 s, doubling to 30 s; a child that lived `followSettled` starts it over.
     static let followFirstDelay: TimeInterval = 1, followMaxDelay: TimeInterval = 30, followSettled: TimeInterval = 30
     /// The controller's poll queue and its publish sink (the same one a tick's list goes to); nil: poll only.

@@ -54,11 +54,8 @@ extension EngineSettings {
     /// Serve dch sessions over Tailscale; unset reads off.
     var remoteTerminalEnabled: Bool { store.bool(forKey: Key.remoteTerminalEnabled) }
 
-    /// App-served sessions in a private socket dir; unset reads off (shared).
-    var isolateRemoteSessions: Bool { store.bool(forKey: Key.isolateRemoteSessions) }
-
-    /// #2494: the dch shim path as stored; "" (unset) is the bundled dch. SessionBackends.configuredPath checks it.
-    var sessionBackendPath: String { store.string(forKey: Key.sessionBackendPath) ?? "" }
+    // #2690: isolateRemoteSessions and sessionBackendPath are ProsperDCH's reads (DchBackends.swift), which DchCommand
+    // and SessionBackends make.
 
     /// Clipboard history capture; unset reads ProsperCore's default (on).
     var clipboardHistoryEnabled: Bool {

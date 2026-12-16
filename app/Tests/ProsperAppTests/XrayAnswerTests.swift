@@ -1,6 +1,7 @@
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2024 (operator 2026-11-27; rulings OQ-210, OQ-211, OQ-214, OQ-215): the Questions tab answers an Open question
 /// through `dch --xray <n> --answer <qid> - --json --notify <target>` (dch 1.189.0), the ruling on stdin, then re-reads

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #871 spec 3.6 + errata C8: which env a new Agent Session gets when "Start new Claude sessions

@@ -17,7 +17,7 @@ final class EngineTargetTests: XCTestCase {
     private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngineKernel", isDirectory: true)
 
     static let movedFiles = ["AppDefaults.swift", "EngineHost.swift", "EngineOwnerLock.swift", "EngineSettingsStore.swift", "OutsideText.swift",
-                              "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift"]
+                              "Perf.swift", "ProcessGroups.swift", "ProcessRun.swift", "SessionBackend.swift"]   // #2690: the port
 
     private func engineFiles() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)

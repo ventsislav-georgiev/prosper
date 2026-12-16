@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// A dch client that outlives its Prosper keeps a pty — and a window size the master
 /// then serves to everyone, because dch keeps ONE size per session and the last client

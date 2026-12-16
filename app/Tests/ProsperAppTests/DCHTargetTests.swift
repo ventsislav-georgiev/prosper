@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperApp
 @testable import ProsperDCH
+import ProsperEngineKernel
 
 /// #2689 (docs/prosper-as-library.md section 3 step 5, phase 5b): ProsperDCH is the DCH component's internal target. It
 /// depends on the kernel and ProsperCore only, builds without AppKit, SwiftUI or ProsperApp, and declares nothing
@@ -12,8 +13,11 @@ final class DCHTargetTests: XCTestCase {
     private static let dchDir = appDir.appendingPathComponent("Sources/ProsperDCH", isDirectory: true)
 
     /// The files ProsperDCH holds: the two moved whole from ProsperApp and the constants split out of it.
-    static let movedFiles = ["AgentSession.swift", "DchListRow.swift"]
-    static let dchFiles = ["AgentSession.swift", "DchListRow.swift", "DchNames.swift"]
+    /// #2690 (phase 5c1): DchCommand.swift moved whole; DchBackends.swift (out of SessionBackend.swift) and LoginPath.swift
+    /// (out of AgentIslandActions.swift) are new files of moved code.
+    static let movedFiles = ["AgentSession.swift", "DchCommand.swift", "DchListRow.swift"]
+    static let dchFiles = ["AgentSession.swift", "DchBackends.swift", "DchCommand.swift", "DchListRow.swift", "DchNames.swift",
+                           "LoginPath.swift"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.dchDir, includingPropertiesForKeys: nil)
@@ -159,5 +163,108 @@ final class DCHTargetTests: XCTestCase {
                                     conflict: true, autoMerge: true)
         XCTAssertTrue(set.ci == .pass && set.review == .approved && set.threads == 1 && set.approvals == 2)
         XCTAssertTrue(set.approvers == ["octocat"] && set.comments == 3 && set.threadsTotal == 4 && set.draft && set.conflict && set.autoMerge)
+    }
+
+    // MARK: #2690 (phase 5c1): the port, the backends, DchCommand and their seams
+
+    private static func source(_ path: String) throws -> String {
+        try String(contentsOf: appDir.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// The SessionBackend port is the kernel's and the backends are ProsperDCH's: ProsperApp declares neither, and what
+    /// stays in ProsperApp (DchCommands.swift, the shim's history/action/X-ray verbs) is pinned by ProsperApp types.
+    func testThePortIsTheKernelsAndTheBackendsAreProsperDCHs() throws {
+        let kernel = Self.code(try Self.source("Sources/ProsperEngineKernel/SessionBackend.swift"))
+        XCTAssertTrue(kernel.contains("package protocol SessionBackend<Key, Row>: Sendable {"))
+        for t in ["BackendInfo", "BackendSpawn", "BackendScreen"] { XCTAssertTrue(kernel.contains("package struct \(t): Equatable, Sendable {"), t) }
+        let dch = Self.code(try Self.source("Sources/ProsperDCH/DchBackends.swift"))
+        for t in ["struct DchBackend: SessionBackend", "struct DchShimBackend: SessionBackend", "enum SessionBackends"] {
+            XCTAssertTrue(dch.contains("package \(t) {"), t)
+        }
+        let app = Self.appDir.appendingPathComponent("Sources/ProsperApp", isDirectory: true)
+        let files = (FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(files.count > 100, "the guard walked ProsperApp")
+        var decls: [String] = []
+        for f in files {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for m in text.matches(of: /\b(?:protocol|struct|enum|class)\s+(SessionBackend|SessionBackends|DchBackend|DchShimBackend|DchCommand|LoginPath|BackendInfo|BackendSpawn|BackendScreen)\b/) {
+                decls.append("\(f.lastPathComponent): \(m.1)")
+            }
+        }
+        XCTAssertEqual(decls, [], "declared once, outside ProsperApp")
+        let commands = Self.code(try Self.source("Sources/ProsperApp/Server/DchCommands.swift"))
+        XCTAssertTrue(commands.contains("ExtensionRegistry") && commands.contains("StatsPopupView"), "DchCommands stays: app-bound")
+        let rest = Self.code(try Self.source("Sources/ProsperApp/SessionBackend/SessionBackendApp.swift"))
+        XCTAssertTrue(rest.contains("extension DchShimBackend {") && rest.contains("DchHistoryRecord") && rest.contains("DchActionResult"))
+    }
+
+    /// The app forwards to ProsperDCH's one copy: listEnv, mtime, the follow argv and the say bound answer the same.
+    func testTheAppForwardsToProsperDCH() throws {
+        let base = ["DCH_SESSION": "api", "HOME": "/Users/example", "PATH": "/usr/bin"]
+        XCTAssertEqual(AgentIsland.listEnv(dir: "/tmp/dch-x", base: base), DchCommand.listEnv(dir: "/tmp/dch-x", base: base))
+        XCTAssertEqual(DchCommand.listEnv(dir: "/tmp/dch-x", base: base), ["HOME": "/Users/example", "PATH": "/usr/bin", "DCH_SOCKET_DIR": "/tmp/dch-x"])
+        let dir = tempDir("dch-mtime")
+        let m = try XCTUnwrap(DchCommand.mtime(dir.path))
+        XCTAssertEqual(AgentDirScanner.mtime(dir.path), m)
+        XCTAssertTrue(DchCommand.mtime(dir.appendingPathComponent("missing").path) == nil)
+        XCTAssertEqual(AgentIslandPoller.followArgs, ["--ls-json", "--follow"])
+        XCTAssertEqual(DchCommand.followArgs, AgentIslandPoller.followArgs)
+        XCTAssertEqual(AgentPromptIO.sayTimeout, 70)
+        XCTAssertEqual(DchCommand.sayTimeout, AgentPromptIO.sayTimeout)
+        let store = scratchDefaults("dch-settings")
+        let settings = EngineSettings(store: store)
+        XCTAssertTrue(!settings.isolateRemoteSessions && settings.sessionBackendPath == "", "unset: off and the bundled dch")
+        store.set(true, forKey: EngineSettings.Key.isolateRemoteSessions)
+        store.set("/Users/example/shim", forKey: EngineSettings.Key.sessionBackendPath)
+        XCTAssertTrue(settings.isolateRemoteSessions)
+        XCTAssertEqual(settings.sessionBackendPath, "/Users/example/shim")
+    }
+
+    /// DchCommand.transportUp is the seam's answer, both ways.
+    func testTransportUpIsTheSeamsAnswer() {
+        let was = DchCommand.transportCheck
+        defer { DchCommand.transportCheck = was }
+        DchCommand.transportCheck = { true }
+        XCTAssertTrue(DchCommand.transportUp)
+        DchCommand.transportCheck = { false }
+        XCTAssertFalse(DchCommand.transportUp)
+        XCTAssertFalse(DchCommand.anySessionActive(within: 60), "no transport: no remote session")
+    }
+
+    /// DchBackend.spawn names a Claude program through the seam, as AgentIsland.newSessionArgs does once the app wired it.
+    func testTheWiringNamesASpawnAsTheIslandDoes() {
+        let was = DchBackend.naming
+        defer { DchBackend.naming = was }
+        let key = AgentSessionKey(dir: "/tmp/dch-x", name: "api")
+        DchBackend.naming = { argv, _ in argv }
+        XCTAssertEqual(DchBackend(path: "/bin/true").spawn(key, argv: ["claude"], group: "g").args, ["--spawn", "api", "--group", "g", "--", "claude"])
+        ProsperDCHWiring.install()
+        let wired = DchBackend(path: "/bin/true").spawn(key, argv: ["claude"], group: "g")
+        XCTAssertEqual(wired.args, AgentIsland.newSessionArgs(folder: "", command: ["claude"], taken: [], name: "api", group: "g"))
+        XCTAssertTrue(wired.args.contains("--name"), "a Claude program is named")
+        XCTAssertEqual(DchBackend(path: "/bin/true").spawn(key, argv: ["claude"], group: nil).args,
+                       AgentIsland.newSessionArgs(folder: "", command: ["claude"], taken: [], name: "api", group: nil))
+        XCTAssertEqual(wired.env["DCH_SOCKET_DIR"], "/tmp/dch-x")
+    }
+
+    /// The wiring sets the transport seam to the app's route and Tailscale reads, and the app installs it first at launch.
+    func testTheAppInstallsTheWiringAtLaunch() throws {
+        let wasNaming = DchBackend.naming, wasTransport = DchCommand.transportCheck
+        defer { DchBackend.naming = wasNaming; DchCommand.transportCheck = wasTransport }
+        DchCommand.transportCheck = { false }
+        ProsperDCHWiring.install()
+        XCTAssertEqual(DchCommand.transportCheck(), SystemInfo.networkReachable() && DchSessionServer.tailscaleIPv4() != nil)
+        let wiring = Self.code(try Self.source("Sources/ProsperApp/SessionBackend/SessionBackendApp.swift"))
+        XCTAssertTrue(wiring.contains("DchCommand.transportCheck = { SystemInfo.networkReachable() && DchSessionServer.tailscaleIPv4() != nil }"))
+        XCTAssertTrue(wiring.contains("DchBackend.naming = { argv, name in AgentIsland.naming(argv, name: name) }"))
+        let delegate = try Self.source("Sources/ProsperApp/AppDelegate.swift")
+        let launch = try XCTUnwrap(delegate.firstMatch(of: /func applicationDidFinishLaunching\(_ notification: Notification\) \{[\s\S]*?BenchRunner\.runIfRequested\(\)/)).0
+        XCTAssertTrue(launch.contains("\n        ProsperDCHWiring.install()\n"), "installed before anything else runs")
+        // The defaults until then: no transport, the argv as it is.
+        let dchCommand = Self.code(try Self.source("Sources/ProsperDCH/DchCommand.swift"))
+        XCTAssertTrue(dchCommand.contains("package static var transportCheck: @Sendable () -> Bool = { false }"))
+        let backends = Self.code(try Self.source("Sources/ProsperDCH/DchBackends.swift"))
+        XCTAssertTrue(backends.contains("package static var naming: @Sendable (_ argv: [String], _ name: String) -> [String] = { argv, _ in argv }"))
     }
 }

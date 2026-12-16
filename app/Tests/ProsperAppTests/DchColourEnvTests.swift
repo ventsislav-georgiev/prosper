@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1266: sessions Prosper starts say the terminal draws 24-bit colour. Pure rule on literal dictionaries.
 final class DchColourEnvTests: XCTestCase {

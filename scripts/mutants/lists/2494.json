@@ -11,70 +11,70 @@
   },
   {
    "name": "B2",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "guard FileManager.default.isExecutableFile(atPath: p), st.st_mode & S_IFMT == S_IFREG else {",
    "new": "guard FileManager.default.isExecutableFile(atPath: p) else {",
    "expect": "killed"
   },
   {
    "name": "B3",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "guard !DchCommand.trusted([p], home: home).isEmpty else {",
    "new": "guard true else {",
    "expect": "killed"
   },
   {
    "name": "B4",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "guard p.hasPrefix(\"/\") else { return \"Not an absolute path",
    "new": "guard true else { return \"Not an absolute path",
    "expect": "killed"
   },
   {
    "name": "B5",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "return p.isEmpty || refusal(p) != nil ? nil : p",
    "new": "return p.isEmpty ? nil : p",
    "expect": "killed"
   },
   {
    "name": "B6",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "if let info, info.interface.first != BackendInfo.major {",
    "new": "if let info, info.interface.first == -1 {",
    "expect": "killed"
   },
   {
    "name": "B7",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "(1...4).contains($0.count) &&",
    "new": "!$0.isEmpty &&",
    "expect": "killed"
   },
   {
    "name": "B8",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "guard offers(\"status\"), case .value(let v)?",
    "new": "guard case .value(let v)?",
    "expect": "killed"
   },
   {
    "name": "B9",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "guard offers(\"list-follow\") else { return nil }",
    "new": "_ = offers(\"list-follow\")",
    "expect": "killed"
   },
   {
    "name": "B10",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
-   "old": "    var sideChannels: Bool { false }",
-   "new": "    var sideChannels: Bool { true }",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
+   "old": "package var sideChannels: Bool { false }",
+   "new": "package var sideChannels: Bool { true }",
    "expect": "killed"
   },
   {
    "name": "B11",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
    "old": "return SessionBackends.current.isLive(AgentSessionKey(dir: dir, name: name))",
    "new": "return sessionLive(\"\\(dir)/\\(name).sock\")",
    "expect": "killed"
@@ -95,7 +95,7 @@
   },
   {
    "name": "B15",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "guard configuredPath != nil, !current.isDefault else { return nil }",
    "new": "guard configuredPath != nil else { return nil }",
    "expect": "killed"
@@ -137,28 +137,28 @@
   },
   {
    "name": "B21",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
    "old": "create: command, force: attach, scrollback: nil)",
    "new": "create: command, force: false, scrollback: nil)",
    "expect": "killed"
   },
   {
    "name": "B22",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
    "old": "if let shim = SessionBackends.shim { return shim.list(dir: remoteSocketDir()) ?? [] }",
    "new": "if SessionBackends.shim != nil { return [] }",
    "expect": "killed"
   },
   {
    "name": "B23",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
    "old": "_ = shim.kill(AgentSessionKey(dir: remoteSocketDir(), name: name)); return }",
    "new": "_ = shim.kill(AgentSessionKey(dir: remoteSocketDir(), name: name + \"x\")); return }",
    "expect": "killed"
   },
   {
    "name": "B24",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "return shim.handshake?.compatDch != nil ? shim.path : nil",
    "new": "return shim.path",
    "expect": "killed"
@@ -186,7 +186,7 @@
   },
   {
    "name": "B28",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "(cwd.map { [\"--cwd\", $0] } ?? [])",
    "new": "([] as [String])",
    "expect": "killed"
@@ -200,7 +200,7 @@
   },
   {
    "name": "B30",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "if let e = decodeError(Data(l.utf8)) { return e.message.isEmpty ? e.code : e.message }",
    "new": "if decodeError(Data(l.utf8)) != nil { return l }",
    "expect": "killed"

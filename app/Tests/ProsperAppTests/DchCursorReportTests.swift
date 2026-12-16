@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// dch's VT mirror is cell contents only, so a phone painting it guessed the caret
 /// and drew the input row a line off its box. `--read --cursor` reports the caret on

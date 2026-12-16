@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1567 (X-ray C1, spec 5.8, 5.6): the window's --ref result cache (XrayRefResults) and the card's footer slots. The
 /// fake runner (XrayRefRunTests.Run) counts spawns; the cache's 30 s and its LRU run on an injected clock, never a real

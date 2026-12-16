@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1410: XrayPanels.runBounded / DchCommand.runCapturingBoth's `stdin`: the bytes reach the child through a pipe that
 /// is closed (the child sees EOF); nil keeps today's child, which inherits this process's stdin. /bin/sh, /bin/cat and

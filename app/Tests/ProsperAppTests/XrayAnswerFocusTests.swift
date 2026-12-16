@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2314 (operator 2026-12-02): Answer opened the box but the keys stayed in the session's terminal. Hosted in a window
 /// that is never shown: a fake terminal view holds the keys, Answer opens the box, a typed character goes through the

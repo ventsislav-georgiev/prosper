@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// X-ray's version gate: the tabs read `dch --xray <n> --tasks --json`, which dch 1.78.0 added.

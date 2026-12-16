@@ -2,6 +2,7 @@ import Foundation
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2669 (Atrium GAP-3): questions.list, questions.changed and questions.answer's isOpen cover every live session the
 /// rows name, read when a row's `questions` count moves (ExtensionQuestionsWatch). Fake reads (the fixture of

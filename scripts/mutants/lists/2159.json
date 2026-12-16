@@ -20,7 +20,7 @@
   },
   {
    "name": "2159-not-parsed",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
    "old": "schedules: DchListRow.schedulesCount(o[\"schedules\"]))",
    "new": "schedules: nil)",
    "expect": "killed",

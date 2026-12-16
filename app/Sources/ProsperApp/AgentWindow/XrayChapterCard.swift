@@ -1,4 +1,5 @@
 import SwiftUI
+import ProsperDCH
 import ProsperEngineKernel
 
 // #1472: a Prompts or Responses row's card for a pane with no transcript to jump in (Terminal mode, a remote row): the

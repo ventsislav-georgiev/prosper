@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #988 (QA #511 follow-up): Remote Terminal's own dch calls for the phone (list, read, rename, kill) are bounded
 /// at `DchCommand.remoteTimeout`. Each row sets `DchCommand.remoteStandIn` (the program, its arguments and the

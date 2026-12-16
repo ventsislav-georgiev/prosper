@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2231 (operator 2026-11-30: "18" typed in the Questions filter also showed in the Tasks filter and narrowed Tasks) and
 /// #2156 (QA R0aa7b3ae n2: ⌘F and the answer editor never reached the bottom pane): the drawer's top and bottom panes

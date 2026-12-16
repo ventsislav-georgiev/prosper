@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1476: every pane header has an X-ray button just before the "..." (the remote header: last, where its mode toggle
 /// was). A click focuses that pane, then the window's one drawer opens or closes for it (operator: "One for the

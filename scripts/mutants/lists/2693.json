@@ -34,8 +34,8 @@
   {
    "name": "moved-files-drops-processgroups",
    "file": "app/Tests/ProsperAppTests/EngineTargetTests.swift",
-   "old": "\"Perf.swift\", \"ProcessGroups.swift\", \"ProcessRun.swift\"]",
-   "new": "\"Perf.swift\", \"ProcessRun.swift\"]",
+   "old": "\"Perf.swift\", \"ProcessGroups.swift\", \"ProcessRun.swift\",",
+   "new": "\"Perf.swift\", \"ProcessRun.swift\",",
    "expect": "killed"
   }
  ]

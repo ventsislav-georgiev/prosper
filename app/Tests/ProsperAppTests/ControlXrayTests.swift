@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1834: xray.search and xray.ref through the drawer's seams: XrayPanels.run is a fake (never a dch, no process; the
 /// --requests runner falls back to it under XCTest), the island's store a fake (ControlSessions.islandStore), the

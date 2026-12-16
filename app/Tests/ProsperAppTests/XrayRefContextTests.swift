@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1416 (#1356 step 2): XrayRefContext, the ref card's data, from literal fake NDJSON and the panel's cached Tasks and
 /// Memory; Open, Search and a mention's jump through seams. No dch, no window, no pasteboard, no URL opened.

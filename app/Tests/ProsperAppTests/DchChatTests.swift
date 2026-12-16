@@ -4,6 +4,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #618: the phone's chat with the Mac's local model, through DchConnection.ingest and the
 /// sendOverride frame sink. Each test builds its own DchChat whose every seam is a fake: no

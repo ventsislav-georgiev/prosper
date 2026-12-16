@@ -2,6 +2,7 @@ import Foundation
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2629: questions.answer behind act.answer (docs/extension-api-v2.md sections 4 and 6), through the dispatch with a
 /// fake sink (no dch, no X-ray panel), an offscreen first-use strip model (never shown in a window) and a tempDir() audit

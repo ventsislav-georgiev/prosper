@@ -4,63 +4,63 @@
  "mutants": [
   {
    "name": "C1",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "switch call([\"rename\", key.name, \"--\", alias], dir: key.dir) {",
    "new": "switch call([\"rename\", key.name, alias], dir: key.dir) {",
    "expect": "killed"
   },
   {
    "name": "C2",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "guard let verb = Self.dchVerbs[first], offers(verb) else { return nil }",
    "new": "guard let verb = Self.dchVerbs[first] else { return nil }",
    "expect": "killed"
   },
   {
    "name": "C3",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "guard let n = flags[t], i + n < rest.endIndex else { return nil }",
    "new": "guard let n = flags[t] ?? Optional(0), i + n < rest.endIndex else { return nil }",
    "expect": "killed"
   },
   {
    "name": "C4",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "out += [t == \"-f\" ? \"--force\" : t] + rest[(i + 1)..<(i + 1 + n)]",
    "new": "out += [t] + rest[(i + 1)..<(i + 1 + n)]",
    "expect": "killed"
   },
   {
    "name": "C5",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "if verb == \"rename\" { return a.count == 3 ? [\"rename\", a[1], \"--\", a[2]] : nil }",
    "new": "if verb == \"rename\" { return a.count == 3 ? [\"rename\", a[1], a[2]] : nil }",
    "expect": "killed"
   },
   {
    "name": "C6",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
    "old": "if r.status == 0 { r.text.append(\"killed: \\(name)\") } else if gone {",
    "new": "if r.status == 0 { r.text.append(\"ok\") } else if gone {",
    "expect": "killed"
   },
   {
    "name": "C7",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
    "old": "return e.message.isEmpty ? e.code : e.message\n        }\n        if let name",
    "new": "return l\n        }\n        if let name",
    "expect": "killed"
   },
   {
    "name": "C8",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
    "old": "guard offers(\"history\"), case .value(let v)? = call([\"history\"], dir: dir), v is [Any],",
    "new": "guard case .value(let v)? = call([\"history\"], dir: dir), v is [Any],",
    "expect": "killed"
   },
   {
    "name": "C9",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "Self.configKeys.contains(key) && offers(\"config-set\") && handshake",
    "new": "offers(\"config-set\") && handshake",
    "expect": "killed"
@@ -102,14 +102,14 @@
   },
   {
    "name": "D1",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "&& offers(\"config-set\") && handshake?.configKeys.contains(key) == true",
    "new": "&& offers(\"config-set\")",
    "expect": "killed"
   },
   {
    "name": "D2",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "var answersPrompts: Bool { takes(\"auto_allow\") }",
    "new": "var answersPrompts: Bool { offers(\"config-set\") }",
    "expect": "killed"
@@ -123,7 +123,7 @@
   },
   {
    "name": "D4",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "configKeys: Set(((o[\"config_keys\"] as? [String]) ?? []).prefix(256))",
    "new": "configKeys: []",
    "expect": "killed"
@@ -263,7 +263,7 @@
   },
   {
    "name": "E1",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
    "old": "            r.file = r.name\n",
    "new": "            r.file = r.file.isEmpty ? r.name : r.file\n",
    "expect": "killed"

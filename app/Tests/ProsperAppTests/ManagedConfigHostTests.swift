@@ -5,6 +5,7 @@ import SwiftUI
 import XCTest
 import LuaRuntime
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// Host services for the `host.config` tests: everything inert except the managed-config call,
 /// which runs the real bridge against a temp-root ManagedConfig and records who called it.

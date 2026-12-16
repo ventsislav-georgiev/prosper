@@ -1,7 +1,8 @@
-// dch CLI (#2642: moved out of DchConnection.swift, no UI).
+// dch CLI (#2642: moved out of DchConnection.swift, no UI). #2690 (phase 5c1): in ProsperDCH, `package` access; LoginPath
+// moved with it (LoginPath.swift), AgentDirScanner.mtime, AgentIsland.listEnv, AgentIslandPoller.followArgs and
+// AgentPromptIO.sayTimeout are its own now (the app ones forward), and the transport check is a seam the app sets.
 
 import Foundation
-import ProsperDCH
 import ProsperEngineKernel
 import os.log
 
@@ -9,33 +10,33 @@ import os.log
 
 /// Resolves the `dch` binary and builds its argument vectors. Centralized so the
 /// attach/create/list/kill call sites stay declarative.
-enum DchCommand {
+package enum DchCommand {
     /// Bundled copy first (the "user installs nothing" goal), then a brew install,
     /// then the dev clone, then PATH. ponytail: bundling into Resources is a
     /// build.sh step (TODO) — until then the dev clone path keeps it working.
     /// #2494: the bundled-first resolution now lives in SessionBackends.bundledPath (DchBackend's path). Always dch:
     /// a dch shim speaks interface 1.0's own verbs, never this argv, so it is reached only through SessionBackends.current.
-    static var dchPath: String {
+    package static var dchPath: String {
         if let dchPathOverride { return dchPathOverride }
         return SessionBackends.bundledPath
     }
 
     /// Test seam (#486): the executable every dch call runs. Tests point it at
     /// /bin/sh or a sleeping script, never at dch.
-    nonisolated(unsafe) static var dchPathOverride: String?
+    nonisolated(unsafe) package static var dchPathOverride: String?
 
     // MARK: Version minimums (#2642 2c: moved here from AgentIsland and AgentTerminalController, which forward)
 
     /// #580: every control (and the History read) needs dch 1.24.0: --json, and
     /// --stop. Also a row's master minimum for Stop (a 1.23.x master records the
     /// stop as a crash).
-    static let controlMinimum = [1, 24, 0]
+    package static let controlMinimum = [1, 24, 0]
     /// #1793: `dch --passive|--active <name> --pid <client pid>` (dch 1.130.0): a passive client gets the output, never
     /// sets the size, is not counted, so plain `dch` in a terminal joins a session Prosper keeps instead of <name>-2.
-    static let passiveDch = [1, 130, 0]   // #2494: read by BackendInfo.dch off main
+    package static let passiveDch = [1, 130, 0]   // #2494: read by BackendInfo.dch off main
     /// #1407: the status of a read that went past XrayPanels.maxReadBytes. Int32.min: a dch exit is 0...255 and the timeout (and a
     /// launch that failed) is -1, so no other answer shares it. The readers treat it as a refusal, never as unreachable.
-    static let overCap = Int32.min
+    package static let overCap = Int32.min
 
     // MARK: Control verbs (#578)
 
@@ -48,12 +49,12 @@ enum DchCommand {
     /// #1460: then dch's README install (~/.local/bin/dch) and a dch on the login PATH,
     /// read only from LoginPath's cache (never a shell spawn here), so an installed dch
     /// newer than the bundled one is found. Absolute dirs only, deduplicated.
-    static var controlCandidates: [String] {
+    package static var controlCandidates: [String] {
         controlCandidates(bundled: EngineHost.current.tools.dch?.path, home: NSHomeDirectory(),   // #2639
                           loginPath: LoginPath.shared.lock.withLock { LoginPath.shared.path })
     }
 
-    static func controlCandidates(bundled: String?, home: String, loginPath: String?) -> [String] {
+    package static func controlCandidates(bundled: String?, home: String, loginPath: String?) -> [String] {
         let tree = home + "/personal/dch/dch"
         let path = (loginPath ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map { "\($0)/dch" }
         var seen = Set<String>()
@@ -62,7 +63,7 @@ enum DchCommand {
     }
 
     /// `dch --version` is exactly "dch X.Y.Z" (one trailing newline allowed).
-    static func parseVersion(_ s: String) -> [Int]? {
+    package static func parseVersion(_ s: String) -> [Int]? {
         let t = s.hasSuffix("\n") ? String(s.dropLast()) : s
         guard t.hasPrefix("dch ") else { return nil }
         let parts = t.dropFirst(4).split(separator: ".", omittingEmptySubsequences: false)
@@ -72,12 +73,12 @@ enum DchCommand {
 
     /// A master's `--ls-json` "version" ("1.23.0"; "" from a master too old to
     /// say, which is []). Each component's leading digits, so "1.24.0-rc1" is 1.24.0.
-    static func masterVersion(_ s: String) -> [Int] {
+    package static func masterVersion(_ s: String) -> [Int] {
         s.isEmpty ? [] : s.split(separator: ".", omittingEmptySubsequences: false).map { Int($0.prefix { $0.isASCII && $0.isNumber }) ?? 0 }
     }
 
     /// Numeric per component (1.10.0 > 1.9.0), never as strings; missing components are 0.
-    static func isAtLeast(_ a: [Int], _ b: [Int]) -> Bool {
+    package static func isAtLeast(_ a: [Int], _ b: [Int]) -> Bool {
         for i in 0..<max(a.count, b.count) {
             let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
             if x != y { return x > y }
@@ -85,15 +86,17 @@ enum DchCommand {
         return true
     }
 
-    static func versionString(_ v: [Int]) -> String { v.map(String.init).joined(separator: ".") }
+    package static func versionString(_ v: [Int]) -> String { v.map(String.init).joined(separator: ".") }
 
-    struct Binary: Equatable, Sendable {
-        let path: String
-        let version: [Int]
+    package struct Binary: Equatable, Sendable {
+        package let path: String
+        package let version: [Int]
+
+        package init(path: String, version: [Int]) { (self.path, self.version) = (path, version) }
     }
 
     /// The newest candidate that answers `--version`; on a tie the earlier one.
-    static func newest(_ candidates: [String], version: (String) -> [Int]?) -> Binary? {
+    package static func newest(_ candidates: [String], version: (String) -> [Int]?) -> Binary? {
         var best: Binary?
         for path in candidates {
             guard let v = version(path) else { continue }
@@ -106,7 +109,7 @@ enum DchCommand {
     /// for a binary not seen at its current mtime. Off main: a probe is bounded
     /// at `islandTimeout`.
     /// #2494 (Q1): with a dch shim in use there is no control binary and no candidate search (SessionBackends.controlBinary).
-    static func controlDch() -> Binary? {
+    package static func controlDch() -> Binary? {
         if case .some(let set) = SessionBackends.controlBinary() { return set }
         return newest(trusted(controlCandidates, home: NSHomeDirectory()), version: probedVersion)
     }
@@ -115,7 +118,7 @@ enum DchCommand {
     /// not dch's working tree (a link or a "dir/" PATH entry into it included), and a regular executable
     /// whose file and directory are owned by you or root and not group- or world-writable, so a dch in
     /// a shared PATH dir claiming a high version never drives Restart, Stop or End. Order kept.
-    static func trusted(_ candidates: [String], home: String) -> [String] {
+    package static func trusted(_ candidates: [String], home: String) -> [String] {
         func resolve(_ p: String) -> String { ((p as NSString).resolvingSymlinksInPath as NSString).standardizingPath }
         func closed(_ p: String, type: mode_t) -> Bool {
             var st = stat()
@@ -140,19 +143,19 @@ enum DchCommand {
     /// #704: how long a timed-out probe stays nil before it is run again. A var only
     /// so tests can shorten it. ponytail: no in-flight dedupe, so calls during a hung
     /// candidate's first 4 s each probe it; add one if a hung dch is ever seen.
-    nonisolated(unsafe) static var probeTimeoutTTL: TimeInterval = 60
+    nonisolated(unsafe) package static var probeTimeoutTTL: TimeInterval = 60
 
     /// `path --version`, cached per resolved path and mtime (a brew upgrade
     /// retargets the symlink, a rebuild moves the mtime), never per call. A
     /// missing or non-executable path is nil; a timed-out probe is nil for
     /// `probeTimeoutTTL` (#704), or until the mtime moves.
-    static func probedVersion(_ path: String) -> [Int]? {
+    package static func probedVersion(_ path: String) -> [Int]? {
         let real = (path as NSString).resolvingSymlinksInPath
-        guard FileManager.default.isExecutableFile(atPath: real), let m = AgentDirScanner.mtime(real) else { return nil }
+        guard FileManager.default.isExecutableFile(atPath: real), let m = mtime(real) else { return nil }
         if let hit = versionCache.lock.withLock({ versionCache.map[real] }), hit.mtime == m,
            hit.until.map({ Date() < $0 }) ?? true { return hit.version }
         guard let out = bounded(islandTimeout, { onPid, onExit in
-            runCapturingBoth(args: ["--version"], env: AgentIsland.listEnv(dir: defaultSocketDir), path: real, onPid: onPid,
+            runCapturingBoth(args: ["--version"], env: listEnv(dir: defaultSocketDir), path: real, onPid: onPid,
                              onExit: onExit).out
         }) else {
             versionCache.lock.withLock {   // never over an overlapping call's answer (QA #518 LOW-1)
@@ -168,9 +171,9 @@ enum DchCommand {
 
     /// #2170: probedVersion's cached answer for `path`, never a child: nil when it was not probed at this mtime (or it
     /// timed out, or answered no version). A moved mtime (an upgrade or a downgrade) is a miss, so an older dch is probed.
-    static func cachedVersion(_ path: String) -> [Int]? {
+    package static func cachedVersion(_ path: String) -> [Int]? {
         let real = (path as NSString).resolvingSymlinksInPath
-        guard FileManager.default.isExecutableFile(atPath: real), let m = AgentDirScanner.mtime(real),
+        guard FileManager.default.isExecutableFile(atPath: real), let m = mtime(real),
               let hit = versionCache.lock.withLock({ versionCache.map[real] }), hit.mtime == m, hit.until == nil else { return nil }
         return hit.version
     }
@@ -178,16 +181,16 @@ enum DchCommand {
     /// Whether a control may run: the binary is at least the verb's minimum and
     /// every live master's version ("" = an old master, which passes), so it never
     /// downgrades a newer master. `.refused` carries the one-line reason.
-    enum Gate: Equatable {
+    package enum Gate: Equatable {
         case ok(String)
         case refused(String)
 
-        var isOK: Bool { if case .ok = self { true } else { false } }
+        package var isOK: Bool { if case .ok = self { true } else { false } }
         /// The reason, nil when it may run.
-        var refusal: String? { if case .refused(let why) = self { why } else { nil } }
+        package var refusal: String? { if case .refused(let why) = self { why } else { nil } }
     }
 
-    static func gate(_ dch: Binary?, masters: [String], minimum: [Int]) -> Gate {
+    package static func gate(_ dch: Binary?, masters: [String], minimum: [Int]) -> Gate {
         let need = masters.map(masterVersion).reduce(minimum) { isAtLeast($0, $1) ? $0 : $1 }
         guard let dch, isAtLeast(dch.version, need) else { return .refused("needs dch \(versionString(need))") }
         return .ok(dch.path)
@@ -205,7 +208,7 @@ enum DchCommand {
     /// session for the phone that is actually looking at it. SIGHUP is dch's own detach
     /// signal (`attach.c` installs `signal(SIGHUP, die)`): the client leaves, the master
     /// daemon and everything running inside it are untouched.
-    static func sweepOrphanedClients() {
+    package static func sweepOrphanedClients() {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
         p.arguments = ["-axo", "pid=,ppid=,tty=,command="]
@@ -229,7 +232,7 @@ enum DchCommand {
     /// needed: `ppid == 1` (its Prosper is gone — a live one still owns its children),
     /// a real tty (the `--master-of` daemons are ppid 1 too, but have none, and killing
     /// one would kill the session), and `-E` in the argv, which only Prosper passes.
-    static func orphanedClientPIDs(ps: String) -> [pid_t] {
+    package static func orphanedClientPIDs(ps: String) -> [pid_t] {
         ps.split(separator: "\n").compactMap { line in
             let f = line.split(separator: " ", omittingEmptySubsequences: true)
             guard f.count >= 4, let pid = pid_t(f[0]), f[1] == "1", f[2] != "??" else { return nil }
@@ -242,7 +245,7 @@ enum DchCommand {
 
     /// #2494: the phone's attach/create program and argv: dch's (`spawnArgs`) or, with a dch shim set, the shim's
     /// `attach` with `--create` (the session is made when missing, as dch's `-E -n` does).
-    static func phoneSpawn(name: String?, command: [String], attach: Bool,
+    package static func phoneSpawn(name: String?, command: [String], attach: Bool,
                            shim: DchShimBackend? = SessionBackends.shim) -> (exe: String, args: [String]) {
         guard let shim else { return (dchPath, spawnArgs(name: name, command: command, attach: attach)) }
         let n = name.flatMap { $0.isEmpty ? nil : $0 } ?? "phone-" + UUID().uuidString.prefix(6).lowercased()
@@ -250,7 +253,7 @@ enum DchCommand {
         return (s.path, s.args)
     }
 
-    static func spawnArgs(name: String?, command: [String], attach: Bool) -> [String] {
+    package static func spawnArgs(name: String?, command: [String], attach: Bool) -> [String] {
         var args = ["-E"]
         if attach { args.append("-f") }
         if let name, !name.isEmpty { args += ["-n", name] }
@@ -264,13 +267,13 @@ enum DchCommand {
 
     /// #1266: the terminal draws 24-bit colour, so a program is told so (a Dock-launched app has no
     /// COLORTERM and Claude Code then sends the nearest of 256 colours). A value already there is kept.
-    static func withColour(_ env: [String: String]) -> [String: String] {
+    package static func withColour(_ env: [String: String]) -> [String: String] {
         var env = env
         if (env["COLORTERM"] ?? "").isEmpty { env["COLORTERM"] = "truecolor" }
         return env
     }
 
-    static func childEnv() -> [String: String] {
+    package static func childEnv() -> [String: String] {
         var env = withColour(ProcessInfo.processInfo.environment)
         env["TERM"] = "xterm-256color"
         // If Prosper was itself launched from inside a dch session, its env carries
@@ -288,7 +291,7 @@ enum DchCommand {
     /// instead of guessing from output timestamps. `--ls-json` arrived in dch 1.4;
     /// against an older binary it prints nothing and we fall back to `-lj`'s
     /// `name\talias\tactivityEpoch` lines (state empty).
-    static func listSessions() -> [DchListRow] {
+    package static func listSessions() -> [DchListRow] {
         if let shim = SessionBackends.shim { return shim.list(dir: remoteSocketDir()) ?? [] }   // #2494: the shim's `list`
         let end = ProcessInfo.processInfo.systemUptime + remoteTimeout   // R988e-b: one bound for both calls
         guard let json = runCapturingData(args: ["--ls-json"]) else { return [] }   // #988: timed out, no -lj wait
@@ -306,7 +309,7 @@ enum DchCommand {
     /// does the same: an empty alias falls back to it, and the raw socket name is
     /// the last resort. Folding it into `alias` keeps the wire format unchanged.
     /// #1210: it is also kept on its own (`harness`), for the Sidekicks split when an alias is set.
-    static func parseListJSON(_ data: Data) -> [DchListRow] {
+    package static func parseListJSON(_ data: Data) -> [DchListRow] {
         guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
         return rows.compactMap { o in
             guard let name = o["name"] as? String, !name.isEmpty else { return nil }
@@ -331,7 +334,7 @@ enum DchCommand {
     }
 
     /// `name\talias\tactivityEpoch` lines — every dch's `-lj`, state unknown.
-    static func parseListTSV(_ text: String) -> [DchListRow] {
+    package static func parseListTSV(_ text: String) -> [DchListRow] {
         text
             .split(separator: "\n")
             .compactMap { line in
@@ -353,7 +356,7 @@ enum DchCommand {
     /// that into `ESC[row;colH` needs no protocol change, because it's just more
     /// screen bytes. Older dch rejects the flag and older masters report nothing —
     /// both fall back to the screen alone.
-    static func readScreen(_ name: String) -> Data {
+    package static func readScreen(_ name: String) -> Data {
         if let shim = SessionBackends.shim {   // #2494: `read NAME --ansi`, its cursor as the same CUP
             guard let r = shim.read(AgentSessionKey(dir: remoteSocketDir(), name: name), ansi: true, cursor: true) else { return Data() }
             return r.screen + Data((r.cursor ?? "").utf8)
@@ -366,7 +369,7 @@ enum DchCommand {
     }
 
     /// `cursor 7 12 1 0` (1-based, on stderr) → `ESC[7;12H`.
-    static func cursorCUP(_ stderrText: String) -> String? {
+    package static func cursorCUP(_ stderrText: String) -> String? {
         for line in stderrText.split(separator: "\n") where line.hasPrefix("cursor ") {
             let f = line.split(separator: " ")
             guard f.count >= 3, let row = Int(f[1]), let col = Int(f[2]),
@@ -380,29 +383,29 @@ enum DchCommand {
     /// dch's `compute_sock_dir` does from the SAME env we hand it: `$DCH_SOCKET_DIR`,
     /// else `$XDG_RUNTIME_DIR/dch-$UID`, else `/tmp/dch-$UID`. Authoritative in every
     /// isolation mode (no guessing, no subprocess).
-    static var socketDir: String { socketDir(env: childEnv()) }
+    package static var socketDir: String { socketDir(env: childEnv()) }
 
     /// #474: the dir a terminal-started `dch` uses — Prosper's own env, no isolation
     /// override. Agent Island lists it whatever Remote Terminal does.
-    static var defaultSocketDir: String { socketDir(env: ProcessInfo.processInfo.environment) }
+    package static var defaultSocketDir: String { socketDir(env: ProcessInfo.processInfo.environment) }
 
     /// Remote Terminal's private dir while `isolateRemoteSessions` is on.
-    static var isolatedSocketDir: String { "\(NSHomeDirectory())/.config/prosper/dch-isolated" }
+    package static var isolatedSocketDir: String { "\(NSHomeDirectory())/.config/prosper/dch-isolated" }
 
     /// Test seam (#591 r2): stands in for `EngineSettings.current.isolateRemoteSessions`; nil reads it.
-    nonisolated(unsafe) static var isolateOverride: Bool?
+    nonisolated(unsafe) package static var isolateOverride: Bool?
 
     /// #594: the one isolation input childEnv and remoteSocketDir both read.
-    static var isolateRemote: Bool { isolateOverride ?? EngineSettings.current.isolateRemoteSessions }
+    package static var isolateRemote: Bool { isolateOverride ?? EngineSettings.current.isolateRemoteSessions }
 
     /// #591 r2 (QA #462 H2): Remote Terminal's one dir, isolated while
     /// `isolateRemoteSessions` is on, else the default. The phone's list, kill and
     /// rename, and its history and control verbs (DchControlOps.dirs), all read it.
-    static func remoteSocketDir(isolate: Bool = DchCommand.isolateRemote) -> String {
+    package static func remoteSocketDir(isolate: Bool = DchCommand.isolateRemote) -> String {
         isolate ? isolatedSocketDir : defaultSocketDir
     }
 
-    static func socketDir(env: [String: String]) -> String {
+    package static func socketDir(env: [String: String]) -> String {
         if let d = env["DCH_SOCKET_DIR"], !d.isEmpty { return d }
         if let x = env["XDG_RUNTIME_DIR"], !x.isEmpty { return "\(x)/dch-\(getuid())" }
         return "/tmp/dch-\(getuid())"
@@ -418,9 +421,36 @@ enum DchCommand {
     /// only the route check catches the actual "Mac lost network" case (the address
     /// check catches Tailscale being stopped). No transport → zero remote sessions,
     /// everywhere this is read.
-    static var transportUp: Bool {
-        SystemInfo.networkReachable() && DchSessionServer.tailscaleIPv4() != nil
+    package static var transportUp: Bool { transportCheck() }
+
+    /// #2690 seam: the route and Tailscale reads above are ProsperApp's (`SystemInfo.networkReachable() &&
+    /// DchSessionServer.tailscaleIPv4() != nil`); the app sets this at start (ProsperDCHWiring.install). The default is
+    /// no transport: zero remote sessions, the answer a Mac with no network gets.
+    nonisolated(unsafe) package static var transportCheck: @Sendable () -> Bool = { false }
+
+    /// #2690: dch's env for one dir: DCH_SOCKET_DIR always set explicitly, because the
+    /// Remote Terminal env pins the isolated dir whenever isolation is on. (AgentIsland.listEnv forwards here.)
+    package static func listEnv(dir: String, base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var env = base
+        env.removeValue(forKey: "DCH_SESSION")   // inside a dch session dch refuses to nest
+        env["DCH_SOCKET_DIR"] = dir
+        return env
     }
+
+    /// #2690: a path's mtime (s, with nanoseconds); nil when it cannot be stat'ed. (AgentDirScanner.mtime forwards here.)
+    package static func mtime(_ path: String) -> TimeInterval? {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        return TimeInterval(st.st_mtimespec.tv_sec) + TimeInterval(st.st_mtimespec.tv_nsec) / 1e9
+    }
+
+    /// #2163: the follow stream's argv (AgentIslandPoller.followArgs forwards here).
+    package static let followArgs = ["--ls-json", "--follow"]
+
+    /// #798: `--say` waits up to 30 s for the paste to land, then re-presses Enter up to 5 times
+    /// 5 s apart (dch's DCH_AGENT_LAND_MS and retry), so it gets more than the island's 4 s. (AgentPromptIO.sayTimeout
+    /// forwards here.)
+    package static let sayTimeout: TimeInterval = 70
 
     /// True if any detached session produced pty output within `seconds`. Lets the
     /// keep-awake hold survive a client disconnect while a session is still working:
@@ -428,7 +458,7 @@ enum DchCommand {
     /// those sidecars directly — no `dch` fork on the (possibly hours-long) poll
     /// loop. A long-running command that prints nothing reads as idle — an accepted
     /// limitation (per the design).
-    static func anySessionActive(within seconds: Int) -> Bool {
+    package static func anySessionActive(within seconds: Int) -> Bool {
         guard transportUp else { return false }
         let backend = SessionBackends.current
         guard backend.sideChannels else {   // #2494 (Q5): a non-dch backend's activity_epoch from list
@@ -454,7 +484,7 @@ enum DchCommand {
     /// watcher tick can stop. Same no-fork sidecar-scan approach as
     /// `anySessionActive` (a `.sock.act` sidecar ends in ".act", so the suffix
     /// filter below sees only the live sockets).
-    static func anySessionExists() -> Bool {
+    package static func anySessionExists() -> Bool {
         let backend = SessionBackends.current
         guard backend.sideChannels else { return !backend.activity(dirs: [socketDir]).isEmpty }   // #2494 (Q5)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: socketDir)
@@ -466,7 +496,7 @@ enum DchCommand {
     /// plus whether it stamped pty output within `seconds` — the exact per-session
     /// signal `anySessionActive` OR's into the keep-awake hold. (A session running a
     /// silent long command reads inactive, same documented limitation.)
-    static func sessionsStatus(within seconds: Int) -> [(name: String, alias: String, active: Bool)] {
+    package static func sessionsStatus(within seconds: Int) -> [(name: String, alias: String, active: Bool)] {
         let dir = socketDir
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-Double(seconds))
@@ -481,12 +511,12 @@ enum DchCommand {
 
     /// #1119: dch serve's 0x12 payload (v1.99.0 serve.c:2242-2254), its keys in that order: `"why":"detach"` only
     /// when the client exited 0 (a signal is 128+n, never 0) for a named session that is still there.
-    static func exitIsDetach(code: Int32, name: String?, dir: String) -> Bool {
+    package static func exitIsDetach(code: Int32, name: String?, dir: String) -> Bool {
         guard code == 0, let name, !name.isEmpty else { return false }
         return SessionBackends.current.isLive(AgentSessionKey(dir: dir, name: name))   // #2494: dch: sessionLive of its .sock
     }
 
-    static func exitPayload(code: Int32, detach: Bool) -> [UInt8] {
+    package static func exitPayload(code: Int32, detach: Bool) -> [UInt8] {
         Array("{\"code\":\(code)\(detach ? ",\"why\":\"detach\"" : "")}".utf8)
     }
 
@@ -495,7 +525,7 @@ enum DchCommand {
     /// counts; a dying one's accepted connection is reset or closed (an event) within the 100 ms.
     /// shortcut: dch on macOS also counts a refused connect to a stuck master (full backlog, stuck_master) as live;
     /// here that reads as an exit. Upgrade if a stuck master is ever seen behind a detach.
-    static func sessionLive(_ path: String) -> Bool {
+    package static func sessionLive(_ path: String) -> Bool {
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { Darwin.close(fd) }
@@ -512,14 +542,14 @@ enum DchCommand {
         return poll(&pf, 1, 100) <= 0   // an EINTR: as connected, as serve
     }
 
-    static func kill(_ name: String) {
+    package static func kill(_ name: String) {
         if let shim = SessionBackends.shim { _ = shim.kill(AgentSessionKey(dir: remoteSocketDir(), name: name)); return }   // #2494
         _ = runCapturing(args: ["-k", name])
     }
 
     /// Set (or clear, when empty) a session's display alias. #811: nil on exit 0, else one
     /// line for the phone (renameFailure).
-    static func setAlias(_ name: String, alias: String) -> String? {
+    package static func setAlias(_ name: String, alias: String) -> String? {
         if let shim = SessionBackends.shim { return shim.rename(AgentSessionKey(dir: remoteSocketDir(), name: name), alias: alias) }   // #2494
         guard let r = runCapturingBoth(args: ["-m", name, alias]) else { return renameTimedOut(name) }
         guard r.status != 0 else { return nil }
@@ -534,7 +564,7 @@ enum DchCommand {
     /// R988b-1: "no session" is compared on the whole first line (the 120 cut is the log's only); a Substring, no
     /// copy, and == stops within the phone's own name's length. R988b-2: a remote dch prints the name after the
     /// first ":" (dch_remote_ctl strips "host:", remote.c v1.69.0), compared exactly too.
-    static func renameFailure(_ name: String, err: String, status: Int32) -> String {
+    package static func renameFailure(_ name: String, err: String, status: Int32) -> String {
         let first = err.split(whereSeparator: \.isNewline).first
         let line = first.map { String($0.prefix(120)) }
         let shown = renameShown(name)
@@ -550,10 +580,10 @@ enum DchCommand {
     }
 
     /// The phone's own name as a rename answer shows it: cut at 64 characters.
-    static func renameShown(_ name: String) -> String { name.count > 64 ? String(name.prefix(64)) + "\u{2026}" : name }
+    package static func renameShown(_ name: String) -> String { name.count > 64 ? String(name.prefix(64)) + "\u{2026}" : name }
 
     /// #988: the phone's text when dch -m gave no answer within `remoteTimeout`: our words only.
-    static func renameTimedOut(_ name: String) -> String { "Couldn't rename \(renameShown(name)): dch didn't answer in time" }
+    package static func renameTimedOut(_ name: String) -> String { "Couldn't rename \(renameShown(name)): dch didn't answer in time" }
 
     /// nil when the call timed out (#988).
     private static func runCapturing(args: [String], until end: TimeInterval? = nil) -> String? {
@@ -586,24 +616,24 @@ enum DchCommand {
     /// dch or a relayed host that never closes its output no longer holds the server queue every phone shares.
     /// 10 s, not the island's 4: a "host:name" call is relayed by dch to another machine over the network, and a
     /// slow first connection must still answer; 15 s at most. A var only so tests can shorten it; a test pins the 10.
-    nonisolated(unsafe) static var remoteTimeout: TimeInterval = 10
+    nonisolated(unsafe) package static var remoteTimeout: TimeInterval = 10
 
     /// Test seam (#988): stands in for the program, its arguments and the kill of every Remote Terminal call
     /// above (rows: /bin/sleep or /bin/sh, and a recorder); nil runs dch with the call's own arguments.
-    nonisolated(unsafe) static var remoteStandIn: (path: String, args: [String], terminate: @Sendable (pid_t) -> Void)?
+    nonisolated(unsafe) package static var remoteStandIn: (path: String, args: [String], terminate: @Sendable (pid_t) -> Void)?
 
     /// Test seam (R988e-b): a fallback call (list's -lj, read's plain --read) runs this instead of `remoteStandIn`'s
     /// program and arguments (the kill stays remoteStandIn's); nil is the call it is today.
-    nonisolated(unsafe) static var remoteFallbackStandIn: (path: String, args: [String])?
+    nonisolated(unsafe) package static var remoteFallbackStandIn: (path: String, args: [String])?
 
     /// R988e-b: the seconds left until `end` (systemUptime, monotonic); nil when none are left.
-    static func remoteLeft(until end: TimeInterval) -> TimeInterval? {
+    package static func remoteLeft(until end: TimeInterval) -> TimeInterval? {
         let left = end - ProcessInfo.processInfo.systemUptime
         return left > 0 ? left : nil
     }
 
     /// Remote Terminal's one-shot dch env (list, kill, rename, --read; #838's ctl): its one dir, no DCH_SESSION.
-    static func remoteEnv() -> [String: String] {
+    package static func remoteEnv() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env.removeValue(forKey: "DCH_SESSION")
         env["DCH_SOCKET_DIR"] = remoteSocketDir()
@@ -623,7 +653,7 @@ enum DchCommand {
     /// ends the child through its `terminate` (its own pid, not once it exited) and returns (no data, stderr, DchCommand.overCap); the status of every other path is unchanged.
     /// #1410: `stdin` (nil: none, the child inherits ours as before) is the child's whole stdin, a pipe written and closed
     /// before the spawn; over PIPE_BUF bytes (the write could block) nothing runs (-1).
-    static func runCapturingBoth(args: [String], env: [String: String], path: String = dchPath, merge: Bool = false,
+    package static func runCapturingBoth(args: [String], env: [String: String], path: String = dchPath, merge: Bool = false,
                                  cwd: String? = nil, onPid: (pid_t) -> Void = { _ in },
                                  onOutput: (Data) -> Void = { _ in },
                                  onExit: @escaping @Sendable () -> Void = {},
@@ -694,12 +724,12 @@ enum DchCommand {
     /// gives up after this, so a wedged dch never parks the island queue, which
     /// also carries the poll. Remote Terminal's calls have their own, `remoteTimeout` (#988). A var only
     /// so tests can shorten it (#486); a test pins the 4.
-    nonisolated(unsafe) static var islandTimeout: TimeInterval = 4
+    nonisolated(unsafe) package static var islandTimeout: TimeInterval = 4
 
     /// stdout of one island call; nil when it timed out (#486: list keeps the last sessions).
     /// #578: `path` is the control binary for --history.
     /// #2052: `timeout` defaults to `islandTimeout`; only a call that waits on dch's own work passes a longer one.
-    static func runIsland(args: [String], env: [String: String], path: String? = nil, timeout: TimeInterval? = nil) -> Data? {
+    package static func runIsland(args: [String], env: [String: String], path: String? = nil, timeout: TimeInterval? = nil) -> Data? {
         let path = path ?? dchPath   // on the caller's thread, not the body's
         return bounded(timeout ?? islandTimeout) { onPid, onExit in runCapturingBoth(args: args, env: env, path: path, onPid: onPid, onExit: onExit).out }
     }
@@ -710,13 +740,13 @@ enum DchCommand {
     }
 
     /// `bounded`'s kill: SIGKILL to the one pid the body recorded.
-    static let sigkill: @Sendable (pid_t) -> Void = { _ = Darwin.kill($0, SIGKILL) }
+    package static let sigkill: @Sendable (pid_t) -> Void = { _ = Darwin.kill($0, SIGKILL) }
 
     /// Runs `body` on its own thread and waits at most `timeout`. On expiry the
     /// child `body` reported through `onPid` is killed by that pid and nil
     /// comes back at once; a body that still never returns strands only its own
     /// thread, never the caller. #988: generic, so a Remote Terminal call keeps stderr and the status.
-    static func bounded<T>(_ timeout: TimeInterval,
+    package static func bounded<T>(_ timeout: TimeInterval,
                            terminate: @escaping @Sendable (pid_t) -> Void = DchCommand.sigkill,
                            _ body: @escaping @Sendable (_ onPid: (pid_t) -> Void, _ onExit: @escaping @Sendable () -> Void) -> T) -> T? {
         let call = BoundedCall<T>()

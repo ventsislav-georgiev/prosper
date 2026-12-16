@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #988 (third dispatch): a refused rename matches dch's "no session" line on the whole line (a long name) and on the
 /// name after the host (a remote name); tailscale's own stderr line never reaches the owner check's cause.

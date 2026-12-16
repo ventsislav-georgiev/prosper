@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2519: the X-ray reader path's perf ops, so a perf tick names where a slow first open goes: "xray.reader.start" (a
 /// reader's spawn to its first line), "xray.ask.<kind>" (a first fill's ask, its write to its end line; the follow's

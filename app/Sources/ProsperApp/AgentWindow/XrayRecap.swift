@@ -1,4 +1,5 @@
 import SwiftUI
+import ProsperDCH
 import ProsperEngineKernel
 
 // #1625 (dch #516, 1.113.0, README v1.113.0:2132-2158): "since you were last here". When the focused pane's session

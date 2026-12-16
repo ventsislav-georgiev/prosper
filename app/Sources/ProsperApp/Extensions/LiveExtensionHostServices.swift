@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import ApplicationServices
 import CryptoKit
 import Foundation

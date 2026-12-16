@@ -20,7 +20,7 @@
   },
   {
    "name": "2170-cache-ignores-mtime",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
    "old": "hit.mtime == m, hit.until == nil else { return nil }",
    "new": "hit.until == nil else { return nil }",
    "expect": "killed",
@@ -28,9 +28,9 @@
   },
   {
    "name": "2170-cache-read-probes",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
-   "old": "    static func cachedVersion(_ path: String) -> [Int]? {\n        let real",
-   "new": "    static func cachedVersion(_ path: String) -> [Int]? {\n        if Bool(true) { return probedVersion(path) }\n        let real",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
+   "old": "static func cachedVersion(_ path: String) -> [Int]? {\n        let real",
+   "new": "static func cachedVersion(_ path: String) -> [Int]? {\n        if Bool(true) { return probedVersion(path) }\n        let real",
    "expect": "killed",
    "note": "#2170: the row that must fail is AgentIslandControlsTests/testCachedVersionReadsTheProbesAnswerWithoutRunningIt"
   }

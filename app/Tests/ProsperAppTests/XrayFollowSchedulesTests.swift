@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2014 (dch #686, 1.188.0): X-ray's Schedules tab from the follow's schedules block (`--follow --tasks --memory
 /// --schedules --json`), through the XrayPanels.follow seam (XrayFollowTests.Fake) and a probed fake dch version. No dch,

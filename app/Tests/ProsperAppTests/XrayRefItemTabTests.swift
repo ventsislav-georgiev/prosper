@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2549: a ref whose text is the id of a ledger item the X-ray holds (an OQ question in the drawer's Questions, a task
 /// in its Tasks or the --ref read's tasks) opens on a first tab drawing that item as the task card does; no such item:

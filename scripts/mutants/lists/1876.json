@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "no-interactive",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "file": "app/Sources/ProsperDCH/LoginPath.swift",
    "old": "static let shellArgs = [\"-l\", \"-i\", \"-c\"]",
    "new": "static let shellArgs = [\"-l\", \"-c\"]",
    "expect": "killed"

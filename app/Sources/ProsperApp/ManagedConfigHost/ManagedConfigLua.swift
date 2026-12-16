@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 
 // #870 P2: the host side of the managed-config primitive. The core (ManagedConfig/) stays free of
 // actor isolation; this directory holds its callers: the Lua `host.config` bridge (this file), the

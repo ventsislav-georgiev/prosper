@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1560 (X-ray plan C2): the ref card's "Other projects (N)" row. A fake XrayPanels.Run records each argv and each
 /// cancel (a `--scope all` read waits until cancelled when `holdAll` is set); a fake presenter runs the card's close as

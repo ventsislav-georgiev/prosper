@@ -116,7 +116,7 @@
   },
   {
    "name": "s2-isolate-site-reads-the-app",
-   "file": "app/Sources/ProsperApp/Server/DchCommand.swift",
+   "file": "app/Sources/ProsperDCH/DchCommand.swift",
    "old": "isolateOverride ?? EngineSettings.current.isolateRemoteSessions",
    "new": "isolateOverride ?? Preferences.isolateRemoteSessions",
    "expect": "killed",
@@ -148,7 +148,7 @@
   },
   {
    "name": "s2-backend-site-reads-the-app",
-   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackend.swift",
+   "file": "app/Sources/ProsperDCH/DchBackends.swift",
    "old": "pathOverride ?? EngineSettings.current.sessionBackendPath",
    "new": "pathOverride ?? Preferences.sessionBackendPath",
    "expect": "killed",

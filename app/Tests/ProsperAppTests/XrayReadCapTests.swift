@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1405 (QA R1389-i1): X-ray's dch reads stop at an output limit instead of capturing until EOF. Every child here is
 /// a /bin/sh the row writes (builtins only: printf, exec of /bin/sleep); the kill is a recorder that ends only the pid

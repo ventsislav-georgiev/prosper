@@ -3,6 +3,8 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+import ProsperEngineKernel
+@testable import ProsperDCH
 
 /// #838: the remote-frames "ctl" op (0x30 → 0x31/0x32 chunks, then 0x33). The "dch" every test runs
 /// is a /bin/sh script in a tempDir(), never dch; frames go to sendOverride, the NWConnection never

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1623: the "Look up issues and pull requests on GitHub" setting on the X-ray ref reads (XrayTarget.refCall, runRef).
 /// A fake Run records argv and env; the setting lives in the scratch defaults. No dch, no process, no window.

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1856: sessions.groups.list/set, island.showGroup, history.pin/unpin. Groups live in `Preferences.defaults` (the
 /// in-memory XCTest store; the keys are put back at teardown); the island's tab clicks and the pin toggle are recorders;

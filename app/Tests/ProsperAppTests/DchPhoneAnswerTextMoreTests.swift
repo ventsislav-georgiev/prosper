@@ -2,6 +2,7 @@ import Foundation
 import Network
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #988 (second dispatch): a refused rename answers the phone with a sentence of ours, never dch's own line; the owner
 /// check and the listener put a fixed sentence in the Settings status line, never an error's description.

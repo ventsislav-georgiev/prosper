@@ -7,6 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 import ProsperCore
 
 /// #617: clipboard history both ways over Remote Terminal, through DchConnection.handle

@@ -1,4 +1,5 @@
 import SwiftUI
+import ProsperDCH
 
 /// #871 P2a: the Agent Account Pool Settings pane (#2012; it was ccpool), mounted (P2b-1) as the footer of the bundled ccpool
 /// extension's Settings page on `AgentPoolRuntime.shared.model`. House Neon components and `sz()` throughout; rows that may not fit at a small UI scale

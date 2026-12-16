@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1475 c (dch #446, 1.91.0): X-ray's Tasks and Memory from the same `dch --xray <n> --follow --tasks --memory --json`
 /// as the chapters, through the XrayPanels.follow seam (XrayFollowTests.Fake) and a probed fake dch version. Tasks and

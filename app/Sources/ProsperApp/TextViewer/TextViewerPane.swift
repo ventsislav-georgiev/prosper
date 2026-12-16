@@ -1,4 +1,5 @@
 import SwiftUI
+import ProsperDCH
 
 // #1109 (design #1105 D14, rider R7): Settings › Text Viewer's Edit with and editor command, native (the TOML
 // kinds cannot show the detected editor or the dch gate). The only writer of the two Preferences keys.

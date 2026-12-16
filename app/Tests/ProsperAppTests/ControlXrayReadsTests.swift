@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1860: xray.chapters, xray.tasks, xray.memory and xray.recap through the drawer's seams, as ControlXrayTests: XrayPanels.run
 /// is a fake (never a dch), the island's store a fake. Every call goes through ControlRegistry.reply, as the channel's does.

@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2388 (dch #847, 1.274.0): a local target's reads through the window's one resident `dch --xray --requests --json`
 /// reader (XrayLocalReader, XrayRequests.swift), through a fake child with scripted NDJSON, a recorder cold run and the

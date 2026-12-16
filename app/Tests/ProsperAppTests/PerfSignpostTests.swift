@@ -32,9 +32,10 @@ final class PerfSignpostTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
-        // #2643: ProsperApp and the ProsperEngineKernel target it depends on.
-        let files = ["ProsperApp", "ProsperEngineKernel"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
+        // #2643: ProsperApp and the ProsperEngineKernel target it depends on. #2690: and ProsperDCH.
+        let files = ["ProsperApp", "ProsperEngineKernel", "ProsperDCH"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperDCH/") }, "#2690: the scan reads ProsperDCH")
         var begun = Set<String>(), ended = Set<String>()
         for file in files {
             let source = try String(contentsOf: file, encoding: .utf8)
@@ -57,11 +58,12 @@ final class PerfSignpostTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
-        // #2643: ProsperApp and the ProsperEngineKernel target it depends on.
-        let files = ["ProsperApp", "ProsperEngineKernel"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
+        // #2643: ProsperApp and the ProsperEngineKernel target it depends on. #2690: and ProsperDCH.
+        let files = ["ProsperApp", "ProsperEngineKernel", "ProsperDCH"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Perf.swift" }
         XCTAssertFalse(files.isEmpty)
         XCTAssertTrue(files.contains { $0.lastPathComponent == "EngineOwnerLock.swift" }, "the scan reads the engine target")
+        XCTAssertTrue(files.contains { $0.path.contains("/Sources/ProsperDCH/") }, "#2690: the scan reads ProsperDCH")
         for file in files {
             for (name, line) in try Self.directEndLines(in: String(contentsOf: file, encoding: .utf8)) {
                 XCTFail("\(file.lastPathComponent): optional state `\(name)` ended directly: \(line)")

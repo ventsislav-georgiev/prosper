@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import ProsperEngineKernel
 import Carbon
 import CoreServices
@@ -84,6 +85,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // SIGPIPE, whose default action terminates the app. Ignore it process-wide so
         // the write fails with EPIPE instead — our pipe writes already handle the throw.
         signal(SIGPIPE, SIG_IGN)
+
+        // #2690: ProsperDCH's seams that reach ProsperApp's code (DchBackend.naming, DchCommand.transportCheck), first.
+        ProsperDCHWiring.install()
 
         // Headless quality bench (PROSPER_BENCH_CORPUS=...): runs the corpus
         // through the inline-completion pipeline directly, writes JSON, and

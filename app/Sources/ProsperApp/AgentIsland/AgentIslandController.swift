@@ -3061,7 +3061,7 @@ extension AgentPromptIO {
 
     /// #798: `--say` waits up to 30 s for the paste to land, then re-presses Enter up to 5 times
     /// 5 s apart (dch's DCH_AGENT_LAND_MS and retry), so it gets more than the island's 4 s.
-    static let sayTimeout: TimeInterval = 70
+    static let sayTimeout: TimeInterval = DchCommand.sayTimeout   // #2690: ProsperDCH's (70), which the backends read
 
     static func liveSay(_ args: [String], _ env: [String: String]) -> Data {
         let path = DchCommand.dchPath   // on the caller's thread

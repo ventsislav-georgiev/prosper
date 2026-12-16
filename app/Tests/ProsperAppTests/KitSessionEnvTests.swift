@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #917 S7: a kit's tool bins are appended to a spawned session's PATH. Pure function rows over fake paths: no
 /// process, no file, no session is made.
