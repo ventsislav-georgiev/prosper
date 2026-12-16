@@ -1,0 +1,46 @@
+{
+ "entry": 2684,
+ "filter": "LedgerTargetTests",
+ "mutants": [
+  {
+   "name": "R1-reader-opens-read-write",
+   "file": "app/Sources/ProsperLedger/LedgerReader.swift",
+   "old": "sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil)",
+   "new": "sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)",
+   "expect": "killed",
+   "note": "testTheReaderNeverWritesNorCreates: the UPDATE goes through and the missing file is made; both on the row's own temp files"
+  },
+  {
+   "name": "R2-negative-limit-reads-all",
+   "file": "app/Sources/ProsperLedger/LedgerReader.swift",
+   "old": "sqlite3_bind_int(stmt, 3, Int32(clamping: max(0, limit)))",
+   "new": "sqlite3_bind_int(stmt, 3, Int32(clamping: limit))",
+   "expect": "killed",
+   "note": "testFiltersAndLimits: SQLite's LIMIT -1 reads all three rows"
+  },
+  {
+   "name": "R3-negative-projects-limit-reads-all",
+   "file": "app/Sources/ProsperLedger/LedgerReader.swift",
+   "old": "sqlite3_bind_int(stmt, 1, Int32(clamping: max(0, limit)))",
+   "new": "sqlite3_bind_int(stmt, 1, Int32(clamping: limit))",
+   "expect": "killed",
+   "note": "testProjectsSplitTheirPathsAndLeaveOutAliases: LIMIT -1 reads both projects"
+  },
+  {
+   "name": "R4-negative-body-cap-passed",
+   "file": "app/Sources/ProsperLedger/LedgerReader.swift",
+   "old": "min(max(0, bodyBytes), Int(Int32.max) - 1)",
+   "new": "min(bodyBytes, Int(Int32.max) - 1)",
+   "expect": "killed",
+   "note": "testBodyCapIsOnePastTheLimitAndClamped: a cap of -1 reads substr(body, 1, 0), no byte instead of one"
+  },
+  {
+   "name": "R5-fold-keeps-private",
+   "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
+   "old": "for prefix in [\"/System/Volumes/Data\", \"/private\"] where",
+   "new": "for prefix in [\"/System/Volumes/Data\"] where",
+   "expect": "killed",
+   "note": "testTheFoldMatchesSecretPaths and testTheWatchTargetMatchesTheLedgerAndItsWal: /private/var/... no longer matches"
+  }
+ ]
+}

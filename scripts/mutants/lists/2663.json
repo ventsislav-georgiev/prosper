@@ -4,7 +4,7 @@
   "mutants": [
     {
       "name": "L1-opened-read-write",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerReader.swift",
       "old": "sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil)",
       "new": "sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)",
       "expect": "killed",
@@ -12,14 +12,14 @@
     },
     {
       "name": "L2-open-not-first",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerReader.swift",
       "old": "ORDER BY (status = 'OPEN') DESC, asked_at DESC, project, qid",
       "new": "ORDER BY asked_at DESC, project, qid",
       "expect": "killed"
     },
     {
       "name": "L3-no-limit",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerReader.swift",
       "old": "project, qid LIMIT ?3",
       "new": "project, qid LIMIT -1 + 0 * ?3",
       "expect": "killed"
@@ -27,27 +27,27 @@
     {
       "name": "L4-cap-not-clamped",
       "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
-      "old": "sqlite3_bind_int(stmt, 3, Int32(max(0, min(limit, maxRows))))",
-      "new": "sqlite3_bind_int(stmt, 3, Int32(max(0, min(limit, 100_000))))",
+      "old": "limit: max(0, min(limit, maxRows))",
+      "new": "limit: max(0, min(limit, 100_000))",
       "expect": "killed"
     },
     {
       "name": "L5-project-filter-off",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerReader.swift",
       "old": "(?1 IS NULL OR project = ?1)",
       "new": "(?1 IS NULL OR 1)",
       "expect": "killed"
     },
     {
       "name": "L6-state-filter-off",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerReader.swift",
       "old": "(?2 IS NULL OR status = ?2)",
       "new": "(?2 IS NULL OR 1)",
       "expect": "killed"
     },
     {
       "name": "L7-state-not-uppercased",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerReader.swift",
       "old": "sqlite3_bind_text(stmt, 2, state.uppercased(), -1, transient)",
       "new": "sqlite3_bind_text(stmt, 2, state, -1, transient)",
       "expect": "killed"
@@ -55,15 +55,15 @@
     {
       "name": "L8-null-session-sent",
       "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
-      "old": "if let s = text(5) { o[\"session\"] = .string(ExtensionFeeds.cut(s)) }",
-      "new": "o[\"session\"] = .string(ExtensionFeeds.cut(text(5) ?? \"\"))",
+      "old": "if let s = q.session { o[\"session\"] = .string(ExtensionFeeds.cut(s)) }",
+      "new": "o[\"session\"] = .string(ExtensionFeeds.cut(q.session ?? \"\"))",
       "expect": "killed"
     },
     {
       "name": "L9-state-not-lowercased",
       "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
-      "old": "\"state\": .string(ExtensionFeeds.cut((text(4) ?? \"\").lowercased())),",
-      "new": "\"state\": .string(ExtensionFeeds.cut(text(4) ?? \"\")),",
+      "old": "\"state\": .string(ExtensionFeeds.cut(q.status.lowercased())),",
+      "new": "\"state\": .string(ExtensionFeeds.cut(q.status)),",
       "expect": "killed"
     },
     {
@@ -166,7 +166,7 @@
     },
     {
       "name": "L15-wal-not-kept",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
       "old": "names = [ns.lastPathComponent, ns.lastPathComponent + \"-wal\"]",
       "new": "names = [ns.lastPathComponent]",
       "expect": "killed"
@@ -215,28 +215,28 @@
     },
     {
       "name": "L20-target-folder-not-checked",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
       "old": ".caseInsensitiveCompare(folder) == .orderedSame",
       "new": ".isEmpty == false",
       "expect": "killed"
     },
     {
       "name": "L21-target-not-folded",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
-      "old": "&& SecretPaths.folded(",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
+      "old": "&& Self.folded(",
       "new": "&& String(",
       "expect": "killed"
     },
     {
       "name": "L22-target-case-sensitive",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
       "old": ".caseInsensitiveCompare(folder) == .orderedSame",
       "new": ".compare(folder) == .orderedSame",
       "expect": "killed"
     },
     {
       "name": "L23-target-more-ignored",
-      "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+      "file": "app/Sources/ProsperLedger/LedgerWatch.swift",
       "old": "if more > 0 { return true }",
       "new": "if false { return true }",
       "expect": "killed"

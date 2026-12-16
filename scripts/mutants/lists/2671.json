@@ -81,14 +81,14 @@
   },
   {
    "name": "LB1-body-cut-mid-character",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "file": "app/Sources/ProsperLedger/LedgerReader.swift",
    "old": "while end > 0, bytes[end] & 0xC0 == 0x80 { end -= 1 }",
    "new": "while end < 0, bytes[end] & 0xC0 == 0x80 { end -= 1 }",
    "expect": "killed"
   },
   {
    "name": "LB2-paths-not-trimmed",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "file": "app/Sources/ProsperLedger/LedgerReader.swift",
    "old": ".map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }",
    "new": ".map { String($0) }",
    "expect": "killed"
@@ -109,7 +109,7 @@
   },
   {
    "name": "LP4-alias-rows-listed",
-   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "file": "app/Sources/ProsperLedger/LedgerReader.swift",
    "old": " WHERE alias_of IS NULL",
    "new": "",
    "expect": "killed"

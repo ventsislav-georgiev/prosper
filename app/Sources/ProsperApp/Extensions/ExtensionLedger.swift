@@ -1,12 +1,15 @@
 import Foundation
 import ProsperExtensionKit
-import SQLite3
+import ProsperLedger
 
 // #2663: phase 5b of docs/extension-api-v2.md section 4, the ledger feed over the mode (b) connection:
 // ledger.questions (a pull) and ledger.changed (a push on a change of the ledger file or its -wal), both behind
 // feed.ledger. The ledger is the agent kit's SQLite file the user picked for the record in Settings > Extensions; it is
 // opened read-only (SQLITE_OPEN_READONLY), read and closed per call, off main. No path is ever guessed: a record with no
 // file set is answered failed.
+// #2684: the reader (LedgerReader), the watch target and the watcher port live in the Ledger component (ProsperLedger,
+// docs/prosper-as-library.md section 3 step 10). What stays here is the extension-API glue: the per-record path setting
+// and its grant link, the feed's arguments, rate, audit and JSON, and the live FSEvents watcher (ExtensionFSWatch).
 
 // MARK: - the path setting
 
@@ -121,39 +124,10 @@ final class ExtensionLedgerPaths: @unchecked Sendable {
 
 // MARK: - the watcher
 
-/// #2663 (QA q1692 r4): what a ledger's watch looks at: the folder that holds it, kept to two names of it, the database
-/// and its -wal. A watch on the -wal itself may never fire when that file appears (SQLite makes it at the first write
-/// after a checkpoint), so the folder is watched and its changes are filtered.
-struct ExtensionLedgerWatchTarget: Sendable, Equatable {
-    let folder: String
-    let names: Set<String>
-
-    /// `path`: the ledger as stored (resolved, so its folder is spelled as SecretPaths.canonical spells it).
-    init(_ path: String) {
-        let ns = path as NSString
-        folder = ns.deletingLastPathComponent
-        names = [ns.lastPathComponent, ns.lastPathComponent + "-wal"]
-    }
-
-    /// A window's changed paths touch the ledger: one of them is one of `names` right in `folder` (FSEvents spells it
-    /// with /private, which SecretPaths.folded drops as the stored path did; compared case-insensitively, as the volume
-    /// is), or the window had paths past its cap (`more`), which may be the ledger's.
-    func touches(_ paths: [String], more: Int) -> Bool {
-        if more > 0 { return true }
-        return paths.contains { p in
-            let ns = p as NSString
-            return names.contains(ns.lastPathComponent)
-                && SecretPaths.folded(ns.deletingLastPathComponent).caseInsensitiveCompare(folder) == .orderedSame
-        }
-    }
-}
-
-/// Where the ledger feed watches a record's file. Rows pass a fake; the app's is ExtensionFSWatch (FSEvents).
-protocol ExtensionLedgerWatcher: Sendable {
-    /// Watches `target` under `key` (replacing what `key` watched); `onChange` runs on a change that touches it.
-    func watch(key: String, target: ExtensionLedgerWatchTarget, onChange: @escaping @Sendable () -> Void)
-    func stop(key: String)
-}
+/// #2684: the watch target and the watcher port are the Ledger component's (ProsperLedger/LedgerWatch.swift); these
+/// names keep the feed's and the rows' spelling.
+typealias ExtensionLedgerWatchTarget = LedgerWatchTarget
+typealias ExtensionLedgerWatcher = LedgerWatcher
 
 /// The live watcher: one host-side ExtensionFSWatch watch on the ledger's folder, filtered to its two names, under an
 /// extension id of its own so `stop` takes it away.
@@ -194,8 +168,6 @@ struct LiveExtensionLedgerWatcher: ExtensionLedgerWatcher {
 final class ExtensionLedger: @unchecked Sendable {
     static let maxRows = ProsperExtensionLimits.ledgerMaxRows
     static let interval: TimeInterval = 1
-    /// How long a read waits on a writer's lock (the kit writes in short transactions).
-    static let busyTimeoutMS: Int32 = 500
     static let states = ["open", "answered", "dropped", "note"]
     static let noPathMessage = "no ledger file is set for this extension in Settings"
     static let refusedPathMessage = "the ledger file set in Settings is not one extensions may read"
@@ -297,104 +269,51 @@ final class ExtensionLedger: @unchecked Sendable {
         return .success(.object(["rows": .array(rows)]))
     }
 
-    static let projectsQuery = "SELECT name, paths FROM projects WHERE alias_of IS NULL ORDER BY name LIMIT ?1"
-
-    /// The projects of the ledger at `path`, by name, at most maxRows: `paths` is the kit's one-per-line text split into
-    /// lines, each trimmed, empty ones left out, at most maxProjectPaths, each cut as the other feeds cut strings. nil:
-    /// the file did not open, is not SQLite, has no projects table, or a step failed.
+    /// The projects of the ledger at `path`, by name, at most maxRows, read by the Ledger component (LedgerReader,
+    /// read-only): `paths` as the reader splits them (one per line, trimmed, empty ones left out), at most
+    /// maxProjectPaths, each cut as the other feeds cut strings. nil: the file did not open, is not SQLite, has no
+    /// projects table, or a step failed.
     static func readProjects(_ path: String) -> [JSONValue]? {
-        guard let db = openReadOnly(path) else { return nil }
-        defer { sqlite3_close_v2(db) }
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, projectsQuery, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int(stmt, 1, Int32(maxRows))
-        var out: [JSONValue] = []
-        while true {
-            let rc = sqlite3_step(stmt)
-            if rc == SQLITE_DONE { break }
-            guard rc == SQLITE_ROW else { return nil }
-            func text(_ i: Int32) -> String {
-                guard sqlite3_column_type(stmt, i) != SQLITE_NULL, let c = sqlite3_column_text(stmt, i) else { return "" }
-                return String(cString: c)
-            }
-            let lines = text(1).split(whereSeparator: \.isNewline)
-                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            out.append(.object(["name": .string(ExtensionFeeds.cut(text(0))),
-                                "paths": .array(lines.prefix(maxProjectPaths).map { JSONValue.string(ExtensionFeeds.cut($0)) })]))
+        guard let rows = LedgerReader.projects(path, limit: maxRows) else { return nil }
+        return rows.map { p in
+            JSONValue.object(["name": .string(ExtensionFeeds.cut(p.name)),
+                     "paths": .array(p.paths.prefix(maxProjectPaths).map { JSONValue.string(ExtensionFeeds.cut($0)) })])
         }
-        return out
     }
 
-    /// The database at `path` opened read-only (no create, no write), with the busy timeout; nil when it does not open.
-    /// The caller closes it.
-    static func openReadOnly(_ path: String) -> OpaquePointer? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
-            if let db { sqlite3_close_v2(db) }
+    /// The database at `path` opened read-only (LedgerReader.openReadOnly); nil when it does not open. The caller
+    /// closes it.
+    static func openReadOnly(_ path: String) -> OpaquePointer? { LedgerReader.openReadOnly(path) }
+
+    /// The questions of the ledger at `path`, read by the Ledger component (LedgerReader, read-only): OPEN first, then
+    /// asked_at newest first, at most `limit` clamped to maxRows, each string cut as the other feeds cut theirs. nil:
+    /// the file did not open, is not SQLite, has no questions table, or a step failed.
+    static func read(_ path: String, project: String?, state: String?, limit: Int = maxRows) -> [JSONValue]? {
+        guard let rows = LedgerReader.questions(path, project: project, state: state,
+                                                limit: max(0, min(limit, maxRows)), bodyBytes: maxBodyBytes) else {
             return nil
         }
-        sqlite3_busy_timeout(db, busyTimeoutMS)
-        return db
-    }
-
-    static let query = """
-        SELECT qid, project, title, asked_at, status, session, substr(CAST(body AS BLOB), 1, ?4) FROM questions
-        WHERE (?1 IS NULL OR project = ?1) AND (?2 IS NULL OR status = ?2)
-        ORDER BY (status = 'OPEN') DESC, asked_at DESC, project, qid LIMIT ?3
-        """
-
-    /// The questions of the ledger at `path`: OPEN first, then asked_at newest first, at most `limit`, each string cut
-    /// as the other feeds cut theirs. nil: the file did not open, is not SQLite, has no questions table, or a step failed.
-    static func read(_ path: String, project: String?, state: String?, limit: Int = maxRows) -> [JSONValue]? {
-        guard let db = openReadOnly(path) else { return nil }
-        defer { sqlite3_close_v2(db) }
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        if let project { sqlite3_bind_text(stmt, 1, project, -1, transient) } else { sqlite3_bind_null(stmt, 1) }
-        if let state { sqlite3_bind_text(stmt, 2, state.uppercased(), -1, transient) } else { sqlite3_bind_null(stmt, 2) }
-        sqlite3_bind_int(stmt, 3, Int32(max(0, min(limit, maxRows))))
-        sqlite3_bind_int(stmt, 4, Int32(maxBodyBytes + 1))   // #2671: one byte past the cap tells a cut body
-        var out: [JSONValue] = []
-        while true {
-            let rc = sqlite3_step(stmt)
-            if rc == SQLITE_DONE { break }
-            guard rc == SQLITE_ROW else { return nil }
-            out.append(row(stmt))
-        }
-        return out
+        return rows.map(row)
     }
 
     /// One row as section 4's question: id = qid, text = title, state = status lowercased, session only when not null.
-    private static func row(_ stmt: OpaquePointer) -> JSONValue {
-        func text(_ i: Int32) -> String? {
-            guard sqlite3_column_type(stmt, i) != SQLITE_NULL, let c = sqlite3_column_text(stmt, i) else { return nil }
-            return String(cString: c)
-        }
+    private static func row(_ q: LedgerReader.Question) -> JSONValue {
         var o: [String: JSONValue] = [
-            "id": .string(ExtensionFeeds.cut(text(0) ?? "")),
-            "project": .string(ExtensionFeeds.cut(text(1) ?? "")),
-            "text": .string(ExtensionFeeds.cut(text(2) ?? "", ExtensionFeeds.maxQuestionText)),
-            "asked_at": .string(ExtensionFeeds.cut(text(3) ?? "")),
-            "state": .string(ExtensionFeeds.cut((text(4) ?? "").lowercased())),
+            "id": .string(ExtensionFeeds.cut(q.id)),
+            "project": .string(ExtensionFeeds.cut(q.project)),
+            "text": .string(ExtensionFeeds.cut(q.title, ExtensionFeeds.maxQuestionText)),
+            "asked_at": .string(ExtensionFeeds.cut(q.askedAt)),
+            "state": .string(ExtensionFeeds.cut(q.status.lowercased())),
         ]
-        if let s = text(5) { o["session"] = .string(ExtensionFeeds.cut(s)) }
+        if let s = q.session { o["session"] = .string(ExtensionFeeds.cut(s)) }
         // #2671: the body, read as at most maxBodyBytes + 1 bytes (the query's substr), cut at a UTF-8 boundary
-        let blob = sqlite3_column_blob(stmt, 6), n = sqlite3_column_bytes(stmt, 6)   // the pointer first, then its size
-        let bytes: [UInt8] = n > 0 ? blob.map { Array(UnsafeRawBufferPointer(start: $0, count: Int(n))) } ?? [] : []
-        o["body"] = .string(utf8Prefix(bytes))
+        o["body"] = .string(utf8Prefix(q.body))
         return .object(o)
     }
 
-    /// #2671: `bytes` as text, at most `limit` bytes of it: past the limit the cut moves back to the start of the
-    /// character it would split, so the text never ends in part of one.
+    /// #2671: `bytes` as text, at most `limit` bytes of it, cut at a UTF-8 boundary (LedgerReader.utf8Prefix).
     static func utf8Prefix(_ bytes: [UInt8], limit: Int = maxBodyBytes) -> String {
-        guard bytes.count > limit else { return String(decoding: bytes, as: UTF8.self) }
-        var end = max(0, limit)
-        while end > 0, bytes[end] & 0xC0 == 0x80 { end -= 1 }   // bytes[end] is the first byte left out
-        return String(decoding: bytes[..<end], as: UTF8.self)
+        LedgerReader.utf8Prefix(bytes, limit: limit)
     }
 
     // MARK: ledger.changed

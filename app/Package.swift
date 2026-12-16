@@ -148,6 +148,13 @@ let package = Package(
                 .linkedFramework("ApplicationServices"), // Accessibility (window actions)
             ]
         ),
+        // #2684 (docs/prosper-as-library.md section 3 step 10): the Ledger component, an internal target (no product;
+        // `package` access): the read-only ledger reader (SQLite3 from the SDK), the watch target and the watcher port.
+        // The kernel and ProsperCore only: never AppKit, SwiftUI or ProsperApp (LedgerTargetTests pins that).
+        .target(
+            name: "ProsperLedger",
+            dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")]
+        ),
         // The actual app.
         .executableTarget(
             name: "ProsperApp",
@@ -168,6 +175,8 @@ let package = Package(
                 "ProsperDCH",
                 // #2683: the Shortcuts component (section 3 step 7).
                 "ProsperShortcuts",
+                // #2684: the Ledger component (section 3 step 10).
+                "ProsperLedger",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -273,7 +282,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),
