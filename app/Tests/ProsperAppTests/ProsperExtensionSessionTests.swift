@@ -272,6 +272,64 @@ final class ProsperExtensionSessionTests: XCTestCase {
         await s.stop()
     }
 
+    /// #2675: `close(_:)` closes the handle here and sends `files.close` with the id files.open answered, through
+    /// `send`; a reply with no handle id still closes the handle and throws badResult, sending nothing.
+    func testCloseClosesTheHandleAndSendsFilesCloseWithItsID() async throws {
+        /// The ids the fake host has freed: a second close of one is not_found, as the host answers.
+        final class Freed: @unchecked Sendable {
+            private let lock = NSLock()
+            private var ids: Set<String> = []
+            func take(_ id: String) -> Bool { lock.withLock { ids.insert(id).inserted } }
+        }
+        let freed = Freed()
+        let link = FakeLink(answer: { r in
+            switch r.op {
+            case .filesOpen:
+                var o = r.args.objectValue ?? [:]
+                if r.args["path"] != .string("/Users/example/old") { o["handle"] = .string("f7") }   // old: a host before #2675
+                return .success(id: r.id, result: .object(o))
+            case .filesClose:
+                return r.args["handle"] == .string("f7") && freed.take("f7")
+                    ? .success(id: r.id, result: .object(["closed": .bool(true)]))
+                    : .failure(id: r.id, code: .notFound, message: "no such open file handle")
+            default: return .success(id: r.id, result: .object([:]))
+            }
+        })
+        let s = await connected(link)
+        let got = try await s.open(path: "/Users/example/acme/notes.md", session: "api")
+        XCTAssertEqual(got.handleID, "f7")
+        let done = try await s.close(got)
+        XCTAssertEqual(done, FilesClosed(closed: true))
+        XCTAssertEqual(link.ops, ["files.close"], "files.close goes through send")
+        if let h = got.handle {
+            XCTAssertThrowsError(try h.readToEnd(), "the local descriptor is closed")
+        } else {
+            XCTFail("a handle")
+        }
+        do {
+            _ = try await s.close(got)
+            XCTFail("a second close is the host's not_found")
+        } catch let e as ProsperExtensionError {
+            XCTAssertEqual(e, .host(ReplyError(code: .notFound, message: "no such open file handle")))
+        }
+
+        let old = try await s.open(path: "/Users/example/old", session: "api")
+        XCTAssertTrue(old.handleID == nil)
+        do {
+            _ = try await s.close(old)
+            XCTFail("no id: nothing to name")
+        } catch let e as ProsperExtensionError {
+            guard case .badResult = e else { return XCTFail("badResult, got \(e)") }
+        }
+        if let h = old.handle {
+            XCTAssertThrowsError(try h.readToEnd(), "closed here even with no id")
+        } else {
+            XCTFail("a handle")
+        }
+        XCTAssertEqual(link.ops, ["files.close", "files.close"], "no id: nothing sent")
+        await s.stop()
+    }
+
     func testOpenHostErrorIsThrownAndResetsTheCount() async throws {
         let link = FakeLink(answer: { r in
             r.op == .filesOpen && r.args["path"] == .string("/Users/example/secret")

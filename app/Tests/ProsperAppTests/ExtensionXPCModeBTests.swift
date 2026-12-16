@@ -208,6 +208,9 @@ final class ExtensionXPCModeBTests: XCTestCase {
         // #2674: terminal.detach is behind terminal.read alone, as ack and resize are
         guard case .success(let detach) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .terminalDetach)) else { return XCTFail() }
         XCTAssertEqual(detach, [.terminalRead])
+        // #2675: files.close is behind feed.files, as files.open is
+        guard case .success(let close) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .filesClose)) else { return XCTFail() }
+        XCTAssertEqual(close, [.feedFiles])
     }
 
     // MARK: broker registration seam

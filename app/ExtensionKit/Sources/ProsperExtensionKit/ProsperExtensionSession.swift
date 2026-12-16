@@ -70,10 +70,14 @@ public enum ProsperExtensionSessionError: Error, Sendable, Equatable {
 /// #2668: what `ProsperExtensionSession.open(path:session:)` returns: the reply's result (`{session, path}`) and the
 /// read-only handle on the file. The handle is the caller's to close. (`@unchecked Sendable`: FileHandle is not
 /// declared Sendable on every SDK, and the handle is handed over, not shared.)
+/// #2675: pass it to `ProsperExtensionSession.close(_:)` when done: that closes the handle here and frees its slot in
+/// Prosper's 8-per-extension cap (`files.close`); closing `handle` alone frees the slot only when the connection ends.
 public struct FileOpenReply: @unchecked Sendable {
     public let result: JSONValue
     public let handle: FileHandle?
     public init(result: JSONValue, handle: FileHandle?) { self.result = result; self.handle = handle }
+    /// #2675: the handle id the host answered (`result.handle`), the one `files.close` takes; nil from a host before it.
+    public var handleID: String? { result["handle"]?.stringValue }
 }
 
 public actor ProsperExtensionSession {
@@ -165,9 +169,25 @@ public actor ProsperExtensionSession {
         }
     }
 
+    /// #2675: closes `file`'s handle here, then frees its slot on the host with `files.close {handle}` (`call`'s state
+    /// checks and failed-send bookkeeping). The local close happens first and always, so a throw (not connected, a
+    /// host error, a reply with no handle id: `badResult`) never leaves the descriptor open; a slot whose files.close
+    /// did not reach the host is freed when this connection ends.
+    @discardableResult
+    public func close(_ file: FileOpenReply) async throws -> FilesClosed {
+        try? file.handle?.close()
+        guard let id = file.handleID, !id.isEmpty else {
+            throw ProsperExtensionError.badResult("files.open answered no handle id")
+        }
+        let result = try await call(.filesClose, args: .object(["handle": .string(id)]))
+        do { return try WireCoder.typed(FilesClosed.self, from: result) } catch {
+            throw ProsperExtensionError.badResult("\(error)")
+        }
+    }
+
     /// #2668: `files.open {session, path}` through the current connection's `open(_:)`: the decoded result and, on
-    /// success, the read-only handle (the caller closes it; Prosper counts it as open until the connection ends, at
-    /// most 8 per extension). State checks and failed-send bookkeeping are `call`'s: a transport failure counts toward
+    /// success, the read-only handle (the caller closes it with `close(_:)`, #2675; Prosper counts it as open until
+    /// then or until the connection ends, at most 8 per extension). State checks and failed-send bookkeeping are `call`'s: a transport failure counts toward
     /// `.refused`, any reply (even `ok:false`, thrown as `ProsperExtensionError.host`) resets the count.
     public func open(path: String, session: String) async throws -> FileOpenReply {
         switch state {
@@ -408,7 +428,7 @@ public final class XPCExtensionLink: NSObject, ProsperExtensionLink, ProsperExte
 
     /// #2631: a `files.open` request envelope through the host's `open(_:reply:)`: the reply envelope and, on
     /// success, a read-only FileHandle (nil on any error). Close the handle when done; Prosper counts it as open until
-    /// this connection ends, at most 8 per extension.
+    /// `files.close` names its id (#2675) or this connection ends, at most 8 per extension.
     public func open(_ envelope: Data) async throws -> (reply: Data, handle: FileHandle?) {
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<FileReply, Error>) in
             let once = ResumeOnce(c)

@@ -119,6 +119,12 @@ public actor ProsperExtensionClient {
     public func terminalDetach(stream: String) async throws -> TerminalDetached {
         try await call(.terminalDetach, TerminalStreamID(stream: stream))
     }
+    /// #2675: frees the slot of file handle `handle` (the id `files.open` answered) in the 8-per-extension cap without
+    /// ending the connection (`feed.files`); close the descriptor itself too. An unknown, another connection's or an
+    /// already closed handle throws `not_found`. `ProsperExtensionSession.close(_:)` does both.
+    public func filesClose(handle: String) async throws -> FilesClosed {
+        try await call(.filesClose, FileHandleID(handle: handle))
+    }
     /// #2671: the X-ray refs of the live session `session` (`feed.files`); `refs.changed` pushes the same shape.
     public func refsList(session: String) async throws -> RefsList {
         try await call(.refsList, SessionFilter(session: session))

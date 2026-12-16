@@ -211,6 +211,18 @@ public struct TerminalDetached: Codable, Sendable, Equatable {
     public init(detached: Bool) { self.detached = detached }
 }
 
+/// #2675: `files.close` args: the handle id `files.open` answered.
+public struct FileHandleID: Codable, Sendable, Equatable {
+    public var handle: String
+    public init(handle: String) { self.handle = handle }
+}
+
+/// #2675: `files.close` result: always `{closed: true}` (an unknown handle is the error `not_found`).
+public struct FilesClosed: Codable, Sendable, Equatable {
+    public var closed: Bool
+    public init(closed: Bool) { self.closed = closed }
+}
+
 /// #2671: `sessions.read` args: a live session's name and how many of its last lines, 1...500.
 public struct SessionReadArgs: Codable, Sendable, Equatable {
     public var name: String

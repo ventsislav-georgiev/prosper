@@ -54,6 +54,8 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
     public static let prsList: Op = "prs.list"
     public static let refsList: Op = "refs.list"
     public static let filesOpen: Op = "files.open"
+    /// #2675: frees the slot of a handle this connection was given (`{handle}` -> `{closed:true}`), behind `feed.files`.
+    public static let filesClose: Op = "files.close"
     public static let ledgerQuestions: Op = "ledger.questions"
     public static let ccpoolStatus: Op = "ccpool.status"
     /// #2670: the ended sessions of this host (the island's History), behind `feed.sessions`.
@@ -89,6 +91,7 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
         .questionsAnswer, .sessionsStart, .sessionsStop, .panelOpen, .panelClose,
         .terminalAttach, .terminalFocus, .terminalInput, .terminalResize, .terminalAck, .helperSend,
         .sessionsHistory, .sessionsRevive, .sessionsRead, .ledgerProjects, .terminalDetach,
+        .filesClose,
     ]
 }
 

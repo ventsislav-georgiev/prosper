@@ -203,6 +203,7 @@ final class ProsperExtensionKitTests: XCTestCase {
             "ccpool.status", "questions.answer", "sessions.start", "sessions.stop", "panel.open", "panel.close",
             "terminal.attach", "terminal.focus", "terminal.input", "terminal.resize", "terminal.ack", "helper.send",
             "sessions.history", "sessions.revive", "sessions.read", "ledger.projects", "terminal.detach",
+            "files.close",
         ])
         XCTAssertEqual(Event.known.map(\.rawValue), [
             "sessions.changed", "sessions.state", "questions.changed", "prs.changed", "ledger.changed", "ccpool.changed",
@@ -269,6 +270,12 @@ final class ProsperExtensionKitTests: XCTestCase {
     func testTerminalDetachKeepsItsWireNames() throws {
         XCTAssertEqual(String(decoding: try JSONEncoder().encode(TerminalStreamID(stream: "t3")), as: UTF8.self), #"{"stream":"t3"}"#)
         XCTAssertEqual(try JSONDecoder().decode(TerminalDetached.self, from: data(#"{"detached":true}"#)), TerminalDetached(detached: true))
+    }
+
+    /// #2675: files.close's args and result keep their wire names.
+    func testFilesCloseKeepsItsWireNames() throws {
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(FileHandleID(handle: "f3")), as: UTF8.self), #"{"handle":"f3"}"#)
+        XCTAssertEqual(try JSONDecoder().decode(FilesClosed.self, from: data(#"{"closed":true}"#)), FilesClosed(closed: true))
     }
 
     /// #2671: sessions.read's args and result, refs.list's (and refs.changed's) list and ledger.projects' rows keep the

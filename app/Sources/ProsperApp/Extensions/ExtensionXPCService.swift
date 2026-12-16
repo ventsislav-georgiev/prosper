@@ -203,8 +203,11 @@ struct ExtensionXPCDispatch: Sendable {
         let handlers = hub.feeds.handlers().merging(actions?.handlers() ?? [:]) { feed, _ in feed }
             .merging(terminals?.handlers() ?? [:]) { first, _ in first }
         let subscribe: ConnectionHandler = { request, _, id in hub.subscribe(request, connection: id) }
+        // #2675: files.close frees only a handle given on the connection it comes on
+        let files = hub.feeds.files
+        let filesClose: ConnectionHandler = { request, holder, id in files.close(request, holder, connection: id) }
         return ExtensionXPCDispatch(grants: grants, audit: audit, handlers: handlers,
-                                    connectionHandlers: [.subscribe: subscribe]
+                                    connectionHandlers: [.subscribe: subscribe, .filesClose: filesClose]
                                         .merging(terminals?.connectionHandlers() ?? [:]) { first, _ in first })
     }
 
@@ -258,6 +261,7 @@ struct ExtensionXPCDispatch: Sendable {
         case .questionsList: return .success([.feedQuestions])
         case .prsList: return .success([.feedPRs])
         case .refsList, .filesOpen: return .success([.feedFiles])
+        case .filesClose: return .success([.feedFiles])   // #2675: the grant its handle was opened under
         case .ledgerQuestions, .ledgerProjects: return .success([.feedLedger])   // #2671: projects
         case .ccpoolStatus: return .success([.feedCCPool])
         case .questionsAnswer: return .success([.actAnswer])

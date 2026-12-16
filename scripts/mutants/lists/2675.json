@@ -1,0 +1,70 @@
+{
+ "entry": 2675,
+ "filter": "ExtensionFilesTests/(testFilesCloseFreesItsSlotSoTheNinthOpenIsServed|testFilesCloseTouchesOnlyAHandleOfTheAskingConnection|testAConnectionEndStillFreesEveryHandleAndALaterCloseIsNotFound|testTheDispatchServesBothBehindFeedFilesAndTheHubEndReleasesHandles)|ExtensionXPCModeBTests/testEveryKnownOpHasAGrantRule|ProsperExtensionSessionTests/testCloseClosesTheHandleAndSendsFilesCloseWithItsID|ProsperExtensionKitTests/(testGrantOpAndEventNamesAreTheDesigns|testFilesCloseKeepsItsWireNames)",
+ "mutants": [
+  {
+   "name": "FC1-any-connections-handle",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFiles.swift",
+   "old": "guard let h = handles[id], h.connection == connection, h.ext == holder.id else { return false }",
+   "new": "guard let h = handles[id], h.ext == holder.id else { return false }",
+   "expect": "killed",
+   "note": "testFilesCloseTouchesOnlyAHandleOfTheAskingConnection: connection 1 closes connection 2's handle"
+  },
+  {
+   "name": "FC2-any-extensions-handle",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFiles.swift",
+   "old": "guard let h = handles[id], h.connection == connection, h.ext == holder.id else { return false }",
+   "new": "guard let h = handles[id], h.connection == connection else { return false }",
+   "expect": "killed",
+   "note": "testFilesCloseTouchesOnlyAHandleOfTheAskingConnection: another extension on the same connection id closes it"
+  },
+  {
+   "name": "FC3-slot-kept",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFiles.swift",
+   "old": "            handles[id] = nil\n            return true\n",
+   "new": "            return true\n",
+   "expect": "killed",
+   "note": "the ninth open stays rate_limited, openCount stays 8, a second close succeeds"
+  },
+  {
+   "name": "FC4-empty-handle-id-allowed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFiles.swift",
+   "old": "request.args[\"handle\"]?.stringValue, !id.isEmpty else {",
+   "new": "request.args[\"handle\"]?.stringValue else {",
+   "expect": "killed",
+   "note": "close \"\" answers not_found; the row expects failed"
+  },
+  {
+   "name": "FC5-open-answers-no-id",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFiles.swift",
+   "old": "\"path\": .string(path), \"handle\": .string(id)]",
+   "new": "\"path\": .string(path)]",
+   "expect": "killed",
+   "note": "no handle id: the ids count is 0, XCTUnwrap and the dispatch row fail"
+  },
+  {
+   "name": "FC6-no-dispatch-row",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "connectionHandlers: [.subscribe: subscribe, .filesClose: filesClose]",
+   "new": "connectionHandlers: [.subscribe: subscribe]",
+   "expect": "killed",
+   "note": "testTheDispatchServesBothBehindFeedFilesAndTheHubEndReleasesHandles: the close answers unsupported"
+  },
+  {
+   "name": "FC7-no-grant-needed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "case .filesClose: return .success([.feedFiles])",
+   "new": "case .filesClose: return .success([])",
+   "expect": "killed",
+   "note": "testEveryKnownOpHasAGrantRule asserts [.feedFiles]; the dispatch row's revoked holder closes instead of not_granted"
+  },
+  {
+   "name": "FC8-session-leaves-descriptor-open",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+   "old": "        try? file.handle?.close()\n        guard let id = file.handleID",
+   "new": "        guard let id = file.handleID",
+   "expect": "killed",
+   "note": "testCloseClosesTheHandleAndSendsFilesCloseWithItsID: readToEnd on the still open /dev/null handle does not throw"
+  }
+ ]
+}

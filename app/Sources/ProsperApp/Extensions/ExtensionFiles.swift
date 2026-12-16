@@ -7,6 +7,9 @@ import ProsperExtensionKit
 // and a session inside the grant's scope. The refs are X-ray's own: the bytes of the same `dch --xray <n> --json` read
 // the Refs tab parses (ControlXray.reader, the drawer's runner), parsed by XrayRefs.parse off main. Nothing pointing
 // into ~/.claude is ever listed or opened (section 6).
+//
+// #2675: files.open answers a handle id with the handle; `files.close {handle}` frees that handle's slot in the
+// 8-per-extension cap without ending the connection (the host cannot see the client close its descriptor).
 
 // MARK: - the source
 
@@ -69,6 +72,9 @@ final class ExtensionFiles: @unchecked Sendable {
     static let refsArgsMessage = "refs.list needs {session} as a string"
     static let openArgsMessage = "files.open needs {session, path} as strings"
     static let noChannelMessage = "files.open answers a file handle: send it through open(_:reply:)"
+    /// #2675: files.close's argument error and its one not_found message (unknown, another connection's, closed).
+    static let closeArgsMessage = "files.close needs {handle}: the handle id files.open answered"
+    static let noHandleMessage = "no such open file handle"
     static let unreadMessage = "X-ray could not read this session's refs"
     /// 3b's sessions.stop answer (ExtensionActions.stop): no live row has the exact name asked for.
     static let noLiveSession = "no live session has that name"
@@ -94,7 +100,13 @@ final class ExtensionFiles: @unchecked Sendable {
     private var lastCall: [Key: TimeInterval] = [:]      // guarded by `lock`: the last served refs.list per ext and session
     private var fileRefs: [Key: Set<String>] = [:]       // guarded by `lock`: the file values the last refs.list computed
     private var keptOrder: [Key] = []                    // guarded by `lock`: fileRefs' keys, oldest first
-    private var handles: [String: [UInt64: Int]] = [:]   // guarded by `lock`: handles given, by ext then connection
+    /// #2675: one handle given: the extension and the connection it was opened on (its slot counts until closed).
+    private struct Held {
+        let ext: String
+        let connection: UInt64
+    }
+    private var handles: [String: Held] = [:]            // guarded by `lock`: handles given, by handle id
+    private var lastHandle: UInt64 = 0                   // guarded by `lock`: the last handle id's number
 
     init(source: ExtensionRefsSource, audit: ExtensionAuditLog?,
          now: @escaping @Sendable () -> TimeInterval = { Date().timeIntervalSince1970 },
@@ -195,7 +207,8 @@ final class ExtensionFiles: @unchecked Sendable {
 
     // MARK: files.open
 
-    /// `files.open {session, path}` -> `{session, path}` plus the read-only handle on the channel, in this order: the
+    /// `files.open {session, path}` -> `{session, path, handle}` plus the read-only handle on the channel (#2675:
+    /// `handle` is the id files.close takes), in this order: the
     /// channel (unsupported over plain send), the arguments (failed), the scope (out_of_scope), then the path: one of
     /// the session's file refs as the last refs.list computed them, resolved (symlinks), not secret (SecretPaths.denies
     /// and ~/.claude, on the resolved path) and an existing regular file, each refused with the one notOpenable message
@@ -236,20 +249,43 @@ final class ExtensionFiles: @unchecked Sendable {
         guard known?.contains(path) == true else { return notOpenable("not a file ref") }
         guard let real = SecretPaths.resolve(path), real.hasPrefix("/") else { return notOpenable("missing") }
         guard !SecretPaths.denies(real), !Self.pointsIntoClaude(real) else { return notOpenable("secret") }
-        guard reserve(holder.id, channel.connection) else {
+        guard let id = reserve(holder.id, channel.connection) else {
             return refuse(holder, op, session: session, .rateLimited, "at most \(Self.maxOpen) files open at once")
         }
         switch Self.openReadOnly(real) {
         case .opened(let handle):
             channel.put(handle)
-            return .success(.object(["session": .string(session), "path": .string(path)]))
+            return .success(.object(["session": .string(session), "path": .string(path), "handle": .string(id)]))
         case .missing:
-            release(holder.id, channel.connection)
+            release(id)
             return notOpenable("missing")
         case .secret:
-            release(holder.id, channel.connection)
+            release(id)
             return notOpenable("secret")
         }
+    }
+
+    // MARK: files.close
+
+    /// #2675: `files.close {handle}` -> `{closed: true}`: the extension closed the handle files.open answered as
+    /// `handle`, so its slot in the maxOpen cap is free at once. The host keeps no copy of a handle it gave (the channel
+    /// drops it once open's reply is sent), so there is no descriptor of the host's to close. Only a handle given on
+    /// this same connection: another connection's (another extension's, or this one's other connection), an unknown
+    /// id and one already closed (or freed by its connection's end) are not_found, and nothing of theirs changes; a
+    /// missing or empty `handle` is failed. Each refusal writes one audit line as files.open's do; a close that frees
+    /// writes none (a served files.open writes none either). feed.files was checked by the dispatch.
+    func close(_ request: Request, _ holder: GrantHolder, connection: UInt64) -> Reply.Outcome {
+        let op = request.op.rawValue
+        guard let id = request.args["handle"]?.stringValue, !id.isEmpty else {
+            return refuse(holder, op, session: nil, .failed, Self.closeArgsMessage)
+        }
+        let freed: Bool = lock.withLock {
+            guard let h = handles[id], h.connection == connection, h.ext == holder.id else { return false }
+            handles[id] = nil
+            return true
+        }
+        guard freed else { return refuse(holder, op, session: nil, .notFound, Self.noHandleMessage) }
+        return .success(.object(["closed": .bool(true)]))
     }
 
     /// What openReadOnly got: a handle, nothing to open (missing, not a regular file), or a held path that is secret.
@@ -295,34 +331,30 @@ final class ExtensionFiles: @unchecked Sendable {
     // MARK: handles
 
     /// How many handles `ext` holds now (every connection of it).
-    func openCount(_ ext: String) -> Int { lock.withLock { (handles[ext] ?? [:]).values.reduce(0, +) } }
+    func openCount(_ ext: String) -> Int { lock.withLock { handles.values.filter { $0.ext == ext }.count } }
 
-    /// The connection ended (ExtensionFeedHub.unregister): its handles stop counting. The host cannot see a client
-    /// close a handle (section 4 has no close op), so a handle counts as open until its connection drops.
+    /// The connection ended (ExtensionFeedHub.unregister): every handle it was given stops counting. The host cannot
+    /// see a client close a descriptor, so a handle counts as open until files.close names it (#2675) or its
+    /// connection drops.
     func connectionEnded(_ connection: UInt64) {
+        lock.withLock { handles = handles.filter { $0.value.connection != connection } }
+    }
+
+    /// One handle slot of `ext` on `connection`, as its new id ("f" and a number); nil when the extension holds
+    /// maxOpen already.
+    private func reserve(_ ext: String, _ connection: UInt64) -> String? {
         lock.withLock {
-            for ext in handles.keys {
-                handles[ext]?[connection] = nil
-                if handles[ext]?.isEmpty == true { handles[ext] = nil }
-            }
+            guard handles.values.filter({ $0.ext == ext }).count < Self.maxOpen else { return nil }
+            lastHandle &+= 1   // a UInt64 per open: never wraps in practice, and &+ cannot trap
+            let id = "f\(lastHandle)"
+            handles[id] = Held(ext: ext, connection: connection)
+            return id
         }
     }
 
-    /// One handle slot of `ext` on `connection`; false when the extension holds maxOpen already.
-    private func reserve(_ ext: String, _ connection: UInt64) -> Bool {
-        lock.withLock {
-            let held = (handles[ext] ?? [:]).values.reduce(0, +)   // at most maxOpen: no overflow
-            guard held < Self.maxOpen else { return false }
-            handles[ext, default: [:]][connection, default: 0] += 1
-            return true
-        }
-    }
-
-    private func release(_ ext: String, _ connection: UInt64) {
-        lock.withLock {
-            guard let n = handles[ext]?[connection], n > 0 else { return }
-            handles[ext]?[connection] = n > 1 ? n - 1 : nil
-        }
+    /// Gives back a slot reserve took for an open that did not happen.
+    private func release(_ id: String) {
+        lock.withLock { handles[id] = nil }
     }
 
     // MARK: private

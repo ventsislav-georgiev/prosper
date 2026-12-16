@@ -114,10 +114,10 @@ final class ExtensionFilesTests: XCTestCase {
 
     /// files.open with a channel of `connection` bound (as ConnectionService.open binds it); the handle it put.
     private func open(_ r: Rig, _ path: String, session: String = "api",
-                      connection: UInt64 = 1) async -> (outcome: Reply.Outcome, handle: FileHandle?) {
+                      connection: UInt64 = 1, holder: GrantHolder? = nil) async -> (outcome: Reply.Outcome, handle: FileHandle?) {
         let channel = ExtensionFileChannel(connection: connection)
         let req = request(.filesOpen, ["session": .string(session), "path": .string(path)])
-        let files = r.files, holder = r.holder, feeds = r.feeds
+        let files = r.files, holder = holder ?? r.holder, feeds = r.feeds
         let out = await ExtensionFileChannel.current.withValue(channel) {
             await files.open(req, holder, feeds: feeds)
         }
@@ -335,6 +335,115 @@ final class ExtensionFilesTests: XCTestCase {
         XCTAssertEqual(r.files.openCount(ext), 0)
     }
 
+    // MARK: files.close (#2675)
+
+    private func handleID(_ o: Reply.Outcome) -> String? {
+        guard case .success(let v) = o else { return nil }
+        return v["handle"]?.stringValue
+    }
+
+    private func close(_ r: Rig, _ id: String?, connection: UInt64 = 1, holder: GrantHolder? = nil) -> Reply.Outcome {
+        r.files.close(request(.filesClose, id.map { ["handle": .string($0)] } ?? [:]), holder ?? r.holder,
+                      connection: connection)
+    }
+
+    private func closed(_ o: Reply.Outcome) -> Bool {
+        guard case .success(let v) = o else { return false }
+        return v == .object(["closed": .bool(true)])
+    }
+
+    /// Eight opens fill the cap; closing one frees its slot at once, on the same connection, so the ninth open is
+    /// served. Every open answers its own handle id beside session and path.
+    func testFilesCloseFreesItsSlotSoTheNinthOpenIsServed() async {
+        let f = work.appendingPathComponent("previews.txt")
+        write(f, "p")
+        let r = rig([Self.fileRef(f.path)])
+        _ = await list(r)
+        var ids: [String] = []
+        var kept: [FileHandle] = []
+        for _ in 0..<ExtensionFiles.maxOpen {
+            let out = await open(r, f.path)
+            if let id = handleID(out.outcome) { ids.append(id) }
+            if let h = out.handle { kept.append(h) }
+        }
+        XCTAssertEqual(ids.count, 8)
+        XCTAssertEqual(kept.count, 8)
+        XCTAssertEqual(Set(ids).count, 8, "each handle has its own id")
+        let full = await open(r, f.path)
+        XCTAssertEqual(code(full.outcome), .rateLimited)
+        let first = ids.first ?? "f?"
+        XCTAssertTrue(closed(close(r, first)))
+        XCTAssertEqual(r.files.openCount(ext), 7, "the closed handle stops counting at once")
+        let ninth = await open(r, f.path)
+        XCTAssertTrue(code(ninth.outcome) == nil, "the freed slot serves the next open without a reconnect")
+        XCTAssertTrue(ninth.handle != nil)
+        if case .success(let v) = ninth.outcome {
+            XCTAssertEqual(v["session"], .string("api"))
+            XCTAssertEqual(v["path"], .string(f.path))
+            XCTAssertTrue(handleID(ninth.outcome).map { !ids.contains($0) } == true, "an id is never reused")
+        }
+        XCTAssertEqual(r.files.openCount(ext), 8)
+    }
+
+    /// Only a handle of the asking connection and extension closes: another connection's, another extension's, an
+    /// unknown id and a second close are not_found and change nothing (the other handle still reads); a missing or
+    /// empty id is failed. Each refusal writes one refused line.
+    func testFilesCloseTouchesOnlyAHandleOfTheAskingConnection() async throws {
+        let f = work.appendingPathComponent("mine.txt")
+        write(f, "mine")
+        let r = rig([Self.fileRef(f.path)])
+        _ = await list(r)
+        let mine = await open(r, f.path, connection: 1)
+        let theirs = await open(r, f.path, connection: 2)
+        let mineID = try XCTUnwrap(handleID(mine.outcome))
+        let theirsID = try XCTUnwrap(handleID(theirs.outcome))
+        XCTAssertEqual(r.files.openCount(ext), 2)
+
+        XCTAssertEqual(code(close(r, theirsID, connection: 1)), .notFound, "another connection's handle")
+        let other = GrantHolder(id: "com.example.other", trusted: true, isSystem: false, requested: [.feedFiles])
+        XCTAssertEqual(code(close(r, mineID, connection: 1, holder: other)), .notFound, "another extension's handle")
+        XCTAssertEqual(code(close(r, "f999")), .notFound, "an unknown id")
+        XCTAssertEqual(message(close(r, "f999")), ExtensionFiles.noHandleMessage)
+        XCTAssertEqual(code(close(r, nil)), .failed)
+        XCTAssertEqual(code(close(r, "")), .failed)
+        XCTAssertEqual(message(close(r, "")), ExtensionFiles.closeArgsMessage)
+        XCTAssertEqual(r.files.openCount(ext), 2, "no refusal frees a slot")
+
+        XCTAssertTrue(closed(close(r, mineID, connection: 1)))
+        XCTAssertEqual(code(close(r, mineID, connection: 1)), .notFound, "a second close")
+        XCTAssertEqual(r.files.openCount(ext), 1)
+        let bytes = try theirs.handle?.readToEnd()
+        XCTAssertEqual(bytes.map { String(decoding: $0, as: UTF8.self) }, "mine",
+                       "the other connection's handle still reads")
+        XCTAssertTrue(closed(close(r, theirsID, connection: 2)), "its own connection closes it")
+        XCTAssertEqual(r.files.openCount(ext), 0)
+        // refused lines coalesce per (ext, grant, op, reason) for 60 s (#2660): one line per cause here
+        let lines = refused(r).filter { $0.op == "files.close" }
+        XCTAssertEqual(Set(lines.compactMap(\.detail)), ["not_found", "failed"])
+        XCTAssertTrue(lines.allSatisfy { $0.grant == Grant.feedFiles.rawValue })
+        XCTAssertEqual(r.audit.read(ext: ext, limit: 1_000).filter { $0.op == "files.close" && $0.outcome != "refused" }.count,
+                       0, "a close that frees writes no line")
+    }
+
+    /// A connection's end still frees every handle it holds; a close named after it is not_found.
+    func testAConnectionEndStillFreesEveryHandleAndALaterCloseIsNotFound() async throws {
+        let f = work.appendingPathComponent("ended.txt")
+        write(f, "e")
+        let r = rig([Self.fileRef(f.path)])
+        _ = await list(r)
+        var ids: [String] = []
+        for i in 0..<4 {
+            let out = await open(r, f.path, connection: i < 3 ? 5 : 6)
+            if let id = handleID(out.outcome) { ids.append(id) }
+        }
+        XCTAssertEqual(ids.count, 4)
+        r.files.connectionEnded(5)
+        XCTAssertEqual(r.files.openCount(ext), 1, "connection 5's three handles stop counting")
+        XCTAssertEqual(code(close(r, ids.first, connection: 5)), .notFound)
+        XCTAssertTrue(closed(close(r, ids.last, connection: 6)), "connection 6's handle is untouched")
+        XCTAssertEqual(r.files.openCount(ext), 0)
+    }
+
     func testBadArgumentsFail() async {
         let r = rig([])
         let noSession = await r.files.refsList(request(.refsList, [:]), r.holder, feeds: r.feeds)
@@ -484,6 +593,24 @@ final class ExtensionFilesTests: XCTestCase {
         XCTAssertTrue(code(out) == nil)
         XCTAssertTrue(channel.handle != nil, "the handle comes back on the channel")
         XCTAssertEqual(files.openCount(ext), 1)
+        // #2675: files.close is a connection handler behind feed.files
+        let second = ExtensionFileChannel(connection: id)
+        let again = await ExtensionFileChannel.current.withValue(second) {
+            await d.outcome(openReq, holder: h, connection: id)
+        }
+        XCTAssertEqual(files.openCount(ext), 2)
+        guard case .success(let opened) = again, let handle = opened["handle"]?.stringValue else { return XCTFail("a handle id") }
+        let closeReq = request(.filesClose, ["handle": .string(handle)])
+        let noLink = await d.outcome(closeReq, holder: h)
+        XCTAssertEqual(code(noLink), .unsupported, "no connection: no handle of its own to close")
+        XCTAssertTrue(store.setGrant(h, .feedFiles, false))
+        let ungranted = await d.outcome(closeReq, holder: h, connection: id)
+        XCTAssertEqual(code(ungranted), .notGranted)
+        XCTAssertEqual(files.openCount(ext), 2)
+        XCTAssertTrue(store.setGrant(h, .feedFiles, true))
+        let shut = await d.outcome(closeReq, holder: h, connection: id)
+        XCTAssertTrue(code(shut) == nil)
+        XCTAssertEqual(files.openCount(ext), 1, "the dispatch's files.close frees the slot")
         hub.unregister(id)
         XCTAssertEqual(files.openCount(ext), 0, "the connection's end releases its handles")
     }
