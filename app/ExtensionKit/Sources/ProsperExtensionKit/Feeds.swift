@@ -270,6 +270,158 @@ public struct LedgerProjects: Codable, Sendable, Equatable {
     public init(rows: [LedgerProject]) { self.rows = rows }
 }
 
+/// #2672: `questions.answer` args: the session, the open question's id and the answer text (≤ 4000 bytes).
+public struct AnswerArgs: Codable, Sendable, Equatable {
+    public var session: String
+    public var qid: String
+    public var text: String
+    public init(session: String, qid: String, text: String) { self.session = session; self.qid = qid; self.text = text }
+}
+
+/// #2672: `questions.answer` result: always `{delivered: true}` (a refusal is an error).
+public struct AnswerDelivered: Codable, Sendable, Equatable {
+    public var delivered: Bool
+    public init(delivered: Bool) { self.delivered = delivered }
+}
+
+/// #2672: `sessions.start` args. `harness` is claude, codex or shell; `group` and `host` are left out when nil (the host
+/// takes a missing or null one as none, and refuses an empty string).
+public struct SessionStartArgs: Codable, Sendable, Equatable {
+    public var name: String
+    public var cwd: String
+    public var harness: String
+    public var group: String?
+    public var host: String?
+    public init(name: String, cwd: String, harness: String, group: String? = nil, host: String? = nil) {
+        self.name = name; self.cwd = cwd; self.harness = harness; self.group = group; self.host = host
+    }
+}
+
+/// #2672: `sessions.stop` result: always `{stopped: true}`.
+public struct SessionStopped: Codable, Sendable, Equatable {
+    public var stopped: Bool
+    public init(stopped: Bool) { self.stopped = stopped }
+}
+
+/// #2672: `ledger.questions` args: both filters optional and left out when nil (`state` is case-folded by the host).
+public struct LedgerQuestionsArgs: Codable, Sendable, Equatable {
+    public var project: String?
+    public var state: String?
+    public init(project: String? = nil, state: String? = nil) { self.project = project; self.state = state }
+}
+
+/// #2672: one row of `ledger.questions`.
+public struct LedgerQuestion: Codable, Sendable, Equatable {
+    public var id: String
+    public var project: String
+    public var text: String
+    /// ≤ 8 KB (#2671); nil from a host before it.
+    public var body: String?
+    public var askedAt: String
+    public var state: String
+    public var session: String?
+    public init(id: String, project: String, text: String, body: String? = nil, askedAt: String, state: String,
+                session: String? = nil) {
+        self.id = id; self.project = project; self.text = text; self.body = body; self.askedAt = askedAt
+        self.state = state; self.session = session
+    }
+    enum CodingKeys: String, CodingKey {
+        case id, project, text, body, state, session
+        case askedAt = "asked_at"
+    }
+}
+
+/// #2672: `ledger.questions` result.
+public struct LedgerQuestions: Codable, Sendable, Equatable {
+    public var questions: [LedgerQuestion]
+    public init(questions: [LedgerQuestion]) { self.questions = questions }
+}
+
+/// #2672: `helper.send` args: one JSON value, written to the helper's stdin as one line.
+public struct HelperSendArgs: Codable, Sendable, Equatable {
+    public var message: JSONValue
+    public init(message: JSONValue) { self.message = message }
+}
+
+/// #2672: `helper.send` result: always `{sent: true}`.
+public struct HelperSent: Codable, Sendable, Equatable {
+    public var sent: Bool
+    public init(sent: Bool) { self.sent = sent }
+}
+
+/// #2672: a terminal stream's mode (§5): passive never takes input; active needs `terminal.write` and the focus gate.
+public enum TerminalMode: String, Codable, Sendable, Equatable {
+    case passive, active
+}
+
+/// #2672: `terminal.attach` args (`cols` and `rows` 1...1000).
+public struct TerminalAttachArgs: Codable, Sendable, Equatable {
+    public var session: String
+    public var cols: Int
+    public var rows: Int
+    public var mode: TerminalMode
+    public init(session: String, cols: Int, rows: Int, mode: TerminalMode) {
+        self.session = session; self.cols = cols; self.rows = rows; self.mode = mode
+    }
+}
+
+/// #2672: `terminal.attach` result, and `terminal.resize`'s args and result: a stream and its size.
+public struct TerminalSize: Codable, Sendable, Equatable {
+    public var stream: String
+    public var cols: Int
+    public var rows: Int
+    public init(stream: String, cols: Int, rows: Int) { self.stream = stream; self.cols = cols; self.rows = rows }
+}
+
+/// #2672: `terminal.focus` args and result.
+public struct TerminalFocus: Codable, Sendable, Equatable {
+    public var stream: String
+    public var focused: Bool
+    public init(stream: String, focused: Bool) { self.stream = stream; self.focused = focused }
+}
+
+/// #2672: `terminal.input` args: `data` is the bytes as base64 (≤ 64 KiB decoded).
+public struct TerminalInputArgs: Codable, Sendable, Equatable {
+    public var stream: String
+    public var data: String
+    public init(stream: String, data: String) { self.stream = stream; self.data = data }
+    public init(stream: String, bytes: Data) { self.stream = stream; self.data = bytes.base64EncodedString() }
+}
+
+/// #2672: `terminal.input` result: the bytes written, or `written: 0, dropped: true` while the stream is not active.
+public struct TerminalWritten: Codable, Sendable, Equatable {
+    public var stream: String
+    public var written: Int
+    public var dropped: Bool?
+    public init(stream: String, written: Int, dropped: Bool? = nil) {
+        self.stream = stream; self.written = written; self.dropped = dropped
+    }
+}
+
+/// #2672: `terminal.ack` args: the decoded bytes of output taken since the last ack (≥ 1).
+public struct TerminalAckArgs: Codable, Sendable, Equatable {
+    public var stream: String
+    public var bytes: Int
+    public init(stream: String, bytes: Int) { self.stream = stream; self.bytes = bytes }
+}
+
+/// #2672: `terminal.ack` result: what the host still counts as unacknowledged.
+public struct TerminalAcked: Codable, Sendable, Equatable {
+    public var stream: String
+    public var unacked: Int
+    public init(stream: String, unacked: Int) { self.stream = stream; self.unacked = unacked }
+}
+
+/// #2672: `terminal.output` data: one chunk (≤ 64 KiB decoded) of stream `stream`, `data` in base64.
+public struct TerminalOutput: Codable, Sendable, Equatable {
+    public var stream: String
+    public var seq: Int
+    public var data: String
+    public init(stream: String, seq: Int, data: String) { self.stream = stream; self.seq = seq; self.data = data }
+    /// The chunk's bytes; nil when `data` is not base64.
+    public var bytes: Data? { Data(base64Encoded: data) }
+}
+
 /// `sessions.state` data: `{name, from, to, reason, at}`.
 public struct SessionStateChange: Codable, Sendable, Equatable {
     public var name: String

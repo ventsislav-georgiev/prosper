@@ -1,0 +1,86 @@
+{
+ "entry": 2672,
+ "filter": "ProsperExtensionKitTests/(testEachWrapperSendsTheHostsArgsAndDecodesItsReply|testTerminalStreamTakesEarlyOutputAcksAtTheCadenceAndDetaches|testTerminalStreamEndsOnANotFoundAckAndOnARefusedDetach|testHeldTerminalPushesAreBoundedAndOnlyWhileAnAttachIsInFlight)|ProsperExtensionSessionTests/(testTypedCallEncodesArgsAndDecodesTheResult|testAttachTerminalGoesThroughTheCurrentConnection)",
+ "mutants": [
+  {
+   "name": "W1-start-drops-group",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "old": "SessionStartArgs(name: name, cwd: cwd, harness: harness, group: group, host: host)",
+   "new": "SessionStartArgs(name: name, cwd: cwd, harness: harness, group: nil, host: host)",
+   "expect": "killed",
+   "note": "testEachWrapperSendsTheHostsArgsAndDecodesItsReply: the second sessions.start args lose group"
+  },
+  {
+   "name": "W2-stop-sends-revive",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "old": "try await call(.sessionsStop, SessionName(name: name))",
+   "new": "try await call(.sessionsRevive, SessionName(name: name))",
+   "expect": "killed",
+   "note": "testEachWrapperSendsTheHostsArgsAndDecodesItsReply: the fake answers sessions.revive unsupported"
+  },
+  {
+   "name": "W3-ledger-asked-at-key",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
+   "old": "case id, project, text, body, state, session\n        case askedAt = \"asked_at\"",
+   "new": "case id, project, text, body, state, session\n        case askedAt = \"askedAt\"",
+   "expect": "killed",
+   "note": "testEachWrapperSendsTheHostsArgsAndDecodesItsReply: the host's asked_at row no longer decodes (badResult)"
+  },
+  {
+   "name": "T1-no-hold-before-reply",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "old": "guard attaching > 0 else { return false }",
+   "new": "guard attaching < 0 else { return false }",
+   "expect": "killed",
+   "note": "testTerminalStreamTakesEarlyOutputAcksAtTheCadenceAndDetaches: the output pushed before the reply is lost (first update is not hello); testHeldTerminalPushes...: nothing held"
+  },
+  {
+   "name": "T2-no-held-cap",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "old": "guard heldCount < Self.heldMax else {",
+   "new": "guard heldCount < Int.max else {",
+   "expect": "killed",
+   "note": "testHeldTerminalPushesAreBoundedAndOnlyWhileAnAttachIsInFlight: heldMax + 3 held at the reply, not heldMax and 3 dropped"
+  },
+  {
+   "name": "T3-ack-every-chunk",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperTerminalStream.swift",
+   "old": "if unacked >= Self.ackEvery { await ack() }",
+   "new": "await ack()",
+   "expect": "killed",
+   "note": "testTerminalStreamTakesEarlyOutputAcksAtTheCadenceAndDetaches: an ack before ackEvery bytes, and five acks, not one"
+  },
+  {
+   "name": "T4-ack-keeps-count",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperTerminalStream.swift",
+   "old": "            _ = try await client.terminalAck(stream: id, bytes: n)\n            unacked -= n",
+   "new": "            _ = try await client.terminalAck(stream: id, bytes: n)",
+   "expect": "killed",
+   "note": "testTerminalStreamTakesEarlyOutputAcksAtTheCadenceAndDetaches: unacked stays at the acked count, not 0"
+  },
+  {
+   "name": "T5-not-found-ack-ignored",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperTerminalStream.swift",
+   "old": "} catch ProsperExtensionError.host(let e) where e.code == .notFound {\n            await finish()",
+   "new": "} catch ProsperExtensionError.host(let e) where e.code == .notFound {\n            unacked -= n",
+   "expect": "killed",
+   "note": "testTerminalStreamEndsOnANotFoundAckAndOnARefusedDetach: the stream is not ended (assertion on ended and on the updates, under the test's own 5 s deadline)"
+  },
+  {
+   "name": "T6-refused-detach-keeps-stream",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperTerminalStream.swift",
+   "old": "        } catch {\n            await finish()\n            throw error\n        }",
+   "new": "        } catch {\n            throw error\n        }",
+   "expect": "killed",
+   "note": "testTerminalStreamEndsOnANotFoundAckAndOnARefusedDetach: refusedEnded is false"
+  },
+  {
+   "name": "S1-attach-transport-failure-not-counted",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+   "old": "            return stream\n        } catch let e as ProsperExtensionError {\n            failedSends = 0\n            throw e\n        } catch {\n            sendFailed()\n            throw error",
+   "new": "            return stream\n        } catch let e as ProsperExtensionError {\n            failedSends = 0\n            throw e\n        } catch {\n            throw error",
+   "expect": "killed",
+   "note": "testAttachTerminalGoesThroughTheCurrentConnection: failedSends stays 0 after a transport failure"
+  }
+ ]
+}

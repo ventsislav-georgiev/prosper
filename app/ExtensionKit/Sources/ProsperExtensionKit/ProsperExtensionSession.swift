@@ -169,6 +169,40 @@ public actor ProsperExtensionSession {
         }
     }
 
+    /// #2672: `call` with typed args and result: the client's wrappers' types (`AnswerArgs` -> `AnswerDelivered`, ...)
+    /// through the session's state checks and failed-send bookkeeping.
+    public func call<A: Encodable & Sendable, R: Decodable & Sendable>(_ op: Op, _ args: A,
+                                                                      as type: R.Type = R.self) async throws -> R {
+        let raw: JSONValue
+        do { raw = try WireCoder.json(args) } catch { throw ProsperExtensionError.badArgs("\(error)") }
+        let result = try await call(op, args: raw)
+        do { return try WireCoder.typed(type, from: result) } catch { throw ProsperExtensionError.badResult("\(error)") }
+    }
+
+    /// #2672: a `ProsperTerminalStream` on the current connection, with `call`'s state checks and failed-send
+    /// bookkeeping. It ends with its connection: attach again on the next one.
+    public func attachTerminal(session: String, cols: Int, rows: Int,
+                               mode: TerminalMode = .passive) async throws -> ProsperTerminalStream {
+        switch state {
+        case .refused: throw ProsperExtensionSessionError.refused
+        case .stopped: throw ProsperExtensionSessionError.stopped
+        default: break
+        }
+        guard let client else { throw ProsperExtensionSessionError.notConnected }
+        do {
+            let stream = try await ProsperTerminalStream.attach(client: client, session: session, cols: cols, rows: rows,
+                                                                mode: mode)
+            failedSends = 0
+            return stream
+        } catch let e as ProsperExtensionError {
+            failedSends = 0
+            throw e
+        } catch {
+            sendFailed()
+            throw error
+        }
+    }
+
     /// #2675: closes `file`'s handle here, then frees its slot on the host with `files.close {handle}` (`call`'s state
     /// checks and failed-send bookkeeping). The local close happens first and always, so a throw (not connected, a
     /// host error, a reply with no handle id: `badResult`) never leaves the descriptor open; a slot whose files.close

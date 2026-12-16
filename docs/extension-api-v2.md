@@ -133,7 +133,29 @@ ledger file and stored trust are reset, so the record waits for Trust and each g
   `PrimitiveAppExtensionScene(id:)`, one per scene id.
 - **SDK.** A small Swift package, `ProsperExtensionKit` (a separate repo, GPLv3 like Prosper (P:LICENSE:1-2)),
   carries the Codable message types of section 4, a client actor, and a `ProsperTerminalStream` helper. Prosper
-  depends on the same message types.
+  depends on the same message types. Built in-repo as app/ExtensionKit (#2623, #2667); its typed calls (#2672):
+  - `ProsperExtensionClient`: one wrapper per op the host serves. Feeds: `sessionsList`, `sessionsHistory`,
+    `questionsList`, `prsList`, `refsList`, `ledgerQuestions(project:state:)`, `ledgerProjects`, `ccpoolStatus`.
+    Actions: `questionsAnswer(session:qid:text:)`, `sessionsStart(name:cwd:harness:group:host:)`,
+    `sessionsStop(name:)`, `sessionsRevive(name:)`, `sessionsRead(name:recent:)`, `helperSend(_:)`. Files:
+    `filesClose(handle:)`. Terminal: `terminalAttach`, `terminalAck`, `terminalInput`, `terminalFocus`,
+    `terminalResize`, `terminalDetach`. Each takes and returns the section 4 and 5 shapes as Codable types
+    (`AnswerArgs` / `AnswerDelivered`, `SessionStartArgs`, `SessionStopped`, `LedgerQuestions`, `HelperSent`,
+    `TerminalAttachArgs`, `TerminalSize`, `TerminalFocus`, `TerminalWritten`, `TerminalAcked`, `TerminalOutput`, ...);
+    `call(_:args:)` stays for raw JSON. `panel.open` / `panel.close` have no wrapper: the host serves no handler for
+    them yet (mode (a) scenes wait for #2627/#2628).
+  - `ProsperExtensionSession`: `open(path:session:)` / `close(_:)` for files (#2668, #2675), a typed
+    `call(_:_:as:)` with any of the types above, and `attachTerminal(session:cols:rows:mode:)`, all with the
+    session's state checks and failed-send count.
+  - `ProsperTerminalStream`: an actor over one attached stream. `attach(client:session:cols:rows:mode:)` runs
+    `terminal.attach` and routes that stream's `terminal.output` and `terminal.resync` pushes (sent outside any
+    subscribe) to its `updates`, decoded and in order, including output the host pushed before the attach reply
+    arrived (the client holds an unknown stream's pushes while an attach is in flight, at most
+    `heldMax`). It owns the section 5 credit: it acks every received byte once `ackEvery` (256 KiB, a quarter of the
+    1 MiB the host lets go unacknowledged) are pending, in one `terminal.ack`, and keeps acking across a resync (the
+    host keeps its count across a reattach); `ack()` flushes early. An ack answered `not_found` (the session's client
+    exited) ends it. `input(_:)`, `focus(_:)`, `resize(cols:rows:)` and `detach()` send the stream's own ops;
+    `detach()` ends `updates` even when the host refuses it.
 
 **Spike results (#2618, macOS 27.2.1, Xcode 27.3, SDK 27.3).** The host was an unsandboxed AppKit app with its own
 bundle id. The sample app carried a sandboxed SwiftUI appex with two scenes, a counter and a text field. Every window

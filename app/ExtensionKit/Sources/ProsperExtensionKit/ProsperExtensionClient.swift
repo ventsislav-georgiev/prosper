@@ -132,6 +132,119 @@ public actor ProsperExtensionClient {
     /// #2671: the projects of the ledger set for this extension in Settings (`feed.ledger`).
     public func ledgerProjects() async throws -> LedgerProjects { try await call(.ledgerProjects, NoArgs()) }
 
+    // MARK: #2672 the other v2 ops
+
+    /// #2672: the ledger's questions (`feed.ledger`), optionally of one project and one state (open, answered, ...).
+    public func ledgerQuestions(project: String? = nil, state: String? = nil) async throws -> LedgerQuestions {
+        try await call(.ledgerQuestions, LedgerQuestionsArgs(project: project, state: state))
+    }
+    /// #2672: answers open question `qid` of session `session` with `text` (`act.answer`; ≤ 4000 bytes, ≤ 10/min).
+    public func questionsAnswer(session: String, qid: String, text: String) async throws -> AnswerDelivered {
+        try await call(.questionsAnswer, AnswerArgs(session: session, qid: qid, text: text))
+    }
+    /// #2672: starts a session (`act.sessions.start`, ≤ 6/min with revives); the result is the name it started as.
+    public func sessionsStart(name: String, cwd: String, harness: String, group: String? = nil,
+                              host: String? = nil) async throws -> SessionName {
+        try await call(.sessionsStart, SessionStartArgs(name: name, cwd: cwd, harness: harness, group: group, host: host))
+    }
+    /// #2672: stops the live session `name` (`act.sessions.stop`, ≤ 6/min). No undo.
+    public func sessionsStop(name: String) async throws -> SessionStopped {
+        try await call(.sessionsStop, SessionName(name: name))
+    }
+    /// #2672: one JSON value to this extension's resident helper as one stdin line (`system.helper`, ≤ 1 MiB).
+    public func helperSend(_ message: JSONValue) async throws -> HelperSent {
+        try await call(.helperSend, HelperSendArgs(message: message))
+    }
+    /// #2672: attaches to session `session` (`terminal.read`, plus `terminal.write` for active). The stream's output
+    /// comes as `terminal.output` pushes outside any subscribe; `ProsperTerminalStream.attach` routes and acks them.
+    public func terminalAttach(session: String, cols: Int, rows: Int, mode: TerminalMode = .passive) async throws -> TerminalSize {
+        try await call(.terminalAttach, TerminalAttachArgs(session: session, cols: cols, rows: rows, mode: mode))
+    }
+    /// #2672: credits `bytes` decoded bytes of `stream`'s output (≥ 1, never more than the host counts unacknowledged).
+    public func terminalAck(stream: String, bytes: Int) async throws -> TerminalAcked {
+        try await call(.terminalAck, TerminalAckArgs(stream: stream, bytes: bytes))
+    }
+    /// #2672: bytes for an active stream's pty (≤ 64 KiB a message); dropped (`dropped: true`) while it is not active.
+    public func terminalInput(stream: String, bytes: Data) async throws -> TerminalWritten {
+        try await call(.terminalInput, TerminalInputArgs(stream: stream, bytes: bytes))
+    }
+    /// #2672: the extension's pane of an active stream became (true) or stopped being (false) focused in a key window.
+    public func terminalFocus(stream: String, focused: Bool) async throws -> TerminalFocus {
+        try await call(.terminalFocus, TerminalFocus(stream: stream, focused: focused))
+    }
+    /// #2672: the stream's pty size (1...1000 each), applied at once.
+    public func terminalResize(stream: String, cols: Int, rows: Int) async throws -> TerminalSize {
+        try await call(.terminalResize, TerminalSize(stream: stream, cols: cols, rows: rows))
+    }
+
+    // MARK: #2672 terminal routing
+
+    /// What the client routes to one attached stream: an output chunk, or a resync (the host dropped its buffer and
+    /// reattached; dch redraws next).
+    public enum TerminalPush: Sendable, Equatable {
+        case output(TerminalOutput)
+        case resync
+    }
+
+    /// The streams `openTerminal` registered: their pushes go here, not to the subscribe streams.
+    private var terminals: [String: AsyncStream<TerminalPush>.Continuation] = [:]
+    /// Attaches in flight. While one is, pushes of a stream id nobody registered are held (the host may push a
+    /// stream's first output before its attach reply reaches here, ExtensionTerminalStreams start/attach).
+    private var attaching = 0
+    /// The held pushes, per stream id, in order; dropped when no attach is in flight any more.
+    private var held: [String: [TerminalPush]] = [:]
+    /// The held pushes of all ids together, at most `heldMax` (only what arrives during an attach's round trip is held,
+    /// usually dch's first redraw: a few chunks). A push dropped past the cap is output never acked, so its bytes stay
+    /// counted on the host until the stream ends.
+    private(set) var heldCount = 0
+    static let heldMax = 4 * ProsperExtensionLimits.terminalStreamsPerExtension
+        * (ProsperExtensionLimits.terminalUnackedMaxBytes / ProsperExtensionLimits.terminalOutputChunkMaxBytes)
+
+    /// #2672: attaches (`terminalAttach`) and registers the answered stream id: its `terminal.output` and
+    /// `terminal.resync` pushes, including any that came before the reply, go to the returned stream, in order. The
+    /// stream ends at `endTerminal(_:)`, `close()` or the end of the connection's pushes.
+    public func openTerminal(session: String, cols: Int, rows: Int,
+                             mode: TerminalMode = .passive) async throws -> (TerminalSize, AsyncStream<TerminalPush>) {
+        attaching += 1
+        startPump()
+        defer {
+            attaching -= 1
+            if attaching == 0 {
+                droppedPushes += heldCount   // held for a stream no attach answered
+                held.removeAll()
+                heldCount = 0
+            }
+        }
+        let size = try await terminalAttach(session: session, cols: cols, rows: rows, mode: mode)
+        let (stream, continuation) = AsyncStream.makeStream(of: TerminalPush.self, bufferingPolicy: .unbounded)
+        terminals[size.stream]?.finish()
+        terminals[size.stream] = continuation
+        if let early = held.removeValue(forKey: size.stream) {
+            heldCount -= early.count
+            for p in early { continuation.yield(p) }
+        }
+        return (size, stream)
+    }
+
+    /// #2672: stops routing stream `id`'s pushes and ends its stream (after a detach, or when the host said it is gone).
+    public func endTerminal(_ id: String) {
+        terminals.removeValue(forKey: id)?.finish()
+    }
+
+    /// A terminal push as its stream id and routed form; nil for any other push or one with no stream id.
+    static func terminalPush(_ push: Push) -> (String, TerminalPush)? {
+        switch push.event {
+        case .terminalOutput:
+            guard let out = try? push.decodeData(TerminalOutput.self) else { return nil }
+            return (out.stream, .output(out))
+        case .terminalResync:
+            guard let id = push.data["stream"]?.stringValue else { return nil }
+            return (id, .resync)
+        default:
+            return nil
+        }
+    }
+
     // MARK: subscribe
 
     /// Subscribes to `events` (`{"op":"subscribe","args":{"events":[...]}}`) and returns one stream per event kind.
@@ -173,6 +286,8 @@ public actor ProsperExtensionClient {
     private func finishAll() {
         for c in streams.values { c.finish() }
         streams.removeAll()
+        for c in terminals.values { c.finish() }   // #2672
+        terminals.removeAll()
         gapContinuation.finish()
     }
 
@@ -190,11 +305,35 @@ public actor ProsperExtensionClient {
                 gapContinuation.yield(SequenceGap(event: push.event, expected: expected, received: push.seq))
             }
         }
+        if tookTerminal(push) {
+            lastSeq = push.seq
+            return
+        }
         lastSeq = push.seq
         guard let continuation = streams[push.event] else {
             droppedPushes += 1
             return
         }
         continuation.yield(push)
+    }
+
+    /// #2672: an attached stream's output and resync go to its own stream; while an attach is in flight, those of an
+    /// id nobody registered yet are held for it (bounded, the rest dropped). false: not a terminal push of either kind,
+    /// so it goes to the subscribe streams as any other push.
+    private func tookTerminal(_ push: Push) -> Bool {
+        guard let found = Self.terminalPush(push) else { return false }
+        let (id, routed) = found
+        if let terminal = terminals[id] {
+            terminal.yield(routed)
+            return true
+        }
+        guard attaching > 0 else { return false }
+        guard heldCount < Self.heldMax else {
+            droppedPushes += 1
+            return true
+        }
+        held[id, default: []].append(routed)
+        heldCount += 1
+        return true
     }
 }

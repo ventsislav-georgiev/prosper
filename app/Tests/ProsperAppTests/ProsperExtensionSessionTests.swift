@@ -60,6 +60,9 @@ final class ProsperExtensionSessionTests: XCTestCase {
 
         func cancel() { end() }
 
+        /// #2672: one push from the host.
+        func push(_ p: Push) { pushContinuation.yield(try! Envelope.push(p).encoded()) }
+
         func end() {
             let w: [CheckedContinuation<Void, Never>] = lock.withLock {
                 guard !ended else { return [] }
@@ -400,6 +403,81 @@ final class ProsperExtensionSessionTests: XCTestCase {
             XCTAssertEqual(e, .stopped)
         } catch { XCTFail("\(error)") }
         XCTAssertEqual(link.opened.count, 0, "nothing was sent")
+    }
+
+    // MARK: #2672: typed calls and terminal streams through the session
+
+    /// #2672: the typed `call` encodes the args and decodes the result through the session's bookkeeping; a reply that
+    /// does not decode is badResult (not a failed send).
+    func testTypedCallEncodesArgsAndDecodesTheResult() async throws {
+        let link = FakeLink(answer: { r in
+            switch r.op {
+            case .questionsAnswer:
+                guard r.args == .object(["session": .string("api"), "qid": .string("q7"), "text": .string("yes")]) else {
+                    return .failure(id: r.id, code: .failed, message: "questions.answer needs {session, qid, text}")
+                }
+                return .success(id: r.id, result: .object(["delivered": .bool(true)]))
+            case .sessionsStop: return .success(id: r.id, result: .string("not an object"))
+            default: return nil
+            }
+        })
+        let s = await connected(link)
+        let delivered = try await s.call(.questionsAnswer, AnswerArgs(session: "api", qid: "q7", text: "yes"),
+                                         as: AnswerDelivered.self)
+        XCTAssertEqual(delivered, AnswerDelivered(delivered: true))
+        do {
+            _ = try await s.call(.sessionsStop, SessionName(name: "api"), as: SessionStopped.self)
+            XCTFail("decoded")
+        } catch let e as ProsperExtensionError {
+            guard case .badResult = e else { return XCTFail("\(e)") }
+        }
+        let failed = await s.failedSends
+        XCTAssertEqual(failed, 0)
+        XCTAssertEqual(link.ops, ["questions.answer", "sessions.stop"])
+        await s.stop()
+    }
+
+    /// #2672: `attachTerminal` attaches on the current connection's client (its output reaches the stream), a transport
+    /// failure counts toward refused and a host refusal does not, and a session not connected throws notConnected.
+    func testAttachTerminalGoesThroughTheCurrentConnection() async throws {
+        let link = FakeLink(answer: { r in
+            guard r.op == .terminalAttach else { return .success(id: r.id, result: .object(["stream": .string("t1"), "unacked": .int(0)])) }
+            switch r.args["session"]?.stringValue {
+            case "api": return .success(id: r.id, result: .object(["stream": .string("t1"), "cols": .int(80), "rows": .int(24)]))
+            case "api-qa": return .failure(id: r.id, code: .outOfScope, message: "outside the scope")
+            default: return nil
+            }
+        })
+        let s = await connected(link)
+        _ = try? await s.attachTerminal(session: "lost", cols: 80, rows: 24)
+        var failed = await s.failedSends
+        XCTAssertEqual(failed, 1)
+        _ = try? await s.attachTerminal(session: "api-qa", cols: 80, rows: 24)
+        failed = await s.failedSends
+        XCTAssertEqual(failed, 0, "ok:false is a reply")
+        let stream = try await s.attachTerminal(session: "api", cols: 80, rows: 24, mode: .active)
+        XCTAssertEqual(stream.id, "t1")
+        XCTAssertEqual(stream.mode, .active)
+        link.push(Push(event: .terminalOutput, seq: 1, data: .object([
+            "stream": .string("t1"), "seq": .int(1), "data": .string(Data("hi".utf8).base64EncodedString())])))
+        let updates = stream.updates
+        let got = await withTaskGroup(of: ProsperTerminalStream.Update?.self) { group -> ProsperTerminalStream.Update? in
+            group.addTask { var it = updates.makeAsyncIterator(); return await it.next() }
+            group.addTask { try? await Task.sleep(nanoseconds: 5_000_000_000); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        XCTAssertEqual(got, .output(Data("hi".utf8)))
+        await s.stop()
+
+        let idle = ProsperExtensionSession(connector: FakeConnector([.fail]), clock: FakeClock())
+        do {
+            _ = try await idle.attachTerminal(session: "api", cols: 80, rows: 24)
+            XCTFail("not started")
+        } catch let e as ProsperExtensionSessionError {
+            XCTAssertEqual(e, .notConnected)
+        }
     }
 
     // MARK: #2654 n1: the client pins Prosper

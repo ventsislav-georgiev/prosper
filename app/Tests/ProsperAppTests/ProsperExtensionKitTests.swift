@@ -500,6 +500,281 @@ final class ProsperExtensionKitTests: XCTestCase {
         transport.finish()
     }
 
+    // MARK: #2672 typed wrappers and ProsperTerminalStream
+
+    private func json(_ s: String) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: data(s)) }
+
+    /// #2672: each new wrapper sends its op with the keys the host handler reads, and decodes the host's reply shape
+    /// (captured from ExtensionActions, ExtensionLedger, ExtensionHelperSupervisor and ExtensionTerminalStreams).
+    func testEachWrapperSendsTheHostsArgsAndDecodesItsReply() async throws {
+        let replies: [String: String] = [
+            "ledger.questions": #"{"questions":[{"id":"q1","project":"api","text":"Ship it?","body":"details","asked_at":"2026-12-01T10:00:00Z","state":"open","session":"api"}]}"#,
+            "questions.answer": #"{"delivered":true}"#,
+            "sessions.start": #"{"name":"api-2"}"#,
+            "sessions.stop": #"{"stopped":true}"#,
+            "helper.send": #"{"sent":true}"#,
+            "terminal.attach": #"{"stream":"t1","cols":80,"rows":24}"#,
+            "terminal.ack": #"{"stream":"t1","unacked":7}"#,
+            "terminal.input": #"{"stream":"t1","written":0,"dropped":true}"#,
+            "terminal.focus": #"{"stream":"t1","focused":true}"#,
+            "terminal.resize": #"{"stream":"t1","cols":100,"rows":30}"#,
+        ]
+        var parsed: [String: JSONValue] = [:]
+        for (k, v) in replies { parsed[k] = try json(v) }
+        let table = parsed
+        let transport = MemoryTransport { req in
+            guard let r = table[req.op.rawValue] else { return .failure(id: req.id, code: .unsupported, message: "no") }
+            return .success(id: req.id, result: r)
+        }
+        let client = ProsperExtensionClient(transport: transport)
+
+        let ledger = try await client.ledgerQuestions()
+        XCTAssertEqual(ledger.questions, [LedgerQuestion(id: "q1", project: "api", text: "Ship it?", body: "details",
+                                                         askedAt: "2026-12-01T10:00:00Z", state: "open", session: "api")])
+        _ = try await client.ledgerQuestions(project: "api", state: "open")
+        let answered = try await client.questionsAnswer(session: "api", qid: "q7", text: "yes")
+        XCTAssertEqual(answered, AnswerDelivered(delivered: true))
+        let started = try await client.sessionsStart(name: "api", cwd: "/Users/example/api", harness: "claude")
+        XCTAssertEqual(started, SessionName(name: "api-2"))
+        _ = try await client.sessionsStart(name: "api-qa", cwd: "/Users/example/api", harness: "shell", group: "qa",
+                                           host: "mini")
+        let stopped = try await client.sessionsStop(name: "api")
+        XCTAssertEqual(stopped, SessionStopped(stopped: true))
+        let sent = try await client.helperSend(.object(["ping": .int(1)]))
+        XCTAssertEqual(sent, HelperSent(sent: true))
+        let attached = try await client.terminalAttach(session: "api", cols: 80, rows: 24, mode: .active)
+        XCTAssertEqual(attached, TerminalSize(stream: "t1", cols: 80, rows: 24))
+        let acked = try await client.terminalAck(stream: "t1", bytes: 5)
+        XCTAssertEqual(acked, TerminalAcked(stream: "t1", unacked: 7))
+        let written = try await client.terminalInput(stream: "t1", bytes: Data("ls\r".utf8))
+        XCTAssertEqual(written, TerminalWritten(stream: "t1", written: 0, dropped: true))
+        let focused = try await client.terminalFocus(stream: "t1", focused: true)
+        XCTAssertEqual(focused, TerminalFocus(stream: "t1", focused: true))
+        let resized = try await client.terminalResize(stream: "t1", cols: 100, rows: 30)
+        XCTAssertEqual(resized, TerminalSize(stream: "t1", cols: 100, rows: 30))
+
+        let requests = await transport.sent
+        let got = requests.map { "\($0.op.rawValue) \(String(decoding: try! WireCoder.encode($0.args), as: UTF8.self))" }
+        XCTAssertEqual(got, [
+            #"ledger.questions {}"#,
+            #"ledger.questions {"project":"api","state":"open"}"#,
+            #"questions.answer {"qid":"q7","session":"api","text":"yes"}"#,
+            #"sessions.start {"cwd":"/Users/example/api","harness":"claude","name":"api"}"#,
+            #"sessions.start {"cwd":"/Users/example/api","group":"qa","harness":"shell","host":"mini","name":"api-qa"}"#,
+            #"sessions.stop {"name":"api"}"#,
+            #"helper.send {"message":{"ping":1}}"#,
+            #"terminal.attach {"cols":80,"mode":"active","rows":24,"session":"api"}"#,
+            #"terminal.ack {"bytes":5,"stream":"t1"}"#,
+            #"terminal.input {"data":"bHMN","stream":"t1"}"#,
+            #"terminal.focus {"focused":true,"stream":"t1"}"#,
+            #"terminal.resize {"cols":100,"rows":30,"stream":"t1"}"#,
+        ])
+        // A host before #2671 sends no body: still a row.
+        let old = try WireCoder.typed(LedgerQuestion.self, from: try json(#"{"id":"q2","project":"p","text":"t","asked_at":"x","state":"open"}"#))
+        XCTAssertTrue(old.body == nil && old.session == nil)
+    }
+
+    /// The first `n` elements of `stream`, failing (never hanging) after `seconds`.
+    private func first<T: Sendable>(_ n: Int, of stream: AsyncStream<T>, seconds: Double = 5,
+                                    file: StaticString = #filePath, line: UInt = #line) async -> [T] {
+        let out = await withTaskGroup(of: [T]?.self) { group -> [T]? in
+            group.addTask {
+                var all: [T] = []
+                for await x in stream {
+                    all.append(x)
+                    if all.count == n { break }
+                }
+                return all
+            }
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let out else {
+            XCTFail("no \(n) elements within \(seconds) s", file: file, line: line)
+            return []
+        }
+        return out
+    }
+
+    /// Polls `cond` under a deadline.
+    private func until(_ seconds: Double = 5, _ cond: () async -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if await cond() { return true }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        return false
+    }
+
+    /// A client box the transport's handler reads (the client is made after the transport).
+    private final class ClientBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var c: ProsperExtensionClient?
+        var client: ProsperExtensionClient? { get { lock.withLock { c } } set { lock.withLock { c = newValue } } }
+
+        /// Two counts the handler records for the test to read after.
+        final class Counts: @unchecked Sendable {
+            private let lock = NSLock()
+            private var v: [Int] = []
+            func set(_ a: Int, _ b: Int) { lock.withLock { v = [a, b] } }
+            var value: [Int] { lock.withLock { v } }
+        }
+    }
+
+    /// The transport the handler pushes through (made after the handler).
+    private final class TransportBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var t: MemoryTransport?
+        var transport: MemoryTransport? { get { lock.withLock { t } } set { lock.withLock { t = newValue } } }
+    }
+
+    private func output(_ stream: String, _ seq: Int, _ bytes: Data) -> Push {
+        Push(event: .terminalOutput, seq: seq,
+             data: .object(["stream": .string(stream), "seq": .int(seq), "data": .string(bytes.base64EncodedString())]))
+    }
+
+    /// #2672: the stream gets output the host pushed before the attach reply (held for it), every chunk in order,
+    /// acks at the cadence (once ackEvery bytes are unacknowledged, all of them, one ack), passes resync on, forwards
+    /// input, focus and resize with its id, and detach sends terminal.detach and ends the updates.
+    func testTerminalStreamTakesEarlyOutputAcksAtTheCadenceAndDetaches() async throws {
+        let box = ClientBox()
+        let transportBox = TransportBox()
+        let transport = MemoryTransport.raw { bytes in
+            guard case .request(let r) = try Envelope.decode(bytes) else { throw ProsperExtensionError.notAReply }
+            let result: JSONValue
+            switch r.op {
+            case .terminalAttach:
+                // the dch redraw goes out before the reply (ExtensionTerminalStreams start pumps before attach answers)
+                transportBox.transport?.push(Push(event: .terminalOutput, seq: 1, data: .object([
+                    "stream": .string("t1"), "seq": .int(1), "data": .string(Data("hello".utf8).base64EncodedString())])))
+                var held = false
+                let end = Date().addingTimeInterval(5)
+                while !held, Date() < end {
+                    held = await (box.client?.heldCount ?? 0) == 1
+                    if !held { try? await Task.sleep(nanoseconds: 2_000_000) }
+                }
+                result = .object(["stream": .string("t1"), "cols": .int(80), "rows": .int(24)])
+            case .terminalAck: result = .object(["stream": .string("t1"), "unacked": .int(0)])
+            case .terminalDetach: result = .object(["detached": .bool(true)])
+            case .terminalResize: result = .object(["stream": .string("t1"), "cols": .int(120), "rows": .int(40)])
+            case .terminalInput: result = .object(["stream": .string("t1"), "written": .int(2)])
+            case .terminalFocus: result = .object(["stream": .string("t1"), "focused": .bool(false)])
+            default: return try Envelope.reply(.failure(id: r.id, code: .unsupported, message: "no")).encoded()
+            }
+            return try Envelope.reply(.success(id: r.id, result: result)).encoded()
+        }
+        transportBox.transport = transport
+        let client = ProsperExtensionClient(transport: transport)
+        box.client = client
+        let stream = try await ProsperTerminalStream.attach(client: client, session: "api", cols: 80, rows: 24)
+        XCTAssertEqual(stream.id, "t1")
+        let chunk = Data(repeating: 0x41, count: ProsperExtensionLimits.terminalOutputChunkMaxBytes)
+        for seq in 2...4 { transport.push(output("t1", seq, chunk)) }
+        let noAckYet = await until(0.3) { await transport.sent.contains { $0.op == .terminalAck } }
+        XCTAssertFalse(noAckYet, "under ackEvery: no ack")
+        transport.push(output("t1", 5, chunk))   // 5 + 4 x 64 KiB: past a quarter of the credit
+        transport.push(Push(event: .terminalResync, seq: 6, data: .object(["stream": .string("t1")])))
+        transport.push(output("other", 7, Data("x".utf8)))   // another stream's: not this one's
+        let got = await first(6, of: stream.updates)
+        XCTAssertEqual(got.first, .output(Data("hello".utf8)), "the output pushed before the reply")
+        XCTAssertEqual(got.count, 6)
+        XCTAssertEqual(got.last, .resync)
+        let acks = await transport.sent.filter { $0.op == .terminalAck }
+        XCTAssertEqual(acks.count, 1)
+        XCTAssertEqual(acks.last?.args, .object(["stream": .string("t1"), "bytes": .int(5 + 4 * chunk.count)]))
+        let pending = await stream.unacked
+        XCTAssertEqual(pending, 0)
+
+        try await stream.input(Data("ls".utf8))
+        try await stream.focus(false)
+        try await stream.resize(cols: 120, rows: 40)
+        let cols = await stream.cols, rows = await stream.rows
+        XCTAssertEqual([cols, rows], [120, 40])
+        try await stream.detach()
+        let ended = await stream.ended
+        XCTAssertTrue(ended)
+        let tail = await transport.sent.suffix(4).map { "\($0.op.rawValue) \($0.args["stream"]?.stringValue ?? "-")" }
+        XCTAssertEqual(tail, ["terminal.input t1", "terminal.focus t1", "terminal.resize t1", "terminal.detach t1"])
+        let input = await transport.sent.first { $0.op == .terminalInput }
+        XCTAssertEqual(input?.args["data"], .string(Data("ls".utf8).base64EncodedString()))
+        transport.finish()
+    }
+
+    /// #2672: an ack the host answers not_found (the session's client exited) ends the stream; a detach the host
+    /// refuses still ends it here and throws.
+    func testTerminalStreamEndsOnANotFoundAckAndOnARefusedDetach() async throws {
+        let transport = MemoryTransport { req in
+            switch req.op {
+            case .terminalAttach: return .success(id: req.id, result: .object(["stream": .string(req.args["session"]?.stringValue ?? ""),
+                                                                              "cols": .int(80), "rows": .int(24)]))
+            default: return .failure(id: req.id, code: .notFound, message: "no such terminal stream")
+            }
+        }
+        let client = ProsperExtensionClient(transport: transport)
+        let gone = try await ProsperTerminalStream.attach(client: client, session: "api", cols: 80, rows: 24)
+        let big = Data(repeating: 0x42, count: ProsperTerminalStream.ackEvery)
+        transport.push(output("api", 1, big))
+        let all = await first(2, of: gone.updates)
+        XCTAssertEqual(all, [.output(big)], "one chunk, then the end")
+        let ended = await gone.ended
+        XCTAssertTrue(ended)
+        let detachedBefore = await transport.sent.contains { $0.op == .terminalDetach }
+        XCTAssertFalse(detachedBefore)
+
+        let refused = try await ProsperTerminalStream.attach(client: client, session: "api-qa", cols: 80, rows: 24)
+        do { try await refused.detach(); XCTFail("not_found is thrown") } catch {
+            guard case .host(let e)? = error as? ProsperExtensionError else { return XCTFail("\(error)") }
+            XCTAssertEqual(e.code, .notFound)
+        }
+        let refusedEnded = await refused.ended
+        XCTAssertTrue(refusedEnded)
+        let rest = await first(1, of: refused.updates, seconds: 1)
+        XCTAssertEqual(rest.count, 0)
+        transport.finish()
+    }
+
+    /// #2672: while an attach is in flight, pushes of an unknown stream are held up to heldMax and the rest dropped;
+    /// with no attach in flight they are not held, and what no attach claimed is dropped when the last one answers.
+    func testHeldTerminalPushesAreBoundedAndOnlyWhileAnAttachIsInFlight() async throws {
+        let box = ClientBox()
+        let transportBox = TransportBox()
+        let atReply = ClientBox.Counts()
+        let over = ProsperExtensionClient.heldMax + 3
+        let transport = MemoryTransport.raw { bytes in
+            guard case .request(let r) = try Envelope.decode(bytes) else { throw ProsperExtensionError.notAReply }
+            for seq in 1...over { transportBox.transport?.push(Push(event: .terminalResync, seq: seq,
+                                                                  data: .object(["stream": .string("ghost")]))) }
+            let end = Date().addingTimeInterval(5)
+            while Date() < end {
+                let held = await box.client?.heldCount ?? 0, dropped = await box.client?.droppedPushes ?? 0
+                atReply.set(held, dropped)
+                if held + dropped == over { break }
+                try? await Task.sleep(nanoseconds: 2_000_000)
+            }
+            return try Envelope.reply(.success(id: r.id, result: .object(["stream": .string("t9"), "cols": .int(1), "rows": .int(1)]))).encoded()
+        }
+        transportBox.transport = transport
+        let client = ProsperExtensionClient(transport: transport)
+        box.client = client
+        _ = try await client.openTerminal(session: "api", cols: 1, rows: 1)
+        XCTAssertEqual(atReply.value, [ProsperExtensionClient.heldMax, 3], "heldMax held while the attach ran, the rest dropped")
+        var dropped = await client.droppedPushes
+        XCTAssertEqual(dropped, over, "what no attach claimed is dropped when the attach answered")
+        let left = await client.heldCount
+        XCTAssertEqual(left, 0)
+        // no attach in flight: an unknown stream's push is not held
+        transport.push(Push(event: .terminalResync, seq: over + 1, data: .object(["stream": .string("ghost")])))
+        let one = await until { await client.droppedPushes == over + 1 }
+        XCTAssertTrue(one)
+        let none = await client.heldCount
+        XCTAssertEqual(none, 0)
+        dropped = await client.droppedPushes
+        XCTAssertEqual(dropped, over + 1)
+        transport.finish()
+    }
+
     /// Every element until the stream ends, failing (never hanging) after `seconds`. The reader is a group child, so
     /// cancelAll reaches it and an AsyncStream iterator returns nil on cancellation.
     private func collect<T: Sendable>(_ stream: AsyncStream<T>, seconds: Double = 5,
