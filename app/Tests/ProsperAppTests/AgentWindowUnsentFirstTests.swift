@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #847 D2.3, #1471 b (R1471a-m1): the unsent first message's notice over the terminal. Pure rows: the shown line and

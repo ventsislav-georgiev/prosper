@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 /// #2624: the extensions' audit trail (docs/extension-api-v2.md section 6): an append-only JSONL file in Application
 /// Support/Prosper. The live file holds at most `maxLines` lines; the append that would pass that moves it to

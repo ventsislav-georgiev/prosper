@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import SwiftUI
 
 // #829 Phase 1: the window's live-session lifecycle (Restart agent, Stop, Kill) and the island's

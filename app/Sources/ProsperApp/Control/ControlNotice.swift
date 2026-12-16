@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import Foundation
 
 /// What a state-changing command did: the line the notice and the log show, the reply's result, and how to put it back.

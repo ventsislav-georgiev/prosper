@@ -1,4 +1,5 @@
 import SwiftUI
+import ProsperEngine
 
 // #2014 (dch #685/#686, 1.188.0): X-ray's Schedules tab: a session's crons, its /loop wake-up and Codex heartbeats, from
 // the follow's schedules block (`dch --xray <n> --follow ... --schedules --json`; no read of its own, no timer: the

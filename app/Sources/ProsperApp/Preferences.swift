@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import os
 import AppKit
 import ProsperCore
@@ -192,63 +193,6 @@ private extension String {
     }
 }
 
-/// #535: `Preferences.defaults` under XCTest. Its values live in this object, never in
-/// CFPreferences. On CI the old absolute-path suite froze mid-run (#528 probe, 7 hits): a remove
-/// reached the plist on disk, yet the removed value kept reading back for the rest of the run.
-/// Observed: cfprefsd had not restarted, the disk and modes were fine, and no app code was seen
-/// touching the store off main. Inferred, never proven: a stale copy in CFPreferences' own
-/// in-process cache. Keeping values here sidesteps that whatever the cause. Reads never fall through to
-/// CFPreferences either: a key not written here is nil, whatever the machine's global domain holds.
-final class XCTestDefaults: UserDefaults, @unchecked Sendable {
-    private let lock = NSLock()
-    private var values: [String: Any] = [:]
-    private let name: String
-
-    override init?(suiteName: String?) {
-        name = suiteName ?? ""
-        super.init(suiteName: suiteName)
-    }
-
-    /// Every typed getter (bool, integer, string, url...), value(forKey:) and @AppStorage read
-    /// comes through here.
-    override func object(forKey key: String) -> Any? {
-        lock.withLock { values[key] }
-    }
-
-    /// Every typed setter and @AppStorage write comes through here. The value is stored as a
-    /// property-list copy, as CFPreferences stores it: a non-plist value traps like the real store,
-    /// and a mutable value changed after the write does not change what reads back.
-    override func set(_ value: Any?, forKey key: String) {
-        guard let value else { return removeObject(forKey: key) }
-        let data = try! PropertyListSerialization.data(fromPropertyList: [key: value], format: .binary, options: 0)
-        let copy = (try! PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any])[key]
-        change(key) { values[key] = copy }
-    }
-
-    override func removeObject(forKey key: String) {
-        change(key) { values[key] = nil }
-    }
-
-    /// KVO (@AppStorage observes the store) and didChangeNotification (LoRATrainer.startScheduler),
-    /// as the real store sends them.
-    private func change(_ key: String, _ body: () -> Void) {
-        willChangeValue(forKey: key)
-        lock.withLock(body)
-        didChangeValue(forKey: key)
-        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: self)
-    }
-
-    override func persistentDomain(forName domainName: String) -> [String: Any]? {
-        domainName == name ? lock.withLock { values } : super.persistentDomain(forName: domainName)
-    }
-
-    override func dictionaryRepresentation() -> [String: Any] {
-        lock.withLock { values }
-    }
-
-    override func synchronize() -> Bool { true }
-}
-
 /// Centralized UserDefaults-backed preferences.
 enum Preferences {
     /// The app's one UserDefaults store; every ProsperApp `.standard` reader goes through it.
@@ -256,10 +200,8 @@ enum Preferences {
     /// real `com.apple.dt.xctest.tool` domain, so a test run never writes the user's real
     /// defaults, two concurrent `swift test` runs never share state, and no write goes through
     /// CFPreferences (#535, see `XCTestDefaults`).
-    nonisolated(unsafe) static let defaults: UserDefaults = {
-        guard NSClassFromString("XCTestCase") != nil else { return .standard }
-        return XCTestDefaults(suiteName: scratchSuitePath)!
-    }()
+    /// #2643: AppDefaults.store (ProsperEngine), the same store EngineHost defaults to.
+    nonisolated(unsafe) static let defaults: UserDefaults = AppDefaults.store
 
     /// The XCTest store's name (#535: no plist is written there any more). In the small
     /// `prosper-test-defaults` dir (no longer shared with the tests' `scratchDefaults`, which is in memory), not
@@ -269,12 +211,7 @@ enum Preferences {
     /// search-budget regression did not reproduce with this path reverted to the root on
     /// 2026-10-10, so that cost is not a confirmed cause. The subdirectory keeps the suite
     /// independent of the root's state either way (#339).
-    static let scratchSuitePath: String = {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("prosper-test-defaults", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("prosper-xctest-defaults-\(getpid())").path
-    }()
+    static let scratchSuitePath: String = AppDefaults.scratchSuitePath
 
     private enum Keys {
         static let autocompleteEnabled = EngineSettings.Key.autocompleteEnabled

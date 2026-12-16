@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import UniformTypeIdentifiers
 
 /// #1809: Agent Sessions over the control channel: sessions.list/new/stop/restart/focus and layout.set. Every command

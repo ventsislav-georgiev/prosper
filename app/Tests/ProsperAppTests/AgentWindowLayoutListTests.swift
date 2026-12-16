@@ -1,4 +1,5 @@
 import Combine
+@testable import ProsperEngine
 import XCTest
 @testable import ProsperApp
 

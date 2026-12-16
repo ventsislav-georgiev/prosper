@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 // #917 S6 (#1402): the kit runtime. It drives KitUpdateMachine through KitEffectRunner and writes a person's CLAUDE.md and
 // settings.json only through ManagedConfig: apply, remove, repair, status, update and rollback. No UI (P3 = #918).

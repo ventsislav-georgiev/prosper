@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 /// #1834: xray.search and xray.ref, read-only, for a live session named by `session` (its dch name or title) or `cwd`
 /// (a live session working in that folder), built the way the X-ray drawer builds its own: XrayRefLink.target for the

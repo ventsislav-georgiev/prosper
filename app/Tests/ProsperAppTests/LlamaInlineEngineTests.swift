@@ -1,4 +1,5 @@
 import Darwin
+@testable import ProsperEngine
 import Foundation
 import XCTest
 @testable import ProsperApp

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 /// #1857: textviewer.open {path}: opens a file in Text Viewer's read mode (an already open window for that file is
 /// focused as it is). Read-only for the file, but it opens a window, so a path that holds a secret is refused whole:

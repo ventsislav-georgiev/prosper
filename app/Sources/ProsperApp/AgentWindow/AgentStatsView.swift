@@ -1,4 +1,5 @@
 import Charts
+import ProsperEngine
 import SwiftUI
 
 // #2303: the full-window Stats view (AgentStats.swift has its model). It covers the sidebar and the panes while open; the

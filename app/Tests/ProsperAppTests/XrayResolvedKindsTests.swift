@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #1612: the card's resolver block for the shapes dch 1.110/1.111 send (commit, file ok and missing, pull) and for an

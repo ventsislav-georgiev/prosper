@@ -46,21 +46,21 @@
   },
   {
    "name": "adapter-drops-a-category",
-   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "file": "app/Sources/ProsperEngine/EngineHost.swift",
    "old": "\"JSONL\", \"LLMServer\", \"ccpool\"]",
    "new": "\"JSONL\", \"LLMServer\"]",
    "expect": "killed"
   },
   {
    "name": "adapter-branch-flip",
-   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "file": "app/Sources/ProsperEngine/EngineHost.swift",
    "old": "appSubsystemCategories.contains(category) ? appSubsystem : bundleSubsystem",
    "new": "appSubsystemCategories.contains(category) ? bundleSubsystem : appSubsystem",
    "expect": "killed"
   },
   {
    "name": "adapter-bundle-subsystem",
-   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "file": "app/Sources/ProsperEngine/EngineHost.swift",
    "old": "static let bundleSubsystem = \"eu.illegible.prosper\"",
    "new": "static let bundleSubsystem = \"eu.illegible.prosper.engine\"",
    "expect": "killed"

@@ -1,4 +1,5 @@
 import Combine
+import ProsperEngine
 import Foundation
 import ProsperExtensionKit
 

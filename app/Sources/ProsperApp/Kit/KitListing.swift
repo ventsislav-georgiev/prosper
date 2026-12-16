@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 // #919 S2: what a kit's Marketplace listing shows before anyone installs it. Pure: the caller hands in a
 // validated kit and its README text; nothing is read or written here.

@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 import os
 @testable import ProsperApp
 
@@ -30,8 +31,9 @@ final class PerfSignpostTests: XCTestCase {
     func testStallSourceOpsAreBegunAndEveryOpNameIsReportable() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/ProsperApp")
-        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!
+            .appendingPathComponent("Sources")
+        // #2643: ProsperApp and the ProsperEngine target it depends on.
+        let files = ["ProsperApp", "ProsperEngine"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
         var begun = Set<String>(), ended = Set<String>()
         for file in files {
@@ -54,10 +56,12 @@ final class PerfSignpostTests: XCTestCase {
     func testNoDirectEndIntervalOnOptionalState() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/ProsperApp")
-        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)!
+            .appendingPathComponent("Sources")
+        // #2643: ProsperApp and the ProsperEngine target it depends on.
+        let files = ["ProsperApp", "ProsperEngine"].flatMap { FileManager.default.enumerator(at: root.appendingPathComponent($0), includingPropertiesForKeys: nil)! }
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Perf.swift" }
         XCTAssertFalse(files.isEmpty)
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "EngineOwnerLock.swift" }, "the scan reads the engine target")
         for file in files {
             for (name, line) in try Self.directEndLines(in: String(contentsOf: file, encoding: .utf8)) {
                 XCTFail("\(file.lastPathComponent): optional state `\(name)` ended directly: \(line)")

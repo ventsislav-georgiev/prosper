@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import SwiftUI
 
 /// #923 (design rule 10): the sidebar "..." Diagnostics pane: the compat log for a bug report. Versions, tier counts

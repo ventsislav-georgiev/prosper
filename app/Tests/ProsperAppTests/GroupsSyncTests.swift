@@ -1,4 +1,5 @@
 import Network
+@testable import ProsperEngine
 import os
 import XCTest
 @testable import ProsperApp

@@ -12,6 +12,7 @@
 // before the session's Needs input is published.
 
 import Foundation
+import ProsperEngine
 
 struct AgentPromptOption: Hashable {
     /// 1-9: the one key a click sends.

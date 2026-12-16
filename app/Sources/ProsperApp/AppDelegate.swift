@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import Carbon
 import CoreServices
 import ProsperCore
@@ -1312,6 +1313,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard NSClassFromString("XCTestCase") == nil, EngineOwnerLock.shared == nil else { return }
         let lock = EngineOwnerLock(bundleID: Bundle.main.bundleIdentifier, version: AppInfo.shortVersion,
                                    channel: DistributedEngineYieldChannel())
+        // #2643: the engine has no AppKit; a yield asker's bundle id comes from here (before start: it observes yields).
+        lock.bundleIDOf = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
         EngineOwnerLock.shared = lock
         lock.start()
         // After start: the first role needs no resume (the island is not built yet; its reload runs the gated work).

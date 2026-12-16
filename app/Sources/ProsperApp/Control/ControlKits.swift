@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 /// #1866: the agent kit lifecycle over the control channel: kits.list, kits.install, kits.apply, kits.repair,
 /// kits.rollback, kits.remove. Every call goes through the Settings kit pane's own paths: the shared runtime of

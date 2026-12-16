@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import SwiftUI
 
 /// #1564 (X7 b, spec v2.1 2.6): one live `[[contributes.xrefs]]` rule, its template compiled into literals and typed

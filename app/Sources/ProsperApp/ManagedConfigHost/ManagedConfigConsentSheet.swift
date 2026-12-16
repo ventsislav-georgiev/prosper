@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import SwiftUI
 
 /// #870 (spec 2.6, errata A9/C11): the native consent sheet behind every managed-config write,

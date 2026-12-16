@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #1489 (dch 1.93.0, dch #458): "term" refs. Literal JSON and a fake runner; no dch, no window, no popover, no pasteboard.

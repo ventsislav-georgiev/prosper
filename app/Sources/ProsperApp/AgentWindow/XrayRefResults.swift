@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 
 /// #1567 (X-ray C1, spec 5.8): one window's --ref results, keyed (session target, ref, mode, scope); the oldest use goes
 /// first past 64 keys or 32 MB, and an entry is kept 30 s on the injected clock. A full result serves a later

@@ -1,4 +1,5 @@
 import SwiftUI
+import ProsperEngine
 
 /// #918 S4: the install selection of a never-applied kit: one checkbox per piece (all on until unchecked, the model's
 /// installOff), the pieces the closure leaves out with an unchecked one ("dependents note"), the preview's refusals,

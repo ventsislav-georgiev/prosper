@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import Combine
 import Foundation
 import SwiftUI

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import Charts
 import ProsperCore
 import Combine

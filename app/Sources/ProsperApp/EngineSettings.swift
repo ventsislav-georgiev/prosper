@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import ProsperCore
 
 /// #2652 (docs/prosper-as-library.md section 2.4, step 1c): the engine's settings reader. The engine folders read a

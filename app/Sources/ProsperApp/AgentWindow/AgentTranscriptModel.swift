@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import os
 
 // #786 Agent window, spike A: one session's conversation model. Rules 4 (version

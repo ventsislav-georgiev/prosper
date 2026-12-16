@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import Foundation
 
 // #831 Phase A: split panes and saved layouts in the Agent Sessions window, the pure model (spec v3.1

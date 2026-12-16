@@ -1,4 +1,5 @@
 import AppKit
+@testable import ProsperEngine
 import Charts
 import SwiftUI
 import XCTest

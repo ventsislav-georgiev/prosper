@@ -1,4 +1,5 @@
 import Darwin
+import ProsperEngine
 import Foundation
 
 /// #2008 (design #2003 section 4, "Adding a ChatGPT account"): a Codex (ChatGPT) account for the pool, by Codex's own

@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #1834: xray.search and xray.ref through the drawer's seams: XrayPanels.run is a fake (never a dch, no process; the

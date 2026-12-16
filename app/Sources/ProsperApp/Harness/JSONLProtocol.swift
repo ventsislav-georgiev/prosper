@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import os.log
 
 /// Newline-delimited JSON framer. The Codex app-server speaks JSON-RPC 2.0 with one

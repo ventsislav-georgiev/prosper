@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #1245 (N1235-b, R1235-1): the consent sheet's title quotes the owner's display name after a fixed word, so a name equal

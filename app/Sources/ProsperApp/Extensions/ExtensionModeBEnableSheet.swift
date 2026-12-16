@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import ProsperExtensionKit
 import Security
 import SwiftUI

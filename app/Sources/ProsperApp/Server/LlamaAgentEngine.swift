@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import MLXLMCommon
 import llama
 import os

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import os
 
 /// #618: the phone chats with this Mac's local agent model over Remote Terminal (P3 of the

@@ -8,6 +8,7 @@
 // controller on every list change and pushed to it on every toggle.
 
 import SwiftUI
+import ProsperEngine
 
 struct AgentIslandPane: View {
     @State private var source = AgentIslandSource(raw: EngineSettings.current.agentIslandSessions)

@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #1355 (#1346 P7): X-ray's Search tab runs `dch --xray <n> --search <text> --json` on Return through the

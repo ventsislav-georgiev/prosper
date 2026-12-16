@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import ProsperCore
 
 /// #1858: snippets over the control channel: snippets.list/get/set/remove, through SnippetStore (the palette's own

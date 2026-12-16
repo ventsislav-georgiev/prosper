@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 /// One session's memories and instruction files as `dch --xray <n> --memory --json` prints them (NDJSON: a header
 /// without session keys, memory rows, a done line). Every string is outside data. Dates and line limits are XrayTasks'.

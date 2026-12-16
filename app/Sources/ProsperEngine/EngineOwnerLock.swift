@@ -1,4 +1,3 @@
-import AppKit
 import Darwin
 import Foundation
 import os
@@ -10,13 +9,13 @@ import os
 // release build that finds another bundle id holding the lock asks it to yield.
 
 /// The process's part in the single-owner rule. `ownerPID` is the holder's pid from the lock file (nil: unreadable).
-enum EngineRole: Equatable, Sendable {
+package enum EngineRole: Equatable, Sendable {
     case owner
     case follower(ownerPID: pid_t?)
 }
 
 /// The owner-only kinds of work (§2.5's table). A follower skips each and logs it once per kind.
-enum EngineOwnerWork: String, CaseIterable, Sendable {
+package enum EngineOwnerWork: String, CaseIterable, Sendable {
     case masterMove = "dch master move"
     case dchConfig = "dch config write"
     case promptAnswer = "permission prompt answer"
@@ -24,23 +23,23 @@ enum EngineOwnerWork: String, CaseIterable, Sendable {
 
 /// The role every gated call site reads (from main or from the island's queue). nil before the lock started (XCTest, or
 /// a launch that has not reached it): everything runs, as before #2641.
-final class EngineOwnerGate: Sendable {
-    static let shared = EngineOwnerGate()
+package final class EngineOwnerGate: Sendable {
+    package static let shared = EngineOwnerGate()
 
     private let state = OSAllocatedUnfairLock<(role: EngineRole?, logged: Set<String>)>(initialState: (nil, []))
     /// The one line a follower logs per kind (a seam for the rows).
-    let skipped: @Sendable (EngineOwnerWork, pid_t?) -> Void
+    package let skipped: @Sendable (EngineOwnerWork, pid_t?) -> Void
 
-    init(skipped: @escaping @Sendable (EngineOwnerWork, pid_t?) -> Void = { work, pid in
+    package init(skipped: @escaping @Sendable (EngineOwnerWork, pid_t?) -> Void = { work, pid in
         EngineOwnerLock.log.notice("engine follower: skipping \(work.rawValue, privacy: .public) (owner pid \(pid.map { String($0) } ?? "unknown", privacy: .public))")
     }) {
         self.skipped = skipped
     }
 
-    var role: EngineRole? { state.withLock { $0.role } }
+    package var role: EngineRole? { state.withLock { $0.role } }
 
     /// Promotion to owner clears the logged kinds, so a later demotion logs each once again.
-    func set(_ role: EngineRole?) {
+    package func set(_ role: EngineRole?) {
         state.withLock {
             $0.role = role
             if role == .owner { $0.logged = [] }
@@ -48,7 +47,7 @@ final class EngineOwnerGate: Sendable {
     }
 
     /// true for the owner and before the lock started; false for a follower, which logs the first skip of each kind.
-    func allows(_ work: EngineOwnerWork) -> Bool {
+    package func allows(_ work: EngineOwnerWork) -> Bool {
         let (role, first): (EngineRole?, Bool) = state.withLock {
             guard case .follower = $0.role else { return ($0.role, false) }
             return ($0.role, $0.logged.insert(work.rawValue).inserted)
@@ -60,16 +59,16 @@ final class EngineOwnerGate: Sendable {
 }
 
 /// What the lock file holds.
-struct EngineOwnerRecord: Codable, Equatable, Sendable {
-    let pid: Int32
-    let bundleId: String?
-    let version: String
+package struct EngineOwnerRecord: Codable, Equatable, Sendable {
+    package let pid: Int32
+    package let bundleId: String?
+    package let version: String
 }
 
 /// The yield request between two Prosper builds. The default is DistributedNotificationCenter; rows use a fake, so no test
 /// posts to the real system.
 @MainActor
-protocol EngineYieldChannel: AnyObject {
+package protocol EngineYieldChannel: AnyObject {
     func postYield(from pid: pid_t)
     func observeYield(_ handler: @escaping @MainActor @Sendable (pid_t) -> Void)
     func stopObserving()
@@ -77,16 +76,18 @@ protocol EngineYieldChannel: AnyObject {
 
 /// The app's channel: "eu.illegible.prosper.engine.yield" with the asker's pid as the object string (no userInfo).
 @MainActor
-final class DistributedEngineYieldChannel: EngineYieldChannel {
-    static let name = Notification.Name("eu.illegible.prosper.engine.yield")
+package final class DistributedEngineYieldChannel: EngineYieldChannel {
+    package static let name = Notification.Name("eu.illegible.prosper.engine.yield")
     private var token: NSObjectProtocol?
 
-    func postYield(from pid: pid_t) {
+    package init() {}
+
+    package func postYield(from pid: pid_t) {
         DistributedNotificationCenter.default().postNotificationName(Self.name, object: String(pid), userInfo: nil,
                                                                      deliverImmediately: true)
     }
 
-    func observeYield(_ handler: @escaping @MainActor @Sendable (pid_t) -> Void) {
+    package func observeYield(_ handler: @escaping @MainActor @Sendable (pid_t) -> Void) {
         stopObserving()
         token = DistributedNotificationCenter.default().addObserver(forName: Self.name, object: nil, queue: .main) { note in
             // Outside data: a pid string from any process. Parsed with a check, never below 2.
@@ -95,7 +96,7 @@ final class DistributedEngineYieldChannel: EngineYieldChannel {
         }
     }
 
-    func stopObserving() {
+    package func stopObserving() {
         if let token { DistributedNotificationCenter.default().removeObserver(token) }
         token = nil
     }
@@ -108,73 +109,75 @@ private final class EngineLockFile: @unchecked Sendable {
 }
 
 @MainActor
-final class EngineOwnerLock {
+package final class EngineOwnerLock {
     /// #2651: the host's logger (ProsperEngineLog maps "engine-owner" to the bundle subsystem, eu.illegible.prosper).
-    nonisolated static let log = EngineHost.current.log.logger(category: "engine-owner")
+    package nonisolated static let log = EngineHost.current.log.logger(category: "engine-owner")
     /// The released Prosper (scripts/Info.plist CFBundleIdentifier). Any other id, or none (a bare `swift run` binary), is
     /// a dev build.
-    nonisolated static let releaseBundleID = "eu.illegible.prosper"
-    static let retryInterval: TimeInterval = 30
+    package nonisolated static let releaseBundleID = "eu.illegible.prosper"
+    package static let retryInterval: TimeInterval = 30
     /// #2651 (the #1640 timer slack policy): the repeating retry may fire up to 10 % late, so macOS can coalesce it.
-    static let retryTolerance: TimeInterval = retryInterval / 10
+    package static let retryTolerance: TimeInterval = retryInterval / 10
     /// After a yield request: quick retries, so the release build does not wait a whole retry interval for the lock.
-    static let yieldRetryDelay: TimeInterval = 1
-    static let yieldRetries = 5
+    package static let yieldRetryDelay: TimeInterval = 1
+    package static let yieldRetries = 5
     /// #2651: a dev build that yielded checks once, this long after, that the release build took the lock (the asker's
     /// quick retries span `yieldRetries` delays; one more is the margin). Still free: it takes the lock back.
-    static let yieldRetakeDelay: TimeInterval = yieldRetryDelay * TimeInterval(yieldRetries + 1)
+    package static let yieldRetakeDelay: TimeInterval = yieldRetryDelay * TimeInterval(yieldRetries + 1)
     /// The lock file is a few dozen bytes; more is not ours.
-    static let maxRecordBytes = 4096
+    package static let maxRecordBytes = 4096
 
     /// The app's lock (nil until AppDelegate starts it).
-    static var shared: EngineOwnerLock?
+    package static var shared: EngineOwnerLock?
 
-    nonisolated static func defaultPath(home: String = NSHomeDirectory()) -> String {
+    package nonisolated static func defaultPath(home: String = NSHomeDirectory()) -> String {
         home + "/.local/state/prosper-engine/owner.lock"
     }
 
     /// A pid from outside text: digits only, 2...Int32.max (0 and 1 are never a Prosper; kill(0) is the group).
-    nonisolated static func pid(_ text: String) -> pid_t? {
+    package nonisolated static func pid(_ text: String) -> pid_t? {
         guard text.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),   // Int32("+5") would parse
               let v = Int32(text), v > 1 else { return nil }
         return v
     }
 
-    let path: String
-    let bundleID: String?
-    let version: String
-    let pid: pid_t
+    package let path: String
+    package let bundleID: String?
+    package let version: String
+    package let pid: pid_t
     private let channel: EngineYieldChannel?
     private let gate: EngineOwnerGate
     private let file = EngineLockFile()
 
     /// nil before start().
-    private(set) var role: EngineRole?
+    package private(set) var role: EngineRole?
     /// Every role change after it is set (AppDelegate: promotion resumes the owner-only work).
-    var onRoleChange: @MainActor (EngineRole) -> Void = { _ in }
+    package var onRoleChange: @MainActor (EngineRole) -> Void = { _ in }
 
     // Seams: the repeating retry (interval, tolerance), a one-shot delay, the owner's exit, whether a pid lives, and a
     // pid's bundle id.
-    var every: @MainActor (TimeInterval, TimeInterval, @escaping @MainActor @Sendable () -> Void) -> () -> Void = { interval, tolerance, fire in
+    package var every: @MainActor (TimeInterval, TimeInterval, @escaping @MainActor @Sendable () -> Void) -> () -> Void = { interval, tolerance, fire in
         let t = EngineOwnerLock.makeRetryTimer(interval, tolerance: tolerance, fire)
         RunLoop.main.add(t, forMode: .common)
         return { t.invalidate() }
     }
-    var after: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = { delay, fire in
+    package var after: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void = { delay, fire in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { fire() } }
     }
-    var watchExit: @MainActor (pid_t, @escaping @MainActor @Sendable () -> Void) -> () -> Void = { pid, fire in
+    package var watchExit: @MainActor (pid_t, @escaping @MainActor @Sendable () -> Void) -> () -> Void = { pid, fire in
         let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
         src.setEventHandler { MainActor.assumeIsolated { fire() } }
         src.resume()
         return { src.cancel() }
     }
-    var isAlive: @MainActor (pid_t) -> Bool = { pid in pid > 1 && (kill(pid, 0) == 0 || errno == EPERM) }
+    package var isAlive: @MainActor (pid_t) -> Bool = { pid in pid > 1 && (kill(pid, 0) == 0 || errno == EPERM) }
     /// #2651: the yield asker's bundle id (nil: no app, or gone). Only the released Prosper is yielded to.
-    var bundleIDOf: @MainActor (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+    /// #2643: the engine has no AppKit, so the host sets the lookup (ProsperApp: NSRunningApplication, in
+    /// AppDelegate.startEngineOwnerLock). Unset, every asker reads as unknown and no yield request is honored.
+    package var bundleIDOf: @MainActor (pid_t) -> String? = { _ in nil }
 
     /// The retry Timer, built but not scheduled (a row reads its tolerance).
-    nonisolated static func makeRetryTimer(_ interval: TimeInterval, tolerance: TimeInterval,
+    package nonisolated static func makeRetryTimer(_ interval: TimeInterval, tolerance: TimeInterval,
                                            _ fire: @escaping @MainActor @Sendable () -> Void) -> Timer {
         let t = Timer(timeInterval: interval, repeats: true) { _ in MainActor.assumeIsolated { fire() } }
         t.tolerance = tolerance
@@ -183,13 +186,13 @@ final class EngineOwnerLock {
 
     private var cancelRetry: (() -> Void)?
     private var cancelWatch: (() -> Void)?
-    private(set) var watchedPID: pid_t?
+    package private(set) var watchedPID: pid_t?
     /// The release build this one yielded to: the lock is not taken back while it lives.
-    private(set) var yieldedTo: pid_t?
+    package private(set) var yieldedTo: pid_t?
 
-    var isRelease: Bool { bundleID == Self.releaseBundleID }
+    package var isRelease: Bool { bundleID == Self.releaseBundleID }
 
-    init(path: String = EngineOwnerLock.defaultPath(), bundleID: String?, version: String, pid: pid_t = getpid(),
+    package init(path: String = EngineOwnerLock.defaultPath(), bundleID: String?, version: String, pid: pid_t = getpid(),
          channel: EngineYieldChannel?, gate: EngineOwnerGate = .shared) {
         self.path = path
         self.bundleID = bundleID
@@ -200,14 +203,14 @@ final class EngineOwnerLock {
     }
 
     /// Takes the lock or becomes a follower; once (a closed lock does not start again). Listens for yield requests.
-    func start() {
+    package func start() {
         guard role == nil else { return }
         channel?.observeYield { [weak self] from in self?.yieldRequested(by: from) }
         if !acquire() { follow(holder: readHolder()) }
     }
 
     /// Drops the lock (terminate, or a row). The process is a follower of nobody from then on: nothing owner-only runs.
-    func close() {
+    package func close() {
         cancelRetry?(); cancelRetry = nil
         cancelWatch?(); cancelWatch = nil
         watchedPID = nil
@@ -222,7 +225,7 @@ final class EngineOwnerLock {
 
     /// One try at the lock: true when this process is the owner after it.
     @discardableResult
-    func acquire() -> Bool {
+    package func acquire() -> Bool {
         if file.fd < 0 { file.fd = Self.open(path) }
         guard file.fd >= 0 else {
             // No lock file (folder or file not creatable): nothing to coordinate with, so today's behaviour, owner.
@@ -239,7 +242,7 @@ final class EngineOwnerLock {
 
     /// The 30 s retry, the owner's exit and the quick retries after a yield request all come here. Only a follower has a
     /// retry armed (the owner and a closed lock have none), so only a follower tries.
-    func retry() {
+    package func retry() {
         guard cancelRetry != nil else { return }
         if let y = yieldedTo, isAlive(y) { return }   // never take it back from the release build while it runs
         yieldedTo = nil
@@ -346,7 +349,7 @@ final class EngineOwnerLock {
     }
 
     /// Opens (creating) the lock file; its folder is made 0700. -1 on failure.
-    nonisolated static func open(_ path: String) -> Int32 {
+    package nonisolated static func open(_ path: String) -> Int32 {
         let dir = (path as NSString).deletingLastPathComponent
         // An existing folder is left as is.
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,

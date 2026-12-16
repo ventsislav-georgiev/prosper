@@ -1,4 +1,5 @@
 import Foundation
+@testable import ProsperEngine
 import XCTest
 @testable import ProsperApp
 
@@ -325,11 +326,12 @@ final class PreferencesScratchStoreTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         // #2557: the ProsperCore package's sources too (Core/Sources).
-        let files = try ["Sources/ProsperApp", "Core/Sources/ProsperCore"].flatMap { dir in
+        let files = try ["Sources/ProsperApp", "Sources/ProsperEngine", "Core/Sources/ProsperCore"].flatMap { dir in
             try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
                 .compactMap { $0 as? URL }
         }
         XCTAssertTrue(files.contains { $0.lastPathComponent == "CommandRouterCore.swift" }, "the scan reads the core package")
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "AppDefaults.swift" }, "#2643: the scan reads the engine target")
         let rule = /\.\s*(register\s*\(\s*defaults\s*:|setPersistentDomain\b|removePersistentDomain\b|setVolatileDomain\b|removeVolatileDomain\b|addSuite\b|removeSuite\b)/
         var hits: [String] = []
         for url in files where url.pathExtension == "swift" {
@@ -362,11 +364,12 @@ final class PreferencesScratchStoreTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
         // #2557: the ProsperCore package's sources too (Core/Sources): its stores take their defaults injected.
-        let files = try ["Sources/ProsperApp", "Core/Sources/ProsperCore"].flatMap { dir in
+        let files = try ["Sources/ProsperApp", "Sources/ProsperEngine", "Core/Sources/ProsperCore"].flatMap { dir in
             try XCTUnwrap(FileManager.default.enumerator(at: app.appendingPathComponent(dir), includingPropertiesForKeys: nil))
                 .compactMap { $0 as? URL }
         }
         XCTAssertTrue(files.contains { $0.lastPathComponent == "FrecencyStore.swift" }, "the scan reads the core package")
+        XCTAssertTrue(files.contains { $0.lastPathComponent == "AppDefaults.swift" }, "#2643: the scan reads the engine target")
         // #385 (QA #155): matched over the whole comment-stripped file, so a call wrapped across lines
         // (`UserDefaults` / `.standard`, `UserDefaults(` / `suiteName:`) still counts, reported at the
         // line the match starts on. Spellings: `UserDefaults.standard`, a typed `UserDefaults = .standard`,

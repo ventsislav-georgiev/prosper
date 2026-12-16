@@ -1,4 +1,5 @@
 import AppKit
+@testable import ProsperEngine
 import XCTest
 @testable import ProsperApp
 import ProsperCore

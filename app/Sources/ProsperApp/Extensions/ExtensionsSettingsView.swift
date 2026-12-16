@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import SwiftUI
 
 /// Settings pane for managing extensions: list installed (system + user), toggle

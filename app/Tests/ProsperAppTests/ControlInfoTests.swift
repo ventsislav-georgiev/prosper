@@ -1,4 +1,5 @@
 import Foundation
+@testable import ProsperEngine
 import Sparkle
 import StatsCore
 import XCTest

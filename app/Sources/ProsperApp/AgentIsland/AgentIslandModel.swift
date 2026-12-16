@@ -6,6 +6,7 @@
 // without a live dch.
 
 import AppKit
+import ProsperEngine
 import Darwin
 import os
 import SwiftUI

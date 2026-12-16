@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #2009 (design #2003 phase 6, section 9): a new `codex` session reaches the pool by argv `-c` words, and the pane says

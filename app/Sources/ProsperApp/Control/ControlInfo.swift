@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import StatsCore
 
 /// #1859: four small commands: notify (a visible notice from the agent), stats.get (the System Stats headline numbers),

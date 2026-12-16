@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 /// #1415 (#1356 step 1, dch README "Refs"): the `refs` of `dch --xray <n> --json`, the same object XrayChapters reads.
 /// Every string is outside data (OutsideText.shown). Gated off (XrayPanels.refsTab) until the ref card ships.

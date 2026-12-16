@@ -122,6 +122,13 @@ let package = Package(
             name: "LuaRuntime",
             dependencies: ["CLua"]
         ),
+        // #2643 (docs/prosper-as-library.md section 3 step 4): the engine, an internal target ProsperApp depends on (no
+        // product yet; `package` access, not `public`). ProsperCore and the system's Foundation/os only: never AppKit,
+        // SwiftUI, MLX or libghostty, so it compiles and tests without them (EngineTargetTests pins that).
+        .target(
+            name: "ProsperEngine",
+            dependencies: [.product(name: "ProsperCore", package: "Core")]
+        ),
         // The actual app.
         .executableTarget(
             name: "ProsperApp",
@@ -136,6 +143,8 @@ let package = Package(
                 .product(name: "TOMLDecoder", package: "TOMLDecoder"),
                 .product(name: "GhosttyTerminal", package: "libghostty-spm"),
                 "LuaRuntime",
+                // #2643: the engine (docs/prosper-as-library.md section 3 step 4).
+                "ProsperEngine",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -241,7 +250,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngine", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

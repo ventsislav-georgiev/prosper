@@ -81,35 +81,35 @@
   },
   {
    "name": "root-folder-name",
-   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "file": "app/Sources/ProsperEngine/EngineHost.swift",
    "old": ".appendingPathComponent(\"Prosper\", isDirectory: true)",
    "new": ".appendingPathComponent(\"Prosper-engine\", isDirectory: true)",
    "expect": "killed"
   },
   {
    "name": "tool-dch-in-bundle-root",
-   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "file": "app/Sources/ProsperEngine/EngineHost.swift",
    "old": "ToolLocator(dch: resources?.appendingPathComponent(\"dch\"),",
    "new": "ToolLocator(dch: bundle.appendingPathComponent(\"dch\"),",
    "expect": "killed"
   },
   {
    "name": "tool-keeper-name",
-   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "file": "app/Sources/ProsperEngine/EngineHost.swift",
    "old": "bundle.appending(path: \"Contents/MacOS/CCPoolKeeper\")",
    "new": "bundle.appending(path: \"Contents/MacOS/ProsperHelper\")",
    "expect": "killed"
   },
   {
    "name": "tool-launcher-in-resources",
-   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "file": "app/Sources/ProsperEngine/EngineHost.swift",
    "old": "poolLauncher: extensions?.appending(path: \"ccpool/bin/ccpool-launch\"))",
    "new": "poolLauncher: resources?.appending(path: \"ccpool/bin/ccpool-launch\"))",
    "expect": "killed"
   },
   {
    "name": "bundled-no-extensions",
-   "file": "app/Sources/ProsperApp/EngineHost.swift",
+   "file": "app/Sources/ProsperEngine/EngineHost.swift",
    "old": "extensions: Bundle.main.url(forResource: \"extensions\", withExtension: nil))",
    "new": "extensions: nil)",
    "expect": "survives"

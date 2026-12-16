@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import Accelerate
 import llama
 

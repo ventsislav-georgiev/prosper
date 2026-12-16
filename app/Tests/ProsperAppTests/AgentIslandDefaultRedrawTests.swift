@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #1455 b: saving the Default model or Default effort reaches the open island's row details at once (scratch

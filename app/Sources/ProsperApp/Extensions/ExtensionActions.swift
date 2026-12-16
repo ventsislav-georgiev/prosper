@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import ProsperExtensionKit
 
 // #2629: phase 3a of docs/extension-api-v2.md section 4 (Actions): `questions.answer {session, qid, text}` over the mode

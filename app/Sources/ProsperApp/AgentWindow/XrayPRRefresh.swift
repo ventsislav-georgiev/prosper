@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import SwiftUI
 
 /// #2395: the PRs tab's Refresh button. It runs an installed extension's `prs.refresh` command (the agent kit's) for

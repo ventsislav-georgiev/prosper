@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 /// #1198 (P1a of #1192): the model and effort of a session's last answer, read from the tail of
 /// its transcript. The file is outside data: the read is bounded (64 KiB steps, `budget` in all),

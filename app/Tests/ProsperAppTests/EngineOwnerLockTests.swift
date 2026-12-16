@@ -1,4 +1,5 @@
 import Foundation
+@testable import ProsperEngine
 import XCTest
 @testable import ProsperApp
 
@@ -412,7 +413,7 @@ final class EngineOwnerLockTests: XCTestCase {
     /// The lock logs through the host's logger, category engine-owner, which Prosper keeps on the bundle subsystem.
     func testTheLockLogsThroughTheHost() throws {
         XCTAssertEqual(ProsperEngineLog.subsystem(for: "engine-owner"), "eu.illegible.prosper")
-        let src = try String(contentsOf: sourcesDir.appendingPathComponent("EngineOwnerLock.swift"), encoding: .utf8)
+        let src = try String(contentsOf: engineDir.appendingPathComponent("EngineOwnerLock.swift"), encoding: .utf8)
         XCTAssertTrue(src.contains(#"nonisolated static let log = EngineHost.current.log.logger(category: "engine-owner")"#))
         XCTAssertFalse(src.contains("Logger(subsystem:"), "no subsystem of its own")
     }
@@ -420,6 +421,11 @@ final class EngineOwnerLockTests: XCTestCase {
     private var sourcesDir: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ProsperApp")
+    }
+
+    /// #2643: the lock moved to the ProsperEngine target.
+    private var engineDir: URL {
+        sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperEngine")
     }
 
     // MARK: - Gated work in the island

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import Foundation
 import MetricKit
 import os
@@ -223,7 +224,13 @@ final class PerfRecorder {
 
     /// The store while recording, nil while off. Written on main only (setEnabled); read by Perf.begin/end, whose
     /// timed ops all run on main today. shortcut: unsynchronized, add a lock if an off-main op is moved onto it.
-    nonisolated(unsafe) static var sink: PerfStore?
+    /// #2643: Perf (ProsperEngine) records through Perf.opRecorder, set here with the sink, so it is non-nil exactly while
+    /// the sink is (setEnabled and the rows that set the sink directly alike).
+    nonisolated(unsafe) static var sink: PerfStore? {
+        didSet { Perf.opRecorder = sink == nil ? nil : opRecorder }
+    }
+    /// What Perf.opRecorder holds while the sink is set.
+    nonisolated static let opRecorder: @Sendable (String, UInt64) -> Void = { name, ns in PerfRecorder.recordOp(name, ns: ns) }
 
     let store: PerfStore
     /// The agent window's pane count, set by the app delegate; nil while that window is closed.

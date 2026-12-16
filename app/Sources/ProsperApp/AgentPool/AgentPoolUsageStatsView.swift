@@ -1,4 +1,5 @@
 import Charts
+import ProsperEngine
 import Foundation
 import SwiftUI
 

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import SwiftUI
 
 // #2024 (design work/xa2024a/design.md sections 1.3, 2.3, 3, 4; P3): the Questions tab answers an Open question. The

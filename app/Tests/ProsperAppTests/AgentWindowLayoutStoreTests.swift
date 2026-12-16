@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #831 B1 step 3 (spec 8.1, 15.0, riders R899-2, R899-3, R1193-3, R1193-6): the window model loads the layout store

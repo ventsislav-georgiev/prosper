@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 import CryptoKit
 import os.log
 

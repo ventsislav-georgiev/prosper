@@ -1,4 +1,5 @@
 import Foundation
+import ProsperEngine
 
 /// #1389 (X-ray P6 step B, dch README "Chapters"): `dch --xray <n> --json`'s chapters as the rows Prompts and Responses
 /// draw. dch's `auto` (true) is an automatic row and its `peer` the sender's name, so step A's hide and mark rules apply

@@ -1,0 +1,124 @@
+import XCTest
+@testable import ProsperApp
+@testable import ProsperEngine
+
+/// #2643 (docs/prosper-as-library.md section 3 step 4, first slice): ProsperEngine is an internal target ProsperApp
+/// depends on. It holds Perf, EngineHost, the owner lock, OutsideText and the app's defaults store, and builds without
+/// AppKit, SwiftUI, MLX or libghostty. These rows pin the boundary and the three seams the move needed.
+final class EngineTargetTests: XCTestCase {
+    private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+    private static let engineDir = appDir.appendingPathComponent("Sources/ProsperEngine", isDirectory: true)
+
+    static let movedFiles = ["AppDefaults.swift", "EngineHost.swift", "EngineOwnerLock.swift", "OutsideText.swift", "Perf.swift"]
+
+    private func engineFiles() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: Self.engineDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+    }
+
+    /// Comments and string literals out, so a doc line naming AppKit is not an import.
+    private static func code(_ text: String) -> String {
+        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#////[^\n]*/#, with: "")
+            .replacing(#/"(?:\\.|[^"\\\n])*"/#, with: "\"\"")
+    }
+
+    /// The moved files are in the engine and gone from the app (a copy left behind would not compile, but a rename back
+    /// would, and would keep the engine's UI-free rule off them).
+    func testTheMovedFilesLiveInTheEngine() throws {
+        let names = try engineFiles().map(\.lastPathComponent).sorted()
+        XCTAssertEqual(names, Self.movedFiles)
+        let app = Self.appDir.appendingPathComponent("Sources/ProsperApp", isDirectory: true)
+        let left = (FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .map(\.lastPathComponent).filter { Self.movedFiles.contains($0) }
+        XCTAssertEqual(left, [], "no copy in ProsperApp")
+    }
+
+    /// The engine imports Foundation, Darwin, os and ProsperCore only, and names no AppKit type.
+    func testTheEngineImportsNoUIAndNamesNoAppKitType() throws {
+        let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore"]
+        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel)\b/
+        let files = try engineFiles()
+        XCTAssertEqual(files.count, Self.movedFiles.count, "the guard read the engine")
+        var imports: [String] = [], hits: [String] = []
+        for f in files {
+            let text = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for m in text.matches(of: /(?m)^\s*(?:@testable\s+|@_exported\s+)?import\s+(?:(?:class|struct|enum|func|var|protocol)\s+)?([\w.]+)/) {
+                let name = String(m.1)
+                if !allowed.contains(name) { imports.append("\(f.lastPathComponent): \(name)") }
+            }
+            for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
+        }
+        XCTAssertEqual(imports, [], "the engine builds without AppKit, SwiftUI, MLX or libghostty")
+        XCTAssertEqual(hits, [], "no AppKit type in the engine")
+    }
+
+    /// Package.swift: the engine target depends on ProsperCore only, ProsperApp and the tests depend on it, and it is
+    /// no product (step 6 makes products).
+    func testThePackageWiresTheEngineAsAnInternalTarget() throws {
+        let pkg = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
+        let target = try XCTUnwrap(pkg.firstMatch(of: /\.target\(\s*name: "ProsperEngine",\s*dependencies: \[([^\]]*)\]\s*\)/))
+        XCTAssertEqual(String(target.1), #".product(name: "ProsperCore", package: "Core")"#)
+        let app = try XCTUnwrap(pkg.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertTrue(app.1.contains(#""ProsperEngine","#), "ProsperApp depends on the engine")
+        let tests = try XCTUnwrap(pkg.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
+        XCTAssertTrue(tests.1.contains(#""ProsperEngine""#), "the rows import the engine")
+        XCTAssertFalse(pkg.contains(#"products: ["ProsperEngine"]"#) || pkg.contains(#".library(name: "ProsperEngine""#),
+                       "no product yet")
+    }
+
+    // MARK: The seams the move needed
+
+    /// Perf records an op through Perf.opRecorder, which PerfRecorder.sink's didSet sets and clears: nothing records
+    /// (and `begin` reads no clock) exactly while the sink is nil.
+    func testPerfRecordsExactlyWhileTheSinkIsSet() throws {
+        let was = PerfRecorder.sink
+        defer { PerfRecorder.sink = was }
+        PerfRecorder.sink = nil
+        XCTAssertTrue(Perf.opRecorder == nil, "no sink: no recorder")
+        let off = Perf.begin("tap.key")
+        XCTAssertEqual(off.t0, 0, "off: no clock read")
+        Perf.end("tap.key", off)
+        let store = PerfStore(dir: tempDir())
+        PerfRecorder.sink = store
+        XCTAssertTrue(Perf.opRecorder != nil, "a sink: the recorder is on")
+        let op = Perf.begin("tap.key")
+        XCTAssertNotEqual(op.t0, 0, "on: the op is timed")
+        PerfRecorder.sink = nil
+        XCTAssertTrue(Perf.opRecorder == nil, "cleared with the sink")
+        Perf.end("tap.key", op)   // after the sink: the signpost ends, nothing is recorded (no PerfRecorder state left)
+    }
+
+    /// Perf.now is PerfRecorder's clock (the recorder subtracts one from the other).
+    func testPerfClockIsTheRecordersClock() {
+        let a = PerfRecorder.now(), b = Perf.now(), c = PerfRecorder.now()
+        XCTAssertTrue(a <= b && b <= c, "\(a) \(b) \(c)")
+    }
+
+    /// The engine's lock has no AppKit: unset, a yield asker reads as unknown, so no request is honored.
+    @MainActor
+    func testTheLockHasNoBundleLookupOfItsOwn() throws {
+        let lock = EngineOwnerLock(path: tempDir().appendingPathComponent("owner.lock").path, bundleID: nil,
+                                   version: "1.0", channel: nil)
+        XCTAssertTrue(lock.bundleIDOf(getpid()) == nil)
+        XCTAssertTrue(lock.bundleIDOf(1) == nil)
+    }
+
+    /// The app sets the lookup (NSRunningApplication) before it starts the lock, which observes yields from then on.
+    func testTheAppSetsTheLocksBundleLookupBeforeStart() throws {
+        let src = try String(contentsOf: Self.appDir.appendingPathComponent("Sources/ProsperApp/AppDelegate.swift"), encoding: .utf8)
+        let body = try XCTUnwrap(src.firstMatch(of: /private func startEngineOwnerLock\(\) \{[\s\S]*?\n    \}\n/)).0
+        let set = try XCTUnwrap(body.range(of: "lock.bundleIDOf = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }"))
+        let start = try XCTUnwrap(body.range(of: "lock.start()"))
+        XCTAssertLessThan(set.lowerBound, start.lowerBound, "set before start")
+    }
+
+    /// One store: Preferences.defaults is AppDefaults.store, the one EngineHost.standard reads, and under XCTest it is
+    /// the in-memory scratch store, never the app's or the operator's.
+    func testPreferencesAndTheEngineShareOneStore() {
+        XCTAssertTrue(Preferences.defaults === AppDefaults.store)
+        XCTAssertTrue(EngineHost.standard.defaults === AppDefaults.store)
+        XCTAssertTrue(AppDefaults.store is XCTestDefaults, "the scratch in-memory suite, never the app's")
+        XCTAssertEqual(Preferences.scratchSuitePath, AppDefaults.scratchSuitePath)
+    }
+}

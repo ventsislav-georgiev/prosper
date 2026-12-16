@@ -1,4 +1,5 @@
 import XCTest
+@testable import ProsperEngine
 @testable import ProsperApp
 
 /// #2014 (dch #686, 1.188.0): X-ray's Schedules tab from the follow's schedules block (`--follow --tasks --memory

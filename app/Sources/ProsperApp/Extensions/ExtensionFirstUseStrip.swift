@@ -1,4 +1,5 @@
 import ProsperExtensionKit
+import ProsperEngine
 import SwiftUI
 
 // #2653: the first-use strip of docs/extension-api-v2.md section 6 ("Grant scopes"): the first use of each action grant

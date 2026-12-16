@@ -1,4 +1,5 @@
 import AppKit
+import ProsperEngine
 import SwiftUI
 
 /// Hosts the extension marketplace in its own window — same build-on-open /
