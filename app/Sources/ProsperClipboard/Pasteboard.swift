@@ -1,9 +1,9 @@
 import AppKit
 
-enum Pasteboard {
+package enum Pasteboard {
     /// The app's one pasteboard; under XCTest a private per-process pasteboard, released at exit,
     /// so a test run never touches the user's clipboard (#316).
-    nonisolated(unsafe) static let general: NSPasteboard = {
+    package nonisolated(unsafe) static let general: NSPasteboard = {
         guard NSClassFromString("XCTestCase") != nil else { return NSPasteboard.general }
         let pb = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.\(getpid())"))
         atexit { Pasteboard.general.releaseGlobally() }
@@ -12,7 +12,7 @@ enum Pasteboard {
 
     /// #210: macOS's per-app paste setting, read fresh on each call (no change notification is
     /// documented). `.unknown` under XCTest, so tests never read the real one; they inject theirs.
-    static func access() -> ClipboardAccess {
+    package static func access() -> ClipboardAccess {
         guard NSClassFromString("XCTestCase") == nil else { return .unknown }
         guard #available(macOS 15.4, *) else { return .unknown }
         return ClipboardAccess(general.accessBehavior)
@@ -20,26 +20,29 @@ enum Pasteboard {
 
     /// #1020: the clip a paste path saves before it writes its own text, to put back after the paste.
     /// #1691: every item the pasteboard holds (image, files, rich text), each as its types and data in order.
-    struct SavedClip: Equatable {
-        struct Representation: Equatable { var type: NSPasteboard.PasteboardType; var data: Data }
-        var items: [[Representation]] = []
+    package struct SavedClip: Equatable {
+        package struct Representation: Equatable { package var type: NSPasteboard.PasteboardType; package var data: Data }
+        package var items: [[Representation]] = []
         /// Bytes copied off the pasteboard by the save, the representation that hit the cap included.
-        var bytesRead = 0
+        package var bytesRead = 0
 
-        var string: String? { data(.string).flatMap { String(data: $0, encoding: .utf8) } }
-        func data(_ type: NSPasteboard.PasteboardType) -> Data? {
+        /// #2701: explicit, so the app and the rows build an empty clip across the module line.
+        package init() {}
+
+        package var string: String? { data(.string).flatMap { String(data: $0, encoding: .utf8) } }
+        package func data(_ type: NSPasteboard.PasteboardType) -> Data? {
             items.lazy.flatMap { $0 }.first { $0.type == type }?.data
         }
     }
 
     /// #1691: what one save copies at most. A clip past it keeps the representations read before the cap
     /// (the source's preferred ones come first); the rest are not read.
-    static let saveByteCap = 32 << 20
+    package static let saveByteCap = 32 << 20
 
     /// #1020 F3: under `.denied` nothing is read: what a denied read returns (nil, empty or stale) is
     /// undocumented, so the restore must not depend on it. Every snippet and autocomplete paste saves here.
     /// #1691: copies the bytes each item holds, as they are (no conversion), until `cap` is reached.
-    static func save(_ pb: NSPasteboard, access: ClipboardAccess, cap: Int = saveByteCap) -> SavedClip {
+    package static func save(_ pb: NSPasteboard, access: ClipboardAccess, cap: Int = saveByteCap) -> SavedClip {
         guard access != .denied else { return SavedClip() }
         return save(items: pb.pasteboardItems ?? [], cap: cap)
     }
@@ -47,7 +50,7 @@ enum Pasteboard {
     /// #1694: the read loop, over the items (a seam for the call-counting row). `dyn.*` types are conversions
     /// macOS synthesizes on each read and the restore re-synthesizes them, so they are never read beside a
     /// concrete type (#1695: an item of only dyn.* types is read as it is); every type read is read once.
-    static func save(items: [NSPasteboardItem], cap: Int = saveByteCap) -> SavedClip {
+    package static func save(items: [NSPasteboardItem], cap: Int = saveByteCap) -> SavedClip {
         var saved = SavedClip()
         for item in items {
             var reps: [SavedClip.Representation] = []
@@ -73,7 +76,7 @@ enum Pasteboard {
     /// #1691: only while the pasteboard still holds Prosper's own write (`changeCount` as it was right
     /// after that write); a copy the user made in between is left alone. Returns whether it restored.
     @discardableResult
-    static func restore(_ saved: SavedClip, to pb: NSPasteboard, ifChangeCount written: Int) -> Bool {
+    package static func restore(_ saved: SavedClip, to pb: NSPasteboard, ifChangeCount written: Int) -> Bool {
         guard pb.changeCount == written else { return false }
         pb.clearContents()
         let items = saved.items.map { reps -> NSPasteboardItem in

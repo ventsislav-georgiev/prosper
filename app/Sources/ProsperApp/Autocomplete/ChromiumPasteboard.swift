@@ -1,3 +1,4 @@
+import ProsperClipboard
 import AppKit
 
 /// Read-only inspection of the Chromium private pasteboard flavors that

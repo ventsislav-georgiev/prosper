@@ -1,3 +1,4 @@
+import ProsperClipboard
 import AppKit
 import XCTest
 @testable import ProsperApp
@@ -118,7 +119,7 @@ final class ClipboardPasteProtectionTests: XCTestCase {
         pb.clearContents()
         pb.setString("the user's clip", forType: .string)
         let saved = Pasteboard.save(pb, access: .denied)
-        XCTAssertEqual(saved, Pasteboard.SavedClip())
+        XCTAssertEqual(saved, ProsperClipboard.Pasteboard.SavedClip())   // #2701: module-qualified (ApplicationServices has a Pasteboard too)
         pb.clearContents()
         pb.setString("snippet text", forType: .string)
         XCTAssertTrue(Pasteboard.restore(saved, to: pb, ifChangeCount: pb.changeCount))

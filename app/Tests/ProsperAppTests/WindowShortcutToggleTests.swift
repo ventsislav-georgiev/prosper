@@ -1,3 +1,4 @@
+import ProsperClipboard
 import AppKit
 @testable import ProsperEngineKernel
 import XCTest

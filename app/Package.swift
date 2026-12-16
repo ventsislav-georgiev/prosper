@@ -188,12 +188,21 @@ let package = Package(
                 .linkedFramework("ApplicationServices"), // Accessibility (menu commands)
             ]
         ),
+        // #2701 (docs/prosper-as-library.md section 3 step 12, part 12b): the Clipboard component, an internal target (no
+        // product; `package` access): ClipboardMonitor, the Mac key source and services for ProsperCore's ClipboardStore,
+        // Pasteboard (the scratch-safe board), ClipboardAccess and ScreenGate. The kernel and ProsperCore; AppKit for
+        // NSPasteboard. Never SwiftUI or ProsperApp (ClipboardTargetTests pins that). The clipboard panel stays in the app.
+        .target(
+            name: "ProsperClipboard",
+            dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")],
+            linkerSettings: [.linkedFramework("AppKit")]   // NSPasteboard
+        ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
         // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
         .target(
             name: "ProsperEngine",
-            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher"]
+            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard"]
         ),
         // The actual app.
         .executableTarget(
@@ -225,6 +234,8 @@ let package = Package(
                 "ProsperAgentPool",
                 // #2686: the Launcher component (section 3 step 12, part 12a).
                 "ProsperLauncher",
+                // #2701: the Clipboard component (section 3 step 12, part 12b).
+                "ProsperClipboard",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -330,7 +341,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

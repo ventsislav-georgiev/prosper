@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "app-file-key-not-the-file-secret",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "file": "app/Sources/ProsperApp/Clipboard/ClipboardSeams.swift",
    "old": "        key(secret: try DatabaseKey.fetchOrCreate(at: url))\n",
    "new": "        key(secret: try DatabaseKey.fetchOrCreate(at: url) + \"x\")\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "app-xctest-key-per-call",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "file": "app/Sources/ProsperClipboard/ClipboardServices.swift",
    "old": "        if NSClassFromString(\"XCTestCase\") != nil { return ClipboardCrypto.testKey }\n",
    "new": "        if NSClassFromString(\"XCTestCase\") != nil { return SymmetricKey(size: .bits256) }\n",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "app-store-default-not-the-device-key",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardServices.swift",
+   "file": "app/Sources/ProsperClipboard/ClipboardServices.swift",
    "old": "keySource: @escaping ClipboardCrypto.KeySource = ClipboardCrypto.deviceKey,\n",
    "new": "keySource: @escaping ClipboardCrypto.KeySource = { SymmetricKey(size: .bits256) },\n",
    "expect": "killed",

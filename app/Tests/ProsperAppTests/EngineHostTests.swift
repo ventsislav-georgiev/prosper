@@ -1,3 +1,4 @@
+import ProsperClipboard
 import os
 @testable import ProsperEngineKernel
 import ProsperCore
@@ -969,7 +970,7 @@ final class EngineHostTests: XCTestCase {
     }
     // #2690: ProsperDCH (DchCommand and the backends, out of Server and SessionBackend) is read with them.
     static let engineFolders = ["SessionBackend", "Server", "AgentIsland", "AgentWindow", "AgentPool", "Control", "Harness", "ManagedConfig",
-                                "../ProsperDCH", "../ProsperTerminal", "../ProsperAgentPool", "../ProsperLauncher"]   // #2686: the Launcher too; #2698: the terminal controller's core logs as it did
+                                "../ProsperDCH", "../ProsperTerminal", "../ProsperAgentPool", "../ProsperLauncher", "../ProsperClipboard"]   // #2686: the Launcher too; #2701: the Clipboard; #2698: the terminal controller's core logs as it did
 
     private func engineSources() throws -> [(name: String, text: String)] {
         var out: [(String, String)] = []
@@ -1000,7 +1001,9 @@ final class EngineHostTests: XCTestCase {
                 if bundle.firstMatch(in: line, range: range) != nil { bundleHits.append(name) }
             }
         }
-        XCTAssertEqual(supportHits, [])
+        // #2701: ClipboardStore.defaultDir (ProsperClipboard), the history's folder, is the one known lookup; it came with
+        // the move, unchanged (no behaviour change), and is matched by file so a second lookup anywhere still fails.
+        XCTAssertEqual(supportHits.map { String($0.split(separator: ":").first ?? "") }, ["../ProsperClipboard/ClipboardServices.swift"])
         XCTAssertEqual(bundleHits.sorted(), ["Harness/BunHarness.swift", "Harness/BunHarness.swift"])
     }
 

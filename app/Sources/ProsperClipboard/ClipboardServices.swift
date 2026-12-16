@@ -8,21 +8,39 @@ import ProsperCore
 // sealing (AES-GCM) and the derivation from a secret (`ClipboardCrypto.key(secret:)`); the secret itself, the
 // DatabaseKey file, and the XCTest gate stay here. The core never reads either.
 // #2562: and the Mac's half of ClipboardStore (below).
+// #2701: moved to ProsperClipboard. DatabaseKey stays in the app (the typing history, the agent sessions and licensing
+// read it too), so the file's key reaches this target through `deviceFileKey`, which the app sets at launch.
 
 extension ClipboardCrypto {
     /// The default source: the device secret (DatabaseKey's file) via SHA-256.
     /// #617: under XCTest a random per-process key, so no test reads or creates the
     /// operator's device key (DatabaseKey writes it when missing).
-    static let deviceKey: KeySource = {
+    package static let deviceKey: KeySource = {
         if NSClassFromString("XCTestCase") != nil { return ClipboardCrypto.testKey }
-        return try ClipboardCrypto.fileKey(DatabaseKey.keyFileURL)
+        return try ClipboardCrypto.deviceFileKey()
     }
     private static let testKey = SymmetricKey(size: .bits256)
 
-    /// The key from the device secret file at `url`. #1285: a failed fetch throws; there is no
-    /// fallback secret, so nothing is ever sealed under a key anyone could compute.
-    static func fileKey(_ url: URL) throws -> SymmetricKey {
-        key(secret: try DatabaseKey.fetchOrCreate(at: url))
+    /// #2701: the key from the device secret file (the app's `ClipboardCrypto.fileKey(DatabaseKey.keyFileURL)`, set by
+    /// `ClipboardSeams.install()` at launch). Inert until then: it throws, so nothing is sealed under a key anyone could
+    /// compute and the store asks again on its next write (#1285).
+    package nonisolated(unsafe) static var deviceFileKey: KeySource = { throw DeviceSecretUnavailable() }
+
+    /// #2701: what the inert `deviceFileKey` throws.
+    package struct DeviceSecretUnavailable: Error, Equatable {
+        package init() {}
+    }
+}
+
+// #2701: the retention cap's read, moved with the store's defaults (from ProsperApp/EngineSettings.swift) so this target
+// reads it straight from AppDefaults.store, the store `Preferences.defaults` is.
+extension EngineSettings {
+    /// Max retained unpinned clipboard entries; unset reads 500, a stored value is clamped to the history range.
+    package var clipboardHistoryMaxItems: Int {
+        let range = SettingsKeys.Defaults.clipboardHistoryMaxRange
+        if store.object(forKey: Key.clipboardHistoryMaxItems) == nil { return SettingsKeys.Defaults.clipboardHistoryMaxItems }
+        let v = store.integer(forKey: Key.clipboardHistoryMaxItems)
+        return min(max(v, range.lowerBound), range.upperBound)
     }
 }
 
@@ -34,11 +52,11 @@ extension ClipboardCrypto {
 @MainActor
 extension ClipboardStore {
     /// #2363: the live store writes its index once per burst of copies, off main.
-    static let shared = ClipboardStore(persistDelay: ClipboardStore.burstDelay)
+    package static let shared = ClipboardStore(persistDelay: ClipboardStore.burstDelay)
 
     /// #617: under XCTest a fixed throwaway dir, never the operator's store: ClipboardCrypto's
     /// test key is random per process, so a stray write to `shared` would re-seal the real index.
-    static var defaultDir: URL {
+    package static var defaultDir: URL {
         if NSClassFromString("XCTestCase") != nil {
             return URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "prosper-xctest-clipboard", directoryHint: .isDirectory)
         }
@@ -51,11 +69,12 @@ extension ClipboardStore {
     /// `dir` is a seam: tests pass a tempDir(), never the real store. #2363: `terminateCenter` is where
     /// a debounced store hears the app quit (tests pass a private center and post on it).
     /// #2562: the retention cap is `Preferences.clipboardHistoryMaxItems`, read on every use, as before the move.
-    convenience init(dir base: URL = ClipboardStore.defaultDir, onBlobRead: (@Sendable (String) -> Void)? = nil,
+    /// #2701: read here as `EngineSettings(store: AppDefaults.store)`, the same store and clamp that getter reads.
+    package convenience init(dir base: URL = ClipboardStore.defaultDir, onBlobRead: (@Sendable (String) -> Void)? = nil,
                      onSeal: (@Sendable (UUID) -> Void)? = nil, keySource: @escaping ClipboardCrypto.KeySource = ClipboardCrypto.deviceKey,
                      persistDelay: TimeInterval = 0, terminateCenter: NotificationCenter = .default) {
         self.init(dir: base, onBlobRead: onBlobRead, onSeal: onSeal, keySource: keySource,
-                  maxItems: { Preferences.clipboardHistoryMaxItems }, persistDelay: persistDelay,
+                  maxItems: { EngineSettings(store: AppDefaults.store).clipboardHistoryMaxItems }, persistDelay: persistDelay,
                   measurePersist: {
                       // #2359 op, kept around this same function: since #2363 it times only the main thread's share.
                       let perfOp = Perf.begin("clip.persist")
@@ -72,13 +91,13 @@ extension ClipboardStore {
     }
 
     /// Adds an image entry, persisting PNG bytes to a blob file; the row shows the image's point size.
-    func addImage(_ image: NSImage, pngData: Data, encrypt: Bool = true) {
+    package func addImage(_ image: NSImage, pngData: Data, encrypt: Bool = true) {
         let size = image.size
         addImage(pngData: pngData, width: Int(size.width), height: Int(size.height), encrypt: encrypt)
     }
 
     /// Writes the entry back onto the general pasteboard.
-    func copyToPasteboard(_ item: ClipboardItem) {
+    package func copyToPasteboard(_ item: ClipboardItem) {
         let pb = Pasteboard.general
         pb.clearContents()
         switch item.kind {

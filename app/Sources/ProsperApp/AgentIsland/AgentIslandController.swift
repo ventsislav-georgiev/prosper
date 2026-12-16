@@ -1,3 +1,4 @@
+import ProsperClipboard
 // Owns Agent Island (#474) end to end: the borderless non-activating panel over
 // the notch, the 1 s stat poll on a utility queue (dch is forked only when the
 // gate in AgentIslandModel says so), expand/collapse, the row-click jump, and

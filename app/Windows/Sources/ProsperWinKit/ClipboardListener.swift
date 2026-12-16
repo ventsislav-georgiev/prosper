@@ -1,5 +1,5 @@
 // The Windows clipboard listener (#2569, W4; docs/windows-app-design.md section 4 "Clipboard listener" and section 6
-// row W4): the Windows twin of the Mac's ClipboardMonitor (app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift).
+// row W4): the Windows twin of the Mac's ClipboardMonitor (app/Sources/ProsperClipboard/ClipboardMonitor.swift).
 //
 //   - AddClipboardFormatListener on the loop's message-only window; each WM_CLIPBOARDUPDATE calls
 //     `clipboardDidUpdate()`. GetClipboardSequenceNumber is the snapshot's changeCount (the Mac's changeCount).

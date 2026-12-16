@@ -20,7 +20,7 @@
   },
   {
    "name": "2363-quit-no-wait",
-   "file": "app/Sources/ProsperApp/Clipboard/ClipboardMonitor.swift",
+   "file": "app/Sources/ProsperClipboard/ClipboardMonitor.swift",
    "old": "        _ = inFlight.wait(timeout: .now() + timeout)\n",
    "new": "        _ = inFlight.wait(timeout: .now())\n",
    "expect": "killed",

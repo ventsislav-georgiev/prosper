@@ -1,3 +1,4 @@
+import ProsperClipboard
 import Foundation
 import ProsperDCH
 import ProsperEngineKernel

@@ -1,3 +1,4 @@
+import ProsperClipboard
 // Owns the System Stats menu-bar presence end to end: one NSStatusItem per
 // enabled module (each with its own autosave name so macOS persists its menu-bar
 // position independently — the Tahoe menu-bar identity caveat), the StatsPoller

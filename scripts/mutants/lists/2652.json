@@ -476,7 +476,7 @@
   },
   {
    "name": "s6-history-size-unclamped",
-   "file": "app/Sources/ProsperApp/EngineSettings.swift",
+   "file": "app/Sources/ProsperClipboard/ClipboardServices.swift",
    "old": "min(max(v, range.lowerBound), range.upperBound)",
    "new": "v",
    "expect": "killed",

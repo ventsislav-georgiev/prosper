@@ -19,6 +19,8 @@ package enum EngineComponent: String, CaseIterable, Sendable {
     }
 
     /// In this engine today: its target is linked by the umbrella (Package.swift). The rest are still ProsperApp code.
+    /// #2701: ProsperClipboard is linked, but `.clipboard` stays unavailable: outside XCTest its store seals under the
+    /// device secret file's key, which only the app's DatabaseKey reads (ClipboardSeams.install() sets it at launch).
     package var isAvailable: Bool {
         switch self {
         case .dch, .terminal, .shortcuts, .ledger: return true

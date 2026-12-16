@@ -1,3 +1,4 @@
+import ProsperClipboard
 import AppKit
 import Quartz   // QLPreviewItem, for the Quick Look override
 

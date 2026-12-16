@@ -1,3 +1,4 @@
+import ProsperClipboard
 import CryptoKit
 import Foundation
 import XCTest

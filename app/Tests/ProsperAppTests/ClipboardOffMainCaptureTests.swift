@@ -1,3 +1,4 @@
+import ProsperClipboard
 import AppKit
 import CryptoKit
 import XCTest

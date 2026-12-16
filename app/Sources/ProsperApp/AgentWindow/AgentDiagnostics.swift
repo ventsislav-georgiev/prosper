@@ -1,3 +1,4 @@
+import ProsperClipboard
 import AppKit
 import ProsperEngineKernel
 import SwiftUI

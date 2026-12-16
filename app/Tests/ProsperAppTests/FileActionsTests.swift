@@ -1,3 +1,4 @@
+import ProsperClipboard
 import ProsperLauncher
 import XCTest
 @testable import ProsperApp

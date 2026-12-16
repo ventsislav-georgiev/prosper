@@ -292,13 +292,7 @@ extension EngineSettings {
         return value
     }
 
-    /// Max retained unpinned clipboard entries; unset reads 500, a stored value is clamped to the history range.
-    var clipboardHistoryMaxItems: Int {
-        let range = SettingsKeys.Defaults.clipboardHistoryMaxRange
-        if store.object(forKey: Key.clipboardHistoryMaxItems) == nil { return SettingsKeys.Defaults.clipboardHistoryMaxItems }
-        let v = store.integer(forKey: Key.clipboardHistoryMaxItems)
-        return min(max(v, range.lowerBound), range.upperBound)
-    }
+    /// #2701 clipboardHistoryMaxItems: moved to ProsperClipboard (ClipboardServices.swift), which the store's cap reads.
 
     /// Clipboard text as completion context; off when unset.
     var useClipboardContext: Bool { store.bool(forKey: Key.useClipboardContext) }

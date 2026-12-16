@@ -1,4 +1,5 @@
 import ProsperLauncher
+import ProsperClipboard
 import AppKit
 import ProsperAgentPool
 import ProsperDCH
@@ -92,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProsperDCHWiring.install()
         // #2686: ProsperLauncher's seams (the text viewer, the board, the viewer's document rule).
         LauncherSeams.install()
+        // #2701: ProsperClipboard's seam (the device secret file's key, read through the app's DatabaseKey).
+        ClipboardSeams.install()
 
         // Headless quality bench (PROSPER_BENCH_CORPUS=...): runs the corpus
         // through the inline-completion pipeline directly, writes JSON, and

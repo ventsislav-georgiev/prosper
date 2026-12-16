@@ -1,3 +1,4 @@
+import ProsperClipboard
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Reimplementation of the Finder cut-and-paste-move feature from vorssaint-utils

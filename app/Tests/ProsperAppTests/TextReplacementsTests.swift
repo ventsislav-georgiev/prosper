@@ -1,3 +1,4 @@
+import ProsperClipboard
 import LuaRuntime
 import XCTest
 @testable import ProsperApp

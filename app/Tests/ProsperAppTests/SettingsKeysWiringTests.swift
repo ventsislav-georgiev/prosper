@@ -1,3 +1,4 @@
+import ProsperClipboard
 import Carbon
 @testable import ProsperEngineKernel
 import XCTest

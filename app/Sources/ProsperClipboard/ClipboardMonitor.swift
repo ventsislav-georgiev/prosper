@@ -10,39 +10,39 @@ import os
 /// (password managers set `org.nspasteboard.ConcealedType` /
 /// `org.nspasteboard.TransientType`) are never stored — privacy first.
 @MainActor
-final class ClipboardMonitor {
+package final class ClipboardMonitor {
     /// #2363: the live monitor seals and encodes captures off main, on its own serial queue. Under XCTest
     /// the shared one keeps the inline path (rows that drive `shared` read history right after a poll,
     /// as `ClipboardStore.defaultDir` keeps tests off the real store); ClipboardOffMainCaptureTests
     /// builds monitors with a queue of their own.
-    static let shared = ClipboardMonitor(captureQueue: NSClassFromString("XCTestCase") != nil ? nil
+    package static let shared = ClipboardMonitor(captureQueue: NSClassFromString("XCTestCase") != nil ? nil
         : DispatchQueue(label: "prosper.clipboard.capture", qos: .userInitiated))
 
     /// Read by the wiring tests (#1292); only `applyPause` writes it.
-    private(set) var timer: Timer?
+    package private(set) var timer: Timer?
     private var lastChangeCount: Int = Pasteboard.general.changeCount
     private let pollInterval: TimeInterval = 1.0
 
     /// #1020 F1: while macOS denies Prosper the clipboard, every read is wasted (and its result
     /// undocumented), so the monitor reads nothing and ticks this slowly, only to notice access is back.
-    static let deniedPollInterval: TimeInterval = 30
+    package static let deniedPollInterval: TimeInterval = 30
 
     /// The macOS paste setting, read only when the change count moved; tests inject theirs.
-    var access: () -> ClipboardAccess = { Pasteboard.access() }
+    package var access: () -> ClipboardAccess = { Pasteboard.access() }
 
     /// True while the last access read was `.denied`; the timer then runs at `deniedPollInterval`.
-    private(set) var accessDenied = false
+    package private(set) var accessDenied = false
 
     /// Access reads made by `poll` (one per change-count delta, none on an idle tick).
-    private(set) var accessReads = 0
+    package private(set) var accessReads = 0
 
     /// #194: display asleep or screen locked → nothing can copy, so the timer is
     /// torn down until both clear (same pattern as `StatsController`, #186).
     /// The monitor is a process-lifetime singleton, so the observers are never removed.
     private var sleepObservers: [NSObjectProtocol] = []
-    private(set) var screen = ScreenGate()
+    package private(set) var screen = ScreenGate()
 
-    private(set) var isRunning = false
+    package private(set) var isRunning = false
 
     /// #2566 (C2): the capture policy (the privacy markers, the size caps, suppress-next, skip-history and the
     /// `clipboard.changed` payload) is ProsperCore's `ClipboardCapture`; this monitor reads the pasteboard into a
@@ -53,31 +53,31 @@ final class ClipboardMonitor {
     /// monitor runs ONLY to feed the `clipboard.changed` extension event (history
     /// off, but an extension subscribes) — then a poll makes zero `ClipboardStore`
     /// writes and nothing is persisted.
-    var captureHistory: Bool {
+    package var captureHistory: Bool {
         get { policy.captureHistory }
         set { policy.captureHistory = newValue }
     }
 
     /// The history store a capture writes; tests point it at a ClipboardStore(dir:) of their own.
-    var store: () -> ClipboardStore = { ClipboardStore.shared }
+    package var store: () -> ClipboardStore = { ClipboardStore.shared }
 
     /// #617: a change Prosper itself made with an entry already in history (an upload's
     /// live:true), so the next poll records no second copy of it.
-    func ignoreHistory(changeCount: Int) { policy.skipHistoryChange = changeCount }
+    package func ignoreHistory(changeCount: Int) { policy.skipHistoryChange = changeCount }
 
     /// Live gate consulted before the `clipboard.changed` payload is built, so a
     /// copy costs nothing extra when no enabled extension subscribes.
     /// nil = always emit (tests / unset), matching `SystemEventWatchers`.
-    var shouldEmitChange: (() -> Bool)?
+    package var shouldEmitChange: (() -> Bool)?
 
     /// Emits the `clipboard.changed` payload JSON for the registry to broadcast.
     /// Set by `AppDelegate`; nil in headless runs.
-    var emitChange: ((String) -> Void)?
+    package var emitChange: ((String) -> Void)?
 
     // #2566: the markers, the size caps and the event's byte cap are ClipboardCapture's (ProsperCore). These two
     // names stay for the app's other readers (DchClipboard's memory limits).
-    nonisolated static let maxTextBytes = ClipboardCapture.maxTextBytes        // >100 MB text → metadata only
-    nonisolated static let maxImagePixels = ClipboardCapture.maxImagePixels    // >50 MP → metadata only (no decode)
+    package nonisolated static let maxTextBytes = ClipboardCapture.maxTextBytes        // >100 MB text → metadata only
+    package nonisolated static let maxImagePixels = ClipboardCapture.maxImagePixels    // >50 MP → metadata only (no decode)
 
     /// #2363: nil = a recorded copy is encoded, sealed and stored inside `poll` (the parent's path,
     /// kept for monitors tests build directly); set = `poll` only reads the pasteboard and hands the
@@ -91,7 +91,7 @@ final class ClipboardMonitor {
 
     /// #1292: the two centers are the seam; a test passes private ones and posts on them.
     /// #2363: `terminateCenter` likewise, for the quit flush of a monitor with a `captureQueue`.
-    init(workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
+    package init(workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
          distributedCenter: NotificationCenter = DistributedNotificationCenter.default(),
          captureQueue: DispatchQueue? = nil, terminateCenter: NotificationCenter = .default) {
         self.captureQueue = captureQueue
@@ -111,7 +111,7 @@ final class ClipboardMonitor {
 
     /// #2363 quit path: waits (bounded) for the queued captures, puts them in history and has each
     /// store write its index now. Main is blocked meanwhile, so the queue's own main hops wait.
-    func flushCaptures(timeout: TimeInterval = 2) {
+    package func flushCaptures(timeout: TimeInterval = 2) {
         _ = inFlight.wait(timeout: .now() + timeout)
         var stores = drainSealed()
         stores.append(store())
@@ -137,14 +137,14 @@ final class ClipboardMonitor {
         }
     }
 
-    func start() {
+    package func start() {
         guard !isRunning else { return }
         lastChangeCount = Pasteboard.general.changeCount
         isRunning = true
         applyPause()
     }
 
-    func stop() {
+    package func stop() {
         timer?.invalidate()
         timer = nil
         isRunning = false
@@ -152,16 +152,16 @@ final class ClipboardMonitor {
 
     /// Timer runs only while started and the screen is visible. Resuming polls at
     /// once so a copy made while hidden is picked up without waiting a tick.
-    enum PauseAction: Equatable { case none, pause, resume }
+    package enum PauseAction: Equatable { case none, pause, resume }
 
     /// #228: pure pause decision. `.resume` = poll once now, then schedule the timer;
     /// a live timer is never doubled.
-    static func pauseAction(isRunning: Bool, hidden: Bool, timerActive: Bool) -> PauseAction {
+    package static func pauseAction(isRunning: Bool, hidden: Bool, timerActive: Bool) -> PauseAction {
         if !isRunning || hidden { return .pause }
         return timerActive ? .none : .resume
     }
 
-    func applyPause() {
+    package func applyPause() {
         switch Self.pauseAction(isRunning: isRunning, hidden: screen.hidden, timerActive: timer != nil) {
         case .none: return
         case .pause:
@@ -190,11 +190,11 @@ final class ClipboardMonitor {
     /// the host before every extension-originated write so a handler that writes
     /// the clipboard cannot re-trigger itself forever. History capture is
     /// unaffected — a host write is still a real clip worth remembering.
-    func suppressNextChange() { policy.suppressNext = true }
+    package func suppressNextChange() { policy.suppressNext = true }
 
     /// Internal, and takes the pasteboard, so a test can drive one poll against its
     /// own named pasteboard instead of the user's.
-    func poll(_ pb: NSPasteboard = Pasteboard.general) {
+    package func poll(_ pb: NSPasteboard = Pasteboard.general) {
         guard pb.changeCount != lastChangeCount else { return }
         accessReads += 1
         // #1702 (OQ-202 B): under Ask every read raises a macOS alert, so Ask holds reads like Deny;
@@ -311,7 +311,7 @@ final class ClipboardMonitor {
 
     /// `clipboard.changed` payload (#2566: ClipboardCapture's). `text` is carried only for `kind == "text"`,
     /// and only up to `ClipboardCapture.maxEventTextBytes`.
-    static func changePayload(kind: String, text: String?) -> String {
+    package static func changePayload(kind: String, text: String?) -> String {
         ClipboardCapture.changePayload(kind: kind, text: text)
     }
 

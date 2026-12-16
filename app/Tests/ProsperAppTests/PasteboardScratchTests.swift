@@ -1,3 +1,4 @@
+import ProsperClipboard
 import AppKit
 import XCTest
 @testable import ProsperApp
@@ -20,7 +21,7 @@ final class PasteboardScratchTests: XCTestCase {
         XCTAssertEqual(NSPasteboard.general.changeCount, before)
     }
 
-    /// ProsperApp/Pasteboard.swift is the only source in any target allowed to name the user's clipboard.
+    /// ProsperClipboard/Pasteboard.swift (#2701: moved from ProsperApp) is the only source in any target allowed to name the user's clipboard.
     /// #385 (QA #163): a pattern, not a literal: spaced or backticked `.general`, `NSPasteboard(name: .general)`
     /// and the raw "Apple CFPasteboard general" name, a typed `NSPasteboard = .general`, an NSPasteboard
     /// typealias, ObjC/C spellings, and pbcopy/pbpaste or AppleScript clipboard access (Process,
@@ -36,15 +37,16 @@ final class PasteboardScratchTests: XCTestCase {
         let languages: Set<String> = ["swift", "m", "mm", "c", "h", "lua", "js"]
         var urls = (FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL]) ?? []
         urls.append(app.appendingPathComponent("plugin-host/plugin-host.js"))
-        var offending: [String] = [], scanned = 0, kernel = 0, dch = 0, shortcuts = 0, terminal = 0
+        var offending: [String] = [], scanned = 0, kernel = 0, dch = 0, shortcuts = 0, terminal = 0, clipboard = 0
         for url in urls where languages.contains(url.pathExtension) {
             scanned += 1
             if url.path.contains("/Sources/ProsperEngineKernel/") { kernel += 1 }
             if url.path.contains("/Sources/ProsperDCH/") { dch += 1 }   // #2690
             if url.path.contains("/Sources/ProsperShortcuts/") { shortcuts += 1 }   // #2694
             if url.path.contains("/Sources/ProsperTerminal/") { terminal += 1 }   // #2682
+            if url.path.contains("/Sources/ProsperClipboard/") { clipboard += 1 }   // #2701
             let text = try String(contentsOf: url, encoding: .utf8)
-            guard !url.path.hasSuffix("ProsperApp/Pasteboard.swift") else { continue }
+            guard !url.path.hasSuffix("ProsperClipboard/Pasteboard.swift") else { continue }   // #2701: moved from ProsperApp
             for n in Self.offendingLines(in: text, rule: rule) {
                 offending.append("\(url.path.replacingOccurrences(of: app.path + "/", with: "")):\(n)")
             }
@@ -54,6 +56,7 @@ final class PasteboardScratchTests: XCTestCase {
         XCTAssertGreaterThan(dch, 0, "#2690: the scan read ProsperDCH's sources")
         XCTAssertGreaterThan(shortcuts, 0, "#2694: the scan read ProsperShortcuts' sources")
         XCTAssertGreaterThan(terminal, 0, "#2682: the scan read ProsperTerminal's sources")
+        XCTAssertGreaterThan(clipboard, 0, "#2701: the scan read ProsperClipboard's sources")
         XCTAssertEqual(offending, [])
     }
 
