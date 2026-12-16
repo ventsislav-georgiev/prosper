@@ -60,6 +60,15 @@ package struct AgentPoolServiceConfig: Sendable {
     /// #1676: the port keeper that holds the listening socket across a relaunch. nil (tests, unless a row sets a link
     /// with a recording spawner): bind as before, nothing kept.
     package var keeper: AgentPoolKeeperLink? = nil
+    /// #2700: PoolConfig.clientMode (a non-Prosper host): new sessions route to a ccpool holder of the port. false: Prosper.
+    package var clientMode = false
+    /// #2700: watch `pid` for its exit and call `fire` once (any queue); returns the cancel. The life cycle's re-probe when
+    /// the ccpool holder exits. A seam: under XCTest the default watches nothing, so no row watches a real process.
+    package var watchExit: @Sendable (_ pid: pid_t, _ fire: @escaping @Sendable () -> Void) -> @Sendable () -> Void = AgentPoolService.watchProcessExit
+    /// #2700: a repeating timer (interval, tolerance) that calls `fire` (any queue) until the returned cancel runs: the
+    /// life cycle's slow re-probe while another proxy holds the port. A seam: under XCTest the default arms nothing, so no
+    /// row waits on a real timer (a row sets a recorder and fires it by hand).
+    package var every: @Sendable (_ interval: TimeInterval, _ tolerance: TimeInterval, _ fire: @escaping @Sendable () -> Void) -> @Sendable () -> Void = AgentPoolService.repeatingTimer
 }
 
 package final class AgentPoolThresholdBox: @unchecked Sendable {
@@ -120,6 +129,53 @@ package final class AgentPoolService: @unchecked Sendable {
     private var bindRaced = false
     /// #1665: the last start()'s bind error word (EADDRINUSE ...), logged once per start(bindRetry:).
     private var bindError: String?
+    private var _yieldsPort = false
+
+    /// #2700 (OQ-251): a client-mode host that follows the owner lock (AgentPoolRuntime.roleChanged): start() probes and
+    /// routes to a ccpool that answers, but never binds a free port. false: bind as before.
+    package var yieldsPort: Bool {
+        get { lock.withLock { _yieldsPort } }
+        set { lock.withLock { _yieldsPort = newValue } }
+    }
+
+    /// #2700: whether start() may bind a free port: never as a client-mode follower (yieldsPort), and in client mode only
+    /// with an account of this pool's (a client probes and routes to a holder without one). Prosper: always (its life
+    /// cycle starts only with accounts, as before).
+    package var bindsFreePort: Bool { !yieldsPort && (!config.clientMode || store.hasAccounts) }
+
+    private var _quietRepeats = false
+    /// #2700: set by the life cycle's re-probe tick: a start() that lands on the status it already had logs nothing, so a
+    /// held port is logged once per change, not every tick.
+    package var quietRepeats: Bool {
+        get { lock.withLock { _quietRepeats } }
+        set { lock.withLock { _quietRepeats = newValue } }
+    }
+
+    /// #2700: the production re-probe timer (a dispatch timer with `tolerance` as its leeway); nothing under XCTest.
+    package static func repeatingTimer(_ interval: TimeInterval, _ tolerance: TimeInterval,
+                                       _ fire: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
+        guard NSClassFromString("XCTestCase") == nil else { return {} }
+        nonisolated(unsafe) let t = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        t.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(Int(tolerance * 1000)))
+        t.setEventHandler { fire() }
+        t.resume()
+        return { t.cancel() }
+    }
+
+    /// #2700: the port new sessions route to while another ccpool holds it, in client mode only; nil otherwise (Prosper).
+    package var holderPort: UInt16? {
+        guard config.clientMode, case .heldByAgentPool = status else { return nil }
+        return config.port
+    }
+
+    /// #2700: the production exit watch (a kqueue process source, read-only); nothing under XCTest.
+    package static func watchProcessExit(_ pid: pid_t, _ fire: @escaping @Sendable () -> Void) -> @Sendable () -> Void {
+        guard NSClassFromString("XCTestCase") == nil else { return {} }
+        nonisolated(unsafe) let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global(qos: .utility))
+        src.setEventHandler { fire() }
+        src.resume()
+        return { src.cancel() }
+    }
 
     /// Fixed reasons a `.failed` status carries (QA #739 INFO-11): never a raw system error text.
     package static let reasonCreate = "the listener could not be created"
@@ -169,7 +225,8 @@ package final class AgentPoolService: @unchecked Sendable {
                  own: @escaping @Sendable () -> String? = { nil },
                  codexOn: @escaping @Sendable () -> Bool = { false }) -> AgentPool.Routing {
         AgentPool.Routing(on: on, status: { [self] in status }, hasAccounts: { [self] in store.hasClaudeAccounts }, inherited: inherited, own: own,
-                       codexOn: codexOn, hasCodexAccounts: { [self] in store.hasCodexAccounts }, reach: config.codexReach)
+                       codexOn: codexOn, hasCodexAccounts: { [self] in store.hasCodexAccounts }, reach: config.codexReach,
+                       holder: { [self] in holderPort })
     }
 
     /// Under XCTest the proxy never binds the production port and never dials the production
@@ -211,6 +268,11 @@ package final class AgentPoolService: @unchecked Sendable {
             case .other:
                 return finishStart(.heldByOther, note: "port held by another program; not binding")
             }
+        }
+        // #2700: a client-mode follower hands the port to the owner's pool, and a client with no account of its own binds
+        // nothing: a free port is left free.
+        if !bindsFreePort {
+            return finishStart(.stopped, note: yieldsPort ? "this host follows the owner; not binding" : "no account in this pool; not binding")
         }
         // A toggle-off or quit that came in during the probe: no bind lands after it.
         guard stillWanted() else { return abandonedStart() }
@@ -587,7 +649,11 @@ package final class AgentPoolService: @unchecked Sendable {
     }
 
     private func finishStart(_ s: Status, note: String, detail: String = "") -> Status {
-        lock.withLock { _status = s }
+        let repeated = lock.withLock { () -> Bool in
+            defer { _status = s }
+            return _quietRepeats && _status == s
+        }
+        if repeated { return s }
         if detail.isEmpty { logger.note(nil, note) } else { logger.note(nil, note, private: detail) }
         return s
     }

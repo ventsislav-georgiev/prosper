@@ -1013,7 +1013,7 @@ final class EngineHostTests: XCTestCase {
         let prosper = try XCTUnwrap(sources["AgentPool/AgentPoolProsperHost.swift"])
         XCTAssertTrue(prosper.contains("static func prosper(host: EngineHost = .current) -> PoolConfig"))
         XCTAssertTrue(prosper.contains("let keeperExe = tools.poolKeeper.path"))
-        XCTAssertTrue(prosper.contains("launcherPath: tools.poolLauncher?.path)"))
+        XCTAssertTrue(prosper.contains("launcherPath: tools.poolLauncher?.path, keeperPeerIdentity: PoolConfig.keeperAppIdentifier)"))
         let island = try XCTUnwrap(sources["AgentIsland/AgentIslandController.swift"])
         XCTAssertTrue(island.contains(#"guard NSClassFromString("XCTestCase") == nil, let p = EngineHost.current.tools.dch?.path,"#))
     }

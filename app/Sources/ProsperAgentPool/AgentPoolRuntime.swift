@@ -1,3 +1,4 @@
+import CCPoolKeeperCore
 import Combine
 import ProsperDCH
 import ProsperEngineKernel
@@ -33,22 +34,30 @@ package final class AgentPoolLifecycle: @unchecked Sendable {
 
     package var shouldRun: Bool { live && service.store.hasAccounts }
 
+    /// #2700 (F3): whether a settle probes at all. Prosper: `shouldRun`, as before. A client-mode host probes (and routes
+    /// to a ccpool holder) while live, accounts or none; start() binds a free port only with one (bindsFreePort).
+    package var shouldProbe: Bool { live && (service.config.clientMode || service.store.hasAccounts) }
+
     /// Start or stop to match `shouldRun`; `restart` also restarts a running listener. Blocks up to
     /// a few seconds (port probe + bind): only ever called on `queue`.
     @discardableResult
     private func settleNow(restart: Bool) -> AgentPoolService.Status {
-        guard shouldRun else {
+        guard shouldProbe else {
             if service.status != .stopped { service.stop() }
             // #1676: ccpool off, or a quit that is not an update's relaunch: the keeper closes the port and exits.
             if !relaunching { service.config.keeper?.exit() }
             return service.status
         }
+        // #2700: a client-mode host that now follows the owner lock (or lost its last account) stops its proxy; the start
+        // below re-probes and binds nothing.
+        if !service.bindsFreePort, case .running = service.status { service.stop() }
         // #1672 (R1665e n7): a toggle-off or quit queued behind a retry is seen per tick, before any bind.
-        if restart { return service.restart(stillWanted: { [self] in shouldRun }) }
+        // #2700: shouldProbe (Prosper: shouldRun); a client with no account still probes, and start() binds only with one.
+        if restart { return service.restart(stillWanted: { [self] in shouldProbe }) }
         if case .running = service.status { return service.status }
         // A port another program holds is probed again on each event (an add, an enable, a click):
         // one GET of the health path, never a retry loop (the bind retry is for a free port only).
-        return service.start(bindRetry: AgentPoolService.timeWaitRetry, stillWanted: { [self] in shouldRun })
+        return service.start(bindRetry: AgentPoolService.timeWaitRetry, stillWanted: { [self] in shouldProbe })
     }
 
     /// Queue one settle and wait for it, off the caller's thread.
@@ -56,8 +65,88 @@ package final class AgentPoolLifecycle: @unchecked Sendable {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async { [self] in
                 settleNow(restart: restart)
+                watchHolder()
                 done.resume()
             }
+        }
+    }
+
+    /// #2700 (2.6 (c), section 3 step 8): the ccpool pid that held the port at the last settle (from its health answer),
+    /// watched for its exit. Read and written on `queue` only.
+    private var watched: (pid: pid_t, cancel: @Sendable () -> Void)?
+
+    /// #2700: when another ccpool holds the port under a known pid, its exit settles again (one more probe: a free port
+    /// starts), so a standalone ccpool or a plugin pool that quits does not leave this pool stopped until the next
+    /// event. Any other status ends the watch. One watch at a time; the same pid is not watched twice. On `queue`.
+    private func watchHolder() {
+        watchHolderExit()
+        armReprobe()
+    }
+
+    private func watchHolderExit() {
+        var pid: pid_t?
+        if case .heldByAgentPool(let p?) = service.status, p > 1, p != Int(getpid()) { pid = pid_t(exactly: p) }
+        guard pid != watched?.pid else { return }
+        watched?.cancel()
+        watched = nil
+        guard let pid else { return }
+        let cancel = service.config.watchExit(pid) { [weak self] in self?.holderExited(pid) }
+        watched = (pid, cancel)
+    }
+
+    private func holderExited(_ pid: pid_t) {
+        queue.async { [self] in
+            guard watched?.pid == pid else { return }
+            watched?.cancel()
+            watched = nil
+            service.logger.note(nil, "the ccpool that held the port exited; probing again")
+            settleNow(restart: false)
+            watchHolder()
+            service.onStatusChange?()
+        }
+    }
+
+    /// #2700: the slow re-probe (the #1640/#2651 timer slack policy: up to 10 % late, so macOS can coalesce it).
+    package static let reprobeInterval: TimeInterval = 10
+    package static let reprobeTolerance: TimeInterval = reprobeInterval / 10
+
+    /// #2700: the armed re-probe's cancel. Read and written on `queue` only.
+    private var reprobe: (@Sendable () -> Void)?
+
+    /// #2700 (F1, F2): while another ccpool holds the port (any mode: a holder that stops its proxy but lives on ends no
+    /// pid watch), or while a client-mode host that may not bind (a follower, or no account) sits stopped or held by
+    /// another program, a settle runs every `reprobeInterval`. Not live, running, failed: none.
+    private var wantsReprobe: Bool {
+        guard shouldProbe else { return false }
+        switch service.status {
+        case .heldByAgentPool: return true
+        case .stopped, .heldByOther: return service.config.clientMode && !service.bindsFreePort
+        case .running, .failed: return false
+        }
+    }
+
+    /// #2700: arm or disarm the re-probe to match `wantsReprobe`; one timer at a time. On `queue`.
+    private func armReprobe() {
+        guard wantsReprobe else {
+            reprobe?()
+            reprobe = nil
+            return
+        }
+        guard reprobe == nil else { return }
+        reprobe = service.config.every(Self.reprobeInterval, Self.reprobeTolerance) { [weak self] in self?.reprobeTick() }
+    }
+
+    /// #2700: one tick: the existing settle (one probe), then the same watch bookkeeping. Logs and redraws only when the
+    /// status changes.
+    private func reprobeTick() {
+        queue.async { [self] in
+            guard reprobe != nil else { return }
+            let before = service.status
+            service.quietRepeats = true
+            settleNow(restart: false)
+            service.quietRepeats = false
+            watchHolder()
+            if service.status != before { service.onStatusChange?() }
         }
     }
 
@@ -66,7 +155,9 @@ package final class AgentPoolLifecycle: @unchecked Sendable {
     package func takeOver(pid: Int?) async -> AgentPoolService.TakeOver {
         await withCheckedContinuation { (done: CheckedContinuation<AgentPoolService.TakeOver, Never>) in
             queue.async { [self] in
-                done.resume(returning: shouldRun ? service.takeOver(pid: pid, stillWanted: { [self] in shouldRun }) : .started(settleNow(restart: false)))
+                let result: AgentPoolService.TakeOver = shouldRun ? service.takeOver(pid: pid, stillWanted: { [self] in shouldRun }) : .started(settleNow(restart: false))
+                watchHolder()
+                done.resume(returning: result)
             }
         }
     }
@@ -81,6 +172,7 @@ package final class AgentPoolLifecycle: @unchecked Sendable {
         let done = DispatchSemaphore(value: 0)
         queue.async { [self] in
             settleNow(restart: false)
+            watchHolder()
             done.signal()
         }
         return done.wait(timeout: .now() + timeout) == .success
@@ -241,11 +333,8 @@ package final class AgentPoolRuntime {
         guard NSClassFromString("XCTestCase") == nil, let pool else { return nil }
         var config = AgentPoolServiceConfig()
         config.port = pool.port
-        let keeperDir = pool.directory.appendingPathComponent("keeper", isDirectory: true)
-        // #2639: the keeper and the launcher come from the host (Prosper: the engine host's tools, the app bundle's copies).
-        let keeperExe = pool.keeperPath
-        config.keeper = AgentPoolKeeperLink(directory: keeperDir, port: config.port,
-                                         spawner: AgentPoolKeeperLink.posixSpawn(executable: keeperExe, directory: keeperDir, port: config.port))
+        config.clientMode = pool.clientMode
+        config.keeper = keeperLink(pool)
         let made = AgentPoolRuntime(directory: pool.directory, secrets: AgentPoolKeychainSecrets(service: pool.keychainService),
                                  config: config,
                                  vaultURL: AgentPoolVaultImport.vaultURL(home: FileManager.default.homeDirectoryForCurrentUser,
@@ -257,7 +346,35 @@ package final class AgentPoolRuntime {
             made.relaunchObserver = NotificationCenter.default.addObserver(forName: relaunch, object: nil,
                                                                            queue: nil) { @Sendable [lifecycle = made.lifecycle] _ in lifecycle.relaunching = true }
         }
+        // #2700: a client-mode host built while it follows the owner lock binds nothing from its first start.
+        made.roleChanged(EngineOwnerGate.shared.role)
         return made
+    }
+
+    /// #2700: the port keeper link of `pool`: only for a host whose peer identity is the one the keeper admits
+    /// (PortKeeper.appIdentifier); none (nil, or another identity the keeper would refuse) runs without a keeper.
+    /// #2639: the keeper comes from the host (Prosper: the engine host's tools, the app bundle's copy).
+    package static func keeperLink(_ pool: PoolConfig, team: String? = PortKeeper.systemOwnTeam) -> AgentPoolKeeperLink? {
+        guard pool.keeperPeerIdentity == PoolConfig.keeperAppIdentifier else { return nil }
+        let keeperDir = pool.directory.appendingPathComponent("keeper", isDirectory: true)
+        return AgentPoolKeeperLink(directory: keeperDir, port: pool.port,
+                                   spawner: AgentPoolKeeperLink.posixSpawn(executable: pool.keeperPath, directory: keeperDir, port: pool.port),
+                                   team: team)
+    }
+
+    /// #2700 (OQ-251): the hand-over. A client-mode host (PoolConfig.clientMode) wires its owner lock's onRoleChange here:
+    /// as a follower (Prosper.app took the lock) its pool stops, binds nothing and routes to the proxy that answers; as
+    /// the owner (or with no lock, nil) it may bind again. nil when nothing changes or the extension is not live.
+    /// Prosper's own pool is not part of the owner lock (2.5): outside client mode this does nothing.
+    @discardableResult
+    package func roleChanged(_ role: EngineRole?) -> Task<Void, Never>? {
+        guard service.config.clientMode else { return nil }
+        let follower: Bool
+        if case .follower = role { follower = true } else { follower = false }
+        guard service.yieldsPort != follower else { return nil }
+        service.yieldsPort = follower
+        service.logger.note(nil, follower ? "engine follower: the pool hands its port over" : "engine owner: the pool may bind")
+        return lifecycle.live ? model.reconcileProxy() : nil
     }
 
     /// #915 (spec 3.5): the shipped launcher, inside the bundled ccpool extension in Contents/Resources/extensions

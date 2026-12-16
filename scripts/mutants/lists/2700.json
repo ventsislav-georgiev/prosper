@@ -1,0 +1,358 @@
+{
+ "entry": 2700,
+ "filter": "AgentPoolClientModeTests|AgentPoolConfigTests|EngineHostTests/testTheXCTestGuardedToolSitesReadTheHost",
+ "mutants": [
+  {
+   "name": "holder-port-any-host",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolService.swift",
+   "old": "        guard config.clientMode, case .heldByAgentPool = status else { return nil }\n",
+   "new": "        guard case .heldByAgentPool = status else { return nil }\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAProxyThatAnswersGetsTheSessionsAndNothingBinds: Prosper's pool would route to a ccpool it does not run"
+  },
+  {
+   "name": "route-holder-dropped",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolSessionEnv.swift",
+   "old": " else if let p = holder() { route = (p, true) }",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAProxyThatAnswersGetsTheSessionsAndNothingBinds: the client's delta is empty"
+  },
+  {
+   "name": "holder-needs-own-accounts",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolSessionEnv.swift",
+   "old": "hasAccounts: viaHolder || hasAccounts()",
+   "new": "hasAccounts: hasAccounts()",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAProxyThatAnswersGetsTheSessionsAndNothingBinds: the client has no account, so nothing routes"
+  },
+  {
+   "name": "routing-holder-unwired",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolService.swift",
+   "old": "holder: { [self] in holderPort })",
+   "new": "holder: { nil })",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAProxyThatAnswersGetsTheSessionsAndNothingBinds: routing never sees the holder"
+  },
+  {
+   "name": "follower-binds-free-port",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolService.swift",
+   "old": "package var bindsFreePort: Bool { !yieldsPort && (",
+   "new": "package var bindsFreePort: Bool { (",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testNothingAnsweringBindsUnlessTheHostFollows: the follower (with an account) binds (.running, not .stopped)"
+  },
+  {
+   "name": "yield-keeps-running",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        if !service.bindsFreePort, case .running = service.status { service.stop() }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheRoleChangeHandsThePortOver: the follower stays .running instead of handing over (testTheReprobeDisarmsOnRunningAndNotLive: a client without accounts keeps running too)"
+  },
+  {
+   "name": "client-binds-without-account",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolService.swift",
+   "old": "package var bindsFreePort: Bool { !yieldsPort && (!config.clientMode || store.hasAccounts) }",
+   "new": "package var bindsFreePort: Bool { !yieldsPort }",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAClientWithNoAccountProbesAndRoutesButNeverBinds: the free port binds (.running, not .stopped)"
+  },
+  {
+   "name": "client-probe-needs-account",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "package var shouldProbe: Bool { live && (service.config.clientMode || service.store.hasAccounts) }",
+   "new": "package var shouldProbe: Bool { live && service.store.hasAccounts }",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAClientWithNoAccountProbesAndRoutesButNeverBinds: shouldProbe false, no probe, nothing routed"
+  },
+  {
+   "name": "prosper-probes-without-account",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "package var shouldProbe: Bool { live && (service.config.clientMode || service.store.hasAccounts) }",
+   "new": "package var shouldProbe: Bool { live }",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAClientWithNoAccountProbesAndRoutesButNeverBinds: Prosper with no account probes (calls 1, not 0)"
+  },
+  {
+   "name": "settle-gate-run",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        guard shouldProbe else {\n            if service.status != .stopped",
+   "new": "        guard shouldRun else {\n            if service.status != .stopped",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAClientWithNoAccountProbesAndRoutesButNeverBinds: the client with no account never probes"
+  },
+  {
+   "name": "settle-start-wants-run",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "timeWaitRetry, stillWanted: { [self] in shouldProbe })",
+   "new": "timeWaitRetry, stillWanted: { [self] in shouldRun })",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAClientWithNoAccountProbesAndRoutesButNeverBinds: the start is abandoned before its probe (calls 0, not 1)"
+  },
+  {
+   "name": "reprobe-not-for-holder",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        case .heldByAgentPool: return true\n",
+   "new": "        case .heldByAgentPool: return false\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: nothing armed (armed 0), the port never binds"
+  },
+  {
+   "name": "reprobe-not-for-stopped-client",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        case .stopped, .heldByOther: return service.config.clientMode && !service.bindsFreePort\n",
+   "new": "        case .stopped, .heldByOther: return false\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAStoppedFollowerFindsTheOwnersPoolOnATick: the stopped follower arms nothing"
+  },
+  {
+   "name": "reprobe-for-any-stopped",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        case .stopped, .heldByOther: return service.config.clientMode && !service.bindsFreePort\n",
+   "new": "        case .stopped, .heldByOther: return true\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheReprobeDisarmsOnRunningAndNotLive: Prosper held by another program stays armed"
+  },
+  {
+   "name": "reprobe-ignores-live",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        guard shouldProbe else { return false }\n        switch service.status {",
+   "new": "        switch service.status {",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheReprobeDisarmsOnRunningAndNotLive: not live, the stopped client without an account stays armed"
+  },
+  {
+   "name": "reprobe-while-running",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        case .running, .failed: return false\n",
+   "new": "        case .running, .failed: return true\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: running stays armed (assertion after a 5 s poll)"
+  },
+  {
+   "name": "reprobe-armed-twice",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        guard reprobe == nil else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: the second settle arms again (armed 2)"
+  },
+  {
+   "name": "reprobe-never-disarms",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            reprobe?()\n            reprobe = nil\n            return\n",
+   "new": "            return\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: running leaves the timer armed (assertion after a 5 s poll)"
+  },
+  {
+   "name": "reprobe-interval",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "package static let reprobeInterval: TimeInterval = 10\n",
+   "new": "package static let reprobeInterval: TimeInterval = 1\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: the interval is not 10 s"
+  },
+  {
+   "name": "reprobe-tolerance",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "package static let reprobeTolerance: TimeInterval = reprobeInterval / 10\n",
+   "new": "package static let reprobeTolerance: TimeInterval = 0\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: the armed tolerance is not 1 s"
+  },
+  {
+   "name": "tick-stale-guard",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            guard reprobe != nil else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheReprobeDisarmsOnRunningAndNotLive: the stale tick probes (calls 4, not 3)"
+  },
+  {
+   "name": "tick-no-settle",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            service.quietRepeats = true\n            settleNow(restart: false)\n",
+   "new": "            service.quietRepeats = true\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: the tick never probes, the port never binds (assertion after a 5 s poll)"
+  },
+  {
+   "name": "tick-no-bookkeeping",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            service.quietRepeats = false\n            watchHolder()\n",
+   "new": "            service.quietRepeats = false\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: the tick that bound leaves the timer armed (assertion after a 5 s poll)"
+  },
+  {
+   "name": "tick-loud",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            service.quietRepeats = true\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: the tick that saw the same holder logs it again (3, not 2)"
+  },
+  {
+   "name": "tick-redraws-always",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            if service.status != before { service.onStatusChange?() }\n",
+   "new": "            service.onStatusChange?()\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: two redraws, not one"
+  },
+  {
+   "name": "quiet-never",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolService.swift",
+   "old": "return _quietRepeats && _status == s",
+   "new": "return false",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: the repeated hold is logged on the tick (3, not 2)"
+  },
+  {
+   "name": "quiet-always",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolService.swift",
+   "old": "return _quietRepeats && _status == s",
+   "new": "return _status == s",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAHolderThatYieldsButLivesOnIsReprobedAndThePortBinds: the second settle's hold is not logged (1, not 2)"
+  },
+  {
+   "name": "role-any-host",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        guard service.config.clientMode else { return nil }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheRoleChangeHandsThePortOver: Prosper's pool would yield its port on a role change"
+  },
+  {
+   "name": "role-same-again",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        guard service.yieldsPort != follower else { return nil }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheRoleChangeHandsThePortOver: the same role again settles (a Task, not nil)"
+  },
+  {
+   "name": "role-follower-ignored",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "if case .follower = role { follower = true }",
+   "new": "if case .follower = role { follower = false }",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheRoleChangeHandsThePortOver: the follower change is no change (nil), XCTUnwrap fails"
+  },
+  {
+   "name": "role-ignores-live",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "return lifecycle.live ? model.reconcileProxy() : nil",
+   "new": "return model.reconcileProxy()",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testARoleChangeBeforeTheLivePushSettlesNothing: a settle Task comes back before the live push"
+  },
+  {
+   "name": "role-flag-unset",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        service.yieldsPort = follower\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheRoleChangeHandsThePortOver: yieldsPort stays false and the pool keeps running"
+  },
+  {
+   "name": "settle-no-watch",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "                settleNow(restart: restart)\n                watchHolder()\n",
+   "new": "                settleNow(restart: restart)\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheHoldersExitProbesAgainAndStarts: no watch for pid 4242"
+  },
+  {
+   "name": "watch-pid-one",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "p > 1, p != Int(getpid())",
+   "new": "p > 0, p != Int(getpid())",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testOnlyAKnownCcpoolPidIsWatched: pid 1 is watched"
+  },
+  {
+   "name": "watch-twice",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        guard pid != watched?.pid else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheHoldersExitProbesAgainAndStarts: the second settle watches 4242 again ([4242, 4242])"
+  },
+  {
+   "name": "exit-no-reprobe",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "probing again\")\n            settleNow(restart: false)\n",
+   "new": "probing again\")\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testTheHoldersExitProbesAgainAndStarts: the status stays held after the exit (assertion after a 5 s poll)"
+  },
+  {
+   "name": "stale-exit-reprobes",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            guard watched?.pid == pid else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAnEndedWatchIsIgnoredAndTakeOverAndQuitKeepItCurrent: the ended watch probes (4 calls, not 3)"
+  },
+  {
+   "name": "takeover-no-watch",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "settleNow(restart: false))\n                watchHolder()\n",
+   "new": "settleNow(restart: false))\n",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAnEndedWatchIsIgnoredAndTakeOverAndQuitKeepItCurrent: the take-over's holder is not watched"
+  },
+  {
+   "name": "quit-no-watch",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "            settleNow(restart: false)\n            watchHolder()\n            done.signal()",
+   "new": "            settleNow(restart: false)\n            done.signal()",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testAnEndedWatchIsIgnoredAndTakeOverAndQuitKeepItCurrent: the quit leaves the watch (cancelled [])"
+  },
+  {
+   "name": "keeper-any-identity",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        guard pool.keeperPeerIdentity == PoolConfig.keeperAppIdentifier else { return nil }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testProsperPassesTheKeepersIdentityAndOthersRunWithout: nil and another identity get a keeper link"
+  },
+  {
+   "name": "keeper-identity-constant",
+   "file": "app/Sources/ProsperAgentPool/PoolConfig.swift",
+   "old": "package static let keeperAppIdentifier: String = PortKeeper.appIdentifier",
+   "new": "package static let keeperAppIdentifier: String = \"com.example.host\"",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testProsperPassesTheKeepersIdentityAndOthersRunWithout: Prosper's identity is not PortKeeper.appIdentifier"
+  },
+  {
+   "name": "prosper-no-identity",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
+   "old": "keeperPeerIdentity: PoolConfig.keeperAppIdentifier)",
+   "new": "keeperPeerIdentity: nil)",
+   "expect": "killed",
+   "note": "AgentPoolClientModeTests.testProsperPassesTheKeepersIdentityAndOthersRunWithout (and EngineHostTests' text row): Prosper would run without its keeper"
+  },
+  {
+   "name": "production-role-unwired",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        made.roleChanged(EngineOwnerGate.shared.role)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testProductionReadsTheConfigAndTheAppInstallsItFirst: production() never runs under XCTest; its wiring is read as text"
+  },
+  {
+   "name": "production-client-unwired",
+   "file": "app/Sources/ProsperAgentPool/AgentPoolRuntime.swift",
+   "old": "        config.clientMode = pool.clientMode\n",
+   "new": "",
+   "expect": "killed",
+   "note": "AgentPoolConfigTests.testProductionReadsTheConfigAndTheAppInstallsItFirst: the text row names the wiring"
+  }
+ ]
+}

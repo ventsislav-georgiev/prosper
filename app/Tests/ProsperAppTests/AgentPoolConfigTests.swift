@@ -83,7 +83,8 @@ final class AgentPoolConfigTests: XCTestCase {
     func testProductionReadsTheConfigAndTheAppInstallsItFirst() throws {
         let runtime = try source("../ProsperAgentPool/AgentPoolRuntime.swift")   // #2644: the ProsperAgentPool target
         for wired in ["guard NSClassFromString(\"XCTestCase\") == nil, let pool else { return nil }", "config.port = pool.port", "pool.directory.appendingPathComponent(\"keeper\", isDirectory: true)",
-                      "let keeperExe = pool.keeperPath", "AgentPoolKeychainSecrets(service: pool.keychainService)",
+                      "posixSpawn(executable: pool.keeperPath,", "config.keeper = keeperLink(pool)",
+                      "config.clientMode = pool.clientMode", "made.roleChanged(EngineOwnerGate.shared.role)", "AgentPoolKeychainSecrets(service: pool.keychainService)",
                       "launcherPath: pool.launcherPath)", "AgentPoolRuntime(directory: pool.directory,",
                       "if let relaunch = relaunchNotification {", "addObserver(forName: relaunch,",
                       "build: { production(productionConfig()) }", "statusSink(AgentPoolService.statusSource(shared?.service))"] {

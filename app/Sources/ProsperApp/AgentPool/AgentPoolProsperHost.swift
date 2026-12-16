@@ -13,7 +13,7 @@ extension PoolConfig {
         let keeperExe = tools.poolKeeper.path
         return PoolConfig(directory: AgentPoolStore.directory(storageRoot: host.storageRoot), port: Self.prosperPort,
                           keychainService: Self.prosperKeychainService, keeperPath: keeperExe,
-                          launcherPath: tools.poolLauncher?.path)
+                          launcherPath: tools.poolLauncher?.path, keeperPeerIdentity: PoolConfig.keeperAppIdentifier)
     }
 
     static let prosperPort: UInt16 = 8790

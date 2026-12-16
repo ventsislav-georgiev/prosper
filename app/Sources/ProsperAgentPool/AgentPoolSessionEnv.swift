@@ -257,6 +257,9 @@ package enum AgentPool {
         var codexOn: @Sendable () -> Bool = { false }
         var hasCodexAccounts: @Sendable () -> Bool = { false }
         package var reach: CodexReach?
+        /// #2700: in client mode, the port of the ccpool proxy that holds it (AgentPoolService.holderPort); nil: none, and
+        /// always nil for Prosper. Claude sessions route to it without an account of this pool's (the holder has its own).
+        var holder: @Sendable () -> UInt16? = { nil }
 
         /// #2009: the words a codex argv gets after argv[0] ([]: none). The toggle is read first, then the status and the
         /// store, as for Claude. Pure: the form's hint reads it too; the spawn's argvContributor also counts the routing.
@@ -278,18 +281,23 @@ package enum AgentPool {
         }
 
         /// The toggle is read first: off, neither the status nor the store is read, so turning it off holds
-        /// for the next spawn whatever they would say. Only `.running` routes (stopped, held, failed: no).
+        /// for the next spawn whatever they would say. Only `.running` routes (stopped, held, failed: no; #2700: a client-mode
+        /// host's ccpool holder does).
         /// Main's form hint: never waits for the login shell.
         /// #1892: checks Prosper's own value too, as the spawn does, so the hint never disagrees with it.
         package func delta(_ argv: [String]) -> EnvDelta { delta(argv, wait: false, env: own().map { [baseURLKey: $0] }) }
 
         /// #1890: `env` is the spawn's own env; #1891: a foreign value in it keeps the session unrouted whatever the login env says.
         package func delta(_ argv: [String], wait: Bool, env: [String: String]?) -> EnvDelta {
-            guard on(), case .running(let port) = status() else { return EnvDelta() }
+            guard on() else { return EnvDelta() }
+            // #2700: a client-mode host routes to the ccpool that holds the port (holder), on that proxy's accounts.
+            let route: (port: UInt16, viaHolder: Bool)
+            if case .running(let p) = status() { route = (p, false) } else if let p = holder() { route = (p, true) } else { return EnvDelta() }
+            let port = route.port, viaHolder = route.viaHolder
             // #1891: foreign if either the login env's value or the spawn env's is foreign (a known login "" never hides one).
             let base = baseURL(port: port)
             let foreign = foreignBaseURL(inherited(wait), base: base) ?? foreignBaseURL(env?[baseURLKey], base: base)
-            return sessionEnv(command: argv, base: base, on: true, healthy: true, hasAccounts: hasAccounts(), inherited: foreign)
+            return sessionEnv(command: argv, base: base, on: true, healthy: true, hasAccounts: viaHolder || hasAccounts(), inherited: foreign)
         }
 
         /// spec 6.1's ccpool member. Called on the runner's queue, never main. An empty delta returns `env`
