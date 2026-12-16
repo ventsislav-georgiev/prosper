@@ -11,10 +11,17 @@ import XCTest
 extension AgentWindowD1Tests {
 
     /// Runs `body` with the row-body probe recording each evaluated row's title; the probe is cleared after.
+    /// #2696: `tag` (a rig's rowTag): only titles that start with it are kept, the tag cut off, so `take` returns the
+    /// rig's own row names. The probe is one static for the whole process: a sibling test's host that is still alive
+    /// (an AX cache, an autorelease pool not yet drained) draws its rows into it on a theme store publish, as CI's
+    /// "api", "api" did in the stray row. nil: every title (the older callers).
     @MainActor
-    func withRowBodies(_ body: (_ take: () -> [String]) throws -> Void) rethrows {
+    func withRowBodies(tag: String? = nil, _ body: (_ take: () -> [String]) throws -> Void) rethrows {
         var seen: [String] = []
-        AgentSidebarRowView.bodyProbe = { seen.append($0) }
+        AgentSidebarRowView.bodyProbe = { title in
+            guard let tag else { return seen.append(title) }
+            if title.hasPrefix(tag) { seen.append(String(title.dropFirst(tag.count))) }
+        }
         defer { AgentSidebarRowView.bodyProbe = nil }
         try body { defer { seen = [] }; return seen }
     }
@@ -47,10 +54,20 @@ extension AgentWindowD1Tests {
         }
     }
 
-    /// The real sidebar hosted offscreen over `names` (idle, no group), the model visible; closed by the caller's defer.
+    /// #2696: a tag no other rig shares (a fresh one per rig), put in front of each row's title through its alias.
+    func rowTag() -> String { "t\(UUID().uuidString.prefix(8))-" }
+
+    /// A rig row: `name` (its key, what live(_:) finds) titled `tag + name` through its alias ("" tag: the bare name).
     @MainActor
-    func rowRig(_ names: [String]) -> (AgentIslandStore, AgentWindowModel, NSWindow, () -> Void) {
-        let st = store(names.enumerated().map { session($1, .idle, ago: Double($0 + 1) * 10) })
+    func rigSession(_ name: String, _ state: AgentState, ago: TimeInterval, tag: String) -> AgentSession {
+        session(name, state, ago: ago, alias: tag.isEmpty ? "" : tag + name)
+    }
+
+    /// The real sidebar hosted offscreen over `names` (idle, no group), the model visible; closed by the caller's defer.
+    /// `tag`: see rowTag (#2696).
+    @MainActor
+    func rowRig(_ names: [String], tag: String = "") -> (AgentIslandStore, AgentWindowModel, NSWindow, () -> Void) {
+        let st = store(names.enumerated().map { rigSession($1, .idle, ago: Double($0 + 1) * 10, tag: tag) })
         let m = windowModel(st)
         _ = fakeTerminal(m)
         m.setVisible(true)
@@ -77,6 +94,42 @@ extension AgentWindowD1Tests {
         XCTAssertEqual(Set(stray), ["s1", "s2", "s3", "s4", "s5", "s6"], "the stray publish redraws every row (CI's failure): \(stray)")
     }
 
+    /// #2696 (CI: the stray row drew [s1..s6, "api", "api"]): another rig's host still alive (held here on purpose, an
+    /// "api" sidebar like testARowsPRChipOpensThroughItsModel's) draws its rows into the same process-wide probe on a
+    /// theme store publish, and a foreign title handed to the probe directly is dropped too: the recorder counts only
+    /// its own rig's rows. The unfiltered titles show the foreign host did draw (the row is not vacuous).
+    @MainActor
+    func testRowBodiesCountOnlyTheRigsOwnRows() {
+        withCachePrefs {
+            let (_, fm, fwin, fspin) = rowRig(["api"], tag: rowTag())   // the sibling's host, its own tag
+            defer { fwin.contentView = nil; fwin.close(); fm.close() }
+            fm.click(live("api"))
+            fspin()
+            let tag = rowTag()
+            let (_, m, win, spin) = rowRig(["s1", "s2"], tag: tag)
+            defer { win.contentView = nil; win.close(); m.close() }
+            var all: [String] = []
+            withRowBodies(tag: tag) { take in
+                let counted = AgentSidebarRowView.bodyProbe
+                AgentSidebarRowView.bodyProbe = { all.append($0); counted?($0) }
+                m.click(live("s1"))
+                spin()
+                _ = take()
+                AgentSidebarRowView.bodyProbe?("api")   // a foreign name straight into the recorder
+                XCTAssertEqual(take(), [], "a foreign title is not counted")
+                all = []
+                ThemeStore.shared.objectWillChange.send()   // what reaches every live row (the stray row's publish)
+                spin()
+                fspin()
+                let mine = take()
+                XCTAssertTrue(all.contains { $0.hasSuffix("-api") }, "the foreign host drew on the publish: \(all)")
+                XCTAssertEqual(Set(mine), ["s1", "s2"], "only this rig's rows, the tag cut off: \(mine)")
+                XCTAssertFalse(mine.contains { $0.hasSuffix("api") }, "no foreign row counted: \(mine)")
+            }
+            XCTAssertFalse(win.isVisible || fwin.isVisible, "never shown")
+        }
+    }
+
     /// The counting row's body (#2602: a fresh rig per attempt; an attempt a theme store publish reached is redone,
     /// quietAttempt). `strayAt`: the attempt whose s2 -> s6 switch also gets a theme store publish (nil: none). Returns
     /// the attempt kept and the bodies the stray step drew.
@@ -87,11 +140,11 @@ extension AgentWindowD1Tests {
         var kept = 0
         withCachePrefs {
             kept = quietAttempt { attempt in
-                let names = ["s1", "s2", "s3", "s4", "s5", "s6"]
-                let (_, m, win, spin) = rowRig(names)
+                let names = ["s1", "s2", "s3", "s4", "s5", "s6"], tag = rowTag()   // #2696: a fresh tag per attempt
+                let (_, m, win, spin) = rowRig(names, tag: tag)
                 defer { win.contentView = nil; win.close(); m.close() }
                 var checks: [() -> Void] = []
-                withRowBodies { take in
+                withRowBodies(tag: tag) { take in
                     m.click(live("s1"))
                     spin()
                     _ = take()   // the first draw (and whatever selection the model started with)
@@ -159,9 +212,10 @@ extension AgentWindowD1Tests {
     func testEveryDrawnChangeStillRedrawsItsRow() {
         withRethemeStore {
             withCachePrefs {
-                let (st, m, win, spin) = rowRig(["s1", "s2", "s3"])
+                let tag = rowTag()   // #2696: only this rig's rows are counted
+                let (st, m, win, spin) = rowRig(["s1", "s2", "s3"], tag: tag)
                 defer { win.contentView = nil; win.close(); m.close() }
-                withRowBodies { take in
+                withRowBodies(tag: tag) { take in
                     m.click(live("s1"))
                     spin()
                     _ = take()
@@ -169,17 +223,17 @@ extension AgentWindowD1Tests {
                     spin()
                     XCTAssertEqual(take(), [], "an equal publish redraws no row")
 
-                    st.sessions = st.sessions.map { $0.key.name == "s2" ? session("s2", .blocked, ago: 20) : $0 }
+                    st.sessions = st.sessions.map { $0.key.name == "s2" ? rigSession("s2", .blocked, ago: 20, tag: tag) : $0 }
                     spin()
                     XCTAssertTrue(take().contains("s2"), "s2's state change redraws s2")
 
                     // #2094 (QA r2094r4 n1): a change in place (s3 stays in Sessions, oldest, same number) redraws it:
                     // its row slot is the same view, so only the slot's `l.row == r.row` lets the new row through.
-                    st.sessions = st.sessions.map { $0.key.name == "s3" ? session("s3", .idle, ago: 300) : $0 }
+                    st.sessions = st.sessions.map { $0.key.name == "s3" ? rigSession("s3", .idle, ago: 300, tag: tag) : $0 }
                     spin()
                     XCTAssertTrue(take().contains("s3"), "s3's age change in place redraws s3")
 
-                    st.sessions = [session("s0", .idle, ago: 1)] + st.sessions   // numbers shift by one
+                    st.sessions = [rigSession("s0", .idle, ago: 1, tag: tag)] + st.sessions   // numbers shift by one
                     spin()
                     // s2 (Needs you, number 1) keeps its number; s1 and s3 move down one.
                     XCTAssertTrue(Set(["s1", "s3"]).isSubset(of: Set(take())), "a shifted number redraws its row")
