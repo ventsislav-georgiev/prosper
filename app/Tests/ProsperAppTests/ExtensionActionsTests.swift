@@ -79,6 +79,14 @@ final class ExtensionActionsTests: XCTestCase {
         var grants: [Grant] = []
     }
 
+    /// #2673: a flag one task sets and another reads (the call reached the first-use gate, or the call ended).
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var on = false
+        var value: Bool { lock.withLock { on } }
+        func set() { lock.withLock { on = true } }
+    }
+
     /// A clock rows move by hand.
     final class Clock: @unchecked Sendable {
         private let lock = NSLock()
@@ -94,6 +102,7 @@ final class ExtensionActionsTests: XCTestCase {
         let strip: ExtensionFirstUseModel
         let sinks: FakeSinks
         let clock: Clock
+        let asked: Flag   // #2673: set when the call reaches the first-use closure (the gate)
     }
 
     private func fixture(rate: Int = ExtensionActions.answersPerMinute, deadline: Duration? = nil) -> Fixture {
@@ -102,14 +111,17 @@ final class ExtensionActionsTests: XCTestCase {
         let strip = ExtensionFirstUseModel(store: store, log: audit)
         strip.titleFor = { $0 == "com.example.board" ? "Board" : nil }
         if let deadline { strip.deadline = deadline }
-        let sinks = FakeSinks(), clock = Clock()
+        let sinks = FakeSinks(), clock = Clock(), asked = Flag()
         let actions = ExtensionActions(grants: store, audit: audit, sinks: sinks,
-                                       firstUse: { h, g in await strip.requestFirstUse(holder: h, grant: g) },
+                                       firstUse: { h, g in
+                                           asked.set()
+                                           return await strip.requestFirstUse(holder: h, grant: g)
+                                       },
                                        answerRate: ExtensionActionRate(limit: rate, now: { clock.now }),
                                        startRate: ExtensionActionRate(limit: ExtensionActions.startsPerMinute, now: { clock.now }),
                                        stopRate: ExtensionActionRate(limit: ExtensionActions.stopsPerMinute, now: { clock.now }))
         let d = ExtensionXPCDispatch(grants: store, audit: audit, handlers: actions.handlers())
-        return Fixture(dispatch: d, store: store, audit: audit, strip: strip, sinks: sinks, clock: clock)
+        return Fixture(dispatch: d, store: store, audit: audit, strip: strip, sinks: sinks, clock: clock, asked: asked)
     }
 
     private func holder(_ id: String? = nil, trusted: Bool = true, system: Bool = false) -> GrantHolder {
@@ -167,6 +179,15 @@ final class ExtensionActionsTests: XCTestCase {
     private func waitForStrip(_ m: ExtensionFirstUseModel, file: StaticString = #filePath, line: UInt = #line) async {
         for _ in 0..<200 where m.current == nil { await drainMain(1) }
         XCTAssertTrue(m.current != nil, "the strip shows a question", file: file, line: line)
+    }
+
+    /// #2673: waits, with no count of turns, until the call reaches the first-use closure or ends without it (`done`).
+    /// sessions.start checks its folder on disk before the gate (startFolder: fileExists, SecretPaths.denies and
+    /// resolve) and can outlast waitForStrip's 200 main turns: on one dev Mac startFolder took 4-8 ms, mostly
+    /// SecretPaths.matcher() resolving its 18 roots under the absent XCTest home, while 200 turns took 3.9 ms. From the
+    /// gate the strip shows within a turn. It always ends: the call ends at the latest at the strip's deadline.
+    private func waitForGate(_ f: Fixture, or done: Flag) async {
+        while !f.asked.value && !done.value { await drainMain(1) }
     }
 
     // MARK: granted, refused, out of scope
@@ -904,8 +925,12 @@ final class ExtensionActionsTests: XCTestCase {
                                (Op.sessionsStop, stopArgs(), Grant.actSessionsStop)] {
             for allow in [true, false] {
                 let f = fixture()
-                let d = f.dispatch, data = bytes(a, op: op), h = sessionHolder()
-                let task = Task.detached { await d.handle(data, holder: h) }
+                let d = f.dispatch, data = bytes(a, op: op), h = sessionHolder(), done = Flag()
+                let task = Task.detached { () -> Data in
+                    defer { done.set() }
+                    return await d.handle(data, holder: h)
+                }
+                await waitForGate(f, or: done)
                 await waitForStrip(f.strip)
                 XCTAssertEqual(f.strip.current?.grant, grant)
                 XCTAssertTrue(f.sinks.starts.isEmpty && f.sinks.stops.isEmpty, "nothing runs before the answer")
