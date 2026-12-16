@@ -28,8 +28,13 @@ final class ShortcutsTargetTests: XCTestCase {
 
     /// Comments and string literals out, so a doc line naming SwiftUI is not an import.
     private static func code(_ text: String) -> String {
-        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#////[^\n]*/#, with: "")
+        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#///[^\n]*/#, with: "")
             .replacing(#/"(?:\\.|[^"\\\n])*"/#, with: "\"\"")
+    }
+
+    /// #2691: the strip drops `//` line comments too, not only `///` doc lines.
+    func testTheCommentStripDropsLineComments() {
+        XCTAssertEqual(Self.code("let a = 1 // public var b\n/// public var c\nlet d = \"x\""), "let a = 1 \n\nlet d = \"\"")
     }
 
     private static func appSource(_ path: String) throws -> String {

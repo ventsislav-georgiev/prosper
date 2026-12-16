@@ -1,0 +1,174 @@
+{
+ "entry": 2691,
+ "filter": "ProsperEngineTargetTests",
+ "mutants": [
+  {
+   "name": "M1-dependency-check-off",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "if let need = c.dependencies.first(where: { !listed.contains($0) }) {",
+   "new": "if let need = c.dependencies.first(where: { _ in false }) {",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testAMissingDependencyFailsStartAndStartsNothing: [.ledger, .agentPool] throws unavailable(.agentPool), not missingDependency"
+  },
+  {
+   "name": "M2-pool-needs-nothing",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "case .agentPool: return [.dch]",
+   "new": "case .agentPool: return []",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testAMissingDependencyFailsStartAndStartsNothing: no missingDependency(.agentPool, needs: .dch)"
+  },
+  {
+   "name": "M3-snippets-need-nothing",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "case .snippets: return [.shortcuts]",
+   "new": "case .snippets: return []",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testAMissingDependencyFailsStartAndStartsNothing: no missingDependency(.snippets, needs: .shortcuts)"
+  },
+  {
+   "name": "M4-pool-available",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "case .dch, .terminal, .shortcuts, .ledger: return true",
+   "new": "case .dch, .terminal, .shortcuts, .ledger, .agentPool: return true",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testAComponentNotInTheEngineYetFailsStart: [.dch, .agentPool] starts instead of throwing unavailable"
+  },
+  {
+   "name": "M5-availability-check-off",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "if let c = components.first(where: { !$0.isAvailable }) {",
+   "new": "if let c = components.first(where: { _ in false }) {",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testAComponentNotInTheEngineYetFailsStart: no unavailable(.agentPool) error"
+  },
+  {
+   "name": "M6-dch-tool-unchecked",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "guard let tool = host.tools.dch else { throw EngineError.unavailable(.dch, reason: \"the host names no dch tool\") }",
+   "new": "let tool = host.tools.dch ?? URL(fileURLWithPath: \"/usr/bin/false\")",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testDCHWithoutADchToolIsUnavailable: start succeeds without a dch tool"
+  },
+  {
+   "name": "M7-everything-starts",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        started = listed\n",
+   "new": "        started = Set(EngineComponent.allCases.filter(\\.isAvailable))\n",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testOnlyTheListedComponentsStart: started is [.ledger] for a ledger-only host"
+  },
+  {
+   "name": "M8-seams-without-dch",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "if backend != nil, dchSeams == .library {",
+   "new": "if dchSeams == .library {",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testOnlyTheListedComponentsStart: a ledger-only start replaces liveDirs"
+  },
+  {
+   "name": "M9-host-mode-ignored",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "if backend != nil, dchSeams == .library {",
+   "new": "if backend != nil {",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testAHostThatSetsTheSeamsKeepsThem: liveDirs is the library's in .host mode"
+  },
+  {
+   "name": "M10-no-library-dirs",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        AgentIslandPoller.liveDirs = { [DchCommand.defaultSocketDir] }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testLibraryDefaultsAreInstalledAndStopPutsTheSeamsBack: liveDirs stays the host's sentinel"
+  },
+  {
+   "name": "M11-no-library-prune",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        AgentIslandPoller.pruneFeeds = { _ in }\n        return saved",
+   "new": "        return saved",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testLibraryDefaultsAreInstalledAndStopPutsTheSeamsBack: the host's prune counts 1 while started"
+  },
+  {
+   "name": "M12-dirs-not-restored",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        AgentIslandPoller.liveDirs = saved.liveDirs\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testLibraryDefaultsAreInstalledAndStopPutsTheSeamsBack: liveDirs is still the library's after stop"
+  },
+  {
+   "name": "M13-prune-not-restored",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        AgentIslandPoller.pruneFeeds = saved.pruneFeeds\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testLibraryDefaultsAreInstalledAndStopPutsTheSeamsBack: prunes stays 0 after stop"
+  },
+  {
+   "name": "M14-start-twice-reinstalls",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        guard started.isEmpty else { return }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testASecondStartKeepsTheFirstSavedSeams: the second start saves the library's seams, so stop restores them"
+  },
+  {
+   "name": "M15-stop-restores-nothing",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "if let saved = savedSeams { EngineDCHDefaults.restore(saved) }",
+   "new": "_ = savedSeams",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testLibraryDefaultsAreInstalledAndStopPutsTheSeamsBack: liveDirs is the library's after stop"
+  },
+  {
+   "name": "M16-saved-kept-after-stop",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        savedSeams = nil\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testLibraryDefaultsAreInstalledAndStopPutsTheSeamsBack: a second stop puts the sentinel back over /Users/example/later"
+  },
+  {
+   "name": "M17-handle-kept",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        dch = nil\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testOnlyTheListedComponentsStart: dch is not nil after stop"
+  },
+  {
+   "name": "M18-started-kept",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        started = []\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testOnlyTheListedComponentsStart: started is [.dch, .terminal] after stop"
+  },
+  {
+   "name": "M19-no-dedupe",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "self.components = components.filter { seen.insert($0).inserted }",
+   "new": "self.components = components",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testListedComponentsAreKeptOnceInOrder: duplicates kept"
+  },
+  {
+   "name": "M20-role-nil",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "package nonisolated var role: EngineRole? { gate.role }",
+   "new": "package nonisolated var role: EngineRole? { nil }",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testTheRoleIsTheOwnerGates: role stays nil after gate.set"
+  },
+  {
+   "name": "M21-backend-not-kept",
+   "file": "app/Sources/ProsperEngine/Engine.swift",
+   "old": "        dch = backend\n",
+   "new": "",
+   "expect": "killed",
+   "note": "ProsperEngineTargetTests.testOnlyTheListedComponentsStart: dch?.path is nil"
+  }
+ ]
+}

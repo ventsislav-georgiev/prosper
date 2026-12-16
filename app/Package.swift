@@ -163,6 +163,13 @@ let package = Package(
             name: "ProsperTerminal",
             dependencies: ["ProsperEngineKernel", "ProsperDCH", .product(name: "ProsperCore", package: "Core")]
         ),
+        // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
+        // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
+        // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
+        .target(
+            name: "ProsperEngine",
+            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal"]
+        ),
         // The actual app.
         .executableTarget(
             name: "ProsperApp",
@@ -187,6 +194,8 @@ let package = Package(
                 "ProsperLedger",
                 // #2682: the Terminal component (section 3 step 6, phase 6a).
                 "ProsperTerminal",
+                // #2691: the umbrella (section 3 step 5, phase 5d).
+                "ProsperEngine",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -292,7 +301,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

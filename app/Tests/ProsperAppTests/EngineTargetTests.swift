@@ -26,8 +26,13 @@ final class EngineTargetTests: XCTestCase {
 
     /// Comments and string literals out, so a doc line naming AppKit is not an import.
     private static func code(_ text: String) -> String {
-        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#////[^\n]*/#, with: "")
+        text.replacing(#//\*[\s\S]*?\*//#, with: "").replacing(#///[^\n]*/#, with: "")
             .replacing(#/"(?:\\.|[^"\\\n])*"/#, with: "\"\"")
+    }
+
+    /// #2691: the strip drops `//` line comments too, not only `///` doc lines.
+    func testTheCommentStripDropsLineComments() {
+        XCTAssertEqual(Self.code("let a = 1 // public var b\n/// public var c\nlet d = \"x\""), "let a = 1 \n\nlet d = \"\"")
     }
 
     /// The moved files are in the engine and gone from the app (a copy left behind would not compile, but a rename back
@@ -75,11 +80,11 @@ final class EngineTargetTests: XCTestCase {
         // #2681: the package has no product at all (the umbrella ProsperEngine and the component products are step 9),
         // and the old target name is gone, folder included.
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no new product")
-        XCTAssertFalse(pkg.contains(#"name: "ProsperEngine","#), "the target is ProsperEngineKernel now")
-        // #2693 (QA q1748): the old folder holds no source. A checkout may keep the folder itself (a .DS_Store left
-        // behind), which SwiftPM ignores; a .swift file in it is what would matter.
-        let old = Self.appDir.appendingPathComponent("Sources/ProsperEngine", isDirectory: true)
-        XCTAssertEqual(Self.swiftFiles(under: old), [], "the old folder holds no source")
+        // #2691: the name ProsperEngine is the umbrella target now (Sources/ProsperEngine holds Engine.swift only, which
+        // ProsperEngineTargetTests pins with swiftFiles(under:)); none of the kernel's files is in it.
+        let umbrella = Self.appDir.appendingPathComponent("Sources/ProsperEngine", isDirectory: true)
+        XCTAssertEqual(Self.swiftFiles(under: umbrella).filter { Self.movedFiles.contains($0) }, [],
+                       "no kernel file in the umbrella's folder")
     }
 
     /// The .swift files under `dir`, by name (none for a missing folder).
