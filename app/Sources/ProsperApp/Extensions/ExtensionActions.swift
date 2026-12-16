@@ -48,6 +48,10 @@ enum ExtensionSessionResult: Sendable, Equatable {
 /// The live sinks: the island's rows (as the feeds read them) and X-ray's answer routes.
 struct LiveExtensionActionSinks: ExtensionActionSinks {
     let feeds: ExtensionFeeds
+    /// Whether `qid` is Open in the store questions.list serves (X-ray's reads and ExtensionQuestionsWatch's).
+    var openIn: @Sendable (String, String) async -> Bool = { s, q in await XrayAnswerRoutes.shared.isOpen(s, q) }
+    /// #2669: one read of a live session now (ExtensionQuestionsWatch.refresh); false: none ran.
+    var refresh: @Sendable (String) async -> Bool = { await ExtensionQuestionsWatch.shared.refresh($0) }
 
     func session(named name: String) async -> GrantSession? {
         let rows = feeds.rows()
@@ -55,8 +59,12 @@ struct LiveExtensionActionSinks: ExtensionActionSinks {
         return feeds.session(named: name, rows: rows)
     }
 
+    /// #2669: Open in the last read; else one read of the live session now (no read of it yet, or its qids moved at
+    /// the same row count), then Open in that read.
     func isOpen(session: String, qid: String) async -> Bool {
-        await XrayAnswerRoutes.shared.isOpen(session, qid)
+        if await openIn(session, qid) { return true }
+        guard await refresh(session) else { return false }
+        return await openIn(session, qid)
     }
 
     func answer(session: String, qid: String, text: String) async -> ExtensionAnswerResult {

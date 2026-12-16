@@ -70,9 +70,15 @@ final class ExtensionFeedIslandRows: @unchecked Sendable {
 
     /// Each dir's array, sorted by dir.
     func snapshot() -> [Data] { lock.withLock { byDir.sorted { $0.key < $1.key }.map(\.value) } }
+
+    /// #2669: each dir's array with its dir, sorted by dir (ExtensionQuestionsWatch reads a session's dir from it).
+    func snapshotByDir() -> [(dir: String, json: Data)] {
+        lock.withLock { byDir.sorted { $0.key < $1.key }.map { (dir: $0.key, json: $0.value) } }
+    }
 }
 
-/// The questions X-ray's panel last read (XrayPanelModel.questions), by session name. A read that failed (nil) keeps
+/// The questions X-ray's panel last read (XrayPanelModel.questions), and #2669 the reads ExtensionQuestionsWatch runs
+/// for every live session whose row count moved (the later read wins), by session name. A read that failed (nil) keeps
 /// the last list. Thread-safe; the listener runs on the recording thread (main), so it only stores and calls the
 /// listener (the hub hops off main itself). A session no row has any more is dropped at read time by ExtensionFeeds
 /// (#2659), not here.
@@ -429,6 +435,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
     private var poolTicking = false                                // guarded by `lock`
     /// #2663: each record's ledger.changed debounce generation; only the newest wait sends.
     private var ledgerGen: [String: UInt64] = [:]                  // guarded by `lock`
+    /// #2669: setFirstConnectionListener's listener.
+    private var firstConnection: (@Sendable () -> Void)?           // guarded by `lock`
 
     init(feeds: ExtensionFeeds, now: @escaping Clock = { Date().timeIntervalSince1970 },
          schedule: @escaping Schedule = ExtensionFeedHub.dispatchSchedule, hop: Hop? = nil,
@@ -449,14 +457,24 @@ final class ExtensionFeedHub: @unchecked Sendable {
     /// A new connection of record `record`; its id is what `subscribe` and `unregister` take. `holder` (#2622, a Lua
     /// extension's sink): where this connection's holder is read at send time instead of the host's lookup.
     func register(record: String, sink: ExtensionPushSink, holder: (@Sendable () -> GrantHolder?)? = nil) -> UInt64 {
-        lock.withLock {
+        let (id, first, listener): (UInt64, Bool, (@Sendable () -> Void)?) = lock.withLock {
+            let first = subs.isEmpty
             nextID &+= 1
             subs[nextID] = Subscription(record: record, sink: sink,
                                         queue: DispatchQueue(label: "eu.illegible.prosper.extension-push.\(nextID)", qos: .utility),
                                         holder: holder)
-            return nextID
+            return (nextID, first, firstConnection)
         }
+        // #2669: the first connection after none: the questions watch looks at the rows as they are now
+        if first, let listener { hop(listener) }
+        return id
     }
+
+    /// #2669: whether any connection is registered (the questions watch reads only then).
+    var hasConnections: Bool { lock.withLock { !subs.isEmpty } }
+
+    /// #2669: run (on the hub's hop) when a connection registers while none was.
+    func setFirstConnectionListener(_ l: (@Sendable () -> Void)?) { lock.withLock { firstConnection = l } }
 
     func unregister(_ id: UInt64) {
         let ledgerRecord: String? = lock.withLock {

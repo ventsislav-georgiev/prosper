@@ -1,0 +1,76 @@
+{
+ "entry": 2669,
+ "filter": "ExtensionQuestionsWatchTests",
+ "mutants": [
+  {
+   "name": "Q1",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+   "old": "guard case .int(let n)? = v, n >= 0 else { return nil }",
+   "new": "guard case .int(let n)? = v else { return nil }",
+   "expect": "killed"
+  },
+  {
+   "name": "Q2",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+   "old": "guard w() else { return [] }",
+   "new": "guard w() || true else { return [] }",
+   "expect": "killed"
+  },
+  {
+   "name": "Q3",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+   "old": "counts = counts.filter { seen[$0.key]?.count != nil }",
+   "new": "counts = counts.filter { _ in true }",
+   "expect": "killed"
+  },
+  {
+   "name": "Q4",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+   "old": "guard last != n, last != nil || n > 0 else { continue }",
+   "new": "guard last != nil || n > 0 else { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "Q5",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+   "old": "guard last != n, last != nil || n > 0 else { continue }",
+   "new": "guard last != n else { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "Q6",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+   "old": "if reading.contains(name) { again.insert(name); continue }",
+   "new": "if reading.contains(name) { continue }",
+   "expect": "killed"
+  },
+  {
+   "name": "Q7",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+   "old": "if again.remove(name) != nil, let dir = dirs[name] {",
+   "new": "if again.remove(name) != nil && false, let dir = dirs[name] {",
+   "expect": "killed"
+  },
+  {
+   "name": "Q8",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionActions.swift",
+   "old": "guard await refresh(session) else { return false }",
+   "new": "guard false else { return false }",
+   "expect": "killed"
+  },
+  {
+   "name": "Q9",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "if first, let listener { hop(listener) }",
+   "new": "if let listener { hop(listener) }",
+   "expect": "killed"
+  },
+  {
+   "name": "Q10",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionQuestions.swift",
+   "old": "guard XrayPanels.questionsTab(), let dch = XrayPanels.dch() else { return nil }",
+   "new": "guard let dch = XrayPanels.dch() else { return nil }",
+   "expect": "killed"
+  }
+ ]
+}

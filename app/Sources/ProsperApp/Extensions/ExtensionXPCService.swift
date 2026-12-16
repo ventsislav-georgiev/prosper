@@ -683,7 +683,15 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
         }
         let host = ExtensionXPCHost(dispatch: dispatch, hub: hub, terminals: terminals)
         hub.setHolderLookup { [weak host] id in host?.holder(id) }
-        ExtensionFeedIslandRows.shared.setListener { [weak hub] in hub?.sessionsDidChange() }
+        // #2669: a row count of open questions that moves reads that session's questions (ExtensionQuestionsWatch), while
+        // some connection is registered; the first connection looks at the rows as they are
+        let watch = ExtensionQuestionsWatch.shared
+        watch.setWanted { [weak hub] in hub?.hasConnections ?? false }
+        hub.setFirstConnectionListener { watch.rowsChanged(ExtensionFeedIslandRows.shared.snapshotByDir()) }
+        ExtensionFeedIslandRows.shared.setListener { [weak hub] in
+            hub?.sessionsDidChange()
+            watch.rowsChanged(ExtensionFeedIslandRows.shared.snapshotByDir())
+        }
         ExtensionFeedXrayQuestions.shared.setListener { [weak hub] session in hub?.questionsDidChange(session) }
         return host
     }()

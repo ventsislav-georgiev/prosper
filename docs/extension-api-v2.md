@@ -305,7 +305,7 @@ grant returns `nil, "not_granted"`, the same pattern as today's refused calls (P
 | --- | --- | --- | --- | --- |
 | `sessions.list` / `sessions.changed` | `{rows:[SessionRow]}`, always the whole list | pull, and push on every list change | `feed.sessions` | push coalesced to ≤ 4/s; ≤ 2,000 rows; strings ≤ 4 KB |
 | `sessions.state` (event only) | `{name, from, to, reason, at}` | push | `feed.sessions` | ≤ 20/s per extension |
-| `questions.list{session?}` / `questions.changed` | `{session, questions:[{qid, text, asker, options:[String], asked_at, state}]}` | pull, and push when X-ray re-reads | `feed.questions` | text ≤ 8 KB; ≤ 200 per session |
+| `questions.list{session?}` / `questions.changed` | `{session, questions:[{qid, text, asker, options:[String], asked_at, state}]}` | pull, and push when the stored list changes (an X-ray read or a session's open count moving, #2669) | `feed.questions` | text ≤ 8 KB; ≤ 200 per session |
 | `prs.list{session?}` / `prs.changed` | `{session, prs:[{url, repo, number, title, state, mergeable, checks}]}` from the row's `meta.prs` | pull and push | `feed.prs` | ≤ 100 per session |
 | `refs.list{session}` | `{session, refs:[{kind: file\|pull\|issue\|ticket\|commit\|url, value, defined, count}]}` | pull | `feed.files` | ≤ 500 refs; one call per session per 2 s (built, #2631: PA:Extensions/ExtensionFiles.swift `refsList`, the Refs tab's `--json` read through ControlXray.reader, parsed by XrayRefs.parse; refs into `~/.claude` left out) |
 | `files.open{session, path}` | a read-only `FileHandle` over XPC (Lua: `host.fs.read` rules, 1 MiB text) | pull | `feed.files` | the path must be one of that session's refs, must exist, and must not be a secret path (P:extensions.md:421); 8 open at once (built, #2631: PA:Extensions/ExtensionFiles.swift `open`; the handle comes back through ProsperExtensionHostXPC `open(_:reply:)`, P:app/ExtensionKit/Sources/ProsperExtensionKit/XPCContract.swift, never over `send`; a handle counts as open until its connection ends; a mode (b) app calls it as `ProsperExtensionSession.open(path:session:)`, #2668, which returns the result and the `FileHandle`; Lua `host.feed` does not serve it yet) |
@@ -323,17 +323,24 @@ clients, passive_clients, cols, rows`, plus `host` for a remote session. Two fie
 `transcript_path` and every `*_session_id`. They point into `~/.claude`, which is never exposed (section 6).
 `meta` passes through as dch sends it, so a new dch field reaches extensions without a Prosper release.
 
-`questions.list` and `questions.changed` cover only the sessions whose X-ray Questions tab Prosper has read while
-the X-ray panel was open (PA:Extensions/ExtensionFeeds.swift, `ExtensionFeedXrayQuestions`). A session whose
-questions were never opened there has none in the feed, even when it has open questions, and a later change to them
-is not pushed until X-ray reads them again. A session that no `sessions.list` row names any more (it ended, or the
-island stopped reading its socket dir) is dropped from both. A source that covers every session is not built yet.
+`questions.list` and `questions.changed` cover every live session the `sessions.list` rows name, whether or not its
+X-ray Questions tab was ever opened (#2669, PA:Extensions/ExtensionQuestions.swift, `ExtensionQuestionsWatch`). The
+trigger is the row's `questions` key (dch 1.217 and later: the session's open questions, counted by dch's own
+background run, which the island already reads): when that count changes, or is first seen above 0, Prosper runs
+X-ray's own `--questions` read of that one session off the main thread, and stores the answer where X-ray's panel
+stores its reads (PA:Extensions/ExtensionFeeds.swift, `ExtensionFeedXrayQuestions`); the later read of the two wins,
+and `questions.changed` is pushed only when the stored list changed. No timer of its own runs: reads happen only while
+at least one extension connection is open, at most one at a time per session. A session whose dch sends no
+`questions` key (no `questions_command`, an older dch) is covered only by X-ray's own reads, as before. A change of
+questions that keeps the same open count is not seen until the count moves or X-ray reads that session. A session
+that no `sessions.list` row names any more (it ended, or the island stopped reading its socket dir) is dropped from
+both, and is read again if it comes back.
 
 ### Actions
 
 | Op | Args | Result | Grant | Limits and checks |
 | --- | --- | --- | --- | --- |
-| `questions.answer` | `{session, qid, text}` | `{delivered:true}` or an error | `act.answer` | runs X-ray's own answer path, `dch --xray <n> --answer <qid> - --json --notify <asker>` with the text on stdin (PA:AgentWindow/XrayAnswer.swift:9-12); text ≤ 4000 bytes (X-ray's own cap); ≤ 10/min; the qid must be open in the latest `questions.list` |
+| `questions.answer` | `{session, qid, text}` | `{delivered:true}` or an error | `act.answer` | runs X-ray's own answer path, `dch --xray <n> --answer <qid> - --json --notify <asker>` with the text on stdin (PA:AgentWindow/XrayAnswer.swift:9-12); text ≤ 4000 bytes (X-ray's own cap); ≤ 10/min; the qid must be open in the latest `questions.list`; when it is not, Prosper reads that live session's questions once more before it answers `not_found` (#2669) |
 | `sessions.start` | `{name, cwd, harness: claude\|codex\|shell, group?, host?}` | `{name}` | `act.sessions.start` | the same path as `ctl sessions.new` (PA:Control/ControlSessions.swift:424); `cwd` must be an existing directory and not a secret path; ≤ 6/min. No free-form command: an arbitrary argv would be the System Access tier under another name |
 | `sessions.stop` | `{name}` | `{stopped:true}` | `act.sessions.stop` | named sessions only, never all (PA:AgentIsland/AgentIslandActions.swift:1110-1111); ≤ 6/min; no undo, which the enable sheet says |
 | `terminal.attach` | section 5 | a stream id | `terminal.read`, plus `terminal.write` for active | section 5 |
