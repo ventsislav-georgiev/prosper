@@ -1125,7 +1125,7 @@ final class EngineHostTests: XCTestCase {
     static let uiFreeFiles = ["SessionBackend/SessionBackendApp.swift", "../ProsperDCH/AgentSession.swift",   // #2689: ProsperDCH
                               "../ProsperEngineKernel/SessionBackend.swift", "../ProsperDCH/DchBackends.swift",   // #2690
                               "../ProsperDCH/LoginPath.swift",
-                              "AgentIsland/AgentIslandPoller.swift", "AgentIsland/SessionFeed.swift",
+                              "../ProsperDCH/AgentIslandPoller.swift", "../ProsperDCH/SessionFeed.swift",   // #2694
                               "AgentIsland/AgentIslandCommands.swift", "AgentIsland/AgentIslandActions.swift",
                               "../ProsperDCH/DchCommand.swift", "../ProsperDCH/DchListRow.swift"]
     static let uiOnlyNames = #"\b(NSView|NSWindow|NSColor|Color|View|AgentTerminalController|XrayPanels|AgentIslandController)\b"#

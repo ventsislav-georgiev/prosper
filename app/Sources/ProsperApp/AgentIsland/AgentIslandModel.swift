@@ -120,11 +120,7 @@ enum AgentIsland {
     static func sorted(_ sessions: [AgentSession], by order: AgentIslandSort = .activity) -> [AgentSession] {
         switch order {
         case .activity:
-            sessions.sorted {
-                if $0.state != $1.state { return $0.state < $1.state }
-                if $0.activity != $1.activity { return $0.activity > $1.activity }
-                return ($0.key.name, $0.key.dir) < ($1.key.name, $1.key.dir)
-            }
+            AgentIslandPoller.sorted(sessions)   // #2694: ProsperDCH's, the poller's published order
         case .name:
             sessions.sorted {
                 let c = $0.title.localizedStandardCompare($1.title)

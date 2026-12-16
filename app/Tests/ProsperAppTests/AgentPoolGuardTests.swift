@@ -90,7 +90,10 @@ final class AgentPoolGuardTests: XCTestCase {
         // #2690: ProsperDCH too (AgentPool reaches DCH through its env contributors, never the other way).
         let dch = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperDCH"))
         XCTAssertTrue(dch.contains { $0.lastPathComponent == "DchCommand.swift" }, "the guard read ProsperDCH's sources")
-        for f in swiftFiles(under: sourcesDir) + kernel + dch where !f.path.contains("/AgentPool/") {
+        // #2694: ProsperShortcuts too (a component of its own; it never reaches the pool).
+        let shortcuts = swiftFiles(under: sourcesDir.deletingLastPathComponent().appendingPathComponent("ProsperShortcuts"))
+        XCTAssertTrue(shortcuts.contains { $0.lastPathComponent == "KeyCombo.swift" }, "the guard read ProsperShortcuts' sources")
+        for f in swiftFiles(under: sourcesDir) + kernel + dch + shortcuts where !f.path.contains("/AgentPool/") {
             let text = try String(contentsOf: f, encoding: .utf8)
             for m in symbol.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 hits.insert("\(f.lastPathComponent): \((text as NSString).substring(with: m.range))")

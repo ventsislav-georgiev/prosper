@@ -72,8 +72,12 @@ final class ExtensionReservedIDTests: XCTestCase {
         let dch = (fm.enumerator(at: sources.deletingLastPathComponent().appendingPathComponent("ProsperDCH"), includingPropertiesForKeys: nil)?
             .allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
         XCTAssertTrue(dch.contains { $0.lastPathComponent == "DchCommand.swift" }, "the scan read ProsperDCH's sources")
+        // #2694: ProsperShortcuts' too.
+        let shortcuts = (fm.enumerator(at: sources.deletingLastPathComponent().appendingPathComponent("ProsperShortcuts"), includingPropertiesForKeys: nil)?
+            .allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(shortcuts.contains { $0.lastPathComponent == "KeyCombo.swift" }, "the scan read ProsperShortcuts' sources")
         let app = (fm.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
-        for url in app + kernel + dch where url.pathExtension == "swift" {
+        for url in app + kernel + dch + shortcuts where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
                 .filter { !$0.drop(while: { $0 == " " }).hasPrefix("//") }.joined(separator: "\n")
             for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {

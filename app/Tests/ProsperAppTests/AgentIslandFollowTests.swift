@@ -7,6 +7,9 @@ import XCTest
 /// fork. Every child is a fake handed in through AgentIslandPoller's followStart seam: no dch runs, no window is
 /// ordered front, every fixture dir comes from tempDir().
 final class AgentIslandFollowTests: XCTestCase {
+    /// #2694: the poller's parseLine default is ProsperDCH's seam; the app's parse (AgentIsland.followed) is wired here.
+    override func setUp() { super.setUp(); installFeedUntilTeardown() }
+
     private let notched = AgentIslandGeometry.make(
         frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 950),
         topLeft: CGRect(x: 0, y: 950, width: 663.5, height: 32), topRight: CGRect(x: 848.5, y: 950, width: 663.5, height: 32),

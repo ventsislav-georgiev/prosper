@@ -1,25 +1,28 @@
 import Foundation
 import os
 
+// #2694: moved whole from ProsperApp/AgentWindow (the island poller and the Agents window both start it).
 // #1555: `dch --ls-json --remote --follow` (dch >= 1.62.0, README "Following the list" at v1.99.0): the whole remote
 // list once, then again as one complete line per change, until SIGTERM or the reader closes the pipe. A pipe reader,
 // never a pty. The window model holds one while it is shown; tests hand it a fake through AgentWindowModel's seam.
 
 /// A running follow child; `stop` ends it (its own recorded pid only, never once it was reaped).
-protocol AgentRemoteFollowHandle: AnyObject {
+package protocol AgentRemoteFollowHandle: AnyObject {
     func stop()
 }
 
 /// Splits the follow stream into complete lines: a line cut across reads waits for its newline.
 /// A line longer than `maxPending` bytes is dropped up to and including its newline (the remote list is outside data).
-struct AgentRemoteFollowLines {
+package struct AgentRemoteFollowLines {
     /// 1 MiB, the cap the other bounded readers use (TOMLGuard.maxBytes); no shared dch-reader constant exists.
-    static let maxPending = 1 << 20
-    private(set) var pending = Data()
+    package static let maxPending = 1 << 20
+    package private(set) var pending = Data()
     private var dropping = false
 
+    package init() {}
+
     /// Every line `chunk` completes, in order, without its "\n"; the cut tail (at most `maxPending`) is kept for the next chunk.
-    mutating func append(_ chunk: Data) -> [Data] {
+    package mutating func append(_ chunk: Data) -> [Data] {
         var lines: [Data] = []
         var rest = chunk[...]
         while true {
@@ -44,14 +47,14 @@ struct AgentRemoteFollowLines {
 }
 
 /// The real follow child: `dch <args>` with stdout on a pipe read on its own thread, stderr to /dev/null.
-final class AgentRemoteFollowChild: AgentRemoteFollowHandle, @unchecked Sendable {
+package final class AgentRemoteFollowChild: AgentRemoteFollowHandle, @unchecked Sendable {
     private let lock = NSLock()
     private var pid: pid_t?
     private var reaped = false
     private let process = Process()
 
     /// nil when it could not start. `onData` gets each stdout chunk and then `onExit` its status, both on main, in order.
-    static func start(path: String, args: [String], env: [String: String],
+    package static func start(path: String, args: [String], env: [String: String],
                       onData: @escaping @MainActor @Sendable (Data) -> Void,
                       onExit: @escaping @MainActor @Sendable (Int32) -> Void) -> AgentRemoteFollowChild? {
         start(path: path, args: args, env: env, queue: .main,
@@ -59,7 +62,7 @@ final class AgentRemoteFollowChild: AgentRemoteFollowHandle, @unchecked Sendable
     }
 
     /// #2163: the same, with each chunk and the exit on `queue` (serial: in order), so the reader parses off main.
-    static func start(path: String, args: [String], env: [String: String], queue: DispatchQueue,
+    package static func start(path: String, args: [String], env: [String: String], queue: DispatchQueue,
                       onData: @escaping @Sendable (Data) -> Void,
                       onExit: @escaping @Sendable (Int32) -> Void) -> AgentRemoteFollowChild? {
         let child = AgentRemoteFollowChild(), p = child.process, pipe = Pipe()
@@ -93,12 +96,12 @@ final class AgentRemoteFollowChild: AgentRemoteFollowHandle, @unchecked Sendable
     private static let running = OSAllocatedUnfairLock<[ObjectIdentifier: AgentRemoteFollowChild]>(initialState: [:])
 
     /// #2163: quit (applicationWillTerminate): every live follow child gets its SIGTERM.
-    static func stopAll() {
+    package static func stopAll() {
         for child in running.withLock({ Array($0.values) }) { child.stop() }
     }
 
     /// SIGTERM to the recorded pid, once, and only while it was not reaped (a reaped pid may be reused).
-    func stop() {
+    package func stop() {
         let target: pid_t? = lock.withLock {
             defer { pid = nil }
             return reaped ? nil : pid

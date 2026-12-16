@@ -81,14 +81,14 @@
   },
   {
    "name": "B12",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
+   "file": "app/Sources/ProsperDCH/AgentIslandPoller.swift",
    "old": "if listOnly() { return listOnlyTick(dirs, force: force) }",
    "new": "_ = listOnly()",
    "expect": "killed"
   },
   {
    "name": "B13",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
+   "file": "app/Sources/ProsperDCH/AgentIslandPoller.swift",
    "old": "listOnlyAt.map({ t - $0 >= AgentPollGate.floor })",
    "new": "listOnlyAt.map({ t - $0 >= 0 })",
    "expect": "killed"

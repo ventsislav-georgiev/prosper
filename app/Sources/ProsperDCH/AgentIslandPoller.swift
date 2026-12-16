@@ -1,38 +1,49 @@
 // Agent Island (#474): the no-fork poll gate and the poller (#2642: moved out of AgentIslandModel.swift, no UI).
+// #2694 (step 5c2): moved whole into ProsperDCH; what it read from ProsperApp is the seams below (AgentIslandPoller.liveDirs,
+// listSessions, parseFollowLine, pruneFeeds), which ProsperDCHWiring.install() sets at launch.
 
 import Foundation
-import ProsperDCH
 
 // MARK: - Poll gate
 
 /// Mtimes of one session's sidecars: output (.act), a hook's reported state
 /// (.state, where "done" always wins), the alias (.alias, the title) and
 /// `dch --meta`'s PRs (.meta, #506).
-struct AgentSidecarStamp: Equatable {
-    var act: TimeInterval?
-    var state: TimeInterval?
-    var alias: TimeInterval?
-    var meta: TimeInterval?
+package struct AgentSidecarStamp: Equatable {
+    package var act: TimeInterval?
+    package var state: TimeInterval?
+    package var alias: TimeInterval?
+    package var meta: TimeInterval?
     /// #768 (QA #607 INFO-2): the master's version stamp; `dch --restart` rewrites only this.
-    var ver: TimeInterval?
+    package var ver: TimeInterval?
+
+    /// #2694: the memberwise init, spelled out for `package` access (the same labels and nil defaults).
+    package init(act: TimeInterval? = nil, state: TimeInterval? = nil, alias: TimeInterval? = nil, meta: TimeInterval? = nil,
+                 ver: TimeInterval? = nil) {
+        self.act = act
+        self.state = state
+        self.alias = alias
+        self.meta = meta
+        self.ver = ver
+    }
 }
 
-typealias AgentDirSnapshot = [AgentSessionKey: AgentSidecarStamp]
+package typealias AgentDirSnapshot = [AgentSessionKey: AgentSidecarStamp]
 
 /// stat-only view of the socket dirs. readdir runs only when a dir's own mtime
 /// moved (create/unlink: a session, a client, a new sidecar); a sidecar's
 /// futimens leaves the dir alone, so the sidecars of known sessions are stat'd
 /// every tick — about 4 stats per session per second, no fork.
-final class AgentDirScanner {
+package final class AgentDirScanner {
     private var cache: [String: (mtime: TimeInterval, names: [String])] = [:]
     /// The readdir; tests count it.
     private let readDir: (String) -> [String]
 
-    init(readDir: @escaping (String) -> [String] = { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }) {
+    package init(readDir: @escaping (String) -> [String] = { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }) {
         self.readDir = readDir
     }
 
-    func scan(_ dirs: [String]) -> AgentDirSnapshot {
+    package func scan(_ dirs: [String]) -> AgentDirSnapshot {
         var snap: AgentDirSnapshot = [:]
         for dir in dirs {
             for name in names(dir) ?? [] {
@@ -49,7 +60,7 @@ final class AgentDirScanner {
 
     /// #1185: each dir's session names (its .sock files) and nothing else: one stat of the dir, a readdir only
     /// when its mtime moved; no sidecar is stat'd. A dir that does not exist is absent.
-    func socks(_ dirs: [String]) -> [String: Set<String>] {
+    package func socks(_ dirs: [String]) -> [String: Set<String>] {
         var out: [String: Set<String>] = [:]
         for dir in dirs { out[dir] = names(dir).map(Set.init) }
         cache = cache.filter { dirs.contains($0.key) }
@@ -68,7 +79,7 @@ final class AgentDirScanner {
     }
 
     /// #2690: DchCommand.mtime's (ProsperDCH).
-    static func mtime(_ path: String) -> TimeInterval? { DchCommand.mtime(path) }
+    package static func mtime(_ path: String) -> TimeInterval? { DchCommand.mtime(path) }
 }
 
 /// When to fork `dch --ls-json`. Clock is wall time, the same clock as the mtimes.
@@ -77,32 +88,34 @@ final class AgentDirScanner {
 /// working); a working one is re-read once its output has been quiet `trailing` s
 /// (a prompt that just rendered) and at dch's idle flip. Everything else (.state,
 /// .alias, .meta, a session coming or going) forks as before.
-struct AgentPollGate {
-    static let floor: TimeInterval = 2       // never more often
-    static let backstop: TimeInterval = 30   // never less often while sessions exist
-    static let hiddenBackstop: TimeInterval = 60   // display asleep or screen locked
-    static let trailing: TimeInterval = 2    // re-read after a change: a blocker can be mid-render
+package struct AgentPollGate {
+    package static let floor: TimeInterval = 2       // never more often
+    package static let backstop: TimeInterval = 30   // never less often while sessions exist
+    package static let hiddenBackstop: TimeInterval = 60   // display asleep or screen locked
+    package static let trailing: TimeInterval = 2    // re-read after a change: a blocker can be mid-render
     /// QA #607 F1: a working session that keeps printing (a spinner, subagents under a
     /// prompt) is never quiet, and dch finds a prompt on the screen with no sidecar
     /// change, so it is re-listed at least this often while it prints, hidden or not.
     /// 6 s = dch's 5 s working window + 1: a needs-you under a busy pane shows within
     /// about 6 s, at 10 forks/min per dir instead of 30 before #768.
-    static let printingCap: TimeInterval = 6
+    package static let printingCap: TimeInterval = 6
     /// dch says "working" while now - act <= 5 s (whole seconds), so a session
     /// that stops printing turns idle at floor(act) + 6 without touching a file.
-    static let idleAfter: TimeInterval = 6
+    package static let idleAfter: TimeInterval = 6
 
-    private(set) var lastFetch: TimeInterval?
+    package private(set) var lastFetch: TimeInterval?
     private var seen: AgentDirSnapshot?
     private var states: [AgentSessionKey: AgentState] = [:]
     private var trailingAt: TimeInterval?
+
+    package init() {}
 
     /// The snapshot with each .act reduced to whether it exists.
     private static func shape(_ snap: AgentDirSnapshot) -> AgentDirSnapshot {
         snap.mapValues { var s = $0; s.act = s.act.map { _ in 0 }; return s }
     }
 
-    func shouldFetch(_ snap: AgentDirSnapshot, now: TimeInterval, hidden: Bool = false) -> Bool {
+    package func shouldFetch(_ snap: AgentDirSnapshot, now: TimeInterval, hidden: Bool = false) -> Bool {
         guard let last = lastFetch, let seen else { return true }
         guard now - last >= Self.floor else { return false }
         if now - last >= (hidden ? Self.hiddenBackstop : Self.backstop) { return true }
@@ -126,7 +139,7 @@ struct AgentPollGate {
         return false
     }
 
-    mutating func didFetch(_ snap: AgentDirSnapshot, sessions: [AgentSession], now: TimeInterval) {
+    package mutating func didFetch(_ snap: AgentDirSnapshot, sessions: [AgentSession], now: TimeInterval) {
         let changed = seen.map { Self.shape(snap) != Self.shape($0) } ?? true
         trailingAt = changed ? now + Self.trailing : nil
         states = Dictionary(sessions.map { ($0.key, $0.state) }, uniquingKeysWith: { a, _ in a })
@@ -137,7 +150,7 @@ struct AgentPollGate {
 
 /// One tick = one stat scan and, when the gate says so, one listing. Runs on
 /// the controller's poll queue only (hence unchecked Sendable).
-final class AgentIslandPoller: @unchecked Sendable {
+package final class AgentIslandPoller: @unchecked Sendable {
     private let now: () -> TimeInterval
     private let dirs: () -> [String]
     /// The dirs to list and the last fetched sessions (kept for a dir whose list timed out).
@@ -147,21 +160,21 @@ final class AgentIslandPoller: @unchecked Sendable {
     private var fetched: [AgentSession] = []
     private var published: [AgentSession]?
     /// #768: display asleep or screen locked (the controller's ScreenGate): the longer backstop.
-    var hidden = false
+    package var hidden = false
     /// QA #606 INFO-6: the dirs the last tick read; poll queue only.
-    private(set) var listedDirs: [String] = []
+    package private(set) var listedDirs: [String] = []
 
     // MARK: #2163 the follow stream
 
     /// Starts `dch --ls-json --follow` for one dir; chunks and then the exit status arrive on `queue`, in order. nil: it
     /// did not start (retried after the backoff, the poll covers the dir). None under XCTest: tests pass a fake.
-    typealias FollowStart = (_ dir: String, _ queue: DispatchQueue, _ onData: @escaping @Sendable (Data) -> Void,
+    package typealias FollowStart = (_ dir: String, _ queue: DispatchQueue, _ onData: @escaping @Sendable (Data) -> Void,
                              _ onExit: @escaping @Sendable (Int32) -> Void) -> AgentRemoteFollowHandle?
-    static let followArgs = DchCommand.followArgs   // #2690: ProsperDCH's, which DchBackend reads
+    package static let followArgs = DchCommand.followArgs   // #2690: ProsperDCH's, which DchBackend reads
     /// The restart delay after an exit: 1 s, doubling to 30 s; a child that lived `followSettled` starts it over.
-    static let followFirstDelay: TimeInterval = 1, followMaxDelay: TimeInterval = 30, followSettled: TimeInterval = 30
+    package static let followFirstDelay: TimeInterval = 1, followMaxDelay: TimeInterval = 30, followSettled: TimeInterval = 30
     /// The controller's poll queue and its publish sink (the same one a tick's list goes to); nil: poll only.
-    var stream: (queue: DispatchQueue, publish: @Sendable ([AgentSession], [String]) -> Void)?
+    package var stream: (queue: DispatchQueue, publish: @Sendable ([AgentSession], [String]) -> Void)?
     private let followStart: FollowStart
     /// #2494: true while the session backend answers liveness and activity from `list` only (Q5).
     private let listOnly: () -> Bool
@@ -187,22 +200,37 @@ final class AgentIslandPoller: @unchecked Sendable {
     /// After stopFollows (island off): nothing starts again.
     private var followsStopped = false
     /// Work counters (tests and the perf rows): children started, stream lines split out, lines parsed, polls (list calls).
-    private(set) var followStarts = 0, streamLines = 0, streamParses = 0, polls = 0
+    package private(set) var followStarts = 0, streamLines = 0, streamParses = 0, polls = 0
 
-    init(now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
-         dirs: @escaping () -> [String] = AgentIsland.liveSocketDirs,
-         list: @escaping ([String], [AgentSession]) -> [AgentSession] = { AgentIsland.listed(dirs: $0, keeping: $1) },
+    // MARK: #2694 the seams ProsperApp sets (ProsperDCHWiring.installFeed, from install() at launch)
+
+    /// AgentIsland.liveSocketDirs (the "Show sessions" pick and isolation, ProsperApp's AgentIslandSource). The default
+    /// is no dir: nothing listed, no fork.
+    nonisolated(unsafe) package static var liveDirs: @Sendable () -> [String] = { [] }
+    /// AgentIsland.listed (rows mapped to sessions with ProsperApp's model, transcript and count readers). The default
+    /// lists nothing.
+    nonisolated(unsafe) package static var listSessions: @Sendable (_ dirs: [String], _ previous: [AgentSession]) -> [AgentSession] = { _, _ in [] }
+    /// AgentIsland.followed (a follow line mapped as `listSessions` maps a poll). The default is nil, a bad line: the
+    /// dir keeps its rows.
+    nonisolated(unsafe) package static var parseFollowLine: @Sendable (_ line: Data, _ dir: String, _ previous: [AgentSession]) -> [AgentSession]? = { _, _, _ in nil }
+    /// ExtensionFeedIslandRows.shared.prune (#2659: a dir no longer read leaves the extension feeds). The default does
+    /// nothing.
+    nonisolated(unsafe) package static var pruneFeeds: @Sendable (_ dirs: [String]) -> Void = { _ in }
+
+    package init(now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
+         dirs: @escaping () -> [String] = { AgentIslandPoller.liveDirs() },
+         list: @escaping ([String], [AgentSession]) -> [AgentSession] = { AgentIslandPoller.listSessions($0, $1) },
          followStart: @escaping FollowStart = { dir, queue, onData, onExit in
              NSClassFromString("XCTestCase") != nil ? nil
                  : AgentRemoteFollowChild.start(path: DchCommand.dchPath, args: AgentIslandPoller.followArgs,
-                                                env: AgentIsland.listEnv(dir: dir), queue: queue, onData: onData, onExit: onExit)
+                                                env: DchCommand.listEnv(dir: dir), queue: queue, onData: onData, onExit: onExit)
          },
          followBinary: @escaping () -> String = {
              let p = DchCommand.dchPath
              return "\(p) \(AgentDirScanner.mtime(p) ?? 0)"
          },
          parseLine: @escaping (Data, String, [AgentSession]) -> [AgentSession]? = {
-             AgentIsland.followed($0, dir: $1, keeping: $2)
+             AgentIslandPoller.parseFollowLine($0, $1, $2)
          },
          listOnly: @escaping () -> Bool = { !SessionBackends.current.sideChannels }) {
         self.listOnly = listOnly
@@ -217,10 +245,10 @@ final class AgentIslandPoller: @unchecked Sendable {
     /// The sorted sessions when they differ from the last tick's, else nil.
     /// #2105: `force` (a user's dch action, never the timer): list now past the gate (a `.group` file is no sidecar
     /// the gate stats) and return the list even when unchanged, so a local placement it does not show is undone.
-    func tick(force: Bool = false) -> [AgentSession]? {
+    package func tick(force: Bool = false) -> [AgentSession]? {
         let dirs = dirs()
         listedDirs = dirs
-        ExtensionFeedIslandRows.shared.prune(keeping: dirs)   // #2659: a dir no longer read leaves the extension feeds
+        Self.pruneFeeds(dirs)   // #2659: a dir no longer read leaves the extension feeds
         if listOnly() { return listOnlyTick(dirs, force: force) }
         listOnlyAt = nil
         let snap = scanner.scan(dirs)
@@ -264,7 +292,7 @@ final class AgentIslandPoller: @unchecked Sendable {
     /// The published list from `fetched`: nil when it is unchanged (unless forced).
     private func publish(_ snap: AgentDirSnapshot, force: Bool = false) -> [AgentSession]? {
         // A session whose socket is gone drops at once; ages come from the stat.
-        let current = AgentIsland.sorted(fetched.compactMap { s in
+        let current = Self.sorted(fetched.compactMap { s in
             guard let stamp = snap[s.key] else { return nil }
             var s = s
             if let act = stamp.act { s.activity = act.rounded(.down) }
@@ -341,8 +369,18 @@ final class AgentIslandPoller: @unchecked Sendable {
     }
 
     /// Island off or rebuilt: every child stopped by its own pid; late chunks and exits are dropped.
-    func stopFollows() {
+    package func stopFollows() {
         followsStopped = true
         for dir in Array(follows.keys) { endFollow(dir) }
+    }
+
+    /// #2694: the published order, AgentIsland.sorted's `.activity` (moved here; the island's sort forwards to it):
+    /// blocked, working, done, idle; newest activity first inside a group, then name and dir.
+    package static func sorted(_ sessions: [AgentSession]) -> [AgentSession] {
+        sessions.sorted {
+            if $0.state != $1.state { return $0.state < $1.state }
+            if $0.activity != $1.activity { return $0.activity > $1.activity }
+            return ($0.key.name, $0.key.dir) < ($1.key.name, $1.key.dir)
+        }
     }
 }

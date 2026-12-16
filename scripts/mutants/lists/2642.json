@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2642-feed-land-no-stop-guard",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        guard timer != nil else { return }   // a tick that raced stop()",
    "new": "        _ = timer",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2642-feed-land-skips-rename-overlay",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        let sessions = withMoved(withSent(sessions))",
    "new": "        let sessions = withMoved(sessions)",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2642-feed-land-keeps-old-list",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        self.sessions = sessions\n",
    "new": "",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2642-feed-land-keeps-old-dirs",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        listedDirs = dirs\n",
    "new": "",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "2642-feed-observer-twice",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        onList?(sessions, dirs)",
    "new": "        onList?(sessions, dirs); onList?(sessions, dirs)",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2642-feed-stop-keeps-list",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        sessions = []\n",
    "new": "",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "2642-feed-stop-keeps-rename-overlay",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        sessions = []\n        sentAliases = [:]\n",
    "new": "        sessions = []\n",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "2642-feed-stop-keeps-follows",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        if let poller { queue.async { poller.stopFollows() } }",
    "new": "        if let poller { _ = poller }",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "2642-feed-hidden-not-pushed",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "        if let poller { queue.async { poller.hidden = hidden } }",
    "new": "        _ = hidden",
    "expect": "killed",
@@ -76,7 +76,7 @@
   },
   {
    "name": "2642-feed-rowdata-empty",
-   "file": "app/Sources/ProsperApp/AgentIsland/SessionFeed.swift",
+   "file": "app/Sources/ProsperApp/SessionBackend/SessionBackendApp.swift",
    "old": "    nonisolated static func rowData() -> [Data] { ExtensionFeedIslandRows.shared.snapshot() }",
    "new": "    nonisolated static func rowData() -> [Data] { [] }",
    "expect": "killed",

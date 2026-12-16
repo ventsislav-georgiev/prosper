@@ -36,11 +36,12 @@ final class PasteboardScratchTests: XCTestCase {
         let languages: Set<String> = ["swift", "m", "mm", "c", "h", "lua", "js"]
         var urls = (FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL]) ?? []
         urls.append(app.appendingPathComponent("plugin-host/plugin-host.js"))
-        var offending: [String] = [], scanned = 0, kernel = 0, dch = 0
+        var offending: [String] = [], scanned = 0, kernel = 0, dch = 0, shortcuts = 0
         for url in urls where languages.contains(url.pathExtension) {
             scanned += 1
             if url.path.contains("/Sources/ProsperEngineKernel/") { kernel += 1 }
             if url.path.contains("/Sources/ProsperDCH/") { dch += 1 }   // #2690
+            if url.path.contains("/Sources/ProsperShortcuts/") { shortcuts += 1 }   // #2694
             let text = try String(contentsOf: url, encoding: .utf8)
             guard !url.path.hasSuffix("ProsperApp/Pasteboard.swift") else { continue }
             for n in Self.offendingLines(in: text, rule: rule) {
@@ -50,6 +51,7 @@ final class PasteboardScratchTests: XCTestCase {
         XCTAssertGreaterThan(scanned, 10, "scan found no sources at \(sources.path)")
         XCTAssertGreaterThan(kernel, 0, "#2681: the scan read the engine kernel's sources")
         XCTAssertGreaterThan(dch, 0, "#2690: the scan read ProsperDCH's sources")
+        XCTAssertGreaterThan(shortcuts, 0, "#2694: the scan read ProsperShortcuts' sources")
         XCTAssertEqual(offending, [])
     }
 

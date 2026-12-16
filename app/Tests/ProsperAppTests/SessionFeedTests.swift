@@ -8,6 +8,9 @@ import XCTest
 /// refresh list.
 @MainActor
 final class SessionFeedTests: XCTestCase {
+    /// #2694: the poller's prune is ProsperDCH's seam (testRowDataReadsTheRowsThePollerKept needs the app's).
+    override func setUp() { super.setUp(); installFeedUntilTeardown() }
+
     final class Rows: @unchecked Sendable {
         private let lock = NSLock()
         private var rows: [AgentSession] = []

@@ -32,28 +32,28 @@
   },
   {
    "name": "overlay-ignores-was",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "guard let m = moved[s.key], s.group == m.was.group, s.groupManual == m.was.manual else",
    "new": "guard let m = moved[s.key] else",
    "expect": "killed"
   },
   {
    "name": "overlay-ignores-manual",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandActions.swift",
+   "file": "app/Sources/ProsperDCH/SessionFeed.swift",
    "old": "s.group == m.was.group, s.groupManual == m.was.manual else",
    "new": "s.group == m.was.group else",
    "expect": "killed"
   },
   {
    "name": "force-keeps-gate",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
+   "file": "app/Sources/ProsperDCH/AgentIslandPoller.swift",
    "old": "if !polled.isEmpty, force || gate.shouldFetch(",
    "new": "if !polled.isEmpty, gate.shouldFetch(",
    "expect": "killed"
   },
   {
    "name": "force-drops-unchanged",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandPoller.swift",
+   "file": "app/Sources/ProsperDCH/AgentIslandPoller.swift",
    "old": "guard force || current != published else { return nil }",
    "new": "guard current != published else { return nil }",
    "expect": "killed"

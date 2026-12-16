@@ -481,29 +481,13 @@ extension AgentIsland {
         return text == current ? nil : ["-m", name, text]
     }
 
-    /// QA #693 INFO-3: an alias a rename set (`alias`) over the one it replaced (`was`).
-    struct SentAlias: Equatable {
-        let alias: String
-        let was: String
-    }
+    /// QA #693 INFO-3: an alias a rename set over the one it replaced. #2694: SessionOverlays' (ProsperDCH, the feed's).
+    typealias SentAlias = SessionOverlays.SentAlias
 
-    /// The listing with each sent alias over the one it replaced, while a list read before dch -m
-    /// still shows that one. A sent alias goes once the listing shows it (the poller caught up), shows
-    /// anything else (renamed since, elsewhere), or the session left.
-    /// QA #699 INFO-2, two edges left as is: renamed elsewhere back to exactly `was` before the first
-    /// list, the sent alias stays until the next rename; Old->A->B with a list read between the two
-    /// sidecars shows A for one list, then B.
+    /// #2694: SessionOverlays.overlaySent (ProsperDCH), which the feed applies.
     static func overlaySent(_ sessions: [AgentSession], _ sent: [AgentSessionKey: SentAlias])
         -> (sessions: [AgentSession], sent: [AgentSessionKey: SentAlias]) {
-        var kept: [AgentSessionKey: SentAlias] = [:]
-        let out = sessions.map { s in
-            guard let a = sent[s.key], s.alias == a.was, a.alias != a.was else { return s }
-            kept[s.key] = a
-            var s = s
-            s.alias = a.alias
-            return s
-        }
-        return (out, kept)
+        SessionOverlays.overlaySent(sessions, sent)
     }
 
     /// DchConnection.setAlias's copy: nil when it worked, else "Couldn't rename <name>: <dch's first line>".
@@ -555,31 +539,18 @@ extension AgentIsland {
         }
     }
 
-    /// #2105: a move shown before dch's list says it: the row's `group`/`groupManual` as placed (`to`) and as the list
-    /// had them when the user picked (`was`).
-    struct MovedGroup {
-        let to: (group: String?, manual: String?)
-        let was: (group: String?, manual: String?)
-    }
+    /// #2105: a move shown before dch's list says it. #2694: SessionOverlays' (ProsperDCH, the feed's).
+    typealias MovedGroup = SessionOverlays.MovedGroup
 
-    /// #2105: the listing with each local move over a row that still lists exactly `was` (a list read before dch wrote);
-    /// a row listing anything else (the move, or another place) is the list's: that move goes, as does a row that left.
+    /// #2694: SessionOverlays.overlayMoved (ProsperDCH), which the feed applies.
     static func overlayMoved(_ sessions: [AgentSession], _ moved: [AgentSessionKey: MovedGroup])
         -> (sessions: [AgentSession], moved: [AgentSessionKey: MovedGroup]) {
-        var kept: [AgentSessionKey: MovedGroup] = [:]
-        let out = sessions.map { s in
-            guard let m = moved[s.key], s.group == m.was.group, s.groupManual == m.was.manual else { return s }
-            kept[s.key] = m
-            return placed(s, m.to)
-        }
-        return (out, kept)
+        SessionOverlays.overlayMoved(sessions, moved)
     }
 
+    /// #2694: SessionOverlays.placed (ProsperDCH).
     static func placed(_ s: AgentSession, _ at: (group: String?, manual: String?)) -> AgentSession {
-        var s = s
-        s.group = at.group
-        s.groupManual = at.manual
-        return s
+        SessionOverlays.placed(s, at)
     }
 
     // MARK: - Restart (#579)

@@ -67,5 +67,22 @@ enum ProsperDCHWiring {
     static func install() {
         DchBackend.naming = { argv, name in AgentIsland.naming(argv, name: name) }
         DchCommand.transportCheck = { SystemInfo.networkReachable() && DchSessionServer.tailscaleIPv4() != nil }
+        installFeed()
     }
+
+    /// #2694 (step 5c2): the poller's seams, ProsperApp's reads (the dirs the "Show sessions" pick lists, rows mapped to
+    /// sessions, a follow line's parse, the extension feeds' prune). Rows that drive a real poller call this alone: it
+    /// touches no network read. Until then each keeps its safe default (no dir, no rows, a bad line, no prune).
+    static func installFeed() {
+        AgentIslandPoller.liveDirs = { AgentIsland.liveSocketDirs() }
+        AgentIslandPoller.listSessions = { dirs, previous in AgentIsland.listed(dirs: dirs, keeping: previous) }
+        AgentIslandPoller.parseFollowLine = { line, dir, previous in AgentIsland.followed(line, dir: dir, keeping: previous) }
+        AgentIslandPoller.pruneFeeds = { dirs in ExtensionFeedIslandRows.shared.prune(keeping: dirs) }
+    }
+}
+
+/// #2626: the extension feeds' rows: dch's own JSON per dir, as the poller's parse recorded it
+/// (ExtensionFeedIslandRows), sorted by dir. Any thread. #2694: stays in ProsperApp (the feeds are ProsperApp's).
+extension SessionFeed {
+    nonisolated static func rowData() -> [Data] { ExtensionFeedIslandRows.shared.snapshot() }
 }

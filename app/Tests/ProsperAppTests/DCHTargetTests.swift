@@ -15,9 +15,13 @@ final class DCHTargetTests: XCTestCase {
     /// The files ProsperDCH holds: the two moved whole from ProsperApp and the constants split out of it.
     /// #2690 (phase 5c1): DchCommand.swift moved whole; DchBackends.swift (out of SessionBackend.swift) and LoginPath.swift
     /// (out of AgentIslandActions.swift) are new files of moved code.
-    static let movedFiles = ["AgentSession.swift", "DchCommand.swift", "DchListRow.swift"]
-    static let dchFiles = ["AgentSession.swift", "DchBackends.swift", "DchCommand.swift", "DchListRow.swift", "DchNames.swift",
-                           "LoginPath.swift"]
+    /// #2694 (phase 5c2): AgentIslandPoller.swift, SessionFeed.swift and AgentRemoteFollow.swift (the follow child both
+    /// the poller and the Agents window start) moved whole; SessionFeed.swift also holds SessionOverlays (out of
+    /// AgentIslandActions.swift).
+    static let movedFiles = ["AgentIslandPoller.swift", "AgentRemoteFollow.swift", "AgentSession.swift", "DchCommand.swift",
+                             "DchListRow.swift", "SessionFeed.swift"]
+    static let dchFiles = ["AgentIslandPoller.swift", "AgentRemoteFollow.swift", "AgentSession.swift", "DchBackends.swift",
+                           "DchCommand.swift", "DchListRow.swift", "DchNames.swift", "LoginPath.swift", "SessionFeed.swift"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.dchDir, includingPropertiesForKeys: nil)
@@ -188,7 +192,7 @@ final class DCHTargetTests: XCTestCase {
         var decls: [String] = []
         for f in files {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /\b(?:protocol|struct|enum|class)\s+(SessionBackend|SessionBackends|DchBackend|DchShimBackend|DchCommand|LoginPath|BackendInfo|BackendSpawn|BackendScreen)\b/) {
+            for m in text.matches(of: /\b(?:protocol|struct|enum|class)\s+(SessionBackend|SessionBackends|DchBackend|DchShimBackend|DchCommand|LoginPath|BackendInfo|BackendSpawn|BackendScreen|AgentIslandPoller|AgentPollGate|AgentDirScanner|AgentSidecarStamp|SessionFeed|AgentIslandListHop|SessionOverlays|SentAlias|MovedGroup|AgentRemoteFollowHandle|AgentRemoteFollowLines|AgentRemoteFollowChild)\b/) {
                 decls.append("\(f.lastPathComponent): \(m.1)")
             }
         }
@@ -267,5 +271,119 @@ final class DCHTargetTests: XCTestCase {
         XCTAssertTrue(dchCommand.contains("package static var transportCheck: @Sendable () -> Bool = { false }"))
         let backends = Self.code(try Self.source("Sources/ProsperDCH/DchBackends.swift"))
         XCTAssertTrue(backends.contains("package static var naming: @Sendable (_ argv: [String], _ name: String) -> [String] = { argv, _ in argv }"))
+    }
+
+    // MARK: #2694 (phase 5c2): the poller, the feed and their seams
+
+    /// A poller built with the defaults lists the seams' dirs through the seams' list and prunes the feeds through the
+    /// seam, every tick. No dch: list-only over a fake list, no follow child.
+    func testThePollerDefaultsReadTheSeams() {
+        let was = (AgentIslandPoller.liveDirs, AgentIslandPoller.listSessions, AgentIslandPoller.pruneFeeds)
+        defer { (AgentIslandPoller.liveDirs, AgentIslandPoller.listSessions, AgentIslandPoller.pruneFeeds) = was }
+        final class Seen: @unchecked Sendable { var lists: [[String]] = [], prunes: [[String]] = [] }
+        let seen = Seen(), dir = "/Users/example/dch-seam"
+        let row = AgentSession(key: AgentSessionKey(dir: dir, name: "api"), alias: "", activity: 1, state: .idle, agents: 0)
+        AgentIslandPoller.liveDirs = { [dir] }
+        AgentIslandPoller.listSessions = { dirs, _ in seen.lists.append(dirs); return [row] }
+        AgentIslandPoller.pruneFeeds = { seen.prunes.append($0) }
+        let p = AgentIslandPoller(now: { 1_000 }, followStart: { _, _, _, _ in nil }, followBinary: { "dch 0" }, listOnly: { true })
+        XCTAssertEqual(p.tick()?.map(\.name), ["api"], "the seam's rows are the list")
+        XCTAssertEqual(p.listedDirs, [dir])
+        XCTAssertEqual(seen.lists, [[dir]])
+        XCTAssertEqual(seen.prunes, [[dir]], "each tick prunes the feeds to the dirs it read")
+    }
+
+    /// A follow line goes through the parse seam with its dir and that dir's rows; its answer is published.
+    func testTheFollowLineGoesThroughTheParseSeam() {
+        let was = AgentIslandPoller.parseFollowLine
+        defer { AgentIslandPoller.parseFollowLine = was }
+        final class Box: @unchecked Sendable {
+            var onData: (@Sendable (Data) -> Void)?
+            var parsed: [String] = [], published: [[String]] = []
+        }
+        final class Child: AgentRemoteFollowHandle { func stop() {} }
+        let box = Box(), dir = tempDir("dch-parse-seam")
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("api.sock").path, contents: nil)
+        let path = dir.path
+        let row = AgentSession(key: AgentSessionKey(dir: path, name: "api"), alias: "", activity: 1, state: .idle, agents: 0)
+        AgentIslandPoller.parseFollowLine = { line, d, _ in box.parsed.append("\(d) \(line.count)"); return [row] }
+        let p = AgentIslandPoller(now: { 1_000 }, dirs: { [path] }, list: { _, _ in [] }, followStart: { _, _, onData, _ in
+            box.onData = onData
+            return Child()
+        }, followBinary: { "dch 0" }, listOnly: { false })
+        p.stream = (DispatchQueue(label: "dch-parse-seam"), { s, _ in box.published.append(s.map(\.name)) })
+        _ = p.tick()
+        XCTAssertTrue(box.onData != nil, "the follow child started")
+        box.onData?(Data("[]\n".utf8))
+        XCTAssertEqual(box.parsed, ["\(path) 2"], "the whole line, without its newline, with its dir")
+        XCTAssertEqual(box.published.last, ["api"], "the seam's answer is published")
+    }
+
+    /// The safe defaults until the wiring runs: no dir, no rows, a bad line, no prune; installFeed sets each to the app's
+    /// read, and install() runs it.
+    func testThePollerSeamsDefaultSafeAndTheWiringSetsThem() throws {
+        let poller = Self.code(try Self.source("Sources/ProsperDCH/AgentIslandPoller.swift"))
+        XCTAssertTrue(poller.contains("package static var liveDirs: @Sendable () -> [String] = { [] }"))
+        XCTAssertTrue(poller.contains("package static var listSessions: @Sendable (_ dirs: [String], _ previous: [AgentSession]) -> [AgentSession] = { _, _ in [] }"))
+        XCTAssertTrue(poller.contains("package static var parseFollowLine: @Sendable (_ line: Data, _ dir: String, _ previous: [AgentSession]) -> [AgentSession]? = { _, _, _ in nil }"))
+        XCTAssertTrue(poller.contains("package static var pruneFeeds: @Sendable (_ dirs: [String]) -> Void = { _ in }"))
+        let wiring = Self.code(try Self.source("Sources/ProsperApp/SessionBackend/SessionBackendApp.swift"))
+        XCTAssertTrue(wiring.contains("tailscaleIPv4() != nil }\n        installFeed()\n    }"), "install() wires the poller too")
+        XCTAssertTrue(wiring.contains("AgentIslandPoller.listSessions = { dirs, previous in AgentIsland.listed(dirs: dirs, keeping: previous) }"))
+        XCTAssertTrue(wiring.contains("extension SessionFeed {"), "rowData stays in ProsperApp (the extension feeds')")
+
+        let was = (AgentIslandPoller.liveDirs, AgentIslandPoller.listSessions, AgentIslandPoller.parseFollowLine,
+                   AgentIslandPoller.pruneFeeds)
+        defer {
+            (AgentIslandPoller.liveDirs, AgentIslandPoller.listSessions, AgentIslandPoller.parseFollowLine,
+             AgentIslandPoller.pruneFeeds) = was
+        }
+        AgentIslandPoller.liveDirs = { ["/Users/example/unwired"] }
+        AgentIslandPoller.parseFollowLine = { _, _, _ in [] }
+        AgentIslandPoller.pruneFeeds = { _ in }
+        ProsperDCHWiring.installFeed()
+        XCTAssertEqual(AgentIslandPoller.liveDirs(), AgentIsland.liveSocketDirs())
+        let line = Data(#"[{"name":"api","state":"idle"}]"#.utf8), dir = "/Users/example/dch-wired"
+        let wired = try XCTUnwrap(AgentIslandPoller.parseFollowLine(line, dir, []), "an array line parses")
+        XCTAssertEqual(wired.map(\.name), AgentIsland.followed(line, dir: dir, keeping: [])?.map(\.name))
+        XCTAssertTrue(AgentIslandPoller.parseFollowLine(Data("not json".utf8), dir, []) == nil, "a bad line is nil, as the app's")
+        let gone = "/Users/example/dch-prune-\(UUID().uuidString)", bytes = Data(#"[{"name":"api-qa"}]"#.utf8)
+        addTeardownBlock { ExtensionFeedIslandRows.shared.prune(keeping: []) }
+        ExtensionFeedIslandRows.shared.prune(keeping: [gone])
+        ExtensionFeedIslandRows.shared.record(bytes, dir: gone)
+        AgentIslandPoller.pruneFeeds(["/Users/example/kept"])
+        XCTAssertFalse(ExtensionFeedIslandRows.shared.snapshot().contains(bytes), "the wired prune is the feeds'")
+    }
+
+    /// The island's activity order is the poller's one sort, and the overlays the feed applies are SessionOverlays'.
+    func testTheAppForwardsTheSortAndTheOverlays() {
+        let d = "/Users/example/dch-sort"
+        func s(_ n: String, _ st: AgentState, _ a: TimeInterval) -> AgentSession {
+            AgentSession(key: AgentSessionKey(dir: d, name: n), alias: "", activity: a, state: st, agents: 0)
+        }
+        let rows = [s("api", .idle, 5), s("web", .working, 1), s("api-qa", .working, 3), s("db", .done, 9), s("b", .idle, 5)]
+        XCTAssertEqual(AgentIslandPoller.sorted(rows).map(\.name), ["api-qa", "web", "db", "api", "b"])
+        XCTAssertEqual(AgentIsland.sorted(rows).map(\.name), AgentIslandPoller.sorted(rows).map(\.name))
+        let key = AgentSessionKey(dir: d, name: "api")
+        let sent = SessionOverlays.overlaySent([s("api", .idle, 1)], [key: AgentIsland.SentAlias(alias: "web", was: "")])
+        XCTAssertEqual(sent.sessions.map(\.alias), ["web"])
+        XCTAssertEqual(sent.sent[key], SessionOverlays.SentAlias(alias: "web", was: ""))
+        let moved = AgentIsland.overlayMoved([s("api", .idle, 1)], [key: SessionOverlays.MovedGroup(to: ("g", nil), was: (nil, nil))])
+        XCTAssertEqual(moved.sessions.map(\.group), ["g"])
+        XCTAssertEqual(moved.moved.count, 1)
+    }
+}
+
+extension XCTestCase {
+    /// #2694: the poller's seams wired to the app's reads (ProsperDCHWiring.installFeed) for this test only. Every seam it
+    /// sets is put back at teardown, so no later row runs on a seam an earlier one left set.
+    func installFeedUntilTeardown() {
+        let was = (AgentIslandPoller.liveDirs, AgentIslandPoller.listSessions, AgentIslandPoller.parseFollowLine,
+                   AgentIslandPoller.pruneFeeds)
+        addTeardownBlock {
+            (AgentIslandPoller.liveDirs, AgentIslandPoller.listSessions, AgentIslandPoller.parseFollowLine,
+             AgentIslandPoller.pruneFeeds) = was
+        }
+        ProsperDCHWiring.installFeed()
     }
 }

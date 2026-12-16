@@ -565,6 +565,7 @@ final class ExtensionFeedsTests: XCTestCase {
 
     func testTheIslandPollerPrunesADirItNoLongerReads() {
         // A list-only poller over a fake list: no dch, no stat of a real socket dir, no follow child.
+        installFeedUntilTeardown()   // #2694: the prune is the wiring's (ProsperDCH's default prunes nothing)
         let gone = "/Users/example/gone-\(UUID().uuidString)"
         let bytes = Data("[{\"name\":\"api-\(UUID().uuidString)\"}]".utf8)
         ExtensionFeedIslandRows.shared.prune(keeping: [gone])
