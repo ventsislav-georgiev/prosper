@@ -372,6 +372,10 @@ final class ExtensionQuestionsWatchTests: XCTestCase {
     func testTheXrayPanelReadStillFillsTheStoreAndALaterOneWins() async {
         let name = "api-2669-xray"
         let t = XrayTarget(name: name, dir: dirA)
+        // QA q1720 r2: the shared stores keep no open question of this row's session afterwards
+        addTeardownBlock {
+            await ExtensionQuestionsWatch.liveRecord(t, XrayTasks.parse(XrayAnswerTests.out(rows: [])))
+        }
         await ExtensionQuestionsWatch.liveRecord(t, XrayTasks.parse(XrayAnswerTests.out()))
         XCTAssertEqual(ExtensionFeedXrayQuestions.shared.snapshot()[name]?.map(\.qid), ["OQ-7", "OQ-1"])
         XCTAssertTrue(XrayAnswerRoutes.shared.isOpen(name, "OQ-7"))

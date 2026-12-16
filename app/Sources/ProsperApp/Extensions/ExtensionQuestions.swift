@@ -103,6 +103,9 @@ final class ExtensionQuestionsWatch: @unchecked Sendable {
 
     /// One read of the live session `session` now, awaited (questions.answer's isOpen when the store has no Open qid
     /// for it). false: no row names it (or reads are not wanted), or the read failed.
+    // shortcut (QA q1720 r1): the later read wins by finish time, so a watch read that started before this refresh can
+    // record its older list after it (a just-answered qid shows Open until the count moves again). Upgrade to a
+    // per-session start sequence that drops an older read if that window is ever seen.
     func refresh(_ session: String) async -> Bool {
         let (w, dir) = lock.withLock { (wanted, dirs[session]) }
         guard let dir, w() else { return false }
