@@ -53,8 +53,8 @@
   {
    "name": "track-two-subpaths",
    "file": "app/Sources/ProsperApp/ProsperTraceLoader.swift",
-   "old": "        for _ in 0..<max(1, laps) {",
-   "new": "        for _ in 0..<max(1, laps) { p.move(to: pt(start.x, start.y))",
+   "old": "            p.addCurve(to: pts[i + 2], control1: pts[i], control2: pts[i + 1])",
+   "new": "            if i > 1, (i - 1) % (cubics.count / 2) == 0 { p.move(to: pts[i - 1]) }; p.addCurve(to: pts[i + 2], control1: pts[i], control2: pts[i + 1])",
    "expect": "killed",
    "note": "testOutlineIsOneClosedSubpathWithBoundedElementCount (moves 1) and testLitLayerLaps... (track moves 1)"
   },
