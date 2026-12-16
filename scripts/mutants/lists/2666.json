@@ -1,6 +1,6 @@
 {
  "entry": 2666,
- "filter": "ExtensionHelperSupervisorTests",
+ "filter": "ExtensionHelperSupervisorTests|ExtensionHelperPathTests|ExtensionHelperRegistryTests/testWiringStopsHelpersOnQuitAndReconcilesOnChange",
  "mutants": [
   {
    "name": "running-check-skipped",
@@ -173,16 +173,16 @@
   {
    "name": "reap-file-not-cleared",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
-   "old": "        flush()\n        for e in ended {\n",
-   "new": "        for e in ended {\n",
+   "old": "        pidFile.write(kept, fm: fm)\n",
+   "new": "",
    "expect": "killed",
-   "note": "testAnOrphanIsReapedWithNoHelperWanted, testAReusedPidIsLeftAlone (the file is gone)"
+   "note": "round 2 re-pointed (the reap is static now): testTheLaunchReapRunsWithoutASupervisor (the file holds only the owned entry; the supervisor's own flush would hide it)"
   },
   {
    "name": "reap-audit-without-pid",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
-   "old": "detail: .reason(\"\\(Self.orphanReason) (pid \\(e.pid))\"))",
-   "new": "detail: .reason(Self.orphanReason))",
+   "old": "detail: .reason(\"\\(orphanReason) (pid \\(e.pid))\"))",
+   "new": "detail: .reason(orphanReason))",
    "expect": "killed",
    "note": "testAnOrphanWithTheSameStartTimeAndPathIsReaped (the stop line's detail)"
   },
@@ -229,7 +229,7 @@
   {
    "name": "pidfile-not-cleared-at-quit",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
-   "old": "        pidFile?.write([], fm: fm)\n",
+   "old": "        pidFile?.write(kept, fm: fm)\n",
    "new": "",
    "expect": "killed",
    "note": "testThePidFileIsWrittenOnStartAndClearedOnStop (quit clears it with no queue turn)"
@@ -249,6 +249,118 @@
    "new": "        return list\n",
    "expect": "killed",
    "note": "testThePidFileReadsNothingFromABadFile (maxEntries + 4 entries)"
+  },
+  {
+   "name": "script-check-skipped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        guard isMachO(cur) else { return .failure(.script) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "round 2 (QA q1716 n2): testAScriptHelperIsRefusedBeforeAnyLaunch (launched), testOnlyAMachOOrFatMagicResolves"
+  },
+  {
+   "name": "magic-any-accepted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        return machOMagics.contains(magic)\n",
+   "new": "        return true\n",
+   "expect": "killed",
+   "note": "round 2: testAScriptHelperIsRefusedBeforeAnyLaunch, testOnlyAMachOOrFatMagicResolves (#! and ELF bytes)"
+  },
+  {
+   "name": "magic-fat-cigam-dropped",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "UInt32(FAT_MAGIC), UInt32(FAT_CIGAM), ",
+   "new": "UInt32(FAT_MAGIC), ",
+   "expect": "killed",
+   "note": "round 2: testOnlyAMachOOrFatMagicResolves (the set, and a FAT_CIGAM file resolves; a universal binary read in host order)"
+  },
+  {
+   "name": "magic-short-read-accepted",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        guard read(fd, &magic, want) == want else { return false }\n",
+   "new": "        _ = read(fd, &magic, want)\n",
+   "expect": "survives",
+   "note": "round 2: equivalent: magic starts at 0 and every magic has 4 non-zero bytes, so a short read never forms one; testOnlyAMachOOrFatMagicResolves still sees .script for the empty and 3-byte files"
+  },
+  {
+   "name": "ppid-not-checked",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        return now.ppid == 1 ? .orphan : .owned\n",
+   "new": "        return .orphan\n",
+   "expect": "killed",
+   "note": "round 2 (QA q1716 r3a): testAHelperWhoseParentIsAliveIsLeftAloneAndKept, testTheLaunchReapRunsWithoutASupervisor (the filter holds only fake-table rows: no real signal is sent)"
+  },
+  {
+   "name": "owned-not-kept",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            case .owned: kept.append(e)\n",
+   "new": "            case .owned: continue\n",
+   "expect": "killed",
+   "note": "round 2: testAHelperWhoseParentIsAliveIsLeftAloneAndKept, testTheLaunchReapRunsWithoutASupervisor (the owned entry stays in the file)"
+  },
+  {
+   "name": "foreign-not-stored",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        lock.withLock { foreign = kept }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "round 2: testAHelperWhoseParentIsAliveIsLeftAloneAndKept (the next flush drops it)"
+  },
+  {
+   "name": "foreign-not-flushed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "slots.values.compactMap(\\.entry).sorted { $0.id < $1.id } + foreign\n",
+   "new": "slots.values.compactMap(\\.entry).sorted { $0.id < $1.id }\n",
+   "expect": "killed",
+   "note": "round 2: testAHelperWhoseParentIsAliveIsLeftAloneAndKept (the file after this run's start)"
+  },
+  {
+   "name": "quit-drops-foreign",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "            return (out.sorted { $0.0 < $1.0 }, foreign)\n",
+   "new": "            return (out.sorted { $0.0 < $1.0 }, [])\n",
+   "expect": "killed",
+   "note": "round 2: testAHelperWhoseParentIsAliveIsLeftAloneAndKept (quit keeps it)"
+  },
+  {
+   "name": "orphan-sigkill-recheck-off",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "                if recorded(e, processes) == .orphan { processes.signal(e.pid, SIGKILL) }\n",
+   "new": "                processes.signal(e.pid, SIGKILL)\n",
+   "expect": "killed",
+   "note": "round 2 re-point of the SIGKILL recheck: testAReusedPidIsLeftAlone (no SIGKILL to a reused pid; fake table, nothing real is signalled)"
+  },
+  {
+   "name": "launch-reap-runs-on-caller",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        scheduler.after(0) { _ = reap(pidFile, processes, audit: audit, scheduler: scheduler) }\n",
+   "new": "        _ = reap(pidFile, processes, audit: audit, scheduler: scheduler)\n",
+   "expect": "killed",
+   "note": "round 2 (QA q1716 r3b): testTheLaunchReapRunsWithoutASupervisor (queued, not run on the caller's thread)"
+  },
+  {
+   "name": "launch-reap-empty",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionHelperSupervisor.swift",
+   "old": "        scheduler.after(0) { _ = reap(pidFile, processes, audit: audit, scheduler: scheduler) }\n",
+   "new": "        scheduler.after(0) {}\n",
+   "expect": "killed",
+   "note": "round 2: testTheLaunchReapRunsWithoutASupervisor (nothing reaped)"
+  },
+  {
+   "name": "launch-reap-not-wired",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "        ExtensionHelperSupervisor.reapAtLaunch()\n",
+   "new": "",
+   "expect": "killed",
+   "note": "round 2: ExtensionHelperRegistryTests/testWiringStopsHelpersOnQuitAndReconcilesOnChange (start() reaps before its first refresh)"
+  },
+  {
+   "name": "helpers-started-after-first-refresh",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "        ExtensionHelperSupervisor.sharedStarted = true\n        refresh(registry)\n",
+   "new": "        refresh(registry)\n        ExtensionHelperSupervisor.sharedStarted = true\n",
+   "expect": "killed",
+   "note": "#2632 launch start: ExtensionHelperRegistryTests/testWiringStopsHelpersOnQuitAndReconcilesOnChange (marked started before the first refresh)"
   }
  ]
 }

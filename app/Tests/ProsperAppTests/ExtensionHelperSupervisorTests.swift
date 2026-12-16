@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MachO
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
@@ -221,9 +222,15 @@ struct HelperRig {
     static func makeHelper(in app: URL, rel: String, mode: Int = 0o755) throws {
         let file = app.appendingPathComponent(rel)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try "#!/bin/sh\n".write(to: file, atomically: true, encoding: .utf8)
+        // #2666 round 2: a Mach-O magic header (a fake: never launched by these rows), so the magic check passes
+        try machOHeader.write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
     }
+
+    /// The first bytes of a 64-bit Mach-O file, as written on disk (host order), plus a few zero bytes.
+    static var machOHeader: Data { magic(UInt32(MH_MAGIC_64)) + Data(repeating: 0, count: 12) }
+
+    static func magic(_ m: UInt32) -> Data { withUnsafeBytes(of: m) { Data($0) } }
 
     func spec(_ rel: String = HelperRig.rel, id: String = HelperRig.ext, appPath: String? = nil,
               pinned: ModeBIdentity = HelperRig.pinned) -> ExtensionHelperSupervisor.Spec {
@@ -276,8 +283,9 @@ final class FakeHelperProcessTable: ExtensionHelperProcessTable, @unchecked Send
     private var table: [Int32: ExtensionHelperProcInfo] = [:]
     private var _signals: [String] = []
 
-    func set(_ pid: Int32, start: Int64, path: String) {
-        lock.withLock { table[pid] = ExtensionHelperProcInfo(start: start, path: path) }
+    /// `ppid`: 1 (reparented to launchd, an orphan) unless a row says otherwise.
+    func set(_ pid: Int32, start: Int64, path: String, ppid: Int32 = 1) {
+        lock.withLock { table[pid] = ExtensionHelperProcInfo(start: start, path: path, ppid: ppid) }
     }
 
     func remove(_ pid: Int32) { lock.withLock { table[pid] = nil } }
@@ -470,6 +478,25 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
         XCTAssertTrue(r.clock.pending.isEmpty, "a refusal is not retried by the backoff")
         r.reconcile([r.spec()]) { _ in .disable }
         XCTAssertEqual(r.launcher.launched.count, 1)
+    }
+
+    /// #2666 round 2 (QA q1716 n2): a `#!` script with the exec bit is refused before any launch (its running code would
+    /// be the interpreter, which never meets the pin), with its own text; no signature or running-code read either.
+    func testAScriptHelperIsRefusedBeforeAnyLaunch() throws {
+        let r = try HelperRig(self)
+        let file = r.app.appendingPathComponent(HelperRig.rel)
+        try "#!/bin/sh\necho '{}'\n".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        r.reconcile([r.spec()]) { _ in .disable }
+        let text = "the helper is not a signed executable; a script cannot be checked"
+        XCTAssertEqual(ExtensionHelperPath.Refusal.script.text, text)
+        XCTAssertTrue(r.launcher.launched.isEmpty, "never launched")
+        XCTAssertEqual(r.supervisor.state(HelperRig.ext), .stopped(.refused(text)))
+        XCTAssertEqual(r.lines("helper.start").map(\.outcome), ["refused"])
+        XCTAssertEqual(r.lines("helper.start").last?.detail, text)
+        XCTAssertTrue(r.signatureCalls.onMain.isEmpty, "refused before the bundle's signature is read")
+        XCTAssertTrue(r.child.pids.isEmpty)
+        XCTAssertTrue(r.clock.pending.isEmpty, "not retried")
     }
 
     func testAnAppWhoseSignatureNoLongerMatchesIsRefused() throws {
@@ -946,6 +973,68 @@ final class ExtensionHelperSupervisorTests: XCTestCase {
         XCTAssertEqual(r.processes.signals, ["904:\(SIGTERM)"], "no SIGKILL to a reused pid")
     }
 
+    /// #2666 round 2 (QA q1716 r3a): a recorded process with the same start time and path whose parent is not launchd
+    /// (pid 1) belongs to another live Prosper (another bundle id or a bare dev binary share this per-user file): it is
+    /// never signalled and its entry stays in the file, across this run's own writes and its quit. An orphan beside it
+    /// (parent 1) is reaped.
+    func testAHelperWhoseParentIsAliveIsLeftAloneAndKept() throws {
+        let r = try HelperRig(self, pidFile: true)
+        let file = try XCTUnwrap(r.pidFile)
+        let owned = ExtensionHelperPidFile.Entry(id: "com.example.other", pid: 900, start: 111, path: Self.orphanPath)
+        file.write([owned, .init(id: HelperRig.ext, pid: 901, start: 111, path: Self.orphanPath)])
+        r.processes.set(900, start: 111, path: Self.orphanPath, ppid: 4_321)
+        r.processes.set(901, start: 111, path: Self.orphanPath, ppid: 1)
+        r.processes.set(4_242, start: 222, path: Self.orphanPath)
+        r.reconcile([r.spec()]) { _ in .disable }
+        XCTAssertEqual(r.processes.signals, ["901:\(SIGTERM)"], "only the orphan")
+        XCTAssertEqual(r.lines("helper.stop").map(\.detail), ["\(ExtensionHelperSupervisor.orphanReason) (pid 901)"])
+        // this run's own write (its started helper) keeps the owned entry
+        XCTAssertEqual(file.read(), [.init(id: HelperRig.ext, pid: 4_242, start: 222, path: Self.orphanPath), owned])
+        r.clock.advance(3)
+        XCTAssertEqual(r.processes.signals, ["901:\(SIGTERM)", "901:\(SIGKILL)"], "no SIGKILL to the owned one")
+        r.reconcile([]) { _ in .disable }
+        XCTAssertEqual(file.read(), [owned], "a stop keeps it")
+        r.supervisor.stopAll(.quit)
+        XCTAssertEqual(file.read(), [owned], "quit keeps it")
+        XCTAssertEqual(ExtensionHelperSupervisor.recorded(owned, r.processes), .owned)
+        r.processes.set(900, start: 111, path: Self.orphanPath, ppid: 1)
+        XCTAssertEqual(ExtensionHelperSupervisor.recorded(owned, r.processes), .orphan, "its Prosper ended")
+        r.processes.remove(900)
+        XCTAssertEqual(ExtensionHelperSupervisor.recorded(owned, r.processes), .gone)
+    }
+
+    /// #2666 round 2 (QA q1716 r3b): the reap at app start needs no supervisor: queued (never on the caller's thread),
+    /// it ends the orphan, keeps the owned entry, and a supervisor built later over the same file signals nothing again.
+    func testTheLaunchReapRunsWithoutASupervisor() throws {
+        let file = ExtensionHelperPidFile(url: tempDir("helper-pids").appendingPathComponent("helpers.json"))
+        let owned = ExtensionHelperPidFile.Entry(id: "com.example.other", pid: 900, start: 111, path: Self.orphanPath)
+        file.write([owned, .init(id: HelperRig.ext, pid: 901, start: 111, path: Self.orphanPath)])
+        let table = FakeHelperProcessTable()
+        table.set(900, start: 111, path: Self.orphanPath, ppid: 4_321)
+        table.set(901, start: 111, path: Self.orphanPath)
+        let clock = FakeHelperScheduler()
+        let log = ExtensionAuditLog(directory: tempDir("helper-audit"))
+        ExtensionHelperSupervisor.reapAtLaunch(pidFile: file, processes: table, audit: log, scheduler: clock)
+        XCTAssertEqual(table.signals, [], "queued, not run on the caller's thread")
+        clock.advance(0)
+        XCTAssertEqual(table.signals, ["901:\(SIGTERM)"])
+        XCTAssertEqual(file.read(), [owned])
+        XCTAssertEqual(log.read(limit: 100).filter { $0.op == "helper.stop" }.count, 1)
+        clock.advance(3)
+        XCTAssertEqual(table.signals, ["901:\(SIGTERM)", "901:\(SIGKILL)"])
+        // the supervisor's own first reap, later on the same queue: nothing signalled twice, the owned entry kept
+        let sup = ExtensionHelperSupervisor(launcher: FakeHelperLauncher(), scheduler: clock, audit: log, relay: nil,
+                                            signature: { _ in HelperRig.goodSignature },
+                                            childSignature: { _ in HelperRig.goodSignature },
+                                            processes: table, pidFile: file, logStderr: { _, _ in },
+                                            environment: { [:] })
+        sup.reconcile([]) { _ in .disable }
+        clock.advance(3)
+        XCTAssertEqual(table.signals, ["901:\(SIGTERM)", "901:\(SIGKILL)"])
+        XCTAssertEqual(log.read(limit: 100).filter { $0.op == "helper.stop" }.count, 1)
+        XCTAssertEqual(file.read(), [owned])
+    }
+
     /// The pid file holds each running helper (pid, start time, path): written on start, rewritten on a restart,
     /// cleared on stop and at quit.
     func testThePidFileIsWrittenOnStartAndClearedOnStop() throws {
@@ -1029,6 +1118,31 @@ final class ExtensionHelperPathTests: XCTestCase {
             return XCTFail("refused")
         }
         XCTAssertEqual(url.lastPathComponent, "BoardHelper")
+    }
+
+    /// #2666 round 2 (QA q1716 n2): only a file that starts with a Mach-O or fat magic (either byte order) resolves; a
+    /// `#!` script, an empty or a short file, and other bytes are refused as .script.
+    func testOnlyAMachOOrFatMagicResolves() throws {
+        let app = tempDir().appendingPathComponent("Board.app", isDirectory: true)
+        try HelperRig.makeHelper(in: app, rel: HelperRig.rel)
+        let file = app.appendingPathComponent(HelperRig.rel)
+        func resolve(_ bytes: Data) throws -> ExtensionHelperPath.Refusal? {
+            try bytes.write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+            if case .failure(let r) = ExtensionHelperPath.resolve(HelperRig.rel, appPath: app.path) { return r }
+            return nil
+        }
+        let magics = [MH_MAGIC_64, MH_CIGAM_64, MH_MAGIC, MH_CIGAM, FAT_MAGIC, FAT_CIGAM, FAT_MAGIC_64, FAT_CIGAM_64]
+        XCTAssertEqual(ExtensionHelperPath.machOMagics, Set(magics.map { UInt32($0) }))
+        for m in magics {
+            XCTAssertTrue(try resolve(HelperRig.magic(UInt32(m)) + Data(repeating: 0, count: 8)) == nil, "magic \(m)")
+        }
+        XCTAssertTrue(try resolve(HelperRig.magic(UInt32(MH_MAGIC_64))) == nil, "exactly the 4 bytes")
+        XCTAssertEqual(try resolve(Data("#!/bin/sh\nexit 0\n".utf8)), .script)
+        XCTAssertEqual(try resolve(Data()), .script, "empty")
+        XCTAssertEqual(try resolve(HelperRig.magic(UInt32(MH_MAGIC_64)).prefix(3)), .script, "short")
+        XCTAssertEqual(try resolve(Data([0x7F, 0x45, 0x4C, 0x46, 0, 0, 0, 0])), .script, "an ELF file")
+        XCTAssertEqual(try resolve(Data(repeating: 0, count: 8)), .script)
     }
 
     func testRefusesASymlinkAnywhereOnThePath() throws {
@@ -1349,6 +1463,15 @@ final class ExtensionHelperRegistryTests: XCTestCase {
         XCTAssertTrue(xpc.contains("ExtensionHelperSupervisor.shared.reconcile(registry.helperSpecs(.shared))"))
         XCTAssertTrue(xpc.contains("[ExtensionGrantStore.didGrant, ExtensionGrantStore.didRevoke]"))
         XCTAssertTrue(xpc.contains("dispatch.handlers[.helperSend]"))
+        // #2666 round 2 (QA q1716 r3b): start() reaps at every launch, ahead of its first refresh
+        let begin = try XCTUnwrap(xpc.range(of: "static func start(registry: ExtensionRegistry"))
+        let reap = try XCTUnwrap(xpc.range(of: "ExtensionHelperSupervisor.reapAtLaunch()", range: begin.upperBound..<xpc.endIndex))
+        let refresh = try XCTUnwrap(xpc.range(of: "refresh(registry)\n", range: begin.upperBound..<xpc.endIndex))
+        // the helpers start at launch: the supervisor is marked started before that first refresh, not after it
+        let started = try XCTUnwrap(xpc.range(of: "ExtensionHelperSupervisor.sharedStarted = true",
+                                              range: begin.upperBound..<xpc.endIndex))
+        XCTAssertLessThan(started.lowerBound, refresh.lowerBound)
+        XCTAssertLessThan(reap.lowerBound, refresh.lowerBound)
     }
 }
 
@@ -1476,16 +1599,34 @@ final class ControlExtensionsHelperTests: XCTestCase {
     }
 }
 
-// MARK: - the one live row: a real shell-script helper in this row's own tempDir(), stopped by its recorded pid
+// MARK: - the live rows: real helpers in each row's own tempDir() (a copy of /bin/cat, or a shell script given to the
+// live launcher directly), stopped by their recorded pids
 
 final class ExtensionHelperLiveTests: XCTestCase {
-    func testARealScriptHelperRelaysAndStopsByItsPid() throws {
+    /// A copy of /bin/cat (a Mach-O; it echoes each stdin line back, and ends on SIGTERM or EOF) as `rel` in a fresh
+    /// app folder in this row's tempDir().
+    private func catHelper(_ rel: String) throws -> URL {
         let app = tempDir().appendingPathComponent("Echo.app", isDirectory: true)
-        let rel = "Contents/Helpers/echo-helper"
         let file = app.appendingPathComponent(rel)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // its first line reports two variables (one only the fake source has, never passed on), then it echoes each
-        // stdin line back; SIGTERM ends it
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/cat"), to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        // a copy of a platform binary outside the system volume is SIGKILLed at exec; signed ad hoc, it runs
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", file.path]
+        sign.standardOutput = FileHandle.nullDevice
+        sign.standardError = FileHandle.nullDevice
+        try sign.run()
+        sign.waitUntilExit()
+        XCTAssertEqual(sign.terminationStatus, 0, "ad-hoc signing the copy")
+        return app
+    }
+
+    /// QA q1711 r1 through the live launcher itself (a script: the launcher has no Mach-O check, resolve() does): the
+    /// helper's environment is exactly what it is given (a variable only the fake source has is never passed on).
+    func testTheLiveLauncherPassesOnlyTheBuiltEnvironment() throws {
+        let file = tempDir().appendingPathComponent("env-helper")
         try #"""
         #!/bin/sh
         printf '{"hello":1,"secret":"%s","home":"%s"}\n' "${SECRET_TOKEN:-none}" "$HOME"
@@ -1493,11 +1634,30 @@ final class ExtensionHelperLiveTests: XCTestCase {
 
         """#.write(to: file, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        let out = StderrLines()
+        let source = ["HOME": "/Users/example", "PATH": "/usr/bin:/bin", "SECRET_TOKEN": "fake-token"]
+        let io = ExtensionHelperIO(stdout: { out.add("out", String(decoding: $0, as: UTF8.self)) }, stderr: { _ in },
+                                   exit: { _ in })
+        let p = try LiveHelperLauncher().launch(file, environment: ExtensionHelperSupervisor.helperEnvironment(from: source),
+                                                io: io)
+        defer { if kill(p.pid, 0) == 0 { kill(p.pid, SIGKILL) } }   // only the pid this row started
+        func text() -> String { out.lines.map(\.1).joined() }
+        XCTAssertTrue(wait { text().contains("\n") })
+        XCTAssertTrue(text().hasPrefix(#"{"hello":1,"secret":"none","home":"/Users/example"}"#), text())
+        XCTAssertTrue(p.write(Data("{\"ping\":2}\n".utf8)))
+        XCTAssertTrue(wait { text().contains("{\"ping\":2}") })
+        p.signal(SIGTERM)
+        XCTAssertTrue(p.waitForExit(timeout: 5), "SIGTERM ended the pid it started")
+    }
+
+    func testARealHelperRelaysAndStopsByItsPid() throws {
+        let rel = "Contents/Helpers/echo-helper"
+        let app = try catHelper(rel)
         let relay = FakeHelperRelay()
         let calls = HelperSeamCalls()
         // QA q1711 r1: a fake source environment, never the real one
         let source = ["HOME": "/Users/example", "PATH": "/usr/bin:/bin", "SECRET_TOKEN": "fake-token"]
-        // #2666: the running-code seam is a fake (a script has no signature to read); the pid file is in a tempDir()
+        // #2666: the running-code seam is a fake (no real signature is read); the pid file is in a tempDir()
         let pidFile = ExtensionHelperPidFile(url: tempDir("helper-pids").appendingPathComponent("helpers.json"))
         let sup = ExtensionHelperSupervisor(launcher: LiveHelperLauncher(), scheduler: LiveHelperScheduler(), audit: nil,
                                             relay: relay, signature: { _ in calls.add(); return HelperRig.goodSignature },
@@ -1512,34 +1672,27 @@ final class ExtensionHelperLiveTests: XCTestCase {
         let pid = try XCTUnwrap(sup.pid(HelperRig.ext))
         defer { if kill(pid, 0) == 0 { kill(pid, SIGKILL) } }   // only the pid this row started
         XCTAssertEqual(calls.onMain, [false], "the signature seam ran off the main thread")
-        XCTAssertTrue(wait { relay.got.count >= 1 })
-        XCTAssertEqual(relay.got.first?.1, .object(["hello": .int(1), "secret": .string("none"),
-                                                    "home": .string("/Users/example")]))
         guard case .success = sup.send(HelperRig.ext, .object(["ping": .int(2)])) else { return XCTFail("send") }
-        XCTAssertTrue(wait { relay.got.count >= 2 })
+        XCTAssertTrue(wait { relay.got.count >= 1 })
         XCTAssertEqual(relay.got.last?.1, .object(["ping": .int(2)]))
-        // #2666: the pid file holds this pid, with the start time the real table reads for it (not the path: macOS
-        // /bin/sh re-execs /bin/bash, so this script's path read at its start may be either)
+        // #2666: the pid file holds this pid, with the start time, path and parent the real table reads for it
         XCTAssertTrue(wait { pidFile.read().first?.pid == pid })
         let info = try XCTUnwrap(LiveHelperProcessTable().info(pid))
         XCTAssertEqual(pidFile.read().map(\.id), [HelperRig.ext])
         XCTAssertEqual(pidFile.read().first?.start, info.start)
-        XCTAssertTrue(pidFile.read().first?.path.hasPrefix("/") == true)
+        XCTAssertEqual(pidFile.read().first?.path, info.path)
+        XCTAssertEqual(info.ppid, getpid(), "a helper's parent is the Prosper that started it")
         sup.stop(HelperRig.ext, .disable)
         XCTAssertTrue(wait { kill(pid, 0) != 0 }, "SIGTERM ended the pid it started")
         XCTAssertTrue(wait { !FileManager.default.fileExists(atPath: pidFile.url.path) }, "a stop clears the pid file")
     }
 
-    /// #2666 (QA q1711 r4): a run that ends without stopping its helper (a crash) leaves it in the pid file; the next
-    /// supervisor's first reconcile ends it. The only pid signalled is the one this row started.
-    func testTheNextRunReapsAHelperACrashLeft() throws {
-        let app = tempDir().appendingPathComponent("Echo.app", isDirectory: true)
+    /// #2666 round 2 (QA q1716 r3a): a helper whose Prosper is still alive (here: this test process, as for a dev run of
+    /// another bundle sharing the file) is not an orphan: a second supervisor over the same file leaves it running and
+    /// keeps its entry.
+    func testTheNextRunLeavesAHelperWhoseProsperIsAliveAlone() throws {
         let rel = "Contents/Helpers/sleeper"
-        let file = app.appendingPathComponent(rel)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // /bin/bash, not /bin/sh: macOS /bin/sh re-execs bash, and the reap wants the path recorded at the start
-        try "#!/bin/bash\nwhile IFS= read -r line; do :; done\n".write(to: file, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        let app = try catHelper(rel)
         let pidFile = ExtensionHelperPidFile(url: tempDir("helper-pids").appendingPathComponent("helpers.json"))
         func make() -> ExtensionHelperSupervisor {
             ExtensionHelperSupervisor(launcher: LiveHelperLauncher(), scheduler: LiveHelperScheduler(), audit: nil,
@@ -1556,12 +1709,40 @@ final class ExtensionHelperLiveTests: XCTestCase {
         defer { if kill(pid, 0) == 0 { kill(pid, SIGKILL) } }   // only the pid this row started
         XCTAssertTrue(wait { pidFile.read().first?.pid == pid })
         XCTAssertEqual(pidFile.read().first?.path, LiveHelperProcessTable().info(pid)?.path)
-        // the "crash": `first` is never stopped; a new supervisor over the same file reaps it
+        // a second supervisor over the same file while `first` (its parent: this process) is alive
         let next = make()
         next.reconcile([]) { _ in .disable }
-        XCTAssertTrue(wait { kill(pid, 0) != 0 }, "the next run ended the helper the crash left")
-        // (`first` restarts its helper after its 1 s backoff and records the new pid: only this pid must be gone)
-        XCTAssertTrue(wait { pidFile.read().allSatisfy { $0.pid != pid } }, "and cleared it from the file")
+        // its reap ran once a block queued after it on the same serial queue has run
+        let done = HelperSeamCalls()
+        LiveHelperScheduler().after(0) { done.add() }
+        XCTAssertTrue(wait { !done.onMain.isEmpty })
+        XCTAssertEqual(kill(pid, 0), 0, "left running")
+        XCTAssertEqual(pidFile.read().map(\.pid), [pid], "and kept in the file")
+    }
+
+    /// #2666 (QA q1711 r4) + round 2 (QA q1716 r3b): a real orphan (a /bin/sleep this row starts through a shell that
+    /// exits at once, so launchd adopts it) recorded in the pid file is ended by the launch reap, with no supervisor.
+    /// The only pid signalled is the one this row started.
+    func testTheLaunchReapEndsARealOrphan() throws {
+        let sh = Process()
+        sh.executableURL = URL(fileURLWithPath: "/bin/sh")
+        sh.arguments = ["-c", "/bin/sleep 30 </dev/null >/dev/null 2>&1 & echo $!"]
+        sh.environment = ["PATH": "/usr/bin:/bin"]
+        let out = Pipe()
+        sh.standardOutput = out
+        try sh.run()
+        sh.waitUntilExit()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let pid = try XCTUnwrap(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), text)
+        XCTAssertGreaterThan(pid, 1)
+        defer { if kill(pid, 0) == 0 { kill(pid, SIGKILL) } }   // only the pid this row started
+        XCTAssertTrue(wait { LiveHelperProcessTable().info(pid)?.ppid == 1 }, "adopted by launchd")
+        let info = try XCTUnwrap(LiveHelperProcessTable().info(pid))
+        let pidFile = ExtensionHelperPidFile(url: tempDir("helper-pids").appendingPathComponent("helpers.json"))
+        pidFile.write([.init(id: HelperRig.ext, pid: pid, start: info.start, path: info.path)])
+        ExtensionHelperSupervisor.reapAtLaunch(pidFile: pidFile, audit: nil)
+        XCTAssertTrue(wait { kill(pid, 0) != 0 }, "the launch reap ended the orphan")
+        XCTAssertTrue(wait { !FileManager.default.fileExists(atPath: pidFile.url.path) }, "and cleared the file")
     }
 
     private func wait(_ ok: () -> Bool) -> Bool {

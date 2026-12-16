@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import MachO
 import os
 import ProsperExtensionKit
 import Security
@@ -21,6 +22,9 @@ enum ExtensionHelperPath {
         case outside
         case notAFile
         case notExecutable
+        /// #2666 round 2 (QA q1716 n2): the file is not Mach-O (a `#!` script): its running code would be the
+        /// interpreter, which never meets the pin, so it is refused before it is ever launched.
+        case script
         case unsigned
         case signatureMismatch
         /// QA q1711 r3: the helper is named only by the Lua half, whose `[extension.native]` names no app, or another one.
@@ -47,6 +51,7 @@ enum ExtensionHelperPath {
             case .outside: return "the helper is outside the app bundle"
             case .notAFile: return "the helper is not a file in the app bundle"
             case .notExecutable: return "the helper is not executable"
+            case .script: return "the helper is not a signed executable; a script cannot be checked"
             case .unsigned: return "the app's signature could not be read or is not valid"
             case .signatureMismatch: return "the app's signature no longer matches the one recorded when it was added"
             case .runningMismatch: return "the started helper's signature does not match the app"
@@ -101,7 +106,25 @@ enum ExtensionHelperPath {
         guard isInside(cur.resolvingSymlinksInPath().path, root: app.resolvingSymlinksInPath().path) else {
             return .failure(.outside)
         }
+        guard isMachO(cur) else { return .failure(.script) }
         return .success(cur)
+    }
+
+    /// #2666 round 2 (QA q1716 n2): the magics a helper file may start with (thin Mach-O, 32 or 64 bit, and fat, in
+    /// either byte order).
+    static let machOMagics: Set<UInt32> = [UInt32(MH_MAGIC_64), UInt32(MH_CIGAM_64), UInt32(MH_MAGIC), UInt32(MH_CIGAM),
+                                           UInt32(FAT_MAGIC), UInt32(FAT_CIGAM), UInt32(FAT_MAGIC_64), UInt32(FAT_CIGAM_64)]
+
+    /// Whether the file at `url` (already resolved by `resolve`; opened as is, a symlink not followed) starts with one
+    /// of `machOMagics`. A `#!` script, a short or empty file, or one that cannot be opened: false.
+    static func isMachO(_ url: URL) -> Bool {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var magic: UInt32 = 0
+        let want = MemoryLayout<UInt32>.size
+        guard read(fd, &magic, want) == want else { return false }
+        return machOMagics.contains(magic)
     }
 
     /// The app bundle's signature against the identity recorded at add, through the same seam and the same identity
@@ -248,10 +271,11 @@ protocol ExtensionHelperRelaySink: AnyObject, Sendable {
 }
 
 /// #2666 (QA q1711 r4): what the process table says of a pid: its start time (microseconds since 1970) and the path of
-/// its executable.
+/// its executable; #2666 round 2 (QA q1716 r3): and its parent's pid (1: reparented to launchd, an orphan).
 struct ExtensionHelperProcInfo: Equatable, Sendable {
     let start: Int64
     let path: String
+    let ppid: Int32
 }
 
 /// #2666: the process lookups and the one signal the orphan reap needs (rows use a fake table).
@@ -447,6 +471,8 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     private var states: [String: State] = [:]     // guarded by `lock`; the last state of every id seen
     private var nextToken: UInt64 = 0             // guarded by `lock`
     private var reapQueued = false                // guarded by `lock`
+    /// #2666 round 2: pid-file entries of helpers another live Prosper owns (left alone by the reap), kept in the file.
+    private var foreign: [ExtensionHelperPidFile.Entry] = []   // guarded by `lock`
 
     init(launcher: ExtensionHelperLauncher, scheduler: ExtensionHelperScheduler, audit: ExtensionAuditLog?,
          relay: ExtensionHelperRelaySink?, signature: @escaping @Sendable (URL) -> ModeBAppSignature?,
@@ -641,7 +667,7 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     private func flush() {
         guard let pidFile else { return }
         let entries: [ExtensionHelperPidFile.Entry] = lock.withLock {
-            slots.values.compactMap(\.entry).sorted { $0.id < $1.id }
+            slots.values.compactMap(\.entry).sorted { $0.id < $1.id } + foreign
         }
         pidFile.write(entries, fm: fm)
     }
@@ -657,31 +683,69 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
         scheduler.after(0) { [weak self] in self?.reapOrphans() }
     }
 
-    /// Whether `pid` is still the process recorded in `e`: the same start time and the same executable path. A pid with
-    /// another start time or path was reused and is never signalled.
-    private static func same(_ e: ExtensionHelperPidFile.Entry, _ table: ExtensionHelperProcessTable) -> Bool {
-        guard e.pid > 1, let now = table.info(e.pid) else { return false }
-        return now.start == e.start && now.path == e.path
+    /// What a pid-file entry is now (#2666 round 2, QA q1716 r3a).
+    enum Recorded: Equatable, Sendable {
+        /// gone, pid 0 or 1, or reused (another start time or executable path): never signalled, dropped from the file
+        case gone
+        /// still that process and reparented to launchd (parent pid 1): its Prosper ended, it is reaped
+        case orphan
+        /// still that process with a live parent: another running Prosper (another bundle id or a bare dev binary,
+        /// which share this per-user file) owns it; left alone and kept in the file
+        case owned
     }
 
-    /// The helpers a crashed run left behind: each recorded pid still alive with the same start time and executable path
-    /// gets SIGTERM, then SIGKILL after `killGrace` if it is still that process; one stop line each. Then the file is
-    /// cleared (rewritten with the helpers running now: none yet, the reap runs ahead of every attempt).
-    func reapOrphans() {
-        guard let pidFile, let processes else { return }
+    /// Whether `e.pid` is still the process recorded in `e` (the same start time and the same executable path) and, if
+    /// it is, whether it is an orphan (parent pid 1).
+    static func recorded(_ e: ExtensionHelperPidFile.Entry, _ table: ExtensionHelperProcessTable) -> Recorded {
+        guard e.pid > 1, let now = table.info(e.pid), now.start == e.start, now.path == e.path else { return .gone }
+        return now.ppid == 1 ? .orphan : .owned
+    }
+
+    /// The helpers a crashed run left behind: each orphan (`recorded`) gets SIGTERM, then SIGKILL after `killGrace` if it
+    /// is still that orphan; one stop line each. The file is rewritten with the owned entries only. Returns those.
+    @discardableResult
+    static func reap(_ pidFile: ExtensionHelperPidFile, _ processes: ExtensionHelperProcessTable,
+                     audit: ExtensionAuditLog?, scheduler: ExtensionHelperScheduler,
+                     fm: FileManager = .default) -> [ExtensionHelperPidFile.Entry] {
         var ended: [ExtensionHelperPidFile.Entry] = []
-        for e in pidFile.read(fm: fm) where Self.same(e, processes) {
-            processes.signal(e.pid, SIGTERM)
-            ended.append(e)
-            audit?.append(ext: e.id, grant: Self.grant, op: "helper.stop", outcome: "ok",
-                          detail: .reason("\(Self.orphanReason) (pid \(e.pid))"))
-        }
-        flush()
-        for e in ended {
-            scheduler.after(Self.killGrace) {
-                if Self.same(e, processes) { processes.signal(e.pid, SIGKILL) }
+        var kept: [ExtensionHelperPidFile.Entry] = []
+        for e in pidFile.read(fm: fm) {
+            switch recorded(e, processes) {
+            case .gone: continue
+            case .owned: kept.append(e)
+            case .orphan:
+                processes.signal(e.pid, SIGTERM)
+                ended.append(e)
+                audit?.append(ext: e.id, grant: grant, op: "helper.stop", outcome: "ok",
+                              detail: .reason("\(orphanReason) (pid \(e.pid))"))
             }
         }
+        pidFile.write(kept, fm: fm)
+        for e in ended {
+            scheduler.after(killGrace) {
+                if recorded(e, processes) == .orphan { processes.signal(e.pid, SIGKILL) }
+            }
+        }
+        return kept
+    }
+
+    /// The supervisor's reap (first reconcile or start, ahead of every attempt): `reap`, then the owned entries are
+    /// carried in every later write of the file.
+    func reapOrphans() {
+        guard let pidFile, let processes else { return }
+        let kept = Self.reap(pidFile, processes, audit: audit, scheduler: scheduler, fm: fm)
+        lock.withLock { foreign = kept }
+        flush()
+    }
+
+    /// #2666 round 2 (QA q1716 r3b): the reap at app start (ExtensionXPCService.start), with no supervisor built: queued
+    /// on the helper queue, so a later reconcile's reap, on the same serial queue, reads the file this one rewrote. No
+    /// file: nothing read, nothing signalled.
+    static func reapAtLaunch(pidFile: ExtensionHelperPidFile = .live,
+                             processes: ExtensionHelperProcessTable = LiveHelperProcessTable(),
+                             audit: ExtensionAuditLog? = ExtensionAuditLog.shared,
+                             scheduler: ExtensionHelperScheduler = LiveHelperScheduler()) {
+        scheduler.after(0) { _ = reap(pidFile, processes, audit: audit, scheduler: scheduler) }
     }
 
     private func refuse(_ id: String, token: UInt64, _ r: ExtensionHelperPath.Refusal) {
@@ -782,7 +846,7 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
     /// Prosper quits (applicationWillTerminate): every helper gets SIGTERM; each still there after `killGrace` (one
     /// deadline for all) gets SIGKILL. Blocks at most about `killGrace` seconds.
     func stopAll(_ reason: StopReason = .quit) {
-        let ended: [(String, ExtensionHelperProcess)] = lock.withLock {
+        let (ended, kept): ([(String, ExtensionHelperProcess)], [ExtensionHelperPidFile.Entry]) = lock.withLock {
             let all = slots
             slots.removeAll()
             var out: [(String, ExtensionHelperProcess)] = []
@@ -791,10 +855,11 @@ final class ExtensionHelperSupervisor: @unchecked Sendable {
                 states[id] = .stopped(reason)
                 if let p = slot.process { out.append((id, p)) }
             }
-            return out.sorted { $0.0 < $1.0 }
+            return (out.sorted { $0.0 < $1.0 }, foreign)
         }
-        // #2666: Prosper is quitting, the queue may never run again: the pid file is cleared here
-        pidFile?.write([], fm: fm)
+        // #2666: Prosper is quitting, the queue may never run again: the pid file is cleared here (round 2: but for the
+        // entries another live Prosper owns)
+        pidFile?.write(kept, fm: fm)
         for (id, p) in ended {
             audit?.append(ext: id, grant: Self.grant, op: "helper.stop", outcome: "ok", detail: .reason(reason.text))
             p.signal(SIGTERM)
@@ -972,11 +1037,12 @@ struct LiveHelperProcessTable: ExtensionHelperProcessTable {
         // the kernel's values, checked before the conversion and the arithmetic (no trap on a bad read)
         guard bsd.pbi_start_tvsec < 1 << 40, bsd.pbi_start_tvusec < 1_000_000 else { return nil }
         let start = Int64(bsd.pbi_start_tvsec) * 1_000_000 + Int64(bsd.pbi_start_tvusec)
+        guard let ppid = Int32(exactly: bsd.pbi_ppid) else { return nil }
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let n = proc_pidpath(pid, &buf, UInt32(buf.count))
         guard n > 0, Int(n) <= buf.count else { return nil }
         let path = String(decoding: buf.prefix(Int(n)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        return ExtensionHelperProcInfo(start: start, path: path)
+        return ExtensionHelperProcInfo(start: start, path: path, ppid: ppid)
     }
 
     func signal(_ pid: Int32, _ sig: Int32) {

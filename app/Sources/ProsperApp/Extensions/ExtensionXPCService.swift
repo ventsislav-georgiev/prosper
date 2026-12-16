@@ -1024,10 +1024,14 @@ enum ExtensionXPCService {
     /// under XCTest.
     static func start(registry: ExtensionRegistry, underXCTest: Bool = NSClassFromString("XCTestCase") != nil) {
         guard !underXCTest else { return }
+        // #2666 round 2 (QA q1716 r3b): helpers a crash left are reaped at every launch, a helper record or not
+        ExtensionHelperSupervisor.reapAtLaunch()
         // #2629: the first-use strip names an extension by its registry title
         ExtensionFirstUseModel.shared.useTitles(of: registry)
         lifecycle = ModeBBrokerLifecycle(registrar: SMAppServiceBrokerRegistrar(), host: ExtensionXPCHost.shared,
                                          underXCTest: underXCTest)
+        // #2632: set before the first refresh, so the helpers start at launch, not at the first later change
+        ExtensionHelperSupervisor.sharedStarted = true
         refresh(registry)
         // objectWillChange fires before the change: read the records on a later main turn, once per burst.
         observer = registry.objectWillChange.sink { [weak registry] _ in
@@ -1038,7 +1042,6 @@ enum ExtensionXPCService {
             Task { @MainActor in queueRefresh(registry) }
         }
         // #2632: the resident helpers follow the same records, plus the system.helper grant (a grant or a revoke)
-        ExtensionHelperSupervisor.sharedStarted = true
         grantObservers = [ExtensionGrantStore.didGrant, ExtensionGrantStore.didRevoke].map { name in
             NotificationCenter.default.addObserver(forName: name, object: registry.grantStore, queue: nil) { [weak registry] n in
                 guard (n.userInfo?["grants"] as? [String])?.contains(Grant.systemHelper.rawValue) == true else { return }
