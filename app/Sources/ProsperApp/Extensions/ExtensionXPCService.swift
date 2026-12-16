@@ -212,7 +212,8 @@ struct ExtensionXPCDispatch: Sendable {
     /// op's arguments, scope and rate pass, and the handler writes the op's one audit line (with its session and the
     /// answer's length). For these the dispatch lets an action grant that still waits for its first-use answer through
     /// to the handler and writes no line of its own after it; a grant answered Don't Allow or revoked is still refused here.
-    static let selfGated: Set<Op> = [.questionsAnswer, .sessionsStart, .sessionsStop]   // 3b: start, stop
+    static let selfGated: Set<Op> = answerStartStop.union([Op.sessionsRevive])   // #2670: revive
+    private static let answerStartStop: Set<Op> = [.questionsAnswer, .sessionsStart, .sessionsStop]   // 3b: start, stop
 
     /// #2662: ops behind an action grant whose handler writes its own audit lines, so the dispatch adds none after it:
     /// terminal.input (one line per dropped burst, none per keystroke) and terminal.attach (an active attach's refusal
@@ -222,7 +223,7 @@ struct ExtensionXPCDispatch: Sendable {
     /// The grant a push event needs (section 4 feeds, section 5 terminal). nil: an event this host does not know.
     static func grant(for event: Event) -> Grant? {
         switch event {
-        case .sessionsChanged, .sessionsState: return .feedSessions
+        case .sessionsChanged, .sessionsState, .sessionsHistoryChanged: return .feedSessions   // #2670: history
         case .questionsChanged: return .feedQuestions
         case .prsChanged: return .feedPRs
         case .ledgerChanged: return .feedLedger
@@ -252,14 +253,14 @@ struct ExtensionXPCDispatch: Sendable {
                 if !out.contains(g) { out.append(g) }
             }
             return .success(out)
-        case .sessionsList: return .success([.feedSessions])
+        case .sessionsList, .sessionsHistory: return .success([.feedSessions])   // #2670: history
         case .questionsList: return .success([.feedQuestions])
         case .prsList: return .success([.feedPRs])
         case .refsList, .filesOpen: return .success([.feedFiles])
         case .ledgerQuestions: return .success([.feedLedger])
         case .ccpoolStatus: return .success([.feedCCPool])
         case .questionsAnswer: return .success([.actAnswer])
-        case .sessionsStart: return .success([.actSessionsStart])
+        case .sessionsStart, .sessionsRevive: return .success([.actSessionsStart])   // #2670: a revive is a start
         case .sessionsStop: return .success([.actSessionsStop])
         // #2662: an active attach needs terminal.write too.
         case .terminalAttach:
@@ -693,6 +694,9 @@ final class ExtensionXPCHost: NSObject, NSXPCListenerDelegate, ModeBHostControl,
             watch.rowsChanged(ExtensionFeedIslandRows.shared.snapshotByDir())
         }
         ExtensionFeedXrayQuestions.shared.setListener { [weak hub] session in hub?.questionsDidChange(session) }
+        // #2670: the island's History reads feed sessions.history; while a connection is open a session leaving reads it
+        ExtensionFeedIslandHistory.shared.setWanted { [weak hub] in hub?.hasConnections ?? false }
+        ExtensionFeedIslandHistory.shared.setListener { [weak hub] in hub?.historyDidChange() }
         return host
     }()
 

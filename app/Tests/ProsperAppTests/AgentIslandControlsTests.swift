@@ -7803,3 +7803,54 @@ extension AgentIslandControlsTests {
         settle(c) { !c.runner.isBusy(AgentSessionKey(dir: "/d", name: "two")) }
     }
 }
+
+extension AgentIslandControlsTests {
+    /// #2670: while an extension connection is open (extensionsWantHistory), one session of two leaving re-reads History
+    /// once, as an open window does (#829 G0b); without one it reads nothing (#581's rule). Every History read is also
+    /// stored for sessions.history (ExtensionFeedIslandHistory).
+    @MainActor
+    func testASessionLeavingWhileAnExtensionIsConnectedReadsHistoryOnce() {
+        let f = FakeProc(), reads = Reads(), dir = tempDir()
+        reads.records = [record("api-old", dir: dir.path)]
+        let c = controller(f, reads, dirs: [dir.path])
+        c.store = nil
+        c.center = NotificationCenter()
+        c.touchFonts = {}
+        let g = notched
+        c.currentGeometry = { g }
+        let path = dir.path
+        c.makePoller = { Self.sockPoller(path) }
+        final class Want: @unchecked Sendable { var on = false }
+        let want = Want()
+        c.extensionsWantHistory = { want.on }
+        addTeardownBlock { @MainActor in c.extLive = false; c.reload() }
+        func sock(_ name: String, _ on: Bool) {
+            let url = dir.appendingPathComponent("\(name).sock")
+            if on { FileManager.default.createFile(atPath: url.path, contents: nil) } else { try? FileManager.default.removeItem(at: url) }
+        }
+        func live(_ n: Int) { settle(c) { c.store?.sessions.count == n }; XCTAssertEqual(c.store?.sessions.count, n) }
+        sock("a", true)
+        sock("b", true)
+        c.extLive = true
+        c.reload()
+        live(2)
+        settle(c) { reads.count == 1 }
+        XCTAssertEqual(reads.count, 1, "the launch read")
+        settle(c) { c.store?.history.count == 1 }
+        XCTAssertEqual(ExtensionFeedIslandHistory.shared.snapshot().map(\.name), ["api-old"], "the read is kept for the feed")
+        sock("b", false)
+        live(1)
+        settle(c)
+        XCTAssertEqual(reads.count, 1, "no extension: one of two leaving reads nothing")
+        want.on = true
+        sock("b", true)
+        live(2)
+        settle(c)
+        XCTAssertEqual(reads.count, 1, "a session arriving reads nothing")
+        sock("b", false)
+        live(1)
+        settle(c) { reads.count == 2 }
+        XCTAssertEqual(reads.count, 2, "an extension connected: the one that left, once")
+        XCTAssertEqual(f.args, [], "reads only, no verb")
+    }
+}

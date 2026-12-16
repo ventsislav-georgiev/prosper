@@ -56,10 +56,14 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
     public static let filesOpen: Op = "files.open"
     public static let ledgerQuestions: Op = "ledger.questions"
     public static let ccpoolStatus: Op = "ccpool.status"
+    /// #2670: the ended sessions of this host (the island's History), behind `feed.sessions`.
+    public static let sessionsHistory: Op = "sessions.history"
     // actions (§4)
     public static let questionsAnswer: Op = "questions.answer"
     public static let sessionsStart: Op = "sessions.start"
     public static let sessionsStop: Op = "sessions.stop"
+    /// #2670: revive one ended session of this host by name (behind `act.sessions.start`, sharing its rate).
+    public static let sessionsRevive: Op = "sessions.revive"
     public static let panelOpen: Op = "panel.open"
     public static let panelClose: Op = "panel.close"
     // terminal (§5)
@@ -76,6 +80,7 @@ public struct Op: RawRepresentable, Codable, Sendable, Hashable, ExpressibleBySt
         .subscribe, .sessionsList, .questionsList, .prsList, .refsList, .filesOpen, .ledgerQuestions, .ccpoolStatus,
         .questionsAnswer, .sessionsStart, .sessionsStop, .panelOpen, .panelClose,
         .terminalAttach, .terminalFocus, .terminalInput, .terminalResize, .terminalAck, .helperSend,
+        .sessionsHistory, .sessionsRevive,
     ]
 }
 
@@ -95,6 +100,8 @@ public struct Event: RawRepresentable, Codable, Sendable, Hashable, ExpressibleB
     public static let prsChanged: Event = "prs.changed"
     public static let ledgerChanged: Event = "ledger.changed"
     public static let ccpoolChanged: Event = "ccpool.changed"
+    /// #2670: `sessions.history`'s push, the whole ended list, when it changed (a session ended or was revived).
+    public static let sessionsHistoryChanged: Event = "sessions.history.changed"
     public static let terminalOutput: Event = "terminal.output"
     public static let terminalResync: Event = "terminal.resync"
     /// The resident helper (§9, #2632): one JSON line the helper wrote to its stdout; `data` is that JSON value. Sent to
@@ -103,6 +110,6 @@ public struct Event: RawRepresentable, Codable, Sendable, Hashable, ExpressibleB
 
     public static let known: [Event] = [
         .sessionsChanged, .sessionsState, .questionsChanged, .prsChanged, .ledgerChanged, .ccpoolChanged,
-        .terminalOutput, .terminalResync, .helperMessage,
+        .terminalOutput, .terminalResync, .helperMessage, .sessionsHistoryChanged,
     ]
 }

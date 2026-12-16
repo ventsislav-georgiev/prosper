@@ -11,6 +11,8 @@ import ProsperExtensionKit
 // takes, ControlSessions.new) and `sessions.stop {name}` behind `act.sessions.stop` (one named session, the island's
 // single-session stop through ControlSessions.run(.stop)). Same order as questions.answer: arguments, scope, rate, the
 // first-use strip, the grant at that moment, then the effect in its own task; one audit line per call.
+// #2670: `sessions.revive {name}` behind `act.sessions.start` (a revive is a start: the same grant, first-use answer and
+// 6/min bucket): an ended session of this host (in the island's History, not live) through the History row's Resume.
 
 /// What an answer's run ended with (XrayAnswerRoutes.answer).
 enum ExtensionAnswerResult: Sendable, Equatable {
@@ -34,6 +36,12 @@ protocol ExtensionActionSinks: Sendable {
     func start(name: String, cwd: String, harness: String, group: String?, host: String?) async -> ExtensionSessionResult
     /// #2629 3b: the island's stop of the one live session named exactly `name` (never all).
     func stop(name: String) async -> ExtensionSessionResult
+    /// #2670: the scope subject of the ended session of this host named `name` (in the island's History read, not
+    /// live now); nil: no such ended session (unknown, live, or another Mac's).
+    func ended(named name: String) async -> GrantSession?
+    /// #2670: the island's Resume of that ended session (`dch --revive`, the History row's click through
+    /// `ctl sessions.resume`'s path); `.done` carries the name it revived as.
+    func revive(name: String) async -> ExtensionSessionResult
 }
 
 /// #2629 3b: what a start or a stop ended with.
@@ -102,6 +110,31 @@ struct LiveExtensionActionSinks: ExtensionActionSinks {
                 return .failed(e.message)
             } catch {
                 return .failed("the session did not stop")
+            }
+        }
+    }
+
+    /// #2670: an ended session of this host by its sessions.history row (the island's last History read, live names out).
+    func ended(named name: String) async -> GrantSession? { feeds.endedSession(named: name) }
+
+    /// #2670: the History row's Resume through `ctl sessions.resume`'s path (ControlSessions.resume: the History menu's
+    /// gate, then the island controller's resume, `dch --revive`). The record is this Mac's newest of that name, looked
+    /// up again on main: one that went live (or left the History) meanwhile is not_found, never a second session.
+    func revive(name: String) async -> ExtensionSessionResult {
+        await MainActor.run {
+            guard let st = try? ControlSessions.store() else { return .failed(ControlSessions.islandOff) }
+            guard !st.sessions.contains(where: { $0.name == name }),
+                  let r = AgentIsland.newestPerName(st.history).first(where: { $0.name == name && !AgentWindowModel.isRemote($0) }) else {
+                return .notFound("no ended session of this Mac has that name")
+            }
+            do {
+                let change = try ControlSessions.resume(["id": .string(ControlSessions.recordID(r))])
+                if case .string(let revived) = change.result { return .done(revived) }
+                return .done(name)
+            } catch let e as ControlError {
+                return .failed(e.message)
+            } catch {
+                return .failed("the session did not resume")
             }
         }
     }
@@ -221,6 +254,7 @@ struct ExtensionActions: Sendable {
             .questionsAnswer: { request, holder in await actions.answer(request, holder) },
             .sessionsStart: { request, holder in await actions.start(request, holder) },
             .sessionsStop: { request, holder in await actions.stop(request, holder) },
+            .sessionsRevive: { request, holder in await actions.revive(request, holder) },   // #2670
         ]
     }
 
@@ -378,6 +412,40 @@ struct ExtensionActions: Sendable {
         let sinks = self.sinks
         let result = await Task { await sinks.stop(name: name) }.value
         return finish(holder, grant, op, session: name, result) { _ in .object(["stopped": .bool(true)]) }
+    }
+
+    // MARK: sessions.revive (#2670)
+
+    static let reviveArgsMessage = "sessions.revive needs {name} as a string"
+
+    /// `sessions.revive {name}` -> `{name}` (the name it revived as) or a typed error, in this order: the argument
+    /// (failed), an ended session of this host with that name, in the island's History and not live now (not_found),
+    /// its scope (out_of_scope), the rate (rate_limited: sessions.start's bucket, a revive is a start), the first-use
+    /// strip and the grant at that moment (not_granted: act.sessions.start's, so a grant answered for a start asks
+    /// nothing more), then the island's Resume. One audit line per call.
+    func revive(_ request: Request, _ holder: GrantHolder) async -> Reply.Outcome {
+        let op = request.op.rawValue, grant = Grant.actSessionsStart
+        guard let name = request.args["name"]?.stringValue, !name.isEmpty else {
+            return refuse(holder, grant, op, session: request.args["name"]?.stringValue, .failed, Self.reviveArgsMessage)
+        }
+        func refused(_ code: ErrorCode, _ message: String, reason: String? = nil) -> Reply.Outcome {
+            refuse(holder, grant, op, session: name, code, message, reason: reason)
+        }
+        guard let subject = await sinks.ended(named: name) else {
+            return refused(.notFound, "no ended session of this Mac has that name")
+        }
+        let scope: GrantScope = holder.isSystem ? .all : grants.scope(holder.id, grant)
+        guard scope.covers(subject) else {
+            return refused(.outOfScope, "the session is outside the grant's scope")
+        }
+        guard self.startRate.take(holder.id) else {   // sessions.start's own bucket
+            return refused(.rateLimited, "at most \(Self.startsPerMinute) starts and revives a minute")
+        }
+        if let no = await gate(holder, grant, subject) { return refused(.notGranted, no.message, reason: no.reason) }
+        // Its own task: the caller's cancel (its connection ended) never stops a revive half way.
+        let sinks = self.sinks
+        let result = await Task { await sinks.revive(name: name) }.value
+        return finish(holder, grant, op, session: name, result) { .object(["name": .string($0)]) }
     }
 
     /// A start's or a stop's one line after it ran ("ok", or "failed" with the reason) and its reply.

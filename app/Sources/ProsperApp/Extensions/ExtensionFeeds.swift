@@ -17,6 +17,44 @@ protocol ExtensionFeedSources: Sendable {
     func questions() -> [String: [Question]]
     /// The pool's label-level status (host.ccpool.status()'s shape); nil when it does not read.
     func poolStatus() -> CCPoolStatus?
+    /// #2670: the island's last History read (`dch --history --json`, newest first), as the island holds it.
+    func historyRecords() -> [DchHistoryRecord]
+}
+
+extension ExtensionFeedSources {
+    /// #2670: a source with no History (a Lua or ledger row's fake) serves none.
+    func historyRecords() -> [DchHistoryRecord] { [] }
+}
+
+/// #2670: the island's last History read (AgentIslandController.setHistory stores every read here, a copy of the array
+/// it already holds), so sessions.history runs no dch and never waits on main. The read itself stays the island's: on
+/// build, on open, after an action and on a session leaving, never on a timer; `wanted` adds "an extension connection is
+/// open" to the leaving edge (AgentIslandController.extensionsWantHistory). Thread-safe; the listener runs on the
+/// recording thread (main) only when the records changed, so the hub hops off main itself.
+final class ExtensionFeedIslandHistory: @unchecked Sendable {
+    static let shared = ExtensionFeedIslandHistory()
+
+    private let lock = NSLock()
+    private var records: [DchHistoryRecord] = []           // guarded by `lock`
+    private var listener: (@Sendable () -> Void)?           // guarded by `lock`
+    private var wanted: (@Sendable () -> Bool)?             // guarded by `lock`
+
+    func setListener(_ l: (@Sendable () -> Void)?) { lock.withLock { listener = l } }
+    func setWanted(_ w: (@Sendable () -> Bool)?) { lock.withLock { wanted = w } }
+
+    /// Whether an extension wants the History kept fresh (a mode (b) connection is open); false with no host.
+    var isWanted: Bool { (lock.withLock { wanted })?() ?? false }
+
+    func record(_ history: [DchHistoryRecord]) {
+        let notify: (@Sendable () -> Void)? = lock.withLock {
+            guard records != history else { return nil }
+            records = history
+            return listener
+        }
+        notify?()
+    }
+
+    func snapshot() -> [DchHistoryRecord] { lock.withLock { records } }
 }
 
 /// The island poller's latest `--ls-json` array per socket dir (AgentIsland.sessions offers every list it maps: a poll,
@@ -124,6 +162,8 @@ struct LiveExtensionFeedSources: ExtensionFeedSources {
     func poolStatus() -> CCPoolStatus? {
         try? JSONDecoder().decode(CCPoolStatus.self, from: Data(ExtensionPoolStatus.json().utf8))
     }
+
+    func historyRecords() -> [DchHistoryRecord] { ExtensionFeedIslandHistory.shared.snapshot() }
 }
 
 // MARK: - the pull feeds
@@ -157,6 +197,7 @@ struct ExtensionFeeds: Sendable {
             .refsList: { request, holder in await feeds.files.refsList(request, holder, feeds: feeds) },
             .filesOpen: { request, holder in await feeds.files.open(request, holder, feeds: feeds) },
             .ledgerQuestions: { request, holder in await feeds.ledger.questions(request, holder) },
+            .sessionsHistory: { _, holder in .success(feeds.sessionsHistory(holder)) },   // #2670
         ]
     }
 
@@ -214,6 +255,51 @@ struct ExtensionFeeds: Sendable {
         let sc = scope(holder, .feedSessions)
         let kept = (given ?? rows()).lazy.filter { r in Self.session(of: r).map(sc.covers) ?? false }
         return .object(["rows": .array(Array(kept.prefix(Self.maxRows)))])
+    }
+
+    // MARK: sessions.history (#2670)
+
+    /// One History record as a sessions.history row. Built from named fields only: the record's agent session id
+    /// (dch's `agent.session_id`, a key the strip's `*_session_id` rule would not catch), its CLAUDE_CONFIG_DIR, its
+    /// argv and its Codex thread are never copied. Then the sessions feed's own strip (every `transcript_path` and
+    /// `*_session_id` at any depth, strings cut to maxString) runs over it, so a field added here later is held to the
+    /// same rule. `group`: dch's History records store none, so null.
+    static func historyRow(_ r: DchHistoryRecord) -> JSONValue {
+        let harness = r.codex != nil || AgentIsland.isInteractiveCodex(r.argv) ? "codex"
+            : r.agent?.kind == "claude" || AgentIsland.isInteractiveClaude(r.argv) ? "claude" : "shell"
+        let ended = ExtensionFeedHub.epoch(r.ended), started = ExtensionFeedHub.epoch(r.started)
+        var o: [String: JSONValue] = [
+            "name": .string(r.name), "title": .string(r.title), "cwd": r.cwd.isEmpty ? .null : .string(r.cwd),
+            "group": .null, "harness": .string(harness), "ended_at": ended > 0 ? .int(ended) : .null,
+            "started_at": started > 0 ? .int(started) : .null, "end": .string(r.end.isEmpty ? "vanished" : r.end),
+            "pinned": .bool(r.pinned),
+        ]
+        if !r.alias.isEmpty { o["alias"] = .string(r.alias) }
+        if let a = r.agent {
+            o["agent"] = .object(["kind": .string(a.kind), "name": .string(a.name)])
+        }
+        return strip(.object(o))
+    }
+
+    /// The ended sessions of this host, stripped, newest first: one row per name per socket dir (its newest record), none
+    /// for another Mac's record and none for a name live now (`live`: the sessions feed's rows; nil reads them).
+    func historyRows(live given: [JSONValue]? = nil) -> [JSONValue] {
+        let live = Set((given ?? rows()).compactMap { $0["name"]?.stringValue })
+        return AgentIsland.newestPerName(sources.historyRecords())
+            .filter { !AgentWindowModel.isRemote($0) && !live.contains($0.name) }
+            .map(Self.historyRow)
+    }
+
+    /// The scope subject of the ended session `name` of this host; nil when none has that name (or it is live now).
+    func endedSession(named name: String) -> GrantSession? {
+        historyRows().first { $0["name"]?.stringValue == name }.flatMap(Self.session(of:))
+    }
+
+    /// `sessions.history` -> `{rows:[...]}`: the ended rows the holder's feed.sessions scope covers, at most maxRows.
+    func sessionsHistory(_ holder: GrantHolder, history given: [JSONValue]? = nil) -> JSONValue {
+        let sc = scope(holder, .feedSessions)
+        let covered = (given ?? historyRows()).filter { Self.session(of: $0).map { sc.covers($0) } == true }
+        return .object(["rows": .array(Array(covered.prefix(Self.maxRows)))])
     }
 
     // MARK: questions.list
@@ -437,6 +523,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
     private var ledgerGen: [String: UInt64] = [:]                  // guarded by `lock`
     /// #2669: setFirstConnectionListener's listener.
     private var firstConnection: (@Sendable () -> Void)?           // guarded by `lock`
+    /// #2670: the last sessions.history list (unscoped) the subscribers were sent or started from; nil: no subscriber.
+    private var lastHistory: [JSONValue]?                          // guarded by `lock`
 
     init(feeds: ExtensionFeeds, now: @escaping Clock = { Date().timeIntervalSince1970 },
          schedule: @escaping Schedule = ExtensionFeedHub.dispatchSchedule, hop: Hop? = nil,
@@ -526,10 +614,12 @@ final class ExtensionFeedHub: @unchecked Sendable {
         let needsRows = !Set(events).isDisjoint(with: [.sessionsState, .prsChanged])
         let baseline = needsRows ? feeds.rows() : nil
         let pool = events.contains(.ccpoolChanged) ? feeds.sources.poolStatus() : nil
+        let history = events.contains(.sessionsHistoryChanged) ? feeds.historyRows() : nil   // #2670: the baseline
         let done: (all: [Event], startTick: Bool, record: String)? = lock.withLock {
             guard let record = subs[id]?.record else { return nil }
             subs[id]?.events.formUnion(events)
             if let baseline, lastStates == nil { setBaselineLocked(baseline) }
+            if let history, lastHistory == nil { lastHistory = history }
             var start = false
             if events.contains(.ccpoolChanged), !poolTicking {
                 poolTicking = true
@@ -553,7 +643,7 @@ final class ExtensionFeedHub: @unchecked Sendable {
 
     /// The island's list changed: sessions.state and prs.changed for what moved, then a coalesced sessions.changed.
     func sessionsDidChange() {
-        let wanted: Set<Event> = [.sessionsChanged, .sessionsState, .prsChanged]
+        let wanted: Set<Event> = [.sessionsChanged, .sessionsState, .prsChanged, .sessionsHistoryChanged]
         guard lock.withLock({ subs.values.contains { !$0.events.isDisjoint(with: wanted) } }) else { return }
         let rows = feeds.rows()
         let (moves, prMoves) = lock.withLock { diffLocked(rows) }
@@ -568,6 +658,28 @@ final class ExtensionFeedHub: @unchecked Sendable {
             deliver(.prsChanged, session: feeds.session(named: name, rows: rows)) { _ in data }
         }
         offerSessions()
+        sendHistoryIfChanged(live: rows)   // #2670: a session that ended or came back moves the ended list
+    }
+
+    /// #2670: the island read its History again (it ran on main: one lock and a hop, as questionsDidChange). With no
+    /// sessions.history.changed subscriber, nothing more.
+    func historyDidChange() {
+        guard lock.withLock({ lastHistory != nil }) else { return }
+        hop { [weak self] in self?.sendHistoryIfChanged(live: nil) }
+    }
+
+    /// #2670: sessions.history.changed, the whole list per holder's scope, only when the ended list differs from the
+    /// last one sent (the compare and the store under one lock, so two callers with one new list push once).
+    private func sendHistoryIfChanged(live: [JSONValue]?) {
+        guard lock.withLock({ lastHistory != nil }) else { return }
+        let list = feeds.historyRows(live: live)
+        let changed: Bool = lock.withLock {
+            guard let last = lastHistory, last != list else { return false }
+            lastHistory = list
+            return true
+        }
+        guard changed else { return }
+        deliver(.sessionsHistoryChanged, session: nil) { holder in self.feeds.sessionsHistory(holder, history: list) }
     }
 
     /// X-ray re-read `session`'s questions. Runs on main (XrayPanelModel.questions' didSet, through the source's
@@ -709,6 +821,8 @@ final class ExtensionFeedHub: @unchecked Sendable {
             lastStates = nil
             lastPRs = [:]
         }
+        // #2670: with no sessions.history.changed subscriber left, no baseline: the next one starts from the list then
+        if !subs.values.contains(where: { $0.events.contains(.sessionsHistoryChanged) }) { lastHistory = nil }
     }
 
     /// Whole seconds since 1970 for `sessions.state`'s `at`; 0 for a clock that is not finite.

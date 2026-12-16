@@ -104,6 +104,12 @@ public actor ProsperExtensionClient {
     }
     public func prsList(session: String? = nil) async throws -> PRsList { try await call(.prsList, SessionFilter(session: session)) }
     public func ccpoolStatus() async throws -> CCPoolStatus { try await call(.ccpoolStatus, NoArgs()) }
+    /// #2670: the ended sessions of this host (`feed.sessions`).
+    public func sessionsHistory() async throws -> SessionsHistory { try await call(.sessionsHistory, NoArgs()) }
+    /// #2670: revives the ended session `name` (`act.sessions.start`); the result is the name it revived as.
+    public func sessionsRevive(name: String) async throws -> SessionName {
+        try await call(.sessionsRevive, SessionName(name: name))
+    }
 
     // MARK: subscribe
 

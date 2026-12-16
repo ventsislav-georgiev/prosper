@@ -35,6 +35,10 @@ final class ExtensionFeedsTests: XCTestCase {
         }
         func questions() -> [String: [Question]] { questionsBy }
         func poolStatus() -> CCPoolStatus? { pool }
+        // #2670
+        private var _history: [DchHistoryRecord] = []
+        var history: [DchHistoryRecord] { get { lock.withLock { _history } } set { lock.withLock { _history = newValue } } }
+        func historyRecords() -> [DchHistoryRecord] { history }
     }
 
     private final class Sink: ExtensionPushSink, @unchecked Sendable {
@@ -639,5 +643,174 @@ final class ExtensionFeedsTests: XCTestCase {
         let seqs = sink.pushes.map(\.seq)
         XCTAssertEqual(seqs.count, n)
         XCTAssertEqual(seqs, Array(1...n), "one connection's pushes arrive in seq order")
+    }
+}
+
+/// #2670: sessions.history (the island's History read as an ended-sessions feed) and sessions.history.changed.
+extension ExtensionFeedsTests {
+    private func ended(_ name: String, dir: String = "/Users/example/.dch", argv: [String] = ["claude"], ended: TimeInterval = 1_800_000_000,
+                       cwd: String = "/Users/example/api", agent: DchHistoryRecord.Agent? = nil,
+                       codex: DchHistoryRecord.Codex? = nil) -> DchHistoryRecord {
+        DchHistoryRecord(key: AgentSessionKey(dir: dir, name: name), cwd: cwd, argv: argv, updated: ended, ended: ended,
+                         end: "exit 0", agent: agent, codex: codex)
+    }
+
+    /// Every key at any depth of `v`, and every string.
+    private func keysAndStrings(_ v: JSONValue) -> (keys: [String], strings: [String]) {
+        var keys: [String] = [], strings: [String] = []
+        func walk(_ v: JSONValue) {
+            switch v {
+            case .string(let s): strings.append(s)
+            case .array(let a): a.forEach(walk)
+            case .object(let o):
+                for (k, x) in o {
+                    keys.append(k)
+                    walk(x)
+                }
+            default: break
+            }
+        }
+        walk(v)
+        return (keys, strings)
+    }
+
+    /// No ~/.claude field leaves: the agent's session id, its config dir and the Codex thread are never in a row, no key
+    /// the strip names is there at any depth, and strings are cut as the sessions feed cuts them. A name live now, an
+    /// older record of a name and another Mac's record are not ended rows of this host. Each row has §4's fields.
+    func testHistoryRowsHaveNoClaudeFieldsAndOnlyThisHostsEndedSessions() {
+        let s = store()
+        let src = FakeSources()
+        src.rows = [row("api", group: "work")]
+        let agent = DchHistoryRecord.Agent(kind: "claude", sessionID: "sid-0000-1111", name: "fix the build",
+                                           cwd: "/Users/example/api", configDir: "/Users/example/.claude-alt")
+        let long = "/Users/example/" + String(repeating: "a", count: 5_000)
+        src.history = [
+            ended("api-old", agent: agent),
+            ended("api-old", ended: 1_700_000_000),                                  // an older record of the name
+            ended("api"),                                                             // live now
+            ended("api-codex", argv: ["codex"], codex: DchHistoryRecord.Codex(threadID: "th-2222", home: "/Users/example/.codex")),
+            ended("api-shell", argv: ["/bin/zsh"], cwd: long),
+            ended("api-remote", dir: "@other-mac"),                                   // another Mac's
+        ]
+        let f = ExtensionFeeds(sources: src, grants: s)
+        let h = holder()
+        s.grantFeeds(h)
+        let out = f.sessionsHistory(h)
+        XCTAssertEqual(names(out), ["api-old", "api-codex", "api-shell"])
+        let (keys, strings) = keysAndStrings(out)
+        XCTAssertFalse(keys.contains(where: SessionRow.isNeverExposed), "no transcript_path, no *_session_id")
+        for secret in ["sid-0000-1111", "/Users/example/.claude-alt", "th-2222", "/Users/example/.codex"] {
+            XCTAssertFalse(strings.contains { $0.contains(secret) }, secret)
+        }
+        XCTAssertFalse(keys.contains("session_id") || keys.contains("config_dir") || keys.contains("argv"))
+        guard case .array(let rows)? = out["rows"] else { return XCTFail("no rows") }
+        let first = rows.first
+        XCTAssertEqual(first?["harness"]?.stringValue, "claude")
+        XCTAssertEqual(first?["ended_at"], .int(1_800_000_000))
+        XCTAssertEqual(first?["cwd"]?.stringValue, "/Users/example/api")
+        XCTAssertEqual(first?["group"], .null)
+        XCTAssertEqual(first?["end"]?.stringValue, "exit 0")
+        XCTAssertEqual(first?["title"]?.stringValue, "fix the build")
+        XCTAssertEqual(first?["agent"]?["name"]?.stringValue, "fix the build")
+        XCTAssertEqual(rows.dropFirst().first?["harness"]?.stringValue, "codex")
+        XCTAssertEqual(rows.last?["harness"]?.stringValue, "shell")
+        XCTAssertEqual(rows.last?["cwd"]?.stringValue?.unicodeScalars.count, ExtensionFeeds.maxString, "cut like a session row")
+        // The kit decodes it, and an ended row with no end time reads null, never 0 or a wrapped number.
+        let typed = (try? JSONEncoder().encode(out)).flatMap { try? JSONDecoder().decode(SessionsHistory.self, from: $0) }
+        XCTAssertEqual(typed?.rows.map(\.name), ["api-old", "api-codex", "api-shell"])
+        XCTAssertEqual(typed?.rows.first?.endedAt, 1_800_000_000)
+        XCTAssertEqual(ExtensionFeeds.historyRow(ended("x", ended: 0))["ended_at"], .null)
+        XCTAssertEqual(ExtensionFeeds.historyRow(ended("x", ended: .infinity))["ended_at"], .null)
+        // ended(named:) is the same list: live, older-only or remote names have none.
+        XCTAssertEqual(f.endedSession(named: "api-old")?.name, "api-old")
+        XCTAssertTrue(f.endedSession(named: "api") == nil)
+        XCTAssertTrue(f.endedSession(named: "api-remote") == nil)
+        XCTAssertTrue(f.endedSession(named: "nope") == nil)
+    }
+
+    /// feed.sessions gates sessions.history (not_granted without it), and its scope filters the rows: names, groups (a
+    /// History record has no group, so a group scope covers none) and all; a system extension gets every row.
+    func testSessionsHistoryIsBehindFeedSessionsAndFollowsItsScope() async {
+        let s = store()
+        let src = FakeSources()
+        src.history = [ended("api-old"), ended("docs-old")]
+        let d = ExtensionXPCDispatch.feeds(grants: s, audit: nil, hub: ExtensionFeedHub(feeds: ExtensionFeeds(sources: src, grants: s)))
+        let h = holder()
+        let refused = await d.outcome(Request(id: "1", op: .sessionsHistory), holder: h)
+        XCTAssertEqual(code(refused), .notGranted)
+        s.grantFeeds(h)
+        let all = await d.outcome(Request(id: "1", op: .sessionsHistory), holder: h)
+        XCTAssertEqual(result(all).map { self.names($0) }, ["api-old", "docs-old"])
+        XCTAssertTrue(s.setScope(h, .feedSessions, .names(["docs-old"])))
+        let named = await d.outcome(Request(id: "1", op: .sessionsHistory), holder: h)
+        XCTAssertEqual(result(named).map { self.names($0) }, ["docs-old"])
+        XCTAssertTrue(s.setScope(h, .feedSessions, .groups(["work"])))
+        let grouped = await d.outcome(Request(id: "1", op: .sessionsHistory), holder: h)
+        XCTAssertEqual(result(grouped).map { self.names($0) }, [])
+        let system = await d.outcome(Request(id: "1", op: .sessionsHistory), holder: holder(system: true))
+        XCTAssertEqual(result(system).map { self.names($0) }, ["api-old", "docs-old"])
+        XCTAssertEqual(ExtensionXPCDispatch.grant(for: .sessionsHistoryChanged), .feedSessions)
+    }
+
+    /// sessions.history.changed: nothing at subscribe; a History read that changed the list pushes once (the same list
+    /// again pushes nothing); a session leaving the live set (its record already read) pushes once, and its coming back
+    /// (a revive) pushes once more. Each push is the whole list in the holder's scope.
+    func testSessionsHistoryChangedPushesOnceForEachChange() {
+        let r = rig()
+        r.src.history = [ended("api-old"), ended("docs")]   // docs is live (three()), so not ended yet
+        let (_, sink) = subscribe(r, [.sessionsHistoryChanged])
+        XCTAssertTrue(sink.of(.sessionsHistoryChanged).isEmpty, "nothing at subscribe")
+        r.hub.sessionsDidChange()
+        XCTAssertTrue(sink.of(.sessionsHistoryChanged).isEmpty, "the same live set: no push")
+        r.src.history = [ended("api-new-old"), ended("api-old"), ended("docs")]
+        r.hub.historyDidChange()
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).count, 1)
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).last.map { self.names($0.data) }, ["api-new-old", "api-old"])
+        r.hub.historyDidChange()
+        r.hub.sessionsDidChange()
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).count, 1, "no change: no second push")
+        r.src.rows = [row("api", group: "work"), row("api-qa", group: "qa")]   // docs ended
+        r.hub.sessionsDidChange()
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).count, 2)
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).last.map { self.names($0.data) }, ["api-new-old", "api-old", "docs"])
+        r.src.rows = three()   // docs revived
+        r.hub.sessionsDidChange()
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).count, 3)
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).last.map { self.names($0.data) }, ["api-new-old", "api-old"])
+        // The scope filters the push.
+        XCTAssertTrue(r.store.setScope(holder(), .feedSessions, .names(["api-old"])))
+        r.src.history = [ended("api-old"), ended("docs")]
+        r.hub.historyDidChange()
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).count, 4)
+        XCTAssertEqual(sink.of(.sessionsHistoryChanged).last.map { self.names($0.data) }, ["api-old"])
+    }
+
+    /// With no sessions.history.changed subscriber a History change reads nothing and pushes nothing; a subscriber to
+    /// another event gets none.
+    func testNoHistoryPushWithoutItsSubscriber() {
+        let r = rig()
+        let (_, sink) = subscribe(r, [.sessionsChanged])
+        r.src.history = [ended("api-old")]
+        r.hub.historyDidChange()
+        r.src.rows = [row("api", group: "work")]
+        r.hub.sessionsDidChange()
+        XCTAssertTrue(sink.of(.sessionsHistoryChanged).isEmpty)
+    }
+
+    /// The island's History copy calls its listener once per change, never for the same records.
+    func testIslandHistoryCallsItsListenerOncePerChange() {
+        let h = ExtensionFeedIslandHistory()
+        final class Count: @unchecked Sendable { let lock = NSLock(); var n = 0 }
+        let count = Count()
+        h.setListener { count.lock.withLock { count.n += 1 } }
+        XCTAssertFalse(h.isWanted, "no host: not wanted")
+        h.record([ended("api-old")])
+        h.record([ended("api-old")])
+        XCTAssertEqual(count.lock.withLock { count.n }, 1)
+        h.record([])
+        XCTAssertEqual(count.lock.withLock { count.n }, 2)
+        XCTAssertEqual(h.snapshot(), [])
+        h.setWanted { true }
+        XCTAssertTrue(h.isWanted)
     }
 }

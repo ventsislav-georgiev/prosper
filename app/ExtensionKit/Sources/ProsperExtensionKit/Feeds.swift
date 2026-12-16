@@ -121,6 +121,84 @@ public struct SessionsList: Codable, Sendable, Equatable {
     public init(rows: [SessionRow]) { self.rows = rows }
 }
 
+/// #2670: one `sessions.history` row: an ended session of this host, from the island's History read (`dch --history
+/// --json`), with the never-exposed keys removed at any depth by the host (as `sessions.list`'s are). The typed fields
+/// are §4's; every other key is kept in `extra` (a key of another type than its typed field's stays there too), and a
+/// never-exposed key is dropped on decode and never encoded.
+public struct HistoryRow: Codable, Sendable, Equatable {
+    public var name: String
+    /// The shown title: the alias, else the agent's session name, else the name.
+    public var title: String?
+    public var cwd: String?
+    /// The record's dch group; nil when the record carries none (dch's History records do not store one today).
+    public var group: String?
+    /// claude, codex or shell.
+    public var harness: String?
+    /// Epoch seconds; nil when dch recorded no end (a master that died without a word).
+    public var endedAt: Int?
+    /// How it ended, as dch wrote it ("exit 0", "signal 15", "killed", "stopped", "vanished").
+    public var end: String?
+    public var pinned: Bool?
+    /// Every other key, as sent.
+    public var extra: [String: JSONValue]
+
+    public init(name: String, title: String? = nil, cwd: String? = nil, group: String? = nil, harness: String? = nil,
+                endedAt: Int? = nil, end: String? = nil, pinned: Bool? = nil, extra: [String: JSONValue] = [:]) {
+        self.name = name; self.title = title; self.cwd = cwd; self.group = group; self.harness = harness
+        self.endedAt = endedAt; self.end = end; self.pinned = pinned
+        self.extra = extra.filter { !SessionRow.isNeverExposed($0.key) }
+    }
+
+    public static let knownKeys = ["name", "title", "cwd", "group", "harness", "ended_at", "end", "pinned"]
+
+    public init(from decoder: Decoder) throws {
+        guard case .object(let o) = try JSONValue(from: decoder), let name = o["name"]?.stringValue else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "a row is an object with a name"))
+        }
+        var extra = o.filter { !Self.knownKeys.contains($0.key) && !SessionRow.isNeverExposed($0.key) }
+        func string(_ k: String) -> String? {
+            guard let v = o[k] else { return nil }
+            if case .string(let s) = v { return s }
+            extra[k] = v   // null or another type: kept as sent
+            return nil
+        }
+        self.name = name
+        title = string("title"); cwd = string("cwd"); group = string("group"); harness = string("harness")
+        end = string("end")
+        endedAt = o["ended_at"]?.intValue
+        if endedAt == nil, let v = o["ended_at"] { extra["ended_at"] = v }
+        pinned = o["pinned"]?.boolValue
+        if pinned == nil, let v = o["pinned"] { extra["pinned"] = v }
+        self.extra = extra
+    }
+
+    public func encode(to encoder: Encoder) throws { try json.encode(to: encoder) }
+
+    /// The row as its wire object.
+    public var json: JSONValue {
+        var o = extra.filter { !SessionRow.isNeverExposed($0.key) }
+        o["name"] = .string(name)
+        func put(_ k: String, _ v: JSONValue?) { if let v { o[k] = v } }
+        put("title", title.map(JSONValue.string)); put("cwd", cwd.map(JSONValue.string))
+        put("group", group.map(JSONValue.string)); put("harness", harness.map(JSONValue.string))
+        put("ended_at", endedAt.map(JSONValue.int)); put("end", end.map(JSONValue.string))
+        put("pinned", pinned.map(JSONValue.bool))
+        return .object(o)
+    }
+}
+
+/// #2670: `sessions.history` result and `sessions.history.changed` data: always the whole list.
+public struct SessionsHistory: Codable, Sendable, Equatable {
+    public var rows: [HistoryRow]
+    public init(rows: [HistoryRow]) { self.rows = rows }
+}
+
+/// #2670: `sessions.revive` args and result (`{name}`: the result's is the name it revived as).
+public struct SessionName: Codable, Sendable, Equatable {
+    public var name: String
+    public init(name: String) { self.name = name }
+}
+
 /// `sessions.state` data: `{name, from, to, reason, at}`.
 public struct SessionStateChange: Codable, Sendable, Equatable {
     public var name: String

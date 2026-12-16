@@ -188,11 +188,17 @@ final class ExtensionXPCModeBTests: XCTestCase {
                 return XCTFail("\(op) has no grant rule")
             }
         }
-        for op in [Op.questionsAnswer, .sessionsStart, .sessionsStop] {
+        for op in [Op.questionsAnswer, .sessionsStart, .sessionsStop, .sessionsRevive] {   // #2670: revive
             guard case .success(let g) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: op)) else { return XCTFail() }
             XCTAssertTrue(g.contains(where: \.isAction), "\(op): every dch action is behind an action grant")
         }
         for e in Event.known { XCTAssertTrue(ExtensionXPCDispatch.grant(for: e) != nil, "\(e)") }
+        // #2670: a revive is a start (the same grant, so the same first-use answer), and it gates itself like start
+        guard case .success(let revive) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .sessionsRevive)) else { return XCTFail() }
+        XCTAssertEqual(revive, [.actSessionsStart])
+        XCTAssertTrue(ExtensionXPCDispatch.selfGated.contains(.sessionsRevive))
+        guard case .success(let history) = ExtensionXPCDispatch.requiredGrants(Request(id: "1", op: .sessionsHistory)) else { return XCTFail() }
+        XCTAssertEqual(history, [.feedSessions])
     }
 
     // MARK: broker registration seam

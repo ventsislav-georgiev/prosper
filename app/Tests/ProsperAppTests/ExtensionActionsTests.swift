@@ -55,6 +55,28 @@ final class ExtensionActionsTests: XCTestCase {
                 return stopResult
             }
         }
+
+        // #2670: the ended sessions of this host (name: groups) and the revives asked for
+        var endedGroups: [String: [String]] = ["api-old": [], "api-web-old": ["web"]]
+        private var _revives: [String] = []
+        var reviveResult: ExtensionSessionResult?
+        var revives: [String] { lock.withLock { _revives } }
+
+        func ended(named name: String) async -> GrantSession? {
+            lock.withLock { endedGroups[name].map { GrantSession(name: name, groups: $0) } }
+        }
+        func revive(name: String) async -> ExtensionSessionResult {
+            lock.withLock {
+                _revives.append(name)
+                return reviveResult ?? .done(name)
+            }
+        }
+    }
+
+    /// #2670: the grants a fake first-use closure was asked for.
+    final class Asks: @unchecked Sendable {
+        let lock = NSLock()
+        var grants: [Grant] = []
     }
 
     /// A clock rows move by hand.
@@ -456,10 +478,10 @@ final class ExtensionActionsTests: XCTestCase {
     /// sessions.stop are self-gated too; the live wiring registers all three handlers); a self-gated op with no handler
     /// is refused before anything runs.
     func testOnlySelfGatedOpsPassAPendingFirstUse() async {
-        XCTAssertEqual(ExtensionXPCDispatch.selfGated, [.questionsAnswer, .sessionsStart, .sessionsStop])
+        XCTAssertEqual(ExtensionXPCDispatch.selfGated, [.questionsAnswer, .sessionsStart, .sessionsStop, .sessionsRevive])   // #2670: revive
         let store = ExtensionGrantStore(defaults: scratchDefaults("ext-actions-gate"), center: NotificationCenter())
         let actions = ExtensionActions(grants: store, audit: nil, sinks: FakeSinks(), firstUse: { _, _ in false })
-        XCTAssertEqual(Set(actions.handlers().keys), [.questionsAnswer, .sessionsStart, .sessionsStop])
+        XCTAssertEqual(Set(actions.handlers().keys), [.questionsAnswer, .sessionsStart, .sessionsStop, .sessionsRevive])
         let hub = ExtensionFeedHub(feeds: ExtensionFeeds(sources: LiveExtensionFeedSources(), grants: store))
         let live = ExtensionXPCDispatch.feeds(grants: store, audit: nil, hub: hub, actions: actions)
         for op in [Op.questionsAnswer, .sessionsStart, .sessionsStop] {
@@ -498,6 +520,136 @@ final class ExtensionActionsTests: XCTestCase {
 
     private func stop(_ f: Fixture, _ name: String = "api", file: StaticString = #filePath, line: UInt = #line) async -> Reply.Outcome? {
         await askNoStrip(f, stopArgs(name), holder: sessionHolder(), op: .sessionsStop, file: file, line: line)
+    }
+
+    // MARK: sessions.revive (#2670)
+
+    private func revive(_ f: Fixture, _ name: String = "api-old", file: StaticString = #filePath,
+                        line: UInt = #line) async -> Reply.Outcome? {
+        await askNoStrip(f, .object(["name": .string(name)]), holder: sessionHolder(), op: .sessionsRevive, file: file, line: line)
+    }
+
+    /// Granted (act.sessions.start answered Allow): the island's revive runs once with the name, the reply is the name it
+    /// revived as, one audit line (grant act.sessions.start, op sessions.revive, the session); a failed revive is `failed`.
+    func testGrantedReviveRunsTheIslandsResumeOnceWithOneAuditLine() async {
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        let before = f.audit.read(ext: ext, limit: 10).count
+        f.sinks.reviveResult = .done("api-old-2")
+        let o = await revive(f)
+        XCTAssertEqual(o, Self.started("api-old-2"), "the name it revived as")
+        XCTAssertEqual(f.sinks.revives, ["api-old"])
+        XCTAssertTrue(f.sinks.starts.isEmpty, "a revive is not a new start")
+        let lines = f.audit.read(ext: ext, limit: 10)
+        XCTAssertEqual(lines.count, before + 1, "one line per revive")
+        XCTAssertEqual(lines.last?.op, "sessions.revive")
+        XCTAssertEqual(lines.last?.grant, "act.sessions.start")
+        XCTAssertEqual(lines.last?.session, "api-old")
+        XCTAssertEqual(lines.last?.outcome, "ok")
+        f.sinks.reviveResult = .failed("api-old is busy: try again")
+        let busy = await revive(f)
+        XCTAssertEqual(code(busy), .failed)
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.outcome, "failed")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).count, before + 2)
+    }
+
+    /// A name that is live (not in the ended list) or unknown is not_found before the scope, the rate and the strip;
+    /// a missing or empty name is `failed`. Nothing runs, nothing is asked.
+    func testReviveOfALiveOrUnknownNameIsNotFound() async {
+        let f = fixture()
+        let liveName = await revive(f, "api")
+        XCTAssertEqual(code(liveName), .notFound, "api is live, not ended")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "not_found")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.session, "api")
+        let unknown = await revive(f, "nope")
+        XCTAssertEqual(code(unknown), .notFound)
+        let empty = await revive(f, "")
+        XCTAssertEqual(code(empty), .failed)
+        let missing = await askNoStrip(f, .object([:]), holder: sessionHolder(), op: .sessionsRevive)
+        XCTAssertEqual(code(missing), .failed)
+        XCTAssertTrue(f.sinks.revives.isEmpty)
+        XCTAssertTrue(f.store.entry(ext, .actSessionsStart)?.answer == nil, "nothing was asked")
+        // A not_found takes no rate slot: six revives still run after three of them.
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        for _ in 0..<3 { _ = await revive(f, "nope") }
+        for _ in 0..<6 {
+            let o = await revive(f)
+            XCTAssertEqual(o, Self.started("api-old"))
+        }
+    }
+
+    /// Out of scope (act.sessions.start's scope, judged on the ended session's name and group), before the strip.
+    func testReviveOutsideTheScopeIsOutOfScope() async {
+        let f = fixture()
+        XCTAssertTrue(f.store.setScope(sessionHolder(), .actSessionsStart, .groups(["web"])))
+        let old = await revive(f, "api-old")
+        XCTAssertEqual(code(old), .outOfScope, "api-old is in no group")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "out_of_scope")
+        XCTAssertTrue(f.store.entry(ext, .actSessionsStart)?.answer == nil, "nothing was asked")
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        XCTAssertTrue(f.store.setScope(sessionHolder(), .actSessionsStart, .groups(["web"])))
+        let web = await revive(f, "api-web-old")
+        XCTAssertEqual(web, Self.started("api-web-old"))
+        XCTAssertTrue(f.store.setScope(sessionHolder(), .actSessionsStart, .names(["api-old"])))
+        let other = await revive(f, "api-web-old")
+        XCTAssertEqual(code(other), .outOfScope)
+        let named = await revive(f, "api-old")
+        XCTAssertEqual(named, Self.started("api-old"))
+        XCTAssertEqual(f.sinks.revives, ["api-web-old", "api-old"])
+    }
+
+    /// One bucket with sessions.start: 6 a minute per extension, starts and revives together.
+    func testReviveSharesTheStartRate() async {
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        let dir = tempDir().path
+        for i in 0..<3 {
+            let o = await start(f, startArgs("api-\(i)", cwd: dir))
+            XCTAssertEqual(o, Self.started("api-\(i)"))
+        }
+        for _ in 0..<3 {
+            let o = await revive(f)
+            XCTAssertEqual(o, Self.started("api-old"))
+        }
+        let limited = await revive(f)
+        XCTAssertEqual(code(limited), .rateLimited, "three starts and three revives use the six")
+        XCTAssertEqual(f.audit.read(ext: ext, limit: 10).last?.detail, "rate_limited")
+        let startLimited = await start(f, startArgs("api-9", cwd: dir))
+        XCTAssertEqual(code(startLimited), .rateLimited, "and a revive's slots count for start")
+        f.clock.advance(60)
+        let later = await revive(f)
+        XCTAssertEqual(later, Self.started("api-old"))
+        XCTAssertEqual(f.sinks.revives.count, 4)
+        XCTAssertEqual(f.sinks.starts.count, 3)
+    }
+
+    /// The first-use answer is act.sessions.start's: answered for a start, a revive asks nothing (no strip); a revive
+    /// that asks first (once, for act.sessions.start) leaves a later start asking nothing; Don't Allow refuses both.
+    func testReviveSharesTheStartsFirstUseAnswer() async {
+        let f = fixture()
+        XCTAssertTrue(f.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: true))
+        let o = await revive(f)   // askNoStrip: a strip shown is a failure
+        XCTAssertEqual(o, Self.started("api-old"))
+
+        let store = ExtensionGrantStore(defaults: scratchDefaults("ext-actions-revive-first-use"), center: NotificationCenter())
+        let asks = Asks(), sinks = FakeSinks()
+        let actions = ExtensionActions(grants: store, audit: nil, sinks: sinks, firstUse: { h, g in
+            asks.lock.withLock { asks.grants.append(g) }
+            return store.answerFirstUse(h, g, allow: true)
+        })
+        let d = ExtensionXPCDispatch(grants: store, audit: nil, handlers: actions.handlers())
+        let r = outcome(await d.handle(bytes(.object(["name": .string("api-old")]), op: .sessionsRevive), holder: sessionHolder()))
+        XCTAssertEqual(r, Self.started("api-old"))
+        XCTAssertEqual(asks.lock.withLock { asks.grants }, [.actSessionsStart], "asked once, for act.sessions.start")
+        let s = outcome(await d.handle(bytes(startArgs(cwd: tempDir().path), op: .sessionsStart), holder: sessionHolder()))
+        XCTAssertEqual(s, Self.started())
+        XCTAssertEqual(asks.lock.withLock { asks.grants.count }, 1, "the start asks nothing: the revive's answer covers it")
+
+        let g = fixture()
+        XCTAssertTrue(g.store.answerFirstUse(sessionHolder(), .actSessionsStart, allow: false))
+        let no = await revive(g)
+        XCTAssertEqual(code(no), .notGranted, "Don't Allow for start is Don't Allow for revive")
+        XCTAssertTrue(g.sinks.revives.isEmpty)
     }
 
     /// Waits (by the clock, at most `seconds`) until the strip is clear; a question still shown then (a failure) is

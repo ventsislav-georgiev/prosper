@@ -240,6 +240,9 @@ final class AgentIslandController {
         AgentIsland.history(dirs: dirs) { DchCommand.runIsland(args: $0, env: $1, path: dch) }
     }
     var historyDirs: @MainActor () -> [String] = { AgentIsland.liveSocketDirs() }
+    /// #2670: whether an extension wants History kept fresh (a mode (b) connection is open; never under XCTest, where no
+    /// host is built). Rows set it.
+    var extensionsWantHistory: @MainActor () -> Bool = { ExtensionFeedIslandHistory.shared.isWanted }
     /// #2495: the dch shim the history and every action go through (nil: the bundled dch), read off main with the history.
     var actionShim: @Sendable () -> DchShimBackend? = { SessionBackends.shim }
     /// #606 seam: the live sessions' dch records, read off main. Under XCTest
@@ -445,7 +448,8 @@ final class AgentIslandController {
         // #829 G0b: while the window watches, any session leaving (it ended by itself, or a
         // terminal killed it) is that edge too, so its record reaches the window's History.
         // #1320 (QA #535 INFO c): the island's own History tab open is that edge too (its Resume interrupted count).
-        if !was.isEmpty, sessions.isEmpty || (windowWatching || store.historyTab) && !was.isSubset(of: live) { refreshHistory() }
+        // #2670: an extension connection open is that edge too (sessions.history and sessions.history.changed).
+        if !was.isEmpty, sessions.isEmpty || (windowWatching || store.historyTab || extensionsWantHistory()) && !was.isSubset(of: live) { refreshHistory() }
         step("island.apply.cards")
         refreshCards()
         step(nil)
@@ -551,6 +555,7 @@ final class AgentIslandController {
         store.shim = shim
         store.liveSIDs = held
         store.history = records
+        ExtensionFeedIslandHistory.shared.record(records)   // #2670: sessions.history reads this copy
         if store.unpinnedCount == 0 { store.confirmingClear = false }   // #627 I4: no "Clear 0 unpinned?"
         // A record gone (revived) takes its status with it; running ones, the --all
         // lines and #579's live rows (a Restart result) stay.

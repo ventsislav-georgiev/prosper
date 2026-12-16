@@ -1,0 +1,90 @@
+{
+ "entry": 2670,
+ "filter": "ExtensionActionsTests/(testGrantedReviveRunsTheIslandsResumeOnceWithOneAuditLine|testReviveOfALiveOrUnknownNameIsNotFound|testReviveOutsideTheScopeIsOutOfScope|testReviveSharesTheStartRate|testReviveSharesTheStartsFirstUseAnswer)|ExtensionFeedsTests/(testHistoryRowsHaveNoClaudeFieldsAndOnlyThisHostsEndedSessions|testSessionsHistoryIsBehindFeedSessionsAndFollowsItsScope|testSessionsHistoryChangedPushesOnceForEachChange|testNoHistoryPushWithoutItsSubscriber|testIslandHistoryCallsItsListenerOncePerChange)|ExtensionXPCModeBTests/testEveryKnownOpHasAGrantRule|AgentIslandControlsTests/testASessionLeavingWhileAnExtensionIsConnectedReadsHistoryOnce",
+ "mutants": [
+  {
+   "name": "R1-not-found",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionActions.swift",
+   "old": "guard let subject = await sinks.ended(named: name) else {",
+   "new": "guard let subject = await sinks.ended(named: name) ?? Optional(GrantSession(name: name)) else {",
+   "expect": "killed"
+  },
+  {
+   "name": "R2-scope",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionActions.swift",
+   "old": "guard scope.covers(subject) else {\n            return refused(.outOfScope, \"the session is outside the grant's scope\")\n        }\n        guard self.startRate.take(holder.id) else {   // sessions.start's own bucket\n            return refused(.rateLimited, \"at most \\(Self.startsPerMinute) starts and revives a minute\")",
+   "new": "guard scope.covers(subject) || true else {\n            return refused(.outOfScope, \"the session is outside the grant's scope\")\n        }\n        guard self.startRate.take(holder.id) else {   // sessions.start's own bucket\n            return refused(.rateLimited, \"at most \\(Self.startsPerMinute) starts and revives a minute\")",
+   "expect": "killed"
+  },
+  {
+   "name": "R3-own-bucket",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionActions.swift",
+   "old": "guard self.startRate.take(holder.id) else {   // sessions.start's own bucket\n            return refused(.rateLimited, \"at most \\(Self.startsPerMinute) starts and revives a minute\")",
+   "new": "guard self.stopRate.take(holder.id) else {   // sessions.start's own bucket\n            return refused(.rateLimited, \"at most \\(Self.startsPerMinute) starts and revives a minute\")",
+   "expect": "killed"
+  },
+  {
+   "name": "R4-no-first-use",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionActions.swift",
+   "old": "if let no = await gate(holder, grant, subject) { return refused(.notGranted, no.message, reason: no.reason) }\n        // Its own task: the caller's cancel (its connection ended) never stops a revive half way.",
+   "new": "// Its own task: the caller's cancel (its connection ended) never stops a revive half way.",
+   "expect": "killed"
+  },
+  {
+   "name": "R5-other-grant",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionActions.swift",
+   "old": "grant = Grant.actSessionsStart\n        guard let name = request.args[\"name\"]?.stringValue, !name.isEmpty else {\n            return refuse(holder, grant, op, session: request.args[\"name\"]?.stringValue, .failed, Self.reviveArgsMessage)",
+   "new": "grant = Grant.actSessionsStop\n        guard let name = request.args[\"name\"]?.stringValue, !name.isEmpty else {\n            return refuse(holder, grant, op, session: request.args[\"name\"]?.stringValue, .failed, Self.reviveArgsMessage)",
+   "expect": "killed"
+  },
+  {
+   "name": "D1-required-grant",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "case .sessionsStart, .sessionsRevive: return .success([.actSessionsStart])",
+   "new": "case .sessionsStart: return .success([.actSessionsStart])",
+   "expect": "killed"
+  },
+  {
+   "name": "D2-self-gated",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionXPCService.swift",
+   "old": "answerStartStop.union([Op.sessionsRevive])   // #2670: revive",
+   "new": "answerStartStop   // #2670: revive",
+   "expect": "killed"
+  },
+  {
+   "name": "H1-live-names-in",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": ".filter { !AgentWindowModel.isRemote($0) && !live.contains($0.name) }",
+   "new": ".filter { !AgentWindowModel.isRemote($0) }",
+   "expect": "killed"
+  },
+  {
+   "name": "H2-no-strip",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "return strip(.object(o))",
+   "new": "return .object(o)",
+   "expect": "killed"
+  },
+  {
+   "name": "H3-push-every-time",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "guard let last = lastHistory, last != list else { return false }",
+   "new": "guard let last = lastHistory else { return false }",
+   "expect": "killed"
+  },
+  {
+   "name": "H4-live-change-not-pushed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "sendHistoryIfChanged(live: rows)   // #2670",
+   "new": "// sendHistoryIfChanged(live: rows)   // #2670",
+   "expect": "killed"
+  },
+  {
+   "name": "I1-island-edge",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandController.swift",
+   "old": "(windowWatching || store.historyTab || extensionsWantHistory())",
+   "new": "(windowWatching || store.historyTab)",
+   "expect": "killed"
+  }
+ ]
+}

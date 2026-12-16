@@ -202,10 +202,11 @@ final class ProsperExtensionKitTests: XCTestCase {
             "subscribe", "sessions.list", "questions.list", "prs.list", "refs.list", "files.open", "ledger.questions",
             "ccpool.status", "questions.answer", "sessions.start", "sessions.stop", "panel.open", "panel.close",
             "terminal.attach", "terminal.focus", "terminal.input", "terminal.resize", "terminal.ack", "helper.send",
+            "sessions.history", "sessions.revive",
         ])
         XCTAssertEqual(Event.known.map(\.rawValue), [
             "sessions.changed", "sessions.state", "questions.changed", "prs.changed", "ledger.changed", "ccpool.changed",
-            "terminal.output", "terminal.resync", "helper.message",
+            "terminal.output", "terminal.resync", "helper.message", "sessions.history.changed",
         ])
         // An op this kit does not know still decodes, so the host can answer unsupported.
         XCTAssertEqual(try Envelope.decode(data(#"{"v":2,"id":"a","op":"forge.prs","args":{}}"#)),
@@ -242,6 +243,26 @@ final class ProsperExtensionKitTests: XCTestCase {
                                        passiveClients: .int(2), cols: 120, rows: 40, host: "host-a"))
         XCTAssertTrue(row.extra.isEmpty)
         XCTAssertEqual(SessionRow.knownKeys.count, 17)
+    }
+
+    /// #2670: a sessions.history row decodes its §4 fields, keeps every other key, and drops a never-exposed key at
+    /// decode and encode; the revive args and result are `{name}`.
+    func testHistoryRowDecodesItsFieldsAndDropsNeverExposedKeys() throws {
+        let src = #"{"rows":[{"name":"api-old","title":"fix","cwd":"/Users/example/api","group":null,"harness":"claude","ended_at":1800000000,"end":"exit 0","pinned":false,"agent":{"kind":"claude"},"claude_session_id":"x","transcript_path":"/Users/example/t.jsonl"}]}"#
+        let h = try JSONDecoder().decode(SessionsHistory.self, from: data(src))
+        let row = try XCTUnwrap(h.rows.first)
+        XCTAssertEqual(row.name, "api-old")
+        XCTAssertEqual(row.harness, "claude")
+        XCTAssertEqual(row.endedAt, 1_800_000_000)
+        XCTAssertEqual(row.pinned, false)
+        XCTAssertTrue(row.group == nil)
+        XCTAssertEqual(row.extra["agent"], .object(["kind": .string("claude")]))
+        XCTAssertTrue(row.extra["claude_session_id"] == nil && row.extra["transcript_path"] == nil)
+        let made = HistoryRow(name: "a", extra: ["codex_session_id": .string("y"), "k": .int(1)])
+        XCTAssertEqual(made.json, .object(["name": .string("a"), "k": .int(1)]))
+        let again = try JSONDecoder().decode(SessionsHistory.self, from: JSONEncoder().encode(h))
+        XCTAssertEqual(again, h)
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(SessionName(name: "api-old")), as: UTF8.self), #"{"name":"api-old"}"#)
     }
 
     func testUnknownSessionRowFieldsSurviveARoundTrip() throws {

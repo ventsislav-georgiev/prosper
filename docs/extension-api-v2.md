@@ -305,6 +305,7 @@ grant returns `nil, "not_granted"`, the same pattern as today's refused calls (P
 | --- | --- | --- | --- | --- |
 | `sessions.list` / `sessions.changed` | `{rows:[SessionRow]}`, always the whole list | pull, and push on every list change | `feed.sessions` | push coalesced to ≤ 4/s; ≤ 2,000 rows; strings ≤ 4 KB |
 | `sessions.state` (event only) | `{name, from, to, reason, at}` | push | `feed.sessions` | ≤ 20/s per extension |
+| `sessions.history` / `sessions.history.changed` | `{rows:[{name, title, alias?, cwd, group, harness, ended_at, started_at, end, pinned, agent?:{kind, name}}]}`, always the whole list | pull, and push when the list changed (a session ended, was revived, or the island read History again) | `feed.sessions`, with its scope per row | ≤ 2,000 rows; strings ≤ 4 KB (built, #2670: see "Ended sessions" below) |
 | `questions.list{session?}` / `questions.changed` | `{session, questions:[{qid, text, asker, options:[String], asked_at, state}]}` | pull, and push when the stored list changes (an X-ray read or a session's open count moving, #2669) | `feed.questions` | text ≤ 8 KB; ≤ 200 per session |
 | `prs.list{session?}` / `prs.changed` | `{session, prs:[{url, repo, number, title, state, mergeable, checks}]}` from the row's `meta.prs` | pull and push | `feed.prs` | ≤ 100 per session |
 | `refs.list{session}` | `{session, refs:[{kind: file\|pull\|issue\|ticket\|commit\|url, value, defined, count}]}` | pull | `feed.files` | ≤ 500 refs; one call per session per 2 s (built, #2631: PA:Extensions/ExtensionFiles.swift `refsList`, the Refs tab's `--json` read through ControlXray.reader, parsed by XrayRefs.parse; refs into `~/.claude` left out) |
@@ -322,6 +323,23 @@ of a revoke restores the grant but not the file, so the user picks it again (#26
 clients, passive_clients, cols, rows`, plus `host` for a remote session. Two fields are always **removed**:
 `transcript_path` and every `*_session_id`. They point into `~/.claude`, which is never exposed (section 6).
 `meta` passes through as dch sends it, so a new dch field reaches extensions without a Prosper release.
+
+**Ended sessions (#2670).** `sessions.history` is the island's own History read (`dch --history --json`,
+PA:AgentIsland/AgentIslandController.swift `refreshHistory`): Prosper keeps a copy of each read
+(PA:Extensions/ExtensionFeeds.swift, `ExtensionFeedIslandHistory`), so the op runs no dch. The read stays the island's:
+on build, on opening History, after a History action and when a session leaves the live list while the Agents window
+or History is open or, now, while any extension connection is open; never on a timer. Rows are this Mac's records only
+(another Mac's are left out), one per name per socket dir (its newest record), none for a name that is live now,
+newest first. A row is built from named fields: the record's Claude session id, its `CLAUDE_CONFIG_DIR`, its argv and
+its Codex thread are never copied, and the `sessions.list` strip (`transcript_path` and every `*_session_id` at any
+depth, strings ≤ 4 KB) runs over every row too. `harness` is `codex` for a Codex record, `claude` for a Claude one,
+else `shell`; `ended_at` and `started_at` are epoch seconds or null; `end` is dch's own word (`exit 0`, `signal 15`,
+`killed`, `stopped`, `vanished`). `group` is null: dch's History records store no group, so a `feed.sessions` (or
+`act.sessions.start`) scope of groups covers no ended row; a names scope or all does. `sessions.history.changed` is a
+separate event rather than part of `sessions.changed` because `sessions.changed` is the live `SessionRow` list and
+keeps that shape; it carries the whole ended list in the holder's scope, and is pushed only when that list differs
+from the last one sent (on a History read and on a live-list change), never at subscribe. Lua `host.feed` does not
+serve it yet.
 
 `questions.list` and `questions.changed` cover every live session the `sessions.list` rows name, whether or not its
 X-ray Questions tab was ever opened (#2669, PA:Extensions/ExtensionQuestions.swift, `ExtensionQuestionsWatch`). The
@@ -343,6 +361,7 @@ both, and is read again if it comes back.
 | `questions.answer` | `{session, qid, text}` | `{delivered:true}` or an error | `act.answer` | runs X-ray's own answer path, `dch --xray <n> --answer <qid> - --json --notify <asker>` with the text on stdin (PA:AgentWindow/XrayAnswer.swift:9-12); text ≤ 4000 bytes (X-ray's own cap); ≤ 10/min; the qid must be open in the latest `questions.list`; when it is not, Prosper reads that live session's questions once more before it answers `not_found` (#2669) |
 | `sessions.start` | `{name, cwd, harness: claude\|codex\|shell, group?, host?}` | `{name}` | `act.sessions.start` | the same path as `ctl sessions.new` (PA:Control/ControlSessions.swift:424); `cwd` must be an existing directory and not a secret path; ≤ 6/min. No free-form command: an arbitrary argv would be the System Access tier under another name |
 | `sessions.stop` | `{name}` | `{stopped:true}` | `act.sessions.stop` | named sessions only, never all (PA:AgentIsland/AgentIslandActions.swift:1110-1111); ≤ 6/min; no undo, which the enable sheet says |
+| `sessions.revive` | `{name}` | `{name}`, the name it revived as (a name taken meanwhile revives as the next free `<name>-N`, as the island's Resume does) | `act.sessions.start` | built, #2670 (PA:Extensions/ExtensionActions.swift `revive`): a revive is a start, so it has the same grant, the same once-per-extension first-use answer (answered for one, the other asks nothing) and the same ≤ 6/min bucket, starts and revives counted together. `name` must be an ended session of this Mac: a row of `sessions.history` now (in the island's last History read and not live); a live or unknown name is `not_found`, before the scope, the rate and the strip. Then the scope (`out_of_scope`, judged on the row's name and group), the rate (`rate_limited`), the first-use strip and the grant (`not_granted`), then the History row's Resume through `ctl sessions.resume`'s path (PA:Control/ControlSessions.swift `resume`, the History menu's gate, then the island controller's `resume`, `dch --revive`). A Resume the island refuses (busy, a dch too old) is `failed` with its reason. One audit line per call. No undo |
 | `terminal.attach` | section 5 | a stream id | `terminal.read`, plus `terminal.write` for active | section 5 |
 | `panel.open{scene}` / `panel.close{scene}` | | | none (the extension's own scenes) | ≤ 2/s |
 
@@ -468,7 +487,8 @@ stream.
 - Decided 2026-12-15 (operator: "Keep ungated forever"): v1 `host.dch.sessions()` stays ungated forever, at every
   `api_level`, 1 and 2 alike. It keeps returning `{name, alias, active}` with no grant
   (PA:Extensions/LiveExtensionHostServices.swift:979-987). `feed.sessions` gates only the v2 `sessions.list` feed,
-  its `sessions.changed` and `sessions.state` pushes and their full rows (section 4). Narrowing a `feed.sessions`
+  its `sessions.changed` and `sessions.state` pushes and their full rows, and the ended-sessions feed
+  `sessions.history` / `sessions.history.changed` (#2670) (section 4). Narrowing a `feed.sessions`
   scope does not filter `host.dch.sessions()`.
 - The new grants never widen the Lua tiers.
 
@@ -706,6 +726,7 @@ files. Where Atrium wants Prosper's sources instead, these are the replacements:
 | `dch -E -a` and its `--active/--passive NAME --pid PID` toggles (A:DchTerminal.swift:124-128) | `terminal.attach` |
 | `dch --xray <n> --answer` (A:ARCHITECTURE.md:283-300) | `questions.answer` |
 | spawn and stop | `sessions.start` / `sessions.stop` |
+| its History list and Resume (`dch --history --json`, `dch --revive`) | `sessions.history` / `sessions.history.changed` and `sessions.revive` (#2670) |
 | `dch --read --recent 500` and transcript reads, for prompts, PR links and files (A:ARCHITECTURE.md:253-275) | `questions.changed`, `prs.changed`, `refs.list` and `files.open`; no transcript access |
 | Kit ledger SQLite (A:plugins/built-in/AtriumKitLedger) | `ledger.questions` |
 | `gh` / `glab` (AtriumForge) | the resident helper (below) |
