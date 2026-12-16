@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import GhosttyTerminal
 import XCTest
 @testable import ProsperApp
@@ -222,7 +223,7 @@ final class XrayCommandPillTests: XCTestCase {
     /// A live local terminal (never in a window), cells 8 x 17 points through the cellAt seam, the grid settled.
     func rig(_ viewport: [String] = XrayCommandPillTests.lines) throws -> Rig {   // Gate B plays no part
         let t = AgentTerminalController()
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         let r = Rig(t: t, v: v)
         t.spawn = { _, _ in AgentTerminalTests.FakeChild() }
         t.makeScreen = { AgentTerminalTests.FakeScreen($0) }

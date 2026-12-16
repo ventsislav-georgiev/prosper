@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "shiftSkipDropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "contains(.shift), !unfocused {",
    "new": "contains(.capsLock), !unfocused {",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "cmdAlonePassesThrough",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "(.shift), !unfocused {",
    "new": "(.shift) == false, !unfocused {",
    "expect": "killed",

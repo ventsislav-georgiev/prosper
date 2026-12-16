@@ -157,11 +157,13 @@ let package = Package(
         ),
         // #2682 (docs/prosper-as-library.md section 3 step 6, phase 6a): the Terminal component, an internal target (no
         // product; `package` access): PtyChild and the Foundation-only attach parts (the child seam, the attach argv, the
-        // inbox, the writer). The kernel, ProsperDCH (DchCommand, the shim backend, AgentSessionKey) and ProsperCore only:
-        // never GhosttyTerminal (phase 6c), AppKit, SwiftUI or ProsperApp (TerminalTargetTests pins that).
+        // inbox, the writer). The kernel, ProsperDCH (DchCommand, the shim backend, AgentSessionKey) and ProsperCore.
+        // #2697 (phase 6c): and GhosttyTerminal, for the libghostty host view, its slot and TerminalLook (AppKit with it):
+        // the only component that links libghostty. Never SwiftUI or ProsperApp (TerminalTargetTests pins that).
         .target(
             name: "ProsperTerminal",
-            dependencies: ["ProsperEngineKernel", "ProsperDCH", .product(name: "ProsperCore", package: "Core")]
+            dependencies: ["ProsperEngineKernel", "ProsperDCH", .product(name: "ProsperCore", package: "Core"),
+                           .product(name: "GhosttyTerminal", package: "libghostty-spm")]
         ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and

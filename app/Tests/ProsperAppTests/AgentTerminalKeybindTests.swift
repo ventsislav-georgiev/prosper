@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import XCTest
 @testable import ProsperApp
 @testable import ProsperDCH

@@ -1,4 +1,5 @@
 import XCTest
+import ProsperTerminal
 @testable import ProsperApp
 
 /// #1477 part b (spec 15 C, 7.6, 11.2, 11.3): the wheel and the first click on an unfocused terminal pane, the kept frame
@@ -52,8 +53,8 @@ extension AgentWindowD1Tests {
             let ta = try XCTUnwrap(try runtime(m, "a").terminal), tb = try XCTUnwrap(try runtime(m, "b").terminal)
             let cb = try XCTUnwrap(log.children["b"])
             var wheels: [String] = []
-            let va = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-            let vb = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+            let va = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+            let vb = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
             va.mouseWheel = { _ in wheels.append("a") }
             vb.mouseWheel = { _ in wheels.append("b") }
             va.owner = ta

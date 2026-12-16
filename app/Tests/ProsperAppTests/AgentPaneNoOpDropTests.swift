@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import SwiftUI
 import XCTest
 @testable import ProsperApp

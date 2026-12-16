@@ -861,7 +861,7 @@ final class AgentTerminalTests: XCTestCase {
     @MainActor
     final class ViewRig {
         let rig: Rig
-        let host = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 720, height: 420))
+        let host = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 720, height: 420))
         let window: ShownWindow
         let app = AgentTerminalLook.make()
         let pb = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.term.\(UUID().uuidString)"))
@@ -1092,7 +1092,7 @@ final class AgentTerminalTests: XCTestCase {
         // The swap, as SwiftUI does it: a new view per pane, updateNSView (owner, view, show), then into the window.
         var remade: [AgentTerminalHostView] = []
         for v in panes {
-            let h = AgentTerminalHostView(frame: v.host.frame)
+            let h = AgentTerminalHostView.make(frame: v.host.frame)
             h.look = { [app = v.app] in app }
             h.pasteboard = { [pb = v.pb] in pb }
             h.owner = v.rig.c
@@ -1307,7 +1307,7 @@ final class AgentTerminalTests: XCTestCase {
         rig.grid(80, 24)
         rig.view()
         defer { rig.c.detach() }
-        let host = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let host = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         host.pasteboard = { [pb] in pb }
         host.owner = rig.c
         let write = ClipRequest(.osc52Write, "from the program")
@@ -1336,7 +1336,7 @@ final class AgentTerminalTests: XCTestCase {
         let pb = NSPasteboard(name: NSPasteboard.Name("eu.illegible.prosper.xctest.term.\(UUID().uuidString)"))
         defer { pb.releaseGlobally() }
         let rig = Rig()
-        let host = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let host = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         host.pasteboard = { [pb] in pb }
         host.owner = rig.c
         rig.c.attach(Self.key)

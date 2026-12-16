@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import GhosttyTerminal
 import SwiftUI
 import XCTest
@@ -65,7 +66,7 @@ final class XrayHoverTests: XCTestCase {
     /// row 2 col 4), the items kept, the overlay's seams on (shown, a card up while the fake shows one) and a fake panel.
     func rig(_ fake: XrayFollowTests.Fake) throws -> Rig {
         let t = AgentTerminalController()
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         let target = XrayTarget(name: local.name, dir: local.dir)
         let r = Rig(t: t, v: v, panels: XrayPanels(), cards: Cards(), panel: XrayPanelModel(target: target, tab: .refs))
         t.spawn = { _, _ in AgentTerminalTests.FakeChild() }

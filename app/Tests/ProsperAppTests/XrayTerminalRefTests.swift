@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import GhosttyTerminal
 import XCTest
 @testable import ProsperApp
@@ -95,7 +96,7 @@ final class XrayTerminalRefTests: XCTestCase {
         t.spawn = { _, _ in AgentTerminalTests.FakeChild() }
         t.makeScreen = { AgentTerminalTests.FakeScreen($0) }
         t.attach(key)
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         v.owner = t
         v.gridMetrics = grid
         v.viewportText = { "$ git log\nfix #12 now\n" }

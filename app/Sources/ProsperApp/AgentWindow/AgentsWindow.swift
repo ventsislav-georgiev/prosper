@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import ProsperDCH
 import ProsperEngineKernel
 import Combine

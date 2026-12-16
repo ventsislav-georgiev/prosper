@@ -52,7 +52,7 @@ final class XrayGridMarksTests: XCTestCase {
     /// A live local terminal with its host view (not in a window unless the row puts it in one), the settle kept.
     func rig(_ key: AgentSessionKey, viewport: String = XrayGridMarksTests.viewport) -> Rig {
         let t = AgentTerminalController()
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         let r = Rig(t: t, v: v)
         t.spawn = { [weak r] _, io in let c = AgentTerminalTests.FakeChild(); r?.child = c; r?.io = io; return c }
         t.makeScreen = { AgentTerminalTests.FakeScreen($0) }
@@ -206,7 +206,7 @@ final class XrayGridMarksTests: XCTestCase {
 
     /// Red if the overlay takes a click: its hitTest is nil and the terminal's own is the terminal.
     func testTheOverlaysHitTestIsNil() {
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         XCTAssertTrue(v.marks.hitTest(NSPoint(x: 10, y: 10)) == nil)
         XCTAssertTrue(v.hitTest(NSPoint(x: 10, y: 10)) === v)
         XCTAssertFalse(v.marks.isAccessibilityElement())

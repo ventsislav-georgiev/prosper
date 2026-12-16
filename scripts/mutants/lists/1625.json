@@ -138,8 +138,8 @@
   {
    "name": "keystroke_kept",
    "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        XrayRecaps.shared.dismiss()   // #1625",
-   "new": "        // #1625",
+   "old": "v.keyTyped = { XrayRecaps.shared.dismiss() }",
+   "new": "v.keyTyped = {}",
    "expect": "killed"
   }
  ]

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 @testable import ProsperEngineKernel
 import SwiftUI
 import XCTest

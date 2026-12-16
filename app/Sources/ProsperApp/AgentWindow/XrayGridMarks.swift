@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import ProsperDCH
 import Combine
 import GhosttyTerminal

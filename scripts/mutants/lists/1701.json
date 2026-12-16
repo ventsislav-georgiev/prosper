@@ -11,21 +11,21 @@
   },
   {
    "name": "flags_unwired",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        marks.command(event.modifierFlags.contains(.command))\n",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "        overlay?.command(event.modifierFlags.contains(.command))\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "click_passes",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "                pinnedDown = true\n                return\n",
    "new": "                pinnedDown = true\n",
    "expect": "killed"
   },
   {
    "name": "up_passes",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        if pinnedDown { pinnedDown = false; return }\n",
    "new": "        pinnedDown = false\n",
    "expect": "killed"

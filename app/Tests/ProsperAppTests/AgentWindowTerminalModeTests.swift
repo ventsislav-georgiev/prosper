@@ -263,7 +263,7 @@ extension AgentWindowD1Tests {
             // The app's turn before SwiftUI builds the view: the screen's report lands and the client goes live (#845: only
             // a live client takes the keys), the focus still pending on the view.
             Self.drainMain()
-            let host = AgentTerminalHostView(frame: .init(x: 0, y: 0, width: 200, height: 100))
+            let host = AgentTerminalHostView.make(frame: .init(x: 0, y: 0, width: 200, height: 100))
             host.owner = m.terminal
             m.terminal.view = host
             win.contentView?.addSubview(host)

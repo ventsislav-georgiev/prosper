@@ -81,8 +81,8 @@
   },
   {
    "name": "m15-moved-to-window",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        owner?.followFocus()\n        show(wanted)",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "        hostOwner?.followFocus()\n        show(wanted)",
    "new": "        show(wanted)",
    "expect": "killed"
   }

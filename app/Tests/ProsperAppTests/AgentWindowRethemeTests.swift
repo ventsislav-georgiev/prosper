@@ -227,7 +227,7 @@ extension AgentWindowD1Tests {
         let c = AgentTerminalController()
         var actions: [String] = []
         c.fontAction = { _, a in actions.append(a) }
-        let v = AgentTerminalHostView(frame: .zero)
+        let v = AgentTerminalHostView.make(frame: .zero)
         v.owner = c
         v.retheme(10)
         v.retheme(10)

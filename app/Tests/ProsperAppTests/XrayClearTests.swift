@@ -30,7 +30,7 @@ final class XrayClearTests: XCTestCase {
 
     @MainActor final class Rig {
         let t = AgentTerminalController()
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 648, height: 410), styleMask: [.titled], backing: .buffered, defer: true)
         var child: AgentTerminalTests.FakeChild?
         var io: AgentTerminalIO?

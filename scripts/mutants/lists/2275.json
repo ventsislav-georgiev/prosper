@@ -49,7 +49,7 @@
   },
   {
    "name": "2275-terminal-always-copy",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "return super.draggingEntered(sender) }\n        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []",
    "new": "return super.draggingEntered(sender) }\n        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : .copy",
    "expect": "killed",

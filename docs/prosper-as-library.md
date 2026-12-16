@@ -280,6 +280,25 @@ component's product links it.
 | Local targets `CCPoolKeeperCore`, `LuaRuntime`/`CLua`, `StatsCore`/`SMCKit` | the pool keeper, the Lua VM, system stats | small | **In**, each with its component. |
 | Local targets `ProsperHelper`(`Protocol`), `ProsperExtensionBroker`(`Core`) | the root daemon, the v2 broker | small, but tied to Prosper's signing and launchd plists | **Out.** They serve Prosper.app. |
 
+**Does a host without Terminal fetch libghostty? (#2697, step 6c.)** Since 6c only `ProsperTerminal` (and ProsperApp,
+for its look) depends on the `GhosttyTerminal` product. Answered from SwiftPM's documented behaviour and the manifests,
+not by resolving anything new:
+
+- *Package fetch.* SwiftPM resolves dependencies by target (SE-0226, Swift 5.2+, tools version 6.0 here): a package a
+  dependency's manifest lists is fetched only when a product the host uses reaches a target that needs it. A host on a
+  future product built from the kernel, DCH, Shortcuts or Ledger targets alone never needs libghostty-spm, so it neither
+  clones it nor pins it in its Package.resolved, and libghostty-spm's own remote `binaryTarget "libghostty"` (its
+  Package.swift:66-70, the 81 MB xcframework zip) is never downloaded.
+- *But* the umbrella target `ProsperEngine` depends on `ProsperTerminal` today, so a host on an umbrella product fetches
+  and links it. And SwiftPM downloads every remote `binaryTarget` declared in a package it does load, used or not: this
+  package (app/) declares `llama` (the b11429 xcframework), so any host that depends on app/ as it is downloads llama
+  whatever products it uses. A path (local) dependency is also resolved with all its dependencies by some SwiftPM and
+  Xcode versions.
+- *Recommendation for step 9 (not done here).* Publish the engine from its own package that declares no binary target
+  and no MLX or Sparkle dependency, keep the umbrella's Terminal optional (a separate `ProsperEngine` without Terminal
+  plus a Terminal product), and put Terminal in its own package if a host must never resolve libghostty-spm even when it
+  depends by path. Then a host without Terminal never fetches the 81 MB.
+
 ### 1.5 Atrium against Prosper
 
 Atrium's modules (A:Package.swift; A:ARCHITECTURE.md:1-30), each against the Prosper code that does the same job.

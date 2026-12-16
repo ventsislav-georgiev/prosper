@@ -18,9 +18,9 @@
   },
   {
    "name": "resize_keeps",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "marks.output(resized: true)",
-   "new": "marks.output()",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "overlay?.output(resized: true)",
+   "new": "overlay?.output(resized: false)",
    "expect": "killed"
   },
   {

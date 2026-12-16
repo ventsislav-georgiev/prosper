@@ -4,15 +4,15 @@
  "mutants": [
   {
    "name": "no-mount-count",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        screen.mounts += 1\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "no-remount-call",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        if screen.mounts > 1 { owner?.remount(screen) }\n",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "        if screen.mounts > 1 { hostOwner?.remount(screen) }\n",
    "new": "",
    "expect": "killed"
   },

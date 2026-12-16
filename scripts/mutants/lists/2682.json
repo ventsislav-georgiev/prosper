@@ -45,10 +45,10 @@
   {
    "name": "T6-target-depends-on-ghostty",
    "file": "app/Package.swift",
-   "old": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", .product(name: \"ProsperCore\", package: \"Core\")]",
-   "new": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", .product(name: \"ProsperCore\", package: \"Core\"), .product(name: \"GhosttyTerminal\", package: \"libghostty-spm\")]",
+   "old": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", \"ProsperShortcuts\", \"ProsperLedger\", \"ProsperTerminal\"]",
+   "new": "dependencies: [\"ProsperEngineKernel\", \"ProsperDCH\", \"ProsperShortcuts\", \"ProsperLedger\", \"ProsperTerminal\", .product(name: \"GhosttyTerminal\", package: \"libghostty-spm\")]",
    "expect": "killed",
-   "note": "TerminalTargetTests.testThePackageWiresProsperTerminalAsAnInternalTarget: the dependency list is exactly the kernel, ProsperDCH and ProsperCore"
+   "note": "TerminalTargetTests.testThePackageWiresProsperTerminalAsAnInternalTarget: #2697: exactly two targets (ProsperTerminal, ProsperApp) name GhosttyTerminal; a third (the umbrella) is counted"
   },
   {
    "name": "T7-toml-scan-skips-terminal",

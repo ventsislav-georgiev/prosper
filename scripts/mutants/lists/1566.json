@@ -60,14 +60,14 @@
   },
   {
    "name": "no-responder-check",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "if event.type == .keyDown, window?.firstResponder === self, let owner,",
-   "new": "if event.type == .keyDown, let owner,",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "if event.type == .keyDown, window?.firstResponder === self, let owner = hostOwner,",
+   "new": "if event.type == .keyDown, let owner = hostOwner,",
    "expect": "killed"
   },
   {
    "name": "any-mods",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command]",
    "new": "event.modifierFlags.contains(.command)",
    "expect": "killed"

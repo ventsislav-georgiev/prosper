@@ -2,11 +2,9 @@ import AppKit
 import ProsperDCH
 import ProsperEngineKernel
 import ProsperTerminal
-import GhosttyKit   // #2482: ghostty_surface_read_text for the one-read viewport (readViewport)
 import GhosttyTerminal
 import os
 import SwiftUI
-import UniformTypeIdentifiers
 
 // #822 P1: the Agent Sessions window's live terminal. Prosper runs the same dch client
 // Ghostty runs (`dch -E -a <name>`) in its own pty (PtyChild) and draws it with libghostty
@@ -17,26 +15,12 @@ import UniformTypeIdentifiers
 // (Sources/ProsperTerminal); the renderer and the controller stay here.
 // #2698 (phase 6b): the screen seam (AgentTerminalScreen, its events), the attach, its phases, the back-pressured drain
 // and the kept sessions are ProsperTerminal's AgentTerminalCore; the controller here owns one and republishes it. The
-// libghostty screen, the host view and the look stay here until phase 6c.
+// libghostty screen, the host view and the look stayed here until phase 6c.
+// #2697 (phase 6c): the libghostty screen (AgentGhosttyScreen), the host view and its slot, and the look (TerminalLook)
+// are ProsperTerminal's (Sources/ProsperTerminal/AgentTerminalHostView.swift, TerminalLook.swift). Prosper fills the
+// view's hooks (AgentTerminalHostView.make below) and the look (AgentTerminalLook); the controller, the SwiftUI pane, card
+// and find bar stay here.
 
-// MARK: - The renderer
-
-/// libghostty's host-managed backend. Its parser runs on its own queue; past 4 MiB unparsed it
-/// reports a backlog and the controller stops draining until it falls to 1 MiB.
-@MainActor
-final class AgentGhosttyScreen: AgentTerminalScreen {
-    let session: InMemoryTerminalSession
-    /// #1615: the surfaces this screen went into. A second is a fresh, empty grid on a session the first one parsed.
-    var mounts = 0
-
-    init(_ events: AgentTerminalScreenEvents) {
-        session = InMemoryTerminalSession(write: events.write,
-                                          resize: { events.resize(Int($0.columns), Int($0.rows)) })
-        session.setOutputBacklogHandler(highWater: 4 << 20, lowWater: 1 << 20, events.backlog)
-    }
-
-    func feed(_ bytes: [UInt8]) { session.receive(Data(bytes)) }
-}
 
 // MARK: - The controller
 
@@ -343,7 +327,7 @@ final class AgentTerminalController: ObservableObject {
     /// brings its own back (core.host), surface and all.
     func hostView() -> AgentTerminalHostView {
         if let host = core.host as? AgentTerminalHostView { return host }
-        let v = AgentTerminalHostView(frame: .zero)
+        let v = AgentTerminalHostView.make(frame: .zero)
         core.host = v
         return v
     }
@@ -610,11 +594,8 @@ final class AgentTerminalController: ObservableObject {
     /// only. Every ESC goes, so a copied ESC[201~ cannot end a bracketed paste early; other C0 and
     /// the C1 controls go too. DEL goes as well (the phone keeps it): a program reads it as Backspace.
     /// libghostty adds the bracketed-paste marks when the program set 2004.
-    nonisolated static func pasteText(_ s: String) -> String {
-        String(String.UnicodeScalarView(s.unicodeScalars.filter {
-            ($0.value >= 0x20 && $0.value != 0x7f && !(0x80...0x9f).contains($0.value)) || $0 == "\t" || $0 == "\n" || $0 == "\r"
-        }))
-    }
+    /// #2697: the rule is the host view's (AgentTerminalHostView.pasteText); this name forwards.
+    nonisolated static func pasteText(_ s: String) -> String { AgentTerminalHostView.pasteText(s) }
 }
 
 /// OQ-66: the pane's window, read when an OSC 52 write arrives.
@@ -636,604 +617,37 @@ struct AgentTerminalWindowState: Equatable {
     }
 }
 
-// MARK: - The view
-
-/// libghostty's clipboard confirmation (its init is internal), as the host view uses it.
-@MainActor protocol AgentClipboardRequest {
-    var kind: TerminalClipboardRequestKind { get }
-    var contents: String { get }
-    func respond(allow: Bool)
-}
-extension TerminalClipboardConfirmationRequest: AgentClipboardRequest {}
-
-/// GhosttyTerminal's AppKit view with Prosper's seams: copy, paste and OSC 52 through the
-/// Pasteboard seam (libghostty's own clipboard paths are turned off in `AgentTerminalLook`), links
-/// through the controller's openURL, find, focus and live resize to the controller.
-final class AgentTerminalHostView: AppTerminalView, TerminalSurfaceLifecycleDelegate,
-    TerminalSurfaceClipboardConfirmationDelegate, TerminalSurfaceOpenURLDelegate, TerminalSurfaceSearchDelegate,
-    TerminalSurfaceGridResizeDelegate, TerminalSurfaceFocusDelegate {
-    weak var owner: AgentTerminalController?
-    /// Public only through the lifecycle delegate.
-    private(set) var surface: TerminalSurface?
-    /// #2482: the screen `surface` draws (the one installed when it attached); readViewport reads only that one.
-    private weak var surfaceScreen: AgentGhosttyScreen?
-    /// #2482: the one-read attempts readViewport made (each one take of the surface's renderer lock), and those that fell
-    /// back to the per-row read (rows count them).
-    private(set) var viewportReads = 0
-    private(set) var viewportFallbacks = 0
-    var pasteboard: () -> NSPasteboard = { Pasteboard.general }
-    /// The ghostty app; tests hand in their own and drop it (its config file goes with it).
-    var look: () -> TerminalController = { AgentTerminalLook.controller }
-    private weak var installed: AgentGhosttyScreen?
-    private var wanted: AgentGhosttyScreen?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        delegate = self
-        registerForDraggedTypes(registeredDraggedTypes + [.agentRow])   // #1492: libghostty's own types and a row's
-        setAccessibilityRole(.textArea)
-        setAccessibilityLabel("Terminal")
-        marks.frame = bounds   // #1559: over the whole grid, hitTest nil; it never sizes the view or the pty
-        marks.host = self
-        addSubview(marks)
-    }
-
-    /// #1559 (X-T a): the ref marks over the grid (XrayGridMarks.swift).
-    let marks = XrayGridMarksView(frame: .zero)
-
-    /// #2326 (QA v1099 INFO-3): while Stats covers its window the terminal leaves the accessibility tree outright (no
-    /// element, no children, hidden), not by SwiftUI's opacity 0 alone; it comes back as Stats closes.
-    var statsHidden: Bool { (window as? AgentsNSWindow)?.model?.stats != nil }
-    override func isAccessibilityElement() -> Bool { !statsHidden && super.isAccessibilityElement() }
-    override func isAccessibilityHidden() -> Bool { statsHidden || super.isAccessibilityHidden() }
-    override func accessibilityChildren() -> [Any]? { statsHidden ? [] : super.accessibilityChildren() }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    /// Shows `screen` (a new attach rebuilds the surface: a fresh grid). Waits for a window, so a view
-    /// rendered without one (an offscreen hosting view) never starts libghostty.
-    func show(_ screen: AgentGhosttyScreen?) {
-        wanted = screen
-        guard let window, let screen, screen !== installed else { return }
-        AgentTerminalLook.backing = window.backingScaleFactor   // #2065: the 1x thickening of the screen it opens on
-        AgentTerminalLook.refresh(look())
-        installed = screen
-        screen.mounts += 1
-        viewportText = { [weak self, weak screen] in MainActor.assumeIsolated { screen.flatMap { self?.readViewport($0) } } }
-        // The backend first: a controller set while the options still name `.exec` (the default)
-        // would build a surface that runs a login shell.
-        fontShown = AgentTerminalController.fontSize
-        configuration = TerminalSurfaceOptions(backend: .inMemory(screen.session),
-                                               fontSize: Float(AgentTerminalController.fontSize), context: .window)
-        if controller !== look() { controller = look() }
-        if screen.mounts > 1 { owner?.remount(screen) }
-    }
-
-    /// #891: the theme generation and the font size this view last took (nil before its first update).
-    private var themed: Int?
-    private(set) var fontShown: Double?
-
-    /// #891: a theme, accent, appearance or UI-size change on the open window, from updateNSView. The surface stays (no
-    /// new configuration, no attach, no detach): an installed one re-takes the look's colours (the reconfigure show
-    /// runs), and a changed font size (12 x scale unless the user zoomed) goes as one "set_font_size", the action
-    /// Command-plus sends, so libghostty resizes the grid through its normal resize path, once. The first call only
-    /// records; nothing installed: no colours (the next show reads them).
-    func retheme(_ generation: Int = ThemeStore.shared.generation) {
-        defer { themed = generation }
-        if fontShown == nil { fontShown = AgentTerminalController.fontSize }
-        guard let last = themed, last != generation else { return }
-        if installed != nil { AgentTerminalLook.refresh(look()) }
-        let size = AgentTerminalController.fontSize
-        guard size != fontShown else { return }
-        fontShown = size
-        owner?.fontAction(self, "set_font_size:\(Float(size))")
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard window != nil else { return }
-        // #1559: the focused pane's follow starts with its terminal in a window, so refs are there before the first
-        // Cmd-click (it replaces #1357's ref cache read, which needed the session's transcript)
-        owner?.followFocus()
-        show(wanted)
-        if owner?.focusPending == true { owner?.focus() }
-        // #2058: back in the window it left with the keys, in the same pass, while nothing else took them: they stay here.
-        // #2272: or moved by a slot's hold holding them, however many turns its new slot took to reach the window.
-        // #2272 r2: the root hosting view holding them is nobody either: SwiftUI parks its focus there (the X-ray drawer's
-        // .focusable(), or none) when the start's form field leaves a key window. A field editor or another view keeps them.
-        if let w = window, keysLeft == ObjectIdentifier(w) || keysCarried,
-           w.firstResponder === w || w.firstResponder === w.contentView, (w as? AgentsNSWindow)?.sidebarFocused != true {
-            AgentsNSWindow.focus(self)
-        }
-        keysLeft = nil
-        keysCarried = false
-    }
-
-    /// #2272: a slot's hold moved this view, holding the keys, into a slot not yet in a window (SwiftUI builds the row's
-    /// slot before it inserts it): the keys come back when it lands, unless something took them meanwhile. No turn limit.
-    var keysCarried = false
-
-    /// #2058: the window this view left as its first responder: a SwiftUI branch flip (a started session's pane to its
-    /// landed row's) re-parents it into a new slot, which drops the keys. Kept for that one pass only. An identity, not a
-    /// weak ref: a closing window's views leave it while it deallocates, and a weak ref to it then aborts.
-    private var keysLeft: ObjectIdentifier?
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        guard newWindow !== window, let w = window, w.firstResponder === self else { return }
-        keysLeft = ObjectIdentifier(w)
-        DispatchQueue.main.async { [weak self] in self?.keysLeft = nil }   // a form shown meanwhile never gets them back later
-    }
-
-    /// #2065: a move to a screen of another scale (Retina to a 1x display and back). The wrapper re-applies the content
-    /// scale and the pixel grid itself (AppTerminalView+Lifecycle viewDidChangeBackingProperties); this follows the 1x
-    /// thickening, one reconfigure of the shared app when it flips (the other panes see it flipped already).
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        guard let b = window?.backingScaleFactor else { return }
-        let flips = AgentTerminalLook.thicken(b) != AgentTerminalLook.thicken(AgentTerminalLook.backing)
-        AgentTerminalLook.backing = b
-        if flips { AgentTerminalLook.refresh(look()) }
-    }
-
-    override func becomeFirstResponder() -> Bool {
-        let ok = super.becomeFirstResponder()   // the wrapper hands libghostty focus true here, key window or not
-        if ok, window?.isKeyWindow == true { owner?.focusIn() }
-        if !libghosttyFocus(responder: ok) { unfocusSurface() }   // #1656: a window that is not key, or not the focused pane
-        return ok
-    }
-
-    /// #1656 (operator 2026-11-19): libghostty focus (a solid blinking cursor; without it Ghostty's hollow, steady box)
-    /// exactly while the window is key, this is its focused pane and this view is the first responder. The wrapper sends
-    /// it on first responder in and out and on the window's key change (AppTerminalView+Lifecycle.swift); this view adds
-    /// the two it misses: a first responder in a window that is not key, and a new surface (libghostty starts focused).
-    private func libghosttyFocus(responder: Bool) -> Bool {
-        responder && window?.isKeyWindow == true && owner?.paneFocused() != false
-    }
-
-    /// #1656: focus false through the wrapper's own call (its resign hook runs core.setFocus(false); NSView's answers yes
-    /// and changes nothing): the responder chain, the grid and the pty stay as they are.
-    /// Hosted through the wrapper's TerminalViewRepresentable instead, this would also flip its FocusState (QA R1656 n3).
-    /// #1813: through the wrapper's window-key handler (core.setFocus(false) only), as refocusSurface since #1805: the
-    /// NSView resign on a view that stays first responder in a key window is beta.43's typing bug. The handler ignores
-    /// the window, so a view with none goes the same way. Handler missing (a wrapper update): the old resign, so the pane
-    /// still loses its solid caret; the #1813 row then goes red.
-    private func unfocusSurface() {
-        guard responds(to: Self.resignKey) else {
-            surfaceResigns += 1
-            _ = super.resignFirstResponder()
-            return
-        }
-        _ = perform(Self.resignKey, with: Notification(name: NSWindow.didResignKeyNotification, object: window))
-    }
-    /// #1805: NSView resigns run by unfocusSurface (rows: a refocus runs none; #1813: nor an unfocus).
-    private(set) var surfaceResigns = 0
-
-    /// #1803: a focus false then true, so libghostty writes the program its focus-out then focus-in itself; only while the
-    /// surface holds libghostty focus (#1656). The responder chain stays.
-    /// #1805: through the wrapper's window-key handlers (core.setFocus only), the pair an app switch sends. beta.43 ran the
-    /// NSView resign and become on the first responder itself, outside makeFirstResponder; typing then stopped reaching
-    /// every session until an app switch. Handlers missing (a wrapper update): no re-send rather than the old pair.
-    func refocusSurface() {
-        guard libghosttyFocus(responder: window?.firstResponder === self), let window,
-              responds(to: Self.resignKey), responds(to: Self.becomeKey) else { return }
-        _ = perform(Self.resignKey, with: Notification(name: NSWindow.didResignKeyNotification, object: window))
-        _ = perform(Self.becomeKey, with: Notification(name: NSWindow.didBecomeKeyNotification, object: window))
-    }
-    /// AppTerminalView+Lifecycle.swift's @objc observers (internal to GhosttyTerminal, so by name).
-    static let resignKey = Selector(("windowDidResignKey:")), becomeKey = Selector(("windowDidBecomeKey:"))
-
-    func terminalDidChangeFocus(_ focused: Bool) { owner?.focusSent?(focused) }
-
-    override func viewWillStartLiveResize() {
-        super.viewWillStartLiveResize()
-        owner?.liveResizeStarted()
-    }
-
-    override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        owner?.liveResizeEnded()
-    }
-
-    /// #1477: the mouse path a pane's wheel takes (libghostty's `sendMouseScroll`); rows record it.
-    var mouseWheel: ((NSEvent) -> Void)?
-
-    /// #1644 (operator 2026-11-19): the wheel scrolls the pane under the pointer, focused or not, and never moves focus
-    /// (was #1477 7.6: an unfocused pane's became scroll_page_lines, which left a program's own scrolling still). Its
-    /// point goes to libghostty first: an unfocused pane's moves never reach it (mouseMoved below), so after a focus
-    /// switch the wheel went to a stale point and did nothing until the mouse moved. In ?1002/?1003 that move also
-    /// writes one motion report at the wheel point (the operator's rule: the wheel reports to that program).
-    override func scrollWheel(with event: NSEvent) {
-        marks.hideCommand()   // #1952: a scroll moves the rows under the command pill
-        super.mouseMoved(with: event)
-        if let mouseWheel { mouseWheel(event) } else { super.scrollWheel(with: event) }
-    }
-
-    /// R1477b-m1 (7.6): an unfocused pane's buttons, motion and exit never reach libghostty: GhosttyTerminal's
-    /// AppTerminalView+Input.swift sends a mouse report (?1000-?1003) and its right and other downs make the view first
-    /// responder. The window's first-click rule (AgentsNSWindow.sendEvent) already swallows a focusing down; this is the
-    /// second guard. No owner, or the focused pane: libghostty as before.
-    private var unfocused: Bool { owner?.paneFocused() == false }
-    override func rightMouseDown(with event: NSEvent) { if !unfocused { super.rightMouseDown(with: event) } }
-    override func rightMouseUp(with event: NSEvent) { if !unfocused { super.rightMouseUp(with: event) } }
-    override func rightMouseDragged(with event: NSEvent) { if !unfocused { super.rightMouseDragged(with: event) } }
-    override func otherMouseDown(with event: NSEvent) { if !unfocused { super.otherMouseDown(with: event) } }
-    override func otherMouseUp(with event: NSEvent) { if !unfocused { super.otherMouseUp(with: event) } }
-    override func otherMouseDragged(with event: NSEvent) { if !unfocused { super.otherMouseDragged(with: event) } }
-    override func mouseMoved(with event: NSEvent) { if !unfocused { super.mouseMoved(with: event) } }
-    override func mouseDragged(with event: NSEvent) { if !unfocused, !pinnedDown { super.mouseDragged(with: event) } }
-    override func mouseExited(with event: NSEvent) { if !unfocused { super.mouseExited(with: event) } }
-
-    /// #1566 (spec 5.7): Command-K in the focused pane (the window's first responder: a key equivalent visits every
-    /// view) is the owner's clear; every other key equivalent goes to libghostty as before.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.type == .keyDown, window?.firstResponder === self, let owner,
-           event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command],
-           AgentsNSWindow.chordLetter(event) == "k" {
-            owner.commandK()
-            return true
-        }
-        return super.performKeyEquivalent(with: event)
-    }
-
-    /// #1568: a plain Esc while a card is up closes it (XrayGridMarksView.escape) and goes no further; with no card it
-    /// goes on to libghostty and the pty as before.
-    override func keyDown(with event: NSEvent) {
-        XrayRecaps.shared.dismiss()   // #1625/#1630: any keystroke into the terminal ends the recap strip, an Esc that closes a card too
-        if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, marks.escape() {
-            return
-        }
-        passedKey?(event)
-        super.keyDown(with: event)
-    }
-
-    /// Tests: each key handed on to libghostty (keyDown); nil in the product.
-    var passedKey: ((NSEvent) -> Void)?
-
-    // MARK: #1357 (P9): a Cmd-click on a ref on the grid
-
-    /// The grid as libghostty last laid it out (terminalDidResize): a click's cell.
-    var gridMetrics: TerminalGridMetrics?
-    /// The viewport's text, one line per row (rows hand in their own).
-    var viewportText: () -> String? = { nil }
-    /// The card for the ref at a cell; rows record it.
-    var openRef: @MainActor (NSWindow?, AgentSessionKey, String, Int) -> Bool = {
-        XrayRefLink.openOnGrid($0 as? AgentsNSWindow, key: $1, line: $2, column: $3)
-    }
-    /// The padding the pane's config applies (window-padding-x and -y, points; padding balance off): the grid's top-left
-    /// when the surface cannot say (no surface yet, and the marks' underlines).
-    static let gridOrigin = CGPoint(x: AgentTerminalLook.paddingX, y: AgentTerminalLook.paddingY)
-    /// Tests: the cell under a top-left point instead of the surface's; nil in the product (#1682).
-    var cellAt: ((CGPoint) -> (col: Int, row: Int)?)?
-
-    /// #1682: the cell under a top-left point as libghostty's surface maps it (its own padding, whatever the config
-    /// said); nil before the surface has a first frame. viewportCell flips y itself (surface top-left from view y).
-    func surfaceCell(at p: CGPoint) -> (col: Int, row: Int)? {
-        guard p.x.isFinite, p.y.isFinite, bounds.height.isFinite,
-              let c = viewportCell(at: NSPoint(x: p.x, y: bounds.height - p.y)) else { return nil }
-        return (c.column, c.row)
-    }
-
-    /// The cell (column, row) under a top-left point, nil off the grid. Every value is checked before Int() (an event's).
-    static func cell(at p: CGPoint, _ g: TerminalGridMetrics, scale: CGFloat,
-                     origin: CGPoint = gridOrigin) -> (col: Int, row: Int)? {
-        guard scale > 0, g.cellWidthPixels > 0, g.cellHeightPixels > 0 else { return nil }
-        let x = (p.x - origin.x) / (CGFloat(g.cellWidthPixels) / scale)
-        let y = (p.y - origin.y) / (CGFloat(g.cellHeightPixels) / scale)
-        guard x.isFinite, y.isFinite, x >= 0, y >= 0, x < CGFloat(g.columns), y < CGFloat(g.rows) else { return nil }
-        return (Int(x), Int(y))
-    }
-
-    /// A Cmd-click on the focused pane: the ref under it opens its card. The click still goes on to libghostty and the
-    /// program (operator 2026-11-10, spec X-T mutant 10: Prosper takes no click); an unfocused pane's down never gets here.
-    /// #1701 (operator 2026-11-20: "when i use cmd, you know it is intentional, so clicking will keep the xray window
-    /// open, instead of opening me a link"): a Cmd-down on a mark pins its card and goes no further, nor does its up or
-    /// drag, so libghostty opens no link (it opens on the up) and the program gets no click. Elsewhere as before.
-    /// #1724 (operator 2026-11-20): while the program reports the mouse (Claude Code) libghostty gives a Cmd click to the
-    /// program and links only with Shift; a Cmd-down (no Shift) on a link Prosper sees (capturedLink) opens it here and
-    /// goes no further, the same as a pin. Every other click goes on as before.
-    /// #1901 (operator 2026-11-23): Cmd+Shift on a mark that is a link opens the link: with Shift held Prosper takes no part
-    /// (no pin, no refClick, no link read): the down and its up go to libghostty, which takes the click from a program that
-    /// reports the mouse (Shift) and opens an OSC 8 or URL link on the up through open_url (terminalDidRequestOpenURL, open).
-    override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command), !event.modifierFlags.contains(.shift), !unfocused {
-            let p = convert(event.locationInWindow, from: nil)
-            let q = CGPoint(x: p.x, y: isFlipped ? p.y : bounds.height - p.y)
-            if let k = marks.mark(at: q)?.key, marks.hover.click(k) {
-                pinnedDown = true
-                return
-            }
-            if let link = capturedLink(at: q) {
-                pinnedDown = true
-                owner?.open(link.text)
-                return
-            }
-            refClick(at: q)
-        }
-        passedClick?(event)
-        super.mouseDown(with: event)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        if pinnedDown { pinnedDown = false; return }
-        passedClick?(event)
-        super.mouseUp(with: event)
-    }
-
-    /// #1701: the down pinned a card (#1724: or opened a link); its up and drags stop here.
-    private(set) var pinnedDown = false
-    /// Tests: each left down and up handed on to libghostty; nil in the product.
-    var passedClick: ((NSEvent) -> Void)?
-
-    /// Command pressed or released over the focused pane (the first responder gets flagsChanged): #1724's link underline
-    /// follows it (#1926: no card hover). Then libghostty as before.
-    override func flagsChanged(with event: NSEvent) {
-        marks.command(event.modifierFlags.contains(.command))
-        super.flagsChanged(with: event)
-    }
-
-    /// #1724: the program has mouse reporting on (libghostty's surface); rows hand in their own.
-    lazy var mouseCaptured: @MainActor () -> Bool = { [weak self] in self?.surface?.isMouseCaptured ?? false }
-    /// #1724: viewport reads for a link (counted by rows: one per cell the Command pointer enters, never one per move).
-    private(set) var linkReads = 0
-
-    /// #1724: the link-shaped token under a top-left point while the program reports the mouse; nil otherwise (no
-    /// capture, the unfocused pane, no grid, or no link there), so libghostty's own links stay as they are. By shape only:
-    /// a path is checked on disk only when clicked (open, off main). A remote session's path is never a link here.
-    func capturedLink(at p: CGPoint) -> AgentTerminalFileLink.Token? {
-        guard !unfocused, mouseCaptured(), let c = gridCell(at: p) else { return nil }
-        linkReads += 1
-        let lines = (viewportText() ?? "").components(separatedBy: "\n")
-        guard c.row < lines.count, let t = AgentTerminalFileLink.token(atColumn: c.col, in: lines[c.row]) else { return nil }
-        let web = ["http://", "https://", "mailto:"].contains { t.text.lowercased().hasPrefix($0) }
-        return web || owner?.remoteHost == nil ? t : nil
-    }
-
-    /// The grid cell under a top-left point: the rows' seam, else libghostty's surface (#1682), else the config padding.
-    func gridCell(at p: CGPoint) -> (col: Int, row: Int)? {
-        guard let g = gridMetrics else { return nil }
-        if let cellAt { return cellAt(p) }
-        return surfaceCell(at: p) ?? Self.cell(at: p, g, scale: window?.backingScaleFactor ?? 2)
-    }
-
-    /// The ref under top-left point `p` of the session's grid opens its card (#1568: a remote row's too). False: gate B
-    /// off, no grid yet, off the grid, or no ref there.
-    @discardableResult
-    func refClick(at p: CGPoint) -> Bool {
-        guard XrayRefLink.decorate(), let owner, let key = owner.key, let c = gridCell(at: p) else { return false }
-        let lines = (viewportText() ?? "").components(separatedBy: "\n")
-        guard c.row < lines.count else { return false }
-        return openRef(window, key, lines[c.row], c.col)
-    }
-
-    // MARK: #1492 (QA m1): a sidebar row dragged over the terminal
-
-    /// The window model and pane this terminal is drawn in (AgentPaneArea's environment); nil outside a pane.
-    weak var dropModel: AgentWindowModel?
-    var dropPane: UUID?
-    /// Tests: each drop handed on to libghostty's own drop (it pastes); nil in the product.
-    var pastedDrop: ((any NSDraggingInfo) -> Void)?
-
-    /// A row's drag over a terminal in a pane: the model, the pane and the point in the terminal's top-left space. Nil
-    /// (any other drag, or no pane): libghostty's drop as before (files, links, text and images paste).
-    private func rowDrop(_ s: any NSDraggingInfo) -> (AgentWindowModel, UUID, CGPoint)? {
-        guard let m = dropModel, let pane = dropPane, s.draggingPasteboard.availableType(from: [.agentRow]) != nil
-        else { return nil }
-        let p = convert(s.draggingLocation, from: nil)
-        return (m, pane, CGPoint(x: p.x, y: isFlipped ? p.y : bounds.height - p.y))
-    }
-
-    /// The row's token on the drag's pasteboard ("" none).
-    private func rowToken(_ s: any NSDraggingInfo) -> String {
-        s.draggingPasteboard.data(forType: .agentRow).map { String(decoding: $0, as: UTF8.self) } ?? ""
-    }
-
-    /// #2275: a zone whose drop changes nothing is refused ([]): no indicator, no drop cursor.
-    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard case let (m, pane, p)? = rowDrop(sender) else { return super.draggingEntered(sender) }
-        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []
-    }
-
-    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard case let (m, pane, p)? = rowDrop(sender) else { return super.draggingUpdated(sender) }
-        return m.dropOver(pane, at: p, in: bounds.size, token: rowToken(sender)) ? .copy : []
-    }
-
-    /// Only this pane's indicator goes. No super: libghostty keeps no drag state and NSView need not implement it.
-    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
-        if let dropPane { dropModel?.dropExit(dropPane) }
-    }
-
-    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        if case let (m, pane, p)? = rowDrop(sender) {
-            return m.drop(rowToken(sender), into: pane, at: p, in: bounds.size)
-        }
-        pastedDrop?(sender)
-        return super.performDragOperation(sender)
-    }
-
-    // MARK: Pasteboard (⌘C/⌘V/⌘A arrive through the Edit menu)
-
-    @IBAction override func copy(_ sender: Any?) {
-        guard let text = surface?.readSelection(), !text.isEmpty else { return }
-        let pb = pasteboard()
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-    }
-
-    /// Text goes in sanitized (bracketed when the program asked); an image with no text sends ^V,
-    /// so a local Claude Code reads the Mac clipboard itself, as it does under Ghostty.
-    /// QA #681 INFO-6 (decided: left as is): no multi-line paste confirm. Ghostty asks before a paste with a
-    /// new line into a program without bracketed paste; Prosper's terminal hosts Claude Code and login
-    /// shells, which set 2004, so `surface.paste(text:)` sends without libghostty's paste protection.
-    @IBAction override func paste(_ sender: Any?) {
-        let pb = pasteboard()
-        if let text = pb.string(forType: .string) {
-            let clean = AgentTerminalController.pasteText(text)
-            if !clean.isEmpty { surface?.paste(text: clean) }
-        } else if pb.canReadItem(withDataConformingToTypes: [UTType.image.identifier]) {
-            owner?.input([0x16])
-        }
-    }
-
-    // MARK: Delegates
-
-    func terminalDidAttachSurface(_ surface: TerminalSurface) {
-        self.surface = surface
-        surfaceScreen = installed
-        surfaceStarted()
-    }
-
-    /// #1656: a new surface starts focused (beta.31's never-focused split pane drew the solid cursor): off unless the rule
-    /// holds. Window rows on fake clients get no surface, so they call this where the wrapper's attach would.
-    func surfaceStarted() {
-        if !libghosttyFocus(responder: window?.firstResponder === self) { unfocusSurface() }
-    }
-    func terminalDidDetachSurface() { surface = nil; surfaceScreen = nil }
-
-    /// The grid as laid out, on main right after the surface took its pixel size: the only size the pty
-    /// gets. The in-memory session's own report (IO thread) trails it on every new surface (720x420 pt
-    /// on 2x: 46x16, then 101x26 ~25 ms later); the client starts once that report reaches this grid.
-    func terminalDidResize(_ size: TerminalGridMetrics) {
-        gridMetrics = size
-        marks.output(resized: true)   // #1559: new cells: the marks go and settle again
-        owner?.gridChanged(cols: Int(size.columns), rows: Int(size.rows))
-    }
-
-    /// clipboard-write = ask routes every OSC 52 write here: it lands on the Pasteboard seam and the
-    /// library is told no, so it never writes the system pasteboard itself. Reads are denied, and so is
-    /// a paste-protection request (`.paste`; Prosper's own paste never asks, see paste(_:)).
-    /// OQ-66: a write lands only while the controller says the session is being viewed.
-    func terminalDidRequestClipboardConfirmation(_ request: TerminalClipboardConfirmationRequest) {
-        confirmClipboard(request)
-    }
-
-    /// The answer to every clipboard request, behind a protocol so a test can hand in a recorder.
-    func confirmClipboard(_ request: some AgentClipboardRequest) {
-        if request.kind == .osc52Write, !request.contents.isEmpty, owner?.clipboardWriteAllowed() == true {
-            let pb = pasteboard()
-            pb.clearContents()
-            pb.setString(request.contents, forType: .string)
-        }
-        request.respond(allow: false)
-    }
-
-    func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) { owner?.open(url) }
-
-    func terminalDidStartSearch(needle: String?) {}
-    func terminalDidEndSearch() {}
-    func terminalDidUpdateSearchTotal(_ total: Int?) { owner?.searchTotal(total) }
-    func terminalDidUpdateSearchSelected(_ selected: Int?) { owner?.searchSelected(selected) }
-
-    // MARK: VoiceOver (parity row 26: the visible screen as the value)
-
-    override func accessibilityValue() -> Any? { installed?.session.readViewportText() }
-
-    // MARK: #2482: the viewport in one read
-
-    /// The viewport as `InMemoryTerminalSession.readViewportText` gives it (one line per viewport row, a soft-wrapped
-    /// row still its own line, joined with "\n"), in ONE ghostty_surface_read_text when it can. readViewportText reads
-    /// row by row, each read a take of the surface's renderer lock, so a drain's marks pass (XrayGridMarksView.output)
-    /// waited behind the renderer and the parser once per row (term.drain.marks p95 41 ms). One read over the viewport
-    /// (bytes captured in testTheViewportIsOneReadAndMatchesTheRowByRowRead) ends each row with "\n" but a soft-wrapped
-    /// row, which it joins to the next: so exactly `rows` lines means no row was joined and line i is row i; any other
-    /// count (a soft wrap on screen) takes the per-row read. Main only: TerminalSurface frees its handle on main.
-    /// The per-row read also answers when the surface is not `screen`'s (a switch before the new surface attached) or
-    /// its handle is gone.
-    func readViewport(_ screen: AgentGhosttyScreen) -> String? {
-        guard screen === installed, screen === surfaceScreen, let surface, let s = Self.handle(surface) else {
-            return screen.session.readViewportText()
-        }
-        let size = ghostty_surface_size(s)
-        guard size.columns > 0, size.rows > 0 else { return "" }
-        let rows = Int(size.rows)
-        let sel = ghostty_selection_s(
-            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: 0),
-            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT,
-                                          x: UInt32(size.columns) - 1, y: UInt32(size.rows) - 1),
-            rectangle: true)
-        var out = ghostty_text_s()
-        viewportReads += 1
-        guard ghostty_surface_read_text(s, sel, &out) else { viewportFallbacks += 1; return screen.session.readViewportText() }   // never nil: no text would drop every mark
-        defer { ghostty_surface_free_text(s, &out) }
-        let count = Int(exactly: out.text_len) ?? 0
-        let text = out.text.map { String(decoding: UnsafeRawBufferPointer(start: $0, count: count), as: UTF8.self) } ?? ""
-        var lines = text.components(separatedBy: "\n")
-        if text.hasSuffix("\n") { lines.removeLast() }   // the last row's own newline (none when it soft-wraps below)
-        guard lines.count == rows else {   // a soft-wrapped row joined its neighbour: not one line per row
-            viewportFallbacks += 1
-            return screen.session.readViewportText()
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    /// The surface's ghostty handle, nil once freed. GhosttyTerminal keeps it internal (TerminalSurface.rawValue), so its
-    /// stored `surface` is read by reflection. shortcut: reflection on the pinned package's private field; upgrade to a
-    /// one-read readViewportText in the libghostty-spm fork at its next bump (a renamed field turns
-    /// AgentTerminalTests.testTheViewportIsOneReadAndMatchesTheRowByRowRead red; the per-row read still answers).
-    static func handle(_ surface: TerminalSurface) -> ghostty_surface_t? {
-        Mirror(reflecting: surface).children.first { $0.label == "surface" }?.value as? ghostty_surface_t
-    }
-}
-
-/// #2518: gettext's LANGUAGE for the shells under Prosper. libghostty-spm's TerminalLocaleEnvironment lists every
-/// preferred language ("en_US.UTF-8:bg_BG.UTF-8" for en-US then bg-BG); English is the source language and ships no
-/// catalog, so gettext falls through to the next one and git prints Bulgarian. An English-first list keeps only its
-/// first entry; any other first language keeps the whole list.
-enum TerminalLanguage {
-    /// The LANGUAGE to set after the runtime init, nil to leave it as it is. Nil when it was already set before
-    /// (the user's own, or a later make()), when it is unset, when it is one entry, or when the first is not English.
-    static func fixed(before: String?, after: String?) -> String? {
-        guard before == nil, let after else { return nil }
-        let names = after.split(separator: ":", omittingEmptySubsequences: false)
-        guard names.count > 1, let first = names.first, isEnglish(first) else { return nil }
-        return String(first)
-    }
-
-    /// A gettext locale name's language part ("en" in en_US.UTF-8, en.UTF-8, en@latin) is "en".
-    static func isEnglish(_ name: Substring) -> Bool {
-        name.prefix { $0 != "_" && $0 != "." && $0 != "@" } == "en"
-    }
-}
-
-/// The ghostty app and its config: Prosper's background, text and palette colours (#1754), libghostty's own
-/// font (what Ghostty draws), no key bindings inside libghostty but Ghostty's macOS text ones (the window owns Cmd
-/// keys, the view's Edit-menu actions own Cmd-C/V/A), OSC 52 reads denied and writes asked (see the view).
+/// #2697 (phase 6c): Prosper's fill of ProsperTerminal's TerminalLook: its vivid colours (#1754) by its own theme's
+/// appearance, or the colour lines of the user's own Ghostty config (Settings' "Terminal colours", #1456). The ghostty
+/// app, its config rules and the 1x thickening are TerminalLook's; these names forward to it for the app's call sites.
 @MainActor
 enum AgentTerminalLook {
     static let controller: TerminalController = make()
 
-    /// #2065: the backing scale of the window the terminals were last shown in. Under 2x (a non-Retina display) macOS
-    /// draws no font smoothing and Ghostty's thin default strokes read faint, so the config adds font-thicken there;
-    /// Retina keeps Ghostty's default (no line at all).
-    /// shortcut: one value for the one ghostty app; terminals in two windows on screens of different scale share the
-    /// last one's; per-window config would need a ghostty app per window.
-    static var backing: CGFloat = 2
-    static func thicken(_ backing: CGFloat) -> Bool { backing < 2 }
+    /// #2065: TerminalLook.backing (the backing scale the terminals were last shown in).
+    static var backing: CGFloat {
+        get { TerminalLook.backing }
+        set { TerminalLook.backing = newValue }
+    }
+    static func thicken(_ backing: CGFloat) -> Bool { TerminalLook.thicken(backing) }
+    static let textKeybinds = TerminalLook.textKeybinds
+    static let paddingX = TerminalLook.paddingX, paddingY = TerminalLook.paddingY
 
-    /// #1376: Ghostty's macOS default keybinds that only send text to the program (line kill, line start and end, word
-    /// back and forward), kept after `keybind = clear`; its others (copy, paste, new window...) would bypass the window.
-    static let textKeybinds = [
-        "super+backspace=text:\\x15", "super+arrow_left=text:\\x01", "super+arrow_right=text:\\x05",
-        "alt+arrow_left=esc:b", "alt+arrow_right=esc:f",
-    ]
+    /// Prosper's look: `colours` (the user's lines; none: Prosper's vivid palette for `appearance`).
+    static func look(colours: [(key: String, value: String)],
+                     appearance: ThemeAppearance = ThemeStore.shared.appearance) -> TerminalLook {
+        let v = vivid(appearance)
+        return TerminalLook(background: v.background, foreground: v.foreground, palette: v.palette,
+                            colourSpace: "display-p3", lines: colours)
+    }
 
-    /// A ghostty app on Prosper's config, its generated config file already gone (QA #681 INFO-10).
+    /// The look a show or a retheme applies: Settings' colours and the theme's appearance as they are now.
+    static func current() -> TerminalLook { look(colours: userColours()) }
+
+    /// A ghostty app on Prosper's look, its generated config file already gone (QA #681 INFO-10).
     /// #1456: `colours` nil reads the Settings choice (and the user's file); a row hands in its own.
     static func make(colours: [(key: String, value: String)]? = nil) -> TerminalController {
-        // #2518: the first controller runs libghostty's runtime init, which sets LANG and LANGUAGE in this process
-        // (every preferred language) when Prosper was started without LANG; every terminal, dch master and runner
-        // shell spawned later inherits them. An English-first list is cut to its English entry (TerminalLanguage).
-        let languageBefore = getenv("LANGUAGE").map { String(cString: $0) }
-        let c = TerminalController(configuration: configuration, theme: theme())
-        if let language = TerminalLanguage.fixed(before: languageBefore,
-                                                 after: getenv("LANGUAGE").map { String(cString: $0) }) {
-            setenv("LANGUAGE", language, 1)
-        }
-        dropConfigFile(c)
-        refresh(c, colours: colours)
-        return c
+        TerminalLook.make(look(colours: colours ?? userColours()))
     }
 
     /// #1456 (OQ-153): Settings' "Terminal colours": none for Prosper, else the colour lines kept from the user's own
@@ -1251,29 +665,10 @@ enum AgentTerminalLook {
         choice == "ghostty" ? GhosttyUserColours.read(files(), themeDirs: themeDirs(), appearance: appearance()) : []
     }
 
-    /// window-padding-x and -y in points: the fallback grid origin of a Cmd-click (#1682) and the marks' origin.
-    static let paddingX = 4, paddingY = 2
-
     static var configuration: TerminalConfiguration { configuration(colours: []) }
 
     static func configuration(colours: [(key: String, value: String)]) -> TerminalConfiguration {
-        TerminalConfiguration(startingFrom: .default) {
-            // #1456: the user's colour lines first, so every Prosper line below comes later and wins.
-            for c in colours { $0.withCustom(c.key, c.value) }
-            $0.withCustom("keybind", "clear")
-            for bind in textKeybinds { $0.withCustom("keybind", bind) }
-            $0.withCustom("clipboard-read", "deny")
-            $0.withCustom("clipboard-write", "ask")
-            // QA #681 INFO-2: the default primary-paste reads the system pasteboard straight through
-            // GhosttyTerminal (its selection clipboard is the general one), past the Pasteboard seam.
-            $0.withCustom("middle-click-action", "ignore")
-            $0.withCustom("copy-on-select", "false")
-            $0.withCustom("macos-option-as-alt", "false")
-            // Ghostty.app doubles precise (trackpad) deltas in its own view; the package passes them at 1x. Discrete wheels keep the default 3.
-            $0.withCustom("mouse-scroll-multiplier", "precision:2")
-            $0.withWindowPaddingX(paddingX)
-            $0.withWindowPaddingY(paddingY)
-        }
+        TerminalLook.configuration(TerminalLook(lines: colours))
     }
 
     /// #1754 (operator: "Make the Prosper look vivid"): Prosper's terminal colours, the same for every Prosper theme of
@@ -1292,73 +687,73 @@ enum AgentTerminalLook {
     /// #1754: drawn as Display P3 (Ghostty's window-colorspace), in the theme so "My Ghostty theme" keeps its own.
     static func theme(colours: [(key: String, value: String)] = [],
                       appearance: ThemeAppearance = ThemeStore.shared.appearance) -> TerminalTheme {
-        guard colours.isEmpty else { return TerminalTheme() }
-        let look = vivid(appearance)
-        let colours = TerminalConfiguration {
-            $0.withBackground(look.background)
-            $0.withForeground(look.foreground)
-            for (i, c) in look.palette.enumerated() { $0.withPalette(i, color: c) }
-            $0.withCustom("window-colorspace", "display-p3")
-        }
-        return TerminalTheme(light: colours, dark: colours)
+        TerminalLook.theme(look(colours: colours, appearance: appearance))
     }
 
-    /// A theme switch (or a "Terminal colours" change) since the last attach: a reconfigure, no rebuild; each load's
-    /// new config file is dropped before the next one is written.
-    /// #1456: Prosper's own config stays the base; the user's colours ride on an overlay with Prosper's lines repeated after
-    /// them. A line libghostty refuses rolls the whole overlay back (TerminalController: any diagnostic fails a load), and
-    /// the theme then keeps Prosper's colours: never a config without Prosper's keys and clipboard rules.
+    /// A theme switch (or a "Terminal colours" change) since the last attach (TerminalLook.refresh).
     static func refresh(_ c: TerminalController, colours: [(key: String, value: String)]? = nil) {
-        let colours = colours ?? userColours()
-        let base = colours.isEmpty ? TerminalConfiguration() : configuration(colours: colours)
-        // #2065: 1x only. #2075: faint (SGR 2) text's half-alpha thin strokes read too faint on 1x: 0.75. No minimum-contrast:
-        // it snaps every cell under the ratio to white or black (borders, ANSI blue), not only the faint text (QA R2075 n1).
-        let overlay = thicken(backing) ? base.fontThicken(true).custom("faint-opacity", "0.75") : base
-        if c.setTerminalConfiguration(overlay) { dropConfigFile(c) }
-        if c.setTheme(theme(colours: c.terminalConfiguration == overlay ? colours : [])) { dropConfigFile(c) }
+        TerminalLook.refresh(c, look(colours: colours ?? userColours()))
     }
 
-    /// QA #681 INFO-10: GhosttyTerminal writes each config it loads to $TMPDIR/<bundle id>/ghostty-config-
-    /// <uuid>.conf and removes it only when the controller goes, which the app's never does.
-    /// ghostty_config_load_file has parsed it by now (TerminalController+Config.swift prepareConfig), and
-    /// a later reconfigure writes a fresh one, so it goes at once. Only this controller's own file, found
-    /// by its stored property: nil when a GhosttyTerminal bump renames it (the INFO-10 test then fails).
     @discardableResult
-    static func dropConfigFile(_ c: TerminalController) -> URL? {
-        let url = Mirror(reflecting: c).children.first { $0.label == "managedConfigURL" }?.value as? URL
-        if let url { try? FileManager.default.removeItem(at: url) }
-        return url
-    }
+    static func dropConfigFile(_ c: TerminalController) -> URL? { TerminalLook.dropConfigFile(c) }
 }
 
-/// #1782: the pane's place for its terminal: the controller's current host view, swapped in whole when a kept session
-/// comes back (its surface, grid and scrollback with it). A view swapped out leaves the window, so libghostty stops its
-/// display link; the keys follow the swap when the old view had them.
-final class AgentTerminalHostSlot: NSView {
-    func hold(_ v: AgentTerminalHostView) {
-        guard v.superview !== self else { return }
-        // #2272: the keys of the view shown here before, or of `v` itself moving in from another slot (a started pane's
-        // terminal re-parented into its landed row's slot).
-        let keys = subviews.contains { window?.firstResponder === $0 } || v.window.map { $0.firstResponder === v } == true
-        v.keysCarried = false   // #2272 r2 (QA v1053 INFO 1): a carry whose slot never landed ends with the next hold
-        subviews.forEach { $0.removeFromSuperview() }
-        v.frame = bounds
-        v.autoresizingMask = [.width, .height]
-        addSubview(v)
-        if keys { if let w = window { w.makeFirstResponder(v) } else { v.keysCarried = true } }
+/// #2697 (phase 6c): the host view is ProsperTerminal's; Prosper fills its hooks here, and these names keep the app's
+/// call sites (owner, marks, dropModel, retheme()).
+extension AgentTerminalHostView {
+    /// The pane's terminal view with every Prosper hook filled: the X-ray ref marks over the grid, rows of the sidebar as
+    /// drops, the Pasteboard seam, Prosper's look and font size, the Agents window's focus and chord rules, X-ray refs.
+    static func make(frame: NSRect) -> AgentTerminalHostView {
+        let v = AgentTerminalHostView(frame: frame, overlay: XrayGridMarksView(frame: .zero))
+        v.acceptRows(.agentRow)
+        v.pasteboard = { Pasteboard.general }
+        v.look = { AgentTerminalLook.controller }
+        v.currentLook = { AgentTerminalLook.current() }
+        v.fontPoints = { AgentTerminalController.fontSize }
+        v.coveredBy = { ($0 as? AgentsNSWindow)?.model?.stats != nil }
+        v.keysElsewhere = { ($0 as? AgentsNSWindow)?.sidebarFocused == true }
+        v.takeKeys = { AgentsNSWindow.focus($0) }
+        v.chordLetter = { AgentsNSWindow.chordLetter($0) }
+        v.keyTyped = { XrayRecaps.shared.dismiss() }   // #1625/#1630: any keystroke into the terminal ends the recap strip
+        v.refsShown = { XrayRefLink.decorate() }
+        v.openRef = { XrayRefLink.openOnGrid($0 as? AgentsNSWindow, key: $1, line: $2, column: $3) }
+        v.linkToken = { AgentTerminalFileLink.token(atColumn: $0, in: $1) }
+        return v
     }
 
-    /// #2124 (QA n1): a kept pane's slot is AppKit-hidden: out of the key-view loop, first responder, hit testing and
-    /// cursor rects (SwiftUI's opacity 0 only fades a wrapper). Hiding one that holds the keys hands them to `focused`
-    /// (the focused pane's terminal) when it is shown in this window, else to none; a responder outside the slot keeps
-    /// them. Shown again, nothing takes the keys by itself.
-    func keep(hidden: Bool, focused: NSView?) {
-        guard hidden != isHidden else { return }
-        if hidden, let w = window, let r = w.firstResponder as? NSView, r === self || r.isDescendant(of: self) {
-            let next = focused.flatMap { $0.window === w && !$0.isDescendant(of: self) && !$0.isHiddenOrHasHiddenAncestor ? $0 : nil }
-            w.makeFirstResponder(next)
-        }
-        isHidden = hidden
+    var owner: AgentTerminalController? {
+        get { hostOwner as? AgentTerminalController }
+        set { hostOwner = newValue }
+    }
+
+    /// #1559 (X-T a): the ref marks over the grid (XrayGridMarks.swift). Every app view is made by make(frame:).
+    var marks: XrayGridMarksView { overlay as! XrayGridMarksView }
+
+    /// #1492: the window model and pane this terminal is drawn in (AgentPaneArea's environment); nil outside a pane.
+    var dropModel: AgentWindowModel? {
+        get { dropTarget as? AgentWindowModel }
+        set { dropTarget = newValue }
+    }
+
+    /// #891: from updateNSView, at the theme store's generation.
+    func retheme() { retheme(ThemeStore.shared.generation) }
+}
+
+/// #2697: what the host view calls on its pane's controller.
+extension AgentTerminalController: AgentTerminalHostOwner {}
+
+/// #2697: the window model takes a sidebar row dropped on a terminal.
+extension AgentWindowModel: AgentTerminalRowDrop {}
+
+/// #2697: the X-ray ref marks are the host view's overlay.
+extension XrayGridMarksView: AgentTerminalHostOverlay {
+    func attach(to host: AgentTerminalHostView) { self.host = host }
+
+    /// #1701: a Command-down on a mark pins its card.
+    func pin(at p: CGPoint) -> Bool {
+        guard let k = mark(at: p)?.key else { return false }
+        return hover.click(k)
     }
 }
 

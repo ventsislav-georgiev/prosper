@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import GhosttyTerminal
 import XCTest
 @testable import ProsperApp
@@ -175,7 +176,7 @@ final class CommandSourceTests: XCTestCase {
         XCTAssertGreaterThan(rows[0].count + 5, 80, "the screen join takes the prose row at 80 columns")
         let path = try writeTranscript([try Self.entry(assistant: "! \(cmd)\nThen I'll check the rollout once the new pods settle and report back.")])
         let t = AgentTerminalController()
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         t.spawn = { _, _ in AgentTerminalTests.FakeChild() }
         t.makeScreen = { AgentTerminalTests.FakeScreen($0) }
         v.owner = t

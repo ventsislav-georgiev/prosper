@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "no-take",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "if let link = capturedLink(at: q) {",
    "new": "if false, let link = capturedLink(at: q) {",
    "expect": "killed",
@@ -12,16 +12,16 @@
   },
   {
    "name": "no-capture-gate",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "guard !unfocused, mouseCaptured(), let c = gridCell(at: p) else { return nil }",
    "new": "guard !unfocused, let c = gridCell(at: p) else { return nil }",
    "expect": "killed"
   },
   {
    "name": "up-passes",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "                pinnedDown = true\n                owner?.open(link.text)",
-   "new": "                owner?.open(link.text)",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "                pinnedDown = true\n                hostOwner?.open(link.text)",
+   "new": "                hostOwner?.open(link.text)",
    "expect": "killed"
   },
   {

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import ObjectiveC
 import SwiftUI
 import XCTest
@@ -233,14 +234,14 @@ final class AgentSwitchDiagTests: XCTestCase {
             let slot = AgentTerminalHostSlot(frame: CGRect(origin: .zero, size: size))
             w.contentView = slot
             defer { w.contentView = nil; w.close() }
-            let pair = [AgentTerminalHostView(frame: .zero), AgentTerminalHostView(frame: .zero)]
+            let pair = [AgentTerminalHostView.make(frame: .zero), AgentTerminalHostView.make(frame: .zero)]
             for h in pair { slot.hold(h) }
             @MainActor func time(_ name: String, _ host: (Int) -> AgentTerminalHostView) {
                 let t = (0..<40).map { i in AgentPanePerfTests.ms { slot.hold(host(i)); slot.layoutSubtreeIfNeeded(); slot.displayIfNeeded(); CATransaction.flush() } }
                 print(String(format: "DIAG slot %@ (%.0fx%.0f) p50 %.3f p95 %.3f ms", name, size.width, size.height,
                              AgentPanePerfTests.Samples.pct(t, 0.5), AgentPanePerfTests.Samples.pct(t, 0.95)))
             }
-            time("fresh host into the slot") { _ in AgentTerminalHostView(frame: .zero) }
+            time("fresh host into the slot") { _ in AgentTerminalHostView.make(frame: .zero) }
             time("sized host swapped back") { i in pair[i % 2] }
             XCTAssertFalse(w.isVisible)
         }

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
@@ -40,7 +41,7 @@ extension AgentWindowD1Tests {
     @MainActor
     func paneDropRoutingHost(_ m: AgentWindowModel, pane: UUID,
                              _ body: (AgentTerminalHostView, NSPasteboard, () -> Int) throws -> Void) rethrows {
-        let host = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
+        let host = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
         host.dropModel = m
         host.dropPane = pane
         var pasted = 0

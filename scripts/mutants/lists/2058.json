@@ -32,7 +32,7 @@
   },
   {
    "name": "landing-drops-keys",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        keysLeft = ObjectIdentifier(w)\n",
    "new": "",
    "expect": "killed"

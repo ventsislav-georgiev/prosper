@@ -4,22 +4,22 @@
  "mutants": [
   {
    "name": "handler_removed",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        if flips { AgentTerminalLook.refresh(look()) }",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "        if flips { TerminalLook.refresh(look(), currentLook()) }",
    "new": "        _ = flips",
    "expect": "killed"
   },
   {
    "name": "thicken_flipped",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
    "old": "static func thicken(_ backing: CGFloat) -> Bool { backing < 2 }",
    "new": "static func thicken(_ backing: CGFloat) -> Bool { backing >= 2 }",
    "expect": "killed"
   },
   {
    "name": "show_backing_not_set",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        AgentTerminalLook.backing = window.backingScaleFactor   // #2065: the 1x thickening of the screen it opens on",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "        TerminalLook.backing = window.backingScaleFactor   // #2065: the 1x thickening of the screen it opens on",
    "new": "        _ = window",
    "expect": "killed"
   }

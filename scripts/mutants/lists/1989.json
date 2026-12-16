@@ -18,7 +18,7 @@
   },
   {
    "name": "no-controller",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        if controller !== look() { controller = look() }\n",
    "new": "",
    "expect": "killed"

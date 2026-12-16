@@ -11,14 +11,14 @@
   },
   {
    "name": "no-p3",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "            $0.withCustom(\"window-colorspace\", \"display-p3\")\n",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
+   "old": "            if let space = look.colourSpace { $0.withCustom(\"window-colorspace\", space) }\n",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "no-palette",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
    "old": "            for (i, c) in look.palette.enumerated() { $0.withPalette(i, color: c) }\n",
    "new": "",
    "expect": "killed"
@@ -39,9 +39,9 @@
   },
   {
    "name": "p3-over-user",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        guard colours.isEmpty else { return TerminalTheme() }\n        let look = vivid(appearance)\n",
-   "new": "        let look = vivid(appearance)\n",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
+   "old": "        guard look.lines.isEmpty else { return TerminalTheme() }\n",
+   "new": "",
    "expect": "killed"
   }
  ]

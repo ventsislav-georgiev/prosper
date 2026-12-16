@@ -1,0 +1,262 @@
+{
+ "entry": 2697,
+ "filter": "AgentStatsTests/testStatsTakesTheHiddenTerminalsOutOfTheAccessibilityTree|AgentTerminalColoursTests|AgentTerminalFileLinkTests|AgentTerminalTests|AgentWindowD1Tests/testDrawerCloseGivesTheKeysToTheFocusedTerminal|AgentWindowD1Tests/testNewSessionKeys|AgentWindowD1Tests/testPaneDropRouting|AgentWindowD1Tests/testRetheme891|TerminalTargetTests/testTheAppFillsTheViewsHooks|TerminalTargetTests/testTheLookFillsTheConfigAndTheTheme|TerminalTargetTests/testTheViewsHooksAreInertByDefault|XrayGridMarksTests|XrayHoverTests|XrayHoverTests/testEveryRefKindOpensItsCardOnCommandClick|XrayRemoteMarksTests/testKeystrokeDismissesTheRecap|XrayTerminalRefTests|AgentPoolGuardTests|PasteboardScratchTests|TOMLGuardTests|PreferencesScratchStoreTests|PerfSignpostTests|ThemeContrastTests/testNoSurfacePinsItsOwnAppearance|MenuBarTests/testSPUUpdaterIsOnlyBuiltBehindTheXCTestGate|FanReclaimRecoveryTests/testReclaimGenerationIsBumpedOnlyByWillSleep|ManagedConfigUnitTests/testCallSitesOutsideTheManagedConfigDirectoriesAreTheP2Ones|ManagedConfigUnitTests/testHomeIsReadOnlyInTheProductionDefault|MenuBarLiveBarGuardTests|IncreaseContrastCustomThemeTests/testFadedSitesAreTheKnownOnes",
+ "mutants": [
+  {
+   "name": "H1-overlay-not-attached",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "            overlay.attach(to: self)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: marks.host is nil"
+  },
+  {
+   "name": "H2-overlay-not-added",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "            addSubview(overlay)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: the marks are not over the grid"
+  },
+  {
+   "name": "H3-rows-not-registered",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "registerForDraggedTypes(registeredDraggedTypes + [type])",
+   "new": "registerForDraggedTypes(registeredDraggedTypes)",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: .agentRow not registered"
+  },
+  {
+   "name": "H4-default-refs-shown",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "package var refsShown: @MainActor () -> Bool = { false }",
+   "new": "package var refsShown: @MainActor () -> Bool = { true }",
+   "expect": "killed",
+   "note": "testTheViewsHooksAreInertByDefault: refs shown by default"
+  },
+  {
+   "name": "H5-default-link-token",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "package var linkToken: @MainActor (Int, String) -> AgentTerminalLinkToken? = { _, _ in nil }",
+   "new": "package var linkToken: @MainActor (Int, String) -> AgentTerminalLinkToken? = { AgentTerminalLinkToken(text: $1, col: $0, cells: 1) }",
+   "expect": "killed",
+   "note": "testTheViewsHooksAreInertByDefault: a token by default"
+  },
+  {
+   "name": "H6-default-open-ref",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "= { _, _, _, _ in false }",
+   "new": "= { _, _, _, _ in true }",
+   "expect": "killed",
+   "note": "testTheViewsHooksAreInertByDefault: a card opens by default"
+  },
+  {
+   "name": "H7-default-covered",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "package var coveredBy: @MainActor (NSWindow?) -> Bool = { _ in false }",
+   "new": "package var coveredBy: @MainActor (NSWindow?) -> Bool = { _ in true }",
+   "expect": "killed",
+   "note": "testTheViewsHooksAreInertByDefault: statsHidden true by default"
+  },
+  {
+   "name": "H8-default-font",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "package var fontPoints: @MainActor () -> Double = { 12 }",
+   "new": "package var fontPoints: @MainActor () -> Double = { 13 }",
+   "expect": "killed",
+   "note": "testTheViewsHooksAreInertByDefault: 13 pt"
+  },
+  {
+   "name": "H9-default-look",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "package var currentLook: @MainActor () -> TerminalLook = { TerminalLook() }",
+   "new": "package var currentLook: @MainActor () -> TerminalLook = { TerminalLook(colourSpace: \"srgb\") }",
+   "expect": "killed",
+   "note": "testTheViewsHooksAreInertByDefault: a colour space by default"
+  },
+  {
+   "name": "H10-default-chord",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "= { $0.charactersIgnoringModifiers?.lowercased() }",
+   "new": "= { $0.characters?.lowercased() }",
+   "expect": "killed",
+   "note": "testTheViewsHooksAreInertByDefault: \"k\" for a chord whose key without modifiers is \"x\""
+  },
+  {
+   "name": "H11-key-typed-not-called",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "        keyTyped()   // an Esc that closes a card too\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testKeystrokeDismissesTheRecap: the recap strip stays"
+  },
+  {
+   "name": "H12-open-ref-not-called",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "return openRef(window, key, lines[c.row], c.col)",
+   "new": "return false",
+   "expect": "killed",
+   "note": "testEveryRefKindOpensItsCardOnCommandClick: no card opens"
+  },
+  {
+   "name": "H13-link-token-not-called",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "let t = linkToken(c.col, lines[c.row])",
+   "new": "let t = Optional<AgentTerminalLinkToken>.none",
+   "expect": "killed",
+   "note": "AgentTerminalFileLinkTests: a captured link is never found"
+  },
+  {
+   "name": "H14-covered-not-read",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "package var statsHidden: Bool { coveredBy(window) }",
+   "new": "package var statsHidden: Bool { false }",
+   "expect": "killed",
+   "note": "testStatsTakesTheHiddenTerminalsOutOfTheAccessibilityTree: the covered terminal stays in the tree"
+  },
+  {
+   "name": "H15-take-keys-not-called",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "            takeKeys(self)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testNewSessionKeysTakeBackFromTheRootHostingView: the keys stay on the hosting view"
+  },
+  {
+   "name": "A1-fill-accept-rows",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        v.acceptRows(.agentRow)\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: rowType nil; testPaneDropRoutingRowTypeReachesTheModelForItsPaneAndPastesNothing: pasted"
+  },
+  {
+   "name": "A2-fill-font",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "v.fontPoints = { AgentTerminalController.fontSize }",
+   "new": "v.fontPoints = { AgentTerminalController.fontSize + 1 }",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: the font is not Settings'"
+  },
+  {
+   "name": "A3-fill-look",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "v.currentLook = { AgentTerminalLook.current() }",
+   "new": "v.currentLook = { TerminalLook() }",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: no display-p3, no palette"
+  },
+  {
+   "name": "A4-fill-covered",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "v.coveredBy = { ($0 as? AgentsNSWindow)?.model?.stats != nil }",
+   "new": "v.coveredBy = { _ in false }",
+   "expect": "killed",
+   "note": "testStatsTakesTheHiddenTerminalsOutOfTheAccessibilityTree: the covered terminal stays in the tree"
+  },
+  {
+   "name": "A5-fill-keys-elsewhere",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "v.keysElsewhere = { ($0 as? AgentsNSWindow)?.sidebarFocused == true }",
+   "new": "v.keysElsewhere = { _ in false }",
+   "expect": "killed",
+   "note": "the sidebar arm of the returning-view gate (#2272); a survivor means no row holds it"
+  },
+  {
+   "name": "A6-fill-chord",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "v.chordLetter = { AgentsNSWindow.chordLetter($0) }",
+   "new": "v.chordLetter = { $0.charactersIgnoringModifiers?.lowercased() }",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: \"x\", not the typed \"k\""
+  },
+  {
+   "name": "A7-fill-refs",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "v.refsShown = { XrayRefLink.decorate() }",
+   "new": "v.refsShown = { !XrayRefLink.decorate() }",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: refsShown is not X-ray's gate B"
+  },
+  {
+   "name": "A8-fill-open-ref",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "v.openRef = { XrayRefLink.openOnGrid($0 as? AgentsNSWindow, key: $1, line: $2, column: $3) }",
+   "new": "v.openRef = { _, _, _, _ in false }",
+   "expect": "killed",
+   "note": "testEveryRefKindOpensItsCardOnCommandClick: no card opens"
+  },
+  {
+   "name": "A9-fill-link-token",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "v.linkToken = { AgentTerminalFileLink.token(atColumn: $0, in: $1) }",
+   "new": "v.linkToken = { _, _ in nil }",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: no token"
+  },
+  {
+   "name": "A10-owner-not-set",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "set { hostOwner = newValue }",
+   "new": "set { _ = newValue }",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: hostOwner stays nil"
+  },
+  {
+   "name": "A11-drop-model-not-set",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "set { dropTarget = newValue }",
+   "new": "set { _ = newValue }",
+   "expect": "killed",
+   "note": "testPaneDropRoutingRowTypeReachesTheModelForItsPaneAndPastesNothing: no model"
+  },
+  {
+   "name": "A12-overlay-host-not-set",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "func attach(to host: AgentTerminalHostView) { self.host = host }",
+   "new": "func attach(to host: AgentTerminalHostView) { _ = host }",
+   "expect": "killed",
+   "note": "testTheAppFillsTheViewsHooks: marks.host is nil"
+  },
+  {
+   "name": "A13-pin-never",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "        return hover.click(k)\n",
+   "new": "        _ = k\n        return false\n",
+   "expect": "killed",
+   "note": "#1701 pin rows: a Cmd-down on a mark pins nothing"
+  },
+  {
+   "name": "A14-retheme-dropped",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "old": "func retheme() { retheme(ThemeStore.shared.generation) }",
+   "new": "func retheme() {}",
+   "expect": "killed",
+   "note": "testRetheme891TerminalHostSendsOneFontActionPerSizeChange: no font action"
+  },
+  {
+   "name": "L1-font-line",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
+   "old": "            if let font = look.fontFamily { $0.withCustom(\"font-family\", font) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheLookFillsTheConfigAndTheTheme: a font changes nothing"
+  },
+  {
+   "name": "L2-cursor-line",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
+   "old": "            if let cursor = look.cursorStyle { $0.withCustom(\"cursor-style\", cursor) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheLookFillsTheConfigAndTheTheme: a cursor changes nothing"
+  },
+  {
+   "name": "L3-lines-line",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
+   "old": "            for c in look.lines { $0.withCustom(c.key, c.value) }\n",
+   "new": "",
+   "expect": "killed",
+   "note": "testTheLookFillsTheConfigAndTheTheme: replacing lines change nothing"
+  }
+ ]
+}

@@ -11,7 +11,7 @@
   },
   {
    "name": "focus-ignores-libghostty-rule",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        guard libghosttyFocus(responder: window?.firstResponder === self), let window,\n              responds(to: Self.resignKey), responds(to: Self.becomeKey) else { return }\n",
    "new": "        guard let window, responds(to: Self.resignKey), responds(to: Self.becomeKey) else { return }\n",
    "expect": "killed"

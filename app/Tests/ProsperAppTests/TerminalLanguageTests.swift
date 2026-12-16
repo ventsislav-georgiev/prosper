@@ -1,4 +1,5 @@
 @testable import ProsperApp
+import ProsperTerminal
 import XCTest
 
 /// #2518: the LANGUAGE Prosper leaves for its child shells after libghostty's runtime init. Every list is handed in

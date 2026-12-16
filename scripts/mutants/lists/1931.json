@@ -39,8 +39,8 @@
   },
   {
    "name": "flagsUnwired",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "        marks.command(event.modifierFlags.contains(.command))\n        super.flagsChanged(with: event)",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "        overlay?.command(event.modifierFlags.contains(.command))\n        super.flagsChanged(with: event)",
    "new": "        super.flagsChanged(with: event)",
    "expect": "killed"
   }

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import GhosttyTerminal
 import os
 import XCTest
@@ -170,7 +171,7 @@ final class AgentTerminalFileLinkTests: XCTestCase {
         let docs = f.dir.appendingPathComponent("home/Documents")
         var held: [@Sendable () -> Void] = []
         f.rig.c.fileCheck = { held.append($0) }
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         v.owner = f.rig.c
         var passed: [NSEvent.EventType] = []
         v.passedClick = { passed.append($0.type) }
@@ -384,7 +385,7 @@ final class AgentTerminalFileLinkTests: XCTestCase {
         for name in ["CHANGELOG.md", "docs/ADR-001-mlx-engine.md"] {
             try "fake\n".write(to: f.dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         v.owner = f.rig.c
         v.gridMetrics = TerminalGridMetrics(columns: 80, rows: 24, widthPixels: 1280, heightPixels: 816, cellWidthPixels: 16, cellHeightPixels: 34)
         let text = Self.captureLines(f.dir)

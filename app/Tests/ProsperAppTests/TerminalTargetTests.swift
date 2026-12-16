@@ -1,3 +1,5 @@
+import AppKit
+import GhosttyTerminal
 import XCTest
 @testable import ProsperApp
 import ProsperDCH
@@ -11,6 +13,10 @@ import ProsperTerminal
 /// #2698 (phase 6b): AgentTerminalCore (the controller's attach, phases, back-pressured drain and kept sessions) and the
 /// screen seam (AgentTerminalScreen, AgentTerminalScreenEvents) moved too. The app reaches the core through instance hooks
 /// its controller sets (no static seam, so no row saves one); the last rows drive the core with fakes.
+/// #2697 (phase 6c): the libghostty screen, the host view and its slot moved too, with TerminalLook (the look a host
+/// fills) and TerminalLanguage. ProsperTerminal now links GhosttyTerminal and AppKit; never SwiftUI or ProsperApp. What
+/// the view needs of the app reaches it through the owner, overlay and row-drop protocols and instance hooks, inert by
+/// default and filled by the app's AgentTerminalHostView.make; TerminalLook.backing is the one static (its row restores it).
 final class TerminalTargetTests: XCTestCase {
     private static let appDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -20,11 +26,16 @@ final class TerminalTargetTests: XCTestCase {
     /// Moved whole from ProsperApp (Server/PtyChild.swift).
     static let movedFiles = ["PtyChild.swift"]
     /// Everything ProsperTerminal holds: PtyChild and the Foundation-only top of AgentTerminal.swift.
-    static let terminalFiles = ["AgentTerminalAttach.swift", "AgentTerminalCore.swift", "PtyChild.swift"]
-    /// The types split out of AgentWindow/AgentTerminal.swift (and PtyChild), declared in ProsperTerminal only.
-    static let movedTypes = ["AgentTerminalChild", "AgentTerminalCore", "AgentTerminalIO", "AgentTerminalInbox",
-                             "AgentTerminalScreen", "AgentTerminalScreenEvents", "AgentTerminalSpawn",
-                             "AgentTerminalWriter", "PtyChild"]
+    /// #2697: and the host view (with the screen and the slot) and the look.
+    static let terminalFiles = ["AgentTerminalAttach.swift", "AgentTerminalCore.swift", "AgentTerminalHostView.swift",
+                                "PtyChild.swift", "TerminalLook.swift"]
+    /// The types split out of AgentWindow/AgentTerminal.swift (and PtyChild), declared in ProsperTerminal only. #2697: the
+    /// view's protocols and its link token are new; AgentTerminalFileLink.Token names the token.
+    static let movedTypes = ["AgentClipboardRequest", "AgentGhosttyScreen", "AgentTerminalChild", "AgentTerminalCore",
+                             "AgentTerminalHostOverlay", "AgentTerminalHostOwner", "AgentTerminalHostSlot",
+                             "AgentTerminalHostView", "AgentTerminalIO", "AgentTerminalInbox", "AgentTerminalLinkToken",
+                             "AgentTerminalRowDrop", "AgentTerminalScreen", "AgentTerminalScreenEvents", "AgentTerminalSpawn",
+                             "AgentTerminalWriter", "PtyChild", "TerminalLanguage", "TerminalLook"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.terminalDir, includingPropertiesForKeys: nil)
@@ -62,15 +73,23 @@ final class TerminalTargetTests: XCTestCase {
         var declared: Set<String> = []
         for f in try files() {
             let text = Self.code(try String(contentsOf: f, encoding: .utf8))
-            for m in text.matches(of: /\bpackage\s+(?:final\s+)?(?:protocol|struct|class)\s+(\w+)/) { declared.insert(String(m.1)) }
+            for m in text.matches(of: /(?m)^(?:@\w+\s+)*package\s+(?:final\s+)?(?:protocol|struct|enum|class)\s+(\w+)/) { declared.insert(String(m.1)) }   // top level: nested types are their owner's
         }
         XCTAssertEqual(declared.sorted(), Self.movedTypes, "every moved type is ProsperTerminal's")
-        // #2698 (6b): the libghostty screen and the controller stay in the app until phase 6c; the controller owns a core.
+        // #2698 (6b): the controller stays in the app and owns a core. #2697 (6c): the libghostty screen, the host view, the
+        // slot and the look's rules left; the app keeps its fill (AgentTerminalLook, AgentTerminalHostView.make).
         let terminal = Self.code(try String(contentsOf: Self.prosperAppDir.appendingPathComponent("AgentWindow/AgentTerminal.swift"),
                                             encoding: .utf8))
-        for t in ["final class AgentGhosttyScreen: AgentTerminalScreen", "final class AgentTerminalController: ObservableObject",
-                  "let core = AgentTerminalCore(makeScreen: { AgentGhosttyScreen($0) })"] {
+        for t in ["final class AgentTerminalController: ObservableObject",
+                  "let core = AgentTerminalCore(makeScreen: { AgentGhosttyScreen($0) })", "enum AgentTerminalLook",
+                  "static func make(frame: NSRect) -> AgentTerminalHostView", "struct AgentTerminalRepresentable: NSViewRepresentable",
+                  "struct AgentTerminalPane: View", "struct AgentTerminalFindBar: View"] {
             XCTAssertTrue(terminal.contains(t), t)
+        }
+        // The view's bodies and the config rules left with it: no copy in the app.
+        for t in ["ghostty_surface_read_text", "override func mouseDown(", "func confirmClipboard(", "TerminalConfiguration(startingFrom:",
+                  "enum TerminalLanguage", "func hold(_ v: AgentTerminalHostView)"] {
+            XCTAssertFalse(terminal.contains(t), t)
         }
         // The attach, the drain and the kept sessions left with the core: no copy of their bodies in the controller.
         for t in ["private func begin()", "private func start()", "private func keepShown()", "private func restore(",
@@ -79,11 +98,14 @@ final class TerminalTargetTests: XCTestCase {
         }
     }
 
-    /// ProsperTerminal imports Foundation, Darwin, os, ProsperCore, the kernel and ProsperDCH only (no GhosttyTerminal,
-    /// AppKit, SwiftUI or ProsperApp), and names no AppKit type.
+    /// ProsperTerminal imports Foundation, Darwin, os, ProsperCore, the kernel and ProsperDCH, and (#2697, phase 6c) AppKit,
+    /// UniformTypeIdentifiers, GhosttyTerminal and GhosttyKit for the host view; never SwiftUI or ProsperApp. It names no
+    /// SwiftUI type and no app-wide AppKit object (the application, the workspace, screens, menus, alerts, panels, the
+    /// general pasteboard): the view reaches those only through the host's hooks.
     func testProsperTerminalImportsNoUIAndNamesNoAppKitType() throws {
-        let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore", "ProsperEngineKernel", "ProsperDCH"]
-        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSWindow|NSView|NSImage|NSPasteboard|NSColor|NSEvent|NSMenu|NSAlert|NSOpenPanel|Color|View|Ghostty\w*|InMemoryTerminalSession)\b/
+        let allowed: Set<String> = ["Foundation", "Darwin", "os", "os.log", "ProsperCore", "ProsperEngineKernel", "ProsperDCH",
+                                    "AppKit", "UniformTypeIdentifiers", "GhosttyTerminal", "GhosttyKit"]
+        let ui = /\b(NSApp|NSApplication|NSRunningApplication|NSWorkspace|NSScreen|NSMenu|NSAlert|NSOpenPanel|NSViewRepresentable|ObservableObject|Color|View|general|ProsperApp|SwiftUI)\b/
         let files = try files()
         XCTAssertEqual(files.count, Self.terminalFiles.count, "the guard read ProsperTerminal")
         var imports: [String] = [], hits: [String] = [], seen = 0
@@ -97,21 +119,25 @@ final class TerminalTargetTests: XCTestCase {
             for m in text.matches(of: ui) { hits.append("\(f.lastPathComponent): \(m.1)") }
         }
         XCTAssertTrue(seen >= files.count, "every file's imports were read")
-        XCTAssertEqual(imports, [], "ProsperTerminal builds without GhosttyTerminal, AppKit, SwiftUI or ProsperApp")
-        XCTAssertEqual(hits, [], "no UI or libghostty type in ProsperTerminal")
+        XCTAssertEqual(imports, [], "ProsperTerminal builds without SwiftUI or ProsperApp")
+        XCTAssertEqual(hits, [], "no SwiftUI type and no app-wide AppKit object in ProsperTerminal")
     }
 
     /// Package.swift: the target depends on exactly the kernel, ProsperDCH and ProsperCore, ProsperApp and the tests
-    /// depend on it, and the package still has no product.
+    /// depend on it, and the package still has no product. #2697: and GhosttyTerminal; besides ProsperApp (its look's
+    /// fill) no other target names libghostty-spm, so a target that does not link ProsperTerminal links no libghostty.
     func testThePackageWiresProsperTerminalAsAnInternalTarget() throws {
         let pkg = try String(contentsOf: Self.appDir.appendingPathComponent("Package.swift"), encoding: .utf8)
         let target = try XCTUnwrap(pkg.firstMatch(of: /\.target\(\s*name: "ProsperTerminal",\s*dependencies: \[([^\]]*)\]\s*\)/))
-        XCTAssertEqual(String(target.1), #""ProsperEngineKernel", "ProsperDCH", .product(name: "ProsperCore", package: "Core")"#)
+        XCTAssertEqual(String(target.1).replacing(/\s+/, with: " "), #""ProsperEngineKernel", "ProsperDCH", .product(name: "ProsperCore", package: "Core"), .product(name: "GhosttyTerminal", package: "libghostty-spm")"#)
         let app = try XCTUnwrap(pkg.firstMatch(of: /\.executableTarget\(\s*name: "ProsperApp",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(app.1.contains(#""ProsperTerminal","#), "ProsperApp depends on ProsperTerminal")
         let tests = try XCTUnwrap(pkg.firstMatch(of: /\.testTarget\(\s*name: "ProsperAppTests",\s*dependencies: \[([^\]]*)\]/))
         XCTAssertTrue(tests.1.contains(#""ProsperTerminal""#), "the rows import ProsperTerminal")
         XCTAssertFalse(pkg.contains("products:") || pkg.contains(".library("), "no product yet")
+        XCTAssertEqual(pkg.matches(of: /\.product\(name: "GhosttyTerminal", package: "libghostty-spm"\)/).count, 2,
+                       "ProsperTerminal and ProsperApp only")
+        XCTAssertTrue(app.1.contains(#".product(name: "GhosttyTerminal", package: "libghostty-spm")"#), "the app's look fill")
     }
 
     /// `package` access at most, never `public` or `open` (public API is a later step).
@@ -201,7 +227,9 @@ final class TerminalTargetTests: XCTestCase {
                 if m.1 == "private" || m.1 == "fileprivate" { owned.append(entry) } else { statics.append(entry) }
             }
         }
-        XCTAssertEqual(statics, [], "no installable static seam in ProsperTerminal")
+        // #2697 (6c): TerminalLook.backing, the scale of the screen the terminals were last shown on (moved from the app;
+        // testTheBackingIsTheOneStaticAndRowsRestoreIt saves and restores it).
+        XCTAssertEqual(statics, ["TerminalLook.swift: backing"], "one static seam in ProsperTerminal")
         // #2698: the core's one private static var is the keep order across a window's panes (no row installs it).
         XCTAssertEqual(owned, ["AgentTerminalCore.swift: keptTick"])
     }
@@ -349,5 +377,94 @@ final class TerminalTargetTests: XCTestCase {
         XCTAssertEqual(one.core.keptKeys, [])
         XCTAssertEqual(one.children.map(\.terminated), [1, 0])
         XCTAssertTrue(one.kept.isEmpty, "a detach hands no host back")
+    }
+
+    // MARK: #2697 (6c): the host view's hooks and the look (no window, no surface, no general pasteboard)
+
+    /// TerminalLook.backing is the one static; AgentTerminalLook.backing forwards to it. Saved and restored.
+    @MainActor func testTheBackingIsTheOneStaticAndRowsRestoreIt() {
+        let saved = TerminalLook.backing
+        defer { TerminalLook.backing = saved }
+        AgentTerminalLook.backing = 1
+        XCTAssertEqual(TerminalLook.backing, 1, "the app's name writes the target's value")
+        XCTAssertTrue(TerminalLook.thicken(TerminalLook.backing) && AgentTerminalLook.thicken(1), "1x thickens")
+        TerminalLook.backing = 2
+        XCTAssertEqual(AgentTerminalLook.backing, 2)
+        XCTAssertFalse(TerminalLook.thicken(2), "Retina keeps Ghostty's strokes")
+    }
+
+    /// A view made with no host fill reaches nothing of the app's: no overlay, owner or row drop, no cover, no refs, no
+    /// link token, its own private pasteboard, libghostty's look and a 12 pt font, the plain chord letter.
+    @MainActor func testTheViewsHooksAreInertByDefault() throws {
+        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 200, height: 100), overlay: nil)
+        XCTAssertTrue(v.overlay == nil && v.hostOwner == nil && v.dropTarget == nil && v.rowType == nil)
+        XCTAssertTrue(v.subviews.isEmpty, "no overlay over the grid")
+        XCTAssertFalse(v.statsHidden)
+        XCTAssertFalse(v.refsShown())
+        XCTAssertFalse(v.openRef(nil, Self.api, "app/Sources/main.swift:1", 0))
+        XCTAssertTrue(v.linkToken(0, "https://example.com/a") == nil)
+        XCTAssertTrue(v.pasteboard() === AgentTerminalHostView.privatePasteboard)
+        XCTAssertFalse(v.pasteboard() === Pasteboard.general, "never the app's pasteboard seam")
+        XCTAssertEqual(v.fontPoints(), 12)
+        let look = v.currentLook()
+        XCTAssertTrue(look.background == nil && look.foreground == nil && look.palette.isEmpty && look.colourSpace == nil)
+        XCTAssertTrue(look.lines.isEmpty && look.fontFamily == nil && look.cursorStyle == nil)
+        let k = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                                               windowNumber: 0, context: nil, characters: "k", charactersIgnoringModifiers: "x",
+                                               isARepeat: false, keyCode: 40))
+        XCTAssertEqual(v.chordLetter(k), "x", "the key's characters without modifiers")
+        v.refsShown = { true }
+        XCTAssertFalse(v.refClick(at: CGPoint(x: 10, y: 10)), "no owner: no session to open a ref of")
+    }
+
+    /// The app's make fills every hook with Prosper's: the X-ray marks over the grid, sidebar rows as drops, the Pasteboard
+    /// seam, Prosper's look and font size, the Agents window's chord rule, X-ray refs and the file-link token; the owner and
+    /// the drop model read back as the app's types.
+    @MainActor func testTheAppFillsTheViewsHooks() throws {
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let marks = try XCTUnwrap(v.overlay as? XrayGridMarksView)
+        XCTAssertTrue(marks.host === v && v.marks === marks && marks.superview === v)
+        XCTAssertEqual(v.rowType, .agentRow)
+        XCTAssertTrue(v.registeredDraggedTypes.contains(.agentRow), "a row drag reaches the view")
+        XCTAssertTrue(v.pasteboard() === Pasteboard.general, "the app's pasteboard seam (a scratch one under XCTest)")
+        XCTAssertEqual(v.fontPoints(), AgentTerminalController.fontSize)
+        XCTAssertEqual(v.refsShown(), XrayRefLink.decorate())
+        let line = "see https://example.com/a now"
+        let token = try XCTUnwrap(v.linkToken(4, line))
+        XCTAssertEqual(token, AgentTerminalFileLink.token(atColumn: 4, in: line))
+        let k = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                                               windowNumber: 0, context: nil, characters: "k", charactersIgnoringModifiers: "x",
+                                               isARepeat: false, keyCode: 40))
+        XCTAssertEqual(v.chordLetter(k), AgentsNSWindow.chordLetter(k))
+        XCTAssertEqual(v.chordLetter(k), "k", "the typed letter under Command (AgentsNSWindow's rule)")
+        let look = v.currentLook()
+        XCTAssertEqual(look.colourSpace, "display-p3")
+        XCTAssertEqual(look.palette.count, 16)
+        let c = AgentTerminalController()
+        v.owner = c
+        XCTAssertTrue(v.hostOwner === c && v.owner === c)
+        v.owner = nil
+        XCTAssertTrue(v.hostOwner == nil)
+    }
+
+    /// TerminalLook: a look's font, cursor and replacing lines reach the config; the rules are the same for every look;
+    /// replacing lines take the theme away; Prosper's fill is its vivid palette in Display P3.
+    @MainActor func testTheLookFillsTheConfigAndTheTheme() {
+        let plain = TerminalLook()
+        XCTAssertEqual(TerminalLook.configuration(plain), AgentTerminalLook.configuration)
+        XCTAssertNotEqual(TerminalLook.configuration(TerminalLook(fontFamily: "Menlo")), TerminalLook.configuration(plain))
+        XCTAssertNotEqual(TerminalLook.configuration(TerminalLook(cursorStyle: "bar")), TerminalLook.configuration(plain))
+        XCTAssertNotEqual(TerminalLook.configuration(TerminalLook(lines: [("background", "#101010")])),
+                          TerminalLook.configuration(plain))
+        XCTAssertEqual(TerminalLook.theme(TerminalLook(background: "#000000", lines: [("background", "#101010")])),
+                       TerminalTheme(), "replacing lines: no theme")
+        let dark = AgentTerminalLook.look(colours: [], appearance: .dark)
+        XCTAssertEqual(dark.background, "#000000")
+        XCTAssertEqual(dark.palette, AgentTerminalLook.vivid(.dark).palette)
+        XCTAssertEqual(TerminalLook.theme(dark), AgentTerminalLook.theme(colours: [], appearance: .dark))
+        var noSpace = dark
+        noSpace.colourSpace = nil
+        XCTAssertNotEqual(TerminalLook.theme(dark), TerminalLook.theme(noSpace),
+                          "the colour space is in the theme")
     }
 }

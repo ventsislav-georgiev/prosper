@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "faint_dropped",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
    "old": "        let overlay = thicken(backing) ? base.fontThicken(true).custom(\"faint-opacity\", \"0.75\") : base",
    "new": "        let overlay = thicken(backing) ? base.fontThicken(true) : base",
    "expect": "killed"
   },
   {
    "name": "faint_on_retina",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/TerminalLook.swift",
    "old": "        let overlay = thicken(backing) ? base.fontThicken(true).custom(\"faint-opacity\", \"0.75\") : base",
    "new": "        let overlay = thicken(backing) ? base.fontThicken(true).custom(\"faint-opacity\", \"0.75\") : base.custom(\"faint-opacity\", \"0.75\")",
    "expect": "killed"

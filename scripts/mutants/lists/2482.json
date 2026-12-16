@@ -52,7 +52,7 @@
   },
   {
    "name": "2482-viewport-per-row",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        viewportText = { [weak self, weak screen] in MainActor.assumeIsolated { screen.flatMap { self?.readViewport($0) } } }\n",
    "new": "        viewportText = { [weak screen] in screen?.session.readViewportText() }\n",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "2482-viewport-no-row-count-check",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        guard lines.count == rows else {   // a soft-wrapped row joined its neighbour: not one line per row\n",
    "new": "        guard lines.count >= 0 else {\n",
    "expect": "killed",
@@ -68,7 +68,7 @@
   },
   {
    "name": "2482-viewport-keeps-last-newline",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        if text.hasSuffix(\"\\n\") { lines.removeLast() }   // the last row's own newline (none when it soft-wraps below)\n",
    "new": "        _ = text.hasSuffix(\"\\n\")\n",
    "expect": "survives",
@@ -76,7 +76,7 @@
   },
   {
    "name": "2482-viewport-no-surface-screen",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        surfaceScreen = installed\n",
    "new": "        _ = installed\n",
    "expect": "killed",
@@ -84,7 +84,7 @@
   },
   {
    "name": "2482-viewport-short-rect",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "                                          x: UInt32(size.columns) - 1, y: UInt32(size.rows) - 1),\n",
    "new": "                                          x: UInt32(size.columns) - 1, y: UInt32(size.rows) - 2),\n",
    "expect": "killed",

@@ -18,9 +18,9 @@
   },
   {
    "name": "refclick_remote_guard",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "guard XrayRefLink.decorate(), let owner, let key = owner.key, let c = gridCell(at: p) else { return false }",
-   "new": "guard XrayRefLink.decorate(), let owner, owner.remoteHost == nil, let key = owner.key, let c = gridCell(at: p) else { return false }",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "guard refsShown(), let owner = hostOwner, let key = owner.key, let c = gridCell(at: p) else { return false }",
+   "new": "guard refsShown(), let owner = hostOwner, owner.remoteHost == nil, let key = owner.key, let c = gridCell(at: p) else { return false }",
    "expect": "killed"
   },
   {
@@ -95,23 +95,23 @@
   },
   {
    "name": "esc_wiring",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": ".isEmpty, marks.escape() {",
-   "new": ".isEmpty, false {",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "overlay?.escape() == true {",
+   "new": "false {",
    "expect": "killed"
   },
   {
    "name": "esc_modifiers",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, marks.escape() {",
-   "new": "if event.keyCode == 53, marks.escape() {",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "if event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,\n           overlay?.escape()",
+   "new": "if event.keyCode == 53,\n           overlay?.escape()",
    "expect": "killed"
   },
   {
    "name": "esc_passes_through",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "marks.escape() {\n            return\n        }",
-   "new": "marks.escape() {\n        }",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "overlay?.escape() == true {\n            return\n        }",
+   "new": "overlay?.escape() == true {\n        }",
    "expect": "killed"
   },
   {

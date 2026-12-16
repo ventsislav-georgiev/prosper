@@ -1,4 +1,5 @@
 import Foundation
+import ProsperTerminal
 import ProsperDCH
 
 /// #1480: a file path in a terminal link (Cmd-click) opens in the Text Viewer, never in another app.
@@ -78,12 +79,9 @@ enum AgentTerminalFileLink {
         return String(t)
     }
 
-    /// #1724: a link-shaped token on a viewport line: its text and its cells (a wide character takes two).
-    struct Token: Equatable {
-        let text: String
-        let col: Int
-        let cells: Int
-    }
+    /// #1724: a link-shaped token on a viewport line: its text and its cells (a wide character takes two). #2697: the
+    /// host view's type (ProsperTerminal), which reads it through its linkToken hook.
+    typealias Token = AgentTerminalLinkToken
 
     /// Extensions a bare name needs to count as a path ("CHANGELOG.md"); a name with a "/" needs none.
     static let textExtensions: Set<String> = TextViewerRouting.markdownExtensions.union([

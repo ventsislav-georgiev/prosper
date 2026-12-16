@@ -39,21 +39,21 @@
   },
   {
    "name": "M6-no-padding",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "static let gridOrigin = CGPoint(x: AgentTerminalLook.paddingX, y: AgentTerminalLook.paddingY)",
-   "new": "static let gridOrigin = CGPoint(x: 0, y: 0)",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "package static let gridOrigin = CGPoint(x: TerminalLook.paddingX, y: TerminalLook.paddingY)",
+   "new": "package static let gridOrigin = CGPoint(x: 0, y: 0)",
    "expect": "killed"
   },
   {
    "name": "M7-no-bounds",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "x < CGFloat(g.columns), y < CGFloat(g.rows) else",
    "new": "x < 1e9, y < 1e9 else",
    "expect": "killed"
   },
   {
    "name": "M9-plain-click",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "if event.modifierFlags.contains(.command), !event.modifierFlags.contains(.shift), !unfocused {",
    "new": "if !unfocused {",
    "expect": "killed",
@@ -75,14 +75,14 @@
   },
   {
    "name": "M12-gate-ignored",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "guard XrayRefLink.decorate(), let owner,",
-   "new": "guard let owner,",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "guard refsShown(), let owner = hostOwner,",
+   "new": "guard let owner = hostOwner,",
    "expect": "killed"
   },
   {
    "name": "M13-click-swallowed",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "            refClick(at: q)\n        }\n        passedClick?(event)",
    "new": "            if refClick(at: q) { return }\n        }\n        passedClick?(event)",
    "expect": "killed"

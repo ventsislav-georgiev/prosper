@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 @testable import ProsperEngineKernel
 import GhosttyTerminal
 import SwiftUI
@@ -63,7 +64,7 @@ final class XrayRemoteMarksTests: XCTestCase {
     /// (shown; a card is up while the fake presenter shows one).
     func rig() -> Rig {
         let t = AgentTerminalController()
-        let v = AgentTerminalHostView(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
+        let v = AgentTerminalHostView.make(frame: NSRect(x: 0, y: 0, width: 648, height: 410))
         let r = Rig(t: t, v: v, cards: Cards(), panels: XrayPanels())
         t.spawn = { _, _ in AgentTerminalTests.FakeChild() }
         t.makeScreen = { AgentTerminalTests.FakeScreen($0) }

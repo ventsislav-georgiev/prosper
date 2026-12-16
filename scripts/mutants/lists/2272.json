@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2272-hold-drops-moving-keys",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "let keys = subviews.contains { window?.firstResponder === $0 } || v.window.map { $0.firstResponder === v } == true",
    "new": "let keys = subviews.contains { window?.firstResponder === $0 }",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2272-no-carried-handoff",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "if let w = window, keysLeft == ObjectIdentifier(w) || keysCarried,",
    "new": "if let w = window, keysLeft == ObjectIdentifier(w),",
    "expect": "killed",
@@ -20,23 +20,23 @@
   },
   {
    "name": "2272b-host-view-not-nobody",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "w.firstResponder === w || w.firstResponder === w.contentView, (w as? AgentsNSWindow)?.sidebarFocused != true {",
-   "new": "w.firstResponder === w, (w as? AgentsNSWindow)?.sidebarFocused != true {",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "w.firstResponder === w || w.firstResponder === w.contentView, !keysElsewhere(w) {",
+   "new": "w.firstResponder === w, !keysElsewhere(w) {",
    "expect": "killed",
    "note": "The r2 gate reverted: the root hosting view holding SwiftUI's parked focus refuses the carried keys: testNewSessionKeysTakeBackFromTheRootHostingView."
   },
   {
    "name": "2272b-any-responder-is-nobody",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
-   "old": "w.firstResponder === w || w.firstResponder === w.contentView, (w as? AgentsNSWindow)?.sidebarFocused != true {",
-   "new": "(w as? AgentsNSWindow)?.sidebarFocused != true {",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
+   "old": "w.firstResponder === w || w.firstResponder === w.contentView, !keysElsewhere(w) {",
+   "new": "!keysElsewhere(w) {",
    "expect": "killed",
    "note": "The gate dropped whole: a field the person focused after the start loses the keys at the landing: testNewSessionKeysTakeBackFromTheRootHostingView (field) and testNewSessionKeysFollowTheTerminalIntoASlotThatLandsATurnLater (other)."
   },
   {
    "name": "2272b-carry-outlives-its-slot",
-   "file": "app/Sources/ProsperApp/AgentWindow/AgentTerminal.swift",
+   "file": "app/Sources/ProsperTerminal/AgentTerminalHostView.swift",
    "old": "        v.keysCarried = false   // #2272 r2 (QA v1053 INFO 1): a carry whose slot never landed ends with the next hold\n",
    "new": "",
    "expect": "killed",

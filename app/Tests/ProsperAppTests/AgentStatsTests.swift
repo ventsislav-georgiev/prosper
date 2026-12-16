@@ -1,4 +1,5 @@
 import AppKit
+import ProsperTerminal
 import SwiftUI
 import XCTest
 @testable import ProsperApp
@@ -768,7 +769,7 @@ final class AgentStatsTests: XCTestCase {
         let content = NSView(frame: CGRect(x: 0, y: 0, width: 900, height: 600))
         let a = KeysRecorder(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
         let b = KeysRecorder(frame: CGRect(x: 0, y: 50, width: 100, height: 40))
-        let term = AgentTerminalHostView(frame: CGRect(x: 300, y: 0, width: 300, height: 200))
+        let term = AgentTerminalHostView.make(frame: CGRect(x: 300, y: 0, width: 300, height: 200))
         let inTerm = KeysRecorder(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
         term.addSubview(inTerm)
         [a, b, term].forEach(content.addSubview)
@@ -909,7 +910,7 @@ final class AgentStatsTests: XCTestCase {
         win.model = m
         let content = NSView(frame: CGRect(x: 0, y: 0, width: 900, height: 600))
         let pane = NSView(frame: CGRect(x: 300, y: 0, width: 600, height: 600))
-        let term = AgentTerminalHostView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
+        let term = AgentTerminalHostView.make(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
         pane.addSubview(term)
         content.addSubview(pane)
         win.contentView = content
