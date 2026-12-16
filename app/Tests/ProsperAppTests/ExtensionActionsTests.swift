@@ -185,9 +185,13 @@ final class ExtensionActionsTests: XCTestCase {
     /// sessions.start checks its folder on disk before the gate (startFolder: fileExists, SecretPaths.denies and
     /// resolve) and can outlast waitForStrip's 200 main turns: on one dev Mac startFolder took 4-8 ms, mostly
     /// SecretPaths.matcher() resolving its 18 roots under the absent XCTest home, while 200 turns took 3.9 ms. From the
-    /// gate the strip shows within a turn. It always ends: the call ends at the latest at the strip's deadline.
-    private func waitForGate(_ f: Fixture, or done: Flag) async {
-        while !f.asked.value && !done.value { await drainMain(1) }
+    /// gate the strip shows within a turn. A call that hangs before the gate fails the row after 10 s (QA q1728 r1).
+    private func waitForGate(_ f: Fixture, or done: Flag, file: StaticString = #filePath, line: UInt = #line) async {
+        let deadline = Date().addingTimeInterval(10)
+        while !f.asked.value && !done.value {
+            guard Date() < deadline else { return XCTFail("the call never reached the first-use gate nor ended", file: file, line: line) }
+            await drainMain(1)
+        }
     }
 
     // MARK: granted, refused, out of scope
