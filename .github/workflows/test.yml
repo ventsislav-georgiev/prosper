@@ -168,6 +168,14 @@ jobs:
         timeout-minutes: 10
         run: swift test --disable-keychain --build-system native
 
+      - name: ProsperExtensionKit builds alone
+        # #2667: the extension SDK is its own dependency-free path package (app/ExtensionKit) that native extensions
+        # depend on; building it alone keeps it free of the app's graph. Its test classes stay in ProsperAppTests.
+        if: ${{ matrix.shard == 1 }}
+        working-directory: app/ExtensionKit
+        timeout-minutes: 5
+        run: swift build --build-system native
+
       - name: Source mtimes self-test
         if: ${{ matrix.shard == 1 }}
         run: python3 -I -B scripts/ci/restore_mtimes_test.py

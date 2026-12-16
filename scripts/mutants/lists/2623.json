@@ -4,231 +4,231 @@
  "mutants": [
   {
    "name": "version-any",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "guard v.intValue == prosperExtensionProtocolVersion else",
    "new": "guard v.intValue != nil || true else",
    "expect": "killed"
   },
   {
    "name": "version-not-required",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "if required { throw .unsupportedVersion(nil) }",
    "new": "if required && false { throw .unsupportedVersion(nil) }",
    "expect": "killed"
   },
   {
    "name": "reply-version-required",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "try version(required: false)",
    "new": "try version(required: true)",
    "expect": "killed"
   },
   {
    "name": "id-empty-ok",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "guard let s = o[\"id\"]?.stringValue, !s.isEmpty else { throw .missingID }",
    "new": "guard let s = o[\"id\"]?.stringValue else { throw .missingID }",
    "expect": "killed"
   },
   {
    "name": "shape-ambiguous-ok",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "guard shapes == 1 else { throw .ambiguousShape }",
    "new": "guard shapes >= 1 else { throw .ambiguousShape }",
    "expect": "killed"
   },
   {
    "name": "shape-unknown-dropped",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "guard shapes > 0 else { throw .unknownShape }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "op-empty-ok",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "guard let name = op.stringValue, !name.isEmpty else { throw .malformed(\"op\") }",
    "new": "guard let name = op.stringValue else { throw .malformed(\"op\") }",
    "expect": "killed"
   },
   {
    "name": "seq-negative-ok",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "guard let seq = o[\"seq\"]?.intValue, seq >= 0 else",
    "new": "guard let seq = o[\"seq\"]?.intValue else",
    "expect": "killed"
   },
   {
    "name": "args-default-null",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "args: o[\"args\"] ?? .object([:])",
    "new": "args: o[\"args\"] ?? .null",
    "expect": "killed"
   },
   {
    "name": "result-default-object",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "result: o[\"result\"] ?? .null",
    "new": "result: o[\"result\"] ?? .object([:])",
    "expect": "killed"
   },
   {
    "name": "data-default-object",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "data: o[\"data\"] ?? .null",
    "new": "data: o[\"data\"] ?? .object([:])",
    "expect": "killed"
   },
   {
    "name": "message-default",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "message: e[\"message\"]?.stringValue ?? \"\"",
    "new": "message: e[\"message\"]?.stringValue ?? \"?\"",
    "expect": "killed"
   },
   {
    "name": "errorcode-unknown-unsupported",
-   "file": "app/Sources/ProsperExtensionKit/Names.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Names.swift",
    "old": "self = ErrorCode(rawValue: wire) ?? .failed",
    "new": "self = ErrorCode(rawValue: wire) ?? .unsupported",
    "expect": "killed"
   },
   {
    "name": "strip-transcript-path",
-   "file": "app/Sources/ProsperExtensionKit/Feeds.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
    "old": "key == \"transcript_path\" || key.hasSuffix(\"_session_id\")",
    "new": "key.hasSuffix(\"_session_id\")",
    "expect": "killed"
   },
   {
    "name": "strip-session-ids",
-   "file": "app/Sources/ProsperExtensionKit/Feeds.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
    "old": "key == \"transcript_path\" || key.hasSuffix(\"_session_id\")",
    "new": "key == \"transcript_path\"",
    "expect": "killed"
   },
   {
    "name": "strip-on-init-dropped",
-   "file": "app/Sources/ProsperExtensionKit/Feeds.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
    "old": "self.host = host; self.extra = extra.filter { !Self.isNeverExposed($0.key) }",
    "new": "self.host = host; self.extra = extra",
    "expect": "killed"
   },
   {
    "name": "strip-on-encode-dropped",
-   "file": "app/Sources/ProsperExtensionKit/Feeds.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
    "old": "var o = extra.filter { !Self.isNeverExposed($0.key) }",
    "new": "var o = extra",
    "expect": "killed"
   },
   {
    "name": "strip-on-decode-dropped",
-   "file": "app/Sources/ProsperExtensionKit/Feeds.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
    "old": "var extra = o.filter { !Self.knownKeys.contains($0.key) && !Self.isNeverExposed($0.key) }",
    "new": "var extra = o.filter { !Self.knownKeys.contains($0.key) }",
    "expect": "killed"
   },
   {
    "name": "row-string-mistyped-lost",
-   "file": "app/Sources/ProsperExtensionKit/Feeds.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
    "old": "if let s = v.stringValue { return s }\n            extra[k] = v",
    "new": "if let s = v.stringValue { return s }",
    "expect": "killed"
   },
   {
    "name": "row-int-mistyped-lost",
-   "file": "app/Sources/ProsperExtensionKit/Feeds.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
    "old": "if let i = v.intValue { return i }\n            extra[k] = v",
    "new": "if let i = v.intValue { return i }",
    "expect": "killed"
   },
   {
    "name": "row-raw-null-typed",
-   "file": "app/Sources/ProsperExtensionKit/Feeds.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Feeds.swift",
    "old": "if v == .null { extra[k] = v; return nil }",
    "new": "",
    "expect": "killed"
   },
   {
    "name": "client-id-mismatch-ok",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "guard reply.id == request.id else {",
    "new": "guard true else {",
    "expect": "killed"
   },
   {
    "name": "client-dropped-uncounted",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "guard let continuation = streams[push.event] else {\n            droppedPushes += 1",
    "new": "guard let continuation = streams[push.event] else {\n            droppedPushes += 0",
    "expect": "killed"
   },
   {
    "name": "client-nonpush-uncounted",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "guard case .push(let push)? = try? Envelope.decode(bytes) else {\n            droppedPushes += 1",
    "new": "guard case .push(let push)? = try? Envelope.decode(bytes) else {\n            droppedPushes += 0",
    "expect": "killed"
   },
   {
    "name": "client-seq-only-delivered",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "        lastSeq = push.seq\n        guard let continuation = streams[push.event] else {\n            droppedPushes += 1\n            return\n        }\n",
    "new": "        guard let continuation = streams[push.event] else {\n            droppedPushes += 1\n            return\n        }\n        lastSeq = push.seq\n",
    "expect": "killed"
   },
   {
    "name": "client-gap-names-expected-event",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "SequenceGap(event: push.event, expected: expected, received: push.seq)",
    "new": "SequenceGap(event: .sessionsChanged, expected: expected, received: push.seq)",
    "expect": "killed"
   },
   {
    "name": "client-raw-code-typed",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "self.code = ErrorCode(wire: wireCode); self.rawCode = wireCode;",
    "new": "self.code = ErrorCode(wire: wireCode); self.rawCode = ErrorCode(wire: wireCode).rawValue;",
    "expect": "killed"
   },
   {
    "name": "client-raw-code-not-encoded",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "\"error\": .object([\"code\": .string(e.rawCode),",
    "new": "\"error\": .object([\"code\": .string(e.code.rawValue),",
    "expect": "killed"
   },
   {
    "name": "replyerror-codable-typed-code",
-   "file": "app/Sources/ProsperExtensionKit/Envelope.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/Envelope.swift",
    "old": "try c.encode(rawCode, forKey: .code)",
    "new": "try c.encode(code.rawValue, forKey: .code)",
    "expect": "killed"
   },
   {
    "name": "client-gap-unreported",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "if push.seq != expected {",
    "new": "if false {",
    "expect": "killed"
   },
   {
    "name": "client-seq-wrap-1",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "let expected = last < Int.max ? last + 1 : 0",
    "new": "let expected = last < Int.max ? last + 1 : 1",
    "expect": "killed"
   },
   {
    "name": "client-resubscribe-resets-seq",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "            streams[event] = continuation\n",
    "new": "            streams[event] = continuation\n            lastSeq = nil\n",
    "expect": "killed"
   },
   {
    "name": "client-host-error-code-failed",
-   "file": "app/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
+   "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionClient.swift",
    "old": "case .failure(let e): throw ProsperExtensionError.host(e)",
    "new": "case .failure(let e): throw ProsperExtensionError.host(ReplyError(code: .failed, message: e.message))",
    "expect": "killed"

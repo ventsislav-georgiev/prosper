@@ -45,15 +45,15 @@
    "old": "if generation == gen { current = nil }", "new": "current = nil", "expect": "killed"},
   {"name": "B4-wait-never-answered-at-once", "file": "app/Sources/ProsperExtensionBrokerCore/BrokerCore.swift",
    "old": "            if let current { return (current, nil) }\n", "new": "", "expect": "killed"},
-  {"name": "C1-backoff-no-cap", "file": "app/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+  {"name": "C1-backoff-no-cap", "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
    "old": "next = min(next * 2, ProsperExtensionLimits.reconnectMaxSeconds)", "new": "next = next * 2", "expect": "killed"},
-  {"name": "C2-backoff-not-reset", "file": "app/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+  {"name": "C2-backoff-not-reset", "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
    "old": "            failedSends = 0\n            backoff.reset()\n", "new": "            failedSends = 0\n", "expect": "killed"},
-  {"name": "C3-refused-after-four", "file": "app/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+  {"name": "C3-refused-after-four", "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
    "old": "guard failedSends >= Self.refusedAfterFailedSends, state", "new": "guard failedSends >= Self.refusedAfterFailedSends + 1, state", "expect": "killed"},
-  {"name": "C4-host-error-counts", "file": "app/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+  {"name": "C4-host-error-counts", "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
    "old": "failedSends = 0   // the host answered", "new": "failedSends += 1   // the host answered", "expect": "killed"},
-  {"name": "C5-no-host-is-back", "file": "app/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
+  {"name": "C5-no-host-is-back", "file": "app/ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift",
    "old": "            group.addTask { await connector.waitForHost() }\n", "new": "            _ = connector\n", "expect": "killed"}
  ]
 }

@@ -29,7 +29,7 @@ proposed engine library **ProsperEngine**.
 | Target | Kind | What it is | Engine or UI |
 | --- | --- | --- | --- |
 | `ProsperApp` | executable (P:app/Package.swift:116-158) | everything else: about 390 Swift files, engine and UI mixed | both |
-| `ProsperExtensionKit` | library target, no product (:87-89, :134-135) | the v2 wire types and client, Foundation only | engine, already separate |
+| `ProsperExtensionKit` | library product of the path package app/ExtensionKit (#2667) | the v2 wire types and client, Foundation only | engine, already separate |
 | `LuaRuntime`, `CLua` | library targets (:103-114) | the Lua 5.4 VM and its Swift wrapper | engine, already separate |
 | `CCPoolKeeperCore`, `CCPoolKeeper` | library and executable (:189-196) | holds the pool proxy's socket across a relaunch | engine, already separate |
 | `ProsperHelperProtocol`, `ProsperHelper` | library and root daemon (:162-184) | lid sleep and fan control | app-only (system tier) |
@@ -37,8 +37,8 @@ proposed engine library **ProsperEngine**.
 | `ProsperCore` | local package with a product (P:app/Core/Package.swift:24-26) | launcher logic and settings keys, cross-platform | shared base, already separate |
 | `E2EHost` | executable (:201-207) | test fixture | neither |
 
-Only `ProsperCore` is a real SwiftPM **product** today. `ProsperExtensionKit` is linked by target name, because
-it has no repo of its own yet (P:app/Package.swift:134).
+`ProsperCore` and `ProsperExtensionKit` are the two SwiftPM **products** today, each in its own path package
+(app/Core, app/ExtensionKit, #2667); the kit gets its own repo later.
 
 ### 1.2 Engine parts inside ProsperApp
 

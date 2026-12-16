@@ -69,6 +69,10 @@ let package = Package(
         // #2557: the platform-neutral core (launcher command logic + platform-service
         // protocols), its own package so a Windows build never resolves the deps above.
         .package(path: "Core"),
+        // #2667: the extension API v2 SDK, its own dependency-free package (a native extension depends on it by
+        // path without this package graph). Never add a product to THIS package for it: that would drag MLX,
+        // Sparkle and llama into the extension's resolve.
+        .package(path: "ExtensionKit"),
         // NOTE: opt-out usage analytics POST directly to the Aptabase EU endpoint via
         // URLSession (Analytics/AnalyticsService.swift) — no SDK dependency. The SDK
         // stamped "sent" on enqueue with no cross-launch persistence, so an offline
@@ -82,21 +86,16 @@ let package = Package(
     // slice); the runtime memory rule is swap-not-add (only one inline model
     // resident). See the binaryTarget below and Autocomplete/LlamaInlineEngine.swift.
     targets: [
-        // #2623: the extension API v2 wire types and client (docs/extension-api-v2.md §4-§6). Foundation only, no
-        // dependencies, so Prosper and every native extension compile the same types.
-        .target(
-            name: "ProsperExtensionKit"
-        ),
         // #2625: mode (b) broker (docs/extension-api-v2.md section 3). Its logic is a library so rows run it; the tiny
         // executable is the XPC glue that scripts/bundle.sh puts at Contents/MacOS/ProsperExtensionBroker with its
         // launch agent at Contents/Library/LaunchAgents/eu.illegible.prosper.extensions.plist.
         .target(
             name: "ProsperExtensionBrokerCore",
-            dependencies: ["ProsperExtensionKit"]
+            dependencies: [.product(name: "ProsperExtensionKit", package: "ExtensionKit")]
         ),
         .executableTarget(
             name: "ProsperExtensionBroker",
-            dependencies: ["ProsperExtensionBrokerCore", "ProsperExtensionKit"]
+            dependencies: ["ProsperExtensionBrokerCore", .product(name: "ProsperExtensionKit", package: "ExtensionKit")]
         ),
         // Prebuilt llama.cpp (see the note above `targets`). Pinned to release
         // b11429 by checksum; bump BOTH url and checksum together
@@ -142,8 +141,8 @@ let package = Package(
                 "StatsCore",
                 "SMCKit",
                 "llama",
-                // #2623: the extension API v2 kit, by target name (no product until the kit has its own repo).
-                "ProsperExtensionKit",
+                // #2623: the extension API v2 kit (its own path package, #2667).
+                .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                 .product(name: "ProsperCore", package: "Core"),
             ],
             // NOTE: no `resources:` here on purpose. SwiftPM's generated
@@ -242,7 +241,8 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "LuaRuntime", "CLua", "ProsperExtensionKit", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+                           .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),
     ]

@@ -270,7 +270,7 @@ final class ProsperExtensionSessionTests: XCTestCase {
     func testEveryClientConnectionIsPinnedBeforeResume() throws {
         let app = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let url = app.appendingPathComponent("Sources/ProsperExtensionKit/ProsperExtensionSession.swift")
+        let url = app.appendingPathComponent("ExtensionKit/Sources/ProsperExtensionKit/ProsperExtensionSession.swift")
         let code = try String(contentsOf: url, encoding: .utf8)
             .components(separatedBy: "\n")
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
