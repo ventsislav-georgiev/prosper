@@ -1,3 +1,4 @@
+import ProsperSnippets
 import ProsperClipboard
 import LuaRuntime
 import XCTest
@@ -18,6 +19,7 @@ final class TextReplacementsTests: XCTestCase {
     private var savedNow: (@MainActor () -> Date)!
 
     override func setUp() async throws {
+        useSnippetsSeams()   // #2702: the Text Replacements switch is the app's Preferences, through ProsperSnippets' seam
         savedRead = TextReplacements.read
         savedNow = TextReplacements.now
         Preferences.defaults.removeObject(forKey: "snippetsTextReplacements")

@@ -37,7 +37,7 @@ final class PasteboardScratchTests: XCTestCase {
         let languages: Set<String> = ["swift", "m", "mm", "c", "h", "lua", "js"]
         var urls = (FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL]) ?? []
         urls.append(app.appendingPathComponent("plugin-host/plugin-host.js"))
-        var offending: [String] = [], scanned = 0, kernel = 0, dch = 0, shortcuts = 0, terminal = 0, clipboard = 0
+        var offending: [String] = [], scanned = 0, kernel = 0, dch = 0, shortcuts = 0, terminal = 0, clipboard = 0, snippets = 0
         for url in urls where languages.contains(url.pathExtension) {
             scanned += 1
             if url.path.contains("/Sources/ProsperEngineKernel/") { kernel += 1 }
@@ -45,6 +45,7 @@ final class PasteboardScratchTests: XCTestCase {
             if url.path.contains("/Sources/ProsperShortcuts/") { shortcuts += 1 }   // #2694
             if url.path.contains("/Sources/ProsperTerminal/") { terminal += 1 }   // #2682
             if url.path.contains("/Sources/ProsperClipboard/") { clipboard += 1 }   // #2701
+            if url.path.contains("/Sources/ProsperSnippets/") { snippets += 1 }   // #2702
             let text = try String(contentsOf: url, encoding: .utf8)
             guard !url.path.hasSuffix("ProsperClipboard/Pasteboard.swift") else { continue }   // #2701: moved from ProsperApp
             for n in Self.offendingLines(in: text, rule: rule) {
@@ -57,6 +58,7 @@ final class PasteboardScratchTests: XCTestCase {
         XCTAssertGreaterThan(shortcuts, 0, "#2694: the scan read ProsperShortcuts' sources")
         XCTAssertGreaterThan(terminal, 0, "#2682: the scan read ProsperTerminal's sources")
         XCTAssertGreaterThan(clipboard, 0, "#2701: the scan read ProsperClipboard's sources")
+        XCTAssertGreaterThan(snippets, 0, "#2702: the scan read ProsperSnippets' sources")
         XCTAssertEqual(offending, [])
     }
 

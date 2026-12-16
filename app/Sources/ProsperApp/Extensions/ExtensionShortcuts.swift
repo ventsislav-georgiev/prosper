@@ -1,3 +1,4 @@
+import ProsperSnippets
 import ProsperLauncher
 import AppKit
 import Foundation

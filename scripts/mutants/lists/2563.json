@@ -4,7 +4,7 @@
   "mutants": [
     {
       "name": "mac-secure-input-constant",
-      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+      "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
       "old": "        secureInputActive = { SnippetExpander.secureInputRead() }\n",
       "new": "        secureInputActive = { false }\n",
       "expect": "killed",
@@ -12,7 +12,7 @@
     },
     {
       "name": "mac-secure-input-captured",
-      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+      "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
       "old": "        secureInputActive = { SnippetExpander.secureInputRead() }\n",
       "new": "        let read = SnippetExpander.secureInputRead; secureInputActive = { read() }\n",
       "expect": "killed",
@@ -20,7 +20,7 @@
     },
     {
       "name": "mac-bail-detail-unset",
-      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+      "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
       "old": "        bailDetail = {\n",
       "new": "        _ = {\n",
       "expect": "killed",
@@ -28,17 +28,17 @@
     },
     {
       "name": "mac-bail-detail-ext-constant",
-      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-      "old": "            \"(ext=\\(CommandRouter.registry?.snippetsLive ?? true) enabled=\\(Preferences.snippetsEnabled) auto=\\(Preferences.snippetsAutoExpand))\"\n",
-      "new": "            \"(ext=\\(true) enabled=\\(Preferences.snippetsEnabled) auto=\\(Preferences.snippetsAutoExpand))\"\n",
+      "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+      "old": "            \"(ext=\\(MacSnippetHost.extensionLive() ?? true) enabled=\\(MacSnippetHost.enabled()) auto=\\(MacSnippetHost.autoExpand()))\"\n",
+      "new": "            \"(ext=\\(true) enabled=\\(MacSnippetHost.enabled()) auto=\\(MacSnippetHost.autoExpand()))\"\n",
       "expect": "killed",
       "note": "ext= reads the registry switch"
     },
     {
       "name": "mac-secure-read-default-constant",
-      "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-      "old": "    static var secureInputRead: () -> Bool = { SecureInput.isActive }\n",
-      "new": "    static var secureInputRead: () -> Bool = { false }\n",
+      "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+      "old": "    package static var secureInputRead: () -> Bool = { SecureInput.isActive }\n",
+      "new": "    package static var secureInputRead: () -> Bool = { false }\n",
       "expect": "killed",
       "note": "testTheMacSecureInputSeamDefaultsToTheRealRead pins the seam's default to the real read; a constant lets snippets expand in password fields"
     }

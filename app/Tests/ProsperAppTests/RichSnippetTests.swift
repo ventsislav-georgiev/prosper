@@ -1,3 +1,4 @@
+import ProsperSnippets
 import XCTest
 import AppKit
 @testable import ProsperApp

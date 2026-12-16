@@ -20,7 +20,7 @@
   },
   {
    "name": "stale-always",
-   "file": "app/Sources/ProsperApp/Snippets/PhoneSnippetStore.swift",
+   "file": "app/Sources/ProsperSnippets/PhoneSnippetStore.swift",
    "old": "        return now().timeIntervalSince(last) >= staleAfter\n",
    "new": "        return now().timeIntervalSince(last) >= 0\n",
    "expect": "killed",

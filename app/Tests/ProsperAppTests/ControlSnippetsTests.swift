@@ -1,3 +1,4 @@
+import ProsperSnippets
 import AppKit
 import Foundation
 import XCTest

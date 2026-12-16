@@ -8,17 +8,17 @@ import IOKit
 /// answers "is it on?" and "who is holding it?" — the latter matters because a
 /// crashed/backgrounded app can hold Secure Input indefinitely and silently kill
 /// completions everywhere; naming the culprit lets the user fix it.
-enum SecureInput {
+package enum SecureInput {
 
     /// Whether Secure Event Input is currently engaged by any process.
-    static var isActive: Bool {
+    package static var isActive: Bool {
         IsSecureEventInputEnabled()
     }
 
     /// Localized name of the app holding Secure Input, when identifiable.
     /// The owning pid is published by the WindowServer in the IOHIDSystem
     /// registry entry (`HIDParameters.kCGSSessionSecureInputPID`).
-    static func culpritName() -> String? {
+    package static func culpritName() -> String? {
         guard let pid = culpritPID() else { return nil }
         return NSRunningApplication(processIdentifier: pid)?.localizedName
     }

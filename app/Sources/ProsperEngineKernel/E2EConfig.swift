@@ -10,9 +10,9 @@ import Foundation
 /// via `getpwuid` and IGNORES the `$HOME` env var, and `UserDefaults.standard` /
 /// cfprefsd ignore it too — so an isolated `$HOME` alone does NOT redirect either.
 /// An explicit override is the only reliable lever. No-ops in normal runs.
-enum E2EConfig {
+package enum E2EConfig {
     /// Throwaway config base when running under e2e, else the real home.
-    static let home: URL = {
+    package static let home: URL = {
         if let p = ProcessInfo.processInfo.environment["PROSPER_HOME"], !p.isEmpty {
             return URL(fileURLWithPath: p, isDirectory: true)
         }
@@ -20,7 +20,7 @@ enum E2EConfig {
     }()
 
     /// True when an isolated config is in effect.
-    static var isolated: Bool {
+    package static var isolated: Bool {
         if let p = ProcessInfo.processInfo.environment["PROSPER_HOME"] { return !p.isEmpty }
         return false
     }

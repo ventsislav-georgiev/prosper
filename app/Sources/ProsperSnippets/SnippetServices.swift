@@ -2,12 +2,20 @@ import ProsperClipboard
 import AppKit
 import CoreGraphics
 import ProsperCore
+import ProsperEngineKernel
+import ProsperShortcuts
 import os
+
+/// #2702: this module's name for ProsperClipboard's board. ApplicationServices (through AppKit) declares a `Pasteboard`
+/// too; a module-local name wins, as ClipboardSeams.swift does for ProsperApp.
+typealias Pasteboard = ProsperClipboard.Pasteboard
 
 // The Mac side of ProsperCore's snippet seams (#2559): the store on `Preferences.defaults` and
 // ~/.config/prosper/snippets.json, the keyword merge's Mac sources (phone sets, Text Replacements), the
 // expander's switches, library and keyboard (the shared CGEvent tap's key codes, posted key events,
 // the pasteboard, rich RTF), and the Mac expander itself. The core never reads any of them itself.
+// #2702: moved to ProsperSnippets. The store reads `AppDefaults.store` (what `Preferences.defaults` returns); the app's
+// preferences, registry, tap queue and fill-in panel come through `MacSnippetHost` (MacSnippetHost.swift).
 
 // MARK: - The Mac store
 
@@ -21,38 +29,38 @@ extension SnippetStore {
             suite.removePersistentDomain(forName: suiteName)
             return suite
         }
-        return Preferences.defaults
+        return AppDefaults.store
     }()
 
     /// The app's store: `liveDefaults`, and the human-editable file `~/.config/prosper/snippets.json`.
-    static let live = SnippetStore(
+    package static let live = SnippetStore(
         defaults: liveDefaults,
         fileURL: E2EConfig.home.appendingPathComponent(".config/prosper/snippets.json", isDirectory: false))
 
     // The calls the app makes, on `live`.
-    static var changeToken: Int { live.token }
-    static var fileURL: URL { live.url }
-    static func all() -> [SnippetHit] { live.all() }
-    static func allCollections() -> [SnippetCollection] { live.allCollections() }
-    static func byName(_ name: String) -> SnippetHit? { live.byName(name) }
-    static func save(_ hit: SnippetHit) { live.save(hit) }
-    static func replaceCollections(_ items: [SnippetCollection]) { live.replaceCollections(items) }
-    static func remove(name: String) { live.remove(name: name) }
-    static func exportJSON() -> String { live.exportJSON() }
+    package static var changeToken: Int { live.token }
+    package static var fileURL: URL { live.url }
+    package static func all() -> [SnippetHit] { live.all() }
+    package static func allCollections() -> [SnippetCollection] { live.allCollections() }
+    package static func byName(_ name: String) -> SnippetHit? { live.byName(name) }
+    package static func save(_ hit: SnippetHit) { live.save(hit) }
+    package static func replaceCollections(_ items: [SnippetCollection]) { live.replaceCollections(items) }
+    package static func remove(name: String) { live.remove(name: name) }
+    package static func exportJSON() -> String { live.exportJSON() }
     @discardableResult
-    static func importJSON(_ json: String) -> ImportResult { live.importJSON(json) }
-    static func bootstrap() { live.bootstrap() }
-    static func touch() { live.touch() }
+    package static func importJSON(_ json: String) -> ImportResult { live.importJSON(json) }
+    package static func bootstrap() { live.bootstrap() }
+    package static func touch() { live.touch() }
 
     /// The Mac's merged keywords (`SnippetKeywords.effectiveKeywords`, ProsperCore, #2576): the store's, then the
     /// phones' sets, then the macOS Text Replacements.
-    static func effectiveKeywords() -> [(trigger: String, id: String)] {
+    package static func effectiveKeywords() -> [(trigger: String, id: String)] {
         effectiveKeywords(all(), collections: live.collectionAffixes(), phone: PhoneSnippetStore.live.sets(),
                           replacements: TextReplacements.items())
     }
 
     /// The phones' sets converted to the core's value (`PhoneSnippetStore.keywordSets`), then the core merge.
-    static func effectiveKeywords(_ hits: [SnippetHit], collections: [String: (prefix: String, suffix: String)],
+    package static func effectiveKeywords(_ hits: [SnippetHit], collections: [String: (prefix: String, suffix: String)],
                                   phone: [(device: String, set: PhoneSnippetStore.DeviceSet)],
                                   replacements: [String: String] = [:]) -> [(trigger: String, id: String)] {
         SnippetKeywords.effectiveKeywords(hits, collections: collections, phone: PhoneSnippetStore.keywordSets(phone),
@@ -63,24 +71,28 @@ extension SnippetStore {
 // MARK: - The expander's seams
 
 /// The snippet switches, straight from `Preferences` and the registry on every read.
-struct MacSnippetPreferences: SnippetPreferences {
-    var autoExpandActive: Bool { SnippetExpander.autoExpandActive }
-    var expandOnWordBoundary: Bool { Preferences.snippetsExpandOnWordBoundary }
-    func ignoresApp(_ bundleId: String) -> Bool { Preferences.snippetsIgnoredBundleIds.contains(bundleId) }
+/// #2702: `Preferences` through `MacSnippetHost`, read at every call.
+package struct MacSnippetPreferences: SnippetPreferences {
+    package init() {}
+    package var autoExpandActive: Bool { SnippetExpander.autoExpandActive }
+    package var expandOnWordBoundary: Bool { MacSnippetHost.expandOnWordBoundary() }
+    package func ignoresApp(_ bundleId: String) -> Bool { MacSnippetHost.ignoredBundleIds().contains(bundleId) }
 }
 
 /// The Mac's keywords: the store's, then the phones' sets, then the Text Replacements (`SnippetStore.effectiveKeywords`).
-struct MacSnippetLibrary: SnippetLibrary {
-    var changeToken: Int { SnippetStore.changeToken }
-    func keywords() -> [(trigger: String, id: String)] { SnippetStore.effectiveKeywords() }
-    func snippet(id: String) -> SnippetHit? { PhoneSnippetStore.lookup(id) }
-    func snippet(named name: String) -> SnippetHit? { SnippetStore.byName(name) }
-    var sourcesStale: Bool { TextReplacements.isStale }
-    func rereadSources() { TextReplacements.refresh() }
+package struct MacSnippetLibrary: SnippetLibrary {
+    package init() {}
+    package var changeToken: Int { SnippetStore.changeToken }
+    package func keywords() -> [(trigger: String, id: String)] { SnippetStore.effectiveKeywords() }
+    package func snippet(id: String) -> SnippetHit? { PhoneSnippetStore.lookup(id) }
+    package func snippet(named name: String) -> SnippetHit? { SnippetStore.byName(name) }
+    package var sourcesStale: Bool { TextReplacements.isStale }
+    package func rereadSources() { TextReplacements.refresh() }
 }
 
 /// The shared tap's key codes, and the expansion posted as tagged key events or pasted (compat apps, rich bodies).
-struct MacSnippetKeyboard: SnippetKeyboard {
+package struct MacSnippetKeyboard: SnippetKeyboard {
+    package init() {}
     private static let kDelete: Int64 = 51
     private static let kLeftArrow: CGKeyCode = 123
     private static let caretMoveKeyCodes: Set<Int64> = [
@@ -90,15 +102,15 @@ struct MacSnippetKeyboard: SnippetKeyboard {
         115, 116, 119, 121, // home, page-up, end, page-down
     ]
 
-    var backspaceKeyCode: Int64 { Self.kDelete }
-    var caretMoveKeyCodes: Set<Int64> { Self.caretMoveKeyCodes }
+    package var backspaceKeyCode: Int64 { Self.kDelete }
+    package var caretMoveKeyCodes: Set<Int64> { Self.caretMoveKeyCodes }
 
-    func afterKey(_ work: @escaping @MainActor @Sendable () -> Void) {
-        AutocompleteEngine.afterTap(work)
+    package func afterKey(_ work: @escaping @MainActor @Sendable () -> Void) {
+        MacSnippetHost.afterTap(work)
     }
 
-    func insertPlain(backspaces: Int, text insertText: String, leftArrows: Int, bundleId: String?) {
-        SnippetExpander.e2elog("fire plain backspaces=\(backspaces) insert=\"\(insertText)\" compat=\(Preferences.usesCompatInsertion(forBundleId: bundleId))")
+    package func insertPlain(backspaces: Int, text insertText: String, leftArrows: Int, bundleId: String?) {
+        SnippetExpander.e2elog("fire plain backspaces=\(backspaces) insert=\"\(insertText)\" compat=\(MacSnippetHost.compatInsertion(bundleId))")
         sendBackspaces(backspaces)
         // A fill-in's erase carries no text: an empty paste would still clobber the clipboard.
         if !insertText.isEmpty { insert(insertText, bundleId: bundleId) }
@@ -107,7 +119,7 @@ struct MacSnippetKeyboard: SnippetKeyboard {
 
     // MARK: - Rich (RTF) execution
 
-    func insertRich(body: String, context: PlaceholderContext, backspaces: Int) {
+    package func insertRich(body: String, context: PlaceholderContext, backspaces: Int) {
         guard let resolved = RichSnippet.resolve(rtf: body, context: context) else {
             return
         }
@@ -116,14 +128,14 @@ struct MacSnippetKeyboard: SnippetKeyboard {
         sendLeftArrows(resolved.cursorOffsetFromEnd)
     }
 
-    nonisolated func plainText(rich body: String) -> String {
+    package nonisolated func plainText(rich body: String) -> String {
         RichSnippet.plainText(rtf: body)
     }
 
     // MARK: - Synthetic keyboard / pasteboard
 
     private func insert(_ string: String, bundleId: String?) {
-        if Preferences.usesCompatInsertion(forBundleId: bundleId) {
+        if MacSnippetHost.compatInsertion(bundleId) {
             pasteString(string)
         } else {
             typeString(string)
@@ -213,7 +225,7 @@ struct MacSnippetKeyboard: SnippetKeyboard {
     }
 
     private func restoreClipboard(_ previous: Pasteboard.SavedClip, ifChangeCount written: Int) {
-        guard Preferences.snippetsRestoreClipboard else { return }
+        guard MacSnippetHost.restoreClipboard() else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             Pasteboard.restore(previous, to: Pasteboard.general, ifChangeCount: written)
         }
@@ -224,27 +236,28 @@ struct MacSnippetKeyboard: SnippetKeyboard {
 
 @MainActor
 extension SnippetExpander {
-    static let shared = SnippetExpander()
+    package static let shared = SnippetExpander()
 
     /// Must equal `AutocompleteEngine.syntheticEventMagic` so the shared tap skips
     /// the events this expander posts (backspaces / typing / arrows).
-    nonisolated static let syntheticEventMagic: Int64 = 0x50_52_4F_53 // 'PROS'
+    package nonisolated static let syntheticEventMagic: Int64 = 0x50_52_4F_53 // 'PROS'
 
-    nonisolated private static let log = Logger(subsystem: "eu.illegible.prosper", category: "snippets")
+    /// #2702: the host's logger (Prosper's: the bundle subsystem, as before), the engine folders' rule (EngineHostTests).
+    nonisolated private static let log = EngineHost.current.log.logger(category: "snippets")
 
     /// #2563: the Mac's secure-input read, behind a seam so a test proves the convenience init wires it (and not a
     /// constant) without engaging Secure Event Input. Read at every call.
-    static var secureInputRead: () -> Bool = { SecureInput.isActive }
+    package static var secureInputRead: () -> Bool = { SecureInput.isActive }
 
     /// The Mac expander: its switches, keywords and keyboard, the fill-in panel, focus by pid, secure input, and
     /// the live reads (the pasteboard, the clipboard history, the snippet bodies). A test swaps the closures.
-    convenience init() {
+    package convenience init() {
         self.init(preferences: MacSnippetPreferences(), library: MacSnippetLibrary(), keyboard: MacSnippetKeyboard())
         prompt = { title, fields, done in
             // Next tick: the keyword's backspaces, posted from the tap, reach the target first.
-            DispatchQueue.main.async { SnippetFillInPanel.shared.present(title: title, fields: fields, done: done) }
+            DispatchQueue.main.async { MacSnippetHost.presentFillIn(title, fields, done) }
         }
-        reveal = { SnippetFillInPanel.shared.reveal() }
+        reveal = { MacSnippetHost.revealFillIn() }
         alert = { NSSound.beep() }
         report = { Self.log.info("\($0, privacy: .public)") }
         activateApp = { pid in
@@ -253,7 +266,7 @@ extension SnippetExpander {
         frontmostPID = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
         secureInputActive = { SnippetExpander.secureInputRead() }
         bailDetail = {
-            "(ext=\(CommandRouter.registry?.snippetsLive ?? true) enabled=\(Preferences.snippetsEnabled) auto=\(Preferences.snippetsAutoExpand))"
+            "(ext=\(MacSnippetHost.extensionLive() ?? true) enabled=\(MacSnippetHost.enabled()) auto=\(MacSnippetHost.autoExpand()))"
         }
         readClipboard = { Pasteboard.general.string(forType: .string) }
         readHistoryEntry = { n in
@@ -262,37 +275,38 @@ extension SnippetExpander {
         readSnippetBodies = {
             SnippetExpander.snippetLookup(SnippetStore.all(), PhoneSnippetStore.live.sets())
         }
-        extensionHost = CommandRouter.extensionHost
+        extensionHost = { MacSnippetHost.extensionHost() }
     }
 
     /// Inline auto-expansion is on: the Snippets extension is live (disabling it in
     /// Settings › Extensions stops expansion, not just its Lua side) and the user's own
     /// toggles allow it. A cached Bool on the registry: this runs on every keyDown.
     /// No registry (tests; the app sets one at launch) = ungated by the extension.
-    static var autoExpandActive: Bool {
-        (CommandRouter.registry?.snippetsLive ?? true)
-            && Preferences.snippetsEnabled && Preferences.snippetsAutoExpand
+    /// #2702: the registry and `Preferences` through `MacSnippetHost`, read at every call.
+    package static var autoExpandActive: Bool {
+        (MacSnippetHost.extensionLive() ?? true)
+            && MacSnippetHost.enabled() && MacSnippetHost.autoExpand()
     }
 
     // The core's planning with the Mac's rich bodies (RTF) read through `RichSnippet.plainText`.
 
-    nonisolated static func plan(buffer: String, keywords: [(trigger: String, id: String)],
+    package nonisolated static func plan(buffer: String, keywords: [(trigger: String, id: String)],
                                  lookup: (String) -> SnippetHit?, context: PlaceholderContext,
                                  wordBoundaryMode: Bool) -> SnippetExpansionDecision {
         plan(buffer: buffer, keywords: keywords, lookup: lookup, context: context, wordBoundaryMode: wordBoundaryMode,
              richPlainText: RichSnippet.plainText(rtf:))
     }
 
-    nonisolated static func fillInFields(_ hit: SnippetHit, snippetByKeyword: (String) -> String?) -> [ArgumentSpec] {
+    package nonisolated static func fillInFields(_ hit: SnippetHit, snippetByKeyword: (String) -> String?) -> [ArgumentSpec] {
         fillInFields(hit, snippetByKeyword: snippetByKeyword, richPlainText: RichSnippet.plainText(rtf:))
     }
 
-    nonisolated static func asksForArguments(_ hit: SnippetHit, snippetByKeyword: (String) -> String?) -> Bool {
+    package nonisolated static func asksForArguments(_ hit: SnippetHit, snippetByKeyword: (String) -> String?) -> Bool {
         asksForArguments(hit, snippetByKeyword: snippetByKeyword, richPlainText: RichSnippet.plainText(rtf:))
     }
 
     /// `{snippet:key}` lookup: the Mac store by keyword or name, then the phones' sets.
-    nonisolated static func snippetLookup(_ snippets: [SnippetHit],
+    package nonisolated static func snippetLookup(_ snippets: [SnippetHit],
                                           _ phone: [(device: String, set: PhoneSnippetStore.DeviceSet)])
         -> (String) -> String? {
         { key in
@@ -302,7 +316,7 @@ extension SnippetExpander {
 
     /// #2554: the `n`th textual clipboard-history entry (0 = newest), decrypted, else its preview: element `n` of the
     /// list the context used to build in full. Decrypts that one entry only (`text`: the store's decrypting read).
-    static func historyEntry(_ n: Int, items: [ClipboardItem], text: (ClipboardItem) -> String?) -> String? {
+    package static func historyEntry(_ n: Int, items: [ClipboardItem], text: (ClipboardItem) -> String?) -> String? {
         var seen = 0   // a negative n matches no entry
         for item in items where item.kind.isTextual {
             if seen == n { return text(item) ?? item.preview }

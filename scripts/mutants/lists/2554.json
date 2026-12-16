@@ -76,7 +76,7 @@
   },
   {
    "name": "history-no-decrypt",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
    "old": "            if seen == n { return text(item) ?? item.preview }\n",
    "new": "            if seen == n { return item.preview }\n",
    "expect": "killed",
@@ -84,7 +84,7 @@
   },
   {
    "name": "history-not-textual-only",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
    "old": "        for item in items where item.kind.isTextual {\n",
    "new": "        for item in items {\n",
    "expect": "killed",

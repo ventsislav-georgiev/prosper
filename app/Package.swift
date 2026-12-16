@@ -138,14 +138,15 @@ let package = Package(
         ),
         // #2683 (docs/prosper-as-library.md section 3 step 7): the Shortcuts component, an internal target (no product;
         // `package` access): GlobalHotKey, the KeyCombo model, the ShortcutRegistry, EventTap, the hyper key's pure
-        // layers and WindowManager. The kernel and ProsperCore only: never SwiftUI or ProsperApp
-        // (ShortcutsTargetTests pins that).
+        // layers and WindowManager. #2702: and SecureInput (the keyboard's secure-input state; IOKit names its holder).
+        // The kernel and ProsperCore only: never SwiftUI or ProsperApp (ShortcutsTargetTests pins that).
         .target(
             name: "ProsperShortcuts",
             dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")],
             linkerSettings: [
                 .linkedFramework("Carbon"),              // RegisterEventHotKey
                 .linkedFramework("ApplicationServices"), // Accessibility (window actions)
+                .linkedFramework("IOKit"),               // SecureInput's holder (IOHIDSystem)
             ]
         ),
         // #2684 (docs/prosper-as-library.md section 3 step 10): the Ledger component, an internal target (no product;
@@ -197,12 +198,23 @@ let package = Package(
             dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")],
             linkerSettings: [.linkedFramework("AppKit")]   // NSPasteboard
         ),
+        // #2702 (docs/prosper-as-library.md section 3 step 12, part 12c): the Snippets component, an internal target (no
+        // product; `package` access): the Mac snippet keyboard, library and expander (SnippetServices), rich snippets, the
+        // phones' sets and the Text Replacements read (PhoneSnippetStore). The kernel (E2EConfig), ProsperCore,
+        // ProsperShortcuts (the event tap, SecureInput) and ProsperClipboard (the board a paste expansion uses); AppKit for key
+        // events and NSSpellChecker. Never SwiftUI or ProsperApp (SnippetsTargetTests pins that). The fill-in panel and the
+        // Snippets pane stay in the app.
+        .target(
+            name: "ProsperSnippets",
+            dependencies: ["ProsperEngineKernel", "ProsperShortcuts", "ProsperClipboard", .product(name: "ProsperCore", package: "Core")],
+            linkerSettings: [.linkedFramework("AppKit")]   // key events, NSSpellChecker
+        ),
         // #2691 (docs/prosper-as-library.md section 3 step 5, phase 5d): the umbrella, an internal target (no product;
         // `package` access): Engine(host:components:), which starts only the components it is given, over the kernel and
         // the components linked today. Never AppKit, SwiftUI or ProsperApp (ProsperEngineTargetTests pins that).
         .target(
             name: "ProsperEngine",
-            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard"]
+            dependencies: ["ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets"]
         ),
         // The actual app.
         .executableTarget(
@@ -236,6 +248,8 @@ let package = Package(
                 "ProsperLauncher",
                 // #2701: the Clipboard component (section 3 step 12, part 12b).
                 "ProsperClipboard",
+                // #2702: the Snippets component (section 3 step 12, part 12c).
+                "ProsperSnippets",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -341,7 +355,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "ProsperShortcuts", "ProsperLedger", "ProsperTerminal", "ProsperEngine", "ProsperAgentPool", "ProsperLauncher", "ProsperClipboard", "ProsperSnippets", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

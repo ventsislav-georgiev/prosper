@@ -4,87 +4,87 @@
  "mutants": [
   {
    "name": "mac-prefs-switch-constant",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    var autoExpandActive: Bool { SnippetExpander.autoExpandActive }\n",
-   "new": "    var autoExpandActive: Bool { true }\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package var autoExpandActive: Bool { SnippetExpander.autoExpandActive }\n",
+   "new": "    package var autoExpandActive: Bool { true }\n",
    "expect": "killed",
    "note": "the core's auto-expand switch must read the Mac's toggles"
   },
   {
    "name": "mac-prefs-word-boundary-constant",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    var expandOnWordBoundary: Bool { Preferences.snippetsExpandOnWordBoundary }\n",
-   "new": "    var expandOnWordBoundary: Bool { false }\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package var expandOnWordBoundary: Bool { MacSnippetHost.expandOnWordBoundary() }\n",
+   "new": "    package var expandOnWordBoundary: Bool { false }\n",
    "expect": "killed",
    "note": "word-boundary mode must be the user's setting"
   },
   {
    "name": "mac-prefs-ignores-nothing",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    func ignoresApp(_ bundleId: String) -> Bool { Preferences.snippetsIgnoredBundleIds.contains(bundleId) }\n",
-   "new": "    func ignoresApp(_ bundleId: String) -> Bool { false }\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package func ignoresApp(_ bundleId: String) -> Bool { MacSnippetHost.ignoredBundleIds().contains(bundleId) }\n",
+   "new": "    package func ignoresApp(_ bundleId: String) -> Bool { false }\n",
    "expect": "killed",
    "note": "the ignored-apps list must reach the core's gate"
   },
   {
    "name": "mac-library-token-constant",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    var changeToken: Int { SnippetStore.changeToken }\n",
-   "new": "    var changeToken: Int { 0 }\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package var changeToken: Int { SnippetStore.changeToken }\n",
+   "new": "    package var changeToken: Int { 0 }\n",
    "expect": "killed",
    "note": "the core rebuilds its keywords on the store's token"
   },
   {
    "name": "mac-library-no-keywords",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    func keywords() -> [(trigger: String, id: String)] { SnippetStore.effectiveKeywords() }\n",
-   "new": "    func keywords() -> [(trigger: String, id: String)] { [] }\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package func keywords() -> [(trigger: String, id: String)] { SnippetStore.effectiveKeywords() }\n",
+   "new": "    package func keywords() -> [(trigger: String, id: String)] { [] }\n",
    "expect": "killed",
    "note": "the keywords are the store's, the phones' and the Text Replacements'"
   },
   {
    "name": "mac-library-id-store-only",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    func snippet(id: String) -> SnippetHit? { PhoneSnippetStore.lookup(id) }\n",
-   "new": "    func snippet(id: String) -> SnippetHit? { SnippetStore.byName(id) }\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package func snippet(id: String) -> SnippetHit? { PhoneSnippetStore.lookup(id) }\n",
+   "new": "    package func snippet(id: String) -> SnippetHit? { SnippetStore.byName(id) }\n",
    "expect": "killed",
    "note": "a Text Replacement id must resolve among the replacements"
   },
   {
    "name": "mac-library-never-stale",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    var sourcesStale: Bool { TextReplacements.isStale }\n",
-   "new": "    var sourcesStale: Bool { false }\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package var sourcesStale: Bool { TextReplacements.isStale }\n",
+   "new": "    package var sourcesStale: Bool { false }\n",
    "expect": "killed",
    "note": "the Text Replacements' throttle must reach the core"
   },
   {
    "name": "mac-library-reread-dropped",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    func rereadSources() { TextReplacements.refresh() }\n",
-   "new": "    func rereadSources() {}\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package func rereadSources() { TextReplacements.refresh() }\n",
+   "new": "    package func rereadSources() {}\n",
    "expect": "killed",
    "note": "the core's re-read must read the Text Replacements"
   },
   {
    "name": "mac-keyboard-caret-codes-empty",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "    var caretMoveKeyCodes: Set<Int64> { Self.caretMoveKeyCodes }\n",
-   "new": "    var caretMoveKeyCodes: Set<Int64> { [] }\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "    package var caretMoveKeyCodes: Set<Int64> { Self.caretMoveKeyCodes }\n",
+   "new": "    package var caretMoveKeyCodes: Set<Int64> { [] }\n",
    "expect": "killed",
    "note": "return, tab, arrows and paging keys restart the buffer"
   },
   {
    "name": "mac-keyboard-after-key-inline",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "        AutocompleteEngine.afterTap(work)\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "        MacSnippetHost.afterTap(work)\n",
    "new": "        work()\n",
    "expect": "killed",
    "note": "#2514: the re-read runs after the tap callback returns, never inside it"
   },
   {
    "name": "mac-keyboard-rich-raw",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
    "old": "        RichSnippet.plainText(rtf: body)\n",
    "new": "        body\n",
    "expect": "killed",
@@ -92,15 +92,15 @@
   },
   {
    "name": "mac-expander-no-host",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
-   "old": "        extensionHost = CommandRouter.extensionHost\n",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
+   "old": "        extensionHost = { MacSnippetHost.extensionHost() }\n",
    "new": "        _ = 0\n",
    "expect": "killed",
    "note": "extension placeholders resolve through the router's registry"
   },
   {
    "name": "mac-expander-bodies-empty",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
    "old": "            SnippetExpander.snippetLookup(SnippetStore.all(), PhoneSnippetStore.live.sets())\n",
    "new": "            SnippetExpander.snippetLookup([], PhoneSnippetStore.live.sets())\n",
    "expect": "killed",

@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "phone-sets-reversed",
-   "file": "app/Sources/ProsperApp/Snippets/PhoneSnippetStore.swift",
+   "file": "app/Sources/ProsperSnippets/PhoneSnippetStore.swift",
    "old": "        sets.map { device, set in\n",
    "new": "        sets.reversed().map { device, set in\n",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "phone-id-bare-name",
-   "file": "app/Sources/ProsperApp/Snippets/PhoneSnippetStore.swift",
+   "file": "app/Sources/ProsperSnippets/PhoneSnippetStore.swift",
    "old": "            PhoneKeywordSet(entries: set.snippets.map { PhoneKeywordSet.Entry(id: id(device: device, name: $0.name),\n",
    "new": "            PhoneKeywordSet(entries: set.snippets.map { PhoneKeywordSet.Entry(id: $0.name,\n",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "phone-keyword-dropped",
-   "file": "app/Sources/ProsperApp/Snippets/PhoneSnippetStore.swift",
+   "file": "app/Sources/ProsperSnippets/PhoneSnippetStore.swift",
    "old": "                                                                              keyword: $0.keyword) })\n",
    "new": "                                                                              keyword: nil) })\n",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "mac-merge-phone-dropped",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
    "old": "        SnippetKeywords.effectiveKeywords(hits, collections: collections, phone: PhoneSnippetStore.keywordSets(phone),\n",
    "new": "        SnippetKeywords.effectiveKeywords(hits, collections: collections, phone: [],\n",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "mac-merge-replacements-dropped",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
    "old": "                                          replacements: replacements)\n    }\n}\n",
    "new": "                                          replacements: [:])\n    }\n}\n",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "mac-live-replacements-dropped",
-   "file": "app/Sources/ProsperApp/Snippets/SnippetServices.swift",
+   "file": "app/Sources/ProsperSnippets/SnippetServices.swift",
    "old": "                          replacements: TextReplacements.items())\n",
    "new": "                          replacements: [:])\n",
    "expect": "killed",

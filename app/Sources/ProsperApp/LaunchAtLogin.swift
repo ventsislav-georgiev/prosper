@@ -1,3 +1,4 @@
+import ProsperEngineKernel
 import Foundation
 import ServiceManagement
 

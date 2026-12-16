@@ -277,11 +277,11 @@ final class ClipboardPasteProtectionTests: XCTestCase {
             let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
             return text.components(separatedBy: needle).count - 1
         }
-        XCTAssertEqual(try count("Pasteboard.save(pb", in: "Snippets/SnippetServices.swift"), 2)
-        XCTAssertEqual(try count("Pasteboard.restore(", in: "Snippets/SnippetServices.swift"), 1)
+        XCTAssertEqual(try count("Pasteboard.save(pb", in: "../ProsperSnippets/SnippetServices.swift"), 2)
+        XCTAssertEqual(try count("Pasteboard.restore(", in: "../ProsperSnippets/SnippetServices.swift"), 1)
         XCTAssertEqual(try count("Pasteboard.save(pb", in: "Autocomplete/AutocompleteEngine.swift"), 1)
         XCTAssertEqual(try count("Pasteboard.restore(", in: "Autocomplete/AutocompleteEngine.swift"), 1)
-        XCTAssertEqual(try count("let written = pb.changeCount", in: "Snippets/SnippetServices.swift"), 2)
+        XCTAssertEqual(try count("let written = pb.changeCount", in: "../ProsperSnippets/SnippetServices.swift"), 2)
         XCTAssertEqual(try count("let written = pb.changeCount", in: "Autocomplete/AutocompleteEngine.swift"), 1)
         XCTAssertEqual(try count("if let previous {", in: "Autocomplete/AutocompleteEngine.swift"), 0,
                        "an unreadable clip is restored (cleared), not skipped")

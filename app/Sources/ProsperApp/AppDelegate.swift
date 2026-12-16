@@ -1,3 +1,4 @@
+import ProsperSnippets
 import ProsperLauncher
 import ProsperClipboard
 import AppKit
@@ -95,6 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LauncherSeams.install()
         // #2701: ProsperClipboard's seam (the device secret file's key, read through the app's DatabaseKey).
         ClipboardSeams.install()
+        // #2702: ProsperSnippets' seams (the snippet preferences, the registry, the tap queue, the fill-in panel, the phone cap).
+        SnippetsSeams.install()
 
         // Headless quality bench (PROSPER_BENCH_CORPUS=...): runs the corpus
         // through the inline-completion pipeline directly, writes JSON, and

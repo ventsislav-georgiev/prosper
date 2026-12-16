@@ -6,36 +6,47 @@ import ProsperCore
 /// snippets.json, keyed by device id: {device_id: {name, hash, updated, snippets}}. Never in
 /// snippets.json, the UserDefaults maps or the export, so the library 0x0f never sends a phone
 /// its own set back, and nothing Mac-side can edit or save over a phone snippet.
-struct PhoneSnippetStore: Sendable {
-    var url: URL
+package struct PhoneSnippetStore: Sendable {
+    package var url: URL
 
-    static let fileName = "phone-snippets.json"
-    static let maxSnippets = 5000
-    static var live: PhoneSnippetStore {
+    /// #2702: the memberwise inits, spelled out for other modules.
+    package init(url: URL) { self.url = url }
+
+    package static let fileName = "phone-snippets.json"
+    package static let maxSnippets = 5000
+    package static var live: PhoneSnippetStore {
         PhoneSnippetStore(url: SnippetStore.fileURL.deletingLastPathComponent().appendingPathComponent(fileName))
     }
 
     /// A phone snippet's id in the matcher and expander. A Mac snippet's id is its bare name, so the
     /// prefix keeps a phone snippet named like a Mac one from shadowing or resolving to it.
-    static let idPrefix = "\u{1}phone\u{1}"
-    static func id(device: String, name: String) -> String { idPrefix + device + "\u{1}" + name }
+    package static let idPrefix = "\u{1}phone\u{1}"
+    package static func id(device: String, name: String) -> String { idPrefix + device + "\u{1}" + name }
 
-    struct Snippet: Codable, Equatable, Sendable {
-        var name: String
-        var text: String
-        var keyword: String?
-        var group: String?
+    package struct Snippet: Codable, Equatable, Sendable {
+        package var name: String
+        package var text: String
+        package var keyword: String?
+        package var group: String?
+
+        package init(name: String, text: String, keyword: String? = nil, group: String? = nil) {
+            self.name = name; self.text = text; self.keyword = keyword; self.group = group
+        }
     }
 
-    struct DeviceSet: Codable, Equatable, Sendable {
-        var name: String?
-        var hash: String
+    package struct DeviceSet: Codable, Equatable, Sendable {
+        package var name: String?
+        package var hash: String
         /// Seconds since 1970: between phones, the most recently put set wins a keyword.
-        var updated: Double
-        var snippets: [Snippet]
+        package var updated: Double
+        package var snippets: [Snippet]
 
         /// What the palette groups the set under.
-        var label: String { name ?? "iPhone" }
+        package var label: String { name ?? "iPhone" }
+
+        package init(name: String?, hash: String, updated: Double, snippets: [Snippet]) {
+            self.name = name; self.hash = hash; self.updated = updated; self.snippets = snippets
+        }
     }
 
     private struct Put: Decodable {
@@ -48,7 +59,7 @@ struct PhoneSnippetStore: Sendable {
         }
     }
 
-    enum PutResult: Equatable {
+    package enum PutResult: Equatable {
         case ok(count: Int, hash: String)
         case refused(String)
     }
@@ -60,8 +71,9 @@ struct PhoneSnippetStore: Sendable {
 
     /// Idempotent replace of one device's set; an empty list removes the device. Every refusal
     /// leaves the file untouched; an unchanged hash skips the write and still succeeds.
-    func put(_ payload: Data, now: Date = Date()) -> PutResult {
-        guard payload.count <= DchLibraryOps.fileCap else { return .refused("too large") }
+    /// #2702: the cap is the app's `DchLibraryOps.fileCap`, through `MacSnippetHost.phonePutCap` (0 until install).
+    package func put(_ payload: Data, now: Date = Date()) -> PutResult {
+        guard payload.count <= MacSnippetHost.phonePutCap else { return .refused("too large") }
         guard let req = try? JSONDecoder().decode(Put.self, from: payload),
               (1...128).contains(req.deviceID.count),
               req.snippets.allSatisfy({ !$0.name.isEmpty && $0.name.count <= 256 })
@@ -80,7 +92,7 @@ struct PhoneSnippetStore: Sendable {
     }
 
     /// Settings' Remove: drops one device's set.
-    func remove(deviceID: String) {
+    package func remove(deviceID: String) {
         Self.lock.withLock {
             var all = load()
             guard all.removeValue(forKey: deviceID) != nil else { return }
@@ -91,20 +103,20 @@ struct PhoneSnippetStore: Sendable {
     // MARK: - Read
 
     /// Every device's set, keyed by device id. A missing or unreadable file is no sets.
-    func load() -> [String: DeviceSet] {
+    package func load() -> [String: DeviceSet] {
         guard let data = try? Data(contentsOf: url),
               let all = try? JSONDecoder().decode([String: DeviceSet].self, from: data) else { return [:] }
         return all
     }
 
     /// The sets newest first (ties by device id): the order keyword clashes resolve in.
-    func sets() -> [(device: String, set: DeviceSet)] {
+    package func sets() -> [(device: String, set: DeviceSet)] {
         load().map { ($0.key, $0.value) }
             .sorted { $0.set.updated != $1.set.updated ? $0.set.updated > $1.set.updated : $0.device < $1.device }
     }
 
     /// The phone snippet behind a namespaced id, as the expander plans it (never rich).
-    func hit(id: String) -> SnippetHit? {
+    package func hit(id: String) -> SnippetHit? {
         for (device, set) in load() {
             for s in set.snippets where Self.id(device: device, name: s.name) == id {
                 return SnippetHit(name: id, keyword: SnippetStore.sanitizeKeyword(s.keyword ?? ""), text: s.text,
@@ -115,7 +127,7 @@ struct PhoneSnippetStore: Sendable {
     }
 
     /// `{snippet:key}` inside a template: the newest phone snippet with that keyword or name.
-    static func text(forKey key: String, in sets: [(device: String, set: DeviceSet)]) -> String? {
+    package static func text(forKey key: String, in sets: [(device: String, set: DeviceSet)]) -> String? {
         for (_, set) in sets {
             if let s = set.snippets.first(where: { SnippetStore.sanitizeKeyword($0.keyword ?? "") == key || $0.name == key }) {
                 return s.text
@@ -126,7 +138,7 @@ struct PhoneSnippetStore: Sendable {
 
     /// The expander's id lookup: a phone id resolves only among the phone sets, a #732 Text
     /// Replacement id only among the replacements, any other id only among the Mac's own snippets.
-    static func lookup(_ id: String, phone: PhoneSnippetStore = .live,
+    package static func lookup(_ id: String, phone: PhoneSnippetStore = .live,
                        mac: (String) -> SnippetHit? = SnippetStore.byName,
                        replacements: [String: String] = TextReplacements.items()) -> SnippetHit? {
         if TextReplacements.isID(id) { return TextReplacements.hit(id: id, in: replacements) }
@@ -135,7 +147,7 @@ struct PhoneSnippetStore: Sendable {
 
     /// #2576: the sets as ProsperCore's keyword merge (`SnippetKeywords.triggers`) reads them: order kept (newest
     /// first wins a clash), each snippet's namespaced id, its keyword as sent (the merge sanitizes it).
-    static func keywordSets(_ sets: [(device: String, set: DeviceSet)]) -> [PhoneKeywordSet] {
+    package static func keywordSets(_ sets: [(device: String, set: DeviceSet)]) -> [PhoneKeywordSet] {
         sets.map { device, set in
             PhoneKeywordSet(entries: set.snippets.map { PhoneKeywordSet.Entry(id: id(device: device, name: $0.name),
                                                                               keyword: $0.keyword) })
@@ -167,14 +179,14 @@ struct PhoneSnippetStore: Sendable {
 /// The id namespace (`idPrefix`, `id`, `isID`, `hit`) is ProsperCore's (#2559); the read is the Mac's, here.
 extension TextReplacements {
     /// The read seam. Never the real NSSpellChecker under XCTest: a test swaps this.
-    nonisolated(unsafe) static var read: @MainActor () -> [String: String] = {
+    package nonisolated(unsafe) static var read: @MainActor () -> [String: String] = {
         NSClassFromString("XCTestCase") == nil ? NSSpellChecker.shared.userReplacementsDictionary : [:]
     }
 
     /// The clock seam for the throttle (#733): a test drives a fake clock.
-    nonisolated(unsafe) static var now: @MainActor () -> Date = Date.init
+    package nonisolated(unsafe) static var now: @MainActor () -> Date = Date.init
     /// A menu-bar app can go hours without an activation; the expander re-reads this often.
-    static let staleAfter: TimeInterval = 30
+    package static let staleAfter: TimeInterval = 30
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cached: [String: String] = [:]
@@ -182,9 +194,9 @@ extension TextReplacements {
 
     /// Re-reads (app activation, every expander keyword rebuild). A change bumps SnippetStore's
     /// token so the expander rebuilds its keywords.
-    @MainActor static func refresh() {
+    @MainActor package static func refresh() {
         lastRefresh = now()
-        let fresh = Preferences.snippetsTextReplacements ? read() : [:]   // off: no read at all
+        let fresh = MacSnippetHost.textReplacements() ? read() : [:]   // off: no read at all
         let changed = lock.withLock { () -> Bool in
             defer { cached = fresh }
             return cached != fresh
@@ -193,13 +205,13 @@ extension TextReplacements {
     }
 
     /// #2514: no read yet, or the last one is `staleAfter` old (the tap queues the re-read instead of making it).
-    @MainActor static var isStale: Bool {
+    @MainActor package static var isStale: Bool {
         guard let last = lastRefresh else { return true }
         return now().timeIntervalSince(last) >= staleAfter
     }
 
     /// The last read, or none while Settings > Snippets "Include macOS Text Replacements" is off.
-    static func items() -> [String: String] {
-        Preferences.snippetsTextReplacements ? lock.withLock { cached } : [:]
+    package static func items() -> [String: String] {
+        MacSnippetHost.textReplacements() ? lock.withLock { cached } : [:]
     }
 }

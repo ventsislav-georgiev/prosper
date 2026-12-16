@@ -946,6 +946,7 @@ final class EngineHostTests: XCTestCase {
             "Server/DchOwnerCheck.swift": "DchServer com.prosper.app",
             "Server/DchSessionServer.swift": "DchServer com.prosper.app",
             "Server/ProsperLLMServer.swift": "LLMServer com.prosper.app",
+            "../ProsperSnippets/SnippetServices.swift": "snippets eu.illegible.prosper",   // #2702: the expander's log, moved with it
         ]
         let site = try NSRegularExpression(pattern: #"EngineHost\.current\.log\.logger\(category: "([^"]+)"\)"#)
         var found: [String: Set<String>] = [:]
@@ -959,7 +960,7 @@ final class EngineHostTests: XCTestCase {
             }
         }
         XCTAssertEqual(found, before.mapValues { Set([$0]) })
-        XCTAssertEqual(count, 16, "DchOwnerCheck builds three")
+        XCTAssertEqual(count, 17, "DchOwnerCheck builds three")
     }
 
     // MARK: Guards
@@ -970,7 +971,7 @@ final class EngineHostTests: XCTestCase {
     }
     // #2690: ProsperDCH (DchCommand and the backends, out of Server and SessionBackend) is read with them.
     static let engineFolders = ["SessionBackend", "Server", "AgentIsland", "AgentWindow", "AgentPool", "Control", "Harness", "ManagedConfig",
-                                "../ProsperDCH", "../ProsperTerminal", "../ProsperAgentPool", "../ProsperLauncher", "../ProsperClipboard"]   // #2686: the Launcher too; #2701: the Clipboard; #2698: the terminal controller's core logs as it did
+                                "../ProsperDCH", "../ProsperTerminal", "../ProsperAgentPool", "../ProsperLauncher", "../ProsperClipboard", "../ProsperSnippets"]   // #2686: the Launcher too; #2701: the Clipboard; #2702: the Snippets; #2698: the terminal controller's core logs as it did
 
     private func engineSources() throws -> [(name: String, text: String)] {
         var out: [(String, String)] = []

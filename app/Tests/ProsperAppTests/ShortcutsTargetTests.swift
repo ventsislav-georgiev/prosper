@@ -17,9 +17,10 @@ final class ShortcutsTargetTests: XCTestCase {
     /// Moved whole from ProsperApp.
     static let movedFiles = ["EventTap.swift", "GlobalHotKey.swift", "WindowManager.swift"]
     /// Everything ProsperShortcuts holds: the moved files, the two split out (KeyCombo out of Shortcuts.swift,
-    /// HyperKeyState out of Extensions/HyperKey.swift) and the new registry.
+    /// HyperKeyState out of Extensions/HyperKey.swift), the new registry and SecureInput (#2702, out of
+    /// ProsperApp/Autocomplete: the keyboard's secure-input state).
     static let shortcutsFiles = ["EventTap.swift", "GlobalHotKey.swift", "HyperKeyState.swift", "KeyCombo.swift",
-                                 "ShortcutRegistry.swift", "WindowManager.swift"]
+                                 "SecureInput.swift", "ShortcutRegistry.swift", "WindowManager.swift"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.shortcutsDir, includingPropertiesForKeys: nil)
@@ -76,7 +77,7 @@ final class ShortcutsTargetTests: XCTestCase {
     /// ProsperApp.
     func testProsperShortcutsImportsNoSwiftUIAndNoApp() throws {
         let allowed: Set<String> = ["Foundation", "AppKit", "Carbon", "CoreGraphics", "ApplicationServices",
-                                    "ProsperCore", "ProsperEngineKernel"]
+                                    "Carbon.HIToolbox", "IOKit", "ProsperCore", "ProsperEngineKernel"]
         let files = try files()
         XCTAssertEqual(files.count, Self.shortcutsFiles.count, "the guard read ProsperShortcuts")
         var imports: [String] = [], seen = 0

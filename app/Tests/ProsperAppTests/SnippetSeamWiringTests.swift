@@ -1,3 +1,4 @@
+import ProsperSnippets
 import AppKit
 import XCTest
 @testable import ProsperApp
@@ -9,7 +10,7 @@ import ProsperCore
 /// tap's codes and after-callback queue, and `SnippetExpander()` the router's registry. No key
 /// event is posted, no pasteboard, panel or app is touched, nothing is written to a file.
 @MainActor
-final class SnippetSeamWiringTests: XCTestCase {
+final class SnippetSeamWiringTests: SnippetsSeamsTestCase {   // #2702: the app halves of ProsperSnippets seams installed
 
     /// Set a `Preferences.defaults` key (the XCTest in-memory store) for the test only.
     private func setPref(_ value: Any, _ key: String) {
@@ -188,7 +189,7 @@ final class SnippetSeamWiringTests: XCTestCase {
     /// Input, so the source line is pinned: a constant there would let snippets expand inside password fields.
     func testTheMacSecureInputSeamDefaultsToTheRealRead() throws {
         let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperApp/Snippets/SnippetServices.swift")
+            .deletingLastPathComponent().appendingPathComponent("Sources/ProsperSnippets/SnippetServices.swift")
         let text = try String(contentsOf: src, encoding: .utf8)
         XCTAssertTrue(text.contains("static var secureInputRead: () -> Bool = { SecureInput.isActive }"),
                       "the Mac secure-input seam must default to SecureInput.isActive")

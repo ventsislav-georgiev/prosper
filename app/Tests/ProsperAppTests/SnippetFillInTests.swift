@@ -1,3 +1,4 @@
+import ProsperSnippets
 import AppKit
 import XCTest
 @testable import ProsperApp
@@ -9,7 +10,7 @@ import ProsperCore
 /// activated, no key event is posted, secure input is never read. The panel is
 /// built offscreen and never ordered front or made key.
 @MainActor
-final class SnippetFillInTests: XCTestCase {
+final class SnippetFillInTests: SnippetsSeamsTestCase {   // #2702: the app halves of ProsperSnippets seams installed
 
     // MARK: - Collection: order, dedup, defaults, nesting
 

@@ -1,3 +1,4 @@
+import ProsperSnippets
 import AppKit
 import XCTest
 
@@ -22,6 +23,7 @@ final class AutocompleteTapCallbackTests: XCTestCase {
     private var reads = 0
 
     override func setUp() async throws {
+        useSnippetsSeams()   // #2702: the expander reads the app's snippet switches and tap queue through ProsperSnippets' seams
         savedReader = AutocompleteEngine.caretReader
         savedAfterTap = AutocompleteEngine.afterTap
         savedEnabled = Preferences.autocompleteEnabled

@@ -1,3 +1,4 @@
+import ProsperSnippets
 import Network
 import os
 import XCTest
@@ -8,6 +9,12 @@ import ProsperCore
 /// under a tempDir() through DchLibraryOps.dir / PhoneSnippetStore.url; no test reads or
 /// writes ~/.config/prosper.
 final class PhoneSnippetsTests: XCTestCase {
+    /// #2702: a put's cap is the app's DchLibraryOps.fileCap, through ProsperSnippets' seam.
+    override func setUp() {
+        super.setUp()
+        useSnippetsSeams()
+    }
+
     private final class Frames: @unchecked Sendable {
         let lock = NSLock()
         var all: [Data] = []

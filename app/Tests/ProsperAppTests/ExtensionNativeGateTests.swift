@@ -1,3 +1,4 @@
+import ProsperSnippets
 import ProsperLauncher
 import XCTest
 @testable import ProsperApp
@@ -125,6 +126,7 @@ final class ExtensionNativeGateTests: XCTestCase {
     }
 
     func testSnippetAutoExpandStopsWithTheExtension() throws {
+        useSnippetsSeams()   // #2702: the registry and the toggles reach ProsperSnippets through its seams
         let fx = try gateFixture([(SnippetStore.extensionID, ["snippets.run"])])
         let reg = fx.registry()
         install(reg)

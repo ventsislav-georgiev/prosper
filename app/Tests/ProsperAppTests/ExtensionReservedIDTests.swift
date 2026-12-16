@@ -92,8 +92,12 @@ final class ExtensionReservedIDTests: XCTestCase {
         let clipboard = (fm.enumerator(at: sources.deletingLastPathComponent().appendingPathComponent("ProsperClipboard"), includingPropertiesForKeys: nil)?
             .allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
         XCTAssertTrue(clipboard.contains { $0.lastPathComponent == "ClipboardMonitor.swift" }, "the scan read ProsperClipboard's sources")
+        // #2702: ProsperSnippets' too.
+        let snippets = (fm.enumerator(at: sources.deletingLastPathComponent().appendingPathComponent("ProsperSnippets"), includingPropertiesForKeys: nil)?
+            .allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+        XCTAssertTrue(snippets.contains { $0.lastPathComponent == "SnippetServices.swift" }, "the scan read ProsperSnippets' sources")
         let app = (fm.enumerator(at: sources, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
-        for url in app + kernel + dch + shortcuts + terminal + pool + launcher + clipboard where url.pathExtension == "swift" {
+        for url in app + kernel + dch + shortcuts + terminal + pool + launcher + clipboard + snippets where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
                 .filter { !$0.drop(while: { $0 == " " }).hasPrefix("//") }.joined(separator: "\n")
             for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {

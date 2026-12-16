@@ -8,21 +8,21 @@ import ProsperCore
 /// resolved value inherits the formatting at the token's location). `{cursor}` is
 /// stripped and its final caret position reported as an offset counted back from
 /// the end of the inserted text.
-enum RichSnippet {
+package enum RichSnippet {
 
-    struct Resolved {
-        let rtfData: Data
-        let plain: String
+    package struct Resolved {
+        package let rtfData: Data
+        package let plain: String
         /// Number of characters to move the caret left after pasting (0 = leave at
         /// end). Mirrors the plain-text path's `leftArrows`.
-        let cursorOffsetFromEnd: Int
+        package let cursorOffsetFromEnd: Int
     }
 
     /// The plain-text projection of an RTF document string (its visible text with
     /// placeholder tokens intact). Used to discover `{…}` tokens, which are
     /// brace-escaped in the RTF source itself. Falls back to the raw string when
     /// the body isn't valid RTF (e.g. a snippet toggled "rich" before editing).
-    static func plainText(rtf: String) -> String {
+    package static func plainText(rtf: String) -> String {
         guard let data = rtf.data(using: .utf8),
               let attributed = try? NSAttributedString(
                 data: data,
@@ -35,7 +35,7 @@ enum RichSnippet {
     /// `rtf` is the stored RTF document (as a String). Returns nil only if the
     /// result can't be re-encoded. A body that isn't valid RTF is treated as plain
     /// text (so a snippet flagged rich but not yet formatted still expands).
-    static func resolve(rtf: String, context: PlaceholderContext) -> Resolved? {
+    package static func resolve(rtf: String, context: PlaceholderContext) -> Resolved? {
         let attributed: NSMutableAttributedString
         if let data = rtf.data(using: .utf8),
            let decoded = try? NSMutableAttributedString(
