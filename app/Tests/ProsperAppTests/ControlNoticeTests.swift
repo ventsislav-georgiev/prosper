@@ -559,8 +559,9 @@ final class ControlNoticeTests: XCTestCase {
     }
 
     /// A click drops its notice from inside the panel's own sendEvent: the notice and the panel outlive the click
-    /// by one runloop turn, then both go (no leak).
-    func testAClickedNoticeAndItsPanelLiveUntilTheNextRunloopTurnThenGo() {
+    /// by one runloop turn, then both go (no leak). #2676: the turn is awaited, not one 50 ms nested runloop run: on a
+    /// loaded runner (nightly 12-16, 1808 baseline: the row took 5.6 s) that run can return before the main queue lets both go.
+    func testAClickedNoticeAndItsPanelLiveUntilTheNextRunloopTurnThenGo() async {
         let (st, _) = stack()
         st.open = { _ in }
         weak var n: ControlNotice?
@@ -576,7 +577,10 @@ final class ControlNoticeTests: XCTestCase {
         XCTAssertTrue(st.notices.isEmpty)
         XCTAssertTrue(n != nil, "the notice is alive as its click returns")
         XCTAssertTrue(p != nil, "the panel is alive as its click returns")
-        autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        // The main actor is free while this sleeps: the queued keep-alive runs and AppKit lets the panel go. A notice that
+        // never goes still fails, after the deadline.
+        let deadline = Date().addingTimeInterval(10)
+        while n != nil || p != nil, Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(n == nil, "the notice goes after the turn")
         XCTAssertTrue(p == nil, "the panel goes after the turn")
     }

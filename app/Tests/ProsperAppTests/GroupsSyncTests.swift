@@ -369,6 +369,11 @@ final class GroupsSyncTests: XCTestCase {
         XCTAssertEqual(Preferences.agentIslandSidekickPattern, "-rev$")
         Preferences.adoptSidekickPattern("-phone$", updated: 99)
         XCTAssertEqual(Preferences.agentIslandSessionGroups.map(\.pattern), ["", "-phone$"])
+        XCTAssertEqual(Preferences.agentIslandSidekickPatternUpdated, 99)
+        // #2676: an editor save that keeps the first non-manual group's pattern is no 0x2d edit. Red when the save reads
+        // group 0 (the manual one, "") instead (mutant 2069 editor-save-group0): the stamp moves to 1000.
+        Preferences.editSessionGroups([Self.g("m1", "Manual", ""), Self.g("r1", "Reviews", "-phone$")], now: Date(timeIntervalSince1970: 1))
+        XCTAssertEqual(Preferences.agentIslandSidekickPatternUpdated, 99, "an unchanged legacy pattern keeps 0x2d's stamp")
         Preferences.editSessionGroups([Self.g("m1", "Manual", ""), Self.g("r1", "Reviews", "-x$")], now: Date(timeIntervalSince1970: 1))
         XCTAssertEqual(Preferences.agentIslandSessionGroups.map(\.pattern), ["", "-x$"], "an editor save does not write the pattern into the manual group")
         Preferences.agentIslandSessionGroups = [Self.g("m1", "Manual", "")]

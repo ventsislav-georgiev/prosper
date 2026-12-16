@@ -44,6 +44,11 @@ final class AgentWindowMinWidthTests: XCTestCase {
                 XCTAssertEqual(win.contentMinSize.width, least(win, s), accuracy: 0.001, "Slide: no column, no line, the title buttons at \(s)")
                 m.toggleSidebar()   // Slide pinned in: an overlay over the panes, the minimum stays
                 XCTAssertEqual(win.contentMinSize.width, least(win, s), accuracy: 0.001, "Slide pinned at \(s)")
+                // #2676: the pin itself re-reads nothing; a re-read while slid in (a scale or style change) still counts no
+                // column. Red when Slide's shown overlay is counted as a column (mutant 1925 slide-counted).
+                XCTAssertTrue(m.sidebarShown, "Slide pinned in: shown at \(s)")
+                AgentsWindow.applyMinSize(win, scale: s)
+                XCTAssertEqual(win.contentMinSize.width, least(win, s), accuracy: 0.001, "Slide pinned, re-read at \(s)")
                 win.setContentSize(NSSize(width: 60 * s, height: 500 * s))   // narrow, as the person may leave it in Slide
                 m.setSidebarMode(.full)
                 XCTAssertEqual(content(win).width, full(s) + 1 + 40 * s, accuracy: 0.5, "a new, larger minimum grows the window at \(s)")

@@ -1,6 +1,6 @@
 {
  "entry": "2145",
- "filter": "XrayTabPriorityTests|AgentWindowD1Tests/testXrayOpenOnQuestionsRoutesToTheBottomPane|AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab|AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane",
+ "filter": "XrayTabPriorityTests|AgentWindowD1Tests/testXrayOpenOnQuestionsRoutesToTheBottomPane|AgentWindowD1Tests/testQuestionsGroupClickOpensTheQuestionsTab|AgentWindowD1Tests/testHeaderQuestionsClosureOpensTheBottomPane|XrayQuestionsTabTests/testQuestionsArePolledOnlyWhileShown",
  "mutants": [
   {
    "name": "2145-top-order",
