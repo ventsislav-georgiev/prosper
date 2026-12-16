@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #584: the island's Message… on a row and Message all in <tab>… in the "⋯" menu, sent with
 /// `dch --say <names…> --json -- <text>` on the long-verb runner; and QA #453 L2/L3's row texts.

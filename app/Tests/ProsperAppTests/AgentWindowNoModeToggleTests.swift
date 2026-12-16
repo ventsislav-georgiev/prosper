@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1471: Terminal is the only pane mode. No mode toggle (Command-T, the Go menu), a stored Transcript choice changes
 /// nothing, and X-ray reads every tab from dch with the session's own cwd. Fakes only: a fake dch gate and runner, a fake

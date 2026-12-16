@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1467: the Agent Sessions header count, "6/17 active \u{B7} <robot glyph> 9" (#1546: drawn, countText.subs 9) with the full split as its tooltip and
 /// VoiceOver label. The text is a pure function of (state, sub-agents) per listed session; the narrow form is

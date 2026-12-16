@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1611 (dch #498 `--search --scope`, #501 --search in `--requests`, 1.111.0 first/latest/answer): the Search tab's
 /// other-session groups, read from fixtures of dch's sent shapes (Tests/Fixtures/dch-xray-search, fakes only). Fake

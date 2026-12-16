@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1658: an empty pane (no session yet) closes: ⌘W closes the focused pane whatever it shows (the New session form
 /// included: the form goes with it, nothing starts), and the empty pane has the placeholder's Close Pane pill with more

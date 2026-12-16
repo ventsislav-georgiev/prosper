@@ -3,6 +3,7 @@ import os
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #786 Agent window spike A: transcript decoding, tiers, version banner, health,
 /// mapping, bounded tail, the compat corpus and canary, and offscreen renders.

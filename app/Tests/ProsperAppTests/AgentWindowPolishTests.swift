@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #828: folding sidebar sections (remembered per Mac), a fixed Send/Interrupt column and the
 /// other state-driven size changes, and pasted_content wrappers in user turns. Offscreen only:

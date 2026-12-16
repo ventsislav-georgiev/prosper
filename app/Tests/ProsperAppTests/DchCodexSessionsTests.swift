@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1990: dch 1.173.0's Codex support as Prosper reads it, from fake dch answers only (no dch runs): --say into a
 /// Codex session, the History record's "codex" object, the two new --revive ok details, and the JSON-decoded harness.

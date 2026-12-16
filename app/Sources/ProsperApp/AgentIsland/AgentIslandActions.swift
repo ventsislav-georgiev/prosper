@@ -5,6 +5,7 @@
 // by DchCommand.gate.
 
 import Darwin
+import ProsperDCH
 import ProsperEngineKernel
 import Foundation
 

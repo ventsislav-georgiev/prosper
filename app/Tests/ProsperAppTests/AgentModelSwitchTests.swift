@@ -2,6 +2,7 @@ import AppKit
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1469 (spec #1192 P3): a session's model and effort switched from the Agent Sessions menus. dch is a fake only (the
 /// AgentPromptIO seam and AgentPromptIO.live's recorder); no menu is shown (AgentModelSwitch.menus is a value).

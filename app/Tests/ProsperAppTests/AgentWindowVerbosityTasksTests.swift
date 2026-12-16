@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #821 round 2 (QA #657): the todo chip from Claude Code's Task tools as well as TodoWrite,
 /// paging that matches a whole-file read, pending lines, the Focused step count, notices, image

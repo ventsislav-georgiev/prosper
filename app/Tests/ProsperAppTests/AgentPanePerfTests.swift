@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2077 (phase 1, measure only): the main-thread time of the Agent Sessions window's pane and X-ray drawer operations,
 /// from the action to the frame's layout and display. Each op runs 5 warm-up times, then 50 timed times; a run is the

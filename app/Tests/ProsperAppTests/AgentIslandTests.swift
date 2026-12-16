@@ -3,6 +3,7 @@ import os
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #474 Agent Island: display mapping, the no-fork poll gate, the jump walk and
 /// the island geometry. No window is ordered front, no pasteboard is written,

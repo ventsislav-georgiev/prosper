@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1110: in the Agent Sessions window ⌘1…⌘9 select the live row at that position of the sidebar and move the keyboard
 /// into its pane, and each numbered row draws a ⌘<n> chip like Clipboard History's. Offscreen only: key events are built

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1790: the window's kept clients (#1782) under one cap across its panes, held through the hide (#1784's grace) at zero
 /// CPU and ended by the close. Pane terminals on recorders (splitTerminals: no dch, no pty, no libghostty surface, no

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1239: the Agent Sessions header's title slot under the Rename field, read from the real accessibility tree. While
 /// renaming, the parts leave the tree by their own flag (AgentHeaderRenameHidden), not only by the slot's opacity 0

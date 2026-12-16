@@ -11,14 +11,14 @@
   },
   {
    "name": "null-as-absent",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "if v is NSNull { return \"\" }\n        guard let w = v as? String",
    "new": "if v is NSNull { return nil }\n        guard let w = v as? String",
    "expect": "killed"
   },
   {
    "name": "any-word",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "return w == \"claude\" || w == \"codex\" ? w : \"\"",
    "new": "return w",
    "expect": "killed"

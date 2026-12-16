@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 
 /// #1842: sessions.rename / sessions.model / sessions.effort over the control channel. Rename is the window's Rename
 /// (the model's `renameSession`, else the island controller's `rename`: `dch -m`); model and effort are the window's

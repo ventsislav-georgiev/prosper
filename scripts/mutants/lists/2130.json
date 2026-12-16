@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "drop-background",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "return s == \"running\" || s == \"background\" }.count }",
    "new": "return s == \"running\" }.count }",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "only-background",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "return s == \"running\" || s == \"background\" }.count }",
    "new": "return s == \"background\" }.count }",
    "expect": "killed",

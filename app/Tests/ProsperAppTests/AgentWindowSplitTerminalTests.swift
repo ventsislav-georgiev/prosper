@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1477 (spec 15 C, 11.2): local terminal panes in splits, model half. Every pane terminal is on recorders (no dch, no
 /// pty, no libghostty surface); the attach rest's delay is recorded and run by hand; no window is made, no event posted.

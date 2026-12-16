@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1114: a session row's age (the Agents window's sidebar, the island's rows, History). No seconds ("now" under a
 /// minute), nothing on a working row, and the window's label never more than one age-clock tick behind. Offscreen

@@ -4,6 +4,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #901 B3 step 4a (spec 8.1 :625-631): the sidebar's Layouts section, built from `AgentWindowModel.layoutRows` (the
 /// split gate AND the show rule). Offscreen only: views are hosted in never-shown windows (AXTreeSupport: the AX flags of

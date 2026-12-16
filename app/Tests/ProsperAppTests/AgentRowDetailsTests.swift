@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1455: Row details has a toggle for every part of a session row: model, effort, state word, agents, merged, open PRs,
 /// age and the Command 1-9 chip. Model and effort, on, show only where they differ from the Default model / effort.

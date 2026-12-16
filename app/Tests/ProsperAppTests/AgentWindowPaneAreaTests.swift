@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #831 B1 step 4 (spec 4.2, 5.1, 9.2, 14.2 R1.1 / R6.8, R1193-4): the pane area drawn from the model's frames. Offscreen
 /// only: every view is hosted in a window never ordered in, no event is posted; the split gate is saved, set and restored

@@ -2,6 +2,7 @@ import AppKit
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #831 phase A2 (spec v3.1 3.5, 4.1a, 8.2, 14.1): the window model holds one in-memory layout and `selection` is
 /// a view of its focused pane's target by the raw mapping; the lastLive map is stamped by store publishes; the

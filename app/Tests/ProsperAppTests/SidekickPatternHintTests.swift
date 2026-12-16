@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #938: the Sidekick pattern is an ICU regex (AgentIsland.sidekickRegex: NSRegularExpression, case-insensitive, LF-only lines).
 /// The pure decision and the escape on literal tables, the escape through the product's own split, the Settings row offscreen

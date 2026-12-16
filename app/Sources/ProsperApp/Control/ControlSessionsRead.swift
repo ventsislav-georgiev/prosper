@@ -1,4 +1,5 @@
 import Combine
+import ProsperDCH
 import Foundation
 
 /// #1840: watch a session over the control channel: sessions.get (one full row), sessions.wait (awaits the store's next

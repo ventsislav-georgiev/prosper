@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1358: "Kill" reads "End" in every user-visible Agent Sessions and Agent Island text, and every item of the Agent
 /// Sessions menus has a leading SF Symbol (the same one for the same action). The menus are read as entries lists:

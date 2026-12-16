@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1842: sessions.rename / sessions.model / sessions.effort on the seams: no dch, no window shown, no terminal typed into.
 final class ControlSessionsEditTests: XCTestCase {

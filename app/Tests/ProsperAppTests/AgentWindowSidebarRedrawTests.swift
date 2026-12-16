@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1373 round 3: the operator saw the Agent Sessions sidebar stop redrawing (old title, state and age on every row)
 /// while the pane header showed the session's new title and state. Both draw `model.sections` (the header through

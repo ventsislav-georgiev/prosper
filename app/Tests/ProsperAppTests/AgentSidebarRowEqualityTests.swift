@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1786 (#1778 R5): the sidebar's rows are Equatable and drawn with `.equatable()`, so a session switch evaluates only
 /// the two rows whose selection changed; every value a row draws still redraws it (a stale row is worse than a slow one).

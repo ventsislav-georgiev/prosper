@@ -2,6 +2,7 @@ import Darwin
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #781: Always allow and the sidekick pattern written into dch's config, so dch 1.30.0+ (the full build)
 /// answers prompts and the island's engine stands down. Every config file lives in the row's own tempDir();

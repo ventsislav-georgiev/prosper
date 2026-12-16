@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2229: the kit (prosper-agentkit 0.4.4) stamps `prs.checked`, when it last read every listed PR's status from gh. Past
 /// five minutes the PRs tab says "Status from <age> ago" in its footer (#2403: under the rows) and dims each row's CI and review badges; an

@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #2223: the one place Prosper itself runs GitHub's `gh` (the X-ray PRs tab's auto-merge toggle), only as

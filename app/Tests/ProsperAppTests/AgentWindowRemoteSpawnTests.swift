@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1323 (step 2C): New session on another Mac: a host picker from the remote list, that host's recent folders or a
 /// typed absolute path, and `dch --host H --spawn name --cwd <path> -- <command>` on the verb seam (the island's runner).

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2052: the X-ray drawer's Shells tab: each row's output tail (read from dch's `output` file, bounded, cleaned, only a
 /// regular file) and Stop (`dch --stop-shell <name> <id> --json` through the window model's seam, one inline confirm,

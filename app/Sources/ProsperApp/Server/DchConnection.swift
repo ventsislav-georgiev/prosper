@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import CryptoKit
 import Darwin
 import Foundation

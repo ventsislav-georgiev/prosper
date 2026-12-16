@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1368 (#1346 P3b, design 3.4, 3.5, 3.9): the X-ray Tasks poller. The clock is injected (`now`), the ticks are called
 /// by hand (no ticker runs under XCTest), the reads go to a fake runner that can hold an answer until the test releases

@@ -2,6 +2,7 @@ import Foundation
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1839: sessions.say / sessions.interrupt / sessions.prompt. Every row runs on seams: the island store is a test
 /// store (AgentWindowD1Tests' fakes), the controller's human-click path is a recorder that runs the window's driver on a

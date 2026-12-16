@@ -2,6 +2,7 @@ import AppKit
 import GhosttyTerminal
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2393: the command pill's text and last row come from the session's transcript when one of its "! " / "$ " lines
 /// matches the screen block; else the screen join. Pure rows, plus one pane row on a fake host (never in a window, no

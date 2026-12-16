@@ -2,6 +2,7 @@ import SwiftUI
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1454 (OQ-138): the Default effort beside the Default model. The pure function on literal tables; the settings row
 /// offscreen on the accessibility tree of a never-shown window. Preferences are the XCTest in-memory suite (saved and

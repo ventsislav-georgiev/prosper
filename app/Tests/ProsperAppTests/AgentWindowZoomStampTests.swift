@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #900 (#831 B2, N900-d and N900-e; spec 4.1a, 4.4, 11.2): with the split gate on, a publish stamps every pane of the
 /// active layout of a visible window (a zoomed-away or too-small hidden pane too), and a suspended pane whose session

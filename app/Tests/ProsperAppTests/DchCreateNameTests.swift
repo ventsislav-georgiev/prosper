@@ -3,6 +3,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #877: the 0x01 attach / 0x02 create name checks of dch serve's on_attach, in its order (serve.c:990-1011
 /// @v1.54.0), each before any dch call; and an interactive Claude created from the phone named after its

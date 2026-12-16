@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import Foundation
 
 // #2303: the Agent Sessions window's Stats view, phase 1: what the sessions cost and what they produce. One data source:

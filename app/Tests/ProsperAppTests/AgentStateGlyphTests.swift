@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2150 (operator 2026-11-29: "for the agent session identification, you can play with the working icon ... no need to
 /// indicate that via separate icon"): the state mark names the agent; Claude working steps Claude Code's spinner on the

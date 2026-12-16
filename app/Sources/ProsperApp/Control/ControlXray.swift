@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #1834: xray.search and xray.ref, read-only, for a live session named by `session` (its dch name or title) or `cwd`

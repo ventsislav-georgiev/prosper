@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #850: dch 1.46.1+ serve refuses a session_id-shaped new name (attach/create, v1.57.0 serve.c:1007-1012) and
 /// alias (rename, v1.57.0 serve.c:1169-1172) with 0x13 "name looks like a session_id", before any dch runs. Every dch here

@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2360 (stalls R1): the island's 1 s apply. Lists that pile up behind a busy main thread land once (one apply, one
 /// store publish, one sidebar refresh), and an unchanged frame is not set again on the panel. Counter seams, not

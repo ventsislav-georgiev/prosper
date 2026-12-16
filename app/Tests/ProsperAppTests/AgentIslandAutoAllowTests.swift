@@ -3,6 +3,7 @@ import os
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #751: Always allow permission prompts. Every dch call is a fake; no test
 /// reads a real screen, sends a key or posts to the Worker.

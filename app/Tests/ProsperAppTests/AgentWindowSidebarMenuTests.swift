@@ -3,6 +3,7 @@ import os
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #897 (#829 spec G9): the Agent Sessions sidebar "..." menu, built as values from the island's gates, and the store's
 /// own list-wide question drawn in the sidebar and answered through the island's confirm calls. Offscreen only: no menu

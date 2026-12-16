@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2395: the PRs tab's Refresh button. Its model only: no window, no extension VM, no process (the `available` and
 /// `run` seams stand in for the registry); the session is XrayBottomPaneTests' fixture ("api").

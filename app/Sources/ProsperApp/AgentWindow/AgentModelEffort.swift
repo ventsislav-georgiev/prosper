@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #1198 (P1a of #1192): the model and effort of a session's last answer, read from the tail of
@@ -22,7 +23,7 @@ struct AgentModelEffort: Equatable, Sendable {
     static let aliases = ["default", "opus", "sonnet", "haiku", "opusplan"]
     static let levelOrder = ["low", "medium", "high", "xhigh", "max"]
     static let levels = Set(levelOrder)
-    static let maxModelLength = 128
+    static let maxModelLength = DchModelLimits.maxModelLength   // #2689: the ProsperDCH constant
     private static let allowedModelScalars: Set<UInt32> = Set(
         Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:@/-".unicodeScalars).map { $0.value })
 

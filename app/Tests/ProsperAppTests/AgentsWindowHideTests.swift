@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1784 (operator 2026-11-20, "Hide for 10 min"; supersedes #797's teardown on close for this window): a close hides the
 /// Agent Sessions window for AgentsWindow.hideGrace; a show inside the grace presents the same window and model with no

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1339: the Agent Sessions sidebar's state glyph (agentGlyphColor) is at least 3:1 (WCAG 1.4.11) over the sidebar and over
 /// the selected row's fill (the accent at 0.14 over the sidebar) for every state colour on every bundled theme, in the

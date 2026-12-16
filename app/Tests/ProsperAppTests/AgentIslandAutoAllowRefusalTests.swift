@@ -1,6 +1,7 @@
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #927 round 2 (N927-a, N927-b): a click refused because the session is busy says so over "Allowed automatically",
 /// and leaves an in-progress text alone. Text on a row only. Every dch call is a fake: the runner's launch never starts

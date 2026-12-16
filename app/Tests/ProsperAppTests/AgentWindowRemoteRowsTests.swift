@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #836 step A (#822 P3): sessions on other machines from `dch --ls-json --remote`, in an "Other machines" section,
 /// opened in Terminal only. Fakes only: the remote list is a JSON fixture handed to a fake runner closure, the terminal's

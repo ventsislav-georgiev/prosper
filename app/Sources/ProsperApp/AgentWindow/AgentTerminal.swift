@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import ProsperEngineKernel
 import GhosttyKit   // #2482: ghostty_surface_read_text for the one-read viewport (readViewport)
 import GhosttyTerminal

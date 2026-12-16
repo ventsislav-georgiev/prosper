@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1203: the model and effort of a session's last answer on its Agent Sessions sidebar row: the row's fields, the
 /// fixed slot (same size with and without a value at UI scale 0.7, 0.85 and 1.0), the narrow variant without it and

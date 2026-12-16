@@ -1,6 +1,7 @@
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #935: Always allow types its "Yes" only into a session dch names a live Claude Code in (the
 /// `claude_session_id` of its `--ls-json` row, the Agents window's transcript mapping). Any other

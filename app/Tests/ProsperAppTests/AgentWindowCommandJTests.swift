@@ -2,6 +2,7 @@ import AppKit
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #901 B3 step 6 (spec section 10 :754-757, 7.1 rule 2, 7.4; R6.12, R2.2): ⌘J across layouts, in the window MODEL.
 /// Offscreen only: the one window is never shown, ordered in or made key; its ⌘J is an event BUILT with

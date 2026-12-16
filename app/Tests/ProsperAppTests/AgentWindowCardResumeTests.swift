@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1924: a pane History card's Resume and Resume (no message) follow the session they start: once it lists, that pane
 /// shows it and the keys go into its terminal, once. The sidebar's context menu (act alone) moves nothing; a person who

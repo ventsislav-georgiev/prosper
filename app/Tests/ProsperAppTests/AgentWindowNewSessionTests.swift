@@ -1,6 +1,7 @@
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #847: the Agent Sessions window's New session form and quick shell, on the model. No dch runs: the spawn is
 /// a recorder (`spawnSession`), the folder chooser a seam, folders a fake `folderExists` under /Users/example.

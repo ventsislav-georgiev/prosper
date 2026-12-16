@@ -6,6 +6,7 @@
 // without a live dch.
 
 import AppKit
+import ProsperDCH
 import ProsperEngineKernel
 import Darwin
 import os
@@ -1424,7 +1425,7 @@ struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
 
     /// dch's caps (#1755 contract): lines after the 8th are ignored there, a name is 1-32 bytes.
     static let maxCount = 8
-    static let maxNameBytes = 32
+    static let maxNameBytes = DchGroupName.maxNameBytes   // #2689: the name rules are ProsperDCH's (DchNames.swift)
     /// The default group's id, so the migrated group and `sidekicks(_:)` are the same group.
     static let sidekicksID = "sidekicks"
 
@@ -1434,15 +1435,12 @@ struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// #1801: dch 1.132.0 skips a group named like one of its own tabs (trimmed, any case).
-    static let reservedKeys: Set<String> = ["sessions", "history"]
-    static func isReserved(_ name: String) -> Bool { reservedKeys.contains(nameKey(name)) }
+    static let reservedKeys = DchGroupName.reservedKeys
+    static func isReserved(_ name: String) -> Bool { DchGroupName.isReserved(name) }
 
     /// A name dch keeps: 1-32 bytes once trimmed, no "=" (dch splits the line at the first one), no control character,
-    /// not one of its own tab names.
-    static func validName(_ name: String) -> Bool {
-        let n = name.trimmingCharacters(in: .whitespaces)
-        return (1...maxNameBytes).contains(n.utf8.count) && !isReserved(n) && !n.unicodeScalars.contains { $0 == "=" || $0.value < 0x20 || $0.value == 0x7F }
-    }
+    /// not one of its own tab names. #2689: DchGroupName.validName, which DchListRow.groupName reads too.
+    static func validName(_ name: String) -> Bool { DchGroupName.validName(name) }
 
     /// #2062 (dch #721): a blank pattern is a manual-only group, `group = <name> =`: it never matches by name, sessions
     /// reach it only by --group-set. Not the legacy Sidekicks group (sidekicksID, the #571 pattern key): blank, it is `isOff`.
@@ -1452,7 +1450,7 @@ struct SessionGroup: Codable, Equatable, Sendable, Identifiable {
     var isOff: Bool { id == Self.sidekicksID && pattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// A name as dch and the editor compare it: trimmed, ignoring case.
-    static func nameKey(_ name: String) -> String { name.trimmingCharacters(in: .whitespaces).lowercased() }
+    static func nameKey(_ name: String) -> String { DchGroupName.nameKey(name) }
 
     /// What is kept: the first `maxCount` groups whose name is valid, names trimmed; #1758 (QA R1757 n86): only the first
     /// of each id (SwiftUI rows) and of each name (nameKey: one dch section per name).

@@ -1,4 +1,5 @@
 import SwiftUI
+import ProsperDCH
 
 // #2621: the panel node kinds and the board, drawn with the theme's tokens. Every string is data: Text(verbatim:), or
 // an AttributedString built by PanelMarkdown for a text node that asked for markdown.

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 // #802: the plan approval fixture, kept with AgentWindowInteractionTests' other forms (its FormSim draws it).
 extension AgentWindowInteractionTests {

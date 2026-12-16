@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2062: session groups by hand. dch 1.196's `group`/`group_manual` place a row, a live row's Move to group runs
 /// `--group-set`, and New group… adds a group with an empty pattern. Offscreen only: no menu popped, no window shown,

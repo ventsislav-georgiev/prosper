@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2199 (operator 2026-11-30: the questions count "show up only when i focus a session" and "disappear seconds later"):
 /// a `--ls-json` row without `questions` / `schedules` (dch's count pass failed: unknown, not 0) keeps the count the app

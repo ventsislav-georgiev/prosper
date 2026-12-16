@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1103: the Agent Sessions header drawn for Terminal mode first: one line, no verbosity picker in Terminal mode,
 /// Open in terminal as the "⋯" menu's first item, the mode switch reading Terminal | Transcript. Offscreen only:

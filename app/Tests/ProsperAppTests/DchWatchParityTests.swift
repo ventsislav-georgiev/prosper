@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1178: dch 1.66.0 serve parity of the 0x2e watch stream. Driven in process through DchConnection.ingest,
 /// frames to an in-memory sink, the hub on a frozen clock whose timers never fire, kill and rename and the

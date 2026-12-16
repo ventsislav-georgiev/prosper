@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #860: the Agent Sessions window wears Settings' chrome and theme surfaces, at the live
 /// opacity and frost. Offscreen only: views render through NSHostingViews never put in a

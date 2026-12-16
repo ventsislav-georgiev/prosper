@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2092: the X-ray drawer follows the focused pane from the model (AgentWindowModel.xrayShownChanged, told at the end of
 /// the change, before the view update): the follow is done before any layout, the drawer's view stays across the move,

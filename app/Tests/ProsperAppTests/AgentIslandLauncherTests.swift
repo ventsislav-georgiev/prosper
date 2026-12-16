@@ -2,6 +2,7 @@ import Carbon
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 import ProsperCore
 
 /// #1536 (OQ-95 part 2): the launcher's Open Agent Island command and its optional global shortcut.

@@ -2,6 +2,7 @@ import Combine
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #914 (#871 P2b-2, spec 3.6 and 6.1): new Agent Sessions start through the pool when the person turned it on.
 /// Every row goes through a fake runner that records the env handed to --spawn: no process is spawned, no dch,

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1371: Agent Island's session row is drawn from the Agent Sessions sidebar row's pieces (line 1: state mark, title,
 /// model and effort badges; line 2: the state word, the counts, the age at the end), keeps its own PR chips and their

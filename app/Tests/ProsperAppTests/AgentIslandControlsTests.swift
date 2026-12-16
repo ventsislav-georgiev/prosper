@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #578 Agent Island session controls, phase 1a: the control binary choice,
 /// `--history --json`, Resume and the long-verb runner. No test runs a real dch:

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2500: agents.switch (AgentWindowModel.select) records its steps as their own floored ops, as term.drain and
 /// sidebar.refresh do, so a slow switch in the field names the step it spent its time in. Fakes only: AgentWindowD1Tests'

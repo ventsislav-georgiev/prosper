@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2451: island.apply records each step as its own floored op, island.apply.<step>, so a slow apply names its step in the
 /// field. The controller on the seams AgentIslandControllerTests uses (a bare never-ordered panel, a poller that lists

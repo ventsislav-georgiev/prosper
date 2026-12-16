@@ -1,6 +1,7 @@
 // Agent Island (#474): the no-fork poll gate and the poller (#2642: moved out of AgentIslandModel.swift, no UI).
 
 import Foundation
+import ProsperDCH
 
 // MARK: - Poll gate
 

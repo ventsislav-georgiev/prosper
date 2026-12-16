@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1782 (#1778 R1): a pane keeps its last `keptSessions` sessions attached; a switch back swaps the kept surface in with
 /// no new client, no new screen and no replay, and a kept one costs no parse, draw, resize or timer while not shown.

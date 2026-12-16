@@ -1,6 +1,7 @@
 import Combine
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #831 B1 step 1: the focused pane is resolve-driven (4.3), an ended session's pane keeps its blocks (4.4 M1).
 /// Fakes only: /tmp/dch-test sessions, transcripts under tempDir(), no dch, no window shown.

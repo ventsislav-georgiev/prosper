@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1375: Agent Island's inks follow the selected theme while its notch shape stays black (the operator's ruling,
 /// 2026-11-16: "Keep black, theme only inks"). Every ink is measured over its real surface on all 22 bundled themes;

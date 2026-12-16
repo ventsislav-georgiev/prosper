@@ -4,15 +4,15 @@
  "mutants": [
   {
    "name": "2200-parse-always-known",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
-   "old": "    var hasPRs = false\n",
-   "new": "    var hasPRs = true\n",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
+   "old": "    package var hasPRs = false\n",
+   "new": "    package var hasPRs = true\n",
    "expect": "killed",
    "note": "#2200: the row that must fail is XrayBottomPaneTests/testPRsWithoutAPRsObjectAreUnknownNeverNone (the `{}`, tasks-only, prs:[] and prs:null metas read hasPRs true and [] lines)"
   },
   {
    "name": "2200-memberwise-unknown",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "openTotal: Int? = nil, hasPRs: Bool = true)",
    "new": "openTotal: Int? = nil, hasPRs: Bool = false)",
    "expect": "killed",

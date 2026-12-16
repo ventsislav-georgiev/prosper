@@ -1,6 +1,7 @@
 import XCTest
 import SwiftUI
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2073 (OQ-208): a local History row opens X-ray on its ended record, read only. dch README "X-ray queries": `<n>` may
 /// be "a History record name, `<file>.json`: that ended record ... answered from History only and never reads a live

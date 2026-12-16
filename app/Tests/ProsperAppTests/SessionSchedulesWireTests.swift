@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2159: dch 1.223's `--ls-json` / serve list `schedules` (dch #766), same contract as `questions` (#2138): decoded in
 /// DchListRow, carried by the island's cached list, passed to the phone in listPayload. No Mac UI. Fakes only: no dch.

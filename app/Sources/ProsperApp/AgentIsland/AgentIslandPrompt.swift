@@ -12,6 +12,7 @@
 // before the session's Needs input is published.
 
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 struct AgentPromptOption: Hashable {

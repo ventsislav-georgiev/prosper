@@ -3,6 +3,7 @@ import GhosttyTerminal
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1565 (X-T b), #1701: the card over the grid's marks, opened by a Command-click (#1926/#1931: no hover card). A fake
 /// follow (XrayFollowTests.Fake) gives the marks, a fake dch runner (XrayRefRunTests.Run) answers and records each argv

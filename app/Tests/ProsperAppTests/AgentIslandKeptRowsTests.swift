@@ -1,6 +1,7 @@
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1133 (QA #849 INFO-3): while both dch list forms fail, AgentIsland.list keeps a dir's rows from the last
 /// list (#486). A kept row keeps its claudeSessionID (the Agents window's transcript mapping) but is not fresh,

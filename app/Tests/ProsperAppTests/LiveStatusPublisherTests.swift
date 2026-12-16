@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #523: Live status on iPhone. A fake clock, fake timers and a fake transport:
 /// no network, no real sleep notification, no real credentials.

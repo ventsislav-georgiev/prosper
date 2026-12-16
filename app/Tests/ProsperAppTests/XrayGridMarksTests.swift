@@ -2,6 +2,7 @@ import AppKit
 import GhosttyTerminal
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1559 (X-T a): ref marks on the Terminal grid. A fake follow (XrayFollowTests.Fake through the XrayPanels.follow seam)
 /// hands in dch's lines, the viewport text is the rows' own, the settle item is kept and performed by hand, and the window

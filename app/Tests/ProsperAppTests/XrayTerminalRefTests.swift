@@ -2,6 +2,7 @@ import AppKit
 import GhosttyTerminal
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1357 (P9): ref clicks in Terminal mode. Pure column and cell maps, and the host view and controller paths with
 /// recorders in their seams: no window, no event posted (refClick is called, not clicked), no card, no URL opened, no dch.

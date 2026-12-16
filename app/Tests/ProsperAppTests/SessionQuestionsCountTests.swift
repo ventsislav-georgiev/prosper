@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2138: dch 1.217's `--ls-json` `questions` (dch #755: the session's pending questions_command rows; the key left out with
 /// no questions_command or before dch's first background run): decoded in DchListRow, passed to the phone in listPayload,

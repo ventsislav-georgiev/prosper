@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2545: on the focused empty pane's card, Return (keypad Enter) is New shell and Shift-Return New session, through the
 /// window's one card route (paneRoute's `.card`, perform's `.card` case: AgentWindowModel.runEmptyPaneKey); the sidebar's

@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2163: the island's list from `dch --ls-json --follow` (one child per live listed dir) instead of the 1 s poll's
 /// fork. Every child is a fake handed in through AgentIslandPoller's followStart seam: no dch runs, no window is

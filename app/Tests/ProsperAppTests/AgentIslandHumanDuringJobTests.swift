@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1321 (QA r1244 INFO-1): a window action on a session while a Restart or Stop of it runs (the island's, or
 /// the phone's straight on the runner). dch types its pause, /exit and resume into Claude's composer, so a

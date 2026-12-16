@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1389 (#1346 P6 step B): X-ray's Prompts and Responses tabs for a Terminal-mode pane and a remote session, read from
 /// `dch --xray <n> --json`'s chapters through the XrayPanels.run seam (5 s local, 15 s remote). dch's `auto` key is an

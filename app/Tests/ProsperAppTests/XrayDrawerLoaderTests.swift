@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2205 (operator 2026-11-30: "is it expected the drawer panes to still not show the prosper hand tracing loading
 /// animation center of the pane while they load?"): every drawer pane with no rows that is still reading draws ONE

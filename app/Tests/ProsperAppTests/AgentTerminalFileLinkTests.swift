@@ -3,6 +3,7 @@ import GhosttyTerminal
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1480: a file path in a terminal link opens in the Text Viewer, resolved against the session's folder.
 /// Fake files in a scratch folder; the viewer is a recorder (never a window), openURL a recorder, the home a seam.

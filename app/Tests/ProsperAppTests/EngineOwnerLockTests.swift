@@ -2,6 +2,7 @@ import Foundation
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2641: the single-owner lock and its gates. Every lock file is under tempDir() (never the real home); the yield channel,
 /// the retry timer, the one-shot delay, the exit watch and the liveness check are fakes, so no distributed notification

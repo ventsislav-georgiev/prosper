@@ -1,6 +1,7 @@
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2348: the Stats view's glitches, each on the pure function that decides it: the burn chart's capped key (G1, G3, G4)
 /// and time order (G2), a session's shown name (G5), Ungrouped's totals (G6), one key per tier (G7, G9) with its

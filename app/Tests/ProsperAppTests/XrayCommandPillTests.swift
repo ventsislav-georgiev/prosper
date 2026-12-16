@@ -2,6 +2,7 @@ import AppKit
 import GhosttyTerminal
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1952: hovering a command block ("! cmd" / "$ cmd") in a live local pane shows a Copy pill on the pane's right edge.
 /// The pointer is handed to commandHover directly (no event posted), the host is never in a window (windowShown seam),

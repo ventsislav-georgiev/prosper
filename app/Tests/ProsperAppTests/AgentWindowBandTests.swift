@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #831 B1 step 5b (spec 9.1, 13, 14.2 R1.4 without the Mixed rows): the window-level band over the pane area. Offscreen
 /// only: every view is hosted in a window never ordered in, no event is posted, no menu opens. The band is shown only while the split gate is on (#1224,

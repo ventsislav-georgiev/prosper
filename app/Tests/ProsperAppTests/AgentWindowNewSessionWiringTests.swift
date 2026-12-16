@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #847 P1b: the New session form and the title row's [>_] New shell and [+] New session, wired into the Agent
 /// Sessions window. Offscreen only: an AgentsNSWindow (or the real window from makeWindow) that is never shown,

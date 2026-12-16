@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1492: a sidebar row dragged onto a pane: the centre replaces that pane's session (PaneLayout.put, as the title
 /// switcher), an edge band splits that pane on that side. Fakes only: no drag session, no posted event, no window shown;

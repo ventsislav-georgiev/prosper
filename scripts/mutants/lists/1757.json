@@ -26,14 +26,14 @@
   },
   {
    "name": "name_bytes",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperDCH/DchNames.swift",
    "old": "return (1...maxNameBytes).contains(n.utf8.count)",
    "new": "return (1...maxNameBytes).contains(n.count)",
    "expect": "killed"
   },
   {
    "name": "name_equals",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperDCH/DchNames.swift",
    "old": "!n.unicodeScalars.contains { $0 == \"=\" || ",
    "new": "!n.unicodeScalars.contains { ",
    "expect": "killed"

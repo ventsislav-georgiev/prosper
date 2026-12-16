@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #887 (QA #747 INFO-1 to INFO-7): the New session form's follow-ups. Offscreen only: models on fake stores, windows
 /// built and never shown, ordered or made key; keys are built NSEvents handed to performKeyEquivalent or the pure

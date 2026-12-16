@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1289 (#829 Phase 4b): the sidebar row's PR chips open through the model's openURL seam (G5), and Cmd-Backspace on the
 /// selected row asks Stop (live) or Remove from History in the strip, never acting (G2/G8). Offscreen only: the window

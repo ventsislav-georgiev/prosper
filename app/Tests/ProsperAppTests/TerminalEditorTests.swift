@@ -2,6 +2,7 @@ import AppKit
 import Sparkle
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1109 (design #1105 D13, D14; riders R7, R8, R9; OQ-118 Q2, Q3). Offscreen only: no login shell is run (the
 /// probe is a closure), no dch is run (the gate, the spawn and the session's end are seams), windows are built

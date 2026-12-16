@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1137: the Agent island draws its agents capsule and merged count as the Agent Sessions window does (#1115):
 /// AgentSidebar.Count's symbol plus the capped number, its words for VoiceOver and the help; the PR line's chip budget

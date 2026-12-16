@@ -4,6 +4,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2053: the X-ray drawer's Agents tab switches Claude Code's own view: a click on a running subagent runs
 /// `dch --view-agent <name> <id> --json` (Main: `main`) through the window model's seam, and the drawer says honestly

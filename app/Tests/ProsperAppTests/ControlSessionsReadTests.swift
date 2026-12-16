@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1840: sessions.get / sessions.wait / sessions.screen / sessions.transcript. Sessions come from AgentWindowD1Tests'
 /// fakes through ControlSessions' store seam; the screen read is a recorder (never a real dch); transcripts are files

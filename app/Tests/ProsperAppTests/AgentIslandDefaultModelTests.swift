@@ -2,6 +2,7 @@ import SwiftUI
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1228: the Default model setting. The pure function and the validation on literal tables; the settings row
 /// offscreen at three UI scales and on the accessibility tree of a never-shown window. Preferences are the XCTest

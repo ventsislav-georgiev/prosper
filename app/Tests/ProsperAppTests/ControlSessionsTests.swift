@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1809: Agent Sessions over the control channel. Every row runs on the window model's own seams (AgentWindowD1Tests'
 /// fakes): no dch, no window shown, no terminal attached, no real island controller. ControlSessions' seams are set per

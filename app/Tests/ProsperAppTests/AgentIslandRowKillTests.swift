@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1328 (R991-q1): a Kill on a row reaps while that row's own Stop is still out; the Stop's later
 /// non-zero exit reads "Killed", never "Stop failed". Fake launch and signal closures only: no dch, no process.

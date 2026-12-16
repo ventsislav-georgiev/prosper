@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2422: the sidebar History's inline filter: the match (AgentIsland.historyMatches), the sections it builds (filtered
 /// before the cap, the header's "N of M", an empty filtered History), and the real list drawn offscreen (the count, the

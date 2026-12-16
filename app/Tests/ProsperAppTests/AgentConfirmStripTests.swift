@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1361: the Agent Sessions confirm strip. One row when the question fits beside its buttons (the buttons a fixed gap
 /// after the text, one vertical centre), else the question wraps and the buttons sit under it, left-aligned with its

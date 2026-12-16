@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1452: Settings > Agent Island > Look > Follow theme, off by default. Off, every ink #1375 themed is the island's own again
 /// (TIP before #1375: white on the black notch); on, #1375's theme inks (AgentIslandThemeTests runs with it on). Plus the

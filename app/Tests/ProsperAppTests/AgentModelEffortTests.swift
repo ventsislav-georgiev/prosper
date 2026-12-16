@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1198 (P1a of #1192): the model and effort of the last answer, read from a transcript tail. Fixtures
 /// under Tests/Fixtures/claude-code and files written in tempDir(); every read goes through the counting

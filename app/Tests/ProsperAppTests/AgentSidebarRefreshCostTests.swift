@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2451: the Agents window's sidebar refresh at the field's scale (19 live sessions with PR lines and merged counts,
 /// 28 History records, one session group, the window shown). A full sidebar build measured every live row's PR chips

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #797 Agent window D1: the sidebar (fed by the island store), selection driving
 /// the one transcript model, the energy rule, keyboard, the #786 review

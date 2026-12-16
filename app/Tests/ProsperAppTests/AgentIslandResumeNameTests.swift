@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #992: Resume interrupted's count asks about the name dch starts (R950-1), and the trailing-slash rows of
 /// entry 867 for recordCommand, strippingResume and claudeRuns' env site (rider 3). Pure functions: no dch runs.

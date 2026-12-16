@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1930: the window's confirmation (Remove from History, Stop, Kill, Restart) is a card centred over its subject's pane,
 /// that pane dimmed behind it, a clear layer over the pane area that cancels; Return confirms and Escape cancels from any

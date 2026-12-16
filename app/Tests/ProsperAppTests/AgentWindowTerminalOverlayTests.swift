@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #895 P2 step 3 (spec 5.4, 5.5): in Terminal mode the notice line and the todos list are overlays over the
 /// terminal's top: the terminal pane keeps its frame with them shown or not, and reaches the window's bottom.

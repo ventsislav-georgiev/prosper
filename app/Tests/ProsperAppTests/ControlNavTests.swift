@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1862: window.nextNeedsYou on the window model's own seams (the AgentWindowCommandJTests setup: fake store, a layouts
 /// suite in memory, no window shown, no dch). The window is never opened by the command. The model is made visible as

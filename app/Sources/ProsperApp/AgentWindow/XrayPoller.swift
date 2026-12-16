@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 
 // #1368 (#1346 P3b, design 3.4, 3.5, 3.9): the Tasks poller. While the drawer shows the Tasks tab for a live session in
 // a visible window, `--tasks` is read again every 5 s (local) or 15 s (remote: each read dials the host). Never while

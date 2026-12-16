@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2142: New shell on an empty pane answers in the click's own turn: the pills go and the loading hand shows in that
 /// pane only; dch's answer lands the row and hands the loader to the pane's terminal (it goes at the first bytes); a

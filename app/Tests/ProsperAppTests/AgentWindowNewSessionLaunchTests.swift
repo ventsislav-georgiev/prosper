@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2058: the form's Start shows the new session's terminal at once, typeable, before dch answers; the client starts
 /// on the answer and gets the keys typed meanwhile, in order. Offscreen only: an AgentsNSWindow that is never shown,

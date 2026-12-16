@@ -12,7 +12,7 @@
   },
   {
    "name": "q-parse-negative",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "let i = v as? Int, i >= 0 else { return nil }",
    "new": "let i = v as? Int else { return nil }",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "q-parse-bool",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "guard let n = v as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n),",
    "new": "guard let n = v as? NSNumber, !CFNumberIsFloatType(n),",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "q-parse-float",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "CFGetTypeID(n) != CFBooleanGetTypeID(), !CFNumberIsFloatType(n),",
    "new": "CFGetTypeID(n) != CFBooleanGetTypeID(),",
    "expect": "killed",
@@ -36,7 +36,7 @@
   },
   {
    "name": "q-parse-nocap",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "return min(i, maxQuestions)",
    "new": "return i",
    "expect": "killed",

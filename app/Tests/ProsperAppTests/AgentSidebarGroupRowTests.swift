@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1342, #1820: the pair groups are gone, so in the Agent Sessions sidebar every session is its own row (the group row
 /// and its rows went with them); the helpers stay for the sidebar rows of other classes. Offscreen only: every window is built and never

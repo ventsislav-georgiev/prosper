@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1268: the Agent Sessions sidebar row's model and effort badges, the age at the end of the second line and the
 /// Command-digit chip's room at the end of the first: the looks by level, their contrast on every bundled theme, the

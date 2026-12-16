@@ -14,6 +14,7 @@
 // ignored (#532).
 
 import AppKit
+import ProsperDCH
 import os.log
 import Sparkle
 

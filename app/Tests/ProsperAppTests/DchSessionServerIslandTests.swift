@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2509: AgentIslandController.onSessions (DchSessionServer.islandPublished) records Live status and Remote Terminal's
 /// list as their own floored ops, and builds the list for the watch hub on the server's queue, not on main. A server that

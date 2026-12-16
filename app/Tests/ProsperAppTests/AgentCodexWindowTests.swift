@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2002: the window and island name Codex on a Codex row (dch's `agent`): the row marker, the Stop/Restart confirms,
 /// the conversation pane's reason, the composer notices and the recent folders. A Claude row and a shell row keep

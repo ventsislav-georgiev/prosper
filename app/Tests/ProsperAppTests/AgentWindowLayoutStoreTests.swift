@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #831 B1 step 3 (spec 8.1, 15.0, riders R899-2, R899-3, R1193-3, R1193-6): the window model loads the layout store
 /// when it opens and saves every change. Every row uses a private in-memory suite (`XCTestDefaults`), never the app's

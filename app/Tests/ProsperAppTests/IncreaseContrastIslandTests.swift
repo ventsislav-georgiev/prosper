@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1306 (#1076 phase 2B): Increase Contrast reaches the Agent Island's secondary text and the
 /// Agent Sessions chrome edges. Every store injects both accessibility readers and a private

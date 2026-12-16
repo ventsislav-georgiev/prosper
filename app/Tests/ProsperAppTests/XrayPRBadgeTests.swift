@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2051: the PRs tab's per-row status badges and Copy repo#N. The meta is untrusted (any program in the session can push
 /// it): each status key is read on its own, a wrong type or unknown string drops that key only, threads is clamped; an

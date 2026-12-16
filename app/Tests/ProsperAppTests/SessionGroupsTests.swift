@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1757 (#1755 phase A): the ordered session groups: their storage and the migration from the one sidekick pattern,
 /// first-match splitting, dch's caps (8 groups, 1-32 byte names) and the phone's 0x2d carrying the first group's pattern.

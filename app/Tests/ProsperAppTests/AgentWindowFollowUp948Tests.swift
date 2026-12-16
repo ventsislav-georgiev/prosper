@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #948 F1: Option-Command on "Dvorak - QWERTY Command"'s W key (key 43) against the same fields on the Finnish and
 /// Norwegian Extended W key (key 13). Events are built with NSEvent.keyEvent and handed to the pure `route` or a

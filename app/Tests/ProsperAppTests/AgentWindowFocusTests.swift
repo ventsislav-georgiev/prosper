@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #845: a sidebar row's click, Return and Right move the keyboard into the session (its terminal in
 /// Terminal mode once the client is live, its input box in Transcript); arrows keep the sidebar; the rename

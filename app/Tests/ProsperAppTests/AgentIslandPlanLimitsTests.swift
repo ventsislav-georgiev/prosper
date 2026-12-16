@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1898: the plan usage line's popover, every pool account's limits and reset times, read only. Fakes only: the
 /// controller's seams are literals, no panel is built or ordered (`showsPanel = false`), no monitor is installed, no

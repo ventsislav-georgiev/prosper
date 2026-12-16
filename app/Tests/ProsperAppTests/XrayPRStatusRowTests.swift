@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2395 (operator 2026-12-04: "it moves the state up and down, it will be better if it says always even when fresh that
 /// line that status is from now or something, it will also serve as the row with the refresh button at the end on

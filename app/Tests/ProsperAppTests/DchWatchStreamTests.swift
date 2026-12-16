@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #765: the 0x2e watch stream and the list served from Agent Island's cache. The hub runs on
 /// a fake clock and fake timers; frames go to in-memory sinks. No socket, no dch, no sleep.

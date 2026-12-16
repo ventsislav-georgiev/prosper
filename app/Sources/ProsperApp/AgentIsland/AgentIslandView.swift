@@ -5,6 +5,7 @@
 // no spinner (the standing no-new-animation rule).
 
 import AppKit
+import ProsperDCH
 import ProsperEngineKernel
 import SwiftUI
 

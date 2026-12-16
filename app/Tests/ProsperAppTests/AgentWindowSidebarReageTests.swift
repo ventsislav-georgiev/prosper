@@ -1,6 +1,7 @@
 import Combine
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1634: a list where only activity (or the clock) moved re-ages the sidebar's rows instead of building
 /// `AgentSidebar.sections` again, and publishes nothing when no age changed; and the remote list call of a client dch

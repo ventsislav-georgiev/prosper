@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #907 (#847 P1d part 1): the New session form's first prompt, on the model (#1820: the sidekick box is gone). No dch
 /// runs: the spawn goes to the `spawnSession` recorder, the first message to a `sayFirst` recorder. Preferences are the

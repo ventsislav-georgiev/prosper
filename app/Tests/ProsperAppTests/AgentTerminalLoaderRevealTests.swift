@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2142: a quick shell's terminal under the loader: the cover (and the loader on it) stays until the shell's first
 /// bytes, not the 300 ms reveal, capped at loadingRevealAfter for a quiet one; then the loader goes and the terminal

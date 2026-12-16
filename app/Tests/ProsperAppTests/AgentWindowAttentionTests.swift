@@ -4,6 +4,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #901 B3 step 5 (spec section 10 :745-760): which pane and which layout needs you. Offscreen only: views are hosted in
 /// never-shown windows (paneSnapshot), no event is built or posted; the split gate is saved, set and restored through

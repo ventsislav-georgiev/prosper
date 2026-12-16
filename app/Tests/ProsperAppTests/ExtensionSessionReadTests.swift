@@ -2,6 +2,7 @@ import Foundation
 import ProsperExtensionKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2671 (Atrium port GAP-6): sessions.read {name, recent} over fake sessions and a fake read: recent clamped to
 /// 1...500 (bad args failed), the 64 KiB cut keeping the newest bytes on a UTF-8 lead byte, not_found for a name not

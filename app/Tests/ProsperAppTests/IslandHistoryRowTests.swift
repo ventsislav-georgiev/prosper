@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #994 (QA #569 INFO-2, INFO-3; QA #570 INFO-4): the History row's play icons and context menu reach the right
 /// resume action, a refused row's tooltip is empty by value, and equal-lastSeen records of one name order stably.

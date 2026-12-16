@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 private final class Box1453 { var seen: [String: CGRect] = [:] }
 /// A window whose backing scale is pinned (SwiftUI snaps to it); never shown.

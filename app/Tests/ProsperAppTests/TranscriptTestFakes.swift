@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 // #1471 b: test fakes moved out of the deleted Transcript test files (TranscriptJumpTests, TranscriptChapterListTests,
 // AgentWindowVerbosityTests); the X-ray and outline rows still use them. Fakes only: no dch, nothing shown.

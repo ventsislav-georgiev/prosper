@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1833: sessions.history and sessions.resume over the control channel. The window model's own fakes (AgentWindowD1Tests,
 /// AgentWindowRemoteHistoryTests): no dch, no window shown, no real island controller. ControlSessions' seams are put back

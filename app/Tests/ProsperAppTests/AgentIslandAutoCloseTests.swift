@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1112: the open island also closes when the user turns to another Prosper window: a mouse down
 /// in it (the local monitor) or it taking key. Not while an island menu tracks, not for the panel's

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2241 (operator 2026-11-30: "pending prs do not have a count on the tab, which is inconsistent with all others"): the
 /// bottom strip's PRs, Agents and Shells tabs carry the count of the rows their list shows, as Questions and Schedules do;

@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1558: dch 1.101's `--ls-json` `shells` (README.md:473@v1.101.0): decoded in DchListRow (the key left out = an older
 /// dch, the row unchanged), the Agent Sessions row's shells count and the list its help shows, every text cleaned

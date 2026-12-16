@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1320 (QA #535 INFO a, b): Resume's record argument beside a session named `<file>.json`, and the skip
 /// detail's "(record <file>)" when the file holds " (record ". Pure functions: no dch runs.

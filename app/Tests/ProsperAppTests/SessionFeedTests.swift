@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2642 slice 2b: SessionFeed on its own, with no controller, no store and no AppKit. A real poller over a tempDir()
 /// socket dir (one `<name>.sock` per live session) whose list is a fake: no dch runs, no follow child starts (the

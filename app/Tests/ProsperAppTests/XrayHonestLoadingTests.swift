@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2183 (operator 2026-11-29, "never lie the user that there is not data or that the data is just 3 items, when it is
 /// still streaming more items"; dch #783, README "Complete or not"): a list dch marks partial (a header's "partial":true,

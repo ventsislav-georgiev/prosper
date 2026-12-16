@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1115: a session row's agents and pull request counts as an SF Symbol plus a number (the Agent Sessions sidebar
 /// row and the session header), their words for VoiceOver, the fit at every UI scale and the ViewThatFits order; the

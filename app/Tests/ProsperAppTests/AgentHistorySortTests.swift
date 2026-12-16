@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1347: History is sorted as dch's picker does (picker.c pk_hcmp at v1.78.0): pinned first, then the rest, each by
 /// the shown title, case folded, digit runs by value; the cap (50 names) keeps the newest, the sort comes after.

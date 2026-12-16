@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1451: a PR chip, in an Agent Sessions row and in the island's card, wears the "Needs input" badge's amber: its text
 /// is the badge's (agentStateColor(.blocked)) and its fill the badge's 0.14 wash of it, read back from an offscreen render

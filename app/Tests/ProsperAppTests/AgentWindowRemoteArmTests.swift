@@ -2,6 +2,7 @@ import AppKit
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1330 (R836-q1): a remote attach takes the session from the device holding it (dch exit 5 there), so it starts only
 /// from the human: a click, a keyboard pick, Attach or Reconnect. A window show, a restored target, a row dropped and

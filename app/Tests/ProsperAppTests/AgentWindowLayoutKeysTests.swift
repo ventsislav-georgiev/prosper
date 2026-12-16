@@ -2,6 +2,7 @@ import AppKit
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #901 B3 step 3 (spec 8.1, 12.1, 12.2, 15.0; OQ-128 default; R901-s2-q1): ⌃1…⌃9 and ⌃Tab switch layouts through
 /// `AgentsNSWindow.layoutKey` (what sendEvent calls), gate on only; ⌘1…⌘9 stay #1110's row jump. Offscreen only: every

@@ -8,6 +8,7 @@
 // disabled install has no panel, no timer and never forks dch.
 
 import AppKit
+import ProsperDCH
 import ProsperEngineKernel
 import os
 import ProsperHelperProtocol

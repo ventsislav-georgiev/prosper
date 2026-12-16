@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 // #2000: Codex 0.167's approval overlay on the island card. Screens are dch v1.185.0's
 // tests/detect_codex_test.py rows (strings of openai/codex rust-v0.167.2) and tests/fake_codex_tui.py's dialog.

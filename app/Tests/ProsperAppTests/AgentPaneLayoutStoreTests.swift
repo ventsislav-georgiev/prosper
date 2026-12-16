@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #831 Phase A (spec v3.1 §14.1): `resolve` and the lastLive map (4.1, 4.1a), and the layout store blob
 /// (8.1, 8.2). Pure values only: no defaults are read or written, nothing runs.

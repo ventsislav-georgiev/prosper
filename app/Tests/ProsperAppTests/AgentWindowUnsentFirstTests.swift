@@ -1,6 +1,7 @@
 import XCTest
 @testable import ProsperEngineKernel
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #847 D2.3, #1471 b (R1471a-m1): the unsent first message's notice over the terminal. Pure rows: the shown line and
 /// the bytes Send writes. No window, no pasteboard, no terminal, no dch. The model and window rows are below (D1).

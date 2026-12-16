@@ -6,6 +6,7 @@ import IOSurface
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #822 P1: the Agent Sessions window's terminal. The controller runs on fakes (a recorded spawn,
 /// a fake screen, an injected clock); the view is a real libghostty surface in a window that is

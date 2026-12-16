@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1324 (step 2B): History lists other machines' records from `dch --history --json --remote` with their host, and
 /// Resume brings one back there with `dch --host <h> --revive <file>.json --json`. Fakes only: JSON fixtures handed to

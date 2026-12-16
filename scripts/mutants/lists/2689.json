@@ -1,0 +1,76 @@
+{
+ "entry": 2689,
+ "filter": "DCHTargetTests",
+ "mutants": [
+  {
+   "name": "m-session-fresh-init",
+   "file": "app/Sources/ProsperDCH/AgentSession.swift",
+   "old": "                 fresh: Bool = true, model:",
+   "new": "                 fresh: Bool = false, model:",
+   "expect": "killed"
+  },
+  {
+   "name": "m-row-init-swap",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
+   "old": "(self.questions, self.schedules) = (questions, schedules)",
+   "new": "(self.questions, self.schedules) = (schedules, questions)",
+   "expect": "killed"
+  },
+  {
+   "name": "m-pr-draft-init",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
+   "old": "threadsTotal: Int? = nil, draft: Bool = false,",
+   "new": "threadsTotal: Int? = nil, draft: Bool = true,",
+   "expect": "killed"
+  },
+  {
+   "name": "m-model-cap-forward",
+   "file": "app/Sources/ProsperApp/AgentWindow/AgentModelEffort.swift",
+   "old": "static let maxModelLength = DchModelLimits.maxModelLength",
+   "new": "static let maxModelLength = 127",
+   "expect": "killed"
+  },
+  {
+   "name": "m-sg-validname-forward",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "static func validName(_ name: String) -> Bool { DchGroupName.validName(name) }",
+   "new": "static func validName(_ name: String) -> Bool { !name.isEmpty }",
+   "expect": "killed"
+  },
+  {
+   "name": "m-sg-namekey-forward",
+   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "old": "static func nameKey(_ name: String) -> String { DchGroupName.nameKey(name) }",
+   "new": "static func nameKey(_ name: String) -> String { name }",
+   "expect": "killed"
+  },
+  {
+   "name": "m-row-groupname-unchecked",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
+   "old": "return DchGroupName.validName(s) ? s : \"\"",
+   "new": "return s",
+   "expect": "killed"
+  },
+  {
+   "name": "m-dch-public",
+   "file": "app/Sources/ProsperDCH/DchNames.swift",
+   "old": "package enum DchModelLimits {",
+   "new": "public enum DchModelLimits {",
+   "expect": "killed"
+  },
+  {
+   "name": "m-dch-imports-appkit",
+   "file": "app/Sources/ProsperDCH/DchNames.swift",
+   "old": "import Foundation\n",
+   "new": "import Foundation\nimport AppKit\n",
+   "expect": "killed"
+  },
+  {
+   "name": "m-pkg-extra-dep",
+   "file": "app/Package.swift",
+   "old": "dependencies: [\"ProsperEngineKernel\", .product(name: \"ProsperCore\", package: \"Core\")]",
+   "new": "dependencies: [\"ProsperEngineKernel\", \"SMCKit\", .product(name: \"ProsperCore\", package: \"Core\")]",
+   "expect": "killed"
+  }
+ ]
+}

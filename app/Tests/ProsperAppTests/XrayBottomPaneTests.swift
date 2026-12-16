@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2066: the X-ray drawer's bottom pane: a height fraction (default 0.5, #2201) remembered per Mac, clamped on read, stored once
 /// at a drag's end, folded to its strip near the strip, reset by a double-click; the X-ray content above keeps 120 pt; the

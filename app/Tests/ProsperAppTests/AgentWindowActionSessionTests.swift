@@ -1,6 +1,7 @@
 import Combine
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1202 (R899-7, R1193-2): Agent Sessions panes. An action runs on the focused pane resolved at action time, never on
 /// the session the input last followed; a dropped transcript model starts the next session clean; the focused pane

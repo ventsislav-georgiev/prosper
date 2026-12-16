@@ -1,4 +1,5 @@
 import Darwin
+import ProsperDCH
 import ProsperEngineKernel
 import Foundation
 import Network

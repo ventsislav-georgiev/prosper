@@ -2,6 +2,7 @@ import AppKit
 @testable import ProsperEngineKernel
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1566 (X-ray phase F): Cmd-K's `dch --xray <n> --clear --json` beside the local clear, and the panel header's corpus
 /// label as dch's view words it. Fakes only: the XrayPanels.run recorder, XrayFollowTests.Fake through the follow seam,

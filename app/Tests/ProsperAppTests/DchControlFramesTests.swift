@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #591: the phone's history 0x0b, revive 0x0c, restart 0x0d and stop 0x0e frames,
 /// machineInfoResp's "ops". Every dch call goes through a fake: the reads return

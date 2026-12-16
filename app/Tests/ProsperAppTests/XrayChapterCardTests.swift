@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1472: X-ray in Terminal mode (no transcript to jump in): a Prompts or Responses row (a click, or Return: the row's
 /// Button action, XrayPromptRowView) and the memory card's "Read the prompt" open the chapter card through the window's

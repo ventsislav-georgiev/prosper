@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #822 P1: Transcript | Terminal in the Agent Sessions window. Terminal is the default for a live session,
 /// Transcript remembered per session name, rows with nothing to attach shown as Transcript,

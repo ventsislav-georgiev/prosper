@@ -4,6 +4,7 @@ import GhosttyTerminal
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1568 (X-R a, plan 905 phase G): grid marks and Cmd-click on a remote row, keyed "host:name". A fake follow
 /// (XrayFollowTests.Fake) gives the marks, a fake dch runner (XrayRefRunTests.Run) records each argv, a fake `--requests`

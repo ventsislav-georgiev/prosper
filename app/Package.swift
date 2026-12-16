@@ -129,6 +129,13 @@ let package = Package(
             name: "ProsperEngineKernel",
             dependencies: [.product(name: "ProsperCore", package: "Core")]
         ),
+        // #2689 (docs/prosper-as-library.md section 3 step 5, phase 5b): the DCH component, an internal target (no
+        // product; `package` access). The kernel and ProsperCore only: never AppKit, SwiftUI or ProsperApp
+        // (DCHTargetTests pins that).
+        .target(
+            name: "ProsperDCH",
+            dependencies: ["ProsperEngineKernel", .product(name: "ProsperCore", package: "Core")]
+        ),
         // The actual app.
         .executableTarget(
             name: "ProsperApp",
@@ -145,6 +152,8 @@ let package = Package(
                 "LuaRuntime",
                 // #2643: the engine (docs/prosper-as-library.md section 3 step 4).
                 "ProsperEngineKernel",
+                // #2689: the DCH component (section 3 step 5, phase 5b).
+                "ProsperDCH",
                 "ProsperHelperProtocol",
                 "CCPoolKeeperCore",
                 "StatsCore",
@@ -250,7 +259,7 @@ let package = Package(
         // LLM + network + GUI paths are not covered here (require model/Metal).
         .testTarget(
             name: "ProsperAppTests",
-            dependencies: ["ProsperApp", "ProsperEngineKernel", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
+            dependencies: ["ProsperApp", "ProsperEngineKernel", "ProsperDCH", "LuaRuntime", "CLua", "ProsperExtensionBrokerCore",
                            .product(name: "ProsperExtensionKit", package: "ExtensionKit"),
                            .product(name: "ProsperCore", package: "Core")]
         ),

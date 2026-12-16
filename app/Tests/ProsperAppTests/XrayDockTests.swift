@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2055 (phase A): the X-ray drawer docks beside the terminal, which makes room (the default; overlay is a setting), the
 /// terminal resizes once per drag, a session newly shown can open with its drawer, and each session keeps its drawer's

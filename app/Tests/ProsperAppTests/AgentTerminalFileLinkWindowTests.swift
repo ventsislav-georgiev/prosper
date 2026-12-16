@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1480 b: through the window model, a relative file link resolves against the live session's folder; a remote
 /// session opens no path at all. Fake files in a scratch folder; the viewer is a recorder, never a window.

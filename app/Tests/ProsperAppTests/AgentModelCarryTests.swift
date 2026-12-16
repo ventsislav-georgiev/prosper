@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1372: the model and effort of a session with a very large transcript. Every file here is a sparse fake through
 /// the IO seam (a closure over a short tail, nothing on disk); no real transcript is read, no dch runs.

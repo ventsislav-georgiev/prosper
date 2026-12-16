@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #798 Agent window B: the input box, interrupt and native prompt answers, plus the
 /// QA #626 follow-ups. Every dch call is a fake (a small simulation of Claude Code's

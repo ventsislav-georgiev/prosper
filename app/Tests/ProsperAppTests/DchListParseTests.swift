@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// The session list feeds the phone's UI, including each agent's state. dch 1.4
 /// answers `--ls-json`; older binaries only have `-lj`'s TSV, so both shapes must

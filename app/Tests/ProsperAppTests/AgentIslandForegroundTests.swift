@@ -1,6 +1,7 @@
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1135: dch 1.63's `claude_foreground` on an --ls-json row. False (Claude suspended or in the background, a
 /// shell reads what is typed) is treated as #935 treats a row naming no Claude Code: Always allow types nothing,

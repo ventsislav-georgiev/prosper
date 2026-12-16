@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2125 (item 2): AgentPaneTerminalColumn and AgentUnfocusedPane take the model's values they draw (Inputs, compared by
 /// `==`, drawn with .equatable() by AgentPaneArea) instead of observing the whole model, so a session switch or a pane

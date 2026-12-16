@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1378: the Agent Sessions window's style (Standard, No title bar, Borderless; Borderless's rounded corners) and the
 /// drag area behind the sidebar title row and the session header. Offscreen only: every window is built and never shown,

@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import SwiftUI
 
 // #1418 (#1356 step 4, spec 5.1): clickable refs. Each ref dch marks `underline` gets a dotted underline and a

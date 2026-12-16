@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// Claude Code Bash permission, read with dch --read from the #475 probe session.
 private let bashScreen = """

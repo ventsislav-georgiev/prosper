@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 private final class KitBox<T>: @unchecked Sendable { var v: T? }
 

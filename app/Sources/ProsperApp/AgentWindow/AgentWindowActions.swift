@@ -1,4 +1,5 @@
 import AppKit
+import ProsperDCH
 import Foundation
 
 // #798 Agent window B: talk to the selected session from the window. A message

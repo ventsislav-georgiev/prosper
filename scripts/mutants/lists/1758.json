@@ -123,7 +123,7 @@
   },
   {
    "name": "namekey-case",
-   "file": "app/Sources/ProsperApp/AgentIsland/AgentIslandModel.swift",
+   "file": "app/Sources/ProsperDCH/DchNames.swift",
    "old": "name.trimmingCharacters(in: .whitespaces).lowercased() }",
    "new": "name.trimmingCharacters(in: .whitespaces) }",
    "expect": "killed"

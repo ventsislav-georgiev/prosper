@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1376: Ghostty's macOS text keybinds in the Agent Sessions terminal, as in standalone Ghostty: Cmd-Backspace sends ^U
 /// (line kill), Cmd-Left/Right ^A/^E, Option-Left/Right ESC b / ESC f. Real libghostty on AgentTerminalTests' offscreen

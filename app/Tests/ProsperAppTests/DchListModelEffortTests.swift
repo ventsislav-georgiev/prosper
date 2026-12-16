@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1519 (P4 of #1192): the phone list row's "model" and "effort" (only where the Mac's badges would show them:
 /// AgentIslandRowDetails.modelEffort against Preferences' Default model and effort) and "activity" (epoch seconds

@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2526: where a new session or shell starts. The picker (AgentNewSession.startFolder) is pure: folders are fakes under
 /// /Users/example with an injected `exists`, and one row uses a temp dir with the real folder check. The Settings rows

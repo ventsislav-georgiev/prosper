@@ -2,6 +2,7 @@ import Network
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #987: the global ceiling on live 0x2e streams. Fakes only: a hub on a manual clock, in-memory
 /// sinks, a DchConnection with its send seam; no listener, no dch.

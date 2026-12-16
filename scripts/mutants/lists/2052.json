@@ -4,7 +4,7 @@
  "mutants": [
   {
    "name": "2052-output-relative",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "guard let p = v as? String, p.hasPrefix(\"/\"), ",
    "new": "guard let p = v as? String, ",
    "expect": "killed",
@@ -12,7 +12,7 @@
   },
   {
    "name": "2052-output-nul",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": ", !p.utf8.contains(0) else { return nil }",
    "new": " else { return nil }",
    "expect": "killed",
@@ -20,7 +20,7 @@
   },
   {
    "name": "2052-output-pathmax",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "p.utf8.count <= Int(PATH_MAX), ",
    "new": "",
    "expect": "killed",
@@ -28,7 +28,7 @@
   },
   {
    "name": "2052-pgid-range",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "pgid = int(o[\"pgid\"]).flatMap { (1...Int(Int32.max)).contains($0) ? $0 : nil }",
    "new": "pgid = int(o[\"pgid\"])",
    "expect": "killed",

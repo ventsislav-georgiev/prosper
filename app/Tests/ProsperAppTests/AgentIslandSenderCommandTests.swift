@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1332 (N937-a, b, c): the signal sender's command as outside data. Fake end strings only; no dch runs, no row is
 /// hosted or shown (the tooltip is read by value and its modifier is pinned in the source).

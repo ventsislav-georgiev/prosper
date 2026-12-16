@@ -3,6 +3,7 @@ import os
 import ProsperCore
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2639 (docs/prosper-as-library.md section 2.4, step 1a): the engine folders' Application Support paths and bundled
 /// tools come from EngineHost.current. The default is today's values; an injected host moves each one; and no engine
@@ -1119,10 +1120,10 @@ final class EngineHostTests: XCTestCase {
     /// #2642 (engine step 2): the session backend and the session model, poller, feed and dch command files it reads build
     /// without UI: none imports AppKit, SwiftUI or Cocoa, and none names a UI-only type. Comments and string contents are
     /// stripped first (uiFreeCode), so a doc line or a label never trips it.
-    static let uiFreeFiles = ["SessionBackend/SessionBackend.swift", "AgentIsland/AgentSession.swift",
+    static let uiFreeFiles = ["SessionBackend/SessionBackend.swift", "../ProsperDCH/AgentSession.swift",   // #2689: ProsperDCH
                               "AgentIsland/AgentIslandPoller.swift", "AgentIsland/SessionFeed.swift",
                               "AgentIsland/AgentIslandCommands.swift", "AgentIsland/AgentIslandActions.swift",
-                              "Server/DchCommand.swift", "Server/DchListRow.swift"]
+                              "Server/DchCommand.swift", "../ProsperDCH/DchListRow.swift"]
     static let uiOnlyNames = #"\b(NSView|NSWindow|NSColor|Color|View|AgentTerminalController|XrayPanels|AgentIslandController)\b"#
     static let uiImport = #"(?m)^\s*(@\w+\s+)*import\s+(\w+\s+)?(AppKit|SwiftUI|Cocoa)\b"#
 

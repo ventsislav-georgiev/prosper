@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #847: the New session form's pure rules: the name check, the free name, the folder, the argv.
 final class AgentNewSessionTests: XCTestCase {

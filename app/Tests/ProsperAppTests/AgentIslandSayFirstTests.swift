@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #847 P1d (#1369): the controller's sayFirst, a new session's first message typed with `--say`. No test runs dch:
 /// the io is a fake recording every read and say, the pause a recorder that moves an injected clock (no real wait),

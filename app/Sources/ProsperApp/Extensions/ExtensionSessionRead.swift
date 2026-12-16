@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperExtensionKit
 
 // #2671 (Atrium port GAP-6): sessions.read {name, recent}, one plain-text read of a live session's last lines, so an

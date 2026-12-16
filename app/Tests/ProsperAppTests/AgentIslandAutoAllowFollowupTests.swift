@@ -1,6 +1,7 @@
 import os
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #927: follow-ups of #755 in the Always allow path. Every dch call is a fake (FakeIO, copied from
 /// AgentIslandAutoAllowTests); no row reads a real screen, sends a real key, shows the panel or posts to the Worker.

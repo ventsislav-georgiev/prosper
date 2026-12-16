@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #829 Phase 1: Restart agent, Stop and Kill from the window (asked on an inline strip, run by
 /// the island's controller), the island's row and dir texts shown in the window, the input lock

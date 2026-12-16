@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2272: every way of starting a session ends with the new session's terminal as the window's first responder once its
 /// pane shows and its client is live: the form's Start (a shell command too), the form's New shell, ⇧⌘N, the title

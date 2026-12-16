@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1759 (#1755 phase C): one Agent Sessions sidebar section and one Agent Island tab per session group with sessions,
 /// in list order, titled with the group's name; a section folds by its group's id. Offscreen only: models and stores

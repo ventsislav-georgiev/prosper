@@ -12,7 +12,7 @@
   },
   {
    "name": "2159-bool-accepted",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "static func schedulesCount(_ v: Any?) -> Int? { questionsCount(v)",
    "new": "static func schedulesCount(_ v: Any?) -> Int? { (v as? Int).flatMap { $0 >= 0 ? $0 : nil }",
    "expect": "killed",

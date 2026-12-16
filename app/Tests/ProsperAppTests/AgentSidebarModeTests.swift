@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1379: the Agent Sessions sidebar's modes (Full, Mini's rail, Slide's hidden sidebar that slides in at the window's left
 /// edge or is pinned by Control-Command-S). Offscreen only: every window is built and never shown, ordered in or made key;

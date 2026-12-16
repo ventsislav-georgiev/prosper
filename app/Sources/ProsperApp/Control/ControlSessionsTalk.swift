@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 import ProsperEngineKernel
 
 /// #1839: talk to a running session over the control channel: sessions.say (the window composer's send),

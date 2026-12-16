@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1069 (OQ-97 picks): the History X says a pinned older record stays (QA #743 INFO-2), and the row's two resume
 /// icons differ in shape and in words (QA #742 INFO-1). Pure functions and offscreen renders only: no window is

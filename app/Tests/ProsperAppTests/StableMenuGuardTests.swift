@@ -4,6 +4,7 @@ import Combine
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1540: a SwiftUI Menu whose parent redraws on a periodic publish closes its open submenu about a second after it
 /// opens (#1466 fixed it for the sidebar "..." only). Every Menu under a ticking parent is a StableMenu; this guard

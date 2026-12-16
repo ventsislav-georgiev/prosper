@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1271: every text the Agent Sessions sidebar's SELECTED row draws clears 4.5:1 over the selected fill (the accent at
 /// 0.14 over the sidebar, NeonSelectedRowFill) on every bundled theme, and the drawn colour is read back from an offscreen

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2066 (operator 2026-11-27: "drop the popups"): the pane header's agents, shells and open PRs count groups open the
 /// window's one drawer for that pane's session, at their bottom tab, unfolded; buttons for VoiceOver with the count words

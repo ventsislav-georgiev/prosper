@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1351 (#1346 P3a): the X-ray panel's Tasks tab. Offscreen only: no window is shown, ordered front or made key; key
 /// events are built and handed to the pure route or the window's own perform, never posted; the dch reads go through a

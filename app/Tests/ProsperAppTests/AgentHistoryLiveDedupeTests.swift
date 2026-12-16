@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1364: a History record whose session is live in its socket dir is not listed while the live row shows (the
 /// window's sections, the island's tab and the phone share AgentIsland.cappedHistory). It comes back, pin and all,

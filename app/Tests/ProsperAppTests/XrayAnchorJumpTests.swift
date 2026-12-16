@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #1352 (#1346 design 3.3): a task row or a memory's "Read the prompt" jumps to the block of dch's anchor
 /// f<inode>:<offset>. A fake transcript in tempDir() read inline by a standalone model (JumpFixture: no watch, no timer,

@@ -20,7 +20,7 @@
   },
   {
    "name": "2221-rib-any-number",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "guard let n = v as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }",
    "new": "guard let n = v as? NSNumber else { return nil }",
    "expect": "killed",
@@ -44,7 +44,7 @@
   },
   {
    "name": "2222-viewing-no-cap",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "!s.isEmpty, s.count <= maxViewing, OutsideText",
    "new": "!s.isEmpty, OutsideText",
    "expect": "killed",
@@ -52,7 +52,7 @@
   },
   {
    "name": "2222-viewing-unsafe",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": ", OutsideText.shown(s, max: maxViewing) == s else { return nil }",
    "new": " else { return nil }",
    "expect": "killed",
@@ -60,7 +60,7 @@
   },
   {
    "name": "2222-viewing-empty",
-   "file": "app/Sources/ProsperApp/Server/DchListRow.swift",
+   "file": "app/Sources/ProsperDCH/DchListRow.swift",
    "old": "guard let s = v as? String, !s.isEmpty, s.count",
    "new": "guard let s = v as? String, s.count",
    "expect": "killed",

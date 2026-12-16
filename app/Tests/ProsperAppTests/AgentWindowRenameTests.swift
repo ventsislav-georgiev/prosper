@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #829 Phase 3 (G4): Rename from the window. The header title turns into a field in its own slot;
 /// Return saves through the island's controller (dch -m), Esc and focus loss cancel; the window's

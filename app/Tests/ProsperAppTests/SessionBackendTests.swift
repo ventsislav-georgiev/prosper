@@ -1,5 +1,6 @@
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 private final class OffMainBox<T>: @unchecked Sendable { var v: T? }
 

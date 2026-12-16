@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 @testable import ProsperApp
+@testable import ProsperDCH
 
 /// #2149 (operator: "when i drag and drop a session to another group, switch its group, right now dragging and dropping a
 /// session works only in the panes"): a row (or a session pane's header) dropped on a sidebar group or the plain Sessions
