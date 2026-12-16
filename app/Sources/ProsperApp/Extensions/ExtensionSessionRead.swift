@@ -20,6 +20,16 @@ struct ExtensionSessionRead: Sendable {
     static let argsMessage = "sessions.read needs {name, recent}: name a session name, recent a whole number (clamped to 1...500)"
     static let noLiveSession = "no live session of this Mac has that name"
     static let unreadMessage = "dch did not answer the read"
+    static let busyMessage = "one sessions.read at a time per extension: the previous read has not returned yet"
+
+    /// The extensions with a read in flight, shared by every call of the one ExtensionSessionRead the host builds.
+    final class InFlight: @unchecked Sendable {
+        private let lock = NSLock()
+        private var holders: Set<String> = []
+        /// Takes `id`'s slot; false when it already holds one.
+        func take(_ id: String) -> Bool { lock.withLock { holders.insert(id).inserted } }
+        func release(_ id: String) { _ = lock.withLock { holders.remove(id) } }
+    }
 
     static let liveRead: Read = { key, recent in
         await ControlSessionsRead.boundedRead(key, extra: ["--recent", String(recent)], outputLimit: ExtensionSessionRead.readOutputLimit)
@@ -29,6 +39,7 @@ struct ExtensionSessionRead: Sendable {
     let audit: ExtensionAuditLog?
     let sessions: ExtensionTerminalSessions
     let read: Read
+    let inFlight = InFlight()
 
     init(grants: ExtensionGrantStore, audit: ExtensionAuditLog?, sessions: ExtensionTerminalSessions,
          read: @escaping Read = ExtensionSessionRead.liveRead) {
@@ -52,7 +63,8 @@ struct ExtensionSessionRead: Sendable {
 
     /// `sessions.read {name, recent}` -> `{name, text, truncated}` or a typed error, in this order: the arguments
     /// (failed), a live session of this Mac named exactly `name` (not_found: none, two in different socket dirs, or a
-    /// remote one), its terminal.read scope (out_of_scope), then the read (failed when dch did not answer; not a
+    /// remote one), its terminal.read scope (out_of_scope), this extension's one read in flight (rate_limited: a read of
+    /// its own has not returned; the slot is taken only here and released on every exit of the read), then the read (failed when dch did not answer; not a
     /// refusal, no audit line).
     func serve(_ request: Request, _ holder: GrantHolder) async -> Reply.Outcome {
         let op = request.op.rawValue
@@ -66,6 +78,10 @@ struct ExtensionSessionRead: Sendable {
         guard scope.covers(target.subject) else {
             return refuse(holder, op, session: name, .outOfScope, "the session is outside the grant's scope")
         }
+        guard inFlight.take(holder.id) else {
+            return refuse(holder, op, session: name, .rateLimited, Self.busyMessage)
+        }
+        defer { inFlight.release(holder.id) }
         guard let data = await read(target.key, recent) else {
             return .failure(ReplyError(code: .failed, message: Self.unreadMessage))
         }

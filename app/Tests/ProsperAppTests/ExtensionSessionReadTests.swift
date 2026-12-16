@@ -194,6 +194,123 @@ final class ExtensionSessionReadTests: XCTestCase {
         XCTAssertEqual(r.fake.asked.last?.recent, 10)
     }
 
+    // MARK: one read in flight per extension
+
+    /// A read seam that holds each call open until `finish` answers it; `started` counts calls that reached it.
+    private final class HeldRead: @unchecked Sendable {
+        private let lock = NSLock()
+        private var waiting: [CheckedContinuation<Data?, Never>] = []
+        private var _started = 0
+        var started: Int { lock.withLock { _started } }
+        func read(_ key: AgentSessionKey, _ recent: Int) async -> Data? {
+            await withCheckedContinuation { c in lock.withLock { _started += 1; waiting.append(c) } }
+        }
+        /// Answers the oldest held call.
+        func finish(_ out: Data?) {
+            let c: CheckedContinuation<Data?, Never>? = lock.withLock { waiting.isEmpty ? nil : waiting.removeFirst() }
+            c?.resume(returning: out)
+        }
+        func waitStarted(_ n: Int, within seconds: TimeInterval = 5) async {
+            let deadline = Date().addingTimeInterval(seconds)
+            while started < n, Date() < deadline { try? await Task.sleep(nanoseconds: 5_000_000) }
+        }
+    }
+
+    /// One sessions.read {name, recent 50} served in its own task (only Sendable values cross into it).
+    private static func serving(_ reads: ExtensionSessionRead, _ holder: GrantHolder, _ name: String) -> Task<Reply.Outcome, Never> {
+        let req = Request(id: "1", op: .sessionsRead, args: .object(["name": .string(name), "recent": .int(50)]))
+        return Task { await reads.serve(req, holder) }
+    }
+
+    private func heldRig() -> (Rig, HeldRead) {
+        let base = rig()
+        let held = HeldRead()
+        let sessions = FakeSessions(live: ["api": Self.target("api", groups: ["work"]), "api-qa": Self.target("api-qa", groups: ["qa"]),
+                                           "api-remote": Self.target("api-remote", dir: "@other-mac")])
+        let reads = ExtensionSessionRead(grants: base.store, audit: base.audit, sessions: sessions,
+                                         read: { key, recent in await held.read(key, recent) })
+        return (Rig(reads: reads, fake: base.fake, store: base.store, audit: base.audit, holder: base.holder), held)
+    }
+
+    /// A second read while the first is held is rate_limited (audited); once the first returns data, or returns nil
+    /// (failed), a new read is served.
+    func testASecondReadWhileOneIsInFlightIsRateLimited() async {
+        let (r, held) = heldRig()
+        let first = Self.serving(r.reads, r.holder, "api")
+        await held.waitStarted(1)
+        XCTAssertEqual(held.started, 1)
+        // The checks come before the slot: while the first is held, a refused call keeps its own answer.
+        let missing = await ask(r, "nope")
+        XCTAssertEqual(code(missing), .notFound)
+        XCTAssertTrue(r.store.setScope(r.holder, .terminalRead, .names(["api"])))
+        let scoped = await ask(r, "api-qa")
+        XCTAssertEqual(code(scoped), .outOfScope, "out_of_scope is answered before the slot")
+        XCTAssertTrue(r.store.setScope(r.holder, .terminalRead, .all))
+        // Under a mutant with no limit the second call reaches the held read: bound it so the row fails, not hangs.
+        let secondTask = Self.serving(r.reads, r.holder, "api-qa")
+        await held.waitStarted(2, within: 1)
+        if held.started >= 2 { held.finish(Data("x".utf8)); held.finish(nil) }
+        let second = await secondTask.value
+        XCTAssertEqual(code(second), .rateLimited)
+        if case .failure(let e) = second { XCTAssertEqual(e.message, ExtensionSessionRead.busyMessage) }
+        XCTAssertEqual(held.started, 1, "the refused call reads nothing")
+        XCTAssertEqual(r.audit.read(ext: ext, limit: 100).filter { $0.outcome == "refused" }.map(\.detail).contains("rate_limited"), true)
+        held.finish(Data("x".utf8))
+        let firstOut = await first.value
+        XCTAssertTrue(value(firstOut) != nil)
+
+        let third = Self.serving(r.reads, r.holder, "api")
+        await held.waitStarted(2)
+        XCTAssertEqual(held.started, 2, "after a read with data, a new one runs")
+        held.finish(nil)
+        let thirdOut = await third.value
+        XCTAssertEqual(code(thirdOut), .failed)
+
+        let fourth = Self.serving(r.reads, r.holder, "api")
+        await held.waitStarted(3)
+        XCTAssertEqual(held.started, 3, "after a failed read, a new one runs")
+        held.finish(Data("y".utf8))
+        let fourthOut = await fourth.value
+        XCTAssertTrue(value(fourthOut) != nil)
+    }
+
+    /// Two extensions each hold their own slot: both read at once.
+    func testTwoExtensionsCanEachReadAtOnce() async {
+        let (r, held) = heldRig()
+        let other = GrantHolder(id: "com.example.other", trusted: true, isSystem: false, requested: [.terminalRead])
+        XCTAssertTrue(r.store.setGrant(other, .terminalRead, true))
+        let first = Self.serving(r.reads, r.holder, "api")
+        await held.waitStarted(1)
+        let second = Self.serving(r.reads, other, "api")
+        await held.waitStarted(2)
+        XCTAssertEqual(held.started, 2, "another extension's read is not held up")
+        held.finish(Data("a".utf8))
+        held.finish(Data("b".utf8))
+        let a = await first.value
+        let b = await second.value
+        XCTAssertTrue(value(a) != nil)
+        XCTAssertTrue(value(b) != nil)
+    }
+
+    /// A refused call (bad args, not_found, out_of_scope) never takes the slot: the next good read runs.
+    func testARefusedCallNeverTakesTheSlot() async {
+        let (r, held) = heldRig()
+        XCTAssertTrue(r.store.setScope(r.holder, .terminalRead, .names(["api"])))
+        let bad = await ask(r, recent: .string("x"))
+        XCTAssertEqual(code(bad), .failed)
+        let missing = await ask(r, "nope")
+        XCTAssertEqual(code(missing), .notFound)
+        let outside = await ask(r, "api-qa")
+        XCTAssertEqual(code(outside), .outOfScope)
+        XCTAssertEqual(held.started, 0)
+        let good = Self.serving(r.reads, r.holder, "api")
+        await held.waitStarted(1)
+        XCTAssertEqual(held.started, 1, "no refusal left the slot taken")
+        held.finish(Data("z".utf8))
+        let out = await good.value
+        XCTAssertTrue(value(out) != nil)
+    }
+
     // MARK: wiring (XPC glue and the live read, which no row runs)
 
     /// The app host serves sessions.read and feeds refs.changed from the reads that already happen; the live read is

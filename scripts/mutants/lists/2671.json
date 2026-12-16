@@ -1,6 +1,6 @@
 {
  "entry": 2671,
- "filter": "ExtensionSessionReadTests|ExtensionFilesTests/(testRefsChangedPushesOncePerChangeOfASessionsList|testRefsChangedGoesOnlyToFeedFilesHoldersWhoseScopeCoversTheSession|testRefsListsReadFeedsRefsChangedAndTheLastUnsubscribeForgetsTheLists|testTheRefsStoreHandsEachReadToItsListener)|ExtensionLedgerTests/(testABodyIsCutTo8KAtAUTF8Boundary|testLedgerProjectsAnswersEachProjectsNameAndPaths|testLedgerProjectsIsBehindFeedLedgerWithItsOwnRate|testMappingAndOrderOpenFirstThenNewestAsked)|ExtensionXPCModeBTests/testEveryKnownOpHasAGrantRule",
+ "filter": "ExtensionSessionReadTests|ExtensionFilesTests/(testRefsChangedPushesOncePerChangeOfASessionsList|testRefsChangedGoesOnlyToFeedFilesHoldersWhoseScopeCoversTheSession|testRefsListsReadFeedsRefsChangedAndTheLastUnsubscribeForgetsTheLists|testTheRefsStoreHandsEachReadToItsListener|testRefsChangedPushesNothingForARemoteOrDuplicatedName)|ExtensionLedgerTests/(testABodyIsCutTo8KAtAUTF8Boundary|testLedgerProjectsAnswersEachProjectsNameAndPaths|testLedgerProjectsIsBehindFeedLedgerWithItsOwnRate|testMappingAndOrderOpenFirstThenNewestAsked|testLedgerProjectsLeavesOutAliasRows)|ExtensionXPCModeBTests/testEveryKnownOpHasAGrantRule",
  "mutants": [
   {
    "name": "SR1-no-clamp",
@@ -61,7 +61,7 @@
   {
    "name": "RC2-unscoped-push",
    "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
-   "old": "deliver(.refsChanged, session: feeds.session(named: session, rows: feeds.sources.sessionRows())) { _ in data }",
+   "old": "deliver(.refsChanged, session: feeds.session(named: session, rows: rows)) { _ in data }",
    "new": "deliver(.refsChanged, session: nil) { _ in data }",
    "expect": "killed"
   },
@@ -98,6 +98,41 @@
    "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
    "old": "guard takeSlot(holder.id + \"\\u{1}projects\") else {",
    "new": "guard takeSlot(holder.id) else {",
+   "expect": "killed"
+  },
+  {
+   "name": "RC-no-live-row-guard",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionFeeds.swift",
+   "old": "guard ExtensionFiles.onlyIndex(of: session, in: rows.map { $0[\"name\"]?.stringValue ?? \"\" }) != nil else { return }",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "LP4-alias-rows-listed",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionLedger.swift",
+   "old": " WHERE alias_of IS NULL",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "SR8-no-in-flight-limit",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "guard inFlight.take(holder.id) else {",
+   "new": "guard inFlight.take(holder.id) || true else {",
+   "expect": "killed"
+  },
+  {
+   "name": "SR9-no-release",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "defer { inFlight.release(holder.id) }",
+   "new": "",
+   "expect": "killed"
+  },
+  {
+   "name": "SR10-slot-before-scope",
+   "file": "app/Sources/ProsperApp/Extensions/ExtensionSessionRead.swift",
+   "old": "        guard scope.covers(target.subject) else {\n            return refuse(holder, op, session: name, .outOfScope, \"the session is outside the grant's scope\")\n        }\n        guard inFlight.take(holder.id) else {\n            return refuse(holder, op, session: name, .rateLimited, Self.busyMessage)\n        }\n        defer { inFlight.release(holder.id) }\n",
+   "new": "        guard inFlight.take(holder.id) else {\n            return refuse(holder, op, session: name, .rateLimited, Self.busyMessage)\n        }\n        defer { inFlight.release(holder.id) }\n        guard scope.covers(target.subject) else {\n            return refuse(holder, op, session: name, .outOfScope, \"the session is outside the grant's scope\")\n        }\n",
    "expect": "killed"
   }
  ]

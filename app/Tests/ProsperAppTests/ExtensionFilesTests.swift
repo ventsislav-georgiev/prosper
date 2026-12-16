@@ -555,6 +555,26 @@ extension ExtensionFilesTests {
         XCTAssertEqual(typed.refs.first, SessionRef(kind: "pull", value: "#12", defined: false, count: 1))
     }
 
+    /// QA q1724 n1: refs.changed pushes only what refs.list would answer: another Mac's "host:name" read and a name two
+    /// local socket dirs share push nothing, even to an `all` scope; the one live name still pushes.
+    func testRefsChangedPushesNothingForARemoteOrDuplicatedName() throws {
+        let rows: [JSONValue] = [
+            .object(["name": .string("api"), "group": .string("work")]),
+            .object(["name": .string("api-qa"), "group": .string("qa")]),
+            .object(["name": .string("api-qa"), "group": .string("qa")]),
+        ]
+        let r = rig([], rows: rows)
+        let hub = hub(r, holders: [ext: r.holder])
+        let (_, sink) = subscribed(hub, ext)
+        let a = try XCTUnwrap(Self.read([Self.ref("pull", "#7")]))
+        hub.refsDidChange("other-mac:api", a)
+        hub.refsDidChange("api-qa", a)
+        XCTAssertEqual(sink.pushes.count, 0, "a remote or duplicated name pushes nothing")
+        hub.refsDidChange("api", a)
+        XCTAssertEqual(sink.pushes.count, 1)
+        XCTAssertEqual(sink.pushes.last?.data["session"]?.stringValue, "api")
+    }
+
     /// Only a subscriber whose feed.files is held now and whose scope covers the session gets the push; a subscriber
     /// to another event gets none.
     func testRefsChangedGoesOnlyToFeedFilesHoldersWhoseScopeCoversTheSession() throws {

@@ -297,7 +297,7 @@ final class ExtensionLedger: @unchecked Sendable {
         return .success(.object(["rows": .array(rows)]))
     }
 
-    static let projectsQuery = "SELECT name, paths FROM projects ORDER BY name LIMIT ?1"
+    static let projectsQuery = "SELECT name, paths FROM projects WHERE alias_of IS NULL ORDER BY name LIMIT ?1"
 
     /// The projects of the ledger at `path`, by name, at most maxRows: `paths` is the kit's one-per-line text split into
     /// lines, each trimmed, empty ones left out, at most maxProjectPaths, each cut as the other feeds cut strings. nil:

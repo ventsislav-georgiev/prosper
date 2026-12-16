@@ -729,6 +729,10 @@ final class ExtensionFeedHub: @unchecked Sendable {
     /// covers the session, only when the list differs from the last one pushed for it (the compare and the store under
     /// one lock, so two reads with one new list push once). The first read after a subscribe pushes.
     private func sendRefsIfChanged(_ session: String, _ read: XrayRefs) {
+        // Only a session refs.list would answer: exactly one live row of this Mac with that name (not another Mac's
+        // "host:name" read, not a name two socket dirs share).
+        let rows = feeds.sources.sessionRows()
+        guard ExtensionFiles.onlyIndex(of: session, in: rows.map { $0["name"]?.stringValue ?? "" }) != nil else { return }
         let list = ExtensionFiles.rows(read).refs
         let changed: Bool = lock.withLock {
             guard subs.values.contains(where: { $0.events.contains(.refsChanged) }), lastRefs[session] != list else { return false }
@@ -740,7 +744,7 @@ final class ExtensionFeedHub: @unchecked Sendable {
         }
         guard changed else { return }
         let data: JSONValue = .object(["session": .string(session), "refs": .array(list)])
-        deliver(.refsChanged, session: feeds.session(named: session, rows: feeds.sources.sessionRows())) { _ in data }
+        deliver(.refsChanged, session: feeds.session(named: session, rows: rows)) { _ in data }
     }
 
     /// The pool status changed: a coalesced ccpool.changed (at most 1/s).

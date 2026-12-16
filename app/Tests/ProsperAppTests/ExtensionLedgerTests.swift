@@ -667,6 +667,19 @@ extension ExtensionLedgerTests {
         XCTAssertEqual(typed.rows.map(\.name), ["api", "docs"])
     }
 
+    /// QA q1724 r1: an alias row (alias_of set) is not a project: ledger.projects leaves it out.
+    func testLedgerProjectsLeavesOutAliasRows() async throws {
+        let r = rig()
+        let path = makeProjectsLedger([("api", "/Users/example/api")])
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+        XCTAssertEqual(Self.exec(db, "INSERT INTO projects (name, alias_of, created_at) VALUES ('api-old', 'api', '2026-12-01');"), SQLITE_OK)
+        sqlite3_close(db)
+        XCTAssertTrue(r.paths.set(ext, path))
+        let out = await r.ledger.projects(projectsRequest(), r.holder)
+        XCTAssertEqual(projectRows(out), [.object(["name": .string("api"), "paths": .array([.string("/Users/example/api")])])])
+    }
+
     /// Without feed.ledger ledger.projects is not_granted; no path set is failed with the Settings message; a ledger with
     /// no projects table is failed with the one unread message; its rate slot is its own (a ledger.questions in the same
     /// second does not take it), one a second.
