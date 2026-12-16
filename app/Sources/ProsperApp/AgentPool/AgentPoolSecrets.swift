@@ -86,9 +86,12 @@ final class AgentPoolMemorySecrets: AgentPoolSecrets, @unchecked Sendable {
 /// default access group as `SyncKeyStore` (the keychain-access-groups entitlement Prosper already
 /// carries), but per Mac: not synchronizable, this-device-only. See work/871/report.txt section 1.
 struct AgentPoolKeychainSecrets: AgentPoolSecrets {
-    static let service = "eu.illegible.prosper.ccpool"
+    /// #2644: the Keychain service, the host's (PoolConfig.keychainService; Prosper: PoolConfig.prosper()).
+    let service: String
 
-    static func baseQuery(id: String) -> [String: Any] {
+    init(service: String) { self.service = service }
+
+    func baseQuery(id: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -98,9 +101,9 @@ struct AgentPoolKeychainSecrets: AgentPoolSecrets {
         ]
     }
 
-    static func addQuery(id: String, label: String, token: Data) -> [String: Any] {
+    func addQuery(id: String, label: String, token: Data) -> [String: Any] {
         var q = baseQuery(id: id)
-        q[kSecAttrLabel as String] = itemLabel(label)
+        q[kSecAttrLabel as String] = Self.itemLabel(label)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         q[kSecValueData as String] = token
         return q
@@ -109,7 +112,7 @@ struct AgentPoolKeychainSecrets: AgentPoolSecrets {
     /// The name Keychain Access shows for an account's item.
     static func itemLabel(_ label: String) -> String { "Prosper ccpool: \(label)" }
 
-    static func readQuery(id: String) -> [String: Any] {
+    func readQuery(id: String) -> [String: Any] {
         var q = baseQuery(id: id)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -125,12 +128,12 @@ struct AgentPoolKeychainSecrets: AgentPoolSecrets {
     }
 
     func store(token: String, id: String, label: String) throws {
-        let add = Self.addQuery(id: id, label: label, token: Data(token.utf8))
+        let add = addQuery(id: id, label: label, token: Data(token.utf8))
         var status = SecItemAdd(add as CFDictionary, nil)
         if status == errSecDuplicateItem {
             let update: [String: Any] = [kSecValueData as String: Data(token.utf8),
                                          kSecAttrLabel as String: Self.itemLabel(label)]
-            status = SecItemUpdate(Self.baseQuery(id: id) as CFDictionary, update as CFDictionary)
+            status = SecItemUpdate(baseQuery(id: id) as CFDictionary, update as CFDictionary)
         }
         if status == errSecItemNotFound { throw AgentPoolSecretsError.failed(status) }
         try Self.check(status)
@@ -138,25 +141,25 @@ struct AgentPoolKeychainSecrets: AgentPoolSecrets {
 
     func token(id: String) throws -> String? {
         var out: CFTypeRef?
-        let status = SecItemCopyMatching(Self.readQuery(id: id) as CFDictionary, &out)
+        let status = SecItemCopyMatching(readQuery(id: id) as CFDictionary, &out)
         try Self.check(status)
         return (out as? Data).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     func remove(id: String) throws {
-        try Self.check(SecItemDelete(Self.baseQuery(id: id) as CFDictionary))
+        try Self.check(SecItemDelete(baseQuery(id: id) as CFDictionary))
     }
 
     func replace(token: String, id: String, label: String) throws {
         let update: [String: Any] = [kSecValueData as String: Data(token.utf8), kSecAttrLabel as String: Self.itemLabel(label)]
-        let status = SecItemUpdate(Self.baseQuery(id: id) as CFDictionary, update as CFDictionary)
+        let status = SecItemUpdate(baseQuery(id: id) as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound { throw AgentPoolSecretsError.failed(status) }
         try Self.check(status)
     }
 
     func relabel(id: String, label: String) throws {
         let update: [String: Any] = [kSecAttrLabel as String: Self.itemLabel(label)]
-        let status = SecItemUpdate(Self.baseQuery(id: id) as CFDictionary, update as CFDictionary)
+        let status = SecItemUpdate(baseQuery(id: id) as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound { throw AgentPoolSecretsError.failed(status) }
         try Self.check(status)
     }

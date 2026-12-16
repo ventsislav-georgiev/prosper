@@ -1006,10 +1006,13 @@ final class EngineHostTests: XCTestCase {
     /// The tool sites no row can run (each returns nil under XCTest, and stays so) read the host's tools.
     func testTheXCTestGuardedToolSitesReadTheHost() throws {
         let sources = Dictionary(try engineSources().map { ($0.name, $0.text) }, uniquingKeysWith: { a, _ in a })
+        // #2644: Prosper's PoolConfig reads them (the pool's production(_:) takes the config, no tool lookup of its own).
         let runtime = try XCTUnwrap(sources["AgentPool/AgentPoolRuntime.swift"])
-        XCTAssertTrue(runtime.contains("let tools = EngineHost.current.tools"))
-        XCTAssertTrue(runtime.contains("let keeperExe = tools.poolKeeper.path"))
-        XCTAssertTrue(runtime.contains("launcherPath: tools.poolLauncher?.path)"))
+        XCTAssertFalse(runtime.contains("EngineHost.current.tools"), "the pool reads no tool path itself")
+        let prosper = try XCTUnwrap(sources["AgentPool/AgentPoolProsperHost.swift"])
+        XCTAssertTrue(prosper.contains("static func prosper(host: EngineHost = .current) -> PoolConfig"))
+        XCTAssertTrue(prosper.contains("let keeperExe = tools.poolKeeper.path"))
+        XCTAssertTrue(prosper.contains("launcherPath: tools.poolLauncher?.path)"))
         let island = try XCTUnwrap(sources["AgentIsland/AgentIslandController.swift"])
         XCTAssertTrue(island.contains(#"guard NSClassFromString("XCTestCase") == nil, let p = EngineHost.current.tools.dch?.path,"#))
     }

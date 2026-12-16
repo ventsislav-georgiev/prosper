@@ -21,7 +21,9 @@ final class DCHTargetTests: XCTestCase {
     static let movedFiles = ["AgentIslandPoller.swift", "AgentRemoteFollow.swift", "AgentSession.swift", "DchCommand.swift",
                              "DchListRow.swift", "SessionFeed.swift"]
     static let dchFiles = ["AgentIslandPoller.swift", "AgentRemoteFollow.swift", "AgentSession.swift", "DchBackends.swift",
-                           "DchCommand.swift", "DchListRow.swift", "DchNames.swift", "LoginPath.swift", "SessionFeed.swift"]
+                           "DchCommand.swift", "DchListRow.swift", "DchNames.swift", "LoginPath.swift",
+                           "SessionEnvContributor.swift",   // #2644: DCH's env port, out of AgentIslandController.swift
+                           "SessionFeed.swift"]
 
     private func files() throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: Self.dchDir, includingPropertiesForKeys: nil)

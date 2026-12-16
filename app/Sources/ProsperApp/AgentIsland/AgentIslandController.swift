@@ -42,16 +42,8 @@ private final class FirstClickHostingView<V: View>: NSHostingView<V> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// spec 6.1 (#871, #872): one piece of a new session's env, a pure function of the session's command (argv as the
-/// person gave it, before dch's naming) and the env so far. Applied in order after spawnEnv's strip, on the --spawn
-/// runner's queue (DispatchQueue.global), never main.
-typealias SessionEnvContributor = @Sendable (_ argv: [String], _ env: [String: String]) -> [String: String]
-/// #1499: the --revive flags (`--unset K`, `--env K=V`) that carry a command's routing past dch's login-shell env.
-typealias ReviveEnvFlags = @Sendable (_ argv: [String]) -> [String]
-/// #2031: the Codex --revive/--restart words for records' argvs (one, or a Restart all dir's Codex rows).
-typealias CodexReviveFlags = @Sendable (_ argvs: [[String]]) -> [String]
-/// #2009: a new session's command with words added after argv[0] (the pool's Codex provider); the argv unchanged when none.
-typealias SessionArgvContributor = @Sendable (_ argv: [String]) -> [String]
+// #2644: SessionEnvContributor, ReviveEnvFlags, CodexReviveFlags and SessionArgvContributor are DCH's env port now
+// (ProsperDCH/SessionEnvContributor.swift).
 
 /// #1185 (b1): the seed socket dirs the poll does not list, scanned by AgentDirScanner's rule (one stat per dir per
 /// tick, a readdir only when its mtime moved). A dch client's own files move the mtime too, so only the .sock set

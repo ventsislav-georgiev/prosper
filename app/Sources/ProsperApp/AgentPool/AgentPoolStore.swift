@@ -93,11 +93,7 @@ final class AgentPoolStore: @unchecked Sendable {
     static let unreadableNote = "Agent Account Pool: the account list (state.json) exists but could not be read; "
         + "Prosper will not change it. Fix or move the file, then relaunch."
 
-    /// Production default: ~/Library/Application Support/Prosper/agentpool (#2012: AgentPoolMigration moved the ccpool folder here).
-    /// #2639: below the engine host's storage root.
-    static var defaultDirectory: URL {
-        EngineHost.current.storageRoot.appendingPathComponent("agentpool", isDirectory: true)
-    }
+    // #2644: Prosper's folder (AgentPoolStore.defaultDirectory) is the app's, in AgentPoolProsperHost.swift.
 
     var stateURL: URL { directory.appendingPathComponent("state.json") }
     /// #1482: the usage record's own folder beside state.json (tests: under their tempDir()).

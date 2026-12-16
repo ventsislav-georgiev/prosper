@@ -1,4 +1,5 @@
 import Combine
+import ProsperDCH
 import ProsperEngineKernel
 import Foundation
 
@@ -292,9 +293,18 @@ final class AgentPoolRuntime {
     /// AppDelegate's push of the extension's live flag, at launch and on every enable/disable.
     /// #915: and host.ccpool.status() reads this instance's service from then on (the off answer while none is built).
     static func setExtensionLive(_ live: Bool) {
-        push(live, into: &shared, build: production)
-        ExtensionPoolStatus.source = AgentPoolService.statusSource(shared?.service)
+        push(live, into: &shared, build: { production(productionConfig()) })
+        statusSink(AgentPoolService.statusSource(shared?.service))
     }
+
+    // MARK: The host's seams (#2644): inert until the host sets them at launch (Prosper: installProsper()).
+
+    /// The pool the first live push builds; nil (the default): none is built.
+    static var productionConfig: @MainActor () -> PoolConfig? = { nil }
+    /// Where host.ccpool.status() reads from: handed this instance's answer (or the off answer) on every push.
+    static var statusSink: @MainActor (_ source: @escaping @Sendable () -> String) -> Void = { _ in }
+    /// The notification an update's relaunch posts (Prosper: Sparkle's); nil: no relaunch keeps the port.
+    static var relaunchNotification: Notification.Name?
 
     /// #1190 INFO-5 (b): the push, on a slot a test owns. The first live push builds; a push while
     /// nothing is built and the extension is off builds nothing.
@@ -313,24 +323,27 @@ final class AgentPoolRuntime {
 
     /// The production objects, or nil under XCTest: no test run builds them, reads the real
     /// Application Support store, or reaches the Keychain through them.
-    static func production() -> AgentPoolRuntime? {
-        guard NSClassFromString("XCTestCase") == nil else { return nil }
+    /// #2644: `pool` is the host's PoolConfig (Prosper's: PoolConfig.prosper()); nil: nothing is built.
+    static func production(_ pool: PoolConfig?) -> AgentPoolRuntime? {
+        guard NSClassFromString("XCTestCase") == nil, let pool else { return nil }
         var config = AgentPoolServiceConfig()
-        let keeperDir = AgentPoolStore.defaultDirectory.appendingPathComponent("keeper", isDirectory: true)
-        // #2639: the keeper and the launcher come from the engine host's tools (the app bundle's copies).
-        let tools = EngineHost.current.tools
-        let keeperExe = tools.poolKeeper.path
+        config.port = pool.port
+        let keeperDir = pool.directory.appendingPathComponent("keeper", isDirectory: true)
+        // #2639: the keeper and the launcher come from the host (Prosper: the engine host's tools, the app bundle's copies).
+        let keeperExe = pool.keeperPath
         config.keeper = AgentPoolKeeperLink(directory: keeperDir, port: config.port,
                                          spawner: AgentPoolKeeperLink.posixSpawn(executable: keeperExe, directory: keeperDir, port: config.port))
-        let made = AgentPoolRuntime(directory: AgentPoolStore.defaultDirectory, secrets: AgentPoolKeychainSecrets(),
+        let made = AgentPoolRuntime(directory: pool.directory, secrets: AgentPoolKeychainSecrets(service: pool.keychainService),
                                  config: config,
                                  vaultURL: AgentPoolVaultImport.vaultURL(home: FileManager.default.homeDirectoryForCurrentUser,
                                                                     environment: ProcessInfo.processInfo.environment),
-                                 launcherPath: tools.poolLauncher?.path)
+                                 launcherPath: pool.launcherPath)
         // #1676: an update's relaunch keeps the port (the keeper holds it until the new app fetches it). Kept for the
         // process's life, like the instance. @Sendable: Sparkle may post off main.
-        made.relaunchObserver = NotificationCenter.default.addObserver(forName: LiveStatusPublisher.updateWillRelaunch, object: nil,
-                                                                       queue: nil) { @Sendable [lifecycle = made.lifecycle] _ in lifecycle.relaunching = true }
+        if let relaunch = relaunchNotification {
+            made.relaunchObserver = NotificationCenter.default.addObserver(forName: relaunch, object: nil,
+                                                                           queue: nil) { @Sendable [lifecycle = made.lifecycle] _ in lifecycle.relaunching = true }
+        }
         return made
     }
 
@@ -358,12 +371,15 @@ extension AgentPoolService {
         return Self.statusJSON(running: false, port: config.port, state: store.snapshot, now: now)
     }
 
+    /// #2644: the answer when the status cannot be encoded (the host's off answer; Prosper's extension host API has the same bytes).
+    static let offJSON = #"{"accounts":[],"port":0,"running":false}"#
+
     static func statusJSON(running: Bool, port: UInt16, state: AgentPoolState?, now: Double) -> String {
         var obj: [String: Any] = ["running": running, "port": Int(port)]
         if let current = state?.current { obj["current"] = current }
         // #1838: alphabetical, as the pane lists them; `order` is only the membership list.
         obj["accounts"] = (state?.order ?? []).sorted(by: AgentPoolCore.labelFirst).compactMap { statusRow(label: $0, state: state, now: now) }
-        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return ExtensionPoolStatus.off }
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return offJSON }
         return String(decoding: data, as: UTF8.self)
     }
 

@@ -186,6 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentIslandController.shared.reload()
         // ccpool (#871): opt-in account pool; no store, no Keychain read and no listener until the
         // user enables it. Live with an account: the proxy starts off main.
+        // #2644: the pool's config and seams first (Prosper's folder, port, Keychain service and tools).
+        AgentPoolRuntime.installProsper()
         AgentPoolRuntime.setExtensionLive(ccpoolExtLive)
 
         // Per-app volume mixer: opt-in, so no status item and no audio taps

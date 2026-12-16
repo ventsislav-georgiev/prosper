@@ -1,4 +1,5 @@
 import Foundation
+import ProsperDCH
 
 /// #917 S7: the tool bins of the applied kits, appended to a spawned session's PATH. Pure: no file is read and
 /// nothing runs; `kitBins` is the live owner's answer (#1423 supplies it, and leaves a kit that is off out).

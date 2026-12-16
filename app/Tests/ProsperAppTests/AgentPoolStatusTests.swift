@@ -97,9 +97,13 @@ final class AgentPoolStatusTests: XCTestCase {
     @MainActor
     func testExtensionLivePushRegistersTheOffAnswerUnderTest() throws {
         let before = ExtensionPoolStatus.source
-        defer { ExtensionPoolStatus.source = before }
+        // #2644: Prosper's sink, as installProsper() sets it at launch; the seam is restored after.
+        let sinkBefore = AgentPoolRuntime.statusSink
+        defer { ExtensionPoolStatus.source = before; AgentPoolRuntime.statusSink = sinkBefore }
+        AgentPoolRuntime.statusSink = { ExtensionPoolStatus.source = $0 }
         ExtensionPoolStatus.source = nil
         AgentPoolRuntime.setExtensionLive(false)
+        XCTAssertTrue(ExtensionPoolStatus.source != nil, "the push handed the sink its answer")
         XCTAssertTrue(AgentPoolRuntime.shared == nil)
         let obj = try decode(ExtensionPoolStatus.json())
         XCTAssertEqual(obj["running"] as? Bool, false)

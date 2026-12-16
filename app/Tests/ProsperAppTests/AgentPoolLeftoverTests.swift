@@ -346,7 +346,10 @@ final class AgentPoolLeftoverTests: XCTestCase {
         XCTAssertTrue(launch.contains(enable) && !enable.isEmpty, "the enable callback is set at launch")
         XCTAssertTrue(enable.contains("AgentPoolRuntime.setExtensionLive(self.ccpoolExtLive)"), "enable and disable push it")
         XCTAssertTrue(quit.contains("AgentPoolRuntime.shared?.quit()"), "quit stops the proxy")
-        XCTAssertEqual(text.components(separatedBy: "AgentPoolRuntime.").count - 1, 4, "no other ccpool hook")
+        // #2644: the pool's config and seams are installed first, right before the first push
+        XCTAssertTrue(launch.contains("AgentPoolRuntime.installProsper()\n        AgentPoolRuntime.setExtensionLive(ccpoolExtLive)"),
+                      "Prosper's config is installed before the first push")
+        XCTAssertEqual(text.components(separatedBy: "AgentPoolRuntime.").count - 1, 5, "no other ccpool hook")
         XCTAssertTrue(body("func handleOpenedLink(", indent: 4).contains(#"case "agentpool", "ccpool": AgentPoolRuntime.openLink(u)"#), "the prosper://agentpool route and its ccpool alias live in handleOpenedLink")
         XCTAssertTrue(text.contains(#"record(id: "com.prosper.agentpool")?.isLive ?? false"#), "live = enabled and trusted")
     }

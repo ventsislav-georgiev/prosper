@@ -18,20 +18,23 @@ final class AgentPoolGuardTests: XCTestCase {
         swiftFiles(under: testsDir).filter { $0.lastPathComponent.hasPrefix("AgentPool") }
     }
 
+    /// #2644: the service is the host's (PoolConfig.keychainService); Prosper's, as production builds it.
+    private static let keychain = AgentPoolKeychainSecrets(service: PoolConfig.prosper().keychainService)
+
     // 3.4 / errata C3: asserted without calling SecItem.
     func testAgentPoolKeychainQueryDictionaries() {
-        let base = AgentPoolKeychainSecrets.baseQuery(id: "uuid-1")
+        let base = Self.keychain.baseQuery(id: "uuid-1")
         XCTAssertEqual(base[kSecClass as String] as? String, kSecClassGenericPassword as String)
         XCTAssertEqual(base[kSecAttrService as String] as? String, "eu.illegible.prosper.ccpool")
         XCTAssertEqual(base[kSecAttrAccount as String] as? String, "uuid-1", "keyed by an opaque id, not the label")
         XCTAssertEqual(base[kSecAttrSynchronizable as String] as? Bool, false, "per Mac, never iCloud")
         XCTAssertEqual(base[kSecUseDataProtectionKeychain as String] as? Bool, true, "the data-protection keychain, like SyncKeyStore")
-        let add = AgentPoolKeychainSecrets.addQuery(id: "uuid-1", label: "alpha", token: Data("tok-alpha".utf8))
+        let add = Self.keychain.addQuery(id: "uuid-1", label: "alpha", token: Data("tok-alpha".utf8))
         XCTAssertEqual(add[kSecAttrAccessible as String] as? String, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
         XCTAssertEqual(add[kSecAttrLabel as String] as? String, "Prosper ccpool: alpha")
         XCTAssertEqual(add[kSecValueData as String] as? Data, Data("tok-alpha".utf8))
         XCTAssertEqual(add[kSecAttrSynchronizable as String] as? Bool, false)
-        let read = AgentPoolKeychainSecrets.readQuery(id: "uuid-1")
+        let read = Self.keychain.readQuery(id: "uuid-1")
         XCTAssertEqual(read[kSecReturnData as String] as? Bool, true)
         XCTAssertEqual(read[kSecMatchLimit as String] as? String, kSecMatchLimitOne as String)
         XCTAssertNil(read[kSecValueData as String])
@@ -112,7 +115,7 @@ final class AgentPoolGuardTests: XCTestCase {
     @MainActor
     func testAgentPoolRuntimeNeverBuiltUnderTest() {
         XCTAssertNil(AgentPoolRuntime.shared)
-        XCTAssertNil(AgentPoolRuntime.production())
+        XCTAssertNil(AgentPoolRuntime.production(PoolConfig.prosper()), "Prosper's own config is refused under XCTest too")
         AgentPoolRuntime.setExtensionLive(false)
         AgentPoolRuntime.setExtensionLive(true)
         XCTAssertNil(AgentPoolRuntime.shared, "no store, Keychain or listener from a test run")

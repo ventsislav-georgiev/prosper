@@ -4,14 +4,14 @@
  "mutants": [
   {
    "name": "store-root-standard",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolStore.swift",
-   "old": "EngineHost.current.storageRoot.appendingPathComponent(\"agentpool\", isDirectory: true)",
-   "new": "EngineHost.standard.storageRoot.appendingPathComponent(\"agentpool\", isDirectory: true)",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
+   "old": "static var defaultDirectory: URL { directory(storageRoot: EngineHost.current.storageRoot) }",
+   "new": "static var defaultDirectory: URL { directory(storageRoot: EngineHost.standard.storageRoot) }",
    "expect": "killed"
   },
   {
    "name": "store-folder-name",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolStore.swift",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
    "old": "storageRoot.appendingPathComponent(\"agentpool\", isDirectory: true)",
    "new": "storageRoot.appendingPathComponent(\"agentpool2\", isDirectory: true)",
    "expect": "killed"
@@ -67,16 +67,16 @@
   },
   {
    "name": "runtime-keeper-bundle",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
    "old": "let keeperExe = tools.poolKeeper.path",
    "new": "let keeperExe = Bundle.main.bundleURL.appending(path: \"Contents/MacOS/CCPoolKeeper\").path",
    "expect": "killed"
   },
   {
    "name": "runtime-launcher-bundle",
-   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolRuntime.swift",
+   "file": "app/Sources/ProsperApp/AgentPool/AgentPoolProsperHost.swift",
    "old": "launcherPath: tools.poolLauncher?.path)",
-   "new": "launcherPath: launcherPath(extensionsDir: ExtensionRegistry.bundledSystemDir))",
+   "new": "launcherPath: AgentPoolRuntime.launcherPath(extensionsDir: ExtensionRegistry.bundledSystemDir))",
    "expect": "killed"
   },
   {
