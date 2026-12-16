@@ -7,8 +7,10 @@
 /app/.build/
 /app/.swiftpm/
 /app/Core/.build/
+/app/ExtensionKit/.build/
 /app/Windows/.build/
 /app/Core/.swiftpm/
+/app/ExtensionKit/.swiftpm/
 *.xcodeproj/xcuserdata/
 DerivedData/
 
