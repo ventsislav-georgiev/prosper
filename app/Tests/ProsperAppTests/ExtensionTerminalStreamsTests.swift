@@ -1110,8 +1110,20 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
 
     // MARK: the host's own frontmost check (#2662 n1, n5: the front comes from the notifications, never the reader)
 
-    /// This test process's pid: the only app a row's note may name (NSRunningApplication.current, never another app).
+    /// This test process's pid: the peer a row's connection 10 records, and the pid its note's fake app names.
     nonisolated static let selfPid: pid_t = ProcessInfo.processInfo.processIdentifier
+
+    /// #2678: a running app that is never asked anything but its pid, so a note names exactly the pid the row means.
+    /// NSRunningApplication.current is not used: until the test process checks in with LaunchServices (an earlier
+    /// row in the same run touching NSApplication.shared) its processIdentifier is -1, so a filtered run named no peer.
+    private final class FakeApp: NSRunningApplication, @unchecked Sendable {
+        private let pid: pid_t
+        init(pid: pid_t) { self.pid = pid; super.init() }
+        override var processIdentifier: pid_t { pid }
+    }
+
+    /// The fake app with pid `pid`, for a note to name.
+    private func app(_ pid: pid_t) -> NSRunningApplication { FakeApp(pid: pid) }
 
     /// NSWorkspace's didActivateApplication on the rig's center, naming `app` in its userInfo the way NSWorkspace does
     /// (nil: a note with no userInfo). The reader is left as it was: the host must take the pid from the note.
@@ -1157,7 +1169,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         let pid = f.rig.children.last.map { String($0.pid) } ?? ""
         _ = await focus(f, id, true)
         XCTAssertEqual(f.rig.turns, 0)
-        activate(f, NSRunningApplication.current)
+        activate(f, app(Self.selfPid))
         XCTAssertEqual(f.rig.front, Self.prosperPid, "the reader still answers another pid")
         XCTAssertEqual(f.rig.turns, 1, "the note's app is the extension's: the gate opens")
         f.rig.runTurns()
@@ -1168,7 +1180,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         let g = fixture(write: true, front: Self.prosperPid)
         g.streams.connectionOpened(10, peer: Self.selfPid)
         let quiet = streamID(await attach(g, attachArgs(mode: "active"), connection: 10)) ?? ""
-        activate(g, NSRunningApplication.current)
+        activate(g, app(Self.selfPid))
         XCTAssertEqual(g.rig.turns, 0)
         XCTAssertFalse(g.streams.isActive(quiet))
         // without the write grant neither
@@ -1177,7 +1189,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         let held = streamID(await attach(h, attachArgs(mode: "active"), connection: 10)) ?? ""
         _ = await focus(h, held, true)
         XCTAssertTrue(h.store.setGrant(holder(), .terminalWrite, false))
-        activate(h, NSRunningApplication.current)
+        activate(h, app(Self.selfPid))
         XCTAssertFalse(h.streams.isActive(held), "no terminal.write: shut")
         XCTAssertEqual(h.rig.turns, 0, "no terminal.write: no flip")
     }
@@ -1189,7 +1201,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         let f = fixture(write: true)
         let id = await activeStream(f)
         let pid = f.rig.children.last.map { String($0.pid) } ?? ""
-        activate(f, NSRunningApplication.current)
+        activate(f, app(Self.otherPid))
         XCTAssertEqual(f.rig.front, Self.appPid, "the reader still answers the extension's pid")
         XCTAssertFalse(f.streams.isActive(id), "input stops at the note")
         let late = await input(f, id, [0x61])
@@ -1249,7 +1261,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         f.streams.connectionOpened(10, peer: Self.selfPid)
         let id = streamID(await attach(f, attachArgs(mode: "active"), connection: 10)) ?? ""
         _ = await focus(f, id, true)
-        activate(f, NSRunningApplication.current)
+        activate(f, app(Self.selfPid))
         f.rig.runTurns()
         await f.streams.flipsSettled()
         XCTAssertTrue(f.streams.isActive(id), "the activation opened the gate")
@@ -1264,7 +1276,7 @@ final class ExtensionTerminalStreamsTests: XCTestCase {
         _ = await focus(g, other, true)
         prosper(g, ExtensionTerminalStreams.appResignedActive)
         XCTAssertTrue(g.streams.currentFront == nil)
-        activate(g, NSRunningApplication.current)
+        activate(g, app(Self.selfPid))
         XCTAssertEqual(g.rig.turns, 1)
         g.rig.runTurns()
         await g.streams.flipsSettled()
