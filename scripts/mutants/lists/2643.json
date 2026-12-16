@@ -1,0 +1,54 @@
+{
+ "entry": 2643,
+ "filter": "EngineTargetTests/(testPerfRecordsExactlyWhileTheSinkIsSet|testTheAppSetsTheLocksBundleLookupBeforeStart|testTheLockHasNoBundleLookupOfItsOwn)|PerfRecorderTests/testStallNamesTheSlowestOpOfItsIteration",
+ "mutants": [
+  {
+   "name": "E1-perf-sink-didset-dropped",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "didSet { Perf.opRecorder = sink == nil ? nil : opRecorder }",
+   "new": "didSet { }",
+   "expect": "killed",
+   "note": "testPerfRecordsExactlyWhileTheSinkIsSet (a sink: the recorder is on); testStallNamesTheSlowestOpOfItsIteration"
+  },
+  {
+   "name": "E2-perf-sink-never-cleared",
+   "file": "app/Sources/ProsperApp/PerfRecorder.swift",
+   "old": "didSet { Perf.opRecorder = sink == nil ? nil : opRecorder }",
+   "new": "didSet { Perf.opRecorder = opRecorder }",
+   "expect": "killed",
+   "note": "testPerfRecordsExactlyWhileTheSinkIsSet (no sink: no recorder; cleared with the sink)"
+  },
+  {
+   "name": "E3-perf-begin-always-clock",
+   "file": "app/Sources/ProsperEngine/Perf.swift",
+   "old": "t0: opRecorder == nil ? 0 : now())",
+   "new": "t0: now())",
+   "expect": "killed",
+   "note": "testPerfRecordsExactlyWhileTheSinkIsSet (off: no clock read)"
+  },
+  {
+   "name": "E4-perf-end-records-nothing",
+   "file": "app/Sources/ProsperEngine/Perf.swift",
+   "old": "if op.t0 != 0, let record = opRecorder { record(\"\\(name)\", now() &- op.t0) }",
+   "new": "if false, op.t0 != 0, let record = opRecorder { record(\"\\(name)\", now() &- op.t0) }",
+   "expect": "killed",
+   "note": "testStallNamesTheSlowestOpOfItsIteration (the stall names no op instead of term.drain)"
+  },
+  {
+   "name": "E5-lock-lookup-not-wired",
+   "file": "app/Sources/ProsperApp/AppDelegate.swift",
+   "old": "lock.bundleIDOf = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }",
+   "new": "_ = { (p: pid_t) in NSRunningApplication(processIdentifier: p)?.bundleIdentifier }",
+   "expect": "killed",
+   "note": "source-text row (startEngineOwnerLock is XCTest-gated): testTheAppSetsTheLocksBundleLookupBeforeStart"
+  },
+  {
+   "name": "E6-lock-default-lookup-says-release",
+   "file": "app/Sources/ProsperEngine/EngineOwnerLock.swift",
+   "old": "package var bundleIDOf: @MainActor (pid_t) -> String? = { _ in nil }",
+   "new": "package var bundleIDOf: @MainActor (pid_t) -> String? = { _ in EngineOwnerLock.releaseBundleID }",
+   "expect": "killed",
+   "note": "testTheLockHasNoBundleLookupOfItsOwn"
+  }
+ ]
+}
